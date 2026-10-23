@@ -46,7 +46,7 @@ namespace Ailu::RHI::DX12
     bool CreateFromFileDXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                            ComPtr<ID3D12ShaderReflection> &shader_reflection,
                            std::set<WString> &include_files,
-                           bool is_load_cache = true);
+                           bool is_load_cache = true, Render::EShaderCompileMode compile_mode = Render::kRuntimeShaderCompileMode);
 
     bool CreateFromFileFXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                            ComPtr<ID3D12ShaderReflection> &shader_reflection,

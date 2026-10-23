@@ -121,6 +121,17 @@ PerMaterialCBufferEnd
 #define GROUND_COLOR float3(1,1,1)
 #define SKY_COLOR float3(0.05,0.14,0.42)
 
+float CalculateSunHalo(float3 view_dir, float3 sun_dir)
+{
+    float cos_theta = clamp(dot(normalize(view_dir), normalize(sun_dir)), -1.0, 1.0);
+    float theta = acos(cos_theta);
+
+    float inner_halo = exp(-pow(theta / radians(0.6), 2.0));
+    float outer_halo = exp(-theta / radians(8.5));
+
+    return 0.5 * inner_halo + 0.08 * outer_halo;
+}
+
 float4 PSMain(PSInput input) : SV_TARGET
 {
     //return lerp(GROUND_COLOR,SKY_COLOR,lerp(0.9,1.0,input.wnormal.y)).xyzz * 2.0;
@@ -132,6 +143,7 @@ float4 PSMain(PSInput input) : SV_TARGET
     rayDir = float3(rotation_cos * rayDir.x - rotation_sin * rayDir.z, rayDir.y,
                     rotation_sin * rayDir.x + rotation_cos * rayDir.z);
     
+    //return CalculateSunHalo(rayDir, sunDir).xxxx;
     float3 lum = getValFromSkyLUT(rayDir, sunDir);
     //return lum.rgbb;
 

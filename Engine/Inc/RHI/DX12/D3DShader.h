@@ -356,7 +356,7 @@ namespace Ailu::RHI::DX12
         };
 
     public:
-        D3DShader(const WString &sys_path);
+        D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr);
         ~D3DShader();
         void Bind(Render::RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash) final;
         void *GetByteCode(EShaderType type, u16 pass_index, ShaderVariantHash variant_hash) final;
@@ -377,6 +377,7 @@ namespace Ailu::RHI::DX12
         void LoadAdditionalShaderReflection(const WString &sys_path, u16 pass_index, ShaderVariantHash variant_hash);
         void GenerateInternalPSO(u16 pass_index, ShaderVariantHash variant_hash, Vector<u8> *serialized_signature = nullptr);
     private:
+        Vector<Render::CookedShaderVariant> *_cooked = nullptr;
         Vector<D3DShaderElement> _pass_elements;
     };
 
@@ -404,7 +405,7 @@ namespace Ailu::RHI::DX12
             HashMap<ShaderVariantHash,D3DVariantElement> _variants;
         };
     public:
-        D3DComputeShader(const WString &sys_path);
+        D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr);
         /// @brief 设置根签名，管线状态，绑定资源纹理/缓冲区等
         /// @param cmd 
         /// @param kernel 0~xx
@@ -426,6 +427,7 @@ namespace Ailu::RHI::DX12
         void LoadAdditionalShaderReflection(const WString &sys_path, u16 kernel_index, ShaderVariantHash variant_hash);
 
     private:
+        Vector<Render::CookedShaderVariant> *_cooked = nullptr;
         Vector<D3DKernelElement> _elements;
         std::mutex _ele_lock;
     };

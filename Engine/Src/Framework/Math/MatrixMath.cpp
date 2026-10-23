@@ -1,4 +1,4 @@
-#include "Framework/Common/Assert.h"
+#include <cassert>
 #include "Framework/Math/MatrixMath.h"
 
 namespace Ailu::Math
@@ -55,7 +55,7 @@ namespace Ailu::Math
             float max;
             int maxj;
 
-            AL_ASSERT(inverse != mat);
+            assert(inverse != mat);
 
             for (i = 0; i < 4; i++)
             {

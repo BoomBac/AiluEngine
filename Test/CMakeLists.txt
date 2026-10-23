@@ -443,7 +443,58 @@ add_custom_command(TARGET ToneMappingSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:ToneMappingSmoke>"
     VERBATIM)
 
+add_executable(PlayerBootstrapSmoke PlayerBootstrapSmoke.cpp)
+ailu_configure_test_target(PlayerBootstrapSmoke)
+add_custom_command(TARGET PlayerBootstrapSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PlayerBootstrapSmoke>"
+    VERBATIM)
+
+add_executable(AiluBuild "${CMAKE_SOURCE_DIR}/Tools/AiluBuild.cpp")
+ailu_configure_test_target(AiluBuild)
+target_link_libraries(AiluBuild PRIVATE Engine)
+target_compile_definitions(AiluBuild PRIVATE AILU_BUILD_ARTIFACT_ROOT="${AiluBuildPath}")
+
+add_executable(BuildCliSmoke BuildCliSmoke.cpp)
+ailu_configure_test_target(BuildCliSmoke)
+target_compile_definitions(BuildCliSmoke PRIVATE AILU_BUILD_ARTIFACT_ROOT="${AiluBuildPath}")
+
+add_executable(BuildAssetGraphSmoke BuildAssetGraphSmoke.cpp)
+ailu_configure_test_target(BuildAssetGraphSmoke)
+target_link_libraries(BuildAssetGraphSmoke PRIVATE Engine)
+
+add_executable(ShaderPackageGpuAcceptance ShaderPackageGpuAcceptance.cpp ${CMAKE_SOURCE_DIR}/Player/Src/PlayerApp.cpp)
+ailu_configure_test_target(ShaderPackageGpuAcceptance)
+target_include_directories(ShaderPackageGpuAcceptance PRIVATE ${CMAKE_SOURCE_DIR}/Player/Inc ${ENGINE_ROOT_PATH}/Ext/rapidjson/inc)
+target_link_libraries(ShaderPackageGpuAcceptance PRIVATE Engine)
+
+add_executable(ShaderCookSmoke ShaderCookSmoke.cpp)
+ailu_configure_test_target(ShaderCookSmoke)
+target_link_libraries(ShaderCookSmoke PRIVATE Engine)
+add_custom_command(TARGET ShaderCookSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderCookSmoke>")
+
+add_executable(PackageBuilderSmoke PackageBuilderSmoke.cpp)
+ailu_configure_test_target(PackageBuilderSmoke)
+target_link_libraries(PackageBuilderSmoke PRIVATE Engine)
+add_custom_command(TARGET PackageBuilderSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PackageBuilderSmoke>")
+add_custom_command(TARGET BuildAssetGraphSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:BuildAssetGraphSmoke>"
+    VERBATIM)
+
+add_executable(CookPipelineSmoke CookPipelineSmoke.cpp)
+ailu_configure_test_target(CookPipelineSmoke)
+target_link_libraries(CookPipelineSmoke PRIVATE Engine)
+add_custom_command(TARGET CookPipelineSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:CookPipelineSmoke>"
+    VERBATIM)
 # Keep standalone regression/GPU smoke targets available, but out of the normal ALL build.
+add_executable(MaterialShaderLifetimeSmoke MaterialShaderLifetimeSmoke.cpp)
+ailu_configure_test_target(MaterialShaderLifetimeSmoke)
+add_custom_command(TARGET MaterialShaderLifetimeSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MaterialShaderLifetimeSmoke>"
+    VERBATIM)
+
 set(AILU_TEST_TARGETS
     ObjectBoxBumpSmoke
     ToneMappingSmoke
@@ -483,7 +534,16 @@ set(AILU_TEST_TARGETS
     TaaGpuAcceptance
     UISliderHoverSmoke
     EditorProgressSmoke
+    PlayerBootstrapSmoke
+    AiluBuild
+    BuildCliSmoke
+    BuildAssetGraphSmoke
+    PackageBuilderSmoke
+    ShaderCookSmoke
+    ShaderPackageGpuAcceptance
+    CookPipelineSmoke
     AssetImportQueueSmoke
+    MaterialShaderLifetimeSmoke
     BlenderMeshCacheSmoke
     BlenderPersistenceSmoke
     BlenderCameraSmoke

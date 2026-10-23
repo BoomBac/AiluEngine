@@ -8,7 +8,6 @@
 #include "Framework/Events/WindowEvent.h"
 #include "Framework/Events/KeyEvent.h"
 #include "Framework/Events/MouseEvent.h"
-#include "Framework/ImGui/ImGuiLayer.h"
 #include "Framework/Interface/IRuntimeModule.h"
 #include "Render/RenderPipeline.h"
 #include <thread>
@@ -20,6 +19,7 @@
 
 namespace Ailu
 {
+    class ImGUILayer;
     class EngineRuntime;
     namespace Render
     {
@@ -51,6 +51,12 @@ namespace Ailu
         kNone,
     };
 
+    enum class EApplicationRuntimeMode
+    {
+        kEditor,
+        kPackagedPlayer,
+    };
+
     struct AILU_API ApplicationInitContext
     {
         WString _project_file_path;
@@ -63,7 +69,14 @@ namespace Ailu
         u32 _audio_max_voices = 128u;
         u32 _audio_max_streaming_voices = 8u;
         bool _batch = false;
+        EApplicationRuntimeMode _runtime_mode = EApplicationRuntimeMode::kEditor;
         EApplicationGraphicsMode _graphics_mode = EApplicationGraphicsMode::kWindowed;
+        WString _runtime_project_root;
+        WString _runtime_engine_root;
+        WString _runtime_asset_root;
+        WString _runtime_user_data_root;
+        WString _runtime_startup_scene;
+        WString _runtime_manifest_path;
         WString _scene_path;
         f32 _fixed_delta_seconds = 0.0f;
         u32 _render_width = 0u;
@@ -160,6 +173,7 @@ namespace Ailu
         /// @brief 返回当前应用程序缓存目录
         /// @return 目录 working_path/cache/
         static WString GetAppCachePath();
+        static void SetAppCachePath(const WString &app_cache_path);
         static const WString &GetProjectRootPath();
         static void SetProjectRootPath(const WString &project_root_path);
         static void SetEngineConfigPath(const WString &engine_config_path);
@@ -249,9 +263,10 @@ namespace Ailu
         inline static Window *s_focus_window = nullptr;
         inline static WString s_project_root_path;
         inline static WString s_engine_config_path;
+        inline static WString s_app_cache_path;
         inline static std::thread::id s_main_thread_id;
 
-        LayerStack *_layer_stack;
+        LayerStack *_layer_stack = nullptr;
         ImGUILayer *_p_imgui_layer = nullptr;
         Scope<Window> _p_window = nullptr;
         Scope<InputSystem> _input_system;

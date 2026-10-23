@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <array>
+#include <chrono>
 #include <type_traits>
 #include <Windows.h>
 
@@ -10,6 +11,8 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
 #include "Render/ShaderArtifactCache.h"
+#include "BuildPipeline/PackageManifest.h"
+#include <stdexcept>
 #include "Render/ShaderDependencyRegistry.h"
 #include "Render/ShaderDependencyPath.h"
 
@@ -119,6 +122,46 @@ namespace Ailu::Render
         _fingerprints.clear();
     }
 
+    void ShaderArtifactCache::ConfigurePackage(const Build::PackageManifest &manifest, const WString &data_root)
+    {
+        // Installed during ResourceMgr initialization, before any Shader construction; immutable until shutdown.
+        _package_strict = manifest._strict_shaders;
+        _package_metadata.clear();
+        _package_artifacts.clear();
+        for (const auto &shader : manifest._shaders)
+        {
+            const auto separator = shader._logical_path.find("://");
+            const String domain = shader._logical_path.substr(0, separator);
+            const String relative = shader._logical_path.substr(separator + 3);
+            const WString source_path = NormalizeShaderDependencyPath(Build::PackageManifestReader::ResolveDataPath(
+                data_root, (domain == "engine" ? "Engine/" : "Project/") + relative));
+            _package_metadata.emplace(source_path, PackageArtifact{0, Build::PackageManifestReader::ResolveDataPath(data_root, shader._metadata._path), shader._metadata._hash});
+            for (const auto &variant : shader._variants)
+            {
+                const String identity = ToChar(source_path) + ":" + std::to_string(variant._type) + ":" +
+                    std::to_string(variant._index) + ":" + variant._name + ":" + std::to_string(variant._variant);
+                _package_artifacts.emplace(identity, PackageArtifact{variant._artifact_key,
+                    Build::PackageManifestReader::ResolveDataPath(data_root, variant._file._path), variant._file._hash});
+            }
+        }
+    }
+
+    String ShaderArtifactCache::ReadPackageMetadata(const WString &source_path) const
+    {
+        const auto found = _package_metadata.find(NormalizeShaderDependencyPath(source_path));
+        if (found == _package_metadata.end())
+            throw std::runtime_error("PACKAGE_SHADER_METADATA_MISSING: " + ToChar(source_path));
+        if (Build::PackageManifestReader::HashFile(found->second._path) != found->second._hash)
+            throw std::runtime_error("PACKAGE_SHADER_METADATA_CORRUPT: " + ToChar(source_path));
+        std::ifstream input(fs::path(found->second._path), std::ios::binary);
+        if (!input)
+            throw std::runtime_error("PACKAGE_SHADER_METADATA_UNREADABLE: " + ToChar(source_path));
+        String text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        if (!text.starts_with("//ailu shader metadata v1\n"))
+            throw std::runtime_error("PACKAGE_SHADER_METADATA_VERSION: " + ToChar(source_path));
+        return text;
+    }
+
     ShaderArtifactCache &ShaderArtifactCache::Get()
     {
         static ShaderArtifactCache s_cache;
@@ -128,7 +171,7 @@ namespace Ailu::Render
     WString ShaderArtifactCache::GetArtifactPath(const ShaderArtifactKey &key) const
     {
         const u64 artifact_key = key.Hash();
-        const WString root = Application::GetWorkingPath() + L"cache/shader_artifacts/" + ToWChar(key._backend) + L"/";
+        const WString root = Application::GetAppCachePath() + L"shader_artifacts/" + ToWChar(key._backend) + L"/";
         const WString prefix = std::format(L"{:02x}", static_cast<u32>(artifact_key & 0xffu));
         return PathUtils::FormatFilePath(root + prefix + std::format(L"/{:016x}.ashader", artifact_key));
     }
@@ -173,6 +216,34 @@ namespace Ailu::Render
                                        EShaderArtifactInvalidReason *reason)
     {
         SetReason(reason, EShaderArtifactInvalidReason::kNotFound);
+        if (_package_strict)
+        {
+            const String identity = ToChar(NormalizeShaderDependencyPath(ToWChar(key._source_path))) + ":" +
+                std::to_string(static_cast<u32>(key._type)) + ":" + std::to_string(key._pass_or_kernel_index) + ":" +
+                key._pass_or_kernel_name + ":" + std::to_string(key._variant_hash);
+            const auto found = _package_artifacts.find(identity);
+            if (found == _package_artifacts.end())
+                return false;
+            const auto &record = found->second;
+            const auto read_begin = std::chrono::steady_clock::now();
+            if (Build::PackageManifestReader::HashFile(record._path) != record._hash)
+            {
+                SetReason(reason, EShaderArtifactInvalidReason::kCorrupted);
+                return false;
+            }
+            std::ifstream input(fs::path(record._path), std::ios::binary | std::ios::ate);
+            if (!input || input.tellg() <= 0)
+                return false;
+            Vector<u8> bytes(static_cast<size_t>(input.tellg()));
+            input.seekg(0);
+            const bool loaded = input.read(reinterpret_cast<char *>(bytes.data()), bytes.size()) &&
+                ShaderArtifactSerializer::Deserialize(bytes, artifact, reason) &&
+                artifact._header._artifact_key == record._key && artifact._header._type == key._type;
+            LOG_INFO("[StartupTiming] PackageShaderRead source={} variant={} bytes={} ms={} success={}", key._source_path,
+                     key._variant_hash, bytes.size(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - read_begin).count(), loaded);
+            return loaded;
+        }
         const u64 artifact_key = key.Hash();
         bool memory_hit = false;
         {
@@ -417,7 +488,7 @@ namespace Ailu::Render
         }
         ShaderDependencyRegistry::Get().Unregister(artifact_key);
         std::error_code error;
-        const WString root = Application::GetWorkingPath() + L"cache/shader_artifacts/dx12/";
+        const WString root = Application::GetAppCachePath() + L"shader_artifacts/dx12/";
         const WString prefix = std::format(L"{:02x}", static_cast<u32>(artifact_key & 0xffu));
         fs::remove(PathUtils::FormatFilePath(root + prefix + std::format(L"/{:016x}.ashader", artifact_key)), error);
     }

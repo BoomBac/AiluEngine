@@ -1,0 +1,17 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "debug",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/../../../.artifacts/ailu-math/consumer",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../../../.artifacts/ailu-math/sdk"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "build-debug", "configurePreset": "debug", "configuration": "Debug" }
+  ]
+}

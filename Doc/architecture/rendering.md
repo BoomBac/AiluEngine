@@ -4,6 +4,17 @@
 
 本文档描述 AiluEngine 当前主要 rendering data flow，并明确新旧路径。
 
+### Standalone window presentation
+
+`RenderPipeline::SetWindowPresentation(true)` opts into presenting the primary camera output to the main Application
+window. Player enables it before rendering; Editor leaves it disabled and consumes presentation textures through its
+views. Offscreen rendering skips window UI/presentation commands.
+
+This path records UI after scene output is ready. The renderer's final texture already has SRV preparation; the window
+command buffer samples it into the current backbuffer. Native UI seeds its sRGB composite from the same scene texture
+and uses load actions for subsequent widgets, preserving the scene beneath controls. Existing RHI submission and
+swapchain state tracking own transitions and presentation; no ImGui backend is required.
+
 ### PathTracing denoiser contract
 
 `GIPass` owns an instance-local `PathTracingDenoiserHost`. The independent reflected `EPathTracingDenoiser` setting

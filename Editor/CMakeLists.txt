@@ -60,6 +60,7 @@ target_compile_definitions(Editor PUBLIC
     UNICODE
     _UNICODE
     AILU_PROJECT_SOURCE_ROOT="${CMAKE_SOURCE_DIR}"
+    AILU_BUILD_ARTIFACT_ROOT="${AiluBuildPath}"
     _REVERSED_Z
     $<$<CONFIG:Debug>:_DEBUG>)
 

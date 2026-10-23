@@ -110,7 +110,7 @@ namespace Ailu::RHI::DX12
     bool StreamlineRuntime::Init()
     {
 #if !AILU_WITH_STREAMLINE
-        LOG_INFO("Streamline: disabled at build time.");
+        LOG_WARNING("Streamline: disabled at build time.");
         return false;
 #else
         if (_impl->_initialized)

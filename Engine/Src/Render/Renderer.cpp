@@ -33,6 +33,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 
 #include "pch.h"
+#include <chrono>
 
 
 
@@ -41,6 +42,14 @@ namespace Ailu::Render
     using SceneManagement::SceneMgr;
     Renderer::Renderer() : _cur_fs(nullptr)
     {
+        auto feature_begin = std::chrono::steady_clock::now();
+        auto log_feature = [&](const char *name)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            LOG_INFO("[StartupTiming] Renderer feature={} ms={}", name,
+                     std::chrono::duration<double, std::milli>(now - feature_begin).count());
+            feature_begin = now;
+        };
         _p_context = g_pGfxContext;
         _target_tex = nullptr;
         _b_init = true;
@@ -50,43 +59,69 @@ namespace Ailu::Render
         _rendering_data._gbuffers.resize(4);
         _rendering_data._rg_handles._gbuffers.resize(4);
         _shadowcast_pass = MakeScope<ShadowCastPass>(&_shadow_system);
+        log_feature("ShadowCastPass");
         _gbuffer_pass = MakeScope<DeferredGeometryPass>();
+        log_feature("DeferredGeometryPass");
         _coptdepth_pass = MakeScope<CopyDepthPass>();
+        log_feature("CopyDepthPass");
         _lighting_pass = MakeScope<DeferredLightingPass>();
+        log_feature("DeferredLightingPass");
         _sky_pass = MakeScope<SkyPass>();
+        log_feature("SkyPass");
         _motion_vector_pass = MakeScope<MotionVectorPass>();
+        log_feature("MotionVectorPass");
         _forward_pass = MakeScope<ForwardPass>();
+        log_feature("ForwardPass");
         _copycolor_pass = MakeScope<CopyColorPass>();
+        log_feature("CopyColorPass");
         _postprocess_stack = MakeScope<PostprocessStack>();
+        log_feature("PostprocessStack");
         _gizmo_pass = MakeScope<GizmoPass>();
+        log_feature("GizmoPass");
         _wireframe_pass = MakeScope<WireFramePass>();
+        log_feature("WireFramePass");
         _gui_pass = MakeScope<GUIPass>();
+        log_feature("GUIPass");
         _hzb_pass = MakeScope<HZBPass>();
+        log_feature("HZBPass");
         _depth_only_pass = MakeScope<DepthOnlyPass>();
+        log_feature("DepthOnlyPass");
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, TemporalAA));
+        log_feature("TemporalAA");
         _taa = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, VoxelGI));
+        log_feature("VoxelGI");
         _vxgi = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricClouds));
+        log_feature("VolumetricClouds");
         _cloud = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, SSAO));
+        log_feature("SSAO");
         _ssao = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, GpuTerrain));
+        log_feature("GpuTerrain");
         _gpu_terrain = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, RayTraceGI));
+        log_feature("RayTraceGI");
         _raytrace_gi = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, RTXDI));
+        log_feature("RTXDI");
         _rtxdi = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricFog));
+        log_feature("VolumetricFog");
         _fog = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, DDGIFeature));
+        log_feature("DDGIFeature");
         _ddgi = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
+        log_feature("SurfelGIFeature");
         _surfel_gi = _owned_features.back();
         _lighting_pass->SetSurfelGI(static_cast<SurfelGIFeature *>(_surfel_gi));
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
+        log_feature("SpriteRenderFeature");
         _sprite = _owned_features.back();
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));
+        log_feature("StreamlineSrFeature");
         _streamline_sr = _owned_features.back();
         //_features.push_back(_vxgi);
         //_features.push_back(_cloud);
@@ -102,6 +137,8 @@ namespace Ailu::Render
         _features.push_back(_surfel_gi);
         _features.push_back(_sprite);
         _features.push_back(_streamline_sr);
+        _rtxdi->SetActive(false);
+        _fog->SetActive(true);
         _material_data_lut[0] = 0; //default material
         MaterialData miss_mat{};
         miss_mat._base_color = float3(1.0f, 0.0f, 1.0f);//洋红色

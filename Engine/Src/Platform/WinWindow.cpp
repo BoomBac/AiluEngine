@@ -8,8 +8,10 @@
 #include <dwmapi.h> //dark theme
 #include <imm.h>
 
+#ifdef DEAR_IMGUI
 #include "Ext/imgui/backends/imgui_impl_win32.h"
 #include "Ext/imgui/imgui.h"
+#endif
 #include "Framework/Common/Path.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"

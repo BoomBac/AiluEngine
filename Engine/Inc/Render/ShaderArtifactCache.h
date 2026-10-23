@@ -7,6 +7,8 @@
 
 #include "Render/ShaderArtifact.h"
 
+namespace Ailu::Build { struct PackageManifest; }
+
 namespace Ailu::Render
 {
     struct ShaderFileFingerprint
@@ -77,6 +79,10 @@ namespace Ailu::Render
         void BeginCompile(const ShaderArtifactKey &key);
         void EndCompile(const ShaderArtifactKey &key);
 
+        void ConfigurePackage(const Build::PackageManifest &manifest, const WString &data_root);
+        bool IsPackageStrict() const { return _package_strict; }
+        String ReadPackageMetadata(const WString &source_path) const;
+
         ShaderArtifactStats &Stats() { return _stats; }
         const ShaderArtifactStats &Stats() const { return _stats; }
         void LogStats() const;
@@ -93,6 +99,15 @@ namespace Ailu::Render
 
         WString GetArtifactPath(const ShaderArtifactKey &key) const;
 
+        struct PackageArtifact
+        {
+            u64 _key = 0;
+            WString _path;
+            String _hash;
+        };
+        bool _package_strict = false;
+        HashMap<WString, PackageArtifact> _package_metadata;
+        HashMap<String, PackageArtifact> _package_artifacts;
         mutable std::mutex _mutex;
         std::mutex _compile_mutex;
         std::condition_variable _compile_condition_variable;

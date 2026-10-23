@@ -76,6 +76,12 @@ namespace Ailu::Render
                           const Vector<ShaderMacro> &macros);
     u64 HashArtifactBytes(const Vector<u8> &bytes);
 
+    struct CookedShaderVariant
+    {
+        ShaderArtifactKey _key;
+        Vector<u8> _bytes;
+    };
+
     struct ShaderArtifactHeader
     {
         static constexpr u32 kMagic = 0x41485341u;

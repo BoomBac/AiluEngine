@@ -1,11 +1,14 @@
-﻿#include "RHI/DX12/D3DTexture.h"
+#include "RHI/DX12/D3DTexture.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/dxhelper.h"
+#ifdef DEAR_IMGUI
 #include "Render/ImGuiRenderer.h"
+#include "Ext/imgui/imgui.h"
+#endif
 #include "pch.h"
 
 using namespace Ailu::Render;
@@ -1446,7 +1449,7 @@ namespace Ailu::RHI::DX12
     {
         if (!_views.contains(view_index)) return 0;
 #if defined(DEAR_IMGUI)
-        if (!Application::Get().IsOffscreen())
+        if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
         return D3DDescriptorMgr::Get().GetBindGpuHandle(_views[view_index]._gpu_alloc).ptr;
@@ -1456,7 +1459,7 @@ namespace Ailu::RHI::DX12
     {
         if (!_views.contains(view_index)) return 0;
 #if defined(DEAR_IMGUI)
-        if (!Application::Get().IsOffscreen())
+        if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
         return D3DDescriptorMgr::Get().GetBindGpuHandle(_views[view_index]._gpu_alloc).ptr;

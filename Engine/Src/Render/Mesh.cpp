@@ -9,6 +9,18 @@
 
 namespace Ailu::Render
 {
+    String GetImportedMaterialLocalId(const Mesh::ImportedMaterialInfo &material)
+    {
+        if (material._source_id != 0u)
+            return std::format("source:{}", material._source_id);
+        return std::format("value:{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            material._name, material._textures[0], material._textures[1], material._textures[2],
+            material._textures[3], material._textures[4], material._diffuse.r, material._diffuse.g,
+            material._diffuse.b, material._diffuse.a, material._specular.r, material._specular.g,
+            material._specular.b, material._specular.a, material._emissive.r, material._emissive.g,
+            material._emissive.b, material._emissive.a, material._roughness);
+    }
+
 #pragma region Mesh
 	Mesh::Mesh()
 	{

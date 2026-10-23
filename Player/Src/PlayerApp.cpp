@@ -1,5 +1,7 @@
 #include "PlayerApp.h"
 
+#include "BuildPipeline/PackageManifest.h"
+
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ResourceMgr.h"
@@ -10,33 +12,152 @@
 #include "Scene/Scene.h"
 
 #include <document.h>
+#include <system_error>
+#include <cstdio>
+#include <chrono>
 
 namespace Ailu
 {
+    namespace
+    {
+        bool HasParentPath(const fs::path &path)
+        {
+            for (const auto &part: path)
+            {
+                if (part == L"..")
+                    return true;
+            }
+            return false;
+        }
+
+        bool IsWithinDirectory(const fs::path &root, const fs::path &path)
+        {
+            const fs::path relative_path = path.lexically_relative(root);
+            if (relative_path.empty() || relative_path.is_absolute())
+                return relative_path.empty();
+
+            return !HasParentPath(relative_path);
+        }
+
+        bool ResolvePackageDirectory(const fs::path &package_root, const char *field_name, const char *value, WString &resolved_path)
+        {
+            const WString value_w = ToWChar(value);
+            const fs::path relative_path(value_w);
+            if (value_w.empty() || PathUtils::IsSystemPath(value_w) || relative_path.has_root_path() || HasParentPath(relative_path))
+            {
+                LOG_ERROR("player.json field '{}' must be a package-relative directory without '..'", field_name);
+                return false;
+            }
+
+            std::error_code error;
+            const fs::path canonical_root = fs::weakly_canonical(package_root, error);
+            const fs::path canonical_path = fs::weakly_canonical(canonical_root / relative_path, error);
+            if (error || !fs::is_directory(canonical_path, error) || error || !IsWithinDirectory(canonical_root, canonical_path))
+            {
+                LOG_ERROR("player.json field '{}' resolves outside the package or is not an existing directory", field_name);
+                return false;
+            }
+
+            resolved_path = PathUtils::FormatFilePath(canonical_path.wstring());
+            return true;
+        }
+
+        bool ValidateStartupScene(const char *value, WString &scene_path)
+        {
+            const WString value_w = ToWChar(value);
+            WString scheme;
+            if (value_w.starts_with(L"engine://"))
+                scheme = L"engine://";
+            else if (value_w.starts_with(L"project://"))
+                scheme = L"project://";
+            else
+            {
+                LOG_ERROR("player.json field 'startupScene' must use engine:// or project://");
+                return false;
+            }
+
+            WString relative_path = value_w.substr(scheme.size());
+            const fs::path relative_fs_path(relative_path);
+            if (relative_path.empty() || relative_fs_path.has_root_path() || HasParentPath(relative_fs_path))
+            {
+                LOG_ERROR("player.json field 'startupScene' must not contain an absolute path or '..'");
+                return false;
+            }
+
+            scene_path = scheme + PathUtils::FormatFilePath(relative_path);
+            return true;
+        }
+    }
+
     int PlayerApp::Initialize()
     {
-        //modify testtttttttttttttttttttttttttttttt
-        // ChatGPT sync test 2026-10-19: cloud-to-local verification
         LogMgr::Init();
+        const auto startup_begin = std::chrono::steady_clock::now();
+        auto stage_begin = startup_begin;
+        auto log_stage = [&](const char *stage)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            LOG_INFO("[StartupTiming] Player stage={} ms={} total_ms={}", stage,
+                     std::chrono::duration<double, std::milli>(now - stage_begin).count(),
+                     std::chrono::duration<double, std::milli>(now - startup_begin).count());
+            stage_begin = now;
+        };
         _launch_config_path = GetWorkingPath() + L"player.json";
         if (!LoadLaunchConfig())
+        {
+            LogMgr::Shutdown();
             return 1;
+        }
 
+        log_stage("LaunchConfigAndManifest");
         ApplicationDesc desc{};
         desc._window_width = _window_width;
         desc._window_height = _window_height;
         desc._gameview_width = _window_width;
         desc._gameview_height = _window_height;
 
-        auto ret = Application::Initialize(desc);
+        ApplicationInitContext init_ctx;
+        init_ctx._runtime_mode = EApplicationRuntimeMode::kPackagedPlayer;
+        init_ctx._runtime_project_root = PathUtils::NormalizeDirectoryPath(fs::path(_launch_config_path).parent_path().wstring());
+        init_ctx._runtime_engine_root = _engine_root_path;
+        init_ctx._runtime_asset_root = _project_root_path;
+        init_ctx._runtime_user_data_root = Application::GetUserHomePath() + L"AiluEngine/Player/";
+        Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
+        init_ctx._runtime_startup_scene = _startup_scene_path;
+        init_ctx._runtime_manifest_path = _manifest_path;
+
+        auto ret = Application::Initialize(desc, init_ctx);
         if (ret != 0)
+        {
+            Finalize();
             return ret;
+        }
+
+        log_stage("ApplicationInitialize");
+        const WString scene_system_path = ResourceMgr::GetResSysPath(_startup_scene_path);
+        if (!FileManager::Exist(scene_system_path))
+        {
+            LOG_ERROR(L"Player startup scene does not exist: {}", scene_system_path);
+            Finalize();
+            return 1;
+        }
 
         _pipeline = AL_NEW_TAG(EMemoryTag::kRenderer, Render::RenderPipeline);
+        log_stage("RenderPipelineConstruct");
+        _pipeline->SetWindowPresentation(true);
         Render::RenderPipeline::Register(_pipeline);
-        SceneManagement::SceneMgr::Get().OpenScene(_startup_scene_path);
+        auto scene = SceneManagement::SceneMgr::Get().OpenScene(_startup_scene_path);
+        if (scene == nullptr)
+        {
+            LOG_ERROR(L"Player failed to load startup scene: {}", _startup_scene_path);
+            Finalize();
+            return 1;
+        }
+        log_stage("OpenScene");
+        LOG_INFO(L"Player startup scene loaded: {}", _startup_scene_path);
         SceneManagement::SceneMgr::Get().Tick(0.0f);
         BindActiveSceneCamera();
+        log_stage("SceneTickAndCamera");
         return 0;
     }
 
@@ -79,22 +200,70 @@ namespace Ailu
             return false;
         }
 
-        const fs::path config_dir = fs::path(_launch_config_path).parent_path();
-        if (!doc.HasMember("resourceRoot") || !doc["resourceRoot"].IsString())
+        if (!doc.HasMember("version") || !doc["version"].IsUint() || doc["version"].GetUint() != 1u)
         {
-            LOG_ERROR("player.json is missing required string field 'resourceRoot'");
+            LOG_ERROR("player.json requires integer version 1");
             return false;
         }
 
-        const auto resource_root = fs::weakly_canonical(config_dir / fs::path(ToWChar(doc["resourceRoot"].GetString())));
-        ResourceMgr::ConfigEngineResRoot(resource_root.wstring());
-        Application::SetProjectRootPath(PathUtils::NormalizeDirectoryPath(config_dir.wstring()));
-        Application::SetEngineConfigPath(PathUtils::FormatFilePath((config_dir / "EngineConfig.json").wstring()));
+        const fs::path config_dir = fs::path(_launch_config_path).parent_path();
+        if (!doc.HasMember("engineRoot") || !doc["engineRoot"].IsString() ||
+            !ResolvePackageDirectory(config_dir, "engineRoot", doc["engineRoot"].GetString(), _engine_root_path))
+            return false;
+        if (!doc.HasMember("projectRoot") || !doc["projectRoot"].IsString() ||
+            !ResolvePackageDirectory(config_dir, "projectRoot", doc["projectRoot"].GetString(), _project_root_path))
+            return false;
+        if (!doc.HasMember("startupScene") || !doc["startupScene"].IsString() ||
+            !ValidateStartupScene(doc["startupScene"].GetString(), _startup_scene_path))
+            return false;
 
-        if (doc.HasMember("startupScene") && doc["startupScene"].IsString())
-            _startup_scene_path = ToWChar(doc["startupScene"].GetString());
-        else
-            _startup_scene_path = L"WaterTest/empty_scene.almap";
+        const String asset_mode = doc.HasMember("assetMode") && doc["assetMode"].IsString()
+            ? String(doc["assetMode"].GetString(), doc["assetMode"].GetStringLength()) : "loose_compat";
+        if (asset_mode == "manifest_v1")
+        {
+            if (!doc.HasMember("manifest") || !doc["manifest"].IsString())
+            {
+                LOG_ERROR("manifest_v1 player config requires a manifest path");
+                return false;
+            }
+            const WString manifest_relative = ToWChar(String(doc["manifest"].GetString(), doc["manifest"].GetStringLength()));
+            const fs::path manifest_fs_path(manifest_relative);
+            if (manifest_relative.empty() || manifest_fs_path.is_absolute() || manifest_fs_path.has_root_name() ||
+                std::any_of(manifest_fs_path.begin(), manifest_fs_path.end(),
+                            [](const fs::path &part) { return part == L".."; }))
+            {
+                LOG_ERROR("player manifest path must be package-relative without traversal");
+                return false;
+            }
+            _manifest_path = PathUtils::FormatFilePath((config_dir / manifest_fs_path).wstring());
+            Build::PackageManifest manifest;
+            String manifest_error;
+            if (!Build::PackageManifestReader::Load(_manifest_path, (config_dir / L"Data").wstring(),
+                                                    manifest, manifest_error))
+            {
+                std::fprintf(stderr, "Player manifest validation failed: %s\n", manifest_error.c_str());
+                LOG_ERROR(L"Player manifest validation failed: {}", ToWChar(manifest_error));
+                return false;
+            }
+            const auto startup = std::find_if(manifest._assets.begin(), manifest._assets.end(),
+                                              [&manifest](const Build::PackageAssetRecord &asset)
+            {
+                return asset._guid == manifest._startup_scene_guid;
+            });
+            if (startup == manifest._assets.end() || !startup->_logical_path.starts_with(L"project://"))
+            {
+                LOG_ERROR("Player manifest startup scene is missing or not a project asset");
+                return false;
+            }
+            _startup_scene_path = startup->_logical_path;
+        }
+        const WString engine_config_path = PathUtils::FormatFilePath((config_dir / L"EngineConfig.json").wstring());
+        if (!FileManager::Exist(engine_config_path))
+        {
+            LOG_ERROR(L"Player engine config not found: {}", engine_config_path);
+            return false;
+        }
+        Application::SetEngineConfigPath(engine_config_path);
 
         if (doc.HasMember("windowWidth") && doc["windowWidth"].IsUint())
             _window_width = doc["windowWidth"].GetUint();
@@ -103,7 +272,8 @@ namespace Ailu
         if (doc.HasMember("developmentMode") && doc["developmentMode"].IsBool())
             _development_mode = doc["developmentMode"].GetBool();
 
-        LOG_INFO(L"Player resource root: {}", ResourceMgr::EngineResRootPath());
+        LOG_INFO(L"Player engine root: {}", _engine_root_path);
+        LOG_INFO(L"Player project root: {}", _project_root_path);
         LOG_INFO(L"Player startup scene: {}", _startup_scene_path);
         return true;
     }
@@ -113,7 +283,7 @@ namespace Ailu
         auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
         if (scene)
         {
-            for (auto &camera_component : scene->GetRegister().View<ECS::CCamera>())
+            for (auto &camera_component: scene->GetRegister().View<ECS::CCamera>())
             {
                 Render::Camera::sCurrent = &camera_component._camera;
                 Render::Camera::sCurrent->OutputSize(static_cast<u16>(_window_width), static_cast<u16>(_window_height));

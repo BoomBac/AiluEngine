@@ -46,7 +46,7 @@ namespace Ailu::RHI::DX12
                 if (!desc._is_load_cache || !cache.Load(key, artifact, &reason))
                     return false;
                 if (artifact._library._byte_code.empty() || artifact._reflection_blob.empty() ||
-                    artifact._dependencies.empty())
+                    (!cache.IsPackageStrict() && artifact._dependencies.empty()))
                 {
                     reason = Render::EShaderArtifactInvalidReason::kCorrupted;
                     return false;
@@ -76,6 +76,8 @@ namespace Ailu::RHI::DX12
             };
             bool used_artifact = load_artifact();
             bool succeeded = used_artifact;
+            if (!used_artifact && cache.IsPackageStrict())
+                throw std::runtime_error("PACKAGE_SHADER_VARIANT_MISSING_OR_CORRUPT: " + key._source_path);
             if (!used_artifact)
             {
                 cache.BeginCompile(key);
@@ -488,7 +490,8 @@ namespace Ailu::RHI::DX12
 
     D3DRayTracingShader::D3DRayTracingShader(const WString &sys_path) : RayTracingShader(sys_path)
     {
-        Compile();
+        if (!Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
+            throw std::runtime_error("PACKAGE_SHADER_VARIANT_FAILED: " + ToChar(sys_path));
     }
 
     D3DRayTracingShader::~D3DRayTracingShader()

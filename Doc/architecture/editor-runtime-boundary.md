@@ -127,6 +127,24 @@ Editor detects / coordinates
 
 ## Editor rendering
 
+### Optional ImGui build capability
+
+`AILU_WITH_IMGUI` controls Engine's ImGui implementation and backends at compile time. Editor builds require it;
+`AILU_BUILD_EDITOR=OFF` permits a runtime-only build. The `player-debug` and `player-release` presets disable both
+Editor and ImGui and use the separate `F:/AiluEngine/artifacts/player` output root, preventing the runtime Engine DLL
+from replacing the Editor DLL. A tooling Player can explicitly configure `AILU_WITH_IMGUI=ON`.
+
+With ImGui disabled, Application does not create its layer or dispatch ImGui input/frame calls, GraphicsContext
+does not initialize its renderer, and WinWindow/DX12 omit backend input and rendering. ImGui, ImPlot, ImGuizmo,
+ImNodes and the Engine ImGui implementation sources are excluded. Runtime UI clipboard access uses the Win32
+`Clipboard` platform service and does not require an ImGui context. This service expects the UI thread's active
+window when writing, uses UTF-8 at the Engine boundary and CF_UNICODETEXT in Windows.
+
+Native runtime text still requires the MSDF font atlas. `BuildPipeline/RuntimeSupportFiles.h` explicitly lists
+ResourceMgr's initialization files (font atlas, primitives, default material, LUT/noise/terrain inputs), independently
+of the project GUID closure. PackageBuilder stages and verifies them as runtime support, failing if a source is absent.
+This list is a compatibility contract for the current eager initialization, not a general copy of Engine/Res.
+
 Editor-specific rendering，例如 picking/debug overlay，可通过 Engine rendering data 和 feature/pass extension 接入。
 
 Engine Renderer 不应硬编码 Editor type。

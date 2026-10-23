@@ -1,4 +1,4 @@
-﻿#include "Render/Features/RTXDI.h"
+#include "Render/Features/RTXDI.h"
 
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/CommandBuffer.h"

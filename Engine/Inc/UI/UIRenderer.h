@@ -98,7 +98,7 @@ namespace Ailu
             UIRenderer();
             ~UIRenderer();
             void Prepare();
-            void Record(CommandBuffer *cmd);
+            void Record(CommandBuffer *cmd, RenderTexture *scene_color = nullptr, RenderTexture *scene_target = nullptr);
             void Render(CommandBuffer* cmd);
             using OverlayDrawCallback = std::function<void()>;
             void SetOverlayDrawCallback(OverlayDrawCallback callback) { _overlay_draw_callback = std::move(callback); }

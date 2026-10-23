@@ -49,6 +49,7 @@
 #include "Widgets/OutputWindow.h"
 #include "Widgets/TerminalWindow.h"
 #include "Widgets/EditorPreferencesWindow.h"
+#include "Widgets/BuildWindow.h"
 #include "Widgets/PlaceActor.h"
 
 #include "Objects/JsonArchive.h"
@@ -153,6 +154,13 @@ namespace Ailu
                     }
                     default: return "package_player queued";
                 }
+            }
+
+            void OpenBuildWindow()
+            {
+                const auto type_name = BuildWindow::StaticType()->FullName();
+                if (!DockManager::Get().ActivateDock(type_name) && !DockManager::Get().HasDock(type_name))
+                    DockManager::Get().AddDock(MakeRef<BuildWindow>());
             }
 
             bool IsElementInSubtree(const UI::UIElement *root, const UI::UIElement *target)
@@ -1870,6 +1878,7 @@ namespace Ailu
                     if (!DockManager::Get().ActivateDock(type_name) && !DockManager::Get().HasDock(type_name))
                         DockManager::Get().AddDock(MakeRef<EditorPreferencesWindow>());
                 }});
+                window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
                 entries.push_back({"Window", {}, false, std::move(window_entries)});
 #ifdef _DEBUG
                 entries.push_back({"Progress Demo", []() { EditorApp::GetEditor()->StartProgressDemo(); }});
@@ -2379,33 +2388,10 @@ namespace Ailu
             ImGui::SameLine();
             if (ImGui::Button("Capture RenderDoc"))
                 g_pGfxContext->TakeRenderDocCapture();
-            if (is_packaging_player)
-                ImGui::BeginDisabled();
-            if (ImGui::Button(is_packaging_player ? "Packaging Player..." : "Build/Package Player"))
-            {
-                String start_error;
-                const u64 task_id = task_service == nullptr
-                                        ? 0u
-                                        : task_service->StartTrustedCommandLine(BuildPackagePlayerCommandLine(),
-                                                                                 Application::GetProjectRootPath(),
-                                                                                 "Build/Package Player", start_error);
-                if (task_id != 0u)
-                {
-                    _package_player_task_id = task_id;
-                    _package_player_status_revision = 0u;
-                    s_package_player_status = "package_player running";
-                    LOG_INFO(L"Start package_player in {}", Application::GetProjectRootPath());
-                }
-                else
-                {
-                    s_package_player_status = start_error.empty() ? "failed to start package_player" : start_error;
-                    LOG_ERROR("{}", s_package_player_status);
-                }
-            }
-            if (is_packaging_player)
-                ImGui::EndDisabled();
+            if (ImGui::Button("Build Profiles"))
+                OpenBuildWindow();
             ImGui::SameLine();
-            ImGui::TextUnformatted(s_package_player_status.c_str());
+            ImGui::TextUnformatted(is_packaging_player ? "legacy package task running" : "CLI build ready");
 
             ImGui::Checkbox("Postprocess", &Camera::sCurrent->_postprocess_enabled);
             //ImGui::Checkbox("UseRenderGraph", &RenderPipeline::Get().GetRenderer()->_is_use_render_graph);

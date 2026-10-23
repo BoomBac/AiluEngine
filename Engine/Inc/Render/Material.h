@@ -396,6 +396,9 @@ namespace Ailu::Render
         u16 _standard_pass_index = -1;
         u16 _render_queue = 2000;
         Vector<u16> _mat_cbuf_per_pass_size;
+        // Retain the exact bound versions until material references have been removed.
+        Ref<Shader> _shader_ref;
+        Ref<Shader> _active_shader_ref;
         Shader *_p_shader = nullptr;
         Shader *_p_active_shader = nullptr;
         Guid _shader_guid = Guid::EmptyGuid();

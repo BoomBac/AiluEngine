@@ -130,6 +130,8 @@ namespace Ailu::Render
         void Initialize();
         void Destory();
         void Render();
+        // Configure before rendering starts; Editor keeps texture presentation by default.
+        void SetWindowPresentation(bool enabled) { _present_to_window = enabled; }
         virtual void Setup();
         void SetPreviewCamera(Camera *camera, RenderTexture *target);
         bool HasPreviewCamera() const { return _preview_camera != nullptr && _preview_target != nullptr; }
@@ -169,6 +171,7 @@ namespace Ailu::Render
         bool _is_preview_dirty = true;
         Vector<Scope<Renderer>> _renderers;
         Vector<RenderTexture *> _targets;
+        bool _present_to_window = false;
         FrameResource *_cur_frame_res;
         FramePacket *_cur_frame_packet;
         Vector<RenderObject> _render_objs;

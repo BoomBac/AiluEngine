@@ -55,7 +55,10 @@
 
 #include "Ext/pix/Include/WinPixEventRuntime/pix3.h"
 #include "Ext/renderdoc_app.h"//1.35
+#ifdef DEAR_IMGUI
 #include <Render/ImGuiRenderer.h>
+#include "Ext/imgui/imgui.h"
+#endif
 #include <chrono>
 
 //#define D3D_DEBUG_LAYER 1
@@ -1934,7 +1937,8 @@ namespace Ailu::RHI::DX12
             auto rtv_handle = *_render_windows[0]->_swapchain->TargetCPUHandle(cmd);
             cmd->SetRenderTargets(1u, &rtv_handle, nullptr);
             //dxcmd->ClearRenderTargetView(rtv_handle, Colors::kBlack, 0, nullptr);
-            ImGuiRenderer::Get().Render(cmd);
+            if (ImGui::GetCurrentContext() != nullptr)
+                ImGuiRenderer::Get().Render(cmd);
 #endif// DEAR_IMGUI
             // Present the frame.
             for (auto &ctx: _render_windows)

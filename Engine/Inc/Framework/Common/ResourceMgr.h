@@ -47,6 +47,13 @@ namespace Ailu
     using Render::Shader;
     using Render::ComputeShader;
     using Render::Font;
+
+    struct RuntimeCookedPayload
+    {
+        WString _path;
+        AssetArtifactKey _artifact_key;
+        EAssetArtifactType _type = EAssetArtifactType::kUnknown;
+    };
     class AILU_API ISearchFilter
     {
     public:
@@ -185,6 +192,8 @@ namespace Ailu
         static void ConfigProject(Project* proj);
         static void ConfigEditorResRoot(const WString &root);
         static void ConfigEngineResRoot(const WString &root);
+        static void ConfigRuntimeManifest(const WString &path);
+        bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const;
 
         static WString GetResSysPath(const WString &p);
         static WString GetResSysPath(EAssetDomain domain, const WString &relative_path);
@@ -414,6 +423,7 @@ namespace Ailu
         bool IsAssetLoaded(const WString &asset_path) const;
 
         void LoadAssetDB(const AssetMountDomain& domain);
+        void LoadRuntimeManifest(const WString &manifest_path);
         void IndexSubAssets(const Asset *owner, const WString &system_path);
         void RegisterEmbeddedMaterialSubAssets(Asset *owner);
         void SaveAssetDB(EAssetDomain domain);
@@ -462,6 +472,7 @@ namespace Ailu
         inline static WString s_project_asset_root_path;
         inline static WString s_project_library_root_path;
         inline static WString s_project_asset_database_path;
+        inline static WString s_runtime_manifest_path;
 
         inline static Map<u32, WString> s_object_sys_path_map;
         inline static Queue<Asset *> s_pending_save_assets;
@@ -493,6 +504,7 @@ namespace Ailu
         AssetHandlerRegistry _asset_handler_registry;
         AssetRegistry _asset_registry;
         Scope<DerivedDataCache> _derived_data_cache;
+        HashMap<Guid, RuntimeCookedPayload, GuidHasher> _runtime_cooked_payloads;
         Vector<AssetReloadListener> _asset_reload_listeners;
         u64 _next_asset_reload_listener_id = 1u;
         TaskGroup _task_group;

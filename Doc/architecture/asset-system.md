@@ -262,3 +262,69 @@ TextureImporter decodes EXR through the existing TinyEXR implementation into an 
 resize/mipmap/artifact path. Scene-linear World sources use `kHdr`, linear sampling and no compression, preserving values
 above one across save/reload. Their EXR sidecars are durable source files beside the texture asset documents.
 The 2D mip-size helper clamps each dimension to one, including the final mips of rectangular HDR textures.
+
+## Material shader lifetime
+
+Material retains strong references to its exact base and active Shader objects, including an active surface override.
+Publishing a new Shader revision does not invalidate the versions still bound to a Material. Refresh unregisters
+from the old active Shader before releasing ownership and binding the new version. Copy/move operations preserve
+ownership and register the destination Material address; moved-from objects no longer remain in the Shader reference set.
+Shaders without shared ownership retain the existing caller-managed lifetime contract.
+
+## Embedded mesh material sub-assets
+
+An imported Mesh remains the owner of embedded material payloads; an embedded material is not treated as an independent
+AssetDatabase document. Its identity is owner-scoped and derived from a stable local ID: `source:<source_id>` when the
+importer provides a source identity, otherwise a deterministic value key covering the imported material content. The
+submesh slot is only a binding position and is not the material identity.
+
+`MeshAssetDocument::_materials` stores independent material asset GUIDs for extracted materials. For embedded materials,
+`MeshAssetDocument::_embedded_materials` stores the local ID, slot, imported values and source texture paths. The existing
+MeshArtifact material section remains the durable/import cache representation; the document manifest is the CPU-only build
+closure index. BuildGraph pre-indexes `ownerGuid:EmbeddedMaterial:<localId>` as a resolver entry to the Mesh owner payload and
+records embedded texture paths as build inputs.
+
+Runtime registration uses the same owner-local identity. Previously serialized slot-based sub-asset GUIDs remain registered
+as compatibility aliases, while the owner-local GUID is canonical for new references. A legacy Mesh document with empty
+material slots and no embedded manifest is accepted with a Development warning and rejected under strict or Release policy;
+this prevents an incomplete CPU closure from being reported as complete.
+
+## Packaged shader metadata and artifacts
+
+Build Profiles accept `shaderPolicy`: Release defaults to `strict`, Development to `compatibility`; an explicit override
+must be either value. Compatibility retains runtime HLSL compilation and is not a fully cooked release.
+
+`Build::CookPackageShaders` is a synchronous, CPU-only build operation. It extracts the existing pass/property/keyword
+info blocks and kernel/library pragmas into versioned `.ameta` metadata, then reuses DXC, reflection, root-signature
+serialization and `ShaderArtifactCache` for graphics, compute and DXR library artifacts. Offline graphics/compute
+constructors do not create a device, root-signature GPU object or PSO, and do not register temporary graphics Shaders
+with the runtime global-keyword registry. Authored permutations are bounded to 256 per pass/kernel. Built-ins are
+currently conservatively collected from Engine `Shaders/**/*.hlsl` metadata/library declarations; project Shader
+sources come from the asset closure. This is not fine-grained optional-feature or variant stripping.
+
+The existing cache validates recursive dependency fingerprints before reuse. Package keys are rekeyed to logical
+`engine://` / `project://` identities and include dependency contents, target/macros/compile mode, compiler DLL contents,
+metadata and artifact/Shader ABI versions. Release-mode DXIL is used even when the build tool is a Debug executable.
+Export clears development dependency paths and source fingerprints, canonicalizes binding order and drops process-local
+property IDs; hydration interns binding names again. Cold and warm exports have identical bytes for identical inputs.
+
+Manifest v1 has optional `strictShaders`, `shaderAbiVersion` and `shaders` extensions. Each shader has a logical source
+identity, metadata version/file and typed pass/kernel/index/variant records with artifact key, payload size and hash.
+Strict manifests require a matching Shader ABI and a nonempty shader index; metadata and artifact payloads are verified
+through the existing safe Data-path and file-integrity checks. Metadata also carries the complete cooked variant catalog;
+the Manifest must match it exactly. Each packaged Shader document must resolve to an indexed logical source and matching
+artifact type. These checks run before background asset loading, so a swallowed loader exception cannot turn a missing
+key/variant into a skipped shader and a falsely successful Player boot. Strict packages omit HLSL/HLSLI and ShaderInterop headers;
+source paths are also omitted from their published stage plan. Shader asset documents remain as logical asset metadata.
+
+`ResourceMgr::Initialize` clears any previous package context and installs the validated manifest before loading runtime
+Shaders. `ShaderArtifactCache` owns this immutable package index. Graphics/compute/DXR preprocessing reads `.ameta`,
+and variant hydration resolves only the indexed package artifact key. It does not validate development dependency paths
+or consult the developer cache. Missing metadata, missing variants, corrupt payloads and incompatible metadata/ABI fail
+explicitly; strict mode never enters source compilation, including force-compile requests. PSOs are created on the
+runtime device from portable bytecode and serialized root signatures. DXR still uses DXC reflection interfaces, so
+shader cooking alone does not authorize removing the DXC runtime DLL.
+
+Packaged Player mode does not create an ImGui layer even with an ImGui-enabled shared Engine build. Backend initialization,
+presentation and texture bookkeeping check the actual ImGui context, keeping the embedded ImGui shader compilation and
+Editor font dependency outside packaged Player startup.

@@ -12,6 +12,8 @@ namespace Ailu
         static ProjectManager& Get();
 
         bool OpenProject(const WString& project_file_path);
+        bool OpenRuntimeProject(const WString &project_root, const WString &asset_root, const WString &user_data_root,
+                                const WString &startup_scene);
         bool CreateProject(const WString& parent_directory,const String& project_name);
 
         void CloseProject();

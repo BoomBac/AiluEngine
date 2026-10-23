@@ -22,6 +22,11 @@ set(AILU_FBXSDK_LINK_LIB
 
 option(AILU_ENABLE_TRACY "Enable Tracy profiler instrumentation" ON)
 option(AILU_BUILD_PLAYER "Build the optional Player target" OFF)
+option(AILU_BUILD_EDITOR "Build Editor and its plugins" ON)
+option(AILU_WITH_IMGUI "Compile ImGui tooling into Engine" ON)
+if(AILU_BUILD_EDITOR AND NOT AILU_WITH_IMGUI)
+    message(FATAL_ERROR "Editor requires AILU_WITH_IMGUI=ON; disable AILU_BUILD_EDITOR for a runtime-only build")
+endif()
 option(AILU_WITH_OIDN_GPU "Enable optional OIDN 2.5.1 CUDA/DX12 dynamic runtime loading" OFF)
 set(AILU_OIDN_RUNTIME_DIRECTORY
     "${AILU_EXT_PACKAGES_DIR}/oidn-2.5.1/package/oidn-2.5.1.x64.windows/bin"
@@ -124,13 +129,16 @@ add_custom_target(ailu_reflection_run
 	VERBATIM)
 
 # 添加engine子目录
+add_subdirectory(AiluMath)
 add_subdirectory(Engine)
 
 # Editor plugins are discovered from <AiluRoot>/Plugins.
-add_subdirectory(Plugins/BlenderLiveLink)
+if(AILU_BUILD_EDITOR)
+    add_subdirectory(Plugins/BlenderLiveLink)
 
-# 添加editor子目录
-add_subdirectory(Editor)
+    # Editor shares the ImGui-enabled Engine build.
+    add_subdirectory(Editor)
+endif()
 if(AILU_BUILD_PLAYER)
 	add_subdirectory(Player)
 endif()

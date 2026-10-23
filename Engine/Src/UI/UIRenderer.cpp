@@ -502,7 +502,7 @@ namespace Ailu
                 _overlay_draw_callback();
         }
 
-        void UIRenderer::Record(CommandBuffer *cmd)
+        void UIRenderer::Record(CommandBuffer *cmd, RenderTexture *scene_color, RenderTexture *scene_target)
         {
             PROFILE_BLOCK_CPU("UIRenderer::Record")
             HashMap<RenderTexture *, RTHandle> composite_target_handles;
@@ -525,7 +525,10 @@ namespace Ailu
                 composite_target_handles[color] = handle;
                 auto *composite = g_pRenderTexturePool->Get(handle);
                 cmd->SetRenderTarget(composite);
-                cmd->ClearRenderTarget(Colors::kBlack);
+                if (color == scene_target && scene_color != nullptr)
+                    cmd->Blit(scene_color, composite);
+                else
+                    cmd->ClearRenderTarget(Colors::kBlack);
                 cmd->SetRenderTargetLoadAction(composite, ELoadStoreAction::kLoad);
                 return composite;
             };

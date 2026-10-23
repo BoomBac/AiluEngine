@@ -13,7 +13,7 @@
         "_generate_mipmap": true,
         "_is_readable": false,
         "_max_size": "k2048x2048",
-        "_compression": "kAuto",
+        "_compression": "kNone",
         "_compression_quality": "kFast"
     }
 }

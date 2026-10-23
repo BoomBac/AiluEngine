@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <imgui.h>
+#include "Platform/Clipboard.h"
 
 namespace Ailu
 {
@@ -359,7 +359,7 @@ namespace Ailu
 
         void UITableElement::CopyTextSelectionToClipboard() const
         {
-            if (!HasTextSelection() || _data_source == nullptr || ImGui::GetCurrentContext() == nullptr)
+            if (!HasTextSelection() || _data_source == nullptr)
                 return;
             TextPosition begin = _text_selection_anchor;
             TextPosition end = _text_selection_caret;
@@ -392,7 +392,7 @@ namespace Ailu
                 if (row != end._row && has_cell)
                     copied += '\n';
             }
-            ImGui::SetClipboardText(copied.c_str());
+            Clipboard::SetText(copied);
         }
 
         void UITableElement::DrawTextSelection(UIRenderer &r, i32 row, i32 column, Vector4f cell_rect, const String &text)
@@ -528,7 +528,7 @@ namespace Ailu
 
         void UITableElement::CopySelectedRowsToClipboard() const
         {
-            if (ImGui::GetCurrentContext() == nullptr || _data_source == nullptr || _selected_rows.empty())
+            if (_data_source == nullptr || _selected_rows.empty())
                 return;
             String text;
             for (i32 row : _selected_rows)
@@ -542,7 +542,7 @@ namespace Ailu
                     text += _data_source->GetCellText(row, column);
                 }
             }
-            ImGui::SetClipboardText(text.c_str());
+            Clipboard::SetText(text);
         }
 
         void UITableElement::SetMultiSelectEnabled(bool enabled)

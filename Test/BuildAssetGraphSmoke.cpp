@@ -1,0 +1,442 @@
+#include "BuildPipeline/BuildAssetGraph.h"
+
+#include "Assets/AssetDocument.h"
+#include "Framework/Common/FileManager.h"
+#include "Objects/JsonArchive.h"
+#include "Render/Mesh.h"
+
+#include <chrono>
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+namespace
+{
+    namespace fs = std::filesystem;
+    using namespace Ailu;
+
+    constexpr const char *kSceneGuid = "10000000-0000-0000-0000-000000000001";
+    constexpr const char *kMeshGuid = "10000000-0000-0000-0000-000000000002";
+    constexpr const char *kMaterialGuid = "10000000-0000-0000-0000-000000000003";
+    constexpr const char *kTextureGuid = "10000000-0000-0000-0000-000000000004";
+    constexpr const char *kSpriteGuid = "10000000-0000-0000-0000-000000000006";
+    constexpr const char *kBuildInputGuid = "10000000-0000-0000-0000-000000000009";
+    constexpr const char *kScriptGuid = "10000000-0000-0000-0000-00000000000a";
+    constexpr const char *kSpriteAssetGuid = "10000000-0000-0000-0000-000000000010";
+    constexpr const char *kClipGuid = "10000000-0000-0000-0000-000000000011";
+    constexpr const char *kBlendSpaceGuid = "10000000-0000-0000-0000-000000000012";
+    constexpr const char *kControllerGuid = "10000000-0000-0000-0000-000000000013";
+    constexpr const char *kPrefabGuid = "10000000-0000-0000-0000-000000000014";
+    constexpr const char *kAudioGuid = "10000000-0000-0000-0000-000000000015";
+    constexpr const char *kShaderGuid = "10000000-0000-0000-0000-000000000016";
+    constexpr const char *kSkeletonGuid = "10000000-0000-0000-0000-000000000017";
+    constexpr const char *kInputGuid = "10000000-0000-0000-0000-000000000018";
+    constexpr const char *kGraphGuid = "10000000-0000-0000-0000-000000000019";
+    constexpr const char *kWidgetGuid = "10000000-0000-0000-0000-00000000001a";
+    constexpr const char *kProbeGuid = "10000000-0000-0000-0000-00000000001b";
+    constexpr const char *kEmbeddedMeshGuid = "10000000-0000-0000-0000-00000000001c";
+    constexpr const char *kEmbeddedMaterialGuid =
+        "10000000-0000-0000-0000-00000000001c:EmbeddedMaterial:source:123";
+
+    void Require(bool condition, const char *message)
+    {
+        if (!condition)
+        {
+            std::cerr << "FAIL: " << message << '\n';
+            std::exit(1);
+        }
+    }
+
+    template<typename T>
+    void SaveDocument(const fs::path &path, T &document)
+    {
+        JsonArchive archive;
+        if constexpr (requires(T &value, FArchive &ar) { value.Serialize(ar); })
+            document.Serialize(archive);
+        else
+        {
+            for (const auto &property : document.GetType()->GetProperties())
+                property.Serialize(&document, archive);
+        }
+        Require(archive.Save(path.wstring()), "fixture document save");
+    }
+
+    void WriteText(const fs::path &path, const std::string &text)
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << text;
+        Require(output.good(), "fixture text save");
+    }
+
+    std::string ReadText(const fs::path &path)
+    {
+        std::ifstream input(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+
+    void WriteAssetDatabase(const fs::path &path)
+    {
+        WriteText(path, R"({"assets":[
+            {"guid":"10000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::Scene"},
+            {"guid":"10000000-0000-0000-0000-000000000002","path":"project://Meshes/main.almesh","type":"Ailu::Render::Mesh"},
+            {"guid":"10000000-0000-0000-0000-000000000003","path":"project://Materials/main.almat","type":"Ailu::Render::Material"},
+            {"guid":"10000000-0000-0000-0000-000000000004","path":"project://Textures/main.altex","type":"Ailu::Render::Texture2D"},
+            {"guid":"10000000-0000-0000-0000-000000000005","path":"project://Sprites/main.alatlas","type":"Ailu::Render::SpriteAtlas"},
+            {"guid":"10000000-0000-0000-0000-000000000008","path":"project://Scenes/unused.almap","type":"Ailu::Scene"},
+            {"guid":"10000000-0000-0000-0000-000000000009","path":"project://Textures/build_input.altex","type":"Ailu::Render::Texture2D"},
+            {"guid":"10000000-0000-0000-0000-00000000000a","path":"project://Scripts/main.alasset","type":"Ailu::ScriptAsset"},
+            {"guid":"10000000-0000-0000-0000-000000000010","path":"project://Sprites/main.alasset","type":"Ailu::Render::Sprite"},
+            {"guid":"10000000-0000-0000-0000-000000000011","path":"project://Animations/main.alclip","type":"Ailu::AnimationClip"},
+            {"guid":"10000000-0000-0000-0000-000000000012","path":"project://Animations/main.alblend","type":"Ailu::BlendSpaceAsset"},
+            {"guid":"10000000-0000-0000-0000-000000000013","path":"project://Animations/main.alcontroller","type":"Ailu::AnimationControllerAsset"},
+            {"guid":"10000000-0000-0000-0000-000000000014","path":"project://Prefabs/main.alprefab","type":"Ailu::PrefabAssetDocument"},
+            {"guid":"10000000-0000-0000-0000-000000000015","path":"project://Audio/main.alaudio","type":"Ailu::AudioClip"},
+            {"guid":"10000000-0000-0000-0000-000000000016","path":"project://Shaders/main.alshader","type":"Ailu::Render::Shader"},
+            {"guid":"10000000-0000-0000-0000-000000000017","path":"project://Animations/main.alskeleton","type":"Ailu::SkeletonAsset"},
+            {"guid":"10000000-0000-0000-0000-000000000018","path":"project://Input/main.alinput","type":"Ailu::InputActionAsset"},
+            {"guid":"10000000-0000-0000-0000-000000000019","path":"project://Graphs/main.algraph","type":"Ailu::GraphAsset"},
+            {"guid":"10000000-0000-0000-0000-00000000001a","path":"project://Widgets/main.alwidget","type":"Ailu::WidgetAsset"},
+            {"guid":"10000000-0000-0000-0000-00000000001b","path":"project://Probes/main.alprobe","type":"Ailu::Render::StaticDiffuseProbeData"},
+            {"guid":"10000000-0000-0000-0000-00000000001c","path":"project://Meshes/embedded.almesh","type":"Ailu::Render::Mesh"}
+        ]})");
+    }
+
+    void WriteBuildProfile(const fs::path &root, const char *dynamic_policy)
+    {
+        WriteText(root / "Config" / "BuildProfiles.json", std::string(R"({"version":1,"profiles":{
+            "windows_development":{"platform":"windows_x64","configuration":"development",
+            "scenes":["project://Scenes/main.almap"],"additionalAssets":["10000000-0000-0000-0000-000000000005","10000000-0000-0000-0000-00000000000a",
+            "10000000-0000-0000-0000-000000000010","10000000-0000-0000-0000-000000000011","10000000-0000-0000-0000-000000000012",
+            "10000000-0000-0000-0000-000000000013","10000000-0000-0000-0000-000000000014","10000000-0000-0000-0000-000000000015",
+            "10000000-0000-0000-0000-000000000016","10000000-0000-0000-0000-000000000017","10000000-0000-0000-0000-000000000018",
+            "10000000-0000-0000-0000-000000000019","10000000-0000-0000-0000-00000000001a","10000000-0000-0000-0000-00000000001b",
+            "10000000-0000-0000-0000-00000000001c"],
+            "dynamicReferencePolicy":")") + dynamic_policy + R"(","packageFormat":"loose"}}})");
+    }
+
+    void WriteProject(const fs::path &root)
+    {
+        WriteText(root / "Smoke.ailuproject", R"({"_file_version":1,"_project_name":"BuildGraphSmoke",
+            "_project_guid":"10000000-0000-0000-0000-000000000010",
+            "_startup_scene":"Assets/Scenes/main.almap"})");
+        WriteBuildProfile(root, "warn");
+    }
+
+    void CreateFixture(const fs::path &root)
+    {
+        fs::create_directories(root / "Assets/Scenes");
+        fs::create_directories(root / "Assets/Meshes");
+        fs::create_directories(root / "Assets/Materials");
+        fs::create_directories(root / "Assets/Textures");
+        fs::create_directories(root / "Assets/Sprites");
+        fs::create_directories(root / "Assets/Scripts");
+        fs::create_directories(root / "Assets/Animations");
+        fs::create_directories(root / "Assets/Prefabs");
+        fs::create_directories(root / "Assets/Audio");
+        fs::create_directories(root / "Assets/Shaders");
+        fs::create_directories(root / "Assets/Input");
+        fs::create_directories(root / "Assets/Graphs");
+        fs::create_directories(root / "Assets/Widgets");
+        fs::create_directories(root / "Assets/Probes");
+        fs::create_directories(root / "Config");
+        fs::create_directories(root / "Library");
+        WriteProject(root);
+        WriteAssetDatabase(root / "Library/AssetDatabase.json");
+
+        SceneAssetDocument scene;
+        scene._header._guid = kSceneGuid;
+        scene._header._asset_type = "Ailu::Scene";
+        scene._header._asset_name = "main";
+        SceneEntityDocument entity;
+        entity._has_static_mesh_component = true;
+        entity._static_mesh_component._mesh_guid = kMeshGuid;
+        entity._static_mesh_component._material_guids.emplace_back(kMaterialGuid);
+        entity._static_mesh_component._material_guids.emplace_back(kEmbeddedMaterialGuid);
+        entity._has_sprite_renderer_component = true;
+        entity._sprite_renderer_component._sprite_guid = kSpriteGuid;
+        scene._entities.emplace_back(entity);
+        SaveDocument(root / "Assets/Scenes/main.almap", scene);
+
+        MeshAssetDocument mesh;
+        mesh._header._guid = kMeshGuid;
+        mesh._header._asset_type = "Ailu::Render::Mesh";
+        mesh._header._asset_name = "main";
+        mesh._materials.emplace_back(kMaterialGuid);
+        SaveDocument(root / "Assets/Meshes/main.almesh", mesh);
+
+        MeshAssetDocument embedded_mesh;
+        embedded_mesh._header._guid = kEmbeddedMeshGuid;
+        embedded_mesh._header._asset_type = "Ailu::Render::Mesh";
+        embedded_mesh._header._asset_name = "embedded";
+        embedded_mesh._materials.emplace_back();
+        MeshEmbeddedMaterialDocument embedded_material;
+        embedded_material._local_id = "source:123";
+        embedded_material._slot = 0u;
+        embedded_material._name = "EmbeddedMaterial";
+        embedded_material._source_id = 123u;
+        embedded_material._texture_paths.emplace_back("embedded/albedo.png");
+        embedded_mesh._embedded_materials.emplace_back(std::move(embedded_material));
+        SaveDocument(root / "Assets/Meshes/embedded.almesh", embedded_mesh);
+
+        WriteText(root / "Assets/Materials/main.almat", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000003","_asset_type":"Ailu::Render::Material","_asset_name":"main","_dependencies":[{"_guid":"10000000-0000-0000-0000-000000000009","_type":"kBuild"}]},
+            "_shader_guid":"","_keywords":[],"_uint_properties":[],"_float_properties":[],
+            "_vector_properties":[],"_int_vector_properties":[],
+            "_texture_properties":[{"_name":"albedo","_texture_guid":"10000000-0000-0000-0000-000000000004",
+                "_sampling":{"_override_sampler":false,"_sampler_desc":{"_filter":"kTrilinear","_address_u":"kRepeat","_address_v":"kRepeat","_address_w":"kRepeat",
+                "_max_anisotropy":16,"_mip_bias":0,"_min_lod":0,"_max_lod":3.402823466e+38,"_border_color":{"x":0,"y":0,"z":0,"w":0}},
+                "_apply_view_mip_bias":true}}],"_color_properties":[]})");
+
+        WriteText(root / "Assets/Textures/main.altex", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000004","_asset_type":"Ailu::Render::Texture2D","_asset_name":"main","_dependencies":[]},
+            "_file":"main.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
+            "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
+
+        WriteText(root / "Assets/Textures/build_input.altex", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000009","_asset_type":"Ailu::Render::Texture2D","_asset_name":"build_input","_dependencies":[]},
+            "_file":"build_input.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
+            "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
+
+        WriteText(root / "Assets/Scripts/main.alasset", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000000a","_asset_type":"Ailu::ScriptAsset","_asset_name":"main","_dependencies":[]},
+            "_file":"main.lua"})");
+
+        WriteText(root / "Assets/Sprites/main.alasset", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000010","_asset_type":"Ailu::Render::Sprite","_asset_name":"main","_dependencies":[]},
+            "_texture":"10000000-0000-0000-0000-000000000004","_uv_rect":[0,0,1,1],"_pivot":[0.5,0.5],"_size":[1,1],"_border":[0,0,0,0]})");
+
+        WriteText(root / "Assets/Animations/main.alclip", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000011","_asset_type":"Ailu::AnimationClip","_asset_name":"main","_dependencies":[]},
+            "_skeleton":"","_preview_mesh_guid":"10000000-0000-0000-0000-000000000009",
+            "_sprite_frames":[{"_time":0,"_sprite":"10000000-0000-0000-0000-000000000010"}]})");
+
+        WriteText(root / "Assets/Animations/main.alblend", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000012","_asset_type":"Ailu::BlendSpaceAsset","_asset_name":"main","_dependencies":[]},
+            "_samples":[{"_clip":"10000000-0000-0000-0000-000000000011","_position":[0,0]}],"_x_range":[0,1],"_y_range":[0,1],"_is_2d":false})");
+
+        WriteText(root / "Assets/Animations/main.alcontroller", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000013","_asset_type":"Ailu::AnimationControllerAsset","_asset_name":"main","_dependencies":[]},
+            "_parameters":[],"_states":[{"_name":"main","_motion":{"_type":"kBlendSpace","_asset":"10000000-0000-0000-0000-000000000012","_parameter_index":65535,"_parameter_y_index":65535},"_speed":1,"_loop":true,"_transitions":[]}],
+            "_transitions":[],"_any_state_transitions":[],"_entry_state":0})");
+
+        WriteText(root / "Assets/Prefabs/main.alprefab", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000014","_asset_type":"Ailu::PrefabAssetDocument","_asset_name":"main","_dependencies":[]},
+            "_root":"","_entities":[]})");
+        WriteText(root / "Assets/Audio/main.alaudio", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000015","_asset_type":"Ailu::AudioClip","_asset_name":"main","_dependencies":[]},
+            "_source_file":"main.wav","_load_mode":"kMemory","_channel_mode":"kAuto","_force_mono":false})");
+        WriteText(root / "Assets/Shaders/main.alshader", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000016","_asset_type":"Ailu::Render::Shader","_asset_name":"main","_dependencies":[]},
+            "_file":"main.hlsl","_vs_entry":"VSMain","_ps_entry":"PSMain"})");
+        WriteText(root / "Assets/Animations/main.alskeleton", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000017","_asset_type":"Ailu::SkeletonAsset","_asset_name":"main","_dependencies":[]},"_joints":[]})");
+        WriteText(root / "Assets/Input/main.alinput", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000018","_asset_type":"Ailu::InputActionAsset","_asset_name":"main","_dependencies":[]},"_action_maps":[],"_contexts":[]})");
+        WriteText(root / "Assets/Graphs/main.algraph", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000019","_asset_type":"Ailu::GraphAsset","_asset_name":"main","_dependencies":[]},"_version":1,"_schema_type":"FlowGraphSchema","_nodes":[],"_links":[],"_comments":[]})");
+        WriteText(root / "Assets/Widgets/main.alwidget", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001a","_asset_type":"Ailu::WidgetAsset","_asset_name":"main","_dependencies":[]},"_design_size":[1920,1080],"_root":null})");
+        WriteText(root / "Assets/Probes/main.alprobe", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001b","_asset_type":"Ailu::Render::StaticDiffuseProbeData","_asset_name":"main","_dependencies":[]},"_grid":{},"_coefficients":[],"_revision":0})");
+
+        WriteText(root / "Assets/Sprites/main.alatlas", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000005","_asset_type":"Ailu::Render::SpriteAtlas","_asset_name":"main","_dependencies":[]},
+            "_texture":"10000000-0000-0000-0000-000000000004","_sprites":[{"_guid":"10000000-0000-0000-0000-000000000006",
+            "_name":"main","_uv_rect":[0,0,1,1],"_pivot":[0.5,0.5],"_size":1,"_border":[0,0,0,0]}]})");
+    }
+
+    const Build::BuildAssetNode *FindNode(const Build::BuildGraphResult &result, const char *guid)
+    {
+        const Guid expected(guid);
+        for (const auto &node : result._nodes)
+            if (node._guid == expected)
+                return &node;
+        return nullptr;
+    }
+}
+
+int main()
+{
+    using namespace Ailu;
+    Render::Mesh::ImportedMaterialInfo imported_material(0u, "EmbeddedMaterial");
+    imported_material._source_id = 123u;
+    Require(Render::GetImportedMaterialLocalId(imported_material) == "source:123",
+            "source-based embedded material local id is stable");
+    const fs::path root = fs::temp_directory_path() / ("AiluBuildGraphSmoke_" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root);
+    CreateFixture(root);
+
+    Build::BuildGraphRequest request;
+    request._project_file_path = (root / "Smoke.ailuproject").wstring();
+    request._profile_name = "windows_development";
+    request._output_directory = (root / "Intermediate/Build/GraphTest").wstring();
+    const auto scene_time = fs::last_write_time(root / "Assets/Scenes/main.almap");
+    const auto material_time = fs::last_write_time(root / "Assets/Materials/main.almat");
+    const auto atlas_time = fs::last_write_time(root / "Assets/Sprites/main.alatlas");
+
+    const auto first = Build::BuildAssetGraphCollector::Collect(request);
+    Require(first._success, "valid graph collection");
+    Require(first._stats._asset_count == 20u, "unused asset excluded and the typed resource matrix is retained");
+    Require(first._stats._root_count == 16u, "scene and GUID additional asset roots are accepted");
+    Require(first._stats._sub_asset_count == 2u, "sprite and embedded material sub-asset owners resolved");
+    Require(FindNode(first, kMaterialGuid) != nullptr, "material node present");
+    Require(FindNode(first, kTextureGuid) != nullptr, "texture node present");
+    Require(FindNode(first, kSpriteAssetGuid) != nullptr && FindNode(first, kClipGuid) != nullptr &&
+                FindNode(first, kBlendSpaceGuid) != nullptr && FindNode(first, kControllerGuid) != nullptr &&
+                FindNode(first, kPrefabGuid) != nullptr && FindNode(first, kAudioGuid) != nullptr &&
+                FindNode(first, kShaderGuid) != nullptr && FindNode(first, kSkeletonGuid) != nullptr &&
+                FindNode(first, kInputGuid) != nullptr && FindNode(first, kGraphGuid) != nullptr &&
+                FindNode(first, kWidgetGuid) != nullptr && FindNode(first, kProbeGuid) != nullptr,
+            "animation, prefab, audio, shader and editor-data asset types are collected");
+    const auto *build_input_node = FindNode(first, kBuildInputGuid);
+    Require(build_input_node != nullptr && !build_input_node->_package_required,
+            "kBuild dependency is retained as build input only");
+    const auto *embedded_mesh_node = FindNode(first, kEmbeddedMeshGuid);
+    Require(embedded_mesh_node != nullptr && embedded_mesh_node->_embedded_materials.size() == 1u &&
+                embedded_mesh_node->_embedded_materials.front()._guid == Guid(kEmbeddedMaterialGuid) &&
+                embedded_mesh_node->_embedded_materials.front()._slot == 0u &&
+                embedded_mesh_node->_embedded_materials.front()._texture_paths.size() == 1u,
+            "embedded material uses owner-stable identity and preserves its slot/input manifest");
+    const bool found_embedded_texture_input = std::any_of(
+        embedded_mesh_node->_build_inputs.begin(), embedded_mesh_node->_build_inputs.end(),
+        [](const WString &path) { return path == L"embedded/albedo.png"; });
+    Require(found_embedded_texture_input, "embedded material texture is retained as a build input");
+    bool found_dynamic_warning = false;
+    for (const auto &diagnostic : first._diagnostics)
+        found_dynamic_warning = found_dynamic_warning ||
+            (diagnostic._code == "DYNAMIC_REF_NOT_DECLARED" && diagnostic._severity == Build::EBuildDiagnosticSeverity::kWarning);
+    Require(found_dynamic_warning, "development dynamic script reference is a warning");
+    const auto second = Build::BuildAssetGraphCollector::Collect(request);
+    const auto third = Build::BuildAssetGraphCollector::Collect(request);
+    Require(second._success && third._success && first._graph_hash == second._graph_hash &&
+                first._graph_hash == third._graph_hash, "repeated graph is deterministic");
+    Require(fs::last_write_time(root / "Assets/Scenes/main.almap") == scene_time &&
+                fs::last_write_time(root / "Assets/Materials/main.almat") == material_time &&
+                fs::last_write_time(root / "Assets/Sprites/main.alatlas") == atlas_time,
+            "CPU-only scans do not modify source documents");
+    Require(fs::exists(first._graph_path) && fs::exists(first._dependency_report_path), "reports written");
+
+    WriteBuildProfile(root, "strict");
+    const auto strict_dynamic = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_dynamic_error = false;
+    for (const auto &diagnostic : strict_dynamic._diagnostics)
+        found_dynamic_error = found_dynamic_error ||
+            (diagnostic._code == "DYNAMIC_REF_NOT_DECLARED" && diagnostic._severity == Build::EBuildDiagnosticSeverity::kError);
+    Require(!strict_dynamic._success && found_dynamic_error, "strict dynamic script reference fails the build");
+    WriteBuildProfile(root, "warn");
+
+    Build::BuildGraphRequest unknown_profile_request = request;
+    unknown_profile_request._profile_name = "missing_profile";
+    const auto unknown_profile = Build::BuildAssetGraphCollector::Collect(unknown_profile_request);
+    bool found_unknown_profile = false;
+    for (const auto &diagnostic : unknown_profile._diagnostics)
+        found_unknown_profile = found_unknown_profile || diagnostic._code == "UNKNOWN_PROFILE";
+    Require(!unknown_profile._success && found_unknown_profile, "unknown profile has stable diagnostic code");
+
+    WriteText(root / "Config" / "BuildProfiles.json", R"({"version":1,"profiles":{
+        "windows_development":{"platform":"windows_x64","configuration":"development",
+        "scenes":["editor://forbidden.alasset"],"additionalAssets":[],
+        "dynamicReferencePolicy":"warn","packageFormat":"loose"}}})");
+    const auto editor_profile = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_invalid_uri = false;
+    for (const auto &diagnostic : editor_profile._diagnostics)
+        found_invalid_uri = found_invalid_uri || diagnostic._code == "INVALID_URI";
+    Require(!editor_profile._success && found_invalid_uri, "editor URI is rejected by profile validation");
+    WriteBuildProfile(root, "warn");
+
+    const fs::path database_path = root / "Library/AssetDatabase.json";
+    std::string duplicate_database = ReadText(database_path);
+    const size_t database_end = duplicate_database.rfind(']');
+    Require(database_end != std::string::npos, "duplicate database fixture boundary");
+    duplicate_database.insert(database_end,
+                               ", {\"guid\":\"10000000-0000-0000-0000-000000000001\",\"path\":\"project://Scenes/duplicate.almap\",\"type\":\"Ailu::Scene\"}");
+    WriteText(database_path, duplicate_database);
+    const auto duplicate_guid = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_duplicate_guid = false;
+    for (const auto &diagnostic : duplicate_guid._diagnostics)
+        found_duplicate_guid = found_duplicate_guid || diagnostic._code == "DUPLICATE_GUID";
+    Require(!duplicate_guid._success && found_duplicate_guid, "duplicate GUID has stable diagnostic code");
+    WriteAssetDatabase(database_path);
+
+    std::string missing_database = ReadText(database_path);
+    fs::remove(database_path);
+    const auto missing_database_result = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_missing_database = false;
+    for (const auto &diagnostic : missing_database_result._diagnostics)
+        found_missing_database = found_missing_database || diagnostic._code == "ASSET_DB_MISSING";
+    Require(!missing_database_result._success && found_missing_database, "missing AssetDatabase has stable diagnostic code");
+    WriteText(database_path, missing_database);
+
+    std::string mismatched_scene = ReadText(root / "Assets/Scenes/main.almap");
+    const size_t scene_guid_pos = mismatched_scene.find(kSceneGuid);
+    Require(scene_guid_pos != std::string::npos, "header mismatch fixture GUID");
+    mismatched_scene.replace(scene_guid_pos, std::strlen(kSceneGuid), "10000000-0000-0000-0000-00000000000b");
+    WriteText(root / "Assets/Scenes/main.almap", mismatched_scene);
+    const auto header_mismatch = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_header_mismatch = false;
+    for (const auto &diagnostic : header_mismatch._diagnostics)
+        found_header_mismatch = found_header_mismatch || diagnostic._code == "HEADER_MISMATCH";
+    Require(!header_mismatch._success && found_header_mismatch, "header mismatch has stable diagnostic code");
+    CreateFixture(root);
+
+    WriteText(root / "Assets/Materials/main.almat", R"({
+        "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000003","_asset_type":"Ailu::Render::Material","_asset_name":"main","_dependencies":[]},
+        "_shader_guid":"","_keywords":[],"_uint_properties":[],"_float_properties":[],
+        "_vector_properties":[],"_int_vector_properties":[],
+        "_texture_properties":[{"_name":"albedo","_texture_guid":"10000000-0000-0000-0000-00000000ffff",
+            "_sampling":{"_override_sampler":false,"_sampler_desc":{"_filter":"kTrilinear","_address_u":"kRepeat","_address_v":"kRepeat","_address_w":"kRepeat",
+            "_max_anisotropy":16,"_mip_bias":0,"_min_lod":0,"_max_lod":3.402823466e+38,"_border_color":{"x":0,"y":0,"z":0,"w":0}},
+            "_apply_view_mip_bias":true}}],"_color_properties":[]})");
+    const auto broken = Build::BuildAssetGraphCollector::Collect(request);
+    Require(!broken._success, "missing reference fails collection");
+    bool found_missing = false;
+    bool found_missing_chain = false;
+    for (const auto &diagnostic : broken._diagnostics)
+    {
+        found_missing = found_missing || diagnostic._code == "MISSING_GUID";
+        found_missing_chain = found_missing_chain ||
+            (diagnostic._code == "MISSING_GUID" && !diagnostic._reference_chain.empty());
+    }
+    Require(found_missing, "missing reference has stable diagnostic code");
+    Require(found_missing_chain, "missing reference preserves a reference chain");
+
+    CreateFixture(root);
+    std::string legacy_scene = ReadText(root / "Assets/Scenes/main.almap");
+    const size_t embedded_reference_pos = legacy_scene.find(kEmbeddedMaterialGuid);
+    Require(embedded_reference_pos != std::string::npos, "legacy manifest scene reference fixture");
+    const size_t embedded_reference_start = embedded_reference_pos > 0u && legacy_scene[embedded_reference_pos - 1u] == ','
+        ? embedded_reference_pos - 1u : embedded_reference_pos;
+    size_t embedded_reference_end = embedded_reference_pos + std::strlen(kEmbeddedMaterialGuid);
+    if (embedded_reference_end < legacy_scene.size() && legacy_scene[embedded_reference_end] == ',')
+        ++embedded_reference_end;
+    legacy_scene.erase(embedded_reference_start, embedded_reference_end - embedded_reference_start);
+    WriteText(root / "Assets/Scenes/main.almap", legacy_scene);
+
+    std::string legacy_mesh = ReadText(root / "Assets/Meshes/embedded.almesh");
+    const size_t embedded_manifest_pos = legacy_mesh.find("\"_embedded_materials\"");
+    Require(embedded_manifest_pos != std::string::npos, "embedded manifest fixture field");
+    const size_t embedded_manifest_start = legacy_mesh.rfind(',', embedded_manifest_pos);
+    Require(embedded_manifest_start != std::string::npos, "embedded manifest fixture separator");
+    const size_t legacy_object_end = legacy_mesh.find_last_of('}');
+    Require(legacy_object_end > embedded_manifest_start, "embedded manifest fixture object end");
+    legacy_mesh.erase(embedded_manifest_start, legacy_object_end - embedded_manifest_start);
+    WriteText(root / "Assets/Meshes/embedded.almesh", legacy_mesh);
+    const auto legacy_warn = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_manifest_warning = false;
+    for (const auto &diagnostic : legacy_warn._diagnostics)
+        found_manifest_warning = found_manifest_warning ||
+            (diagnostic._code == "EMBEDDED_MATERIAL_MANIFEST_MISSING" &&
+             diagnostic._severity == Build::EBuildDiagnosticSeverity::kWarning);
+    Require(legacy_warn._success && found_manifest_warning, "legacy embedded material manifest warns in development");
+    WriteBuildProfile(root, "strict");
+    const auto legacy_strict = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_manifest_error = false;
+    for (const auto &diagnostic : legacy_strict._diagnostics)
+        found_manifest_error = found_manifest_error ||
+            (diagnostic._code == "EMBEDDED_MATERIAL_MANIFEST_MISSING" &&
+             diagnostic._severity == Build::EBuildDiagnosticSeverity::kError);
+    Require(!legacy_strict._success && found_manifest_error, "legacy embedded material manifest fails in strict mode");
+
+    fs::remove_all(root);
+    std::cout << "PASS: BuildAssetGraph CPU-only closure, diagnostics and deterministic reports\n";
+    return 0;
+}

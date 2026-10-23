@@ -150,7 +150,7 @@ namespace Ailu::RHI::DX12
 #if !AILU_WITH_FSR
         (void) native_device;
         _impl->_error = "FSR support is disabled at build time.";
-        LOG_INFO("FSR: disabled at build time.");
+        LOG_WARNING("FSR: disabled at build time.");
         return false;
 #else
         if (native_device == nullptr)

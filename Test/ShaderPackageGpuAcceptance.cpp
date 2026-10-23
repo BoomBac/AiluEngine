@@ -1,0 +1,82 @@
+#include "PlayerApp.h"
+#include "Platform/WinWindow.h"
+#include "Render/GraphicsContext.h"
+#include "Render/ShaderArtifactCache.h"
+#include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
+#include <filesystem>
+#include <iostream>
+#include <thread>
+#include <Windows.h>
+#include <cstdlib>
+#include <crtdbg.h>
+
+using namespace Ailu;
+using namespace Ailu::Render;
+
+class PackageApplication final : public PlayerApp
+{
+public:
+    void Frame()
+    {
+        BeginFrame();
+        UpdateResources(1.0f / 60.0f);
+        UpdateLayers(1.0f / 60.0f);
+        UpdateScenes(1.0f / 60.0f);
+        PrepareRender();
+        RenderFrame();
+        RenderEditor();
+        PresentFrame();
+        EndFrame();
+        GraphicsContext::Get().WaitForGpu();
+        ImageCaptureService::Tick();
+    }
+};
+
+int main()
+{
+    _set_error_mode(_OUT_TO_STDERR);
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    PackageApplication app;
+    bool initialized = false;
+    try
+    {
+        if (app.Initialize() != 0) throw std::runtime_error("Player initialization failed");
+        initialized = true;
+        ShowWindow(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), SW_HIDE);
+        app.SetMultiThreadRendering(false);
+        if (!ShaderArtifactCache::Get().IsPackageStrict()) throw std::runtime_error("strict shader policy was not installed");
+        for (u32 frame = 0; frame < 4; ++frame) app.Frame();
+        ImageCaptureSequenceDesc desc;
+        desc._frame_count = 2;
+        desc._output_format = EImageCaptureOutputFormat::kPng;
+        desc._output_directory = (std::filesystem::path(Application::GetWorkingPath()) / L"M52Capture").wstring();
+        const auto session = ImageCaptureService::BeginSequence(desc);
+        RenderGraphCaptureSelector selector;
+        selector._pass_name = "FinalBlit";
+        selector._capture_output = true;
+        RenderGraphImageCaptureBridge::SetSelector(session, selector);
+        bool completed = false;
+        for (u32 frame = 0; frame < 120; ++frame)
+        {
+            app.Frame();
+            const auto status = ImageCaptureService::GetStatus(session);
+            if (status._state == EImageCaptureState::kFailed) throw std::runtime_error("RenderGraph capture failed");
+            if (status._state == EImageCaptureState::kCompleted) { completed = true; break; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        RenderGraphImageCaptureBridge::RemoveSelector(session);
+        if (!completed) throw std::runtime_error("RenderGraph FinalBlit capture timed out");
+        if (ShaderArtifactCache::Get().Stats()._compiled_variant_count.load() != 0) throw std::runtime_error("runtime shader compilation occurred");
+        app.Finalize();
+        initialized = false;
+        std::cout << "ShaderPackageGpuAcceptance PASS: Player initialization, FinalBlit PNG x2, zero runtime compiles, normal shutdown\n";
+        return 0;
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "FAIL: " << error.what() << '\n';
+        if (initialized) app.Finalize();
+        return 1;
+    }
+}

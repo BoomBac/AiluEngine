@@ -8,7 +8,7 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Input.h"
 
-#include <imgui.h>
+#include "Platform/Clipboard.h"
 
 namespace Ailu
 {
@@ -342,11 +342,11 @@ namespace Ailu
         }
         void Text::CopySelectedTextToClipboard() const
         {
-            if (!_is_selectable || !HasTextSelection() || ImGui::GetCurrentContext() == nullptr)
+            if (!_is_selectable || !HasTextSelection())
                 return;
             const u32 begin = std::min(_select_start, _select_end);
             const u32 end = std::max(_select_start, _select_end);
-            ImGui::SetClipboardText(_text.substr(begin, end - begin).c_str());
+            Clipboard::SetText(_text.substr(begin, end - begin));
         }
         Vector2f Text::GetAlignedTextPosition() const
         {
@@ -1405,22 +1405,20 @@ namespace Ailu
 
         void InputBlock::CopySelectedTextToClipboard() const
         {
-            if (!HasTextSelection() || ImGui::GetCurrentContext() == nullptr)
+            if (!HasTextSelection())
                 return;
             const u32 begin = std::min(_select_start, _select_end);
             const u32 end = std::max(_select_start, _select_end);
-            ImGui::SetClipboardText(_content.substr(begin, end - begin).c_str());
+            Clipboard::SetText(_content.substr(begin, end - begin));
         }
 
         void InputBlock::PasteFromClipboard()
         {
-            if (ImGui::GetCurrentContext() == nullptr)
-                return;
-            const char *clipboard_text = ImGui::GetClipboardText();
-            if (clipboard_text == nullptr || clipboard_text[0] == '\0')
+            const String clipboard_text = Clipboard::GetText();
+            if (clipboard_text.empty())
                 return;
             String pasted;
-            for (const char *character = clipboard_text; *character != '\0'; ++character)
+            for (const char *character = clipboard_text.c_str(); *character != '\0'; ++character)
                 pasted += (*character == '\r' || *character == '\n') ? ' ' : *character;
             const u32 begin = std::min(_select_start, _select_end);
             const u32 end = std::max(_select_start, _select_end);

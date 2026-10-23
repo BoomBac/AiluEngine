@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "c5b9c9e1-21a2-4c3e-9bb5-cb4d1be9a0c1",
+        "_asset_type": "Ailu::SceneManagement::Scene",
+        "_asset_name": "minimal_scene",
+        "_dependencies": []
+    },
+    "_scene_format_version": 4,
+    "_entities": []
+}

@@ -162,6 +162,14 @@ set(ANIM_MODULE
         Src/Animation/TransformTrack.cpp
         Src/Animation/Solver.cpp "Src/Animation/BlendSpace.cpp")
 set(IMNODE Ext/imnodes/imnodes.cpp Ext/imnodes/imnodes.h Ext/imnodes/imnodes_internal.h)
+if(NOT AILU_WITH_IMGUI)
+        list(FILTER PROJECT_SOURCES EXCLUDE REGEX "(^|/)(Framework/ImGui/ImGUILayer|Render/ImGuiRenderer)[.]cpp$")
+        set(IMGUI_ROOT)
+        set(IMPLOT_ROOT)
+        set(IMGUI_BACKENDS)
+        set(IMGUIZMO_SRC)
+        set(IMNODE)
+endif()
 # set(IMGUI_PLOT ${ENGINE_ROOT_PATH}/Ext/implot/implot.cpp ${ENGINE_ROOT_PATH}/Ext/implot/implot_items.cpp)
 # 禁用特定文件的预编译头
 # 使用 file(GLOB_RECURSE) 获取所有源文件
@@ -207,7 +215,10 @@ set_source_files_properties(${AILU_ENGINE_GENERATED_SOURCES}
 set(SOURCE_LIST ${PROJECT_SOURCES};${IMGUI_ROOT};${IMPLOT_ROOT};${IMGUI_BACKENDS};${IMGUIZMO_SRC};${RENDER_MODULE};${RHI_DX12};${UI_MODULE};${DDS_LOADER} ${IMGUI_PLOT} ${ANIM_MODULE}
 ${HDR_LOADER} ${MINIAUDIO_SRC} ${IMNODE} ${AILU_LUA_SOURCES} "Ext/tracy/public/TracyClient.cpp")
 
+# AiluMath owns these implementations; Engine and its consumers share the static target.
+list(FILTER SOURCE_LIST EXCLUDE REGEX "/Src/Framework/Math/(MatrixMath|Projection|QuaternionMatrix|TransformMath|Geometry)\\.cpp$")
 add_library (Engine SHARED ${SOURCE_LIST})
+target_link_libraries(Engine PUBLIC Ailu::Math)
 target_compile_definitions(Engine PRIVATE AILU_WITH_OIDN_GPU=$<BOOL:${AILU_WITH_OIDN_GPU}>)
 target_compile_definitions(Engine PRIVATE AILU_OIDN_RUNTIME_DIRECTORY="${AILU_OIDN_RUNTIME_DIRECTORY}")
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SOURCE_LIST})
@@ -223,11 +234,15 @@ target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/)
 target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Inc)
 target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext)
 target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/tracy/public)
-target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/imgui)
+if(AILU_WITH_IMGUI)
+        target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/imgui)
+endif()
 target_include_directories(Engine PUBLIC ${AILU_EXT_PACKAGES_DIR}/fbxsdk)
 target_include_directories(Engine PUBLIC ${AILU_EXT_PACKAGES_DIR}/fbxsdk/include)
-target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/ImGuizmo)
-target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/implot)
+if(AILU_WITH_IMGUI)
+        target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/ImGuizmo)
+        target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/implot)
+endif()
 target_include_directories(Engine PUBLIC ${ENGINE_ROOT_PATH}/Ext/rapidjson)
 if (AILU_WITH_STREAMLINE)
         if (NOT EXISTS "${AILU_STREAMLINE_SDK_ROOT}/include/sl.h")
@@ -279,13 +294,14 @@ target_compile_definitions(Engine PRIVATE
     UNICODE
     _UNICODE
     FBXSDK_SHARED
-    _REVERSED_Z
-    DEAR_IMGUI
     AILU_BUILD_CONFIG_NAME="$<LOWER_CASE:$<CONFIG>>"
     $<$<CONFIG:Debug>:_DEBUG>
     AILU_ENABLE_ASSERTS=$<BOOL:${AILU_ENABLE_ASSERTS}>
     AILU_ENABLE_D3D_DEBUG_LAYER=$<BOOL:${AILU_ENABLE_D3D_DEBUG_LAYER}>
     AILU_ENABLE_PIX_MARKERS=$<BOOL:${AILU_ENABLE_PIX_MARKERS}>)
+if(AILU_WITH_IMGUI)
+    target_compile_definitions(Engine PRIVATE DEAR_IMGUI)
+endif()
 
 target_compile_definitions(Engine PUBLIC
     AILU_ENABLE_ENGINE_PROFILER=$<BOOL:${AILU_ENABLE_ENGINE_PROFILER}>

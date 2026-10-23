@@ -30,6 +30,11 @@ namespace Ailu
             return _root_directory;
         }
 
+        bool IsReadOnly() const
+        {
+            return _read_only;
+        }
+
         WString AssetDirectory() const;
         WString ConfigDirectory() const;
         WString LibraryDirectory() const;
@@ -45,6 +50,7 @@ namespace Ailu
         ProjectSettings _settings;
         WString _project_file_path;
         WString _root_directory;
+        bool _read_only = false;
     };
 }
 #endif

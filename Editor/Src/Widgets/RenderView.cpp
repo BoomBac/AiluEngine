@@ -401,7 +401,7 @@ namespace Ailu
                 {
                     f32 d = _camera_controller->_base_camera_move_speed * 0.1f;
                     _camera_controller->_base_camera_move_speed += e._scroll_delta > 0.0f ? d : -d;
-                    LOG_INFO("Camera move speed: {}", _camera_controller->_base_camera_move_speed);
+                    //LOG_INFO("Camera move speed: {}", _camera_controller->_base_camera_move_speed);
                 }
             };
 

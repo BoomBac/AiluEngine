@@ -1,6 +1,9 @@
 {
-    "resourceRoot": "Engine/Res",
-    "startupScene": "WaterTest/empty_scene.almap",
+    "version": 1,
+    "assetMode": "loose_compat",
+    "engineRoot": "Data/Engine",
+    "projectRoot": "Data/Project",
+    "startupScene": "project://Scenes/minimal_scene.almap",
     "windowWidth": 1600,
     "windowHeight": 900,
     "developmentMode": false

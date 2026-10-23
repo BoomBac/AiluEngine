@@ -82,7 +82,8 @@ namespace Ailu::Render
         TIMER_BLOCK("RenderPipeline::Initialize()");
         _renderers.push_back(MakeScope<Renderer>());
         _renderers.back()->_p_cur_pipeline = this;
-        _cameras.emplace_back(Camera::sCurrent);
+        Camera *current_camera = Camera::sCurrent != nullptr ? Camera::sCurrent : Camera::GetDefaultCamera();
+        _cameras.emplace_back(current_camera);
         for (u32 frame_slot = 0u; frame_slot < _frame_res.size(); ++frame_slot)
             _frame_res[frame_slot].SetFrameSlot(frame_slot);
         _frame_res_manager = &FrameResourceManager::Get();
@@ -118,7 +119,8 @@ namespace Ailu::Render
                 Camera::sCurrent->TargetTexture(target);
             }
         }
-        _cameras.emplace_back(Camera::sCurrent);
+        Camera *current_camera = Camera::sCurrent != nullptr ? Camera::sCurrent : Camera::GetDefaultCamera();
+        _cameras.emplace_back(current_camera);
         if (_preview_camera != nullptr && _preview_target != nullptr)
         {
             const auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
@@ -180,19 +182,27 @@ namespace Ailu::Render
         auto ui_cmd = render_ui ? CommandBufferPool::Get("UI") : nullptr;
         if (render_ui)
             UI::UIRenderer::Get()->Prepare();
-        auto record_ui = [ui_cmd]() mutable
+        auto record_ui = [this, ui_cmd]() mutable
         {
             PROFILE_BLOCK_CPU("UIRender")
-            // 强制 clear 一下，backbuffer load action 默认为 dont care。
+            auto *scene_color = _present_to_window && !_targets.empty() ? _targets.front() : nullptr;
+            auto *scene_target = _present_to_window
+                ? RenderTexture::WindowBackBuffer(&Application::Get().GetWindow()) : nullptr;
+            // Initialize windows while preserving the standalone scene beneath native UI.
             for (auto *backbuffer: RenderTexture::WindowBackBuffersSnapshot())
             {
-                ui_cmd->SetRenderTarget(backbuffer);
-                ui_cmd->ClearRenderTarget(Colors::kBlack);
+                if (backbuffer == scene_target && scene_color != nullptr)
+                    ui_cmd->Blit(scene_color, backbuffer);
+                else
+                {
+                    ui_cmd->SetRenderTarget(backbuffer);
+                    ui_cmd->ClearRenderTarget(Colors::kBlack);
+                }
             }
-            UI::UIRenderer::Get()->Record(ui_cmd.get());
+            UI::UIRenderer::Get()->Record(ui_cmd.get(), scene_color, scene_target);
         };
         JobGroup ui_group;
-        const bool is_parallel_ui_record = render_ui && _renderers[0]->_is_use_render_graph;
+        const bool is_parallel_ui_record = render_ui && !_present_to_window && _renderers[0]->_is_use_render_graph;
         if (is_parallel_ui_record)
             JobSystem::Get().Dispatch(ui_group, [record_ui]() mutable { record_ui(); });
 

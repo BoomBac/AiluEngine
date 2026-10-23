@@ -1,4 +1,5 @@
 #pragma once
+#include "AssetArtifact.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include "generated/AssetCommon.gen.h"
@@ -58,6 +59,9 @@ namespace Ailu
         WString _system_path;
         const ImportSetting *_import_setting = nullptr;
         DerivedDataCache *_derived_data_cache = nullptr;
+        WString _runtime_payload_path;
+        AssetArtifactKey _runtime_artifact_key;
+        bool _has_runtime_payload = false;
         // Reload consumes an existing artifact when its key matches. Manual reimport skips that
         // lookup and rebuilds the artifact from source with the current import settings.
         bool _force_reimport = false;

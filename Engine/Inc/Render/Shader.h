@@ -292,8 +292,8 @@ namespace Ailu::Render
         static ShaderGlobalResourceSnapshot CaptureGlobalResourceSnapshot() { return s_global_res_registry.CaptureSnapshot(); }
         static ShaderPropertyId PropertyID(const String &name) { return ShaderPropertyRegistry::Get().Intern(name); }
         Shader() = default;
-        Shader(const WString &sys_path);
-        virtual ~Shader() = default;
+        Shader(const WString &sys_path, bool register_instance = true);
+        virtual ~Shader();
         virtual void Bind(RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash);
         //call this before compile
         virtual bool PreProcessShader();

@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Framework/Math/MathCommon.hpp"
+#include <cassert>
 
 namespace Ailu
 {
@@ -455,7 +456,7 @@ namespace Ailu
                 {
                     for (u8 i = 0; i < CountOf(data); i++)
                     {
-                        AL_ASSERT_MSG(other.data[i] != 0.f, "vector divide by zero commpoent!");
+                        assert(other.data[i] != 0.f && "vector divide by zero component");
                         //if (other.data[i] == 0.f) throw(std::runtime_error("vector divide by zero commpoent!"));
                         data[i] /= other.data[i];
                     }

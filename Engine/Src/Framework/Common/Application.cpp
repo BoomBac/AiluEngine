@@ -8,7 +8,9 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Framework/Common/TimeMgr.h"
+#ifdef DEAR_IMGUI
 #include "Framework/ImGui/ImGuiLayer.h"
+#endif
 #include "Platform/WinWindow.h"
 #include "UI/UIRenderer.h"
 #include "UI/UIFramework.h"
@@ -131,7 +133,13 @@ namespace Ailu
     }
     WString Application::GetAppCachePath()
     {
-        return GetWorkingPath() + L"cache/";
+        if (s_app_cache_path.empty())
+            s_app_cache_path = GetWorkingPath() + L"cache/";
+        return s_app_cache_path;
+    }
+    void Application::SetAppCachePath(const WString &app_cache_path)
+    {
+        s_app_cache_path = PathUtils::NormalizeDirectoryPath(app_cache_path);
     }
     void Application::SetEngineConfigPath(const WString &engine_config_path)
     {
@@ -207,17 +215,33 @@ namespace Ailu
         {
             ProjectManager::Init();
             auto& proj_mgr = ProjectManager::Get();
-            if (!proj_mgr.OpenProject(init_ctx._project_file_path))
+            const bool is_packaged_player = init_ctx._runtime_mode == EApplicationRuntimeMode::kPackagedPlayer;
+            const bool project_opened = is_packaged_player
+                                            ? proj_mgr.OpenRuntimeProject(init_ctx._runtime_project_root,
+                                                                          init_ctx._runtime_asset_root,
+                                                                          init_ctx._runtime_user_data_root,
+                                                                          init_ctx._runtime_startup_scene)
+                                            : proj_mgr.OpenProject(init_ctx._project_file_path);
+            if (!project_opened)
             {
-                LOG_ERROR(L"Open project {} failed!",init_ctx._project_file_path)
+                LOG_ERROR(L"Open {} project failed!", is_packaged_player ? L"runtime" : L"editor");
                 return -1;
             }
             Project& project = proj_mgr.CurrentProject();
             s_project_root_path = GetProjectRootPath();
             LOG_INFO(L"ProjectRoot: {}", s_project_root_path);
             ResourceMgr::ConfigProject(&project);
-            ResourceMgr::ConfigEngineResRoot(GetAiluRoot() + L"Engine/Res/");
-            ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
+            if (is_packaged_player)
+            {
+                ResourceMgr::ConfigEngineResRoot(init_ctx._runtime_engine_root);
+                ResourceMgr::ConfigEditorResRoot(L"");
+                ResourceMgr::ConfigRuntimeManifest(init_ctx._runtime_manifest_path);
+            }
+            else
+            {
+                ResourceMgr::ConfigEngineResRoot(GetAiluRoot() + L"Engine/Res/");
+                ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
+            }
             LoadEngineConfig();
             _is_multi_thread_rendering.store(g_engine_config.isMultiThreadRender);
             if (_graphics_mode == EApplicationGraphicsMode::kNone)
@@ -241,7 +265,7 @@ namespace Ailu
         //PushLayer(new UI::UILayer());
 #ifdef DEAR_IMGUI
         //初始化imgui gfx时要求imgui window已经初始化
-        if (_p_window != nullptr)
+        if (_p_window != nullptr && init_ctx._runtime_mode != EApplicationRuntimeMode::kPackagedPlayer)
             _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer);
 #endif// DEAR_IMGUI
         _runtime = MakeScope<EngineRuntime>();
@@ -292,7 +316,10 @@ namespace Ailu
 
     void Application::Finalize()
     {
-        if (!_is_batch_mode)
+        bool can_save_engine_config = !_is_batch_mode && !s_engine_config_path.empty();
+        if (can_save_engine_config && ProjectManager::Get().HasOpenedProject())
+            can_save_engine_config = !ProjectManager::Get().CurrentProject().IsReadOnly();
+        if (can_save_engine_config)
         {
             JsonArchive ar;
             const Type *type = EngineConfig::StaticType();
@@ -327,7 +354,6 @@ namespace Ailu
         TimeMgr::Shutdown();
         ProjectManager::Shutdown();
         ObjectRegister::Shutdown();
-        Allocator::Get().PrintLeaks();
         Allocator::Shutdown();
         s_focus_window = nullptr;
         sp_instance = nullptr;
@@ -601,11 +627,13 @@ namespace Ailu
         dispather.Dispatch<KeyPressedEvent>(BIND_EVENT_HANDLER(OnKeyDown));
         dispather.Dispatch<KeyReleasedEvent>(BIND_EVENT_HANDLER(OnKeyUp));
 #else
+#ifdef DEAR_IMGUI
         if (_p_imgui_layer != nullptr && _p_imgui_layer->ShouldBlockEngineInputEvent(e))
         {
             e.SetHandled();
             return;
         }
+#endif
         for (auto it = _layer_stack->end(); it != _layer_stack->begin();)
         {
             (*--it)->OnEvent(e);
@@ -721,11 +749,13 @@ namespace Ailu
         {
             if (e == nullptr)
                 continue;
+#ifdef DEAR_IMGUI
             if (_p_imgui_layer != nullptr && _p_imgui_layer->ShouldBlockEngineInputEvent(*e))
             {
                 e->SetHandled();
                 continue;
             }
+#endif
             for (auto it = _layer_stack->end(); it != _layer_stack->begin();)
             {
                 (*--it)->OnEvent(*e);

@@ -55,6 +55,7 @@
 #include <sstream>
 #include <limits>
 #include <filesystem>
+#include <unordered_set>
 
 namespace Ailu
 {
@@ -71,6 +72,22 @@ namespace
         return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
                                     std::chrono::steady_clock::now() - start)
                                     .count());
+    }
+
+    bool ReadBinaryFile(const WString &path, Vector<u8> &out_data)
+    {
+        std::ifstream file(path, std::ios::binary);
+        if (!file.is_open())
+            return false;
+        file.seekg(0, std::ios::end);
+        const std::streamoff size = file.tellg();
+        if (size < 0)
+            return false;
+        file.seekg(0, std::ios::beg);
+        out_data.resize(static_cast<size_t>(size));
+        if (size > 0)
+            file.read(reinterpret_cast<char *>(out_data.data()), size);
+        return file.good() || file.eof();
     }
 
     u64 CalculateMeshDependencyHash(const WString &source_system_path)
@@ -893,7 +910,29 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
     bool artifact_exists_after_store = false;
     bool native_imported = false;
     const bool has_source_fingerprint = CalculateSourceFingerprint(source_system_path, source_fingerprint);
-    if (has_source_fingerprint)
+    if (context._has_runtime_payload)
+    {
+        artifact_key = context._runtime_artifact_key;
+        artifact_path = context._runtime_payload_path;
+        artifact_loaded = ReadBinaryFile(artifact_path, artifact_data);
+        artifact_size = artifact_data.size();
+        TextureArtifact artifact;
+        artifact_deserialized = artifact_loaded &&
+                                DeserializeTextureArtifact(artifact_data, artifact_key, artifact);
+        if (artifact_deserialized)
+        {
+            tex = CreateTextureFromArtifact(artifact);
+            loaded_from_artifact = tex != nullptr;
+        }
+        artifact_data.clear();
+        if (tex == nullptr)
+        {
+            LOG_ERROR(L"Texture cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+                      context._runtime_payload_path);
+            return nullptr;
+        }
+    }
+    if (!context._has_runtime_payload && has_source_fingerprint)
     {
         artifact_key._source_hash = source_fingerprint._content_hash;
         if (context._derived_data_cache != nullptr)
@@ -928,7 +967,7 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
         }
     }
 
-    if (tex == nullptr)
+    if (tex == nullptr && !context._has_runtime_payload)
     {
         TextureArtifact artifact;
         TextureImporter importer;
@@ -1319,6 +1358,61 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     for (const String &material_guid : doc._materials)
         slot_material_guids.emplace_back(material_guid.empty() ? Guid::EmptyGuid() : Guid(material_guid));
 
+    const auto apply_doc_material_refs = [&slot_material_guids](const Ref<Mesh> &mesh)
+    {
+        if (mesh == nullptr)
+            return;
+        for (u16 slot = 0u; slot < slot_material_guids.size() && slot < mesh->GetCacheMaterials().size(); ++slot)
+            mesh->SetCacheMaterialAssetGuid(slot, slot_material_guids[slot]);
+    };
+
+    if (context._has_runtime_payload)
+    {
+        Vector<u8> payload;
+        MeshArtifact artifact;
+        if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
+            !DeserializeMeshArtifact(payload, context._runtime_artifact_key, artifact))
+        {
+            LOG_ERROR(L"Mesh cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+                      context._runtime_payload_path);
+            return nullptr;
+        }
+
+        Ref<Mesh> mesh = CreateMeshFromArtifact(artifact);
+        if (mesh == nullptr)
+        {
+            LOG_ERROR(L"Mesh cooked payload created no runtime mesh: asset_path={}, payload_path={}", context._asset_path,
+                      context._runtime_payload_path);
+            return nullptr;
+        }
+        apply_doc_material_refs(mesh);
+        if (!doc._skeleton.IsEmpty())
+        {
+            Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
+            if (skeleton_asset == nullptr)
+                skeleton_asset = context._resource_mgr->Load<SkeletonAsset>(doc._skeleton);
+            auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get());
+            if (skeleton_mesh == nullptr)
+            {
+                LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", ToChar(context._asset_path),
+                          doc._skeleton.ToString());
+                return nullptr;
+            }
+            skeleton_mesh->SetSkeletonAsset(doc._skeleton, std::move(skeleton_asset));
+        }
+        mesh->Apply();
+        const bool is_skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get()) != nullptr;
+        auto asset = MakeScope<Asset>(Guid(doc._header._guid), Mesh::StaticType(), context._asset_path);
+        asset->_asset_type = is_skeleton_mesh ? static_cast<const Type *>(SkeletonMesh::StaticType())
+                                              : static_cast<const Type *>(Mesh::StaticType());
+        asset->_external_asset_path = file;
+        asset->_artifact_key = context._runtime_artifact_key;
+        asset->_p_obj = mesh;
+        asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+        context._resource_mgr->CreateAndRegisterEmbeddedMaterial(mesh.get(), slot_material_guids);
+        return asset;
+    }
+
     const WString source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
     // Durable procedural mesh source, independent of disposable DDC and external DCC files.
     if (std::filesystem::path(source_system_path).extension() == L".almesh")
@@ -1385,15 +1479,10 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     }
 
     // 文档是材质引用的权威来源：写回 cache materials，避免重新导入或重建 artifact 时丢掉引用
-    const auto apply_doc_material_refs = [&slot_material_guids, &mesh_list]()
+    const auto apply_doc_material_refs_to_list = [&apply_doc_material_refs, &mesh_list]()
     {
         for (const Ref<Mesh> &mesh : mesh_list)
-        {
-            if (mesh == nullptr)
-                continue;
-            for (u16 slot = 0u; slot < slot_material_guids.size() && slot < mesh->GetCacheMaterials().size(); ++slot)
-                mesh->SetCacheMaterialAssetGuid(slot, slot_material_guids[slot]);
-        }
+            apply_doc_material_refs(mesh);
     };
 
     if (!loaded_from_artifact)
@@ -1402,7 +1491,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         const auto native_import_start = std::chrono::steady_clock::now();
         mesh_list = std::move(context._resource_mgr->LoadExternalMesh(resolved_file, setting, clips));
         native_import_us = ElapsedMicroseconds(native_import_start);
-        apply_doc_material_refs();
+        apply_doc_material_refs_to_list();
         if (!mesh_list.empty() && artifact_key._source_hash != 0u && context._derived_data_cache != nullptr)
         {
             const auto artifact_write_start = std::chrono::steady_clock::now();
@@ -1419,7 +1508,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     }
     if (mesh_list.empty())
         return nullptr;
-    apply_doc_material_refs();
+    apply_doc_material_refs_to_list();
     if (!doc._skeleton.IsEmpty())
     {
         Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
@@ -1474,16 +1563,39 @@ Scope<Asset> MeshAssetHandler::Load(const AssetLoadContext &context)
 static void CollectMeshMaterialRefs(const Render::Mesh *mesh, MeshAssetDocument &doc)
 {
     doc._materials.clear();
+    doc._embedded_materials.clear();
     if (mesh == nullptr)
         return;
 
-    for (const auto &material_info : mesh->GetCacheMaterials())
+    std::unordered_set<String> embedded_material_ids;
+    const auto &cached_materials = mesh->GetCacheMaterials();
+    for (u32 index = 0u; index < cached_materials.size(); ++index)
     {
+        const auto &material_info = cached_materials[index];
         doc._materials.emplace_back(material_info._asset_guid.IsEmpty()
                                         ? String{}
                                         : material_info._asset_guid.ToString());
         if (material_info._asset_guid.IsEmpty())
+        {
+            const String local_id = Render::GetImportedMaterialLocalId(material_info);
+            if (!embedded_material_ids.emplace(local_id).second)
+                continue;
+            MeshEmbeddedMaterialDocument &embedded = doc._embedded_materials.emplace_back();
+            embedded._local_id = local_id;
+            embedded._slot = static_cast<u16>(index);
+            embedded._name = material_info._name;
+            embedded._source_id = material_info._source_id;
+            embedded._diffuse = material_info._diffuse;
+            embedded._specular = material_info._specular;
+            embedded._emissive = material_info._emissive;
+            embedded._roughness = material_info._roughness;
+            for (const String &texture_path : material_info._textures)
+            {
+                if (!texture_path.empty())
+                    embedded._texture_paths.emplace_back(texture_path);
+            }
             continue;
+        }
         const bool already_added = std::any_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
                                                [&material_info](const AssetDependency &dependency)
                                                {
@@ -2334,6 +2446,32 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
     const bool has_source_fingerprint = CalculateSourceFingerprint(sys_path, source_fingerprint);
     if (has_source_fingerprint)
         artifact_key._source_hash = source_fingerprint._content_hash;
+
+    if (context._has_runtime_payload)
+    {
+        Vector<u8> payload;
+        AnimationClipArtifact artifact;
+        if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
+            !DeserializeAnimationClipArtifact(payload, context._runtime_artifact_key, artifact))
+        {
+            LOG_ERROR(L"Animation cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+                      context._runtime_payload_path);
+            return nullptr;
+        }
+        Ref<AnimationClip> loaded_clip = CreateAnimationClipFromArtifact(artifact);
+        if (loaded_clip == nullptr)
+        {
+            LOG_ERROR(L"Animation cooked payload created no runtime clip: asset_path={}, payload_path={}", context._asset_path,
+                      context._runtime_payload_path);
+            return nullptr;
+        }
+        auto asset = MakeScope<Asset>(Guid(header._guid), AnimationClip::StaticType(), context._asset_path);
+        asset->_artifact_key = context._runtime_artifact_key;
+        asset->_p_obj = loaded_clip;
+        asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
+        AnimationClipLibrary::AddClip(loaded_clip);
+        return asset;
+    }
 
     if (!context._force_reimport && has_header && has_source_fingerprint && context._derived_data_cache != nullptr)
     {

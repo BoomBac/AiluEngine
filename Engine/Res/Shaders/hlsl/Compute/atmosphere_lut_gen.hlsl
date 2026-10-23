@@ -205,7 +205,8 @@ float3 raymarchScattering(float3 pos,
         // Integrated scattering within path segment.
         float3 scatteringIntegral = (inScattering - inScattering * sampleTransmittance) / extinction;
 
-        lum += saturate(scatteringIntegral*transmittance);
+        //lum += saturate(scatteringIntegral*transmittance);
+        lum += scatteringIntegral*transmittance;
         
         transmittance *= sampleTransmittance;
     }
@@ -258,5 +259,5 @@ void SkyLightGen (CSInput input)
     float groundDist = rayIntersectSphere(viewPos, rayDir, groundRadiusMM);
     float tMax = (groundDist < 0.0) ? atmoDist : groundDist;
     float3 lum = raymarchScattering(viewPos, rayDir, sunDir, tMax, (float)numScatteringSteps);
-    _SkyLightLUT[input.DispatchThreadID.xy] = saturate(float4(lum,1.0f));
+    _SkyLightLUT[input.DispatchThreadID.xy] = float4(lum,1.0f);
 }

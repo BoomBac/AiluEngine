@@ -203,6 +203,8 @@ namespace Ailu
             bool _derived_data_ready = false;
         };
 
+        AILU_API String GetImportedMaterialLocalId(const Mesh::ImportedMaterialInfo &material);
+
         ACLASS()
         class AILU_API SkeletonMesh : public Mesh
         {

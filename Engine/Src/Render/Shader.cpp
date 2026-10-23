@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <regex>
+#include "Render/ShaderArtifactCache.h"
 
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Common/ResourceMgr.h"
@@ -254,7 +255,7 @@ namespace Ailu::Render
         }
     }
 
-    Shader::Shader(const WString &sys_path)
+    Shader::Shader(const WString &sys_path, bool register_instance)
     {
         
         _src_file_path = sys_path;
@@ -267,7 +268,12 @@ namespace Ailu::Render
             p._geom_src_file = _src_file_path;
         }
         _id = s_global_shader_unique_id++;
-        s_all_shaders.insert(this);
+        if (register_instance) s_all_shaders.insert(this);
+    }
+
+    Shader::~Shader()
+    {
+        s_all_shaders.erase(this);
     }
 
     void Shader::Bind(RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash)
@@ -700,7 +706,21 @@ namespace Ailu::Render
         String line{};
         u32 line_count = 0;
         auto sys_path = ToChar(_src_file_path);
-        lines = ReadFileToLines(sys_path, line_count, "//info begin", "//info end");
+        if (ShaderArtifactCache::Get().IsPackageStrict())
+        {
+            std::istringstream metadata(ShaderArtifactCache::Get().ReadPackageMetadata(_src_file_path));
+            bool active = false;
+            while (std::getline(metadata, line))
+            {
+                line = StringUtils::Trim(line);
+                if (line == "//info end") break;
+                if (active) lines.emplace_back(line);
+                if (line == "//info begin") active = true;
+            }
+            line_count = static_cast<u32>(lines.size());
+        }
+        else
+            lines = ReadFileToLines(sys_path, line_count, "//info begin", "//info end");
         if (line_count > 0)
         {
             auto pass_blocks = ExtractPassBlocks(lines);
@@ -1513,7 +1533,7 @@ namespace Ailu::Render
     bool ComputeShader::Compile(EShaderCompilePolicy policy)
     {
         _is_compiling.store(true);
-        if (!FileManager::Exist(_src_file_path))
+        if (!ShaderArtifactCache::Get().IsPackageStrict() && !FileManager::Exist(_src_file_path))
         {
             LOG_ERROR(L"ComputeShader::Compile: source:{} not exist!", _src_file_path);
             return false;
@@ -1867,7 +1887,10 @@ namespace Ailu::Render
         auto previous_kernels = std::move(_kernels);
         auto previous_variant_state = std::move(_variant_state);
         String data;
-        FileManager::ReadFile(_src_file_path, data);
+        if (ShaderArtifactCache::Get().IsPackageStrict())
+            data = ShaderArtifactCache::Get().ReadPackageMetadata(_src_file_path);
+        else
+            FileManager::ReadFile(_src_file_path, data);
         auto lines = su::Split(data, "\n");
         _kernels.clear();
         _variant_state.clear();

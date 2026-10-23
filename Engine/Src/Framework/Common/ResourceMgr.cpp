@@ -1,4 +1,7 @@
 #include "Framework/Common/ResourceMgr.h"
+
+#include "BuildPipeline/PackageManifest.h"
+#include "Render/ShaderArtifactCache.h"
 #include "Assets/AssetRef.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
@@ -78,13 +81,7 @@ namespace Ailu
 
 		String GetEmbeddedMaterialKey(const Mesh::ImportedMaterialInfo &material)
 		{
-			if (material._source_id != 0u)
-				return std::format("source:{}", material._source_id);
-			return std::format("value:{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-				material._name, material._textures[0], material._textures[1], material._textures[2],
-				material._textures[3], material._textures[4], material._diffuse.r, material._diffuse.g,
-				material._diffuse.b, material._diffuse.a, material._emissive.r, material._emissive.g,
-				material._emissive.b, material._emissive.a, material._roughness);
+			return Render::GetImportedMaterialLocalId(material);
 		}
 
 		std::optional<EMeshLoader> ResolveMeshLoader(const WString &path)
@@ -528,12 +525,14 @@ namespace Ailu
 	{
 		TimerBlock b("-----------------------------------------------------------ResourceMgr::Initialize");
 		_cpu_only = cpu_only;
+		Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
+		const bool read_only_project = ProjectManager::Get().HasOpenedProject() && ProjectManager::Get().CurrentProject().IsReadOnly();
 		AssetReferenceRuntime::SetHandleResolver([](const Guid &guid)
 		{
 			return ResourceMgr::Get().GetOrCreateAssetHandle<Object>(guid);
 		});
 		AL_ASSERT(!s_engine_res_root_path.empty());
-		if (!_cpu_only)
+		if (!_cpu_only && !read_only_project)
 			_derived_data_cache = MakeScope<DerivedDataCache>(s_project_library_root_path);
 		FileManager::SetCurPath(s_engine_res_root_path);
 		_lut_global_resources_by_type[Material::StaticType()] = {};
@@ -561,13 +560,16 @@ namespace Ailu
 			s_engine_res_root_path + L"assetdb.alasset",
 			true
 		});
-		_asset_domains.emplace_back(AssetMountDesc{
-			EAssetDomain::kEditor,
-			kPathScheme[1],
-			s_editor_res_root_path,
-			s_editor_res_root_path + L"assetdb.alasset",
-			true
-		});
+		if (!read_only_project)
+		{
+			_asset_domains.emplace_back(AssetMountDesc{
+				EAssetDomain::kEditor,
+				kPathScheme[1],
+				s_editor_res_root_path,
+				s_editor_res_root_path + L"assetdb.alasset",
+				true
+			});
+		}
 		_asset_domains.emplace_back(AssetMountDesc{
 			EAssetDomain::kProject,
 			kPathScheme[2],
@@ -575,9 +577,13 @@ namespace Ailu
 			s_project_asset_database_path,
 			true
 		});
-		LoadAssetDB(_asset_domains[0]);
-		LoadAssetDB(_asset_domains[1]);
-		LoadAssetDB(_asset_domains[2]);
+		if (!s_runtime_manifest_path.empty())
+			LoadRuntimeManifest(s_runtime_manifest_path);
+		else
+		{
+			for (const auto &domain: _asset_domains)
+				LoadAssetDB(domain);
+		}
 		if (ShouldInjectInitializationFailure("after_asset_database"))
 			return InitializationFailure("after_asset_database");
 		Vector<Guid> live_asset_guids;
@@ -849,6 +855,11 @@ namespace Ailu
 		}
 		//_default_font = Font::Create(GetResSysPath(L"Fonts/Open_Sans/open_sans_regular_65.fnt"));
 		_default_font = Font::Create(GetResSysPath(L"Fonts/msdf/Open_Sans/atlas.png"), GetResSysPath(L"Fonts/msdf/Open_Sans/atlas.json"));
+		if (!_default_font)
+		{
+			LOG_ERROR("ResourceMgr initialization requires the native UI MSDF font atlas");
+			return -1;
+		}
 		for (auto &p: _default_font->_pages)
 		{
 			auto setting = TextureImportSetting::Default();
@@ -864,6 +875,8 @@ namespace Ailu
 
         void ResourceMgr::Finalize()
         {
+		if (ProjectManager::Get().HasOpenedProject() && ProjectManager::Get().CurrentProject().IsReadOnly())
+			return;
 		_is_watching_directory = false;
 		if (Application::Instance() == nullptr || !Application::Get().IsBatchMode())
 		{
@@ -916,6 +929,7 @@ namespace Ailu
                 _sub_assets.clear();
                 _sub_asset_guids.clear();
                 _sub_asset_locations.clear();
+                 _runtime_cooked_payloads.clear();
                 _asset_registry.Clear();
                 _object_to_asset.clear();
                 _asset_looktable.clear();
@@ -1044,6 +1058,13 @@ namespace Ailu
 		ctx._system_path = GetResSysPath(asset->_asset_path);
                 ctx._import_setting = GetImportSetting(asset->_asset_path);
                 ctx._derived_data_cache = _derived_data_cache.get();
+                 RuntimeCookedPayload runtime_payload;
+                 if (GetRuntimeCookedPayload(asset->GetGuid(), runtime_payload))
+                 {
+                         ctx._runtime_payload_path = runtime_payload._path;
+                         ctx._runtime_artifact_key = runtime_payload._artifact_key;
+                         ctx._has_runtime_payload = true;
+                 }
                 ctx._force_reimport = force_reimport;
 		AssetDocumentHeader header;
 		const bool has_header = LoadAssetDocumentHeader(ctx._system_path, header);
@@ -1260,6 +1281,20 @@ namespace Ailu
 	{
 		s_engine_res_root_path = PathUtils::NormalizeDirectoryPath(root);
 	}
+	void ResourceMgr::ConfigRuntimeManifest(const WString &path)
+	{
+		s_runtime_manifest_path = path.empty() ? WString{} : PathUtils::FormatFilePath(path);
+	}
+
+        bool ResourceMgr::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
+        {
+                const auto iter = _runtime_cooked_payloads.find(guid);
+                if (iter == _runtime_cooked_payloads.end())
+                        return false;
+                out_payload = iter->second;
+                return true;
+        }
+
 
 	Ref<Shader> ResourceMgr::LoadExternalShader(const WString &asset_path)
 	{
@@ -1594,6 +1629,13 @@ namespace Ailu
 		load_ctx._system_path = sys_path;
 		load_ctx._import_setting = settings;
 		load_ctx._derived_data_cache = _derived_data_cache.get();
+                RuntimeCookedPayload runtime_payload;
+                if (GetRuntimeCookedPayload(Guid(header._guid), runtime_payload))
+                {
+                        load_ctx._runtime_payload_path = runtime_payload._path;
+                        load_ctx._runtime_artifact_key = runtime_payload._artifact_key;
+                        load_ctx._has_runtime_payload = true;
+                }
 		if (type == StaticClass<Render::Texture2D>() &&
 			dynamic_cast<const TextureImportSetting *>(load_ctx._import_setting) == nullptr)
 			load_ctx._import_setting = &TextureImportSetting::Default();
@@ -1960,7 +2002,48 @@ namespace Ailu
 		ar.EndObject();
 	}
 
-	void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
+
+	void ResourceMgr::LoadRuntimeManifest(const WString &manifest_path)
+	{
+		Build::PackageManifest manifest;
+		String error;
+		if (!Build::PackageManifestReader::Load(manifest_path, PathUtils::Parent(manifest_path), manifest, error))
+		{
+			throw std::runtime_error("RUNTIME_MANIFEST_INVALID: " + error);
+		}
+		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, PathUtils::Parent(manifest_path));
+		_runtime_cooked_payloads.clear();
+		for (const auto &record : manifest._assets)
+		{
+			const Type *asset_type = FindAssetType(ToWChar(record._type));
+			auto asset = MakeScope<Asset>(record._guid, asset_type, record._logical_path);
+			asset->Name(ToChar(PathUtils::GetFileName(record._logical_path).c_str()));
+			asset->_domain = record._domain;
+			Asset *registered_asset = RegisterAsset(std::move(asset));
+			if (record._has_artifact_key)
+			{
+				const auto cooked_file = std::find_if(record._files.begin(), record._files.end(),
+				                                      [](const Build::PackageFileRecord &file)
+				                                      { return file._role == "cooked"; });
+				if (cooked_file != record._files.end())
+				{
+					RuntimeCookedPayload payload;
+					payload._path = Build::PackageManifestReader::ResolveDataPath(
+					    PathUtils::Parent(manifest_path), cooked_file->_path);
+					payload._artifact_key = record._artifact_key;
+					payload._type = record._format == "cooked-texture-v1"
+					    ? EAssetArtifactType::kTexture
+					    : record._format == "cooked-mesh-v1" ? EAssetArtifactType::kMesh
+					                                          : EAssetArtifactType::kAnimationClip;
+					if (!payload._path.empty())
+						_runtime_cooked_payloads.emplace(record._guid, std::move(payload));
+				}
+			}
+			if (registered_asset != nullptr && registered_asset->_asset_type == SpriteAtlas::StaticType())
+				IndexSubAssets(registered_asset, GetResSysPath(registered_asset->_asset_path));
+		}
+	}
+void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 	{
 		if (owner == nullptr)
 			return;
@@ -2007,8 +2090,13 @@ namespace Ailu
 			if (!registered_material_keys.emplace(GetEmbeddedMaterialKey(cached_material)).second)
 				continue;
 
-			const Guid material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), index));
+			const String material_local_id = GetEmbeddedMaterialKey(cached_material);
+			const Guid material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), material_local_id));
 			const String material_name = std::format("{}/Material[{}]/{}", mesh->Name(), index, cached_material._name);
+			// Keep the previous slot-based identity loadable for already serialized references.
+			const Guid legacy_material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), index));
+			if (legacy_material_guid != material_guid)
+				RegisterSubAsset(owner, legacy_material_guid, material, material_name);
 			RegisterSubAsset(owner, material_guid, material, material_name);
 		}
 	}

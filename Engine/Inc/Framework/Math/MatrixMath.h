@@ -30,15 +30,15 @@ namespace Ailu
             return temp;
         }
 
-        AILU_API float MatrixDeterminat(Matrix3x3f matrix);
+        float MatrixDeterminat(Matrix3x3f matrix);
         //The floating point type will have a small deviation from the library implementation,
         //in addition there is a +-0 problem
-        AILU_API float MatrixDeterminat(const Matrix4x4f &matrix);
-        AILU_API const Matrix4x4f &BuildIdentityMatrix();
-        AILU_API void BuildIdentityMatrix(Matrix4x4f &matrix);
-        [[nodiscard]] AILU_API Matrix4x4f MatrixInverse(const Matrix4x4f &mat);
+        float MatrixDeterminat(const Matrix4x4f &matrix);
+        const Matrix4x4f &BuildIdentityMatrix();
+        void BuildIdentityMatrix(Matrix4x4f &matrix);
+        [[nodiscard]] Matrix4x4f MatrixInverse(const Matrix4x4f &mat);
         //The matrix is first inverted and then transposed to obtain the matrix with the correct transformation normals
-        AILU_API Matrix4x4f MatrixInverseTanspose(const Matrix4x4f &mat);
+        Matrix4x4f MatrixInverseTanspose(const Matrix4x4f &mat);
     }
 #pragma warning(pop)
 }

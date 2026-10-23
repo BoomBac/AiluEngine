@@ -1,4 +1,4 @@
-﻿#include "Render/GraphicsContext.h"
+#include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DContext.h"
@@ -6,7 +6,10 @@
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/Texture.h"
 #include "Render/FrameResource.h"
+#ifdef DEAR_IMGUI
 #include "Render/ImGuiRenderer.h"
+#include "Ext/imgui/imgui.h"
+#endif
 #include "pch.h"
 #include <Render/CommandBuffer.h>
 
@@ -27,8 +30,10 @@ namespace Ailu::Render
 		GraphicsPipelineStateMgr::Init();
         ConstBufferPool::Init();
         FrameResourceManager::Init();
-        if (!Application::Get().IsOffscreen())
+#ifdef DEAR_IMGUI
+        if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Init();
+#endif
 	}
     void GraphicsContext::FinalizeGlobalContext()
     {
@@ -40,8 +45,10 @@ namespace Ailu::Render
             g_pGfxContext->WaitForGpu();
         }
         CommandBufferPool::ReleaseAll();
+#ifdef DEAR_IMGUI
         if (!Application::Get().IsOffscreen())
             ImGuiRenderer::Shutdown();
+#endif
         ConstBufferPool::ShutDown();
 		GraphicsPipelineStateMgr::Shutdown();
         RHICommandBufferPool::Shutdown();

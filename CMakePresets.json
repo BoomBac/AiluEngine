@@ -47,7 +47,10 @@
       "displayName": "Ailu Player Debug",
       "inherits": "debug",
       "cacheVariables": {
-        "AILU_BUILD_PLAYER": "ON"
+        "AILU_BUILD_PLAYER": "ON",
+        "AILU_BUILD_EDITOR": "OFF",
+        "AILU_WITH_IMGUI": "OFF",
+        "AiluBuildPath": "F:/AiluEngine/artifacts/player"
       }
     },
     {
@@ -55,7 +58,10 @@
       "displayName": "Ailu Player Release",
       "inherits": "release",
       "cacheVariables": {
-        "AILU_BUILD_PLAYER": "ON"
+        "AILU_BUILD_PLAYER": "ON",
+        "AILU_BUILD_EDITOR": "OFF",
+        "AILU_WITH_IMGUI": "OFF",
+        "AiluBuildPath": "F:/AiluEngine/artifacts/player"
       }
     },
     {

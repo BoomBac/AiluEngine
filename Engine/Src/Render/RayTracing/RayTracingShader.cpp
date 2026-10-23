@@ -1,3 +1,4 @@
+#include "Render/ShaderArtifactCache.h"
 #include "Render/RayTracing/RayTracingShader.h"
 #include "Render/Buffer.h"
 #include "Render/CoreType.h"
@@ -322,7 +323,9 @@ namespace Ailu::Render
     bool RayTracingShader::PreprocessVariants()
     {
         String source;
-        if (!FileManager::ReadFile(_src_file_path, source))
+        if (ShaderArtifactCache::Get().IsPackageStrict())
+            source = ShaderArtifactCache::Get().ReadPackageMetadata(_src_file_path);
+        else if (!FileManager::ReadFile(_src_file_path, source))
             return false;
         Vector<std::set<String>> keyword_groups;
         for (const auto &line : su::Split(source, "\n"))

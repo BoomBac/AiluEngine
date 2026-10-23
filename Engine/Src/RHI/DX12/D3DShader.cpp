@@ -17,6 +17,8 @@
 #include "Render/ShaderArtifactCache.h"
 #include "Render/ShaderDependencyPath.h"
 
+#include <chrono>
+
 #define SHADER_DXC 1
 
 namespace Ailu::RHI::DX12
@@ -78,7 +80,7 @@ namespace Ailu::RHI::DX12
     static Render::ShaderArtifactKey BuildShaderArtifactKey(Render::EShaderArtifactType type, const WString &source_path,
                                                              const String &pass_or_kernel_name, u16 index,
                                                              ShaderVariantHash variant_hash, const String &shader_model,
-                                                             const Vector<D3D_SHADER_MACRO> &macros)
+                                                             const Vector<D3D_SHADER_MACRO> &macros, Render::EShaderCompileMode compile_mode = Render::kRuntimeShaderCompileMode)
     {
         auto shader_macros = ConvertShaderMacros(macros);
         shader_macros.emplace_back(Render::ShaderMacro{"SHADER_DXC", "1"});
@@ -97,10 +99,34 @@ namespace Ailu::RHI::DX12
         key._shader_artifact_version = Render::kShaderArtifactVersion;
         key._shader_abi_version = Render::kShaderAbiVersion;
         key._compiler_version = Render::kDxcCompilerVersion;
+        if (compile_mode == Render::EShaderCompileMode::kRelease)
+        {
+            wchar_t compiler_path[32768]{};
+            if (GetModuleFileNameW(GetModuleHandleW(L"dxcompiler.dll"), compiler_path, 32768))
+                shader_macros.push_back({"AILU_DXC_CONTENT_HASH", std::to_string(Render::ShaderFileFingerprintCache::Get().GetContentHash(compiler_path))});
+        }
         key._compile_config_hash = Render::HashCompileConfig(key._backend, shader_model,
-                                                              Render::kRuntimeShaderCompileMode,
+                                                              compile_mode,
                                                               shader_macros);
         return key;
+    }
+
+    template<typename Artifact>
+    static bool ExportCookedArtifact(const Render::ShaderArtifactKey &key, Artifact artifact, Vector<Render::CookedShaderVariant> &cooked)
+    {
+        Render::CookedShaderVariant output;
+        output._key = key;
+        for (const auto &dependency : artifact._dependencies)
+            output._key._compile_config_hash = (output._key._compile_config_hash ^ dependency._content_hash) * 1099511628211ull;
+        artifact._header._artifact_key = output._key.Hash();
+        artifact._dependencies.clear();
+        artifact._header._dependency_count = 0;
+        artifact._header._source_fingerprint = 0;
+        for (auto &binding : artifact._bindings) binding._property_id = Render::kInvalidShaderPropertyId;
+        std::sort(artifact._bindings.begin(), artifact._bindings.end(), [](const auto &left, const auto &right) { return left._name < right._name; });
+        if (!Render::ShaderArtifactSerializer::Serialize(artifact, output._bytes)) return false;
+        cooked.push_back(std::move(output));
+        return true;
     }
 
     static Render::ShaderResourceBindingArtifact MakeBindingArtifact(const String &name,
@@ -462,9 +488,20 @@ namespace Ailu::RHI::DX12
 #pragma endregion
 
 #pragma region D3DShader
-    D3DShader::D3DShader(const WString &sys_path) : Shader(sys_path)
+    D3DShader::D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked) : Shader(sys_path, cooked == nullptr), _cooked(cooked)
     {
-        Compile();
+        if (_cooked == nullptr)
+        {
+            if (!Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
+                throw std::runtime_error("PACKAGE_SHADER_VARIANT_FAILED: " + ToChar(sys_path));
+        }
+        else
+        {
+            for (u16 index = 0; index < _passes.size(); ++index)
+                for (const auto &[variant, value] : _passes[index]._variants)
+                    if (!RHICompileImpl(index, variant, Render::EShaderCompilePolicy::kUseArtifact))
+                        throw std::runtime_error("SHADER_COOK_FAILED: " + ToChar(sys_path));
+        }
     }
     D3DShader::~D3DShader()
     {
@@ -479,8 +516,8 @@ namespace Ailu::RHI::DX12
         AL_ASSERT(_pass_elements[pass_index]._variants.contains(variant_hash));
         D3D12_FEATURE_DATA_ROOT_SIGNATURE featureData = {};
         featureData.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_1;
-        auto device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
-        if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &featureData, sizeof(featureData)))) { featureData.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0; }
+        auto device = _cooked == nullptr ? static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice() : nullptr;
+        if (device != nullptr && FAILED(device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &featureData, sizeof(featureData)))) { featureData.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0; }
         CD3DX12_DESCRIPTOR_RANGE1 ranges[32]{};
         auto& rootParameters = _pass_elements[pass_index]._variants[variant_hash]._root_parameters;
         rootParameters.resize(32);
@@ -618,6 +655,8 @@ namespace Ailu::RHI::DX12
         std::memcpy(signature_bytes.data(), signature->GetBufferPointer(), signature_bytes.size());
         if (serialized_signature != nullptr)
             *serialized_signature = signature_bytes;
+        if (_cooked != nullptr)
+            return;
         const u64 signature_hash = Render::HashArtifactBytes(signature_bytes);
         _pass_elements[pass_index]._variants[variant_hash]._p_sig =
             D3DRootSignaturePool::Get().GetOrCreate(signature_hash, signature_bytes);
@@ -626,7 +665,8 @@ namespace Ailu::RHI::DX12
 
     bool D3DShader::RHICompileImpl(u16 pass_index, ShaderVariantHash variant_hash, Render::EShaderCompilePolicy policy)
     {
-        const bool is_load_cache = policy == Render::EShaderCompilePolicy::kUseArtifact;
+        const bool is_load_cache = _cooked == nullptr && policy == Render::EShaderCompilePolicy::kUseArtifact;
+        const auto compile_mode = _cooked != nullptr ? Render::EShaderCompileMode::kRelease : Render::kRuntimeShaderCompileMode;
         if (pass_index >= _passes.size() || !_passes[pass_index]._variants.contains(variant_hash))
             return false;
         if (!_is_pass_elements_init.load())
@@ -638,16 +678,20 @@ namespace Ailu::RHI::DX12
         auto &pass = _passes[pass_index];
         const auto keyword_defines = ConstructVariantMarcos(pass._variants[variant_hash]._active_keywords);
         const auto key = BuildShaderArtifactKey(Render::EShaderArtifactType::kGraphics, _src_file_path, pass._name,
-                                                pass_index, variant_hash, "vs6.1|ps6.1|gs6.1", keyword_defines);
+                                                pass_index, variant_hash, "vs6.1|ps6.1|gs6.1", keyword_defines, compile_mode);
         auto &artifact_cache = Render::ShaderArtifactCache::Get();
         Render::GraphicsShaderVariantArtifact artifact;
         Render::EShaderArtifactInvalidReason reason = Render::EShaderArtifactInvalidReason::kNone;
+        if (_cooked != nullptr && artifact_cache.Load(key, artifact, &reason))
+            return ExportCookedArtifact(key, artifact, *_cooked);
         if (is_load_cache && artifact_cache.Load(key, artifact, &reason) && HydrateGraphicsVariant(pass_index, variant_hash, artifact))
         {
             LOG_MODULE_DEBUG(ELogModule::kShader, "ShaderVariant READY shader={} pass={} variant={} source=artifact reason={}", _name, pass_index,
                      variant_hash, Render::ShaderArtifactInvalidReasonToString(reason));
             return true;
         }
+        if (artifact_cache.IsPackageStrict())
+            throw std::runtime_error("PACKAGE_SHADER_VARIANT_MISSING_OR_CORRUPT: " + key._source_path + ":" + key._pass_or_kernel_name + ":" + std::to_string(variant_hash));
         if (is_load_cache && artifact_cache.WaitForCompile(key) &&
             artifact_cache.Load(key, artifact, &reason) && HydrateGraphicsVariant(pass_index, variant_hash, artifact))
         {
@@ -676,12 +720,12 @@ namespace Ailu::RHI::DX12
                 bool compile_succeed = true;
 #ifdef SHADER_DXC
                 compile_succeed &= CreateFromFileDXC(pass._vert_src_file, pass._vert_entry, RenderConstants::kVSModel_6_1,
-                                                      keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false);
+                                                      keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false, compile_mode);
                 compile_succeed &= CreateFromFileDXC(pass._pixel_src_file, pass._pixel_entry, RenderConstants::kPSModel_6_1,
-                                                      keyword_defines, tmp_p_pblob, tmp_p_preflect, dependency_files, false);
+                                                      keyword_defines, tmp_p_pblob, tmp_p_preflect, dependency_files, false, compile_mode);
                 if (!pass._geometry_entry.empty())
                     compile_succeed &= CreateFromFileDXC(pass._geom_src_file, pass._geometry_entry, RenderConstants::kGSModel_6_1,
-                                                          keyword_defines, tmp_p_gblob, tmp_p_greflect, dependency_files, false);
+                                                          keyword_defines, tmp_p_gblob, tmp_p_greflect, dependency_files, false, compile_mode);
 #else
                 compile_succeed &= CreateFromFileFXC(pass._vert_src_file, pass._vert_entry, RenderConstants::kVSModel_5_0,
                                                       keyword_defines, tmp_p_vblob, tmp_p_vreflect, dependency_files, false);
@@ -709,6 +753,8 @@ namespace Ailu::RHI::DX12
                     new_artifact._header._artifact_key = key.Hash();
                     new_artifact._root_signature_hash = Render::HashArtifactBytes(new_artifact._root_signature_blob);
                     artifact_cache.Store(key, new_artifact);
+                    if (_cooked != nullptr && !ExportCookedArtifact(key, new_artifact, *_cooked))
+                        throw std::runtime_error("SHADER_COOK_SERIALIZE_FAILED");
                     ++artifact_cache.Stats()._compiled_variant_count;
                     succeed = true;
                 }
@@ -948,9 +994,20 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DComputeShader
     //-------------------------------------------------------------------------------D3DComputeShader---------------------------------------------------------------------------
-    D3DComputeShader::D3DComputeShader(const WString &sys_path) : ComputeShader(sys_path)
+    D3DComputeShader::D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked) : ComputeShader(sys_path), _cooked(cooked)
     {
-        Compile();
+        if (_cooked == nullptr)
+        {
+            if (!Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
+                throw std::runtime_error("PACKAGE_SHADER_VARIANT_FAILED: " + ToChar(sys_path));
+        }
+        else
+        {
+            for (u16 index = 0; index < _kernels.size(); ++index)
+                for (const auto &[variant, value] : _kernels[index]._variants)
+                    if (!RHICompileImpl(index, variant, Render::EShaderCompilePolicy::kUseArtifact))
+                        throw std::runtime_error("SHADER_COOK_FAILED: " + ToChar(sys_path));
+        }
     }
 
     void D3DComputeShader::Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel)
@@ -1230,7 +1287,8 @@ namespace Ailu::RHI::DX12
     bool D3DComputeShader::RHICompileImpl(u16 kernel_index, ShaderVariantHash variant_hash,
                                            Render::EShaderCompilePolicy policy)
     {
-        const bool is_load_cache = policy == Render::EShaderCompilePolicy::kUseArtifact;
+        const bool is_load_cache = _cooked == nullptr && policy == Render::EShaderCompilePolicy::kUseArtifact;
+        const auto compile_mode = _cooked != nullptr ? Render::EShaderCompileMode::kRelease : Render::kRuntimeShaderCompileMode;
         if (kernel_index >= _kernels.size())
             return false;
         {
@@ -1240,7 +1298,7 @@ namespace Ailu::RHI::DX12
         }
         auto &cur_variant = _kernels[kernel_index]._variants[variant_hash];
         const bool is_inline_ray_tracing = cur_variant._active_keywords.contains("AL_RAY_QUERY_DXR_INLINE");
-        if (is_inline_ray_tracing && !GraphicsContext::Get().IsInlineRayTracingSupported())
+        if (_cooked == nullptr && is_inline_ray_tracing && !GraphicsContext::Get().IsInlineRayTracingSupported())
         {
             LOG_INFO("Skip unsupported inline DXR compute variant shader={} kernel={} variant={}",
                      ToChar(_src_file_path), kernel_index, variant_hash);
@@ -1252,10 +1310,12 @@ namespace Ailu::RHI::DX12
         const String artifact_shader_model = is_inline_ray_tracing ? "cs6.5" : "cs6.1";
         const auto key = BuildShaderArtifactKey(Render::EShaderArtifactType::kCompute, _src_file_path,
                                                 _kernels[kernel_index]._name, kernel_index, variant_hash,
-                                                artifact_shader_model, macros);
+                                                artifact_shader_model, macros, compile_mode);
         auto &artifact_cache = Render::ShaderArtifactCache::Get();
         Render::ComputeShaderVariantArtifact artifact;
         Render::EShaderArtifactInvalidReason reason = Render::EShaderArtifactInvalidReason::kNone;
+        if (_cooked != nullptr && artifact_cache.Load(key, artifact, &reason))
+            return ExportCookedArtifact(key, artifact, *_cooked);
         if (is_load_cache && artifact_cache.Load(key, artifact, &reason) && HydrateComputeVariant(kernel_index, variant_hash, artifact))
         {
             LOG_MODULE_DEBUG(ELogModule::kShader, "ComputeShaderVariant READY shader={} kernel={} variant={} source=artifact reason={}",
@@ -1263,6 +1323,8 @@ namespace Ailu::RHI::DX12
                      Render::ShaderArtifactInvalidReasonToString(reason));
             return true;
         }
+        if (artifact_cache.IsPackageStrict())
+            throw std::runtime_error("PACKAGE_SHADER_VARIANT_MISSING_OR_CORRUPT: " + key._source_path + ":" + key._pass_or_kernel_name + ":" + std::to_string(variant_hash));
         if (is_load_cache && artifact_cache.WaitForCompile(key) &&
             artifact_cache.Load(key, artifact, &reason) && HydrateComputeVariant(kernel_index, variant_hash, artifact))
         {
@@ -1291,7 +1353,7 @@ namespace Ailu::RHI::DX12
 #ifdef SHADER_DXC
                 compile_succeed = CreateFromFileDXC(_src_file_path, _kernels[kernel_index]._name,
                                                     shader_model, macros, tmp_blob, tmp_reflection,
-                                                    dependency_files, false);
+                                                    dependency_files, false, compile_mode);
 #else
                 if (!is_inline_ray_tracing)
                     compile_succeed = CreateFromFileFXC(_src_file_path, _kernels[kernel_index]._name,
@@ -1311,6 +1373,8 @@ namespace Ailu::RHI::DX12
                         cur_variant._bind_res_infos, static_cast<u32>(variant_hash));
                     BuildComputeArtifact(kernel_index, variant_hash, key, new_artifact);
                     artifact_cache.Store(key, new_artifact);
+                    if (_cooked != nullptr && !ExportCookedArtifact(key, new_artifact, *_cooked))
+                        throw std::runtime_error("SHADER_COOK_SERIALIZE_FAILED");
                     ++artifact_cache.Stats()._compiled_variant_count;
                     succeed = _is_valid;
                 }
@@ -1379,8 +1443,16 @@ namespace Ailu::RHI::DX12
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso_desc{};
         pso_desc.pRootSignature = d3d_variant._p_sig.Get();
         pso_desc.CS = {d3d_variant._p_blob->GetBufferPointer(), d3d_variant._p_blob->GetBufferSize()};
-        const auto device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
-        if (device == nullptr || FAILED(device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&d3d_variant._pso))))
+        const auto device = _cooked == nullptr ? static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice() : nullptr;
+        const auto pso_begin = std::chrono::steady_clock::now();
+        LOG_INFO(L"[StartupTiming] ComputePSO begin shader={} kernel={} variant={} bytecode_bytes={}",
+                 _src_file_path, ToWChar(_kernels[kernel_index]._name), variant_hash, artifact._compute_shader._byte_code.size());
+        const HRESULT pso_result = device != nullptr
+            ? device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&d3d_variant._pso)) : E_FAIL;
+        LOG_INFO(L"[StartupTiming] ComputePSO end shader={} kernel={} variant={} ms={} hr={}",
+                 _src_file_path, ToWChar(_kernels[kernel_index]._name), variant_hash,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pso_begin).count(), static_cast<i64>(pso_result));
+        if (FAILED(pso_result))
             return false;
         _is_valid = true;
         return true;
@@ -1411,8 +1483,8 @@ namespace Ailu::RHI::DX12
     {
         D3D12_FEATURE_DATA_ROOT_SIGNATURE featureData = {};
         featureData.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_1;
-        auto device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
-        if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &featureData, sizeof(featureData))))
+        auto device = _cooked == nullptr ? static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice() : nullptr;
+        if (device != nullptr && FAILED(device->CheckFeatureSupport(D3D12_FEATURE_ROOT_SIGNATURE, &featureData, sizeof(featureData))))
         {
             featureData.HighestVersion = D3D_ROOT_SIGNATURE_VERSION_1_0;
         }
@@ -1520,8 +1592,9 @@ namespace Ailu::RHI::DX12
             if (serialized_signature != nullptr)
                 *serialized_signature = signature_bytes;
             const u64 signature_hash = Render::HashArtifactBytes(signature_bytes);
-            sig = D3DRootSignaturePool::Get().GetOrCreate(signature_hash, signature_bytes);
-            if (sig == nullptr)
+            if (_cooked == nullptr)
+                sig = D3DRootSignaturePool::Get().GetOrCreate(signature_hash, signature_bytes);
+            if (_cooked == nullptr && sig == nullptr)
             {
                 _is_valid = false;
                 return;
@@ -1530,7 +1603,7 @@ namespace Ailu::RHI::DX12
             pso_desc.pRootSignature = sig.Get();
             pso_desc.CS = {d3d_ele._p_blob->GetBufferPointer(), d3d_ele._p_blob->GetBufferSize()};
             pso_desc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-            if (SUCCEEDED(device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&pso))))
+            if (_cooked != nullptr || SUCCEEDED(device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&pso))))
             {
                 std::unordered_map<String, ShaderBindResourceInfo> cbuffer_bind_info;
                 u32 cbuffer_size = 0;

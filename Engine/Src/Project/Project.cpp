@@ -58,6 +58,11 @@ namespace Ailu
 
     bool Project::Save() const
     {
+        if (_read_only)
+        {
+            LOG_ERROR("Project::Save: runtime project is read-only");
+            return false;
+        }
         if (_project_file_path.empty())
         {
             LOG_ERROR("Project::Save: project file path is empty");

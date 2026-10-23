@@ -13,7 +13,7 @@ namespace Ailu
         using Matrix4x4f = Matrix<float, 4, 4>;
 
         //https://github.com/apachecn/apachecn-c-cpp-zh/blob/master/docs/handson-cpp-game-ani-prog/04.md
-        struct AILU_API Quaternion
+        struct Quaternion
         {
         public:
             inline static float kQuatEpsilon = kFloatEpsilon;

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.23)
+project(AiluMathConsole LANGUAGES CXX)
+find_package(AiluMath CONFIG REQUIRED)
+add_executable(AiluMathConsole main.cpp)
+target_link_libraries(AiluMathConsole PRIVATE Ailu::Math)

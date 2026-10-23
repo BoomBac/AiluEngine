@@ -57,6 +57,32 @@ namespace Ailu
         return true;
     }
 
+    bool ProjectManager::OpenRuntimeProject(const WString &project_root, const WString &asset_root,
+                                            const WString &user_data_root, const WString &startup_scene)
+    {
+        if (project_root.empty() || asset_root.empty() || user_data_root.empty() || startup_scene.empty())
+        {
+            LOG_ERROR("ProjectManager::OpenRuntimeProject: runtime project fields must not be empty");
+            return false;
+        }
+
+        auto project = MakeScope<Project>();
+        project->_root_directory = PathUtils::NormalizeDirectoryPath(project_root);
+        project->_descriptor._project_name = "PackagedPlayer";
+        project->_descriptor._project_guid = Guid::Generate();
+        project->_descriptor._startup_scene = startup_scene;
+        project->_descriptor._asset_directory = PathUtils::NormalizeDirectoryPath(asset_root);
+        project->_descriptor._config_directory = PathUtils::NormalizeDirectoryPath(asset_root);
+        project->_descriptor._library_directory = PathUtils::NormalizeDirectoryPath(asset_root);
+        project->_descriptor._intermediate_directory = PathUtils::NormalizeDirectoryPath(user_data_root);
+        project->_descriptor._saved_directory = PathUtils::NormalizeDirectoryPath(user_data_root);
+        project->_descriptor._build_directory = PathUtils::NormalizeDirectoryPath(user_data_root);
+        project->_read_only = true;
+        _project = std::move(project);
+        LOG_INFO(L"Opened read-only runtime project at {} with asset root {}", project_root, asset_root);
+        return true;
+    }
+
     bool ProjectManager::CreateProject(const WString &parent_directory, const String &project_name)
     {
         if (project_name.empty())

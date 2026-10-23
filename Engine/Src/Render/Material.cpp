@@ -16,6 +16,8 @@ namespace Ailu::Render
     {
         //AL_ASSERT(s_total_material_num < RenderConstants::kMaxMaterialDataCount);
         _name = name;
+        _shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
+        _active_shader_ref = _shader_ref;
         _p_active_shader = _p_shader;
         if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(_p_shader); linked_asset != nullptr)
         {
@@ -60,8 +62,15 @@ namespace Ailu::Render
         if (_p_active_shader != nullptr)
             _p_active_shader->RemoveMaterialRef(this);
         _name = other._name;
+        _shader_ref = std::move(other._shader_ref);
+        _active_shader_ref = std::move(other._active_shader_ref);
         _p_shader = other._p_shader;
         _p_active_shader = other._p_active_shader;
+        if (_p_active_shader != nullptr)
+        {
+            _p_active_shader->RemoveMaterialRef(&other);
+            _p_active_shader->AddMaterialRef(this);
+        }
         _shader_guid = other._shader_guid;
         _shader_handle = other._shader_handle;
         _texture_guids = std::move(other._texture_guids);
@@ -109,10 +118,13 @@ namespace Ailu::Render
         {
             if (_p_active_shader != nullptr)
                 _p_active_shader->RemoveMaterialRef(this);
+            _active_shader_ref = other._active_shader_ref;
             _p_active_shader = other._p_active_shader;
             if (_p_active_shader != nullptr)
                 _p_active_shader->AddMaterialRef(this);
         }
+        _shader_ref = other._shader_ref;
+        _active_shader_ref = other._active_shader_ref;
         _shader_guid = other._shader_guid;
         _shader_handle = other._shader_handle;
         _texture_guids = other._texture_guids;
@@ -148,8 +160,15 @@ namespace Ailu::Render
     Material::Material(Material &&other) noexcept
     {
         _name = std::move(other._name);
+        _shader_ref = std::move(other._shader_ref);
+        _active_shader_ref = std::move(other._active_shader_ref);
         _p_shader = other._p_shader;
         _p_active_shader = other._p_active_shader;
+        if (_p_active_shader != nullptr)
+        {
+            _p_active_shader->RemoveMaterialRef(&other);
+            _p_active_shader->AddMaterialRef(this);
+        }
         _shader_guid = other._shader_guid;
         _shader_handle = other._shader_handle;
         _texture_guids = std::move(other._texture_guids);
@@ -548,9 +567,12 @@ namespace Ailu::Render
     {
         if (_p_shader == shader && _p_active_shader == shader)
             return;
+        Ref<Shader> shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
         Shader *old_active_shader = _p_active_shader;
         if (old_active_shader != nullptr)
             old_active_shader->RemoveMaterialRef(this);
+        _shader_ref = shader_ref;
+        _active_shader_ref = std::move(shader_ref);
         _p_shader = shader;
         _p_active_shader = shader;
         if (Asset *linked_asset = ResourceMgr::Get().GetLinkedAsset(_p_shader); linked_asset != nullptr)
@@ -574,8 +596,10 @@ namespace Ailu::Render
     {
         if (_p_active_shader == shader)
             return;
+        Ref<Shader> shader_ref = shader != nullptr ? std::static_pointer_cast<Shader>(shader->SharedFromThis()) : nullptr;
         if (_p_active_shader != nullptr)
             _p_active_shader->RemoveMaterialRef(this);
+        _active_shader_ref = std::move(shader_ref);
         _p_active_shader = shader;
         if (_p_active_shader != nullptr)
         {
@@ -1778,7 +1802,10 @@ namespace Ailu::Render
         Shader *old_active_shader = _p_active_shader;
         if (old_active_shader != new_active_shader)
         {
-            old_active_shader->RemoveMaterialRef(this);
+            Ref<Shader> shader_ref = std::static_pointer_cast<Shader>(new_active_shader->SharedFromThis());
+            if (old_active_shader != nullptr)
+                old_active_shader->RemoveMaterialRef(this);
+            _active_shader_ref = std::move(shader_ref);
             _p_active_shader = new_active_shader;
             _p_active_shader->AddMaterialRef(this);
         }

@@ -230,10 +230,19 @@ namespace Ailu
                 hash_str += std::format(L"{:02x}", shader_hash->HashDigest[index]);
             }
 
-            const WString pdb_dir = Application::GetWorkingPath() + L"cache/shader_artifacts/pdb/";
+            const WString pdb_dir = Application::GetAppCachePath() + L"shader_artifacts/pdb/";
             FileManager::CreateDirectory(pdb_dir);
-            FileManager::WriteFile(pdb_dir + hash_str + L".pdb", false,
-                                   static_cast<const u8 *>(pdb->GetBufferPointer()), pdb->GetBufferSize());
+            const WString pdb_path = pdb_dir + hash_str + L".pdb";
+            std::ofstream pdb_file(std::filesystem::path(pdb_path), std::ios::binary | std::ios::trunc);
+            if (!pdb_file.is_open())
+            {
+                LOG_WARNING(L"Shader debug PDB output unavailable: {}", pdb_path);
+                return;
+            }
+            pdb_file.write(static_cast<const char *>(pdb->GetBufferPointer()),
+                           static_cast<std::streamsize>(pdb->GetBufferSize()));
+            if (!pdb_file)
+                LOG_WARNING(L"Shader debug PDB output failed: {}", pdb_path);
         }
     }
 
@@ -573,10 +582,10 @@ namespace Ailu
         bool CreateFromFileDXC(const std::wstring &filename, const std::string &entryPoint, const std::string &target, const Vector<D3D_SHADER_MACRO> &keywords, ComPtr<ID3DBlob> &p_blob,
                                ComPtr<ID3D12ShaderReflection> &shader_reflection,
                                std::set<WString> &include_files,
-                               bool is_load_cache)
+                               bool is_load_cache, Render::EShaderCompileMode compile_mode)
         {
             D3DShaderCompileOutput output;
-            if (!CreateFromFileDXC(D3DShaderCompileDesc{filename, entryPoint, target, keywords, is_load_cache, false}, output))
+            if (!CreateFromFileDXC(D3DShaderCompileDesc{filename, entryPoint, target, keywords, is_load_cache, false, compile_mode}, output))
                 return false;
 
             p_blob = output._byte_code;
