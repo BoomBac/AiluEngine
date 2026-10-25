@@ -56,6 +56,16 @@
       "type": "Ailu::Render::Texture2D"
     },
     {
+      "guid": "b4d3ed1e-3b8c-4ec0-9fc9-7c3b8a5e2c11",
+      "path": "engine://Textures/terrain_height.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "e7a4c8b2-5f16-4a2e-8d93-1c6b7f904a22",
+      "path": "engine://Textures/terrain_color.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
       "guid": "10806073-d5d1-45c9-b7c4-bd55d68184e9",
       "path": "engine://Shaders/hlsl/Compute/volumetric_noise_generator.alasset",
       "type": "Ailu::Render::ComputeShader"

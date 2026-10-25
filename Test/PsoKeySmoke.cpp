@@ -30,6 +30,9 @@ int main(int argc, char **argv)
         const auto bytes = SerializeCanonicalGraphicsPsoKeyDesc(base);
         const auto key = ConstructPsoKey(base);
         Require(bytes == SerializeCanonicalGraphicsPsoKeyDesc(GraphicsPsoKeyDesc(base)), "Owned copy stability");
+        GraphicsPsoKeyDesc decoded;
+        Require(DeserializeCanonicalGraphicsPsoKeyDesc(bytes, decoded), "Canonical descriptor decode");
+        Require(SerializeCanonicalGraphicsPsoKeyDesc(decoded) == bytes, "Canonical descriptor decode roundtrip");
         Require(bytes[0] == 1 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 1,
                 "Fixed little-endian schema/backend prefix");
         const std::string golden_bytes =

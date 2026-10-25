@@ -19,6 +19,7 @@
 
 namespace Ailu::Render
 {
+    struct PsoKey;
     class RHICommandBuffer;
     class RayTracingScene;
 
@@ -482,7 +483,7 @@ namespace Ailu::Render
         };
         static bool ValidatePersistentGlobalTexture(Texture *texture);
     public:
-        static Ref<ComputeShader> Create(const WString &sys_path);
+        static Ref<ComputeShader> Create(const WString &sys_path, bool defer_compile = false);
         ComputeShader() = default;
         ComputeShader(const WString &sys_path);
         virtual ~ComputeShader() = default;
@@ -571,7 +572,24 @@ namespace Ailu::Render
         /// @brief 预处理shader，必须在compile之前调用！
         bool Preprocess();
         bool Compile(EShaderCompilePolicy policy = EShaderCompilePolicy::kUseArtifact);
+        bool CompileKernelVariant(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash,
+                                  EShaderCompilePolicy policy = EShaderCompilePolicy::kUseArtifact);
+        virtual bool GetKernelVariantArtifactFingerprint(ComputeShaderKernelId kernel,
+                                                         ShaderVariantHash variant_hash,
+                                                         PsoKey &fingerprint) const
+        {
+            return false;
+        }
         ShaderVariantHash ActiveVariant(ComputeShaderKernelId kernel) const { return ResolveActiveVariant(kernel); }
+        EShaderVariantState GetKernelVariantState(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const
+        {
+            if (!IsKernelValid(kernel))
+                return EShaderVariantState::kNotReady;
+            const auto kernel_index = ResolveKernelIndex(kernel);
+            const auto &states = _variant_state[kernel_index];
+            const auto state = states.find(variant_hash);
+            return state == states.end() ? EShaderVariantState::kNotReady : state->second;
+        }
         bool IsKernelValid(ComputeShaderKernelId kernel) const;
         void PushState(ComputeShaderKernelId kernel = kInvalidComputeShaderKernelId);
         void CaptureDispatchState(ComputeShaderKernelId kernel, ComputeDispatchSnapshot &snapshot,

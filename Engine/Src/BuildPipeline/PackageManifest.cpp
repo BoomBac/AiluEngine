@@ -3,11 +3,13 @@
 #include "BuildPipeline/CookPipeline.h"
 #include "BuildPipeline/ShaderCook.h"
 #include "Render/ShaderArtifact.h"
+#include "Render/PsoRecipeArtifact.h"
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
 #include "Assets/AssetDocument.h"
 
 #include "Framework/Common/Path.h"
+#include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
 #include "Project/Project.h"
 
@@ -86,6 +88,138 @@ namespace Ailu::Build
         {
             result._diagnostics.push_back(BuildDiagnostic{code, EBuildDiagnosticSeverity::kError,
                                                           Guid::EmptyGuid(), source, {}, message});
+        }
+
+        void AddWarning(PackageBuildResult &result, const char *code, const WString &source, const String &message)
+        {
+            result._diagnostics.push_back(BuildDiagnostic{code, EBuildDiagnosticSeverity::kWarning,
+                                                          Guid::EmptyGuid(), source, {}, message});
+        }
+
+        bool ReadBinary(const fs::path &path, Vector<std::uint8_t> &bytes)
+        {
+            std::ifstream input(path, std::ios::binary | std::ios::ate);
+            if (!input)
+                return false;
+            const auto size = input.tellg();
+            if (size <= 0)
+                return false;
+            bytes.resize(static_cast<size_t>(size));
+            input.seekg(0, std::ios::beg);
+            return input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(size)).good();
+        }
+
+        bool WriteBinary(const fs::path &path, const Vector<std::uint8_t> &bytes)
+        {
+            std::ofstream output(path, std::ios::binary | std::ios::trunc);
+            return output.write(reinterpret_cast<const char *>(bytes.data()),
+                                static_cast<std::streamsize>(bytes.size())).good();
+        }
+
+        String RecipeShaderSource(const String &logical_uri, const fs::path &engine_root, const fs::path &project_root)
+        {
+            const auto scheme_end = logical_uri.find("://");
+            if (scheme_end == String::npos)
+                return {};
+            const String scheme = logical_uri.substr(0, scheme_end + 3u);
+            if (scheme != "engine://" && scheme != "project://")
+                return {};
+            const String relative = logical_uri.substr(scheme_end + 3u);
+            if (!PackageManifestReader::IsSafeDataPath(relative))
+                return {};
+            const fs::path root = scheme == "engine://" ? engine_root : project_root;
+            const fs::path document_path = root / ToWChar(relative);
+            JsonDocument document;
+            if (!ReadJson(document_path.wstring(), document) || !document.IsObject() ||
+                !document.HasMember("_file") || !document["_file"].IsString())
+                return {};
+            const fs::path input(ToWChar(String(document["_file"].GetString(), document["_file"].GetStringLength())));
+            fs::path source = document_path.parent_path() / input;
+            if (!fs::is_regular_file(source))
+                source = root / input;
+            const String source_relative = PathUtils::FormatFilePath(PathUtils::ToUtf8(source.lexically_relative(root)));
+            if (!PackageManifestReader::IsSafeDataPath(source_relative))
+                return {};
+            return scheme + source_relative;
+        }
+
+        bool RecipeVariantInManifest(const Render::PsoRecipeArtifact &recipe, const PackageManifest &manifest,
+                                     const String &logical_source)
+        {
+            const auto shader = std::find_if(manifest._shaders.begin(), manifest._shaders.end(),
+                [&recipe, &logical_source](const auto &record)
+                {
+                    return Lower(record._logical_path) == Lower(recipe._logical_shader_uri) ||
+                        (!logical_source.empty() && Lower(record._logical_path) == Lower(logical_source));
+                });
+            if (shader == manifest._shaders.end())
+                return false;
+            const u32 type = recipe._pipeline_type == Render::EPsoRecipePipelineType::kGraphics ? 0u : 1u;
+            return std::any_of(shader->_variants.begin(), shader->_variants.end(),
+                [&recipe, type](const auto &variant)
+                {
+                    return variant._type == type && variant._index == recipe._pass_or_kernel_index &&
+                        variant._variant == recipe._variant_identity && variant._name == recipe._pass_or_kernel_name;
+                });
+        }
+
+        bool PreparePsoRecipe(const fs::path &source, const fs::path &destination, const PackageManifest &manifest,
+                              PackageBuildResult &result, PackagePsoRecipeRecord &out_record,
+                              const fs::path &engine_root, const fs::path &project_root)
+        {
+            std::error_code error;
+            if (!fs::is_regular_file(source, error) || error)
+                return true;
+            Vector<std::uint8_t> bytes;
+            Render::PsoRecipeSet recipes;
+            String parse_error;
+            if (!ReadBinary(source, bytes) || !Render::DeserializePsoRecipeSet(bytes, recipes, &parse_error))
+            {
+                AddWarning(result, "PSO_RECIPE_SKIPPED", source.wstring(),
+                           "PSO Recipe is invalid and will not be included: " + parse_error);
+                return true;
+            }
+            if (manifest._strict_shaders)
+            {
+                std::map<String, String> logical_sources;
+                Vector<Render::PsoRecipeArtifact> valid_records;
+                valid_records.reserve(recipes._records.size());
+                for (const auto &recipe : recipes._records)
+                {
+                    auto [source_it, inserted] = logical_sources.try_emplace(recipe._logical_shader_uri);
+                    if (inserted)
+                        source_it->second = RecipeShaderSource(recipe._logical_shader_uri, engine_root, project_root);
+                    if (RecipeVariantInManifest(recipe, manifest, source_it->second))
+                        valid_records.push_back(recipe);
+                    else
+                        AddWarning(result, "PSO_RECIPE_VARIANT_SKIPPED", source.wstring(),
+                                   "Shader/pass/variant is not present in the strict Shader catalog: " +
+                                       recipe._logical_shader_uri + ":" + recipe._pass_or_kernel_name + ":" +
+                                       std::to_string(recipe._variant_identity));
+                }
+                recipes._records = std::move(valid_records);
+            }
+            if (recipes._records.empty())
+                return true;
+            Vector<std::uint8_t> packaged;
+            String serialize_error;
+            if (!Render::SerializePsoRecipeSet(recipes, packaged, &serialize_error))
+            {
+                AddWarning(result, "PSO_RECIPE_SKIPPED", source.wstring(),
+                           "PSO Recipe could not be serialized for package: " + serialize_error);
+                return true;
+            }
+            fs::create_directories(destination.parent_path(), error);
+            if (error || !WriteBinary(destination, packaged))
+            {
+                AddDiagnostic(result, "PSO_RECIPE_STAGE_FAILED", destination.wstring(),
+                              "PSO Recipe package payload could not be written");
+                return false;
+            }
+            out_record._file = {"Project/PSO/recipes.bin", "pso_recipe", packaged.size(),
+                                PackageManifestReader::HashFile(destination.wstring())};
+            out_record._record_count = static_cast<u32>(recipes._records.size());
+            return true;
         }
 
         bool IsCanceled(const PackageBuildRequest &request)
@@ -193,6 +327,15 @@ namespace Ailu::Build
                 writer.EndObject();
             }
             writer.EndArray();
+            if (manifest._has_pso_recipe)
+            {
+                writer.Key("psoRecipe");
+                writer.StartObject();
+                writer.Key("schemaVersion"); writer.Uint(Render::kPsoRecipeSchemaVersion);
+                writer.Key("recordCount"); writer.Uint(manifest._pso_recipe._record_count);
+                writer.Key("file"); write_file(manifest._pso_recipe._file);
+                writer.EndObject();
+            }
             writer.Key("assets"); writer.StartArray();
             for (const auto &asset : manifest._assets)
             {
@@ -537,14 +680,33 @@ namespace Ailu::Build
     }
 
     bool PackageManifestReader::Load(const WString &manifest_path, const WString &data_root,
-                                     PackageManifest &manifest, String &error)
+                                     PackageManifest &manifest, String &error, bool allow_invalid_optional_recipe)
     {
+        return Load(manifest_path, data_root, manifest, error, EPackageManifestValidationMode::kStrict,
+                    allow_invalid_optional_recipe);
+    }
+
+    bool PackageManifestReader::Load(const WString &manifest_path, const WString &data_root,
+                                     PackageManifest &manifest, String &error,
+                                     EPackageManifestValidationMode validation_mode,
+                                     bool allow_invalid_optional_recipe)
+    {
+        error.clear();
+        TimeMgr load_stage_timer;
+        load_stage_timer.MarkLocal();
+        auto log_load_stage = [&](const char *stage)
+        {
+            LOG_INFO("[StartupTiming] PackageManifest stage={} ms={}", stage,
+                     load_stage_timer.GetElapsedSinceLastLocalMark());
+            load_stage_timer.MarkLocal();
+        };
         JsonDocument document;
         if (!ReadJson(manifest_path, document) || !document.IsObject())
         {
             error = "manifest is missing or malformed";
             return false;
         }
+        log_load_stage("json_read");
         if (!document.HasMember("version") || !document["version"].IsUint() || document["version"].GetUint() != 1u ||
             !document.HasMember("buildId") || !document["buildId"].IsString() ||
             !document.HasMember("platform") || !document["platform"].IsString() ||
@@ -554,6 +716,7 @@ namespace Ailu::Build
             error = "manifest header or assets array is invalid";
             return false;
         }
+        log_load_stage("header");
 
         manifest = {};
         manifest._build_id = String(document["buildId"].GetString(), document["buildId"].GetStringLength());
@@ -568,6 +731,7 @@ namespace Ailu::Build
 
         std::set<Guid> guids;
         std::set<String> paths;
+        u32 validated_file_count = 0u;
         auto read_file = [&](const JsonValue &value, PackageFileRecord &file) -> bool
         {
             if (!value.IsObject() || !value.HasMember("path") || !value["path"].IsString() ||
@@ -575,15 +739,24 @@ namespace Ailu::Build
                 !value["hash"].IsString())
                 return false;
             file._path = String(value["path"].GetString(), value["path"].GetStringLength());
-            if (!IsSafeDataPath(file._path) || !ResolveDataPath(data_root, file._path).size())
+            const WString resolved_path = ResolveDataPath(data_root, file._path);
+            if (!IsSafeDataPath(file._path) || resolved_path.empty())
                 return false;
             file._role = value.HasMember("role") && value["role"].IsString()
                 ? String(value["role"].GetString(), value["role"].GetStringLength()) : "payload";
             file._size = value["size"].GetUint64();
                 file._hash = String(value["hash"].GetString(), value["hash"].GetStringLength());
-            u64 actual_size = 0u;
-            return HashFile(ResolveDataPath(data_root, file._path), &actual_size) == file._hash &&
-                   actual_size == file._size;
+            std::error_code file_error;
+            const bool valid = validation_mode == EPackageManifestValidationMode::kRuntimeFast
+                ? fs::is_regular_file(fs::path(resolved_path), file_error) && !file_error
+                : [&]()
+                {
+                    u64 actual_size = 0u;
+                    return HashFile(resolved_path, &actual_size) == file._hash && actual_size == file._size;
+                }();
+            if (valid)
+                ++validated_file_count;
+            return valid;
         };
 
         if (document.HasMember("strictShaders"))
@@ -649,6 +822,57 @@ namespace Ailu::Build
                 manifest._shaders.push_back(std::move(shader));
             }
         }
+        LOG_INFO("[StartupTiming] PackageManifest stage=shader_catalog ms={} files={} shaders={}",
+                 load_stage_timer.GetElapsedSinceLastLocalMark(), validated_file_count, manifest._shaders.size());
+        load_stage_timer.MarkLocal();
+        if (document.HasMember("psoRecipe"))
+        {
+            String recipe_error;
+            const auto load_recipe = [&]()
+            {
+                const auto &value = document["psoRecipe"];
+                if (!value.IsObject() || !value.HasMember("schemaVersion") || !value["schemaVersion"].IsUint() ||
+                    value["schemaVersion"].GetUint() != Render::kPsoRecipeSchemaVersion ||
+                    !value.HasMember("recordCount") || !value["recordCount"].IsUint() ||
+                    !value.HasMember("file") || !value["file"].IsObject())
+                {
+                    recipe_error = "invalid PSO Recipe manifest entry";
+                    return false;
+                }
+                PackagePsoRecipeRecord recipe;
+                recipe._record_count = value["recordCount"].GetUint();
+                if (!read_file(value["file"], recipe._file))
+                {
+                    recipe_error = "invalid PSO Recipe payload entry";
+                    return false;
+                }
+                Vector<std::uint8_t> bytes;
+                Render::PsoRecipeSet recipes;
+                if (recipe._file._size > Render::kPsoRecipeMaxFileBytes ||
+                    !ReadBinary(ResolveDataPath(data_root, recipe._file._path), bytes) ||
+                    !Render::DeserializePsoRecipeSet(bytes, recipes, &recipe_error) ||
+                    recipe._record_count != recipes._records.size())
+                {
+                    recipe_error = "invalid PSO Recipe payload: " + recipe_error;
+                    return false;
+                }
+                manifest._has_pso_recipe = true;
+                manifest._pso_recipe = std::move(recipe);
+                return true;
+            };
+            if (!load_recipe())
+            {
+                if (!allow_invalid_optional_recipe)
+                {
+                    error = recipe_error;
+                    return false;
+                }
+                manifest._pso_recipe_warning = recipe_error;
+            }
+        }
+        LOG_INFO("[StartupTiming] PackageManifest stage=pso_recipe ms={} files={} has_recipe={}",
+                 load_stage_timer.GetElapsedSinceLastLocalMark(), validated_file_count, manifest._has_pso_recipe);
+        load_stage_timer.MarkLocal();
         for (const auto &value : document["assets"].GetArray())
         {
             if (!value.IsObject() || !value.HasMember("guid") || !value["guid"].IsString() ||
@@ -714,6 +938,9 @@ namespace Ailu::Build
             }
             manifest._assets.emplace_back(std::move(asset));
         }
+        LOG_INFO("[StartupTiming] PackageManifest stage=asset_records ms={} assets={} files={}",
+                 load_stage_timer.GetElapsedSinceLastLocalMark(), manifest._assets.size(), validated_file_count);
+        load_stage_timer.MarkLocal();
         if (document.HasMember("subAssets") && document["subAssets"].IsArray())
         {
             for (const auto &value : document["subAssets"].GetArray())
@@ -739,6 +966,9 @@ namespace Ailu::Build
                 manifest._sub_assets.emplace_back(std::move(sub_asset));
             }
         }
+        LOG_INFO("[StartupTiming] PackageManifest stage=sub_assets ms={} count={}",
+                 load_stage_timer.GetElapsedSinceLastLocalMark(), manifest._sub_assets.size());
+        load_stage_timer.MarkLocal();
         if (manifest._strict_shaders)
         {
             for (const auto &asset : manifest._assets)
@@ -764,6 +994,9 @@ namespace Ailu::Build
                 { error = "PACKAGE_SHADER_KEY_MISSING: " + logical_source; return false; }
             }
         }
+        LOG_INFO("[StartupTiming] PackageManifest stage=strict_shader_links ms={} assets={}",
+                 load_stage_timer.GetElapsedSinceLastLocalMark(), manifest._assets.size());
+        load_stage_timer.MarkLocal();
         if (document.HasMember("runtimeSupportFiles") && document["runtimeSupportFiles"].IsArray())
         {
             for (const auto &value : document["runtimeSupportFiles"].GetArray())
@@ -777,6 +1010,9 @@ namespace Ailu::Build
                 manifest._runtime_support_files.emplace_back(std::move(file));
             }
         }
+        LOG_INFO("[StartupTiming] PackageManifest stage=runtime_support ms={} files={} validated_files={}",
+                 load_stage_timer.GetElapsedSinceLastLocalMark(), manifest._runtime_support_files.size(),
+                 validated_file_count);
         return true;
     }
 
@@ -1060,6 +1296,17 @@ namespace Ailu::Build
                 }
             }
         }
+        const fs::path recipe_source = fs::path(project.LibraryDirectory()) / L"PSO/recipes.bin";
+        const fs::path recipe_output = fs::path(project.IntermediateDirectory()) / L"Build" /
+            ToWChar(build_id) / L"PSO/recipes.bin";
+        if (!PreparePsoRecipe(recipe_source, recipe_output, manifest, result, manifest._pso_recipe,
+                              request._engine_asset_root, project.AssetDirectory()))
+            return result;
+        manifest._has_pso_recipe = manifest._pso_recipe._record_count != 0u;
+        if (manifest._has_pso_recipe &&
+            !AddCopy(result, items, destinations, recipe_output.wstring(), manifest._pso_recipe._file._path,
+                     "pso_recipe", Guid::EmptyGuid(), "Validated PSO Recipe artifact"))
+            return result;
 
         const fs::path player_source(request._player_path);
         if (!AddCopy(result, items, destinations, player_source.wstring(), player_source.filename().generic_string(),

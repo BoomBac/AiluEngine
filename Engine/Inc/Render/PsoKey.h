@@ -120,5 +120,7 @@ namespace Ailu::Render
 
     AILU_API PsoKey HashPsoBytes(std::span<const std::uint8_t> bytes);
     AILU_API std::vector<std::uint8_t> SerializeCanonicalGraphicsPsoKeyDesc(const GraphicsPsoKeyDesc &desc);
+    AILU_API bool DeserializeCanonicalGraphicsPsoKeyDesc(std::span<const std::uint8_t> bytes,
+                                                         GraphicsPsoKeyDesc &desc);
     AILU_API PsoKey ConstructPsoKey(const GraphicsPsoKeyDesc &desc);
 }

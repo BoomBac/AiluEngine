@@ -4,6 +4,7 @@
 #include "Assets/AssetDocument.h"
 #include "Assets/MeshArtifact.h"
 #include "Objects/JsonArchive.h"
+#include "Render/PsoRecipeArtifact.h"
 
 #include <filesystem>
 #include <algorithm>
@@ -71,6 +72,24 @@ namespace
         Require(file.good(), "write mesh fixture");
     }
 
+    void WriteRecipeFixture(const fs::path &root)
+    {
+        Ailu::Render::PsoRecipeSet recipes;
+        auto &record = recipes._records.emplace_back();
+        record._pipeline_type = Ailu::Render::EPsoRecipePipelineType::kCompute;
+        record._logical_shader_uri = "engine://Shaders/test.alasset";
+        record._shader_domain = "engine";
+        record._pass_or_kernel_name = "main";
+        record._state._canonical_bytes = {1u, 2u, 3u};
+        Ailu::Vector<Ailu::u8> bytes;
+        String error;
+        Require(Ailu::Render::SerializePsoRecipeSet(recipes, bytes, &error), "serialize recipe fixture");
+        fs::create_directories(root / "Library/PSO");
+        std::ofstream file(root / "Library/PSO/recipes.bin", std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        Require(file.good(), "write recipe fixture");
+    }
+
     template<typename T>
     void SaveDocument(const fs::path &path, T &document)
     {
@@ -111,6 +130,7 @@ namespace
             {"guid":"20000000-0000-0000-0000-000000000004","path":"project://Animations/cooked.alclip","type":"Ailu::AnimationClip"}]})");
         WriteText(root / "EngineRes/assetdb.alasset", R"({"assets":[]})");
         WriteText(root / "EngineRes/Shaders/test.hlsl", "float4 main() : SV_Target { return 1; }\n");
+        WriteRecipeFixture(root);
         for (const char *relative : Build::kRuntimeInitializationFiles)
         {
             const fs::path support_path = root / "EngineRes" / relative;
@@ -181,6 +201,8 @@ int main()
             "cooked texture source is excluded");
     Require(fs::exists(fs::path(first._package_path) / "Data/Project/Meshes/cooked.almesh"),
             "durable mesh sidecar remains staged");
+    Require(fs::exists(fs::path(first._package_path) / "Data/Project/PSO/recipes.bin"),
+            "validated PSO Recipe is staged");
     Require(!fs::exists(fs::path(first._package_path) / "Data/Project/AssetDatabase.json"),
             "development AssetDatabase is not staged");
 
@@ -194,9 +216,27 @@ int main()
                                   [](const auto &file) { return file._path == "Engine/Fonts/msdf/Open_Sans/atlas.png"; });
     Require(font != manifest._runtime_support_files.end() && font->_size > 0u && !font->_hash.empty(),
             "native UI font is included in manifest integrity verification");
+    Require(manifest._has_pso_recipe && manifest._pso_recipe._record_count == 1u,
+            "manifest validates the PSO Recipe record count");
     Require(!Ailu::Build::PackageManifestReader::IsSafeDataPath("../outside"), "traversal is rejected");
     Require(!Ailu::Build::PackageManifestReader::IsSafeDataPath("C:/outside"), "absolute path is rejected");
 
+    const auto packaged_recipe = fs::path(first._package_path) / "Data/Project/PSO/recipes.bin";
+    const auto recipe_backup = root / "recipe-payload.backup";
+    fs::copy_file(packaged_recipe, recipe_backup);
+    WriteText(packaged_recipe, "corrupt packaged recipe");
+    Ailu::Build::PackageManifest runtime_manifest;
+    const auto package_data = (fs::path(first._package_path) / "Data").wstring();
+    Require(!Ailu::Build::PackageManifestReader::Load(first._manifest_path, package_data, runtime_manifest, error),
+            "build verification rejects a corrupted recipe");
+    Require(Ailu::Build::PackageManifestReader::Load(first._manifest_path, package_data, runtime_manifest, error, true) &&
+                !runtime_manifest._has_pso_recipe,
+            "runtime skips a corrupt optional recipe without discarding required assets");
+    fs::remove(packaged_recipe);
+    Require(Ailu::Build::PackageManifestReader::Load(first._manifest_path, package_data, runtime_manifest, error, true) &&
+                !runtime_manifest._has_pso_recipe,
+            "runtime skips a missing optional recipe");
+    fs::copy_file(recipe_backup, packaged_recipe);
     request._build_id = "second";
     const auto second = Ailu::Build::PackageBuilder::Execute(request);
     Require(second._success, "second package stage");
@@ -204,6 +244,26 @@ int main()
             "second package reuses all cook cache entries");
     Require(fs::exists(root / "Build/Windows-x64/.previous-second/Data/manifest.json"),
             "previous successful package is retained");
+
+    fs::remove(root / "Library/PSO/recipes.bin");
+    request._build_id = "no-recipe";
+    const auto no_recipe = Ailu::Build::PackageBuilder::Execute(request);
+    Require(no_recipe._success, "package without optional recipe succeeds");
+    Ailu::Build::PackageManifest no_recipe_manifest;
+    Require(Ailu::Build::PackageManifestReader::Load(no_recipe._manifest_path,
+                                                     (fs::path(no_recipe._package_path) / "Data").wstring(),
+                                                     no_recipe_manifest, error),
+            "manifest without recipe parses");
+    Require(!no_recipe_manifest._has_pso_recipe, "optional recipe can be absent");
+
+    fs::create_directories(root / "Library/PSO");
+    WriteText(root / "Library/PSO/recipes.bin", "corrupt recipe");
+    request._build_id = "corrupt-recipe";
+    const auto corrupt_recipe = Ailu::Build::PackageBuilder::Execute(request);
+    Require(corrupt_recipe._success, "corrupt optional recipe does not fail package");
+    Require(std::any_of(corrupt_recipe._diagnostics.begin(), corrupt_recipe._diagnostics.end(),
+                        [](const auto &diagnostic) { return diagnostic._code == "PSO_RECIPE_SKIPPED"; }),
+            "corrupt optional recipe is diagnosed");
 
     fs::remove(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png");
     request._build_id = "missing-font";

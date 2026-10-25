@@ -367,6 +367,13 @@ artifact type. These checks run before background asset loading, so a swallowed 
 key/variant into a skipped shader and a falsely successful Player boot. Strict packages omit HLSL/HLSLI and ShaderInterop headers;
 source paths are also omitted from their published stage plan. Shader asset documents remain as logical asset metadata.
 
+Manifest v1 may also carry an optional `psoRecipe` record. PackageBuilder validates the bounded CPU-only Recipe bytes,
+filters strict-package records whose logical Shader/pass/variant is absent from the cooked Shader catalog, and stages the
+remaining file as `Data/Project/PSO/recipes.bin` with a checksum and record count. This record references Shader
+Artifacts but never contains DXIL, Root Signature objects or machine-local Driver Library bytes. Packaged Player maps
+its project library root to `Data/Project`, so the existing Runtime PSO cache can consume the staged Recipe without a
+new Player-specific asset queue. Missing or corrupt optional Recipes do not invalidate an otherwise valid package.
+
 `ResourceMgr::Initialize` clears any previous package context and installs the validated manifest before loading runtime
 Shaders. `ShaderArtifactCache` owns this immutable package index. Graphics/compute/DXR preprocessing reads `.ameta`,
 and variant hydration resolves only the indexed package artifact key. It does not validate development dependency paths
@@ -378,3 +385,12 @@ shader cooking alone does not authorize removing the DXC runtime DLL.
 Packaged Player mode does not create an ImGui layer even with an ImGui-enabled shared Engine build. Backend initialization,
 presentation and texture bookkeeping check the actual ImGui context, keeping the embedded ImGui shader compilation and
 Editor font dependency outside packaged Player startup.
+
+### Optional packaged PSO recipes
+
+PSO Recipe asset references stay logical Shader asset URIs; strict Cook validation resolves each asset document's
+`_file` to the existing ShaderCook source URI before checking its pass/kernel/variant. Build/Verify check Recipe
+checksum, schema and count strictly. At runtime Player/ResourceMgr can discard an invalid optional Recipe while still
+verifying all required asset and Shader payloads. ResourceMgr passes only accepted files to the already-created PSO
+manager; package cache initialization never independently scans an unvalidated file. Runtime capture does not rewrite
+the Recipe payload or invalidate the package manifest.

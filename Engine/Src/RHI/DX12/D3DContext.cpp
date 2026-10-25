@@ -600,9 +600,21 @@ namespace Ailu::RHI::DX12
         if (Application::Get().IsBatchMode())
         {
             const auto &stats = Render::RenderingStates::RenderData();
-            LOG_INFO("[PsoValidation] Frame draws={} dispatches={} lookups={} ready_hits={} misses={} dirty={}",
+            const auto runtime_stats = Render::GraphicsPipelineStateMgr::Get().GetRuntimeStats();
+            const auto recipe_stats = Render::GraphicsPipelineStateMgr::Get().GetPrewarmStats();
+            auto *native_cache = static_cast<D3DContext *>(_ctx)->GetPipelineCache();
+            const auto native_stats = native_cache != nullptr ? native_cache->GetStats() : D3DPipelineCache::Stats{};
+            LOG_INFO("[PsoValidation] Frame draws={} dispatches={} lookups={} ready_hits={} misses={} pso_draw_skipped={} dirty={} "
+                     "runtime_new={} runtime_ready_total={} runtime_failed_total={} runtime_ready_hits={} runtime_pending_hits={} "
+                     "runtime_failed_hits={} runtime_create_total={} native_library_hits={} native_create_attempts={} "
+                     "recipe_seen={} recipe_queued={} recipe_ready={} recipe_stale={} recipe_failed={}",
                      stats.DrawCall, stats.DispatchCall, stats.PsoLookupCount, stats.PsoCacheHitCount,
-                     stats.PsoCacheMissCount, stats.GfxPsoDirtyCount);
+                     stats.PsoCacheMissCount, stats.PsoDrawSkippedCount, stats.GfxPsoDirtyCount,
+                     runtime_stats._new_request_count, runtime_stats._ready_count, runtime_stats._failed_count,
+                     runtime_stats._ready_hit_count, runtime_stats._pending_hit_count, runtime_stats._failed_hit_count,
+                     runtime_stats._native_create_count, native_stats._load_hit, native_stats._load_miss,
+                     recipe_stats._seen_count, recipe_stats._queued_count,
+                     recipe_stats._ready_count, recipe_stats._stale_count, recipe_stats._failed_count);
         }
         Render::RenderingStates::Reset();
         _next_submission_index.store(0u, std::memory_order_relaxed);
@@ -1048,16 +1060,34 @@ namespace Ailu::RHI::DX12
 
     void D3DContext::Init()
     {
+        TimeMgr initialize_stage_timer;
+        initialize_stage_timer.MarkLocal();
+        auto log_initialize_stage = [&](const char *stage)
+        {
+            LOG_INFO("[StartupTiming] D3DContext stage={} ms={}", stage,
+                     initialize_stage_timer.GetElapsedSinceLastLocalMark());
+            initialize_stage_timer.MarkLocal();
+        };
         g_pGfxContext = this;
         _fence_value = 0u;
         _streamline_hooks_ready = false;
         _streamline_runtime.Init();
+        log_initialize_stage("streamline");
         LoadPipeline();
+        log_initialize_stage("load_pipeline");
+        _pipeline_cache = MakeScope<D3DPipelineCache>();
+        _pipeline_cache->Initialize(m_device.Get(), _p_adapter.Get(), Application::GetAppCachePath(),
+                                    !g_engine_config._enable_d3d12_debug_layer);
+        log_initialize_stage("pipeline_cache");
         _fsr_runtime.Init(m_device.Get());
+        log_initialize_stage("fsr");
         LoadAssets();
+        log_initialize_stage("assets");
         _readback_pool = MakeScope<ReadbackBufferPool>(m_device.Get());
         _p_gpu_timer = MakeScope<D3DGPUTimer>(m_device.Get(), m_commandQueue.Get(), RenderConstants::kFrameCount);
+        log_initialize_stage("readback_and_gpu_timer");
         if (Application::Get()._is_multi_thread_rendering.load()) { _cmd_worker->Start(); }
+        log_initialize_stage("command_worker");
     }
 
     void D3DContext::TryReleaseUnusedResources()
@@ -1288,6 +1318,11 @@ namespace Ailu::RHI::DX12
         // cleaned up by the destructor.
         WaitForGpu();
         CollectExternalGpuLifetimes(true);
+        if (_pipeline_cache != nullptr)
+        {
+            _pipeline_cache->Shutdown();
+            _pipeline_cache.reset();
+        }
         _fsr_runtime.Shutdown();
         GpuResourceRegistry::Get().Sync(_p_cmd_buffer_fence->GetCompletedValue());
         GpuResourceRegistry::Get().Clear();
@@ -2239,8 +2274,9 @@ namespace Ailu::RHI::DX12
     {
         if (res->GetResourceType() == EGpuResType::kBuffer)
         {
-            size = AlignTo(size,256);
-            auto copy_dst = _readback_pool->Acquire(size, _frame_count);
+            const u32 requested_size = size;
+            const u32 aligned_size = AlignTo(size, 256);
+            auto copy_dst = _readback_pool->Acquire(aligned_size, _frame_count);
             auto cmd = RHICommandBufferPool::Get("Readback");
             auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
             auto dxcmd = d3dcmd->NativeCmdList();
@@ -2249,12 +2285,12 @@ namespace Ailu::RHI::DX12
             ExecuteRHICommandBuffer(cmd.get());
             u64 cmd_fence_value = d3dcmd->_fence_value;
             while (_p_cmd_buffer_fence->GetCompletedValue() < cmd_fence_value) { std::this_thread::yield(); }
-            D3D12_RANGE readbackBufferRange{0, size};
+            D3D12_RANGE readbackBufferRange{0, aligned_size};
             u8 *tmp_data = nullptr;
             copy_dst->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&tmp_data));
             D3D12_RANGE emptyRange{0, 0};
             copy_dst->Unmap(0, &emptyRange);
-            memcpy(data, tmp_data, size);
+            memcpy(data, tmp_data, requested_size);
             RHICommandBufferPool::Release(cmd);
             TrackResource(copy_dst);
         }
@@ -2265,8 +2301,9 @@ namespace Ailu::RHI::DX12
     }
     void D3DContext::ReadBack(const D3DResource &resource, u8 *data, u32 size)
     {
-        size = AlignTo(size,256);
-        auto copy_dst = _readback_pool->Acquire(size, _frame_count);
+        const u32 requested_size = size;
+        const u32 aligned_size = AlignTo(size, 256);
+        auto copy_dst = _readback_pool->Acquire(aligned_size, _frame_count);
         auto cmd = RHICommandBufferPool::Get("Readback");
         auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
         auto dxcmd = d3dcmd->NativeCmdList();
@@ -2275,12 +2312,12 @@ namespace Ailu::RHI::DX12
         ExecuteRHICommandBuffer(cmd.get());
         u64 cmd_fence_value = d3dcmd->_fence_value;
         while (_p_cmd_buffer_fence->GetCompletedValue() < cmd_fence_value) { std::this_thread::yield(); }
-        D3D12_RANGE readbackBufferRange{0, size};
+        D3D12_RANGE readbackBufferRange{0, aligned_size};
         u8 *tmp_data = nullptr;
         copy_dst->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&tmp_data));
         D3D12_RANGE emptyRange{0, 0};
         copy_dst->Unmap(0, &emptyRange);
-        memcpy(data, tmp_data, size);
+        memcpy(data, tmp_data, requested_size);
         RHICommandBufferPool::Release(cmd);
     }
 
@@ -2618,6 +2655,7 @@ namespace Ailu::RHI::DX12
             auto pso = cmd_buffer->RecordingContext().FindMatchPSO();
             if (pso == nullptr)
             {
+                ++cmd_buffer->RecordingContext().RenderingStatesData().PsoDrawSkippedCount;
                 LOG_WARNING("[DX12] Draw skipped: PSO unavailable material={} vb_handle=({}, {}) ib_handle=({}, {})",
                             draw_cmd->_material_id, draw_cmd->_vb._index, draw_cmd->_vb._generation,
                             draw_cmd->_ib._index, draw_cmd->_ib._generation);

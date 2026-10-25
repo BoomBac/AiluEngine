@@ -545,6 +545,11 @@ ailu_configure_test_target(ShaderPackageGpuAcceptance)
 target_include_directories(ShaderPackageGpuAcceptance PRIVATE ${CMAKE_SOURCE_DIR}/Player/Inc ${ENGINE_ROOT_PATH}/Ext/rapidjson/inc)
 target_link_libraries(ShaderPackageGpuAcceptance PRIVATE Engine)
 
+add_executable(RayTraceGIPsoCacheGpuAcceptance RayTraceGIPsoCacheGpuAcceptance.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/ShaderArtifact.cpp")
+ailu_configure_test_target(RayTraceGIPsoCacheGpuAcceptance)
+target_link_libraries(RayTraceGIPsoCacheGpuAcceptance PRIVATE Engine d3d12 dxgi)
+
 add_executable(ShaderCookSmoke ShaderCookSmoke.cpp)
 ailu_configure_test_target(ShaderCookSmoke)
 target_link_libraries(ShaderCookSmoke PRIVATE Engine)
@@ -588,9 +593,40 @@ if(MSVC)
     target_compile_options(PsoKeySmoke PRIVATE /utf-8)
 endif()
 
+add_executable(PsoRecipeSmoke PsoRecipeSmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/PsoKey.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/PsoRecipeArtifact.cpp")
+target_include_directories(PsoRecipeSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_features(PsoRecipeSmoke PRIVATE cxx_std_20)
+target_compile_definitions(PsoRecipeSmoke PRIVATE AILU_BUILD_DLL)
+if(MSVC)
+    target_compile_options(PsoRecipeSmoke PRIVATE /utf-8)
+endif()
+
+add_executable(PsoRecipeCacheSmoke PsoRecipeCacheSmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/PsoKey.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/PsoRecipeArtifact.cpp" "${ENGINE_ROOT_PATH}/Src/Render/PsoRecipeCache.cpp")
+target_include_directories(PsoRecipeCacheSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_features(PsoRecipeCacheSmoke PRIVATE cxx_std_20)
+target_compile_definitions(PsoRecipeCacheSmoke PRIVATE AILU_BUILD_DLL)
+if(MSVC)
+    target_compile_options(PsoRecipeCacheSmoke PRIVATE /utf-8)
+endif()
+
+add_executable(PsoRuntimeLifecycleSmoke PsoRuntimeLifecycleSmoke.cpp)
+target_link_libraries(PsoRuntimeLifecycleSmoke PRIVATE Engine)
+target_compile_definitions(PsoRuntimeLifecycleSmoke PRIVATE UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(PsoRuntimeLifecycleSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET PsoRuntimeLifecycleSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PsoRuntimeLifecycleSmoke>"
+    VERBATIM)
+
 set(AILU_TEST_TARGETS
     ShaderPsoIdentitySmoke
     PsoKeySmoke
+    PsoRecipeSmoke
+    PsoRecipeCacheSmoke
+    PsoRuntimeLifecycleSmoke
     ObjectBoxBumpSmoke
     ToneMappingSmoke
     Test
@@ -644,6 +680,7 @@ set(AILU_TEST_TARGETS
     PackageBuilderSmoke
     ShaderCookSmoke
     ShaderPackageGpuAcceptance
+    RayTraceGIPsoCacheGpuAcceptance
     CookPipelineSmoke
     AssetImportQueueSmoke
     MaterialShaderLifetimeSmoke

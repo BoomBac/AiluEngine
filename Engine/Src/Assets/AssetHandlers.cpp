@@ -797,7 +797,10 @@ Scope<Asset> ComputeShaderAssetHandler::Load(const AssetLoadContext &context)
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),ComputeShader::StaticType(),context._asset_path);
     asset->_external_asset_path = file;
-    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring());
+    bool defer_compile = false;
+    if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(context._import_setting))
+        defer_compile = shader_setting->_defer_compile;
+    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(), defer_compile);
     asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
     return asset;
 }

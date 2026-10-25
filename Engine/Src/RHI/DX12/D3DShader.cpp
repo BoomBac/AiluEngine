@@ -4,9 +4,11 @@
 
 #include "Framework/Common/Log.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DPipelineCache.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/D3DShaderCompiler.h"
 #include "RHI/DX12/D3DShaderReflectionUtils.h"
@@ -23,6 +25,82 @@
 
 namespace Ailu::RHI::DX12
 {
+    namespace
+    {
+        String ResolveComputeRecipeUri(const WString &source_path, Object *shader)
+        {
+            String logical_uri = ResourceMgr::Get().GetAssetPath(shader);
+            if (!logical_uri.empty())
+                return logical_uri;
+            Path asset_path(source_path);
+            for (const auto extension : {L".alasset", L".alcp"})
+            {
+                asset_path.replace_extension(extension);
+                logical_uri = ResourceMgr::GetAssetUri(asset_path);
+                if (!logical_uri.empty() && FileManager::Exist(ResourceMgr::GetResSysPath(logical_uri)))
+                    return logical_uri;
+            }
+            return {};
+        }
+
+        Render::PsoKey HashComputeArtifactIdentity(std::span<const u8> root_signature,
+                                                   std::span<const u8> bytecode,
+                                                   const Vector3UInt &thread_group_size)
+        {
+            Vector<u8> artifact_identity;
+            const auto append_u32 = [&artifact_identity](u32 value)
+            {
+                for (unsigned shift = 0; shift < 32; shift += 8)
+                    artifact_identity.emplace_back(static_cast<u8>(value >> shift));
+            };
+            append_u32(static_cast<u32>(root_signature.size()));
+            artifact_identity.insert(artifact_identity.end(), root_signature.begin(), root_signature.end());
+            append_u32(static_cast<u32>(bytecode.size()));
+            artifact_identity.insert(artifact_identity.end(), bytecode.begin(), bytecode.end());
+            append_u32(thread_group_size.x);
+            append_u32(thread_group_size.y);
+            append_u32(thread_group_size.z);
+            return Render::HashPsoBytes(artifact_identity);
+        }
+
+        void CaptureComputeRecipe(const String &logical_uri, const String &kernel_name, u16 kernel_index,
+                                  ShaderVariantHash variant_hash, const std::set<String> &keywords,
+                                  const Vector<u8> &root_signature, const Vector<u8> &bytecode,
+                                  const Vector3UInt &thread_group_size, const Render::PsoKey &source_key)
+        {
+            if (logical_uri.empty())
+                return;
+            Vector<u8> canonical_state;
+            const auto append_u32 = [](Vector<u8> &bytes, u32 value)
+            {
+                for (unsigned shift = 0; shift < 32; shift += 8)
+                    bytes.emplace_back(static_cast<u8>(value >> shift));
+            };
+            append_u32(canonical_state, 0u);
+            append_u32(canonical_state, static_cast<u32>(D3D12_PIPELINE_STATE_FLAG_NONE));
+            append_u32(canonical_state, thread_group_size.x);
+            append_u32(canonical_state, thread_group_size.y);
+            append_u32(canonical_state, thread_group_size.z);
+
+            Render::PsoRecipeArtifact recipe;
+            recipe._pipeline_type = Render::EPsoRecipePipelineType::kCompute;
+            recipe._logical_shader_uri = logical_uri;
+            const auto scheme_end = logical_uri.find("://");
+            recipe._shader_domain = scheme_end == String::npos ? "engine" : logical_uri.substr(0, scheme_end);
+            recipe._pass_or_kernel_name = kernel_name;
+            recipe._pass_or_kernel_index = kernel_index;
+            recipe._variant_identity = variant_hash;
+            for (const auto &keyword : keywords)
+                recipe._variant_keywords.emplace_back(keyword);
+            recipe._artifact_fingerprint = HashComputeArtifactIdentity(root_signature, bytecode, thread_group_size);
+            recipe._artifact_content_revision = Render::HashArtifactBytes(bytecode);
+            recipe._state._canonical_bytes = std::move(canonical_state);
+            recipe._source_pso_key = source_key;
+            recipe._usage_count = 1u;
+            Render::GraphicsPipelineStateMgr::Get().CaptureComputeRecipe(recipe);
+        }
+    }
+
     static D3D12_PRIMITIVE_TOPOLOGY ConvertTopologyToType(D3D12_PRIMITIVE_TOPOLOGY_TYPE type)
     {
         switch (type)
@@ -896,6 +974,8 @@ namespace Ailu::RHI::DX12
             snapshot->_input_layout.push_back(desc);
         }
         std::unique_lock lock(_snapshot_mutex);
+        static std::atomic<u64> s_next_snapshot_id{1u};
+        snapshot->_runtime_id = s_next_snapshot_id.fetch_add(1u, std::memory_order_relaxed);
         snapshot->_revision = ++_snapshot_revision;
         _graphics_snapshots.insert_or_assign(std::make_pair(pass_index, variant_hash), std::move(snapshot));
     }
@@ -1114,11 +1194,12 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DComputeShader
     //-------------------------------------------------------------------------------D3DComputeShader---------------------------------------------------------------------------
-    D3DComputeShader::D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked) : ComputeShader(sys_path), _cooked(cooked)
+    D3DComputeShader::D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked,
+                                       bool defer_compile) : ComputeShader(sys_path), _cooked(cooked)
     {
         if (_cooked == nullptr)
         {
-            if (!Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
+            if (!defer_compile && !Compile() && Render::ShaderArtifactCache::Get().IsPackageStrict())
                 throw std::runtime_error("PACKAGE_SHADER_VARIANT_FAILED: " + ToChar(sys_path));
         }
         else
@@ -1128,6 +1209,25 @@ namespace Ailu::RHI::DX12
                     if (!RHICompileImpl(index, variant, Render::EShaderCompilePolicy::kUseArtifact))
                         throw std::runtime_error("SHADER_COOK_FAILED: " + ToChar(sys_path));
         }
+    }
+
+    bool D3DComputeShader::GetKernelVariantArtifactFingerprint(Render::ComputeShaderKernelId kernel,
+                                                               ShaderVariantHash variant_hash,
+                                                               Render::PsoKey &fingerprint) const
+    {
+        if (!IsKernelValid(kernel))
+            return false;
+        const auto kernel_index = ResolveKernelIndex(kernel);
+        std::lock_guard lock(_ele_lock);
+        const auto variant = _elements[kernel_index]._variants.find(variant_hash);
+        if (variant == _elements[kernel_index]._variants.end() || variant->second._p_blob == nullptr ||
+            variant->second._root_signature_blob.empty())
+            return false;
+        const auto *bytecode = static_cast<const u8 *>(variant->second._p_blob->GetBufferPointer());
+        fingerprint = HashComputeArtifactIdentity(variant->second._root_signature_blob,
+                                                   {bytecode, variant->second._p_blob->GetBufferSize()},
+                                                   _kernels[kernel_index]._thread_num);
+        return true;
     }
 
     void D3DComputeShader::Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel)
@@ -1489,6 +1589,7 @@ namespace Ailu::RHI::DX12
                     LoadAdditionalShaderReflection(_src_file_path, kernel_index, variant_hash);
                     Render::ComputeShaderVariantArtifact new_artifact;
                     GenerateInternalPSO(kernel_index, variant_hash, &new_artifact._root_signature_blob);
+                    _elements[kernel_index]._variants[variant_hash]._root_signature_blob = new_artifact._root_signature_blob;
                     cur_variant._binding_layout = Render::BuildShaderBindingLayout(
                         cur_variant._bind_res_infos, static_cast<u32>(variant_hash));
                     BuildComputeArtifact(kernel_index, variant_hash, key, new_artifact);
@@ -1522,6 +1623,7 @@ namespace Ailu::RHI::DX12
         auto &kernel_variant = _kernels[kernel_index]._variants[variant_hash];
         auto &d3d_variant = _elements[kernel_index]._variants[variant_hash];
         d3d_variant = D3DVariantElement();
+        d3d_variant._root_signature_blob = artifact._root_signature_blob;
         d3d_variant._p_blob = CreateBlobFromBytes(artifact._compute_shader._byte_code);
         d3d_variant._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_blob);
         if (d3d_variant._p_blob == nullptr || d3d_variant._p_sig == nullptr)
@@ -1566,14 +1668,26 @@ namespace Ailu::RHI::DX12
         const auto pso_begin = std::chrono::steady_clock::now();
         LOG_INFO(L"[StartupTiming] ComputePSO begin shader={} kernel={} variant={} bytecode_bytes={}",
                  _src_file_path, ToWChar(_kernels[kernel_index]._name), variant_hash, artifact._compute_shader._byte_code.size());
-        const HRESULT pso_result = device != nullptr
-            ? device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&d3d_variant._pso)) : E_FAIL;
-        LOG_INFO(L"[StartupTiming] ComputePSO end shader={} kernel={} variant={} ms={} hr={}",
+        auto *pipeline_cache = _cooked == nullptr ? static_cast<D3DContext &>(GraphicsContext::Get()).GetPipelineCache() : nullptr;
+        const auto compute_key = D3DPipelineCache::MakeComputeKey(artifact._root_signature_blob,
+                                                                    artifact._compute_shader._byte_code,
+                                                                    pso_desc.NodeMask, pso_desc.Flags);
+        const bool driver_cache_hit = pipeline_cache != nullptr &&
+            pipeline_cache->TryLoadCompute(compute_key, pso_desc, d3d_variant._pso.GetAddressOf());
+        const HRESULT pso_result = driver_cache_hit ? S_OK :
+            (device != nullptr ? device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&d3d_variant._pso)) : E_FAIL);
+        if (SUCCEEDED(pso_result) && !driver_cache_hit && pipeline_cache != nullptr)
+            pipeline_cache->StoreCompute(compute_key, d3d_variant._pso.Get());
+        LOG_INFO(L"[StartupTiming] ComputePSO end shader={} kernel={} variant={} source={} ms={} hr={}",
                  _src_file_path, ToWChar(_kernels[kernel_index]._name), variant_hash,
+                 driver_cache_hit ? L"driver_cache" : L"native",
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pso_begin).count(), static_cast<i64>(pso_result));
         if (FAILED(pso_result))
             return false;
         _is_valid = true;
+        CaptureComputeRecipe(ResolveComputeRecipeUri(_src_file_path, this), _kernels[kernel_index]._name, kernel_index, variant_hash,
+                            kernel_variant._active_keywords, artifact._root_signature_blob,
+                            artifact._compute_shader._byte_code, artifact._thread_group_size, compute_key);
         return true;
     }
 
@@ -1721,7 +1835,24 @@ namespace Ailu::RHI::DX12
             pso_desc.pRootSignature = sig.Get();
             pso_desc.CS = {d3d_ele._p_blob->GetBufferPointer(), d3d_ele._p_blob->GetBufferSize()};
             pso_desc.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-            if (_cooked != nullptr || SUCCEEDED(device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&pso))))
+            bool pso_succeeded = _cooked != nullptr;
+            Vector<u8> bytecode;
+            PsoKey compute_key{};
+            if (_cooked == nullptr)
+            {
+                auto *pipeline_cache = static_cast<D3DContext &>(GraphicsContext::Get()).GetPipelineCache();
+                bytecode.resize(d3d_ele._p_blob->GetBufferSize());
+                std::memcpy(bytecode.data(), d3d_ele._p_blob->GetBufferPointer(), bytecode.size());
+                compute_key = D3DPipelineCache::MakeComputeKey(signature_bytes, bytecode, pso_desc.NodeMask, pso_desc.Flags);
+                const bool driver_cache_hit = pipeline_cache != nullptr &&
+                    pipeline_cache->TryLoadCompute(compute_key, pso_desc, pso.GetAddressOf());
+                const HRESULT pso_result = driver_cache_hit ? S_OK :
+                    device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(&pso));
+                pso_succeeded = SUCCEEDED(pso_result);
+                if (pso_succeeded && !driver_cache_hit && pipeline_cache != nullptr)
+                    pipeline_cache->StoreCompute(compute_key, pso.Get());
+            }
+            if (pso_succeeded)
             {
                 std::unordered_map<String, ShaderBindResourceInfo> cbuffer_bind_info;
                 u32 cbuffer_size = 0;
@@ -1765,6 +1896,10 @@ namespace Ailu::RHI::DX12
                 }
                 cs_ele._bind_res_infos = std::move(cs_ele._temp_bind_res_infos);
                 _is_valid = true;
+                if (_cooked == nullptr)
+                    CaptureComputeRecipe(ResolveComputeRecipeUri(_src_file_path, this), _kernels[kernel_index]._name, kernel_index, variant_hash,
+                                        _kernels[kernel_index]._variants.at(variant_hash)._active_keywords,
+                                        signature_bytes, bytecode, _kernels[kernel_index]._thread_num, compute_key);
             }
             else
                 _is_valid = false;

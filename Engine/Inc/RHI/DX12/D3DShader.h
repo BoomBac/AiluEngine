@@ -338,6 +338,7 @@ namespace Ailu::RHI::DX12
     {
         Render::GraphicsShaderContentIdentity _content;
         u64 _revision = 0;
+        u64 _runtime_id = 0;
         ComPtr<ID3DBlob> _vertex_shader;
         ComPtr<ID3DBlob> _pixel_shader;
         ComPtr<ID3DBlob> _geometry_shader;
@@ -419,6 +420,7 @@ namespace Ailu::RHI::DX12
             ComPtr<ID3D12ShaderReflection> _p_c_reflection = nullptr;
             ComPtr<ID3D12RootSignature> _p_sig = nullptr;
             ComPtr<ID3D12PipelineState> _pso = nullptr;
+            Vector<u8> _root_signature_blob;
             bool _has_bindless_texture2d = false;
             bool _has_bindless_buffer = false;
             bool _has_bindless_rw_texture2d = false;
@@ -434,7 +436,8 @@ namespace Ailu::RHI::DX12
             HashMap<ShaderVariantHash,D3DVariantElement> _variants;
         };
     public:
-        D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr);
+        D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr,
+                         bool defer_compile = false);
         /// @brief 设置根签名，管线状态，绑定资源纹理/缓冲区等
         /// @param cmd 
         /// @param kernel 0~xx
@@ -444,6 +447,9 @@ namespace Ailu::RHI::DX12
         void Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel) final;
         void Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel,
                   const Render::ComputeDispatchSnapshot &snapshot) final;
+        bool GetKernelVariantArtifactFingerprint(Render::ComputeShaderKernelId kernel,
+                                                 ShaderVariantHash variant_hash,
+                                                 Render::PsoKey &fingerprint) const final;
     private:
         bool RHICompileImpl(u16 kernel_index, ShaderVariantHash variant_hash, Render::EShaderCompilePolicy policy) final;
         bool HydrateComputeVariant(u16 kernel_index, ShaderVariantHash variant_hash,
@@ -458,7 +464,7 @@ namespace Ailu::RHI::DX12
     private:
         Vector<Render::CookedShaderVariant> *_cooked = nullptr;
         Vector<D3DKernelElement> _elements;
-        std::mutex _ele_lock;
+        mutable std::mutex _ele_lock;
     };
 }// namespace Ailu
 

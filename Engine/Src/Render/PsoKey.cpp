@@ -51,6 +51,67 @@ namespace Ailu::Render
                 U32(face._fail_op); U32(face._depth_fail_op); U32(face._pass_op); U32(face._function);
             }
         };
+
+        class CanonicalReader
+        {
+        public:
+            explicit CanonicalReader(std::span<const std::uint8_t> bytes) : _bytes(bytes) {}
+
+            bool U8(std::uint8_t &value)
+            {
+                if (_offset >= _bytes.size())
+                    return false;
+                value = _bytes[_offset++];
+                return true;
+            }
+            bool U32(std::uint32_t &value)
+            {
+                std::uint8_t bytes[4]{};
+                if (!U8(bytes[0]) || !U8(bytes[1]) || !U8(bytes[2]) || !U8(bytes[3]))
+                    return false;
+                value = static_cast<std::uint32_t>(bytes[0]) | (static_cast<std::uint32_t>(bytes[1]) << 8) |
+                    (static_cast<std::uint32_t>(bytes[2]) << 16) | (static_cast<std::uint32_t>(bytes[3]) << 24);
+                return true;
+            }
+            bool U64(std::uint64_t &value)
+            {
+                std::uint32_t low = 0;
+                std::uint32_t high = 0;
+                if (!U32(low) || !U32(high))
+                    return false;
+                value = static_cast<std::uint64_t>(low) | (static_cast<std::uint64_t>(high) << 32);
+                return true;
+            }
+            bool Key(PsoKey &key) { return U64(key._low) && U64(key._high); }
+            bool Float(float &value)
+            {
+                std::uint32_t bits = 0;
+                if (!U32(bits))
+                    return false;
+                value = std::bit_cast<float>(bits);
+                return std::isfinite(value);
+            }
+            bool String(std::string &value)
+            {
+                std::uint32_t size = 0;
+                if (!U32(size) || size > Remaining())
+                    return false;
+                value.assign(reinterpret_cast<const char *>(_bytes.data() + _offset), size);
+                _offset += size;
+                return value.find('\0') == std::string::npos;
+            }
+            bool Stencil(PsoStencilFace &face)
+            {
+                return U32(face._fail_op) && U32(face._depth_fail_op) && U32(face._pass_op) && U32(face._function);
+            }
+            bool AtEnd() const { return _offset == _bytes.size(); }
+
+        private:
+            std::size_t Remaining() const { return _bytes.size() - _offset; }
+
+            std::span<const std::uint8_t> _bytes;
+            std::size_t _offset = 0;
+        };
     }
 
     PsoKey HashPsoBytes(std::span<const std::uint8_t> bytes)
@@ -122,6 +183,107 @@ namespace Ailu::Render
         writer.U32(desc._depth_stencil_format); writer.U32(desc._sample_count); writer.U32(desc._sample_quality);
         writer.U32(desc._node_mask); writer.U32(desc._flags);
         return std::move(writer._bytes);
+    }
+
+    bool DeserializeCanonicalGraphicsPsoKeyDesc(std::span<const std::uint8_t> bytes, GraphicsPsoKeyDesc &desc)
+    {
+        CanonicalReader reader(bytes);
+        std::uint32_t version = 0;
+        std::uint32_t backend = 0;
+        std::uint8_t has_pixel_shader = 0;
+        std::uint8_t has_geometry_shader = 0;
+        std::uint8_t has_hull_shader = 0;
+        std::uint8_t has_domain_shader = 0;
+        std::uint32_t stream_output_entries = 0;
+        std::uint32_t stream_output_strides = 0;
+        std::uint32_t stream_output_stream = 0;
+        std::uint32_t input_count = 0;
+        if (!reader.U32(version) || !reader.U32(backend) || version != kPsoKeySchemaVersion || backend != 1u ||
+            !reader.Key(desc._vertex_shader) || !reader.U8(has_pixel_shader))
+            return false;
+        desc._has_pixel_shader = has_pixel_shader != 0;
+        if (desc._has_pixel_shader && !reader.Key(desc._pixel_shader))
+            return false;
+        if (!reader.U8(has_geometry_shader))
+            return false;
+        desc._has_geometry_shader = has_geometry_shader != 0;
+        if (desc._has_geometry_shader && !reader.Key(desc._geometry_shader))
+            return false;
+        if (!reader.U8(has_hull_shader) || !reader.U8(has_domain_shader) || has_hull_shader != 0 || has_domain_shader != 0 ||
+            !reader.Key(desc._root_signature) || !reader.Key(desc._binding_layout) || !reader.U32(stream_output_entries) ||
+            !reader.U32(stream_output_strides) || !reader.U32(stream_output_stream) || stream_output_entries != 0u ||
+            stream_output_strides != 0u || stream_output_stream != 0u || !reader.U32(input_count) || input_count > 64u)
+            return false;
+        desc._input_layout.clear();
+        desc._input_layout.reserve(input_count);
+        for (std::uint32_t index = 0; index < input_count; ++index)
+        {
+            PsoInputElement element;
+            if (!reader.String(element._semantic) || !reader.U32(element._semantic_index) ||
+                !reader.U32(element._format) || !reader.U32(element._input_slot) ||
+                !reader.U32(element._aligned_byte_offset) || !reader.U32(element._input_class) ||
+                !reader.U32(element._instance_step_rate))
+                return false;
+            desc._input_layout.emplace_back(std::move(element));
+        }
+        std::uint8_t alpha_to_coverage = 0;
+        std::uint8_t independent_blend = 0;
+        if (!reader.U8(alpha_to_coverage) || !reader.U8(independent_blend))
+            return false;
+        desc._alpha_to_coverage_enable = alpha_to_coverage != 0;
+        desc._independent_blend_enable = independent_blend != 0;
+        for (auto &blend : desc._blend)
+        {
+            std::uint8_t blend_enable = 0;
+            std::uint8_t logic_op_enable = 0;
+            if (!reader.U8(blend_enable) || !reader.U8(logic_op_enable) ||
+                !reader.U32(blend._source_blend) || !reader.U32(blend._destination_blend) ||
+                !reader.U32(blend._blend_op) || !reader.U32(blend._source_alpha_blend) ||
+                !reader.U32(blend._destination_alpha_blend) || !reader.U32(blend._alpha_blend_op) ||
+                !reader.U32(blend._logic_op) || !reader.U8(blend._write_mask))
+                return false;
+            blend._blend_enable = blend_enable != 0;
+            blend._logic_op_enable = logic_op_enable != 0;
+        }
+        auto &rasterizer = desc._rasterizer;
+        std::uint8_t front_counter_clockwise = 0;
+        std::uint8_t depth_clip_enable = 0;
+        std::uint8_t multisample_enable = 0;
+        std::uint8_t antialiased_line_enable = 0;
+        std::uint32_t depth_bias = 0;
+        if (!reader.U32(rasterizer._fill_mode) || !reader.U32(rasterizer._cull_mode) ||
+            !reader.U8(front_counter_clockwise) || !reader.U32(depth_bias) ||
+            !reader.Float(rasterizer._depth_bias_clamp) || !reader.Float(rasterizer._slope_scaled_depth_bias) ||
+            !reader.U8(depth_clip_enable) || !reader.U8(multisample_enable) ||
+            !reader.U8(antialiased_line_enable) || !reader.U32(rasterizer._forced_sample_count) ||
+            !reader.U32(rasterizer._conservative_raster))
+            return false;
+        rasterizer._front_counter_clockwise = front_counter_clockwise != 0;
+        rasterizer._depth_bias = static_cast<std::int32_t>(depth_bias);
+        rasterizer._depth_clip_enable = depth_clip_enable != 0;
+        rasterizer._multisample_enable = multisample_enable != 0;
+        rasterizer._antialiased_line_enable = antialiased_line_enable != 0;
+        auto &depth = desc._depth_stencil;
+        std::uint8_t depth_enable = 0;
+        std::uint8_t stencil_enable = 0;
+        if (!reader.U8(depth_enable) || !reader.U32(depth._depth_write_mask) || !reader.U32(depth._depth_function) ||
+            !reader.U8(stencil_enable) || !reader.U8(depth._stencil_read_mask) || !reader.U8(depth._stencil_write_mask) ||
+            !reader.Stencil(depth._front) || !reader.Stencil(depth._back))
+            return false;
+        depth._depth_enable = depth_enable != 0;
+        depth._stencil_enable = stencil_enable != 0;
+        if (!reader.U32(desc._sample_mask) || !reader.U32(desc._strip_cut_value) || !reader.U32(desc._topology_type) ||
+            !reader.U32(desc._render_target_count) || desc._render_target_count > desc._render_target_formats.size())
+            return false;
+        desc._render_target_formats.fill(0u);
+        for (std::uint32_t index = 0; index < desc._render_target_count; ++index)
+        {
+            if (!reader.U32(desc._render_target_formats[index]))
+                return false;
+        }
+        return reader.U32(desc._depth_stencil_format) && reader.U32(desc._sample_count) &&
+            reader.U32(desc._sample_quality) && reader.U32(desc._node_mask) && reader.U32(desc._flags) &&
+            desc._sample_count != 0u && reader.AtEnd();
     }
 
     PsoKey ConstructPsoKey(const GraphicsPsoKeyDesc &desc)

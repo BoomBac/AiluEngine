@@ -208,6 +208,7 @@ namespace Ailu
         }
         String _vs_entry, _ps_entry;
         String _cs_kernel;
+        bool _defer_compile = false;
     };
     class IMeshParser
     {

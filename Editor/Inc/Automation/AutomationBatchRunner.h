@@ -58,6 +58,7 @@ namespace Ailu
                 kOffscreenGraphCapture,
                 kOffscreenGraphFinalCapture,
                 kPsoPreviewCapture,
+                kPsoRecipeBudget,
                 kDeliberateFailure,
                 kDeliberateTimeout,
             };
@@ -111,6 +112,7 @@ namespace Ailu
             Ref<Render::Shader> _pso_reload_shader;
             Ref<Render::Material> _pso_reload_material;
             u8 _pso_reload_stage = 0;
+            u64 _pso_recipe_processed = 0u;
             u64 _graph_capture_session = 0u;
             WString _graph_capture_output_directory;
             size_t _offscreen_resize_stage = 0u;

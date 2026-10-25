@@ -202,19 +202,30 @@ static String Source(const String &member, const String &value)
            "float4 PS():SV_TARGET{return " + member + "+" + value + ";}\n";
 }
 
-static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_path)
+static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_path,
+                          const wchar_t *engine_res_root_path = nullptr)
 {
     const auto output = std::filesystem::absolute(output_path);
     std::filesystem::create_directories(output);
+    const auto engine_res_root = engine_res_root_path != nullptr
+                                     ? std::filesystem::path(engine_res_root_path)
+                                     : std::filesystem::path(Application::GetAiluRoot()) / "Engine/Res";
     LogMgr::Init();
     InstallCrashHandler();
     ComPtr<ID3D12Debug> debug_controller;
     Require(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug_controller))), "DX12 debug layer available");
     debug_controller->EnableDebugLayer();
+    Write(output / "engine_config.json",
+          R"({"None":0,"Default":1,"ShadowCaster":2,"All":4294967295,
+             "MaxRenderObjectPerTask":512,"isMultiThreadRender":false,"enable_graphics_job":false,
+             "EnableCpuStateBatchedSubmission":true,"EnableIncrementalGraphicsBinding":true,
+             "_enable_d3d12_debug_layer":true,"_enable_rdc":false,"_enable_pix":false})");
+    Application::SetAppCachePath((output / "cache").wstring());
     Application::SetEngineConfigPath((output / "engine_config.json").wstring());
     Application app;
     ApplicationInitContext context;
     context._project_file_path = project_path;
+    context._runtime_engine_root = engine_res_root.wstring();
     context._graphics_mode = EApplicationGraphicsMode::kOffscreen;
     context._enable_audio = false;
     context._batch = true;
@@ -252,6 +263,86 @@ static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_pat
             GraphicsContext::Get().CreateResourceSync(initial_pso.get());
             Require(initial_pso->Hash() == initial_key, "Native upload cannot mutate PSO key");
             Require(GraphicsPipelineStateMgr::AddPSO(initial_pso) == initial_pso.get(), "First cache insertion");
+            auto runtime_state = pso_state;
+            runtime_state._rt_state._color_rt_num = 1;
+            runtime_state._rt_state._color_rt[0] = EALGFormat::kALGFormatR16G16_FLOAT;
+            const auto runtime_request = GraphicsPipelineStateObject::BuildRequest(runtime_state);
+            Require(runtime_request != nullptr && runtime_request->_key != initial_key,
+                    "Runtime lifecycle request has a distinct key");
+            auto &runtime_manager = GraphicsPipelineStateMgr::Get();
+            const auto native_creates_before = runtime_manager.GetRuntimeStats()._native_create_count;
+            const auto pending_handle = runtime_manager.GetOrRequest(runtime_request, EPsoRequestPolicy::kMayDefer);
+            Require(runtime_manager.GetStatus(pending_handle) == EPsoStatus::kPending,
+                    "MayDefer request enters Pending before explicit completion");
+            std::vector<Ref<GraphicsPipelineStateObject>> completed(32u);
+            std::vector<std::jthread> producers;
+            producers.reserve(completed.size());
+            for (u32 index = 0; index < completed.size(); ++index)
+            {
+                producers.emplace_back([index, &completed, &runtime_manager, pending_handle]
+                {
+                    completed[index] = runtime_manager.EnsureReady(pending_handle);
+                });
+            }
+            producers.clear();
+            const auto runtime_ready = runtime_manager.TryAcquireReady(pending_handle);
+            Require(runtime_ready != nullptr && runtime_manager.GetStatus(pending_handle) == EPsoStatus::kReady,
+                    "Explicit completion publishes one Ready PSO");
+            for (const auto &pso : completed)
+                Require(pso == runtime_ready, "Same-key producers share one Ready object");
+            Require(runtime_manager.GetRuntimeStats()._native_create_count == native_creates_before + 1u,
+                    "Same-key GPU request invokes native creation once");
+            const std::array<EALGFormat, 4> concurrent_formats = {
+                EALGFormat::kALGFormatR8G8B8A8_UNORM, EALGFormat::kALGFormatR16G16_FLOAT,
+                EALGFormat::kALGFormatR11G11B10_FLOAT, EALGFormat::kALGFormatR16G16B16A16_FLOAT};
+            const std::array<ECullMode, 3> concurrent_culls = {
+                ECullMode::kNone, ECullMode::kFront, ECullMode::kBack};
+            std::vector<Ref<const GraphicsPsoRequest>> concurrent_requests;
+            for (u32 index = 0; index < 12u; ++index)
+            {
+                auto state = runtime_state;
+                state._rt_state._color_rt[0] = concurrent_formats[index % concurrent_formats.size()];
+                state._raster_state._cull_mode = concurrent_culls[index / concurrent_formats.size()];
+                auto request = GraphicsPipelineStateObject::BuildRequest(state);
+                Require(request != nullptr, "Different-key request builds");
+                for (const auto &previous : concurrent_requests)
+                    Require(previous->_key != request->_key, "Different-key stress requests remain distinct");
+                concurrent_requests.emplace_back(std::move(request));
+            }
+            const auto different_key_native_before = runtime_manager.GetRuntimeStats()._native_create_count;
+            u32 expected_new_requests = 0u;
+            for (const auto &request : concurrent_requests)
+            {
+                if (runtime_manager.TryAcquireReady(*request) == nullptr)
+                    ++expected_new_requests;
+            }
+            std::vector<PsoHandle> concurrent_handles(concurrent_requests.size());
+            std::vector<std::jthread> different_key_workers;
+            for (u32 index = 0; index < concurrent_requests.size(); ++index)
+            {
+                different_key_workers.emplace_back([index, &concurrent_handles, &concurrent_requests, &runtime_manager]
+                {
+                    concurrent_handles[index] = runtime_manager.GetOrRequest(
+                        concurrent_requests[index], EPsoRequestPolicy::kMustComplete);
+                });
+            }
+            different_key_workers.clear();
+            for (u32 index = 0; index < concurrent_handles.size(); ++index)
+            {
+                Require(runtime_manager.GetStatus(concurrent_handles[index]) == EPsoStatus::kReady,
+                        "Different-key requests all become Ready");
+                Require(runtime_manager.TryAcquireReady(concurrent_handles[index]) != nullptr,
+                        "Different-key Ready entries are acquirable");
+            }
+            const auto different_key_native_after = runtime_manager.GetRuntimeStats()._native_create_count;
+            const auto different_key_stats = runtime_manager.GetRuntimeStats();
+            std::cout << "M2 different-key native creates="
+                      << (different_key_native_after - different_key_native_before)
+                      << " requested=" << concurrent_requests.size() << " new=" << expected_new_requests
+                      << " max_concurrent_native_creates=" << different_key_stats._max_concurrent_native_create_count
+                      << '\n';
+            Require(different_key_native_after == different_key_native_before + expected_new_requests,
+                    "Different-key requests each invoke native creation once");
             const auto root_source = output / "root_change.hlsl";
             auto root_text = Source("_Value", "_CameraValue");
             root_text.insert(root_text.find("float4 VS"),
@@ -360,6 +451,15 @@ static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_pat
             Require(reloaded_request->_key != initial_key, "Same logical Shader reload obtains a new native key");
             Require(GraphicsPipelineStateMgr::Get().FindReadyPSO(*initial_request) == initial_pso.get(),
                     "Old immutable version remains available to existing recordings");
+            const auto old_handle = runtime_manager.GetOrRequest(initial_request, EPsoRequestPolicy::kMayDefer);
+            const auto old_ready = runtime_manager.TryAcquireReady(old_handle);
+            const auto reloaded_handle = runtime_manager.GetOrRequest(reloaded_request, EPsoRequestPolicy::kMustComplete);
+            const auto reloaded_ready = runtime_manager.TryAcquireReady(reloaded_handle);
+            Require(old_ready == initial_pso && reloaded_ready != nullptr && reloaded_ready != old_ready,
+                    "Hot reload publishes a new Ready generation without replacing the old lease");
+            Require(runtime_manager.GetStatus(old_handle) == EPsoStatus::kReady &&
+                        runtime_manager.GetStatus(reloaded_handle) == EPsoStatus::kReady,
+                    "Old and new hot-reload generations remain observable as Ready");
             Require(reloaded->_revision > first->_revision, "Successful reload advances revision");
             Require(reloaded->_content._pixel_shader != first->_content._pixel_shader, "Reload changes DXIL content");
             Require(reloaded->_content._binding_layout != first->_content._binding_layout,
@@ -414,8 +514,8 @@ int wmain(int argc, wchar_t **argv)
     {
         TestContentIdentity();
         TestRegistrySnapshots();
-        if (argc == 3) TestSnapshots(argv[1], argv[2]);
-        else Require(argc == 1, "Usage: ShaderPsoIdentitySmoke [project.json output_directory]");
+    if (argc == 3 || argc == 4) TestSnapshots(argv[1], argv[2], argc == 4 ? argv[3] : nullptr);
+    else Require(argc == 1, "Usage: ShaderPsoIdentitySmoke [project.json output_directory [engine_res_root]]");
         std::cout << "ShaderPsoIdentitySmoke PASS\n";
         return 0;
     }

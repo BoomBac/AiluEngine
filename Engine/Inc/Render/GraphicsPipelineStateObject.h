@@ -3,6 +3,7 @@
 #define __GFX_PIPELINE_STATE_H__
 
 #include <atomic>
+#include <condition_variable>
 #include <utility>
 
 #include "AlgFormat.h"
@@ -20,6 +21,7 @@
 #include "CoreType.h"
 #include "Shader.h"
 #include "PsoKey.h"
+#include "PsoRecipeCache.h"
 #include "Render/FrameDebugger/FrameCaptureReason.h"
 
 
@@ -86,9 +88,95 @@ namespace Ailu::Render
         u64 _shader_revision = 0;
         u16 _pass_index = 0u;
         ShaderVariantHash _variant_hash = 0u;
+        PsoKey _artifact_fingerprint{};
+        std::vector<std::string> _variant_keywords;
         String _shader_name;
+        String _shader_uri;
         String _pass_name;
     };
+
+    enum class EPsoStatus : u8
+    {
+        kMissing,
+        kPending,
+        kReady,
+        kFailed,
+        kStale,
+    };
+
+    enum class EPsoRequestPolicy : u8
+    {
+        kMustComplete,
+        kMayDefer,
+        kPrewarm,
+    };
+
+    struct PsoHandle
+    {
+        PsoKey _key{};
+        u64 _generation = 0u;
+        bool IsValid() const { return _generation != 0u; }
+    };
+
+    struct PsoRuntimeStats
+    {
+        u64 _native_create_count = 0u;
+        u64 _ready_count = 0u;
+        u64 _failed_count = 0u;
+        u64 _new_request_count = 0u;
+        u64 _ready_hit_count = 0u;
+        u64 _pending_hit_count = 0u;
+        u64 _failed_hit_count = 0u;
+        u64 _max_concurrent_native_create_count = 0u;
+    };
+
+    // Process-local identity only. Persistent PsoKey continues to describe canonical native content.
+    struct RuntimePsoKey
+    {
+        AILU_API RuntimePsoKey();
+        AILU_API RuntimePsoKey(u64 snapshot_id, ETopology topology, const BlendState &blend,
+            const RasterizerState &raster, const DepthStencilState &depth, const RenderTargetState &rt,
+            u16 pass_index = 0u, ShaderVariantHash variant_hash = 0u);
+        u64 _snapshot_id = 0u;
+        u16 _pass_index = 0u;
+        ShaderVariantHash _variant_hash = 0u;
+        ETopology _topology = ETopology::kTriangle;
+        BlendState _blend_state;
+        RasterizerState _raster_state;
+        DepthStencilState _depth_stencil_state;
+        RenderTargetState _rt_state;
+
+        bool operator==(const RuntimePsoKey &other) const
+        {
+            return _snapshot_id == other._snapshot_id && _pass_index == other._pass_index &&
+                _variant_hash == other._variant_hash && _topology == other._topology &&
+                _blend_state == other._blend_state && _raster_state == other._raster_state &&
+                _depth_stencil_state == other._depth_stencil_state && _rt_state == other._rt_state;
+        }
+    };
+
+    struct RuntimePsoKeyHash
+    {
+        AILU_API std::size_t operator()(const RuntimePsoKey &key) const;
+    };
+
+    struct PsoPrewarmBudget
+    {
+        // Maximum records resolved per resource-update tick; Graphics native creation uses bounded batches.
+        u32 _max_records = 4u;
+        u32 _max_concurrent = 1u;
+    };
+
+    struct PsoPrewarmStats
+    {
+        u64 _seen_count = 0u;
+        u64 _loaded_count = 0u;
+        u64 _stale_count = 0u;
+        u64 _queued_count = 0u;
+        u64 _ready_count = 0u;
+        u64 _failed_count = 0u;
+    };
+
     class CommandBuffer;
     class GraphicsPipelineStateObject : public GpuResource
     {
@@ -136,6 +224,24 @@ namespace Ailu::Render
         static GraphicsPipelineStateObject *AddPSO(Ref<GraphicsPipelineStateObject> p_gpso);
         GraphicsPipelineStateMgr();
         ~GraphicsPipelineStateMgr();
+        void Close();
+        PsoHandle GetOrRequest(const Ref<const GraphicsPsoRequest> &request,
+                               EPsoRequestPolicy policy = EPsoRequestPolicy::kMustComplete);
+        Ref<const GraphicsPsoRequest> FindRuntimeRequest(const RuntimePsoKey &key) const;
+        void RegisterRuntimeRequest(const RuntimePsoKey &key, const Ref<const GraphicsPsoRequest> &request);
+        PsoHandle RetryFailed(const Ref<const GraphicsPsoRequest> &request,
+                              EPsoRequestPolicy policy = EPsoRequestPolicy::kMustComplete);
+        Ref<GraphicsPipelineStateObject> TryAcquireReady(const PsoHandle &handle);
+        Ref<GraphicsPipelineStateObject> TryAcquireReady(const GraphicsPsoRequest &request);
+        Ref<GraphicsPipelineStateObject> EnsureReady(const PsoHandle &handle);
+        EPsoStatus GetStatus(const PsoHandle &handle) const;
+        String GetFailure(const PsoHandle &handle) const;
+        PsoRuntimeStats GetRuntimeStats() const;
+        void CaptureComputeRecipe(const PsoRecipeArtifact &recipe);
+        void PrewarmRecipes(const PsoPrewarmBudget &budget = {});
+        void TickRecipePrewarm();
+        bool LoadPackageRecipes(const Path &recipe_path);
+        PsoPrewarmStats GetPrewarmStats() const;
         GraphicsPipelineStateObject *FindReadyPSO(const GraphicsPsoRequest &request);
         void ProcessPendingShaderCompiles();
         void OnShaderCompiled(Shader *shader, u16 pass_id, ShaderVariantHash variant_hash)
@@ -155,12 +261,46 @@ namespace Ailu::Render
             u16 _pass_index;
             ShaderVariantHash _variant_hash;
         };
-        void ProcessCompiledShader(const ShaderCompiledInfo &info);
-        GraphicsPipelineStateObject *CreatePSO(const Ref<const GraphicsPsoRequest> &request);
+        struct PsoEntry
+        {
+            PsoKey _key{};
+            Ref<const GraphicsPsoRequest> _request;
+            Ref<GraphicsPipelineStateObject> _pso;
+            EPsoStatus _status = EPsoStatus::kPending;
+            u64 _generation = 0u;
+            bool _producer_claimed = false;
+            String _failure;
+            std::condition_variable _completion;
+        };
 
-        std::mutex _pso_lock;
-        HashMap<PsoKey, Ref<GraphicsPipelineStateObject>, PsoKeyHash> _pso_library{};
-        u32 s_reserved_pso_id = 32u;
+        using PsoEntryRef = std::shared_ptr<PsoEntry>;
+
+        void ProcessCompiledShader(const ShaderCompiledInfo &info);
+        Ref<GraphicsPipelineStateObject> CreatePSO(const Ref<const GraphicsPsoRequest> &request);
+        void CreateEntry(const PsoEntryRef &entry);
+        void PublishFailure(const PsoEntryRef &entry, const String &failure);
+        PsoHandle MakeHandle(const PsoEntryRef &entry) const;
+
+        mutable std::mutex _pso_lock;
+        HashMap<PsoKey, PsoEntryRef, PsoKeyHash> _pso_library{};
+        HashMap<RuntimePsoKey, PsoEntryRef, RuntimePsoKeyHash> _runtime_library;
+        u64 _next_generation = 1u;
+        std::atomic<u64> _native_create_count{0u};
+        std::atomic<u64> _ready_count{0u};
+        std::atomic<u64> _failed_count{0u};
+        std::atomic<u64> _new_request_count{0u};
+        std::atomic<u64> _ready_hit_count{0u};
+        std::atomic<u64> _pending_hit_count{0u};
+        std::atomic<u64> _failed_hit_count{0u};
+        std::atomic<u64> _active_native_create_count{0u};
+        std::atomic<u64> _max_concurrent_native_create_count{0u};
+        bool _shutting_down = false;
+        PsoRecipeCache _recipe_cache;
+        PsoPrewarmStats _prewarm_stats;
+        mutable std::mutex _prewarm_lock;
+        Vector<PsoRecipeArtifact> _prewarm_recipes;
+        std::size_t _prewarm_cursor = 0u;
+        PsoPrewarmBudget _prewarm_budget;
         Core::LockFreeQueue<ShaderCompiledInfo, 256> _shader_compiled_queue;
     };
 
@@ -233,7 +373,7 @@ namespace Ailu::Render
         u64 _shader_revision = 0;
         u64 _hash_shader = 0u;
         u8 _hash_input_layout = 0u;
-        GraphicsPipelineStateObject* _current_pso = nullptr;
+        Ref<GraphicsPipelineStateObject> _current_pso;
         ETopology _current_topology = ETopology::kTriangle;
         u8 _stencil_ref = 0u;
         bool _is_pso_dirty = true;

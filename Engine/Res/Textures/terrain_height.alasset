@@ -1,0 +1,19 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "b4d3ed1e-3b8c-4ec0-9fc9-7c3b8a5e2c11",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "terrain_height",
+        "_dependencies": []
+    },
+    "_file": "terrain_height.png",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": false,
+        "_generate_mipmap": false,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

@@ -84,15 +84,40 @@ namespace Ailu::RHI::DX12
             desc._flags = static_cast<u32>(native.Flags);
             return desc;
         }
+
+        PsoKey HashGraphicsArtifactIdentity(const D3DGraphicsShaderSnapshot &vertex,
+                                            const D3DGraphicsShaderSnapshot &pixel)
+        {
+            std::vector<std::uint8_t> bytes;
+            const auto append_u64 = [&bytes](std::uint64_t value)
+            {
+                for (unsigned shift = 0; shift < 64; shift += 8)
+                    bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+            };
+            const auto append_key = [&append_u64](const PsoKey &key)
+            {
+                append_u64(key._low);
+                append_u64(key._high);
+            };
+            append_key(vertex._content._vertex_shader);
+            append_key(pixel._content._pixel_shader);
+            append_key(pixel._content._geometry_shader);
+            append_key(vertex._content._root_signature);
+            append_key(vertex._content._binding_layout);
+            bytes.push_back(vertex._content._has_pixel_shader);
+            bytes.push_back(vertex._content._has_geometry_shader);
+            return HashPsoBytes(bytes);
+        }
     }
 
     Ref<const GraphicsPsoRequest> D3DGraphicsPipelineState::BuildRequest(
-        const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash)
+        const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash,
+        Ref<const D3DGraphicsShaderSnapshot> snapshot)
     {
         if (initializer._p_vertex_shader == nullptr || initializer._p_pixel_shader == nullptr) return nullptr;
         auto request = MakeRef<D3DGraphicsPsoRequest>();
-        request->_vertex = static_cast<D3DShader *>(initializer._p_vertex_shader)->CaptureGraphicsSnapshot(
-            pass_index, variant_hash);
+        request->_vertex = snapshot != nullptr ? std::move(snapshot) :
+            static_cast<D3DShader *>(initializer._p_vertex_shader)->CaptureGraphicsSnapshot(pass_index, variant_hash);
         request->_pixel = initializer._p_vertex_shader == initializer._p_pixel_shader ? request->_vertex :
             static_cast<D3DShader *>(initializer._p_pixel_shader)->CaptureGraphicsSnapshot(pass_index, variant_hash);
         if (request->_vertex == nullptr || request->_pixel == nullptr) return nullptr;
@@ -103,10 +128,13 @@ namespace Ailu::RHI::DX12
         request->_shader_id = initializer._p_vertex_shader->ID();
         request->_pixel_shader_id = initializer._p_pixel_shader->ID();
         request->_shader_name = initializer._p_vertex_shader->Name();
+        request->_shader_uri = ResourceMgr::Get().GetAssetPath(initializer._p_vertex_shader);
         request->_pass_name = request->_vertex->_pass_name;
         request->_shader_revision = request->_vertex->_revision;
         request->_pass_index = pass_index;
         request->_variant_hash = variant_hash;
+        request->_artifact_fingerprint = HashGraphicsArtifactIdentity(*request->_vertex, *request->_pixel);
+        request->_variant_keywords.assign(request->_vertex->_keywords.begin(), request->_vertex->_keywords.end());
         // Immutable native payload owns its Shader snapshots; no borrowed Shader pointers survive construction.
         request->_state._p_vertex_shader = nullptr;
         request->_state._p_pixel_shader = nullptr;
@@ -175,15 +203,23 @@ namespace Ailu::RHI::DX12
             _per_frame_cbuf_bind_slot = it->second._bind_slot;
         _p_sig = request._vertex->_root_signature;
         const auto create_started = std::chrono::steady_clock::now();
-        const auto hr = static_cast<D3DContext &>(*ctx).GetDevice()->CreateGraphicsPipelineState(
-            &_d3d_pso_desc, IID_PPV_ARGS(&_p_plstate));
+        auto &d3d_context = static_cast<D3DContext &>(*ctx);
+        const bool driver_cache_hit = d3d_context.GetPipelineCache() != nullptr &&
+            d3d_context.GetPipelineCache()->TryLoadGraphics(request._key, _d3d_pso_desc, _p_plstate.GetAddressOf());
+        HRESULT hr = S_OK;
+        if (!driver_cache_hit)
+        {
+            hr = d3d_context.GetDevice()->CreateGraphicsPipelineState(&_d3d_pso_desc, IID_PPV_ARGS(&_p_plstate));
+            if (SUCCEEDED(hr) && d3d_context.GetPipelineCache() != nullptr)
+                d3d_context.GetPipelineCache()->StoreGraphics(request._key, _p_plstate.Get());
+        }
         if (Application::Get().IsBatchMode())
         {
             const auto create_ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - create_started).count();
-            LOG_INFO("[PsoValidation] GraphicsCreate shader={} pass={} variant={} hr={} ms={}",
-                     request._shader_name, request._pass_index, request._variant_hash, static_cast<u32>(hr),
-                     create_ms);
+            LOG_INFO("[PsoValidation] GraphicsCreate shader={} pass={} variant={} source={} hr={} ms={}",
+                     request._shader_name, request._pass_index, request._variant_hash,
+                     driver_cache_hit ? "driver_cache" : "native", static_cast<u32>(hr), create_ms);
         }
         if (FAILED(hr))
             LOG_ERROR("Graphics PSO creation failed shader={} pass={} variant={} hr={}",

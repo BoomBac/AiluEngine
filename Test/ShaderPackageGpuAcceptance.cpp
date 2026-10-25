@@ -1,5 +1,8 @@
 #include "PlayerApp.h"
+#include "Framework/Common/EngineConfig.h"
+#include "Framework/Common/Log.h"
 #include "Platform/WinWindow.h"
+#include "Render/GraphicsPipelineStateObject.h"
 #include "Render/GraphicsContext.h"
 #include "Render/ShaderArtifactCache.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
@@ -68,6 +71,14 @@ int main()
         RenderGraphImageCaptureBridge::RemoveSelector(session);
         if (!completed) throw std::runtime_error("RenderGraph FinalBlit capture timed out");
         if (ShaderArtifactCache::Get().Stats()._compiled_variant_count.load() != 0) throw std::runtime_error("runtime shader compilation occurred");
+        const auto recipe_stats = GraphicsPipelineStateMgr::Get().GetPrewarmStats();
+        const auto runtime_stats = GraphicsPipelineStateMgr::Get().GetRuntimeStats();
+        LOG_INFO("[PsoValidation] Acceptance final config debug_layer={} prewarm={} recipe_seen={} recipe_queued={} "
+                 "recipe_ready={} recipe_stale={} recipe_failed={} runtime_create_total={} runtime_ready_total={}",
+                 g_engine_config._enable_d3d12_debug_layer, g_engine_config.PrewarmRecipe,
+                 recipe_stats._seen_count, recipe_stats._queued_count, recipe_stats._ready_count,
+                 recipe_stats._stale_count, recipe_stats._failed_count, runtime_stats._native_create_count,
+                 runtime_stats._ready_count);
         app.Finalize();
         initialized = false;
         std::cout << "ShaderPackageGpuAcceptance PASS: Player initialization, FinalBlit PNG x2, zero runtime compiles, normal shutdown\n";

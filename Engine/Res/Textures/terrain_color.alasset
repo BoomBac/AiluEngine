@@ -1,0 +1,19 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "e7a4c8b2-5f16-4a2e-8d93-1c6b7f904a22",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "terrain_color",
+        "_dependencies": []
+    },
+    "_file": "terrain_color.png",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": true,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

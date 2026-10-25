@@ -1,4 +1,5 @@
 #include "Render/RenderPipeline.h"
+#include "Render/GraphicsPipelineStateObject.h"
 #include "Framework/Common/JobSystem.h"
 #include "Render/GraphicsContext.h"
 #include "Render/StreamlineSR.h"
@@ -156,6 +157,7 @@ namespace Ailu::Render
             SetRenderThreadFramePending(false);
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         }
+        GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
         GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());
         _frame_res_manager->NewFrame();
         Setup();

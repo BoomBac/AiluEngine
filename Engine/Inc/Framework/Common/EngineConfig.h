@@ -29,6 +29,14 @@ namespace Ailu
         bool EnableIncrementalGraphicsBinding;
         APROPERTY(Category = "Render")
         bool _enable_compute_skinning;
+        APROPERTY(Category = "Render")
+        bool CaptureRecipe = true;
+        APROPERTY(Category = "Render")
+        bool PrewarmRecipe = true;
+        APROPERTY(Category = "Render")
+        u32 MaxConcurrentPrewarm = 1u;
+        APROPERTY(Category = "Render")
+        u32 _max_prewarm_records_per_frame = 4u;
         APROPERTY(Category = "Debug")
         bool _enable_d3d12_debug_layer;
         APROPERTY(Category = "Debug")

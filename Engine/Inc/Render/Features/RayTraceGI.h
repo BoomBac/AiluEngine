@@ -95,6 +95,7 @@ namespace Ailu
             GIPass(const AssetRef<ComputeShader> &cs, const AssetRef<RayTracingShader> &rt_shader);
             ~GIPass() = default;
             void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data) final;
+            bool EnsureActiveComputeVariants();
         public:
             Vector2f _debug_pos;
             EPathTracingDenoiserQuality _denoiser_quality = EPathTracingDenoiserQuality::kBalanced;

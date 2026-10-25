@@ -259,9 +259,16 @@ namespace Ailu
             if (_use_hardware_ray_tracing)
                 _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
                     "Shaders/hlsl/DXR/raytracing.alasset");
+            ShaderImportSetting shader_setting;
+            shader_setting._defer_compile = true;
             _gi_compute_shader =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/raytrace_gi.alasset");
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/raytrace_gi.alasset",
+                                                                  &shader_setting);
+            if (_use_power_weighted_light_sampling)
+                _gi_compute_shader->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
             _gi_pass = MakeScope<GIPass>(_gi_compute_shader, _gi_raytracing_shader);
+            if (!_gi_pass->EnsureActiveComputeVariants())
+                throw std::runtime_error("RayTraceGI active compute variants failed to compile");
             _gi_compute_shader->SetInts("_PickPixel",{200,200});
             _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
             _gi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
@@ -291,6 +298,14 @@ namespace Ailu
                 if (_gi_raytracing_shader != nullptr)
                     _gi_raytracing_shader->DisableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
             }
+            const bool use_guides = _denoiser_use_guides && _denoiser == EPathTracingDenoiser::kOidnGpu &&
+                                    _accumulation_mode == EPathTracerAccumulationMode::kReference;
+            if (use_guides)
+                _gi_compute_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
+            else
+                _gi_compute_shader->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
+            if (!_gi_pass->EnsureActiveComputeVariants())
+                return;
             if (s_is_debug_collecting && s_global_frame_counter - s_debug_collect_begin_frame >= kCollectDebugFrameNum)
             {
                 s_is_debug_collecting = false;
@@ -424,6 +439,22 @@ namespace Ailu
             _arg_buffer->SetData((const u8 *) &draw_arg, sizeof(DrawArguments));
             _gi_compute_shader->SetBuffer("_debug_rays", _debug_buffer.get());
             _gi_compute_shader->SetBuffer("_debug_ray_indices", &*_debug_index_buffer);
+        }
+
+        bool GIPass::EnsureActiveComputeVariants()
+        {
+            const auto ensure_variant = [this](ComputeShaderKernelId kernel)
+            {
+                if (kernel == kInvalidComputeShaderKernelId)
+                    return false;
+                const auto variant = _gi_compute_shader->ActiveVariant(kernel);
+                if (_gi_compute_shader->GetKernelVariantState(kernel, variant) ==
+                    EShaderVariantState::kReady)
+                    return true;
+                return _gi_compute_shader->CompileKernelVariant(kernel, variant);
+            };
+            return ensure_variant(_kernel_primary_ray) && ensure_variant(_kernel_denoise) &&
+                   ensure_variant(_kernel_build_environment_weights) && ensure_variant(_kernel_build_environment_cdf);
         }
 
         bool GIPass::CanUseHardwareRayTracing() const

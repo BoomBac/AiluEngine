@@ -57,6 +57,12 @@ namespace Ailu::Build
         Vector<PackageShaderVariant> _variants;
     };
 
+    struct AILU_API PackagePsoRecipeRecord
+    {
+        PackageFileRecord _file;
+        u32 _record_count = 0u;
+    };
+
     struct AILU_API PackageManifest
     {
         u32 _version = 1u;
@@ -65,16 +71,30 @@ namespace Ailu::Build
         Guid _startup_scene_guid = Guid::EmptyGuid();
         bool _strict_shaders = false;
         Vector<PackageShaderRecord> _shaders;
+        bool _has_pso_recipe = false;
+        String _pso_recipe_warning;
+        PackagePsoRecipeRecord _pso_recipe;
         Vector<PackageAssetRecord> _assets;
         Vector<PackageSubAssetRecord> _sub_assets;
         Vector<PackageFileRecord> _runtime_support_files;
     };
 
+    enum class EPackageManifestValidationMode : u8
+    {
+        kStrict,
+        kRuntimeFast
+    };
+
     class AILU_API PackageManifestReader final
     {
     public:
+        // Compatibility overload: Build/Verify use strict file validation by default.
         static bool Load(const WString &manifest_path, const WString &data_root,
-                         PackageManifest &manifest, String &error);
+                         PackageManifest &manifest, String &error, bool allow_invalid_optional_recipe = false);
+        // RuntimeFast keeps structural, path and file-existence validation but skips full content hashing.
+        static bool Load(const WString &manifest_path, const WString &data_root,
+                         PackageManifest &manifest, String &error, EPackageManifestValidationMode validation_mode,
+                         bool allow_invalid_optional_recipe = false);
         static bool IsSafeDataPath(const String &relative_path);
         static String HashFile(const WString &path, u64 *size = nullptr);
         static WString ResolveDataPath(const WString &data_root, const String &relative_path);

@@ -483,6 +483,14 @@ namespace Ailu
 	int ResourceMgr::Initialize(bool cpu_only)
 	{
 		TimerBlock b("-----------------------------------------------------------ResourceMgr::Initialize");
+		TimeMgr initialize_stage_timer;
+		initialize_stage_timer.MarkLocal();
+		auto log_initialize_stage = [&](const char *stage)
+		{
+			LOG_INFO("[StartupTiming] ResourceMgr stage={} ms={}", stage,
+					 initialize_stage_timer.GetElapsedSinceLastLocalMark());
+			initialize_stage_timer.MarkLocal();
+		};
 		_cpu_only = cpu_only;
 		Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
 		const bool read_only_project = ProjectManager::Get().HasOpenedProject() && ProjectManager::Get().CurrentProject().IsReadOnly();
@@ -537,12 +545,19 @@ namespace Ailu
 			true
 		});
 		if (!s_runtime_manifest_path.empty())
+		{
+			TimeMgr runtime_manifest_timer;
+			runtime_manifest_timer.MarkLocal();
 			LoadRuntimeManifest(s_runtime_manifest_path);
+			LOG_INFO("[StartupTiming] ResourceMgr stage=runtime_manifest ms={}",
+					 runtime_manifest_timer.GetElapsedSinceLastLocalMark());
+		}
 		else
 		{
 			for (const auto &domain: _asset_domains)
 				LoadAssetDB(domain);
 		}
+		log_initialize_stage("asset_database");
 		if (ShouldInjectInitializationFailure("after_asset_database"))
 			return InitializationFailure("after_asset_database");
 		Vector<Guid> live_asset_guids;
@@ -550,7 +565,13 @@ namespace Ailu
 		for (const auto &[guid, asset]: _asset_db)
 			live_asset_guids.emplace_back(guid);
 		if (_derived_data_cache != nullptr)
+		{
+			TimeMgr orphan_artifact_timer;
+			orphan_artifact_timer.MarkLocal();
 			_derived_data_cache->RemoveOrphanArtifacts(live_asset_guids);
+			LOG_INFO("[StartupTiming] ResourceMgr stage=orphan_artifacts ms={}",
+					 orphan_artifact_timer.GetElapsedSinceLastLocalMark());
+		}
 		_asset_handler_registry.Register(MakeScope<SpriteAssetHandler>());
 		_asset_handler_registry.Register(MakeScope<SpriteAtlasAssetHandler>());
 		_asset_handler_registry.Register(MakeScope<ScriptAssetHandler>());
@@ -572,6 +593,7 @@ namespace Ailu
 		_asset_handler_registry.Register(MakeScope<GraphAssetHandler>());
                 _asset_handler_registry.Register(MakeScope<WidgetAssetHandler>());
                 _asset_handler_registry.Register(MakeScope<StaticDiffuseProbeDataAssetHandler>());
+		log_initialize_stage("asset_handlers");
 		if (ShouldInjectInitializationFailure("after_handlers"))
 			return InitializationFailure("after_handlers");
 		if (_cpu_only)
@@ -661,7 +683,10 @@ namespace Ailu
 		for (auto &p: compute_shader_pathes)
 			JobSystem::Get().Dispatch([&](String p)
 									  { Load<ComputeShader>(p); }, p);
+		TimeMgr shader_wait_timer;
+		shader_wait_timer.MarkLocal();
 		JobSystem::Get().Wait();//防止加载mesh时，shader未加载完成
+		LOG_INFO("[StartupTiming] ResourceMgr wait=shader_jobs ms={}", shader_wait_timer.GetElapsedSinceLastLocalMark());
 		{
 			u8 *default_data = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, 4 * 4 * 4);
 			memset(default_data, 255, 64);
@@ -723,20 +748,14 @@ namespace Ailu
                     this);
             JobSystem::Get().Dispatch([this](ResourceMgr *mgr)
 									  { 
-										  auto setting = TextureImportSetting::Default();
-										  setting._is_srgb = false;
-										  setting._generate_mipmap = false;
-                                          auto terrain_map = LoadExternalTexture(
-                                                  GetResSysPath(EnginePath::kEngineTexturePath + "terrain_height.png"),
-                                                  setting);
+                                          auto terrain_map = mgr->Load<Texture2D>(
+                                                  EnginePath::kEngineTexturePath + "terrain_height.alasset");
                                           RegisterResource("Textures/TerrainHeight", terrain_map);
-										  setting._is_srgb = true;
-										  setting._generate_mipmap = true;
-                                          terrain_map = LoadExternalTexture(
-                                                  GetResSysPath(EnginePath::kEngineTexturePath + "terrain_color.png"),
-                                                  setting);
+                                          terrain_map = mgr->Load<Texture2D>(
+                                                  EnginePath::kEngineTexturePath + "terrain_color.alasset");
                                           RegisterResource("Textures/TerrainDiffuse", terrain_map); }, this);
 		}
+		log_initialize_stage("default_resources_and_texture_jobs");
 		String mesh_path_cube = "Meshs/src_res/cube.alasset";
 		String mesh_path_sphere = "Meshs/src_res/sphere.alasset";
 		String mesh_path_plane = "Meshs/src_res/plane.alasset";
@@ -802,10 +821,20 @@ namespace Ailu
 		Mesh::s_quad = std::static_pointer_cast<Mesh>(_global_resources["Runtime/Mesh/FullScreenQuad"]);
         Mesh::s_fullscreen_triangle =
                 std::static_pointer_cast<Mesh>(_global_resources["Runtime/Mesh/FullScreenTriangle"]);
+        TimeMgr resource_wait_timer;
+        resource_wait_timer.MarkLocal();
         JobSystem::Get().Wait();
+        LOG_INFO("[StartupTiming] ResourceMgr wait=resource_jobs ms={}", resource_wait_timer.GetElapsedSinceLastLocalMark());
+		log_initialize_stage("resource_jobs");
 		//这里所有需要的shader应该加载完毕，此时再进行预热
 		{
+			TimeMgr pso_cache_timer;
+			pso_cache_timer.MarkLocal();
 			GraphicsPipelineStateMgr::BuildPSOCache();
+			LOG_INFO("[StartupTiming] ResourceMgr stage=pso_cache ms={}",
+					 pso_cache_timer.GetElapsedSinceLastLocalMark());
+			TimeMgr material_timer;
+			material_timer.MarkLocal();
 			Load<Material>("Materials/StandardPBR.alasset");
 			Material::s_standard_defered_lit = GetRef<Material>("Materials/StandardPBR.alasset");
 			auto mat_creator = [this](const String &shader_path, const String &mat_path, const String &mat_name)
@@ -822,8 +851,12 @@ namespace Ailu
 			mat_creator("Shaders/hlsl/texture3d_drawer.alasset", "Runtime/Material/Texture3dDrawer", "Texture3dDrawer");
 			Material::s_standard_forward_lit = GetRef<Material>("Runtime/Material/ForwardLit");
 			Material::s_standard_forward_lit.lock()->SetVector("_AlbedoValue", Colors::kWhite);
+			LOG_INFO("[StartupTiming] ResourceMgr stage=materials ms={}",
+					 material_timer.GetElapsedSinceLastLocalMark());
 		}
 		//_default_font = Font::Create(GetResSysPath("Fonts/Open_Sans/open_sans_regular_65.fnt"));
+		TimeMgr font_timer;
+		font_timer.MarkLocal();
         _default_font = Font::Create(GetResSysPath("Fonts/msdf/Open_Sans/atlas.png"),
                                      GetResSysPath("Fonts/msdf/Open_Sans/atlas.json"));
         if (!_default_font)
@@ -839,6 +872,8 @@ namespace Ailu
 			p._texture = LoadExternalTexture(p._file, setting);
 			RegisterResource(GetAssetUri(Path(p._file)), p._texture);
 		}
+		LOG_INFO("[StartupTiming] ResourceMgr stage=default_font ms={}", font_timer.GetElapsedSinceLastLocalMark());
+		log_initialize_stage("initialize_complete");
 		if (ShouldInjectInitializationFailure("after_gpu_runtime"))
 			return InitializationFailure("after_gpu_runtime");
 		return 0;
@@ -1489,7 +1524,9 @@ namespace Ailu
 			LOG_ERROR("Invalid import settings for external texture {}", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
-		LOG_INFO("Start load image file {}...", PathUtils::ToUtf8(sys_path));
+        TimeMgr texture_load_timer;
+        texture_load_timer.MarkLocal();
+        LOG_INFO("Start load image file {}...", PathUtils::ToUtf8(sys_path));
 		auto tex = tex_parser->Parser(sys_path.wstring(), *texture_settings);
 		if (tex == nullptr)
 		{
@@ -1497,6 +1534,8 @@ namespace Ailu
 			return nullptr;
 		}
 		tex->Apply();
+        LOG_INFO("[StartupTiming] ExternalTextureLoad path={} ms={}", PathUtils::ToUtf8(sys_path),
+                 texture_load_timer.GetElapsedSinceLastLocalMark());
 		return tex;
 	}
 	bool ResourceMgr::LoadExternalTexture(const Path &asset_path, Ref<Texture2D> &tex, const ImportSetting &settings)
@@ -2002,11 +2041,27 @@ namespace Ailu
 	{
 		Build::PackageManifest manifest;
 		String error;
-		if (!Build::PackageManifestReader::Load(manifest_path, manifest_path.parent_path(), manifest, error))
+		TimeMgr manifest_load_timer;
+		manifest_load_timer.MarkLocal();
+		if (!Build::PackageManifestReader::Load(manifest_path, manifest_path.parent_path(), manifest, error,
+												 Build::EPackageManifestValidationMode::kRuntimeFast, true))
 		{
 			throw std::runtime_error("RUNTIME_MANIFEST_INVALID: " + error);
 		}
+		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_parse ms={}",
+				 manifest_load_timer.GetElapsedSinceLastLocalMark());
+		TimeMgr manifest_setup_timer;
+		manifest_setup_timer.MarkLocal();
+        if (!manifest._pso_recipe_warning.empty())
+            LOG_WARNING("Optional packaged PSO Recipe ignored: {}", manifest._pso_recipe_warning);
+        if (!_cpu_only && manifest._has_pso_recipe)
+            Render::GraphicsPipelineStateMgr::Get().LoadPackageRecipes(
+                Build::PackageManifestReader::ResolveDataPath(manifest_path.parent_path(), manifest._pso_recipe._file._path));
 		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, manifest_path.parent_path());
+		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_setup ms={}",
+				 manifest_setup_timer.GetElapsedSinceLastLocalMark());
+		TimeMgr manifest_records_timer;
+		manifest_records_timer.MarkLocal();
 		_runtime_cooked_payloads.clear();
 		for (const auto &record : manifest._assets)
 		{
@@ -2037,6 +2092,8 @@ namespace Ailu
 			if (registered_asset != nullptr && registered_asset->_asset_type == SpriteAtlas::StaticType())
 				IndexSubAssets(registered_asset, GetResSysPath(registered_asset->_asset_path));
 		}
+		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_records ms={}",
+				 manifest_records_timer.GetElapsedSinceLastLocalMark());
 	}
 void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 	{

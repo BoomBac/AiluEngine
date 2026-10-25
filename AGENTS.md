@@ -61,6 +61,11 @@ cmake --build --preset build-develop
 
 构建日志不要整段复制进任务文档。只记录失败 target、关键错误、涉及文件和最终处理结果。
 
+### Test artifact location
+
+- 临时测试文件、smoke/regression 日志、截图、capture、缓存和其他测试产物统一写入 `F:\AiluEngine\TestArtifacts\` 下的任务专属目录。
+- 不要在项目 checkout 的 `TestArtifacts` 或 C 盘临时目录继续生成这类产物；复用已有证据时保留原目录结构，避免覆盖已有文件。
+
 ## 4. Repository map
 
 主要目录：

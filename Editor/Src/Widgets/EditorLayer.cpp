@@ -2215,6 +2215,7 @@ namespace Ailu
                 ImGui::Text("PSO Lookups: %llu", static_cast<unsigned long long>(ds.PsoLookupCount));
                 ImGui::Text("PSO Cache Hit/Miss: %llu / %llu (%.1f%%)", static_cast<unsigned long long>(ds.PsoCacheHitCount),
                             static_cast<unsigned long long>(ds.PsoCacheMissCount), percent(ds.PsoCacheHitCount, pso_total));
+                ImGui::Text("PSO Draw Skipped: %llu", static_cast<unsigned long long>(ds.PsoDrawSkippedCount));
                 ImGui::Text("PSO Dirty: %llu", static_cast<unsigned long long>(ds.GfxPsoDirtyCount));
                 ImGui::Text("VB Bind Cache Hit/Miss: %llu / %llu (%.1f%% hit)",
                             static_cast<unsigned long long>(ds.VbBindCacheHitCount),

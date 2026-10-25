@@ -5,6 +5,7 @@
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Platform/WinWindow.h"
@@ -43,10 +44,20 @@ namespace Ailu
         if (_is_initialized)
             return true;
 
+        TimeMgr initialize_stage_timer;
+        initialize_stage_timer.MarkLocal();
+        auto log_initialize_stage = [&](const char *stage)
+        {
+            LOG_INFO("[StartupTiming] EngineRuntime stage={} ms={}", stage,
+                     initialize_stage_timer.GetElapsedSinceLastLocalMark());
+            initialize_stage_timer.MarkLocal();
+        };
+
         _window = window;
         _is_initialized = true;
         _thread_pool = MakeScope<Core::ThreadPool>(6u, "GlobalThreadPool");
         _job_system = MakeScope<JobSystem>(6u);
+        log_initialize_stage("job_systems");
 
         const bool cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
         if (!cpu_only)
@@ -76,6 +87,7 @@ namespace Ailu
                 }
             }
         }
+        log_initialize_stage("graphics_context");
 
         _resources = MakeScope<ResourceSystem>();
         if (_resources->Initialize(cpu_only) != 0)
@@ -83,6 +95,7 @@ namespace Ailu
             Shutdown();
             return false;
         }
+        log_initialize_stage("resource_system");
 
         if (!cpu_only)
         {
@@ -92,6 +105,7 @@ namespace Ailu
                 Shutdown();
                 return false;
             }
+            log_initialize_stage("script_system");
         }
 
         if (!cpu_only)
@@ -109,8 +123,10 @@ namespace Ailu
             _gizmo_initialized = true;
             UI::UIManager::Init();
             _ui_initialized = true;
+            log_initialize_stage("audio_gizmo_ui");
         }
         _scenes = MakeScope<SceneManagement::SceneMgr>();
+        log_initialize_stage("scene_manager");
         return true;
     }
 

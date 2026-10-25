@@ -188,10 +188,12 @@ namespace Ailu
         static const Path &EngineResRootPath() { return s_engine_res_root_path; };
         static const Path &EditorResRootPath() { return s_editor_res_root_path; };
         static const Path &ProjectRootPath() { return s_project_root_path; };
+        static const Path &ProjectLibraryRootPath() { return s_project_library_root_path; };
         static void ConfigProject(Project* proj);
         static void ConfigEditorResRoot(const Path &root);
         static void ConfigEngineResRoot(const Path &root);
         static void ConfigRuntimeManifest(const Path &path);
+        static bool HasRuntimeManifest() { return !s_runtime_manifest_path.empty(); }
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const;
 
         static Path GetResSysPath(const String &p);

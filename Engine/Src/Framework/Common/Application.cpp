@@ -196,6 +196,14 @@ namespace Ailu
     int Application::Initialize(ApplicationDesc desc,const ApplicationInitContext& init_ctx)
     {
         AL_ASSERT_MSG(sp_instance == nullptr, "Application already init!");
+        TimeMgr initialize_stage_timer;
+        initialize_stage_timer.MarkLocal();
+        auto log_initialize_stage = [&](const char *stage)
+        {
+            LOG_INFO("[StartupTiming] Application stage={} ms={}", stage,
+                     initialize_stage_timer.GetElapsedSinceLastLocalMark());
+            initialize_stage_timer.MarkLocal();
+        };
         _is_batch_mode = init_ctx._batch;
         _graphics_mode = init_ctx._graphics_mode;
         _fixed_delta_seconds = init_ctx._fixed_delta_seconds;
@@ -239,7 +247,10 @@ namespace Ailu
             }
             else
             {
-                ResourceMgr::ConfigEngineResRoot(GetAiluRoot() + L"Engine/Res/");
+                const WString engine_res_root = init_ctx._runtime_engine_root.empty()
+                                                    ? GetAiluRoot() + L"Engine/Res/"
+                                                    : init_ctx._runtime_engine_root;
+                ResourceMgr::ConfigEngineResRoot(engine_res_root);
                 ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
             }
             LoadEngineConfig();
@@ -247,6 +258,7 @@ namespace Ailu
             if (_graphics_mode == EApplicationGraphicsMode::kNone)
                 _is_multi_thread_rendering.store(false);
         }
+        log_initialize_stage("project_and_config");
         //LogMgr::Get().AddAppender(new ConsoleAppender());
         if (_graphics_mode != EApplicationGraphicsMode::kOffscreen && _graphics_mode != EApplicationGraphicsMode::kNone)
         {
@@ -256,11 +268,13 @@ namespace Ailu
             _p_window->SetEventHandler(BIND_EVENT_HANDLER(OnEvent));
             s_focus_window = _p_window.get();
         }
+        log_initialize_stage("window");
         if (_graphics_mode != EApplicationGraphicsMode::kNone)
         {
             _input_system = MakeScope<InputSystem>();
             _win_input_backend.Initialize(*_input_system, _p_window.get());
         }
+        log_initialize_stage("input");
         _layer_stack = AL_NEW_TAG(EMemoryTag::kCore, LayerStack);
         //PushLayer(new UI::UILayer());
 #ifdef DEAR_IMGUI
@@ -271,6 +285,7 @@ namespace Ailu
         _runtime = MakeScope<EngineRuntime>();
         if (!_runtime->Initialize(init_ctx, _p_window.get(), desc))
             return -1;
+        log_initialize_stage("engine_runtime");
 #ifdef DEAR_IMGUI
         if (_p_imgui_layer != nullptr)
             PushLayer(_p_imgui_layer);

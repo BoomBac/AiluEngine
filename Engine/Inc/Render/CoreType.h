@@ -436,7 +436,7 @@ namespace Ailu
             u8 _bind_slot;
             String _name;
             ShaderPropertyId _property_id = kInvalidShaderPropertyId;
-            ShaderBindResourceInfo *_p_root_cbuf;
+            ShaderBindResourceInfo *_p_root_cbuf = nullptr;
             //1 for per obj,2for per mat,4 for per pass,8 for per frame
             u8 _bind_flag = 0u;
             u16 _register_space = 0u;

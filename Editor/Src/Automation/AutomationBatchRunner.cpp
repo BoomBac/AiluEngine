@@ -8,6 +8,8 @@
 #include "Framework/Common/Utils.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
+#include "Render/GraphicsPipelineStateObject.h"
+#include "Framework/Common/EngineConfig.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/Texture.h"
 #include "Render/Material.h"
@@ -84,6 +86,7 @@ namespace Ailu
                 {"Rendering.OffscreenCapture", "Rendering", "offscreen", ETestKind::kOffscreenCapture, 15u},
                 {"Rendering.OffscreenCapturePending", "Rendering", "offscreen", ETestKind::kOffscreenCapturePending, 15u},
                 {"Rendering.OffscreenSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 45u},
+                {"Rendering.PsoRecipeBudget", "Rendering", "offscreen", ETestKind::kPsoRecipeBudget, 60u},
                 {"Rendering.PsoPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.PsoWireframePreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.PsoHotReloadPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
@@ -381,6 +384,7 @@ namespace Ailu
                 case ETestKind::kOffscreenGraphCapture:
                 case ETestKind::kOffscreenGraphFinalCapture:
                 case ETestKind::kPsoPreviewCapture:
+                case ETestKind::kPsoRecipeBudget:
                     break;
             }
         }
@@ -487,6 +491,29 @@ namespace Ailu
                 return;
             }
 
+            if (test._kind == ETestKind::kPsoRecipeBudget)
+            {
+                const auto stats = Render::GraphicsPipelineStateMgr::Get().GetPrewarmStats();
+                const auto delta = stats._queued_count - _pso_recipe_processed;
+                _pso_recipe_processed = stats._queued_count;
+                const bool invalid = stats._seen_count < 1000u ||
+                    delta > g_engine_config._max_prewarm_records_per_frame || stats._failed_count != 0u;
+                if (!invalid && stats._queued_count < stats._seen_count) return;
+                TestResult result;
+                result._name = test._name;
+                result._status = invalid ? "failed" : "passed";
+                const auto runtime = Render::GraphicsPipelineStateMgr::Get().GetRuntimeStats();
+                result._actual = std::format("native_create_peak={} runtime_producers={}",
+                    runtime._max_concurrent_native_create_count, runtime._native_create_count);
+                if (invalid)
+                {
+                    result._error_code = "recipe_budget_invalid";
+                    result._error_message = "requires 1000 recipes, bounded per-frame progress and no failed creates";
+                }
+                FinishCurrentTest(std::move(result));
+                return;
+            }
+
             if (test._kind == ETestKind::kPsoPreviewCapture)
             {
                 if (_app.GetFrameCount() < 12u) return;
@@ -494,6 +521,9 @@ namespace Ailu
                 const auto fixture = std::filesystem::path(_options._report_path).parent_path() / "pso_reload.hlsl";
                 const auto write_fixture = [&](bool blue)
                 {
+                    std::error_code directory_error;
+                    std::filesystem::create_directories(fixture.parent_path(), directory_error);
+                    if (directory_error) return false;
                     std::ofstream file(fixture, std::ios::binary | std::ios::trunc);
                     file << "//info begin\n//pass begin::\n//name: Reload\n//vert: VS\n//pixel: PS\n"
                             "//pass end::\n//info end\n"

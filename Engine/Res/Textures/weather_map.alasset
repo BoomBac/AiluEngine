@@ -10,7 +10,7 @@
     "_import_setting": {
         "_content": "kColor",
         "_is_srgb": false,
-        "_generate_mipmap": true,
+        "_generate_mipmap": false,
         "_is_readable": false,
         "_max_size": "k2048x2048",
         "_compression": "kNone",

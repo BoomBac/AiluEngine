@@ -17,6 +17,7 @@ namespace Ailu::Render
         u64 PsoLookupCount = 0u;
         u64 PsoCacheHitCount = 0u;
         u64 PsoCacheMissCount = 0u;
+        u64 PsoDrawSkippedCount = 0u;
         u64 VbBindCacheHitCount = 0u;
         u64 VbBindCacheMissCount = 0u;
         u64 MaterialCaptureCount = 0u;
@@ -80,6 +81,7 @@ namespace Ailu::Render
         u64 PsoLookupCount = 0u;
         u64 PsoCacheHitCount = 0u;
         u64 PsoCacheMissCount = 0u;
+        u64 PsoDrawSkippedCount = 0u;
         u64 VbBindCacheHitCount = 0u;
         u64 VbBindCacheMissCount = 0u;
         u64 MaterialCaptureCount = 0u;
@@ -139,6 +141,7 @@ namespace Ailu::Render
             PsoLookupCount += other.PsoLookupCount;
             PsoCacheHitCount += other.PsoCacheHitCount;
             PsoCacheMissCount += other.PsoCacheMissCount;
+            PsoDrawSkippedCount += other.PsoDrawSkippedCount;
             VbBindCacheHitCount += other.VbBindCacheHitCount;
             VbBindCacheMissCount += other.VbBindCacheMissCount;
             MaterialCaptureCount += other.MaterialCaptureCount;
@@ -196,6 +199,7 @@ namespace Ailu::Render
             data.PsoLookupCount += PsoLookupCount;
             data.PsoCacheHitCount += PsoCacheHitCount;
             data.PsoCacheMissCount += PsoCacheMissCount;
+            data.PsoDrawSkippedCount += PsoDrawSkippedCount;
             data.VbBindCacheHitCount += VbBindCacheHitCount;
             data.VbBindCacheMissCount += VbBindCacheMissCount;
             data.MaterialCaptureCount += MaterialCaptureCount;

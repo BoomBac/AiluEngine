@@ -1076,7 +1076,7 @@ namespace Ailu::Render
 
 #pragma region ComputeShader
     //---------------------------------------------------------------------ComputeShader-------------------------------------------------------------------
-    Ref<ComputeShader> ComputeShader::Create(const WString &sys_path)
+    Ref<ComputeShader> ComputeShader::Create(const WString &sys_path, bool defer_compile)
     {
         switch (Renderer::GetAPI())
         {
@@ -1085,7 +1085,7 @@ namespace Ailu::Render
                 return nullptr;
             case RendererAPI::ERenderAPI::kDirectX12:
             {
-                auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path));
+                auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path, nullptr, defer_compile));
                 s_global_variant_update_map[shader->ID()] = true;
                 return shader;
             }
@@ -1575,6 +1575,17 @@ namespace Ailu::Render
         }
         _is_compiling.store(false);
         return is_succeed;
+    }
+
+    bool ComputeShader::CompileKernelVariant(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash,
+                                             EShaderCompilePolicy policy)
+    {
+        if (!IsKernelValid(kernel))
+            return false;
+        const auto kernel_index = ResolveKernelIndex(kernel);
+        if (!_kernels[kernel_index]._variants.contains(variant_hash))
+            return false;
+        return Compile(kernel_index, variant_hash, policy);
     }
     
     i16 ComputeShader::NameToSlot(const String &name, ComputeShaderKernelId kernel,ShaderVariantHash variant_hash) const

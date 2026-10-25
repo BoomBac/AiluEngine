@@ -12,6 +12,43 @@ the native descriptor consumed by creation. Debug upload reconstructs canonical 
 and checks the request identity. Dirty recording state and published shader revisions trigger request rebuilding.
 Duplicate insertion retains the first published object; old content versions remain owned until manager shutdown.
 Creation remains synchronous; pending-state coordination and fence-based retirement are separate follow-ups.
+
+The DX12 backend also owns an optional machine-local `ID3D12PipelineLibrary` through `D3DPipelineCache`. It is
+initialized after device creation and shut down after GPU idle; Graphics and Compute native PSO creation try the
+library first and always fall back to ordinary `Create*PipelineState` on a miss, unsupported capability, driver
+version mismatch, corrupt metadata/payload, or I/O failure. Cache files are adapter/driver scoped, use a validated
+header and checksum, and are written through a temporary file followed by an atomic replacement. Driver-library
+statistics distinguish hits, misses, errors, stores, and serialization time; the cache is never part of Shader
+Artifact or package data. When the D3D12 Debug Layer is enabled, `D3DPipelineCache` creates an in-process library
+only and does not read or serialize the persistent cache file, because serialized libraries produced on that path
+are not portable across process restarts on the validated NVIDIA runtime.
+
+`Render/PsoRecipeArtifact.h` defines the CPU-only, cross-machine PSO recipe boundary. A recipe references logical
+Shader/pass or kernel identity, variant keywords, Artifact content fingerprint/revision, an explicitly serialized
+canonical state payload, and a diagnostic PsoKey; it never owns DXIL, Root Signature bytes, native pointers, or a
+driver-library blob. Recipe files use a bounded little-endian header/payload with schema, backend, record count,
+payload size, and checksum. Records are normalized by logical/state/artifact identity, so insertion order and duplicate
+capture order do not affect bytes. `GraphicsPipelineStateMgr` owns the runtime `PsoRecipeCache`; successful Graphics
+publish and Compute artifact/native PSO creation capture into memory, while manager shutdown flushes through a temporary
+file and atomic replacement. During ResourceMgr initialization, after initial Shader jobs complete and before the
+fallback built-in PSO list, the same manager loads valid Recipe records, resolves AssetPath-backed Shader references,
+rebuilds current Graphics requests from canonical state and current Shader snapshots, and compiles current Compute
+variants through the existing Shader path. Missing/changed records are marked stale and skipped; the persisted source
+PsoKey is diagnostic and is never forced into the current M2/M3 libraries. Startup snapshots and prioritizes Recipe
+records without resolving the entire set synchronously. RenderPipeline advances the manager-owned cursor after joining
+the preceding render frame and before recording the next frame. _max_prewarm_records_per_frame (default 4) bounds resolution
+per frame; MaxConcurrentPrewarm (default 1, capped at 16) bounds joined Graphics native-create batches on the existing
+JobSystem and M2 EnsureReady path. Shader resolution stays on the calling thread. Compute first checks the published
+artifact fingerprint and compiles only absent variants, avoiding replacement of a ready variant still used by GPU work.
+Statistics publish under a short lock outside resolution/native creation; no detached work or second task queue is
+introduced. The built-in critical fallback list remains until Recipe coverage is established. PackageBuilder may
+validate and stage an optional CPU-only Recipe under `Data/Project/PSO/recipes.bin`, recording its checksum and record
+count in the versioned manifest. Strict-package filtering resolves the Shader asset's authored `_file` reference to
+the existing ShaderCook source URI; asset URI and source URI are distinct identities and are not matched by renaming
+extensions. Packaged cache initialization does not scan disk: ResourceMgr loads accepted Recipe records explicitly
+after manifest verification. Build/Verify reject invalid Recipe payloads; Player and ResourceMgr may discard an invalid
+optional Recipe while continuing to verify required assets and Shader artifacts. Packaged Recipe capture is memory-only
+and never rewrites manifest-covered data. No Driver Library bytes are staged or distributed.
 Transient PipelineStateHash registries return values under lock and reject entries beyond their u8 capacity;
 their indices do not participate in content identity. Recording render-target formats do not register new indices.
 IA topology is bound from recording state; per-draw stencil reference travels through MaterialDrawState and
@@ -278,3 +315,24 @@ DX12 input slots use the shader reflection register / VertexBufferLayoutDesc::St
 not the binding slot: system-value inputs such as SV_INSTANCEID can make them differ. Compiled and hydrated layouts
 must keep the same slots. GPU-backed vertex streams may rotate without recreating their VertexBuffer; stream changes
 advance its view version, and native resources/addresses refresh before resource-state transitions and vertex binding.
+
+Runtime PSO producer counts (`runtime_create_total`) include driver-library hits. The DX12 frame log separately
+reports `native_library_hits` and `native_create_attempts` (library misses followed by ordinary native creation),
+including Graphics and Compute. Neither counter is a draw-skip rate; actual missing-PSO draws use
+`pso_draw_skipped`. Recipe queued counts are cumulative records visited by the per-frame resolver, including stale
+records, rather than the total snapshot length (`recipe_seen`).
+
+## Graphics PSO lookup identities
+
+Graphics command recording first looks up a process-local `RuntimePsoKey`: a globally unique published shader
+snapshot ID, pass/variant, topology, blend/raster/depth fields and render-target formats/count. Hashes select buckets; field
+comparison decides equality. The snapshot owns its input layout, so a separate caller vertex-layout ID is not
+part of this key. Snapshot IDs are never persisted and do not depend on pointer reuse or per-shader revision.
+
+`GraphicsPipelineStateMgr` owns runtime aliases to the existing canonical `PsoEntry` objects under `_pso_lock`.
+Only a runtime miss builds the immutable native request, canonical bytes and persistent `PsoKey`. The captured
+snapshot is passed into that build, avoiding a second capture and associating the runtime identity with exactly
+the content used. Canonical collision validation, Pending/Failed state, explicit retry and single-flight creation
+remain shared across aliases. Content-identical snapshots may share an entry; context revision tracking follows
+the currently captured snapshot rather than the canonical entry's original request. Aliases live until manager
+destruction, matching the canonical cache lifetime; shutdown rejects new runtime lookups and registrations.

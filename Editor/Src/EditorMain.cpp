@@ -328,6 +328,14 @@ int WINAPI WinMain(
                 graphics_mode_specified = true;
                 continue;
             }
+            if (argument == L"--engine-res-root")
+            {
+                if (++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("Missing engine resource root");
+                context._runtime_engine_root = std::filesystem::absolute(context._arguments[argument_index])
+                                                   .lexically_normal().wstring();
+                continue;
+            }
             if (argument == L"--run-tests")
             {
                 if (++argument_index == context._arguments.size() || context._arguments[argument_index].empty())

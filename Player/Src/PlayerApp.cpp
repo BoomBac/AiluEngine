@@ -164,10 +164,6 @@ namespace Ailu
 
     void PlayerApp::Finalize()
     {
-        if (_is_multi_thread_rendering.load())
-            SetMultiThreadRendering(false);
-        if (_pipeline != nullptr && Render::g_pGfxContext != nullptr)
-            Render::g_pGfxContext->WaitForGpu();
         Render::RenderPipeline::Register(nullptr);
         AL_DELETE(_pipeline);
         _pipeline = nullptr;
@@ -242,12 +238,14 @@ namespace Ailu
             Build::PackageManifest manifest;
             String manifest_error;
             if (!Build::PackageManifestReader::Load(_manifest_path, (config_dir / L"Data").wstring(),
-                                                    manifest, manifest_error))
+                                                    manifest, manifest_error, true))
             {
                 std::fprintf(stderr, "Player manifest validation failed: %s\n", manifest_error.c_str());
                 LOG_ERROR(L"Player manifest validation failed: {}", ToWChar(manifest_error));
                 return false;
             }
+            if (!manifest._pso_recipe_warning.empty())
+                LOG_WARNING("Optional packaged PSO Recipe ignored: {}", manifest._pso_recipe_warning);
             const auto startup = std::find_if(manifest._assets.begin(), manifest._assets.end(),
                                               [&manifest](const Build::PackageAssetRecord &asset)
             {

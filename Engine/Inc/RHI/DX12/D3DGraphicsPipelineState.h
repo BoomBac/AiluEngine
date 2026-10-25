@@ -113,7 +113,8 @@ namespace Ailu::RHI::DX12
     public:
         static Ref<const Render::GraphicsPsoRequest> BuildRequest(
             const GraphicsPipelineStateInitializer &initializer, u16 pass_index,
-            Render::ShaderVariantHash variant_hash);
+            Render::ShaderVariantHash variant_hash,
+            Ref<const D3DGraphicsShaderSnapshot> snapshot = nullptr);
         D3DGraphicsPipelineState(const Ref<const Render::GraphicsPsoRequest> &request);
         ~D3DGraphicsPipelineState();
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_plstate.Get()}; }
