@@ -123,6 +123,7 @@ namespace Ailu
                 const void *_pso = nullptr;
                 ID3D12RootSignature *_root_signature = nullptr;
                 D3D12_PRIMITIVE_TOPOLOGY _primitive_topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+                u32 _stencil_reference = UINT32_MAX;
                 IndexBufferState _index_buffer;
                 std::array<VertexBufferState, 32> _vertex_buffers{};
                 u32 _vertex_buffer_valid_mask = 0u;
@@ -251,6 +252,13 @@ namespace Ailu
                     return false;
                 _graphics_state_cache._primitive_topology = topology;
                 _p_cmd->IASetPrimitiveTopology(topology);
+                return true;
+            }
+            bool SetStencilReference(u8 reference)
+            {
+                if (_graphics_state_cache._stencil_reference == reference) return false;
+                _graphics_state_cache._stencil_reference = reference;
+                _p_cmd->OMSetStencilRef(reference);
                 return true;
             }
             bool SetDescriptorHeap(ID3D12DescriptorHeap *heap, i16 heap_id)

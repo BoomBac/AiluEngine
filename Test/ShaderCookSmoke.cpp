@@ -44,7 +44,11 @@ struct DeviceGuard
     ULONG_PTR _original = 0;
     DeviceGuard()
     {
+#ifdef _DEBUG
         auto *module = reinterpret_cast<u8 *>(GetModuleHandleW(L"Engine_d.dll"));
+#else
+        auto *module = reinterpret_cast<u8 *>(GetModuleHandleW(L"Engine.dll"));
+#endif
         Require(module != nullptr, "Engine module loaded");
         const auto *dos = reinterpret_cast<IMAGE_DOS_HEADER *>(module);
         const auto *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(module + dos->e_lfanew);

@@ -495,6 +495,7 @@ namespace Ailu::Render
         raster_state._cull_mode = _cull_mode;
         raster_state.Hash(RasterizerState::_s_hash_obj.GenHash(raster_state));
         draw_state._raster_state_hash = raster_state.Hash();
+        draw_state._stencil_ref = _p_active_shader->PipelineDepthStencilState(pass_index)._stencil_ref_value;
         draw_state._material_version = PropertyVersion();
         draw_state._material_binding_invalid_reasons = material_binding_invalid_reasons;
         draw_state._material_binding_result = cache_hit ? 0u : (needs_full_rebuild ? 2u : 1u);

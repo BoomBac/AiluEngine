@@ -10,6 +10,7 @@
 
 #include <shellapi.h>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -477,6 +478,7 @@ int WINAPI WinMain(
         return 1;
     }
     Editor::EditorApp app;
+    const auto initialize_started = std::chrono::steady_clock::now();
     if (app.Initialize(context) != 0)
     {
         const String error_code = app.InitializationErrorCode().empty() ? "initialization_failed" :
@@ -488,6 +490,12 @@ int WINAPI WinMain(
         return is_batch ? 2 : 1;
     }
 
+    if (is_batch)
+    {
+        const auto initialize_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - initialize_started).count();
+        LOG_INFO("[PsoValidation] ApplicationInitialize ms={}", initialize_ms);
+    }
     Scope<Editor::AutomationBatchRunner> batch_runner;
     Delegate<>::Handle batch_runner_handle = Delegate<>::kInvalidHandle;
     if (is_batch)

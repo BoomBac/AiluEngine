@@ -19,6 +19,7 @@
 #include "RenderingStates.h"
 #include "CoreType.h"
 #include "Shader.h"
+#include "PsoKey.h"
 #include "Render/FrameDebugger/FrameCaptureReason.h"
 
 
@@ -33,14 +34,15 @@ namespace Ailu::Render
 {
     struct GraphicsPipelineStateInitializer
     {
-        VertexInputLayout _input_layout;       //0~3 4
-        Shader *_p_vertex_shader;              //4~13 10
-        Shader *_p_pixel_shader;               // 14~35 22
-        ETopology _topology;                   //36~37 2
-        BlendState _blend_state;               // 38~40 3
-        RasterizerState _raster_state;         // 41 ~ 43 3
-        DepthStencilState _depth_stencil_state;// 44~46 3
-        RenderTargetState _rt_state;           // 47~49 3
+        AILU_API GraphicsPipelineStateInitializer();
+        VertexInputLayout _input_layout;
+        Shader *_p_vertex_shader = nullptr;
+        Shader *_p_pixel_shader = nullptr;
+        ETopology _topology = ETopology::kTriangle;
+        BlendState _blend_state;
+        RasterizerState _raster_state;
+        DepthStencilState _depth_stencil_state;
+        RenderTargetState _rt_state;
 
         static GraphicsPipelineStateInitializer GetNormalOpaquePSODesc()
         {
@@ -72,46 +74,37 @@ namespace Ailu::Render
         UploadParamsGPSO(u16 pass_index, ShaderVariantHash variant_hash) : _pass_index(pass_index), _variant_hash(variant_hash) {}
     };
 
-    using PSOHash = ALHash::Hash<128>;
-    struct PSOCreateRequest
+    struct GraphicsPsoRequest
     {
-        PSOHash _hash;
-        Shader *_shader = nullptr;
+        virtual ~GraphicsPsoRequest() = default;
+        GraphicsPipelineStateInitializer _state;
+        GraphicsPsoKeyDesc _description;
+        PsoKey _key;
+        std::vector<std::uint8_t> _canonical_bytes;
+        u32 _shader_id = 0;
+        u32 _pixel_shader_id = 0;
+        u64 _shader_revision = 0;
         u16 _pass_index = 0u;
         ShaderVariantHash _variant_hash = 0u;
+        String _shader_name;
+        String _pass_name;
     };
     class CommandBuffer;
     class GraphicsPipelineStateObject : public GpuResource
     {
-        struct StateHashStruct
-        {
-            struct BitDesc
-            {
-                u8 _pos;
-                u8 _size;
-            };
-            inline static const BitDesc kShader = {0, 46};
-            inline static const BitDesc kInputLayout = {46, 4};
-            //inline static const BitDesc kTopology = {50, 2};
-            inline static const BitDesc kBlendState = {52, 3};
-            inline static const BitDesc kRasterState = {55, 3};
-            inline static const BitDesc kDepthStencilState = {58, 5};
-            inline static const BitDesc kRenderTargetState = {63, 4};
-        };
-
     public:
-        static Ref<GraphicsPipelineStateObject> Create(const GraphicsPipelineStateInitializer &initializer);
-        static PSOHash ConstructPSOHash(u8 input_layout, u64 shader, u8 blend_state, u8 raster_state, u8 ds_state, u8 rt_state);
-        static void ConstructPSOHash(PSOHash &hash, u8 input_layout, u64 shader, u8 blend_state, u8 raster_state, u8 ds_state, u8 rt_state);
-        static PSOHash ConstructPSOHash(const GraphicsPipelineStateInitializer &initializer, u16 pass_index = 0, ShaderVariantHash variant_hash = 0);
-        static void ExtractPSOHash(const PSOHash &pso_hash, u8 &input_layout, u64 &shader, u8 &blend_state, u8 &raster_state, u8 &ds_state, u8 &rt_state);
-        static void ExtractPSOHash(const PSOHash &pso_hash, u64 &shader);
-
-        GraphicsPipelineStateObject(const GraphicsPipelineStateInitializer &initializer);
+        AILU_API static Ref<const GraphicsPsoRequest> BuildRequest(
+            const GraphicsPipelineStateInitializer &initializer, u16 pass_index = 0,
+            ShaderVariantHash variant_hash = 0);
+        AILU_API static Ref<GraphicsPipelineStateObject> Create(const GraphicsPipelineStateInitializer &initializer,
+                                                               u16 pass_index = 0, ShaderVariantHash variant_hash = 0);
+        AILU_API static Ref<GraphicsPipelineStateObject> Create(const Ref<const GraphicsPsoRequest> &request);
+        GraphicsPipelineStateObject(const Ref<const GraphicsPsoRequest> &request);
         virtual ~GraphicsPipelineStateObject() = default;
         bool IsValidPipelineResource(const EBindResDescType &res_type, i16 slot) const;
         bool IsValidPipelineResource(const EBindResDescType &res_type, const String &name) const;
-        const PSOHash &Hash() const { return _hash; };
+        const PsoKey &Hash() const { return _request->_key; }
+        const Ref<const GraphicsPsoRequest> &Request() const { return _request; }
         const String &SlotToName(u8 slot) const;
         const i16 NameToSlot(const String &name) const;
         const GraphicsPipelineStateInitializer &StateDescriptor() const { return _state_desc; };
@@ -121,10 +114,10 @@ namespace Ailu::Render
         u8 _per_frame_cbuf_bind_slot = 255u;
         std::set<String> _defines;
         String _pass_name;
-        std::unordered_map<std::string, ShaderBindResourceInfo> *_p_bind_res_desc_infos = nullptr;
+        const std::unordered_map<std::string, ShaderBindResourceInfo> *_p_bind_res_desc_infos = nullptr;
         std::unordered_multimap<i16, EBindResDescType> _bind_res_desc_type_lut;
         std::unordered_map<u8, String> _bind_res_name_lut;
-        PSOHash _hash;
+        const Ref<const GraphicsPsoRequest> _request;
         GraphicsPipelineStateInitializer _state_desc;
         u8 _stencil_ref = 0u;
         u32 _bind_res_signature = 0u;
@@ -140,11 +133,10 @@ namespace Ailu::Render
         static void Shutdown();
         static GraphicsPipelineStateMgr &Get();
         static void BuildPSOCache();
-        static void AddPSO(Ref<GraphicsPipelineStateObject> p_gpso);
-        static void UpdateAllPSOObject();
+        static GraphicsPipelineStateObject *AddPSO(Ref<GraphicsPipelineStateObject> p_gpso);
         GraphicsPipelineStateMgr();
         ~GraphicsPipelineStateMgr();
-        GraphicsPipelineStateObject *FindReadyPSO(const PSOHash &hash);
+        GraphicsPipelineStateObject *FindReadyPSO(const GraphicsPsoRequest &request);
         void ProcessPendingShaderCompiles();
         void OnShaderCompiled(Shader *shader, u16 pass_id, ShaderVariantHash variant_hash)
         {
@@ -164,11 +156,10 @@ namespace Ailu::Render
             ShaderVariantHash _variant_hash;
         };
         void ProcessCompiledShader(const ShaderCompiledInfo &info);
-        GraphicsPipelineStateObject *CreatePSO(const PSOCreateRequest &request);
+        GraphicsPipelineStateObject *CreatePSO(const Ref<const GraphicsPsoRequest> &request);
 
-        Vector<Ref<GraphicsPipelineStateObject>> _update_pso{};
         std::mutex _pso_lock;
-        HashMap<PSOHash, Ref<GraphicsPipelineStateObject>, PSOHash::HashFunc> _pso_library{};
+        HashMap<PsoKey, Ref<GraphicsPipelineStateObject>, PsoKeyHash> _pso_library{};
         u32 s_reserved_pso_id = 32u;
         Core::LockFreeQueue<ShaderCompiledInfo, 256> _shader_compiled_queue;
     };
@@ -176,14 +167,14 @@ namespace Ailu::Render
     class AILU_API CommandRecordingContext
     {
     public:
-        // 因为 PSO 还没建好而丢掉绘制的累计次数：录制时报 miss 只是异步补建 PSO，
-        // 这一帧的绘制是真的丢了。只画一次的地方（资源预览）必须据此重绘，否则只会得到空图。
+        // Runtime cache misses, including successful synchronous creation. Preview callers conservatively retry.
         static u64 PSOMissCount() { return s_pso_miss_count.load(std::memory_order_relaxed); }
         void Clear();
         void ConfigureShader(Shader* shader, u16 pass_index, ShaderVariantHash variant_hash, const u64 &shader_hash);
         void ConfigureShader(Shader* shader, const u64 &shader_hash);
         void ConfigureVertexInputLayout(const u8 &hash);
-        void ConfigureTopology(const u8 &hash);
+        void ConfigureTopology(ETopology topology);
+        void ConfigureStencilReference(u8 reference) { _stencil_ref = reference; }
         void ConfigureBlendState(const u8 &hash);
         void ConfigureRasterizerState(const u8 &hash);
         void ConfigureDepthStencilState(const u8 &hash);
@@ -234,14 +225,14 @@ namespace Ailu::Render
         Vector<PipelineResource> _resolved_bind_res;
         RenderTargetState _render_target_state;
         inline static std::atomic<u64> s_pso_miss_count{0u};
-        PSOHash _cur_pos_hash{};
-        u64 _hash_shader = 0u;            // 4~35 32
-        u8 _hash_input_layout = 0u;       //0~3 4
-        u8 _hash_topology = 0u;           //36~37 2
-        u8 _hash_blend_state = 0u;        // 38~40 3
-        u8 _hash_raster_state = 0u;       // 41 ~ 43 3
-        u8 _hash_depth_stencil_state = 0u;// 44~46 3
-        u8 _hash_rt_state = 0u;           // 44~46 3
+        PsoKey _current_key{};
+        Ref<const GraphicsPsoRequest> _current_request;
+        BlendState _blend_state;
+        RasterizerState _raster_state;
+        DepthStencilState _depth_stencil_state;
+        u64 _shader_revision = 0;
+        u64 _hash_shader = 0u;
+        u8 _hash_input_layout = 0u;
         GraphicsPipelineStateObject* _current_pso = nullptr;
         ETopology _current_topology = ETopology::kTriangle;
         u8 _stencil_ref = 0u;

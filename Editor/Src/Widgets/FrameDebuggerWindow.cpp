@@ -883,7 +883,9 @@ namespace
                     {{(u32)EPsoDirtyReason::kShaderChanged, "Shader"}, {(u32)EPsoDirtyReason::kShaderPassChanged, "Pass"},
                      {(u32)EPsoDirtyReason::kShaderVariantChanged, "Variant"}, {(u32)EPsoDirtyReason::kVertexLayoutChanged, "Vertex layout"},
                      {(u32)EPsoDirtyReason::kBlendStateChanged, "Blend"}, {(u32)EPsoDirtyReason::kRasterizerStateChanged, "Rasterizer"},
-                     {(u32)EPsoDirtyReason::kDepthStencilStateChanged, "Depth/stencil"}, {(u32)EPsoDirtyReason::kRenderTargetStateChanged, "Render target"}}),
+                     {(u32)EPsoDirtyReason::kDepthStencilStateChanged, "Depth/stencil"},
+                     {(u32)EPsoDirtyReason::kRenderTargetStateChanged, "Render target"},
+                     {(u32)EPsoDirtyReason::kTopologyChanged, "Topology"}}),
                     draw._pso_dirty_reasons),
                     draw._pso_dirty_reasons == 0u ? Color(0.35f, 0.85f, 0.50f, 1.0f) : Color(0.95f, 0.60f, 0.36f, 1.0f));
                 AddDiagnosticText(draw._material_binding_invalid_reasons == 0u ? "Material Cache: hit" : std::format(
@@ -918,7 +920,9 @@ namespace
                           {{(u32)EPsoDirtyReason::kShaderChanged, "Shader"}, {(u32)EPsoDirtyReason::kShaderPassChanged, "Pass"},
                            {(u32)EPsoDirtyReason::kShaderVariantChanged, "Variant"}, {(u32)EPsoDirtyReason::kVertexLayoutChanged, "Vertex layout"},
                            {(u32)EPsoDirtyReason::kBlendStateChanged, "Blend"}, {(u32)EPsoDirtyReason::kRasterizerStateChanged, "Rasterizer"},
-                           {(u32)EPsoDirtyReason::kDepthStencilStateChanged, "Depth/stencil"}, {(u32)EPsoDirtyReason::kRenderTargetStateChanged, "Render target"}});
+                           {(u32)EPsoDirtyReason::kDepthStencilStateChanged, "Depth/stencil"},
+                           {(u32)EPsoDirtyReason::kRenderTargetStateChanged, "Render target"},
+                           {(u32)EPsoDirtyReason::kTopologyChanged, "Topology"}});
                 add_line("Material Cache", draw._material_binding_result == (u8)EMaterialBindingResolveResult::kCacheHit ? "Cache hit" :
                                           draw._material_binding_result == (u8)EMaterialBindingResolveResult::kGlobalBindingRefresh ? "Global refresh" : "Full rebuild");
                 add_flags("Material Miss", draw._material_binding_invalid_reasons,

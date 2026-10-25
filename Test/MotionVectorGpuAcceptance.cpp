@@ -279,6 +279,7 @@ int wmain(int argc, wchar_t **argv)
     ApplicationInitContext init;
     init._project_file_path = argv[1];
     init._enable_audio = false;
+    init._batch = true;
     ApplicationDesc desc;
     desc._window_width = desc._gameview_width = 320;
     desc._window_height = desc._gameview_height = 180;

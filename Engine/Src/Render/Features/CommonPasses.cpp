@@ -272,7 +272,7 @@ namespace Ailu::Render
                     const PreparedDrawCommand &command = items[batch._item_index]._command;
                     if (command._material == nullptr)
                         continue;
-                    command._material->GetShader()->_stencil_ref = command._stencil_ref;
+                    cmd->SetStencilReference(static_cast<u8>(command._stencil_ref));
                     cmd->DrawSceneMesh(command._vertex_buffer, command._index_buffer, command._material,
                                        command._submesh_index, command._pass_index,
                                        batch._primitive_draw_data, batch._instance_count, command._variant_hash);
@@ -334,7 +334,7 @@ namespace Ailu::Render
                 PreparedDrawCommand &command = item._command;
                 if (command._material == nullptr)
                     continue;
-                command._material->GetShader()->_stencil_ref = command._stencil_ref;
+                cmd->SetStencilReference(static_cast<u8>(command._stencil_ref));
                 cmd->DrawSceneMesh(command._vertex_buffer, command._index_buffer, command._material,
                                    command._submesh_index, command._pass_index,
                                    batch._primitive_draw_data, batch._instance_count, command._variant_hash);
@@ -985,7 +985,6 @@ namespace Ailu::Render
                                 break;
                             for (auto &obj: objs)
                             {
-                                obj._material->GetShader()->_stencil_ref = (obj._flags & kPrimitivePerObjectMotion) ? 1 : 0;
                                 draw_items.emplace_back(MakeQueuedDrawItem(queue, obj, obj._material, 0u));
                             }
                         }
@@ -1010,7 +1009,6 @@ namespace Ailu::Render
                     break;
                 for (auto &obj: objs)
                 {
-                    obj._material->GetShader()->_stencil_ref = (obj._flags & kPrimitivePerObjectMotion) ? 1 : 0;
                     draw_items.emplace_back(MakeQueuedDrawItem(queue, obj, obj._material, 0u));
                 }
             }

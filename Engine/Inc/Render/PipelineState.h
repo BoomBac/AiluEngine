@@ -256,17 +256,18 @@ namespace Ailu
             {
                 std::lock_guard<std::mutex> lock(_mutex);
                 for (u32 i = 0; i < _s_data.size(); i++) { if (_s_data[i] == obj) return i; }
+                if (_s_data.size() >= 256u)
+                    throw std::length_error("Pipeline state registry exceeded 256 entries");
                 obj.Hash(static_cast<u8>(_s_data.size()));
                 _s_data.push_back(obj);
                 return static_cast<u8>(obj.Hash());
             }
 
-            static const T &Get(const u8 &hash)
+            static T Get(const u8 &hash)
             {
                 std::lock_guard<std::mutex> lock(_mutex);
                 if (hash < _s_data.size())
                 {
-                    //_s_data[hash].Hash(hash);
                     return _s_data[hash];
                 }
                 throw std::out_of_range("Invalid hash");
@@ -284,12 +285,12 @@ namespace Ailu
                 const u8 &Hash() const { return _hash; }
 
             private:
-                u8 _hash;
+                u8 _hash = 0;
         public:
             inline static PipelineStateHash<VertexBufferLayout> _s_hash_obj{};
 
         public:
-            VertexBufferLayout() = default;
+            VertexBufferLayout() { _hash = _s_hash_obj.GenHash(*this); }
             VertexBufferLayout(const std::initializer_list<VertexBufferLayoutDesc> &desc_list);
             VertexBufferLayout(const Vector<VertexBufferLayoutDesc> &desc_list);
             inline const u8 GetStreamCount() const { return _stream_count; }
@@ -359,7 +360,7 @@ namespace Ailu
                 const u8 &Hash() const { return _hash; }
 
             private:
-                u8 _hash;
+                u8 _hash = 0;
         public:
             ECullMode _cull_mode;
             EFillMode _fill_mode;
@@ -397,7 +398,7 @@ namespace Ailu
                 const u8 &Hash() const { return _hash; }
 
             private:
-                u8 _hash;
+                u8 _hash = 0;
         public:
             bool _b_depth_write;
             ECompareFunc _depth_test_func;
@@ -454,7 +455,7 @@ namespace Ailu
                 const u8 &Hash() const { return _hash; }
 
             private:
-                u8 _hash;
+                u8 _hash = 0;
         public:
             bool _b_enable;
             EBlendFactor _dst_alpha;
@@ -518,13 +519,13 @@ namespace Ailu
                 const u8 &Hash() const { return _hash; }
 
             private:
-                u8 _hash;
+                u8 _hash = 0;
         public:
             static constexpr EALGFormat kDefaultColorRTFormat = RenderConstants::kColorRange == EColorRange::kLDR ? RenderConstants::kLDRFormat : RenderConstants::kHDRFormat;
             static constexpr EALGFormat kDefaultDepthRTFormat = EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT;
-            EALGFormat _color_rt[8];
+            EALGFormat _color_rt[8]{};
             u8 _color_rt_num = 0;
-            EALGFormat _depth_rt;
+            EALGFormat _depth_rt = EALGFormat::kALGFormatUNKOWN;
 
         public:
             //static const RenderTargetState& Get(const u8& hash)

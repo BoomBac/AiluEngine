@@ -334,6 +334,25 @@ namespace Ailu::RHI::DX12
         }
     }// namespace D3DConvertUtils
 
+    struct D3DGraphicsShaderSnapshot
+    {
+        Render::GraphicsShaderContentIdentity _content;
+        u64 _revision = 0;
+        ComPtr<ID3DBlob> _vertex_shader;
+        ComPtr<ID3DBlob> _pixel_shader;
+        ComPtr<ID3DBlob> _geometry_shader;
+        ComPtr<ID3D12RootSignature> _root_signature;
+        Vector<D3D12_INPUT_ELEMENT_DESC> _input_layout;
+        VertexInputLayout _vertex_layout;
+        BlendState _blend_state;
+        RasterizerState _raster_state;
+        DepthStencilState _depth_stencil_state;
+        ETopology _topology = ETopology::kTriangle;
+        Render::ShaderReflectionResourceMap _bindings;
+        std::set<String> _keywords;
+        String _pass_name;
+    };
+
     class D3DShader : public Shader
     {
         struct D3DShaderElement
@@ -349,7 +368,7 @@ namespace Ailu::RHI::DX12
                 ComPtr<ID3D12ShaderReflection> _p_v_reflection;
                 ComPtr<ID3D12ShaderReflection> _p_p_reflection;
                 ComPtr<ID3D12ShaderReflection> _p_g_reflection;
-                D3D12_INPUT_ELEMENT_DESC _vertex_input_layout[Render::RenderConstants::kMaxVertexAttrNum];
+                D3D12_INPUT_ELEMENT_DESC _vertex_input_layout[Render::RenderConstants::kMaxVertexAttrNum]{};
             };
             Map<ShaderVariantHash, D3DVariantElement> _variants;
             D3D12_PRIMITIVE_TOPOLOGY _topology = D3D12_PRIMITIVE_TOPOLOGY::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
@@ -358,6 +377,9 @@ namespace Ailu::RHI::DX12
     public:
         D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr);
         ~D3DShader();
+        bool PreProcessShader() final;
+        AILU_API Ref<const D3DGraphicsShaderSnapshot> CaptureGraphicsSnapshot(
+            u16 pass_index, ShaderVariantHash variant_hash) const;
         void Bind(Render::RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash) final;
         void *GetByteCode(EShaderType type, u16 pass_index, ShaderVariantHash variant_hash) final;
         ID3D12RootSignature *GetSignature(u16 pass_index, ShaderVariantHash variant_hash);
@@ -366,6 +388,10 @@ namespace Ailu::RHI::DX12
 
     private:
         bool RHICompileImpl(u16 pass_index, ShaderVariantHash variant_hash, Render::EShaderCompilePolicy policy) final;
+        bool CompileGraphicsVariant(u16 pass_index, ShaderVariantHash variant_hash,
+                                    Render::EShaderCompilePolicy policy);
+        void PublishGraphicsSnapshot(u16 pass_index, ShaderVariantHash variant_hash,
+                                     const Render::GraphicsShaderVariantArtifact &artifact);
         bool HydrateGraphicsVariant(u16 pass_index, ShaderVariantHash variant_hash,
                                     const Render::GraphicsShaderVariantArtifact &artifact);
         void BuildGraphicsArtifact(u16 pass_index, ShaderVariantHash variant_hash,
@@ -379,6 +405,9 @@ namespace Ailu::RHI::DX12
     private:
         Vector<Render::CookedShaderVariant> *_cooked = nullptr;
         Vector<D3DShaderElement> _pass_elements;
+        mutable std::shared_mutex _snapshot_mutex;
+        Map<std::pair<u16, ShaderVariantHash>, Ref<const D3DGraphicsShaderSnapshot>> _graphics_snapshots;
+        u64 _snapshot_revision = 0;
     };
 
     class D3DComputeShader : public ComputeShader

@@ -14,7 +14,8 @@ enum class EPsoDirtyReason : u32
     kBlendStateChanged = 1u << 4u,
     kRasterizerStateChanged = 1u << 5u,
     kDepthStencilStateChanged = 1u << 6u,
-    kRenderTargetStateChanged = 1u << 7u
+    kRenderTargetStateChanged = 1u << 7u,
+    kTopologyChanged = 1u << 8u
 };
 
 constexpr EPsoDirtyReason operator|(EPsoDirtyReason a, EPsoDirtyReason b) { return EPsoDirtyReason((u32)a | (u32)b); }

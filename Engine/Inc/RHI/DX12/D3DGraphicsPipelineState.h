@@ -99,10 +99,22 @@ namespace Ailu::RHI::DX12
         return std::make_tuple<D3D12_INPUT_ELEMENT_DESC *, u32>(&cache_desc[0], std::move(desc_count));
     }
 
+    struct D3DGraphicsShaderSnapshot;
+
+    struct D3DGraphicsPsoRequest final : Render::GraphicsPsoRequest
+    {
+        Ref<const D3DGraphicsShaderSnapshot> _vertex;
+        Ref<const D3DGraphicsShaderSnapshot> _pixel;
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC _native{};
+    };
+
     class D3DGraphicsPipelineState : public GraphicsPipelineStateObject
     {
     public:
-        D3DGraphicsPipelineState(const GraphicsPipelineStateInitializer &initializer);
+        static Ref<const Render::GraphicsPsoRequest> BuildRequest(
+            const GraphicsPipelineStateInitializer &initializer, u16 pass_index,
+            Render::ShaderVariantHash variant_hash);
+        D3DGraphicsPipelineState(const Ref<const Render::GraphicsPsoRequest> &request);
         ~D3DGraphicsPipelineState();
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_plstate.Get()}; }
 
@@ -113,10 +125,8 @@ namespace Ailu::RHI::DX12
 
     private:
         D3D12_GRAPHICS_PIPELINE_STATE_DESC _d3d_pso_desc;
-        D3D_PRIMITIVE_TOPOLOGY _d3d_topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
         ComPtr<ID3D12PipelineState> _p_plstate;
         ComPtr<ID3D12RootSignature> _p_sig;
-        Vector<CD3DX12_ROOT_PARAMETER1> _root_parameters;
     };
 }// namespace Ailu::RHI::DX12
 

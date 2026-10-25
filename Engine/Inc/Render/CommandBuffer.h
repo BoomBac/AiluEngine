@@ -165,6 +165,7 @@ namespace Ailu
 
         void SetViewport(Rect iewport);
         void SetScissorRect(Rect rect,u16 index = 0u);
+        void SetStencilReference(u8 reference);
         void SetViewports(const std::initializer_list<Rect> &viewports);
         void SetScissorRects(const std::initializer_list<Rect> &rects);
 

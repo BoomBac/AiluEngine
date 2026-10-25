@@ -1,0 +1,427 @@
+#include "Framework/Common/Application.h"
+#include "Framework/Common/CrashHandler.h"
+#include "Framework/Common/Log.h"
+#include "Render/GraphicsContext.h"
+#include "Render/GraphicsPipelineStateObject.h"
+#include "Render/ShaderArtifactCache.h"
+#include "RHI/DX12/D3DShader.h"
+#include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DCommandBuffer.h"
+#include <d3d12sdklayers.h>
+#include <algorithm>
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <thread>
+#include <type_traits>
+
+using namespace Ailu;
+using namespace Ailu::Render;
+using namespace Ailu::RHI::DX12;
+
+void TestPsoDynamicDraws(const std::filesystem::path &output);
+
+static ID3D12InfoQueue *s_info_queue = nullptr;
+
+static bool ReportNativeErrors()
+{
+    if (s_info_queue == nullptr) return false;
+    bool failed = false;
+    for (u64 index = 0; index < s_info_queue->GetNumStoredMessagesAllowedByRetrievalFilter(); ++index)
+    {
+        SIZE_T size = 0;
+        s_info_queue->GetMessage(index, nullptr, &size);
+        Vector<u8> bytes(size);
+        auto *message = reinterpret_cast<D3D12_MESSAGE *>(bytes.data());
+        if (SUCCEEDED(s_info_queue->GetMessage(index, message, &size)) &&
+            message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR)
+        {
+            failed = true;
+            std::cerr << "D3D12 " << message->ID << ": " << message->pDescription << '\n';
+        }
+    }
+    return failed;
+}
+
+static LONG WINAPI RecordNativeFailure(EXCEPTION_POINTERS *exception)
+{
+    const auto code = exception->ExceptionRecord->ExceptionCode;
+    if (code == EXCEPTION_BREAKPOINT || code == EXCEPTION_ACCESS_VIOLATION) ReportNativeErrors();
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+struct NativeDiagnostics
+{
+    ComPtr<ID3D12InfoQueue> _queue;
+    void *_handler = nullptr;
+    NativeDiagnostics()
+    {
+        static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice()->QueryInterface(IID_PPV_ARGS(&_queue));
+        s_info_queue = _queue.Get();
+        if (_queue != nullptr)
+        {
+            _queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, false);
+            _queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, false);
+        }
+        _handler = AddVectoredExceptionHandler(1, RecordNativeFailure);
+    }
+    ~NativeDiagnostics()
+    {
+        RemoveVectoredExceptionHandler(_handler);
+        s_info_queue = nullptr;
+    }
+};
+
+static void Require(bool condition, const char *message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct RegistryProbe
+{
+    u32 _value = 0;
+    u8 _hash = 0;
+    void Hash(u8 value) { _hash = value; }
+    u8 Hash() const { return _hash; }
+    bool operator==(const RegistryProbe &other) const { return _value == other._value; }
+};
+
+static void TestRegistrySnapshots()
+{
+    using Registry = PipelineStateHash<RegistryProbe>;
+    static_assert(!std::is_reference_v<decltype(Registry::Get(u8{}))>);
+    RegistryProbe initial;
+    Registry::GenHash(initial);
+    const auto captured = Registry::Get(0);
+    std::jthread writer([]
+    {
+        for (u32 value = 1; value < 256; ++value)
+        {
+            RegistryProbe state;
+            state._value = value;
+            Registry::GenHash(state);
+        }
+    });
+    writer.join();
+    Require(captured._value == 0 && captured._hash == 0, "Registry snapshot survives concurrent vector growth");
+    Require(Registry::Get(255)._value == 255, "Last u8 state remains representable");
+    RegistryProbe overflow;
+    overflow._value = 256;
+    bool rejected = false;
+    try { Registry::GenHash(overflow); }
+    catch (const std::length_error &) { rejected = true; }
+    Require(rejected && Registry::Get(0)._value == 0, "Registry overflow rejects without wrapping");
+}
+
+static void TestContentIdentity()
+{
+    GraphicsShaderVariantArtifact artifact;
+    artifact._vertex_shader._byte_code = {1, 2, 3};
+    artifact._pixel_shader._byte_code = {4, 5, 6};
+    artifact._root_signature_blob = {7, 8, 9};
+    ShaderResourceBindingArtifact first;
+    first._name = "First";
+    first._bind_slot = 1;
+    ShaderResourceBindingArtifact second = first;
+    second._name = "Second";
+    artifact._bindings = {first, second};
+    const auto original = BuildGraphicsShaderContentIdentity(artifact);
+    auto reordered = artifact;
+    std::reverse(reordered._bindings.begin(), reordered._bindings.end());
+    reordered._bindings[0]._property_id = 99;
+    reordered._header._artifact_key = 123;
+    reordered._root_signature_hash = 456;
+    Require(BuildGraphicsShaderContentIdentity(reordered) == original, "Content ignores order/request/runtime IDs");
+    auto changed = artifact;
+    changed._vertex_shader._byte_code[0] ^= 1;
+    Require(BuildGraphicsShaderContentIdentity(changed)._vertex_shader != original._vertex_shader,
+            "VS content identity");
+    changed = artifact;
+    changed._pixel_shader._byte_code[0] ^= 1;
+    Require(BuildGraphicsShaderContentIdentity(changed)._pixel_shader != original._pixel_shader, "PS content identity");
+    changed = artifact;
+    changed._geometry_shader._byte_code = {1};
+    Require(BuildGraphicsShaderContentIdentity(changed)._has_geometry_shader, "Optional GS presence");
+    changed = artifact;
+    changed._root_signature_blob[0] ^= 1;
+    Require(BuildGraphicsShaderContentIdentity(changed)._root_signature != original._root_signature,
+            "Root blob identity");
+    changed = artifact;
+    changed._bindings[0]._name = "Renamed";
+    Require(BuildGraphicsShaderContentIdentity(changed)._binding_layout != original._binding_layout,
+            "Binding name ABI");
+    changed = artifact;
+    changed._bindings[0]._buffer_offset = 16;
+    Require(BuildGraphicsShaderContentIdentity(changed)._binding_layout != original._binding_layout,
+            "Binding offset ABI");
+    changed = artifact;
+    changed._per_camera_slot = 2;
+    Require(BuildGraphicsShaderContentIdentity(changed)._binding_layout != original._binding_layout,
+            "Special slot ABI");
+    changed = artifact;
+    changed._pixel_shader._byte_code.clear();
+    Require(!BuildGraphicsShaderContentIdentity(changed)._has_pixel_shader, "Absent pixel stage marker");
+    const auto mutate_binding = [&](auto change)
+    {
+        auto edited = artifact;
+        change(edited._bindings[0]);
+        Require(BuildGraphicsShaderContentIdentity(edited)._binding_layout != original._binding_layout,
+                "Each binding ABI field participates in identity");
+    };
+    mutate_binding([](auto &binding) { binding._resource_type = 1; });
+    mutate_binding([](auto &binding) { binding._resource_slot = 1; });
+    mutate_binding([](auto &binding) { binding._bind_slot = 2; });
+    mutate_binding([](auto &binding) { binding._register_space = 1; });
+    mutate_binding([](auto &binding) { binding._buffer_size = 16; });
+    mutate_binding([](auto &binding) { binding._array_size = 2; });
+    mutate_binding([](auto &binding) { binding._bind_flag = 1; });
+    mutate_binding([](auto &binding) { binding._constant_buffer_size = 16; });
+    mutate_binding([](auto &binding) { binding._root_constant_buffer_name = "Parent"; });
+    changed = artifact;
+    changed._per_material_slot = 1;
+    Require(BuildGraphicsShaderContentIdentity(changed)._binding_layout != original._binding_layout,
+            "Material buffer slot participates");
+    changed = artifact;
+    changed._per_scene_slot = 1;
+    Require(BuildGraphicsShaderContentIdentity(changed)._binding_layout != original._binding_layout,
+            "Scene buffer slot participates");
+}
+
+static void Write(const std::filesystem::path &path, const String &text)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    Require(static_cast<bool>(file << text), "Write isolated Shader fixture");
+}
+
+static String Source(const String &member, const String &value)
+{
+    return "//info begin\n//pass begin::\n//name: Snapshot\n//vert: VS\n//pixel: PS\n"
+           "//pass end::\n//info end\ncbuffer CBufferPerMaterialData:register(b1){float4 " + member + ";};\n"
+           "float4 VS(float3 p:POSITION):SV_POSITION{return float4(p,1);}\n"
+           "float4 PS():SV_TARGET{return " + member + "+" + value + ";}\n";
+}
+
+static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_path)
+{
+    const auto output = std::filesystem::absolute(output_path);
+    std::filesystem::create_directories(output);
+    LogMgr::Init();
+    InstallCrashHandler();
+    ComPtr<ID3D12Debug> debug_controller;
+    Require(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug_controller))), "DX12 debug layer available");
+    debug_controller->EnableDebugLayer();
+    Application::SetEngineConfigPath((output / "engine_config.json").wstring());
+    Application app;
+    ApplicationInitContext context;
+    context._project_file_path = project_path;
+    context._graphics_mode = EApplicationGraphicsMode::kOffscreen;
+    context._enable_audio = false;
+    context._batch = true;
+    context._render_width = context._render_height = 64;
+    ApplicationDesc desc;
+    Require(app.Initialize(desc, context) == 0, "Offscreen graphics initialization");
+    app.SetMultiThreadRendering(false);
+    GraphicsContext::Get().EndFrame();
+    GraphicsContext::Get().WaitForGpu();
+    try
+    {
+        {
+            NativeDiagnostics diagnostics;
+            TestPsoDynamicDraws(output);
+            const auto source = output / "snapshot.hlsl";
+            Write(source, Source("_Value", "0.25"));
+            auto shader = Shader::Create(source.wstring());
+            auto *native_shader = static_cast<D3DShader *>(shader.get());
+            const auto first = native_shader->CaptureGraphicsSnapshot(0, 0);
+            Require(first != nullptr && first->_root_signature != nullptr, "Compile publishes native snapshot");
+            const auto before_load = ShaderArtifactCache::Get().Stats()._compiled_variant_count.load();
+            auto loaded = Shader::Create(source.wstring());
+            const auto hydrated = static_cast<D3DShader *>(loaded.get())->CaptureGraphicsSnapshot(0, 0);
+            Require(hydrated != nullptr && hydrated->_content == first->_content, "Artifact and compile content agree");
+            Require(hydrated->_root_signature == first->_root_signature, "Equal root bytes share the native pool entry");
+            Require(ShaderArtifactCache::Get().Stats()._compiled_variant_count == before_load,
+                    "Warm artifact avoids compile");
+            GraphicsPipelineStateInitializer pso_state;
+            pso_state._p_vertex_shader = pso_state._p_pixel_shader = shader.get();
+            const auto initial_request = GraphicsPipelineStateObject::BuildRequest(pso_state);
+            Require(initial_request != nullptr, "Owned canonical request builds from ready snapshot");
+            const auto initial_key = initial_request->_key;
+            auto initial_pso = GraphicsPipelineStateObject::Create(initial_request);
+            Require(initial_pso->Hash() == initial_key, "PSO has its final key before native upload");
+            GraphicsContext::Get().CreateResourceSync(initial_pso.get());
+            Require(initial_pso->Hash() == initial_key, "Native upload cannot mutate PSO key");
+            Require(GraphicsPipelineStateMgr::AddPSO(initial_pso) == initial_pso.get(), "First cache insertion");
+            const auto root_source = output / "root_change.hlsl";
+            auto root_text = Source("_Value", "_CameraValue");
+            root_text.insert(root_text.find("float4 VS"),
+                             "cbuffer CBufferPerCameraData:register(b3){float4 _CameraValue;};\n");
+            Write(root_source, root_text);
+            auto root_shader = Shader::Create(root_source.wstring());
+            const auto root_snapshot = static_cast<D3DShader *>(root_shader.get())->CaptureGraphicsSnapshot(0, 0);
+            Require(root_snapshot != nullptr &&
+                        root_snapshot->_content._root_signature != first->_content._root_signature,
+                    "Changed root bytes have a distinct content identity");
+            Require(root_snapshot->_root_signature != first->_root_signature,
+                    "Changed root bytes cannot alias native root");
+            auto root_state = pso_state;
+            root_state._p_vertex_shader = root_state._p_pixel_shader = root_shader.get();
+            const auto root_request = GraphicsPipelineStateObject::BuildRequest(root_state);
+            Require(root_request != nullptr && root_request->_key != initial_key, "Root change splits the native PSO key");
+            auto root_pso = GraphicsPipelineStateObject::Create(root_request);
+            GraphicsContext::Get().CreateResourceSync(root_pso.get());
+            auto duplicate_state = pso_state;
+            duplicate_state._p_vertex_shader = duplicate_state._p_pixel_shader = loaded.get();
+            const auto duplicate_request = GraphicsPipelineStateObject::BuildRequest(duplicate_state);
+            Require(duplicate_request->_key == initial_key && duplicate_request->_canonical_bytes ==
+                    initial_request->_canonical_bytes, "Different Shader IDs share identical content identity");
+            auto duplicate_pso = GraphicsPipelineStateObject::Create(duplicate_request);
+            GraphicsContext::Get().CreateResourceSync(duplicate_pso.get());
+            Require(GraphicsPipelineStateMgr::AddPSO(duplicate_pso) == initial_pso.get(),
+                    "Duplicate insertion preserves the published pointer");
+            GraphicsPsoRequest collision;
+            collision._key = initial_key;
+            collision._canonical_bytes = initial_request->_canonical_bytes;
+            collision._canonical_bytes.push_back(0);
+            bool collision_rejected = false;
+            try { (void)GraphicsPipelineStateMgr::Get().FindReadyPSO(collision); }
+            catch (const std::runtime_error &) { collision_rejected = true; }
+            Require(collision_rejected, "Cache hit rejects a different full description with the same digest");
+            auto dynamic_state = pso_state;
+            dynamic_state._topology = ETopology::kTriangleStrip;
+            dynamic_state._depth_stencil_state._stencil_ref_value = 37;
+            Require(GraphicsPipelineStateObject::BuildRequest(dynamic_state)->_key == initial_key,
+                    "IA triangle-strip and stencil reference do not split native identity");
+            dynamic_state._topology = ETopology::kLine;
+            Require(GraphicsPipelineStateObject::BuildRequest(dynamic_state)->_key != initial_key,
+                    "Native topology type participates in the real request");
+            CommandCustom native_check;
+            native_check._func = [&](RHICommandBuffer *rhi)
+            {
+                auto &recording = rhi->RecordingContext();
+                recording.ConfigureShader(shader.get(), 0, 0, Shader::ConstructHash(shader->ID(), 0, 0));
+                recording.ConfigureBlendState(pso_state._blend_state.Hash());
+                recording.ConfigureRasterizerState(pso_state._raster_state.Hash());
+                recording.ConfigureDepthStencilState(pso_state._depth_stencil_state.Hash());
+                recording.ConfigureTopology(ETopology::kTriangle);
+                auto *native_cmd = static_cast<D3DCommandBuffer *>(rhi);
+                auto *selected = recording.FindMatchPSO();
+                Require(selected == initial_pso.get(), "Command lookup consumes the same canonical request");
+                selected->Bind(rhi, BindParams{});
+                Require(!native_cmd->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST), "IA list was bound");
+                recording.ConfigureTopology(ETopology::kTriangleStrip);
+                Require(recording.FindMatchPSO() == selected, "Triangle strip shares the native PSO");
+                selected->Bind(rhi, BindParams{});
+                Require(!native_cmd->SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP), "IA strip was rebound");
+                Require(recording.RenderingStatesData().PsoCacheHitCount == 2, "Actual ready lookups count as hits");
+                auto stencil_state = pso_state;
+                stencil_state._depth_stencil_state._b_front_stencil = true;
+                const auto stencil_request = GraphicsPipelineStateObject::BuildRequest(stencil_state);
+                auto stencil_pso = GraphicsPipelineStateObject::Create(stencil_request);
+                GraphicsContext::Get().CreateResourceSync(stencil_pso.get());
+                recording.ConfigureStencilReference(1);
+                stencil_pso->Bind(rhi, BindParams{});
+                Require(!native_cmd->SetStencilReference(1), "First stencil reference was bound");
+                recording.ConfigureStencilReference(2);
+                stencil_pso->Bind(rhi, BindParams{});
+                Require(!native_cmd->SetStencilReference(2), "Same PSO binds changed stencil reference");
+            };
+            GraphicsContext::Get().SubmitGpuCommandSync(&native_check);
+            GraphicsContext::Get().WaitForGpu();
+            std::atomic<bool> invalid = false;
+            std::atomic<u64> reads = 0;
+            std::jthread reader([&](std::stop_token stop)
+            {
+                while (!stop.stop_requested())
+                {
+                    const auto snapshot = native_shader->CaptureGraphicsSnapshot(0, 0);
+                    if (snapshot == nullptr || snapshot->_vertex_shader == nullptr) { invalid = true; break; }
+                    auto *blob = snapshot->_vertex_shader.Get();
+                    if (HashPsoBytes({static_cast<const u8 *>(blob->GetBufferPointer()), blob->GetBufferSize()}) !=
+                        snapshot->_content._vertex_shader) { invalid = true; break; }
+                    for (const auto &[name, binding] : snapshot->_bindings)
+                    {
+                        if ((binding._res_type & EBindResDescType::kCBufferAttribute) &&
+                            binding._p_root_cbuf != nullptr)
+                        {
+                            const auto root = snapshot->_bindings.find(binding._p_root_cbuf->_name);
+                            if (root == snapshot->_bindings.end() || &root->second != binding._p_root_cbuf)
+                                invalid = true;
+                        }
+                    }
+                    ++reads;
+                }
+            });
+            Write(source, Source("_OtherValue", "0.5"));
+            Require(shader->PreProcessShader(), "Reprocess source metadata");
+            Require(shader->Compile(0, 0, EShaderCompilePolicy::kForceCompile), "Reload compiles successfully");
+            const auto reloaded = native_shader->CaptureGraphicsSnapshot(0, 0);
+            const auto reloaded_request = GraphicsPipelineStateObject::BuildRequest(pso_state);
+            Require(reloaded_request->_key != initial_key, "Same logical Shader reload obtains a new native key");
+            Require(GraphicsPipelineStateMgr::Get().FindReadyPSO(*initial_request) == initial_pso.get(),
+                    "Old immutable version remains available to existing recordings");
+            Require(reloaded->_revision > first->_revision, "Successful reload advances revision");
+            Require(reloaded->_content._pixel_shader != first->_content._pixel_shader, "Reload changes DXIL content");
+            Require(reloaded->_content._binding_layout != first->_content._binding_layout,
+                    "Reload changes binding ABI");
+            Require(first->_bindings.contains("_Value") && !first->_bindings.contains("_OtherValue"),
+                    "Old snapshot metadata remains unchanged");
+            Write(source, "invalid Shader syntax\n");
+            (void)shader->Compile(0, 0, EShaderCompilePolicy::kForceCompile);
+            Require(native_shader->CaptureGraphicsSnapshot(0, 0) == reloaded,
+                    "Failed reload retains published snapshot");
+            Require(shader->GetVariantState(0, 0) == EShaderVariantState::kReady,
+                    "Failed reload retains Ready fallback");
+            reader.request_stop();
+            reader.join();
+            Require(!invalid && reads > 0, "Concurrent readers see complete owned revisions");
+            const auto reordered_source = output / "reordered.hlsl";
+            const String first_pass = "//pass begin::\n//name: First\n//vert: VS\n//pixel: PS\n//pass end::\n";
+            const String second_pass = "//pass begin::\n//name: Second\n//vert: VS\n//pixel: PS\n//pass end::\n";
+            const String shader_source = Source("_Value", "0.25");
+            const String body = shader_source.substr(shader_source.find("cbuffer"));
+            Write(reordered_source, "//info begin\n" + first_pass + second_pass + "//info end\n" + body);
+            auto reordered_shader = Shader::Create(reordered_source.wstring());
+            auto *reordered_native = static_cast<D3DShader *>(reordered_shader.get());
+            const auto old_first = reordered_native->CaptureGraphicsSnapshot(0, 0);
+            const auto old_second = reordered_native->CaptureGraphicsSnapshot(1, 0);
+            Require(old_first != nullptr && old_second != nullptr, "Two-pass source publishes both revisions");
+            Write(reordered_source, "//info begin\n" + second_pass + first_pass + "//info end\n" + body);
+            Require(reordered_shader->PreProcessShader(), "Reordered pass metadata parses");
+            Require(reordered_native->CaptureGraphicsSnapshot(0, 0) == old_second &&
+                    reordered_native->CaptureGraphicsSnapshot(1, 0) == old_first, "Snapshots follow pass names");
+            Require(reordered_shader->Compile(EShaderCompilePolicy::kForceCompile), "Reordered passes recompile");
+            GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
+            GraphicsContext::Get().WaitForGpu();
+            Require(s_info_queue != nullptr && !ReportNativeErrors(),
+                    "No DX12 errors during native snapshot consumption");
+            std::cout << "Shader snapshot GPU checks PASS; concurrent reads=" << reads << std::endl;
+        }
+        GraphicsContext::Get().EndFrame();
+        GraphicsContext::Get().WaitForGpu();
+        app.Finalize();
+    }
+    catch (...)
+    {
+        app.Finalize();
+        throw;
+    }
+}
+
+int wmain(int argc, wchar_t **argv)
+{
+    try
+    {
+        TestContentIdentity();
+        TestRegistrySnapshots();
+        if (argc == 3) TestSnapshots(argv[1], argv[2]);
+        else Require(argc == 1, "Usage: ShaderPsoIdentitySmoke [project.json output_directory]");
+        std::cout << "ShaderPsoIdentitySmoke PASS\n";
+        return 0;
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "ShaderPsoIdentitySmoke FAIL: " << error.what() << '\n';
+        return 1;
+    }
+}

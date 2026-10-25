@@ -10,6 +10,9 @@
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/Texture.h"
+#include "Render/Material.h"
+#include "Render/AssetPreviewGenerator.h"
+#include "Render/AssetPreviewMaterial.h"
 #include "Project/ProjectManager.h"
 #include "Scene/Scene.h"
 
@@ -81,8 +84,12 @@ namespace Ailu
                 {"Rendering.OffscreenCapture", "Rendering", "offscreen", ETestKind::kOffscreenCapture, 15u},
                 {"Rendering.OffscreenCapturePending", "Rendering", "offscreen", ETestKind::kOffscreenCapturePending, 15u},
                 {"Rendering.OffscreenSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 45u},
+                {"Rendering.PsoPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
+                {"Rendering.PsoWireframePreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
+                {"Rendering.PsoHotReloadPreviewCapture", "Rendering", "offscreen", ETestKind::kPsoPreviewCapture, 60u},
                 {"Rendering.OffscreenResize", "Rendering", "offscreen", ETestKind::kOffscreenResize, 45u},
                 {"Rendering.OffscreenGraphCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 45u},
+                {"Rendering.PsoComputeCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 45u},
                 {"Runner.DeliberateFailure", "Runner", "hidden-compat", ETestKind::kDeliberateFailure, 5u},
                 {"Runner.DeliberateTimeout", "Runner", "hidden-compat", ETestKind::kDeliberateTimeout, 1u},
             };
@@ -373,12 +380,17 @@ namespace Ailu
                     break;
                 case ETestKind::kOffscreenGraphCapture:
                 case ETestKind::kOffscreenGraphFinalCapture:
+                case ETestKind::kPsoPreviewCapture:
                     break;
             }
         }
 
         void AutomationBatchRunner::FinishCurrentTest(TestResult result)
         {
+            _pso_preview_target.reset();
+            _pso_reload_material.reset();
+            _pso_reload_shader.reset();
+            _pso_reload_stage = 0;
             result._duration_ms = ElapsedMilliseconds(_test_started);
             _results.push_back(std::move(result));
             _pending_request.reset();
@@ -387,7 +399,7 @@ namespace Ailu
                 const ETestKind kind = _selected_tests[_current_index]._kind;
                 if (kind == ETestKind::kOffscreenCapture ||
                     kind == ETestKind::kOffscreenCapturePending ||
-                    kind == ETestKind::kOffscreenSceneCapture)
+                    kind == ETestKind::kOffscreenSceneCapture || kind == ETestKind::kPsoPreviewCapture)
                 {
                     _capture_session = 0u;
                     _capture_output_path.clear();
@@ -475,6 +487,99 @@ namespace Ailu
                 return;
             }
 
+            if (test._kind == ETestKind::kPsoPreviewCapture)
+            {
+                if (_app.GetFrameCount() < 12u) return;
+                const bool reload = test._name == "Rendering.PsoHotReloadPreviewCapture";
+                const auto fixture = std::filesystem::path(_options._report_path).parent_path() / "pso_reload.hlsl";
+                const auto write_fixture = [&](bool blue)
+                {
+                    std::ofstream file(fixture, std::ios::binary | std::ios::trunc);
+                    file << "//info begin\n//pass begin::\n//name: Reload\n//vert: VS\n//pixel: PS\n"
+                            "//pass end::\n//info end\n"
+                            "float4 VS(float3 p:POSITION):SV_POSITION{return float4(p*.6,1);}\n"
+                            "float4 PS():SV_TARGET{return " << (blue ? "float4(0,0,1,1)" : "float4(1,0,0,1)") << ";}\n";
+                    return file.good();
+                };
+                if (_capture_session == 0u)
+                {
+                    const bool wireframe = test._name == "Rendering.PsoWireframePreviewCapture";
+                    auto material = wireframe ? CreatePerObjectPreviewWireframeMaterial() :
+                        Render::Material::s_standard_forward_lit.lock();
+                    if (reload)
+                    {
+                        if (_pso_reload_shader == nullptr)
+                        {
+                            if (!write_fixture(false)) return;
+                            _pso_reload_shader = Render::Shader::Create(fixture.wstring());
+                            if (_pso_reload_shader == nullptr) return;
+                            _pso_reload_material =
+                                MakeRef<Render::Material>(_pso_reload_shader.get(), "PsoReloadPreview");
+                            _pso_reload_material->SetCullMode(Render::ECullMode::kNone);
+                        }
+                        material = _pso_reload_material;
+                    }
+                    if (material == nullptr || !AssetPreviewGenerator::GeneratorMaterialSnapshot(
+                        256, 256, material.get(), _pso_preview_target)) return;
+                    Render::ImageCaptureSequenceDesc capture;
+                    capture._output_format = Render::EImageCaptureOutputFormat::kPng;
+                    capture._output_directory = (std::filesystem::path(_options._report_path).parent_path() /
+                        test._name).wstring();
+                    capture._file_prefix = reload ? (_pso_reload_stage == 0 ? "red" : "blue") : "preview";
+                    auto cmd = Render::CommandBufferPool::Get("PsoPreviewCapture");
+                    Render::ImageCaptureTextureDesc source;
+                    source._debug_name = test._name;
+                    _capture_session = Render::ImageCaptureService::CaptureOnce(
+                        *cmd, _pso_preview_target.get(), source, capture);
+                    _capture_output_path = std::filesystem::path(capture._output_directory) /
+                        std::format("session_{}", _capture_session) / (capture._file_prefix + "_0000.png");
+                    Render::g_pGfxContext->ExecuteCommandBuffer(cmd);
+                    Render::CommandBufferPool::Release(cmd);
+                    return;
+                }
+                const auto status = Render::ImageCaptureService::GetStatus(_capture_session);
+                if (status._state != Render::EImageCaptureState::kCompleted &&
+                    status._state != Render::EImageCaptureState::kFailed) return;
+                TestResult result;
+                result._name = test._name;
+                String error;
+                bool valid = status._state == Render::EImageCaptureState::kCompleted &&
+                    ValidateSceneCapturePng(_capture_output_path, error);
+                if (valid && reload)
+                {
+                    int width = 0, height = 0, channels = 0;
+                    auto *pixels =
+                        stbi_load(ToChar(_capture_output_path.wstring()).c_str(), &width, &height, &channels, 4);
+                    const auto center = (height / 2 * width + width / 2) * 4;
+                    const bool blue = _pso_reload_stage != 0;
+                    // HDR preview PNG conversion maps unit radiance below 255; require strong channel dominance.
+                    valid = pixels != nullptr && pixels[center + (blue ? 2 : 0)] > 128 &&
+                        pixels[center + (blue ? 0 : 2)] < 16;
+                    stbi_image_free(pixels);
+                    if (!valid) error = "hot-reload preview pixel did not match the active shader payload";
+                    if (valid && !blue)
+                    {
+                        valid = write_fixture(true) && _pso_reload_shader->PreProcessShader() &&
+                            _pso_reload_shader->Compile(0, 0, Render::EShaderCompilePolicy::kForceCompile);
+                        if (valid)
+                        {
+                            _pso_reload_stage = 1;
+                            _capture_session = 0;
+                            return;
+                        }
+                        error = "hot-reload fixture failed to compile";
+                    }
+                }
+                result._status = valid ? "passed" : "failed";
+                if (!valid)
+                {
+                    result._error_code = "preview_capture_invalid";
+                    result._error_message = error.empty() ? status._error : error;
+                }
+                FinishCurrentTest(std::move(result));
+                return;
+            }
+
             if (test._kind == ETestKind::kOffscreenFrameSingle ||
                 test._kind == ETestKind::kOffscreenFrameBoundary ||
                 test._kind == ETestKind::kOffscreenFrameStress)
@@ -518,17 +623,20 @@ namespace Ailu
                         request._context._allow_write = true;
                         request._context._allow_destructive = true;
                         const bool final_capture = test._kind == ETestKind::kOffscreenGraphFinalCapture;
-                        request._arguments.emplace("pass_name", AutomationValue(final_capture ? "FinalBlit" : "ToneMapping"));
+                        const bool compute_capture = test._name == "Rendering.PsoComputeCapture";
+                        request._arguments.emplace("pass_name", AutomationValue(compute_capture ? "SSAO Final" :
+                            final_capture ? "FinalBlit" : "ToneMapping"));
                         request._arguments.emplace("capture_output", AutomationValue(true));
                         request._arguments.emplace("access_index", AutomationValue(0));
                         request._arguments.emplace("frame_count", AutomationValue(1));
-                        request._arguments.emplace("file_prefix", AutomationValue(final_capture
-                            ? "offscreen_graph_final" : "offscreen_graph"));
+                        request._arguments.emplace("file_prefix", AutomationValue(compute_capture ? "pso_compute" :
+                            final_capture ? "offscreen_graph_final" : "offscreen_graph"));
                         const auto output_directory = std::filesystem::path(_options._report_path).parent_path() /
                             L"graph_capture";
                         _graph_capture_output_directory = output_directory.wstring();
                         request._arguments.emplace("output_directory", AutomationValue(output_directory.string()));
-                        request._arguments.emplace("output_format", AutomationValue("png"));
+                        request._arguments.emplace("output_format",
+                                                   AutomationValue(compute_capture ? "dds_native" : "png"));
                     }
                     _pending_request = _app.GetAutomationService()->Submit(std::move(request));
                     ++_request_id;

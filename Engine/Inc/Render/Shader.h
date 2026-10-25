@@ -4,6 +4,7 @@
 #include "Buffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include <shared_mutex>
+#include <mutex>
 #include "Objects/Object.h"
 #include "PipelineState.h"
 #include "Texture.h"
@@ -214,7 +215,7 @@ namespace Ailu::Render
             ShaderReflectionResourceMap _bind_res_infos;
             Ref<const ShaderBindingLayout> _binding_layout;
             std::set<String> _active_keywords;
-            ShaderHash _shader_hash;
+            ShaderHash _shader_hash = 0;
         };
         //pass info
         u16 _index;
@@ -371,6 +372,8 @@ namespace Ailu::Render
         void BuildBindingLayout(u16 pass_index, ShaderVariantHash variant_hash);
 
     protected:
+        // Serialize graphics compile/preprocess mutations; published native snapshots use a separate read lock.
+        mutable std::recursive_mutex _compile_mutex;
         WString _src_file_path;
         Vector<ShaderPass> _passes;
         Vector<Ref<const ShaderBindingLayout>> _retired_binding_layouts;

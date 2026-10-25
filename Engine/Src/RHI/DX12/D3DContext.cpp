@@ -597,6 +597,13 @@ namespace Ailu::RHI::DX12
         }
         GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
         if (auto *pipeline = Render::RenderPipeline::Instance()) pipeline->FrameCleanup();
+        if (Application::Get().IsBatchMode())
+        {
+            const auto &stats = Render::RenderingStates::RenderData();
+            LOG_INFO("[PsoValidation] Frame draws={} dispatches={} lookups={} ready_hits={} misses={} dirty={}",
+                     stats.DrawCall, stats.DispatchCall, stats.PsoLookupCount, stats.PsoCacheHitCount,
+                     stats.PsoCacheMissCount, stats.GfxPsoDirtyCount);
+        }
         Render::RenderingStates::Reset();
         _next_submission_index.store(0u, std::memory_order_relaxed);
 #if AILU_ENABLE_FRAME_DEBUGGER
@@ -2587,6 +2594,7 @@ namespace Ailu::RHI::DX12
             }
             shader->Bind(cmd_buffer, material_state._pass_index, material_state._variant_hash);
             cmd_buffer->RecordingContext().ConfigureRasterizerState(material_state._raster_state_hash);
+            cmd_buffer->RecordingContext().ConfigureStencilReference(material_state._stencil_ref);
             const auto &binding_snapshot = material_state._bindings;
             for (u16 i = 0u; i < binding_snapshot._entry_count; ++i)
             {
@@ -2604,6 +2612,9 @@ namespace Ailu::RHI::DX12
                 resource._addi_info = binding._addi_info;
                 cmd_buffer->RecordingContext().SubmitBindResource(resource);
             }
+#if AILU_ENABLE_FRAME_DEBUGGER
+            const auto hits_before = cmd_buffer->RecordingContext().RenderingStatesData().PsoCacheHitCount;
+#endif
             auto pso = cmd_buffer->RecordingContext().FindMatchPSO();
             if (pso == nullptr)
             {
@@ -2615,9 +2626,12 @@ namespace Ailu::RHI::DX12
             if (capture_writer)
             {
                 draw_cap._pso_dirty_reasons = (u32)cmd_buffer->RecordingContext().TakePsoDirtyReasons();
-                draw_cap._pso_lookup_result = pso == nullptr ? (u8)Render::FrameDebugger::EPsoLookupResult::kCreationRequested :
-                    (draw_cap._pso_dirty_reasons == 0u ? (u8)Render::FrameDebugger::EPsoLookupResult::kCacheHit :
-                                                        (u8)Render::FrameDebugger::EPsoLookupResult::kCacheMiss);
+                const bool was_hit =
+                    cmd_buffer->RecordingContext().RenderingStatesData().PsoCacheHitCount > hits_before;
+                const auto lookup_result = pso == nullptr ? Render::FrameDebugger::EPsoLookupResult::kNotReady :
+                    was_hit ? Render::FrameDebugger::EPsoLookupResult::kCacheHit :
+                              Render::FrameDebugger::EPsoLookupResult::kCacheMiss;
+                draw_cap._pso_lookup_result = static_cast<u8>(lookup_result);
                 draw_cap._pso_bind_reason = pso == nullptr ? (u8)Render::FrameDebugger::EPsoBindReason::kCacheHit :
                     (d3dcmd->IsGraphicsPSOActive(pso) ? (u8)Render::FrameDebugger::EPsoBindReason::kCacheHit :
                                                           (u8)Render::FrameDebugger::EPsoBindReason::kPsoObjectChanged);
@@ -2668,12 +2682,11 @@ namespace Ailu::RHI::DX12
                     capture_writer->SetCurrentDrawEventId(draw_event_id);
                 }
 #endif
-                AL_ASSERT(shader == pso->StateDescriptor()._p_vertex_shader);
+                AL_ASSERT(pso->Hash() == cmd_buffer->RecordingContext()._current_key);
                 bool is_indexed_draw = ib != nullptr;
                 bool is_instance_draw = draw_cmd->_instance_count > 1;
                 BindParams params;
-                params._params._vb_binder._layout = &shader->PipelineInputLayout(material_state._pass_index,
-                                                                                                      material_state._variant_hash);
+                params._params._vb_binder._layout = &pso->StateDescriptor()._input_layout;
                 pso->Bind(cmd_buffer, params);
                 if (draw_cmd->_is_scene_primitive_draw)
                     dxcmd->SetGraphicsRoot32BitConstants(0u, 4u, &draw_cmd->_primitive_draw_data, 0u);

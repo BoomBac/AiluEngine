@@ -14,6 +14,7 @@
 
 namespace Ailu
 {
+    namespace Render { class RenderTexture; class Shader; class Material; }
     namespace Editor
     {
         class EditorApp;
@@ -56,6 +57,7 @@ namespace Ailu
                 kOffscreenResize,
                 kOffscreenGraphCapture,
                 kOffscreenGraphFinalCapture,
+                kPsoPreviewCapture,
                 kDeliberateFailure,
                 kDeliberateTimeout,
             };
@@ -105,6 +107,10 @@ namespace Ailu
             u64 _request_id = 1u;
         Render::ImageCaptureSessionId _capture_session = 0u;
             std::filesystem::path _capture_output_path;
+            Ref<Render::RenderTexture> _pso_preview_target;
+            Ref<Render::Shader> _pso_reload_shader;
+            Ref<Render::Material> _pso_reload_material;
+            u8 _pso_reload_stage = 0;
             u64 _graph_capture_session = 0u;
             WString _graph_capture_output_directory;
             size_t _offscreen_resize_stage = 0u;

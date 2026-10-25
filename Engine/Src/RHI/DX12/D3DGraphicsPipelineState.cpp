@@ -6,6 +6,8 @@
 #include "RHI/DX12/dxhelper.h"
 #include "Render/RenderingStates.h"
 #include "Framework/Common/EngineConfig.h"
+#include "Framework/Common/Application.h"
+#include <chrono>
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureWriter.h"
 #endif
@@ -14,10 +16,133 @@ using namespace Ailu::Render;
 
 namespace Ailu::RHI::DX12
 {
-    D3DGraphicsPipelineState::D3DGraphicsPipelineState(const GraphicsPipelineStateInitializer &initializer) : GraphicsPipelineStateObject(initializer)
+    namespace
     {
-        memset(&_d3d_pso_desc, 0, sizeof(D3D12_GRAPHICS_PIPELINE_STATE_DESC));//置空，否则编译不加 /sdl时创建pso时会有空指针
+        GraphicsPsoKeyDesc DescribeNativePso(const D3DGraphicsPsoRequest &request,
+                                            const D3D12_GRAPHICS_PIPELINE_STATE_DESC &native, bool verify_content)
+        {
+            AL_ASSERT(native.HS.BytecodeLength == 0 && native.DS.BytecodeLength == 0);
+            AL_ASSERT(native.StreamOutput.NumEntries == 0 && native.StreamOutput.NumStrides == 0);
+            AL_ASSERT(native.StreamOutput.RasterizedStream == 0);
+            AL_ASSERT(native.pRootSignature == request._vertex->_root_signature.Get());
+            GraphicsPsoKeyDesc desc;
+            const auto stage_digest = [verify_content](const D3D12_SHADER_BYTECODE &stage, const PsoKey &cached)
+            {
+                return verify_content ? HashPsoBytes({static_cast<const u8 *>(stage.pShaderBytecode),
+                                                       stage.BytecodeLength}) : cached;
+            };
+            desc._vertex_shader = stage_digest(native.VS, request._vertex->_content._vertex_shader);
+            desc._pixel_shader = stage_digest(native.PS, request._pixel->_content._pixel_shader);
+            desc._geometry_shader = stage_digest(native.GS, request._pixel->_content._geometry_shader);
+            desc._has_pixel_shader = native.PS.BytecodeLength != 0;
+            desc._has_geometry_shader = native.GS.BytecodeLength != 0;
+            desc._root_signature = request._vertex->_content._root_signature;
+            desc._binding_layout = request._vertex->_content._binding_layout;
+            for (u32 index = 0; index < native.InputLayout.NumElements; ++index)
+            {
+                const auto &element = native.InputLayout.pInputElementDescs[index];
+                desc._input_layout.push_back({element.SemanticName, element.SemanticIndex,
+                    static_cast<u32>(element.Format), element.InputSlot, element.AlignedByteOffset,
+                    static_cast<u32>(element.InputSlotClass), element.InstanceDataStepRate});
+            }
+            desc._alpha_to_coverage_enable = native.BlendState.AlphaToCoverageEnable != FALSE;
+            desc._independent_blend_enable = native.BlendState.IndependentBlendEnable != FALSE;
+            for (u32 index = 0; index < 8; ++index)
+            {
+                const auto &blend = native.BlendState.RenderTarget[index];
+                desc._blend[index] = {blend.BlendEnable != FALSE, blend.LogicOpEnable != FALSE,
+                    static_cast<u32>(blend.SrcBlend), static_cast<u32>(blend.DestBlend),
+                    static_cast<u32>(blend.BlendOp),
+                    static_cast<u32>(blend.SrcBlendAlpha), static_cast<u32>(blend.DestBlendAlpha),
+                    static_cast<u32>(blend.BlendOpAlpha), static_cast<u32>(blend.LogicOp), blend.RenderTargetWriteMask};
+            }
+            const auto &raster = native.RasterizerState;
+            desc._rasterizer = {static_cast<u32>(raster.FillMode), static_cast<u32>(raster.CullMode),
+                raster.FrontCounterClockwise != FALSE, raster.DepthBias, raster.DepthBiasClamp,
+                raster.SlopeScaledDepthBias, raster.DepthClipEnable != FALSE, raster.MultisampleEnable != FALSE,
+                raster.AntialiasedLineEnable != FALSE, raster.ForcedSampleCount,
+                static_cast<u32>(raster.ConservativeRaster)};
+            const auto stencil_face = [](const D3D12_DEPTH_STENCILOP_DESC &face)
+            {
+                return PsoStencilFace{static_cast<u32>(face.StencilFailOp), static_cast<u32>(face.StencilDepthFailOp),
+                                      static_cast<u32>(face.StencilPassOp), static_cast<u32>(face.StencilFunc)};
+            };
+            const auto &depth = native.DepthStencilState;
+            desc._depth_stencil = {depth.DepthEnable != FALSE, static_cast<u32>(depth.DepthWriteMask),
+                static_cast<u32>(depth.DepthFunc), depth.StencilEnable != FALSE, depth.StencilReadMask,
+                depth.StencilWriteMask, stencil_face(depth.FrontFace), stencil_face(depth.BackFace)};
+            desc._sample_mask = native.SampleMask;
+            desc._strip_cut_value = static_cast<u32>(native.IBStripCutValue);
+            desc._topology_type = static_cast<u32>(native.PrimitiveTopologyType);
+            desc._render_target_count = native.NumRenderTargets;
+            for (u32 index = 0; index < native.NumRenderTargets; ++index)
+                desc._render_target_formats[index] = static_cast<u32>(native.RTVFormats[index]);
+            desc._depth_stencil_format = static_cast<u32>(native.DSVFormat);
+            desc._sample_count = native.SampleDesc.Count;
+            desc._sample_quality = native.SampleDesc.Quality;
+            desc._node_mask = native.NodeMask;
+            desc._flags = static_cast<u32>(native.Flags);
+            return desc;
+        }
     }
+
+    Ref<const GraphicsPsoRequest> D3DGraphicsPipelineState::BuildRequest(
+        const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash)
+    {
+        if (initializer._p_vertex_shader == nullptr || initializer._p_pixel_shader == nullptr) return nullptr;
+        auto request = MakeRef<D3DGraphicsPsoRequest>();
+        request->_vertex = static_cast<D3DShader *>(initializer._p_vertex_shader)->CaptureGraphicsSnapshot(
+            pass_index, variant_hash);
+        request->_pixel = initializer._p_vertex_shader == initializer._p_pixel_shader ? request->_vertex :
+            static_cast<D3DShader *>(initializer._p_pixel_shader)->CaptureGraphicsSnapshot(pass_index, variant_hash);
+        if (request->_vertex == nullptr || request->_pixel == nullptr) return nullptr;
+        if (initializer._rt_state._color_rt_num > 8)
+            throw std::invalid_argument("Graphics PSO has too many render targets");
+        request->_state = initializer;
+        request->_state._input_layout = request->_vertex->_vertex_layout;
+        request->_shader_id = initializer._p_vertex_shader->ID();
+        request->_pixel_shader_id = initializer._p_pixel_shader->ID();
+        request->_shader_name = initializer._p_vertex_shader->Name();
+        request->_pass_name = request->_vertex->_pass_name;
+        request->_shader_revision = request->_vertex->_revision;
+        request->_pass_index = pass_index;
+        request->_variant_hash = variant_hash;
+        // Immutable native payload owns its Shader snapshots; no borrowed Shader pointers survive construction.
+        request->_state._p_vertex_shader = nullptr;
+        request->_state._p_pixel_shader = nullptr;
+        auto &native = request->_native;
+        native.InputLayout = {request->_vertex->_input_layout.data(),
+                              static_cast<UINT>(request->_vertex->_input_layout.size())};
+        native.pRootSignature = request->_vertex->_root_signature.Get();
+        native.VS = CD3DX12_SHADER_BYTECODE(request->_vertex->_vertex_shader.Get());
+        native.PS = request->_pixel->_pixel_shader == nullptr ? D3D12_SHADER_BYTECODE{} :
+            CD3DX12_SHADER_BYTECODE(request->_pixel->_pixel_shader.Get());
+        native.GS = request->_pixel->_geometry_shader == nullptr ? D3D12_SHADER_BYTECODE{} :
+            CD3DX12_SHADER_BYTECODE(request->_pixel->_geometry_shader.Get());
+        native.RasterizerState = D3DConvertUtils::ConvertToD3D12RasterizerDesc(initializer._raster_state);
+        native.BlendState = D3DConvertUtils::ConvertToD3D12BlendDesc(
+            initializer._blend_state, initializer._rt_state._color_rt_num);
+        native.DepthStencilState = D3DConvertUtils::ConvertToD3D12DepthStencilDesc(initializer._depth_stencil_state);
+        native.SampleMask = UINT_MAX;
+        native.PrimitiveTopologyType = D3DConvertUtils::ConvertToDXTopologyType(initializer._topology);
+        native.NumRenderTargets = initializer._rt_state._color_rt[0] == EALGFormat::kALGFormatUNKOWN ? 0 :
+            initializer._rt_state._color_rt_num;
+        if (initializer._depth_stencil_state._b_depth_write ||
+            initializer._depth_stencil_state._depth_test_func != ECompareFunc::kAlways ||
+            initializer._depth_stencil_state._b_front_stencil)
+            native.DSVFormat = ConvertToDXGIFormat(initializer._rt_state._depth_rt);
+        for (u32 index = 0; index < native.NumRenderTargets; ++index)
+            native.RTVFormats[index] = ConvertToDXGIFormat(initializer._rt_state._color_rt[index]);
+        native.SampleDesc.Count = 1;
+        request->_description = DescribeNativePso(*request, native, false);
+        request->_canonical_bytes = SerializeCanonicalGraphicsPsoKeyDesc(request->_description);
+        request->_key = HashPsoBytes(request->_canonical_bytes);
+        return request;
+    }
+
+    D3DGraphicsPipelineState::D3DGraphicsPipelineState(const Ref<const GraphicsPsoRequest> &request)
+        : GraphicsPipelineStateObject(request) {}
+
     D3DGraphicsPipelineState::~D3DGraphicsPipelineState()
     {
         LOG_DEBUG("Destory gpso {}", _name);
@@ -26,92 +151,51 @@ namespace Ailu::RHI::DX12
     void D3DGraphicsPipelineState::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        if (rhi_cmd)
+        const auto &request = static_cast<const D3DGraphicsPsoRequest &>(*_request);
+        if (const auto *upload = dynamic_cast<UploadParamsGPSO *>(params); upload != nullptr)
         {
-            auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
+            AL_ASSERT(upload->_pass_index == request._pass_index && upload->_variant_hash == request._variant_hash);
         }
-        u16 pass_index = 0u;
-        ShaderVariantHash variant_hash = 0u;
-        if (params)
-        {
-            if (auto param = dynamic_cast<UploadParamsGPSO *>(params); param != nullptr)
-            {
-                pass_index = param->_pass_index;
-                variant_hash = param->_variant_hash;
-            }
-        }
-        auto d3dshader = static_cast<D3DShader *>(_state_desc._p_vertex_shader);
-        _p_bind_res_desc_infos = const_cast<std::unordered_map<std::string, ShaderBindResourceInfo> *>(&d3dshader->GetBindResInfo(pass_index, variant_hash));
+        _d3d_pso_desc = request._native;
+#ifdef _DEBUG
+        const auto actual = SerializeCanonicalGraphicsPsoKeyDesc(DescribeNativePso(request, _d3d_pso_desc, true));
+        AL_ASSERT(actual == request._canonical_bytes && HashPsoBytes(actual) == Hash());
+#endif
+        _p_bind_res_desc_infos = &request._vertex->_bindings;
         _bind_res_desc_type_lut.clear();
-        for (auto &it: *_p_bind_res_desc_infos)
+        _bind_res_name_lut.clear();
+        for (const auto &[name, binding] : *_p_bind_res_desc_infos)
         {
-            _bind_res_desc_type_lut.insert(std::make_pair((i16)it.second._bind_slot, it.second._res_type));
-            _bind_res_name_lut.insert(std::make_pair(it.second._bind_slot, it.first));
+            _bind_res_desc_type_lut.emplace(static_cast<i16>(binding._bind_slot), binding._res_type);
+            _bind_res_name_lut.emplace(binding._bind_slot, name);
         }
-        auto it = _p_bind_res_desc_infos->find(RenderConstants::kCBufNamePerScene);
-        if (it != _p_bind_res_desc_infos->end())
-        {
+        _per_frame_cbuf_bind_slot = 255u;
+        if (const auto it = _p_bind_res_desc_infos->find(RenderConstants::kCBufNamePerScene);
+            it != _p_bind_res_desc_infos->end())
             _per_frame_cbuf_bind_slot = it->second._bind_slot;
-        }
-        auto [desc, count] = d3dshader->GetVertexInputLayout(pass_index, variant_hash);
-        _d3d_pso_desc.InputLayout = {desc, count};
-        _d3d_pso_desc.pRootSignature = d3dshader->GetSignature(pass_index, variant_hash);
-        _d3d_pso_desc.VS = CD3DX12_SHADER_BYTECODE(reinterpret_cast<ID3DBlob *>(_state_desc._p_vertex_shader->GetByteCode(EShaderType::kVertex, pass_index, variant_hash)));
-        _d3d_pso_desc.PS = CD3DX12_SHADER_BYTECODE(reinterpret_cast<ID3DBlob *>(_state_desc._p_pixel_shader->GetByteCode(EShaderType::kPixel, pass_index, variant_hash)));
-        if (auto gs_blob = _state_desc._p_pixel_shader->GetByteCode(EShaderType::kGeometry, pass_index, variant_hash); gs_blob != nullptr)
-            _d3d_pso_desc.GS = CD3DX12_SHADER_BYTECODE(reinterpret_cast<ID3DBlob *>(gs_blob));
-        _d3d_pso_desc.RasterizerState = D3DConvertUtils::ConvertToD3D12RasterizerDesc(_state_desc._raster_state);
-        _d3d_pso_desc.BlendState = D3DConvertUtils::ConvertToD3D12BlendDesc(_state_desc._blend_state, _state_desc._rt_state._color_rt_num);
-        _d3d_pso_desc.DepthStencilState = D3DConvertUtils::ConvertToD3D12DepthStencilDesc(_state_desc._depth_stencil_state);
-        _d3d_pso_desc.SampleMask = UINT_MAX;
-        _d3d_pso_desc.PrimitiveTopologyType = D3DConvertUtils::ConvertToDXTopologyType(_state_desc._topology);
-        _d3d_topology = D3DConvertUtils::ConvertToDXTopology(_state_desc._topology);
-        Vector<D3D12_INPUT_ELEMENT_DESC> v;
-        //d3dshader中存储的D3D12_INPUT_ELEMENT_DESC中的SemanticName似乎被析构了导致语义不对，所以这里使用shader层的string semantic来重新构建
-        //但为什么之前没事不清楚。
-        auto &layout_descs = _state_desc._p_vertex_shader->PipelineInputLayout(pass_index, variant_hash).GetBufferDesc();
-        for (u32 i = 0; i < _d3d_pso_desc.InputLayout.NumElements; i++)
+        _p_sig = request._vertex->_root_signature;
+        const auto create_started = std::chrono::steady_clock::now();
+        const auto hr = static_cast<D3DContext &>(*ctx).GetDevice()->CreateGraphicsPipelineState(
+            &_d3d_pso_desc, IID_PPV_ARGS(&_p_plstate));
+        if (Application::Get().IsBatchMode())
         {
-            D3D12_INPUT_ELEMENT_DESC desc = *(_d3d_pso_desc.InputLayout.pInputElementDescs + i);
-            desc.SemanticName = Render::RenderConstants::GetVertexSemanticName(layout_descs[i]._semantic);
-            desc.SemanticIndex = Render::RenderConstants::GetVertexSemanticIndex(layout_descs[i]._semantic);
-            desc.InputSlot = layout_descs[i].Stream;
-            v.push_back(desc);
+            const auto create_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - create_started).count();
+            LOG_INFO("[PsoValidation] GraphicsCreate shader={} pass={} variant={} hr={} ms={}",
+                     request._shader_name, request._pass_index, request._variant_hash, static_cast<u32>(hr),
+                     create_ms);
         }
-        _d3d_pso_desc.NumRenderTargets = _state_desc._rt_state._color_rt[0] == EALGFormat::kALGFormatUNKOWN ? 0 : _state_desc._rt_state._color_rt_num;
-        if (_state_desc._depth_stencil_state._b_depth_write || _state_desc._depth_stencil_state._depth_test_func != ECompareFunc::kAlways ||
-            _state_desc._depth_stencil_state._b_front_stencil)
-            _d3d_pso_desc.DSVFormat = ConvertToDXGIFormat(_state_desc._rt_state._depth_rt);
-        for (u16 i = 0; i < _d3d_pso_desc.NumRenderTargets; i++)
-        {
-            _d3d_pso_desc.RTVFormats[i] = ConvertToDXGIFormat(_state_desc._rt_state._color_rt[i]);
-        }
-        _p_sig = d3dshader->GetSignature(pass_index, variant_hash);
-        _d3d_pso_desc.SampleDesc.Count = 1;
-
-        //// 创建输入布局
-        D3D12_INPUT_LAYOUT_DESC inputLayoutDesc = {};
-        inputLayoutDesc.pInputElementDescs = v.data();
-        inputLayoutDesc.NumElements = (UINT) v.size();
-        _d3d_pso_desc.InputLayout = inputLayoutDesc;
-        auto hr = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice()->CreateGraphicsPipelineState(&_d3d_pso_desc, IID_PPV_ARGS(&_p_plstate));
-        AL_ASSERT(hr == S_OK);
-        _hash = ConstructPSOHash(_state_desc, pass_index, variant_hash);
-        //u8 input_layout, topology, blend_state, raster_state, ds_state, rt_state;
-        //u64 shader_hash;
-        //GraphicsPipelineStateObject::ExtractPSOHash(_hash, input_layout, shader_hash, topology, blend_state, raster_state, ds_state, rt_state);
-        //if (_state_desc._raster_state.Hash() != raster_state)
-        //{
-        //	LogMgr::Get().LogErrorFormat("PSO {}: _state_desc._raster_state.Hash() != raster_state",_name);
-        //}
-        _root_parameters = d3dshader->GetRootParameters(pass_index, variant_hash);
-        _defines = _state_desc._p_vertex_shader->ActiveKeywords(pass_index, variant_hash);
-        _pass_name = _state_desc._p_vertex_shader->GetPassInfo(pass_index)._name;
-        WString debug_name = ToWChar(std::format("{}_{}_{}", d3dshader->Name(), pass_index, variant_hash));
+        if (FAILED(hr))
+            LOG_ERROR("Graphics PSO creation failed shader={} pass={} variant={} hr={}",
+                      request._shader_name, request._pass_index, request._variant_hash, static_cast<u32>(hr));
+        ThrowIfFailed(hr);
+        _defines = request._vertex->_keywords;
+        _pass_name = request._pass_name;
+        const auto debug_name = ToWChar(std::format("{}_{}_{}", request._shader_name,
+                                                   request._pass_index, request._variant_hash));
         _p_plstate->SetName(debug_name.c_str());
         _p_sig->SetName(debug_name.c_str());
     }
-
     void D3DGraphicsPipelineState::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
     {
         if (!IsReady())
@@ -125,11 +209,11 @@ namespace Ailu::RHI::DX12
         auto& recording_ctx = d3dcmd->RecordingContext();
         const bool is_root_signature_changed = d3dcmd->SetGraphicsRootSignature(_p_sig.Get());
         const bool is_pso_changed = d3dcmd->SetGraphicsPipelineState(this, _p_plstate.Get());
-        d3dcmd->SetPrimitiveTopology(_d3d_topology);
+        d3dcmd->SetPrimitiveTopology(D3DConvertUtils::ConvertToDXTopology(recording_ctx._current_topology));
+        if (_d3d_pso_desc.DepthStencilState.StencilEnable)
+            d3dcmd->SetStencilReference(recording_ctx._stencil_ref);
         if (is_pso_changed)
         {
-            if (_state_desc._depth_stencil_state._b_front_stencil)
-                native_cmd->OMSetStencilRef(_state_desc._depth_stencil_state._stencil_ref_value);
             recording_ctx.RenderingStatesData().GfxPsoBindCount++;
         }
 #if AILU_ENABLE_FRAME_DEBUGGER

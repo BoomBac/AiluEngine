@@ -283,10 +283,9 @@ namespace Ailu::Render
         recording_context.ConfigureVertexInputLayout(active_variant._pipeline_input_layout.Hash());
         recording_context.ConfigureRasterizerState(_passes[pass_index]._pipeline_raster_state.Hash());
         recording_context.ConfigureDepthStencilState(_passes[pass_index]._pipeline_ds_state.Hash());
-        recording_context.ConfigureTopology(static_cast<u8>(ALHash::HashFunc(_passes[pass_index]._pipeline_topology)));
+        recording_context.ConfigureTopology(_passes[pass_index]._pipeline_topology);
         recording_context.ConfigureBlendState(_passes[pass_index]._pipeline_blend_state.Hash());
         recording_context.ConfigureShader(this, pass_index, variant_hash, active_variant._shader_hash);
-        _topology = _passes[pass_index]._pipeline_topology;
     }
 
     Ref<const ShaderBindingLayout> BuildShaderBindingLayout(const ShaderReflectionResourceMap &bind_res_infos, u32 version)
@@ -325,6 +324,7 @@ namespace Ailu::Render
 
     bool Shader::Compile(u16 pass_id, ShaderVariantHash variant_hash, EShaderCompilePolicy policy)
     {
+        std::lock_guard lock(_compile_mutex);
         //LOG_INFO(L"Begin compile shader: {},pass: {},variant: {} with keywords {}...", _src_file_path, pass_id, variant_hash, ToWChar(su::Join(ActiveKeywords(pass_id, variant_hash), ",")));
         TimeMgr::Get().Mark();
         AL_ASSERT(pass_id < _passes.size());
@@ -332,15 +332,25 @@ namespace Ailu::Render
         AL_ASSERT(pass._variants.contains(variant_hash));
         const auto previous_state = _variant_state[pass_id][variant_hash];
         _variant_state[pass_id][variant_hash] = EShaderVariantState::kCompiling;
-        if (RHICompileImpl(pass_id, variant_hash, policy))
+        bool compiled = false;
+        try
+        {
+            compiled = RHICompileImpl(pass_id, variant_hash, policy);
+        }
+        catch (...)
+        {
+            _variant_state[pass_id][variant_hash] = previous_state;
+            throw;
+        }
+        if (compiled)
         {
             pass._variants[variant_hash]._pipeline_input_layout.Hash(PipelineStateHash<VertexInputLayout>::GenHash(pass._variants[variant_hash]._pipeline_input_layout));
             pass._pipeline_raster_state.Hash(PipelineStateHash<RasterizerState>::GenHash(pass._pipeline_raster_state));
             pass._pipeline_blend_state.Hash(PipelineStateHash<BlendState>::GenHash(pass._pipeline_blend_state));
             pass._pipeline_ds_state.Hash(PipelineStateHash<DepthStencilState>::GenHash(pass._pipeline_ds_state));
             pass._variants[variant_hash]._shader_hash = ConstructHash(_id, pass_id, variant_hash);
-            GraphicsPipelineStateMgr::Get().OnShaderCompiled(this, pass_id, variant_hash);
             _variant_state[pass_id][variant_hash] = EShaderVariantState::kReady;
+            GraphicsPipelineStateMgr::Get().OnShaderCompiled(this, pass_id, variant_hash);
             LOG_MODULE_DEBUG(ELogModule::kShader, "ShaderVariant READY shader={} pass={} variant={} total={}ms", _name, pass_id, variant_hash,
                       TimeMgr::Get().GetElapsedSinceLastMark());
         }
@@ -357,6 +367,7 @@ namespace Ailu::Render
 
     bool Shader::Compile(EShaderCompilePolicy policy)
     {
+        std::lock_guard lock(_compile_mutex);
         if (_passes.empty())
         {
             LOG_ERROR("Shader compile skipped: shader={} has no valid passes", _name);
@@ -696,6 +707,7 @@ namespace Ailu::Render
     //这里后台线程编译时会影响主线程对其的访问
     bool Shader::PreProcessShader()
     {
+        std::lock_guard lock(_compile_mutex);
         bool is_process_succeed = true;
         auto previous_variant_state = std::move(_variant_state);
         _variant_state.clear();
@@ -1013,6 +1025,18 @@ namespace Ailu::Render
                             if (variant._active_keywords == old_variant._active_keywords)
                             {
                                 variant = old_variant;
+                                for (auto &[name, binding] : variant._bind_res_infos)
+                                {
+                                    if ((binding._res_type & EBindResDescType::kCBufferAttribute) &&
+                                        binding._p_root_cbuf != nullptr)
+                                    {
+                                        const auto root = variant._bind_res_infos.find(binding._p_root_cbuf->_name);
+                                        binding._p_root_cbuf = root == variant._bind_res_infos.end() ? nullptr :
+                                            &root->second;
+                                    }
+                                    else
+                                        binding._p_root_cbuf = nullptr;
+                                }
                                 if (previous_pass_index < previous_variant_state.size())
                                 {
                                     if (auto state_it = previous_variant_state[previous_pass_index].find(old_vhash);
@@ -1034,7 +1058,7 @@ namespace Ailu::Render
                 cur_pass._pixel_src_file = _src_file_path;
                 cur_pass._geom_src_file = _src_file_path;
                 _stencil_ref = pass_pipeline_ds_state._stencil_ref_value;
-                _passes[i] = cur_pass;
+                _passes[i] = std::move(cur_pass);
                 _variant_state.emplace_back(std::move(cur_pass_variant_state));
             }
         }

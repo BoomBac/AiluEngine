@@ -1,5 +1,37 @@
 # RHI and DirectX 12 Architecture
 
+## PSO canonical description
+
+`Render/PsoKey.h` provides an owned, CPU-only `GraphicsPsoKeyDesc`, fixed little-endian serialization and
+FNV-1a 128-bit content keys. Schema 1 uses DX12/DXGI numeric enum values and explicitly fixes absent HS/DS and
+StreamOutput fields. Shader stages, serialized root signature and binding ABI enter as content digests.
+IA topology and stencil reference are command state; driver CachedPSO bytes are excluded from semantic identity.
+GraphicsPipelineStateMgr indexes ready objects by PsoKey and verifies complete canonical bytes on every hit.
+An immutable, owned graphics request fixes the key before upload; the DX12 request owns shader snapshots and
+the native descriptor consumed by creation. Debug upload reconstructs canonical fields from that descriptor
+and checks the request identity. Dirty recording state and published shader revisions trigger request rebuilding.
+Duplicate insertion retains the first published object; old content versions remain owned until manager shutdown.
+Creation remains synchronous; pending-state coordination and fence-based retirement are separate follow-ups.
+Transient PipelineStateHash registries return values under lock and reject entries beyond their u8 capacity;
+their indices do not participate in content identity. Recording render-target formats do not register new indices.
+IA topology is bound from recording state; per-draw stencil reference travels through MaterialDrawState and
+CommandBuffer overrides to the native command-list cache, without changing shared shader state or the PSO key.
+Batch runs log native graphics PSO creation results/timings and completed frame draw/dispatch/lookup counters
+under `[PsoValidation]`. Frame counters are read at the existing render-data reset boundary; a cache miss includes
+successful synchronous creation and must not be interpreted as a skipped draw. Existing draw-skip logs report failures.
+
+DX12 graphics variants publish `Ref<const D3DGraphicsShaderSnapshot>` after successful compile or artifact hydration.
+The snapshot owns COM references to stage bytecode/root signature, effective input elements and its binding map;
+cbuffer member links point into that owned map. Stage/root/binding digests describe payload bytes and binding ABI,
+excluding logical artifact keys and process-local property IDs. No `.ashader` format change is required.
+The shared native root-signature pool also derives its key from serialized bytes and checks complete bytes on hits.
+Artifact `_root_signature_hash` remains a legacy serialization field; it cannot select a native root object.
+Graphics PSO wrappers retain the snapshots they consume. Compile/preprocess mutations serialize per Shader;
+snapshot readers take a short separate shared lock, so they can retain the previous revision during compilation.
+Failed compile/load restores mutable variant state and leaves the last published snapshot intact. Preprocess
+reindexes matching pass names/keyword sets when indices change. Legacy Shader reference getters remain compatibility
+APIs; concurrent consumers should use the snapshot API. Compute publication is unchanged.
+
 ## Purpose
 
 ### OIDN GPU interop

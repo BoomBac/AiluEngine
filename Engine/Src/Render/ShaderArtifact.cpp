@@ -39,6 +39,70 @@ namespace Ailu::Render
         }
     }
 
+    GraphicsShaderContentIdentity BuildGraphicsShaderContentIdentity(const GraphicsShaderVariantArtifact &artifact)
+    {
+        GraphicsShaderContentIdentity identity;
+        identity._vertex_shader = HashPsoBytes(artifact._vertex_shader._byte_code);
+        identity._has_pixel_shader = !artifact._pixel_shader._byte_code.empty();
+        identity._has_geometry_shader = !artifact._geometry_shader._byte_code.empty();
+        identity._pixel_shader = HashPsoBytes(artifact._pixel_shader._byte_code);
+        identity._geometry_shader = HashPsoBytes(artifact._geometry_shader._byte_code);
+        identity._root_signature = HashPsoBytes(artifact._root_signature_blob);
+        Vector<u8> bytes;
+        const auto write_u32 = [&](u32 value)
+        {
+            for (u32 shift = 0; shift < 32; shift += 8)
+                bytes.push_back(static_cast<u8>(value >> shift));
+        };
+        const auto write_string = [&](const String &value)
+        {
+            if (value.size() > UINT32_MAX)
+                throw std::length_error("Shader binding name exceeds canonical u32 length");
+            write_u32(static_cast<u32>(value.size()));
+            bytes.insert(bytes.end(), value.begin(), value.end());
+        };
+        Vector<const ShaderResourceBindingArtifact *> bindings;
+        for (const auto &binding : artifact._bindings)
+            bindings.push_back(&binding);
+        std::sort(bindings.begin(), bindings.end(), [](const auto *left, const auto *right)
+        {
+            return left->_name < right->_name;
+        });
+        write_u32(kShaderAbiVersion);
+        if (artifact._vertex_input_layout.size() > UINT32_MAX)
+            throw std::length_error("Shader vertex layout exceeds canonical u32 length");
+        write_u32(static_cast<u32>(artifact._vertex_input_layout.size()));
+        for (const auto &element : artifact._vertex_input_layout)
+        {
+            write_u32(static_cast<u32>(element._semantic)); write_u32(static_cast<u32>(element.Type));
+            write_u32(element.Size); write_u32(element.Offset); write_u32(element.Stream);
+        }
+        write_u32(static_cast<u32>(artifact._per_material_slot));
+        write_u32(static_cast<u32>(artifact._per_camera_slot));
+        write_u32(static_cast<u32>(artifact._per_scene_slot));
+        if (bindings.size() > UINT32_MAX)
+            throw std::length_error("Shader binding count exceeds canonical u32 length");
+        write_u32(static_cast<u32>(bindings.size()));
+        String previous_name;
+        bool first = true;
+        for (const auto *binding : bindings)
+        {
+            if (!first && binding->_name == previous_name)
+                throw std::invalid_argument("Duplicate Shader binding name");
+            first = false;
+            previous_name = binding->_name;
+            write_string(binding->_name);
+            write_u32(binding->_resource_type); write_u32(binding->_resource_slot);
+            write_u32(binding->_bind_slot); write_u32(binding->_register_space);
+            write_u32(binding->_buffer_offset); write_u32(binding->_buffer_size);
+            write_u32(binding->_array_size); write_u32(binding->_bind_flag);
+            write_u32(binding->_constant_buffer_size); write_string(binding->_root_constant_buffer_name);
+            // _property_id is a process-local intern index, not part of the binding ABI.
+        }
+        identity._binding_layout = HashPsoBytes(bytes);
+        return identity;
+    }
+
     const char *ShaderArtifactInvalidReasonToString(EShaderArtifactInvalidReason reason)
     {
         switch (reason)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "Render/PsoKey.h"
 
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Map.h"
@@ -140,6 +141,21 @@ namespace Ailu::Render
         u64 _root_signature_hash = 0u;
         Vector<ShaderArtifactDependency> _dependencies;
     };
+
+    struct GraphicsShaderContentIdentity
+    {
+        PsoKey _vertex_shader;
+        PsoKey _pixel_shader;
+        PsoKey _geometry_shader;
+        PsoKey _root_signature;
+        PsoKey _binding_layout;
+        bool _has_pixel_shader = false;
+        bool _has_geometry_shader = false;
+        bool operator==(const GraphicsShaderContentIdentity &) const = default;
+    };
+
+    AILU_API GraphicsShaderContentIdentity BuildGraphicsShaderContentIdentity(
+        const GraphicsShaderVariantArtifact &artifact);
 
     struct ComputeShaderVariantArtifact
     {

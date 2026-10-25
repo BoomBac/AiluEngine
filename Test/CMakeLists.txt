@@ -573,7 +573,24 @@ add_custom_command(TARGET MaterialShaderLifetimeSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MaterialShaderLifetimeSmoke>"
     VERBATIM)
 
+add_executable(ShaderPsoIdentitySmoke ShaderPsoIdentitySmoke.cpp PsoDynamicDrawChecks.cpp)
+ailu_configure_test_target(ShaderPsoIdentitySmoke)
+target_link_libraries(ShaderPsoIdentitySmoke PRIVATE d3d12)
+add_custom_command(TARGET ShaderPsoIdentitySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderPsoIdentitySmoke>"
+    VERBATIM)
+
+add_executable(PsoKeySmoke PsoKeySmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/PsoKey.cpp")
+target_include_directories(PsoKeySmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_features(PsoKeySmoke PRIVATE cxx_std_20)
+target_compile_definitions(PsoKeySmoke PRIVATE AILU_BUILD_DLL)
+if(MSVC)
+    target_compile_options(PsoKeySmoke PRIVATE /utf-8)
+endif()
+
 set(AILU_TEST_TARGETS
+    ShaderPsoIdentitySmoke
+    PsoKeySmoke
     ObjectBoxBumpSmoke
     ToneMappingSmoke
     Test

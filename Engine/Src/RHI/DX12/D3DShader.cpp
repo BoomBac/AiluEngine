@@ -187,6 +187,7 @@ namespace Ailu::RHI::DX12
     static bool FillBindingInfo(const Render::ShaderResourceBindingArtifact &artifact,
                                 ShaderBindResourceInfo &info)
     {
+        info._p_root_cbuf = nullptr;
         info._res_type = static_cast<EBindResDescType>(artifact._resource_type);
         info._bind_slot = static_cast<u8>(artifact._bind_slot);
         info._name = artifact._name;
@@ -657,16 +658,14 @@ namespace Ailu::RHI::DX12
             *serialized_signature = signature_bytes;
         if (_cooked != nullptr)
             return;
-        const u64 signature_hash = Render::HashArtifactBytes(signature_bytes);
         _pass_elements[pass_index]._variants[variant_hash]._p_sig =
-            D3DRootSignaturePool::Get().GetOrCreate(signature_hash, signature_bytes);
+            D3DRootSignaturePool::Get().GetOrCreate(signature_bytes);
         ThrowIfFailed(_pass_elements[pass_index]._variants[variant_hash]._p_sig != nullptr ? S_OK : E_FAIL);
     }
 
     bool D3DShader::RHICompileImpl(u16 pass_index, ShaderVariantHash variant_hash, Render::EShaderCompilePolicy policy)
     {
-        const bool is_load_cache = _cooked == nullptr && policy == Render::EShaderCompilePolicy::kUseArtifact;
-        const auto compile_mode = _cooked != nullptr ? Render::EShaderCompileMode::kRelease : Render::kRuntimeShaderCompileMode;
+        std::lock_guard lock(_compile_mutex);
         if (pass_index >= _passes.size() || !_passes[pass_index]._variants.contains(variant_hash))
             return false;
         if (!_is_pass_elements_init.load())
@@ -674,7 +673,49 @@ namespace Ailu::RHI::DX12
             Reset();
             _is_pass_elements_init.store(true);
         }
+        auto &pass = _passes[pass_index];
+        auto &element = _pass_elements[pass_index]._variants[variant_hash];
+        auto &variant = pass._variants[variant_hash];
+        auto previous_element = element;
+        auto previous_variant = variant;
+        for (auto &[name, binding] : previous_variant._bind_res_infos)
+        {
+            if ((binding._res_type & EBindResDescType::kCBufferAttribute) && binding._p_root_cbuf != nullptr)
+            {
+                const auto root = previous_variant._bind_res_infos.find(binding._p_root_cbuf->_name);
+                binding._p_root_cbuf = root == previous_variant._bind_res_infos.end() ? nullptr : &root->second;
+            }
+            else
+                binding._p_root_cbuf = nullptr;
+        }
+        auto previous_sources = pass._source_files;
+        const auto previous_retired_count = _retired_binding_layouts.size();
+        const auto restore = [&]
+        {
+            element = std::move(previous_element);
+            variant = std::move(previous_variant);
+            pass._source_files = std::move(previous_sources);
+            _retired_binding_layouts.resize(previous_retired_count);
+        };
+        try
+        {
+            const bool succeeded = CompileGraphicsVariant(pass_index, variant_hash, policy);
+            if (!succeeded) restore();
+            return succeeded;
+        }
+        catch (...)
+        {
+            restore();
+            throw;
+        }
+    }
 
+    bool D3DShader::CompileGraphicsVariant(u16 pass_index, ShaderVariantHash variant_hash,
+                                           Render::EShaderCompilePolicy policy)
+    {
+        const bool is_load_cache = _cooked == nullptr && policy == Render::EShaderCompilePolicy::kUseArtifact;
+        const auto compile_mode =
+            _cooked != nullptr ? Render::EShaderCompileMode::kRelease : Render::kRuntimeShaderCompileMode;
         auto &pass = _passes[pass_index];
         const auto keyword_defines = ConstructVariantMarcos(pass._variants[variant_hash]._active_keywords);
         const auto key = BuildShaderArtifactKey(Render::EShaderArtifactType::kGraphics, _src_file_path, pass._name,
@@ -755,6 +796,8 @@ namespace Ailu::RHI::DX12
                     artifact_cache.Store(key, new_artifact);
                     if (_cooked != nullptr && !ExportCookedArtifact(key, new_artifact, *_cooked))
                         throw std::runtime_error("SHADER_COOK_SERIALIZE_FAILED");
+                    if (_cooked == nullptr)
+                        PublishGraphicsSnapshot(pass_index, variant_hash, new_artifact);
                     ++artifact_cache.Stats()._compiled_variant_count;
                     succeed = true;
                 }
@@ -787,8 +830,7 @@ namespace Ailu::RHI::DX12
         element._p_vblob = CreateBlobFromBytes(artifact._vertex_shader._byte_code);
         element._p_pblob = CreateBlobFromBytes(artifact._pixel_shader._byte_code);
         element._p_gblob = CreateBlobFromBytes(artifact._geometry_shader._byte_code);
-        element._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_hash,
-                                                                  artifact._root_signature_blob);
+        element._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_blob);
         if (element._p_vblob == nullptr || element._p_pblob == nullptr || element._p_sig == nullptr)
             return false;
         pass._source_files.clear();
@@ -811,6 +853,84 @@ namespace Ailu::RHI::DX12
         pass_variant._per_frame_buf_bind_slot = artifact._per_scene_slot;
         element._root_parameters.clear();
         BuildBindingLayout(pass_index, variant_hash);
+        PublishGraphicsSnapshot(pass_index, variant_hash, artifact);
+        return true;
+    }
+
+    void D3DShader::PublishGraphicsSnapshot(u16 pass_index, ShaderVariantHash variant_hash,
+                                            const Render::GraphicsShaderVariantArtifact &artifact)
+    {
+        const auto &pass = _passes[pass_index];
+        const auto &variant = pass._variants.at(variant_hash);
+        const auto &element = _pass_elements[pass_index]._variants.at(variant_hash);
+        auto snapshot = MakeRef<D3DGraphicsShaderSnapshot>();
+        snapshot->_content = Render::BuildGraphicsShaderContentIdentity(artifact);
+        snapshot->_vertex_shader = element._p_vblob;
+        snapshot->_pixel_shader = element._p_pblob;
+        snapshot->_geometry_shader = element._p_gblob;
+        snapshot->_root_signature = element._p_sig;
+        if (snapshot->_vertex_shader == nullptr || snapshot->_root_signature == nullptr)
+            throw std::runtime_error("Cannot publish incomplete graphics Shader snapshot");
+        // Hydration also rebases cbuffer member links into the snapshot's own map.
+        HydrateBindingMap(artifact._bindings, snapshot->_bindings);
+        snapshot->_keywords = variant._active_keywords;
+        snapshot->_vertex_layout = variant._pipeline_input_layout;
+        snapshot->_blend_state = pass._pipeline_blend_state;
+        snapshot->_raster_state = pass._pipeline_raster_state;
+        snapshot->_depth_stencil_state = pass._pipeline_ds_state;
+        snapshot->_topology = pass._pipeline_topology;
+        snapshot->_blend_state.Hash(BlendState::_s_hash_obj.GenHash(snapshot->_blend_state));
+        snapshot->_raster_state.Hash(RasterizerState::_s_hash_obj.GenHash(snapshot->_raster_state));
+        snapshot->_depth_stencil_state.Hash(DepthStencilState::_s_hash_obj.GenHash(snapshot->_depth_stencil_state));
+        snapshot->_pass_name = pass._name;
+        const auto &layouts = variant._pipeline_input_layout.GetBufferDesc();
+        if (variant._vertex_input_num > layouts.size() ||
+            variant._vertex_input_num > RenderConstants::kMaxVertexAttrNum)
+            throw std::runtime_error("Invalid graphics Shader input layout");
+        for (u32 index = 0; index < variant._vertex_input_num; ++index)
+        {
+            auto desc = element._vertex_input_layout[index];
+            desc.SemanticName = RenderConstants::GetVertexSemanticName(layouts[index]._semantic);
+            desc.SemanticIndex = RenderConstants::GetVertexSemanticIndex(layouts[index]._semantic);
+            desc.InputSlot = layouts[index].Stream;
+            snapshot->_input_layout.push_back(desc);
+        }
+        std::unique_lock lock(_snapshot_mutex);
+        snapshot->_revision = ++_snapshot_revision;
+        _graphics_snapshots.insert_or_assign(std::make_pair(pass_index, variant_hash), std::move(snapshot));
+    }
+
+    Ref<const D3DGraphicsShaderSnapshot> D3DShader::CaptureGraphicsSnapshot(
+        u16 pass_index, ShaderVariantHash variant_hash) const
+    {
+        std::shared_lock lock(_snapshot_mutex);
+        const auto it = _graphics_snapshots.find(std::make_pair(pass_index, variant_hash));
+        return it == _graphics_snapshots.end() ? nullptr : it->second;
+    }
+
+    bool D3DShader::PreProcessShader()
+    {
+        std::lock_guard compile_lock(_compile_mutex);
+        if (!Shader::PreProcessShader()) return false;
+        // Preserve only matching logical passes/keyword sets when preprocessing reorders their numeric indices.
+        std::unique_lock snapshot_lock(_snapshot_mutex);
+        decltype(_graphics_snapshots) reindexed;
+        for (u16 pass_index = 0; pass_index < _passes.size(); ++pass_index)
+        {
+            const auto &pass = _passes[pass_index];
+            for (const auto &[variant_hash, variant] : pass._variants)
+            {
+                for (const auto &[old_key, snapshot] : _graphics_snapshots)
+                {
+                    if (snapshot->_pass_name == pass._name && snapshot->_keywords == variant._active_keywords)
+                    {
+                        reindexed.emplace(std::make_pair(pass_index, variant_hash), snapshot);
+                        break;
+                    }
+                }
+            }
+        }
+        _graphics_snapshots.swap(reindexed);
         return true;
     }
 
@@ -1403,8 +1523,7 @@ namespace Ailu::RHI::DX12
         auto &d3d_variant = _elements[kernel_index]._variants[variant_hash];
         d3d_variant = D3DVariantElement();
         d3d_variant._p_blob = CreateBlobFromBytes(artifact._compute_shader._byte_code);
-        d3d_variant._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_hash,
-                                                                      artifact._root_signature_blob);
+        d3d_variant._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_blob);
         if (d3d_variant._p_blob == nullptr || d3d_variant._p_sig == nullptr)
             return false;
         _kernels[kernel_index]._thread_num = artifact._thread_group_size;
@@ -1591,9 +1710,8 @@ namespace Ailu::RHI::DX12
             std::memcpy(signature_bytes.data(), signature->GetBufferPointer(), signature_bytes.size());
             if (serialized_signature != nullptr)
                 *serialized_signature = signature_bytes;
-            const u64 signature_hash = Render::HashArtifactBytes(signature_bytes);
             if (_cooked == nullptr)
-                sig = D3DRootSignaturePool::Get().GetOrCreate(signature_hash, signature_bytes);
+                sig = D3DRootSignaturePool::Get().GetOrCreate(signature_bytes);
             if (_cooked == nullptr && sig == nullptr)
             {
                 _is_valid = false;

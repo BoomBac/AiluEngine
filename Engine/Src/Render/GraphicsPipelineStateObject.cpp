@@ -5,6 +5,7 @@
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
+#include "RHI/DX12/D3DShader.h"
 #include "Render/Renderer.h"
 #include "Render/RenderingStates.h"
 #include "Render/Shader.h"
@@ -12,74 +13,36 @@
 
 namespace Ailu::Render
 {
+    GraphicsPipelineStateInitializer::GraphicsPipelineStateInitializer() = default;
 #pragma region GraphicsPipelineStateObject
     //------------------------------------------------------------------------------GraphicsPipelineStateObject---------------------------------------------------------------------------------
-    Ref<GraphicsPipelineStateObject> GraphicsPipelineStateObject::Create(const GraphicsPipelineStateInitializer &initializer)
+    Ref<const GraphicsPsoRequest> GraphicsPipelineStateObject::BuildRequest(
+        const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash)
     {
-        switch (Renderer::GetAPI())
-        {
-            case RendererAPI::ERenderAPI::kNone:
-                AL_ASSERT_MSG(false, "None render api used!");
-                return nullptr;
-            case RendererAPI::ERenderAPI::kDirectX12:
-                return AdoptGpuResource(new RHI::DX12::D3DGraphicsPipelineState(initializer));
-        }
-        AL_ASSERT_MSG(false, "Unsupported render api!");
-        return nullptr;
+        if (Renderer::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
+            return RHI::DX12::D3DGraphicsPipelineState::BuildRequest(initializer, pass_index, variant_hash);
+        throw std::runtime_error("Unsupported graphics PSO backend");
     }
 
-    PSOHash GraphicsPipelineStateObject::ConstructPSOHash(u8 input_layout, u64 shader, u8 blend_state, u8 raster_state, u8 ds_state,
-                                                          u8 rt_state)
+    Ref<GraphicsPipelineStateObject> GraphicsPipelineStateObject::Create(
+        const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash)
     {
-        PSOHash hash;
-        ConstructPSOHash(hash, input_layout, shader, blend_state, raster_state, ds_state, rt_state);
-        return hash;
+        return Create(BuildRequest(initializer, pass_index, variant_hash));
     }
 
-    void GraphicsPipelineStateObject::ConstructPSOHash(PSOHash &hash, u8 input_layout, u64 shader, u8 blend_state, u8 raster_state,
-                                                       u8 ds_state, u8 rt_state)
+    Ref<GraphicsPipelineStateObject> GraphicsPipelineStateObject::Create(const Ref<const GraphicsPsoRequest> &request)
     {
-        AL_ASSERT(input_layout < (1u << StateHashStruct::kInputLayout._size));
-        AL_ASSERT(shader < (1ull << StateHashStruct::kShader._size));
-        AL_ASSERT(blend_state < (1u << StateHashStruct::kBlendState._size));
-        AL_ASSERT(raster_state < (1u << StateHashStruct::kRasterState._size));
-        AL_ASSERT(ds_state < (1u << StateHashStruct::kDepthStencilState._size));
-        AL_ASSERT(rt_state < (1u << StateHashStruct::kRenderTargetState._size));
-        hash.Set(StateHashStruct::kInputLayout._pos, StateHashStruct::kInputLayout._size, input_layout);
-        hash.Set(StateHashStruct::kShader._pos, StateHashStruct::kShader._size, shader);
-        hash.Set(StateHashStruct::kBlendState._pos, StateHashStruct::kBlendState._size, blend_state);
-        hash.Set(StateHashStruct::kRasterState._pos, StateHashStruct::kRasterState._size, raster_state);
-        hash.Set(StateHashStruct::kDepthStencilState._pos, StateHashStruct::kDepthStencilState._size, ds_state);
-        hash.Set(StateHashStruct::kRenderTargetState._pos, StateHashStruct::kRenderTargetState._size, rt_state);
-        //hash.Set(StateHashStruct::kTopology._pos, StateHashStruct::kTopology._size, topology);
+        if (request == nullptr) return nullptr;
+        if (Renderer::GetAPI() != RendererAPI::ERenderAPI::kDirectX12 ||
+            dynamic_cast<const RHI::DX12::D3DGraphicsPsoRequest *>(request.get()) == nullptr)
+            throw std::invalid_argument("Graphics PSO request has the wrong backend");
+        return AdoptGpuResource(new RHI::DX12::D3DGraphicsPipelineState(request));
     }
 
-    PSOHash GraphicsPipelineStateObject::ConstructPSOHash(const GraphicsPipelineStateInitializer &initializer, u16 pass_index,
-                                                          ShaderVariantHash variant_hash)
+    GraphicsPipelineStateObject::GraphicsPipelineStateObject(const Ref<const GraphicsPsoRequest> &request)
+        : _request(request), _state_desc(request->_state)
     {
-        return ConstructPSOHash(initializer._p_vertex_shader->PipelineInputLayout(pass_index, variant_hash).Hash(),
-                                Shader::ConstructHash(initializer._p_pixel_shader->ID(), pass_index, variant_hash),
-                                initializer._blend_state.Hash(), initializer._raster_state.Hash(), initializer._depth_stencil_state.Hash(),
-                                initializer._rt_state.Hash());
-    }
-
-    void GraphicsPipelineStateObject::ExtractPSOHash(const PSOHash &pso_hash, u8 &input_layout, u64 &shader, u8 &blend_state,
-                                                     u8 &raster_state, u8 &ds_state, u8 &rt_state)
-    {
-        input_layout = static_cast<u8>(pso_hash.Get(StateHashStruct::kInputLayout._pos, StateHashStruct::kInputLayout._size));
-        shader = pso_hash.Get(StateHashStruct::kShader._pos, StateHashStruct::kShader._size);
-        //topology = static_cast<u8>(pso_hash.Get(StateHashStruct::kTopology._pos, StateHashStruct::kTopology._size));
-        blend_state = static_cast<u8>(pso_hash.Get(StateHashStruct::kBlendState._pos, StateHashStruct::kBlendState._size));
-        raster_state = static_cast<u8>(pso_hash.Get(StateHashStruct::kRasterState._pos, StateHashStruct::kRasterState._size));
-        ds_state = static_cast<u8>(pso_hash.Get(StateHashStruct::kDepthStencilState._pos, StateHashStruct::kDepthStencilState._size));
-        rt_state = static_cast<u8>(pso_hash.Get(StateHashStruct::kRenderTargetState._pos, StateHashStruct::kRenderTargetState._size));
-    }
-    void GraphicsPipelineStateObject::ExtractPSOHash(const PSOHash &pso_hash, u64 &shader)
-    { shader = pso_hash.Get(StateHashStruct::kShader._pos, StateHashStruct::kShader._size); }
-    GraphicsPipelineStateObject::GraphicsPipelineStateObject(const GraphicsPipelineStateInitializer &initializer) : _state_desc(initializer)
-    {
-        _hash = GraphicsPipelineStateObject::ConstructPSOHash(initializer);
-        _name = initializer._p_vertex_shader->Name();
+        _name = request->_shader_name;
         _res_type = EGpuResType::kGraphicsPSO;
     }
     const String &GraphicsPipelineStateObject::SlotToName(u8 slot) const
@@ -134,17 +97,32 @@ namespace Ailu::Render
 
     GraphicsPipelineStateMgr &GraphicsPipelineStateMgr::Get() { return *g_pPSOMgr; }
 
-    GraphicsPipelineStateObject *GraphicsPipelineStateMgr::FindReadyPSO(const PSOHash &hash)
+    namespace
     {
-        std::lock_guard<std::mutex> lock(_pso_lock);
-        auto it = _pso_library.find(hash);
-        return it != _pso_library.end() && it->second->IsReady() ? it->second.get() : nullptr;
+        void ValidatePsoHit(const GraphicsPsoRequest &cached, const GraphicsPsoRequest &requested)
+        {
+            if (cached._canonical_bytes != requested._canonical_bytes)
+                throw std::runtime_error("Graphics PSO key collision: canonical descriptions differ");
+        }
     }
 
+    GraphicsPipelineStateObject *GraphicsPipelineStateMgr::FindReadyPSO(const GraphicsPsoRequest &request)
+    {
+        std::lock_guard lock(_pso_lock);
+        const auto it = _pso_library.find(request._key);
+        if (it == _pso_library.end()) return nullptr;
+        ValidatePsoHit(*it->second->Request(), request);
+        return it->second->IsReady() ? it->second.get() : nullptr;
+    }
     void GraphicsPipelineStateMgr::BuildPSOCache()
     {
         LOG_MODULE_DEBUG(ELogModule::kRHI, "Begin initialize PSO cache...");
         TimeMgr::Get().Mark();
+        const auto prewarm = [](const GraphicsPipelineStateInitializer &state, u16 pass_index)
+        {
+            if (auto request = GraphicsPipelineStateObject::BuildRequest(state, pass_index, 0))
+                g_pPSOMgr->CreatePSO(request);
+        };
         const auto get_valid_shader = [](const String &path)
         {
             auto *shader = ResourceMgr::Get().Get<Shader>(path);
@@ -168,11 +146,9 @@ namespace Ailu::Render
                                                 EALGFormat::kALGFormatR16G16B16A16_FLOAT},
                                                EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT};
         pso_desc._depth_stencil_state = shader->PipelineDepthStencilState();
-        auto stand_pso = GraphicsPipelineStateObject::Create(pso_desc);
-        g_pGfxContext->CreateResource(stand_pso.get());
-        AddPSO(std::move(stand_pso));
+        prewarm(pso_desc, 0);
 
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/deferred_lighting.alasset");
         if (shader == nullptr)
             return;
@@ -182,30 +158,25 @@ namespace Ailu::Render
         pso_desc._p_pixel_shader = shader;
         pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT};
         pso_desc._depth_stencil_state = shader->PipelineDepthStencilState();
-        stand_pso = GraphicsPipelineStateObject::Create(pso_desc);
-        g_pGfxContext->CreateResource(stand_pso.get());
-        AddPSO(std::move(stand_pso));
+        prewarm(pso_desc, 0);
 
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/blit.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
         {
-            auto &pass = shader->GetPassInfo(i);
             pso_desc = GraphicsPipelineStateInitializer::GetNormalOpaquePSODesc();
             pso_desc._input_layout = shader->PipelineInputLayout(i);
             pso_desc._p_vertex_shader = shader;
             pso_desc._p_pixel_shader = shader;
             pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatUNKOWN};
             pso_desc._depth_stencil_state = TStaticDepthStencilState<false, ECompareFunc::kAlways>::GetRHI();
-            stand_pso = GraphicsPipelineStateObject::Create(pso_desc);
-            g_pGfxContext->CreateResource(stand_pso.get(), AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, i, 0));
-            AddPSO(std::move(stand_pso));
+            prewarm(pso_desc, i);
         }
 
 
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/wireframe.alasset");
         if (shader == nullptr)
             return;
@@ -214,11 +185,9 @@ namespace Ailu::Render
         pso_desc._depth_stencil_state = TStaticDepthStencilState<false, ECompareFunc::kLessEqual>::GetRHI();
         pso_desc._raster_state = TStaticRasterizerState<ECullMode::kBack, EFillMode::kWireframe>::GetRHI();
         pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT};
-        auto wireframe_pso = GraphicsPipelineStateObject::Create(pso_desc);
-        g_pGfxContext->CreateResource(wireframe_pso.get());
-        AddPSO(std::move(wireframe_pso));
+        prewarm(pso_desc, 0);
 
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/cubemap_gen.alasset");
         if (shader == nullptr)
             return;
@@ -230,17 +199,14 @@ namespace Ailu::Render
         pso_desc._p_pixel_shader = shader;
         pso_desc._p_vertex_shader = shader;
         pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatUNKOWN};
-        auto pso = std::move(GraphicsPipelineStateObject::Create(pso_desc));
-        g_pGfxContext->CreateResource(pso.get());
-        GraphicsPipelineStateMgr::AddPSO(std::move(pso));
+        prewarm(pso_desc, 0);
 
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/filter_irradiance.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
         {
-            auto &pass = shader->GetPassInfo(i);
             pso_desc._input_layout = shader->PipelineInputLayout(i);
             pso_desc._blend_state = shader->PipelineBlendState(i);
             pso_desc._raster_state = shader->PipelineRasterizerState(i);
@@ -249,18 +215,15 @@ namespace Ailu::Render
             pso_desc._p_pixel_shader = shader;
             pso_desc._p_vertex_shader = shader;
             pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatUNKOWN};
-            pso = std::move(GraphicsPipelineStateObject::Create(pso_desc));
-            g_pGfxContext->CreateResource(pso.get(), AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, i, 0));
-            GraphicsPipelineStateMgr::AddPSO(std::move(pso));
+            prewarm(pso_desc, i);
         }
 
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/debug.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
         {
-            auto &pass = shader->GetPassInfo(i);
             pso_desc._input_layout = shader->PipelineInputLayout(i);
             pso_desc._blend_state = shader->PipelineBlendState(i);
             pso_desc._raster_state = shader->PipelineRasterizerState(i);
@@ -269,17 +232,14 @@ namespace Ailu::Render
             pso_desc._p_pixel_shader = shader;
             pso_desc._p_vertex_shader = shader;
             pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT};
-            pso = std::move(GraphicsPipelineStateObject::Create(pso_desc));
-            g_pGfxContext->CreateResource(pso.get(), AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, i, 0));
-            GraphicsPipelineStateMgr::AddPSO(std::move(pso));
+            prewarm(pso_desc, i);
         }
-        memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
+        pso_desc = GraphicsPipelineStateInitializer{};
         shader = get_valid_shader("Shaders/hlsl/forwardlit.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
         {
-            auto &pass = shader->GetPassInfo(i);
             pso_desc._input_layout = shader->PipelineInputLayout(i);
             pso_desc._blend_state = shader->PipelineBlendState(i);
             pso_desc._raster_state = shader->PipelineRasterizerState(i);
@@ -288,9 +248,7 @@ namespace Ailu::Render
             pso_desc._p_pixel_shader = shader;
             pso_desc._p_vertex_shader = shader;
             pso_desc._rt_state = RenderTargetState{{EALGFormat::kALGFormatR11G11B10_FLOAT}, EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT};
-            pso = std::move(GraphicsPipelineStateObject::Create(pso_desc));
-            g_pGfxContext->CreateResource(pso.get(), AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, i, 0));
-            GraphicsPipelineStateMgr::AddPSO(std::move(pso));
+            prewarm(pso_desc, i);
         }
 
         LOG_MODULE_DEBUG(ELogModule::kRHI, "Initialize PSO cache done after {}ms!", TimeMgr::Get().GetElapsedSinceLastMark());
@@ -298,144 +256,97 @@ namespace Ailu::Render
 
     void GraphicsPipelineStateMgr::ProcessPendingShaderCompiles()
     {
-        u32 compiled_shader_num = 0u;
+        u32 compiled_shader_num = 0;
         while (!_shader_compiled_queue.Empty())
         {
-            if (auto shader = _shader_compiled_queue.Pop(); shader.has_value())
+            if (auto info = _shader_compiled_queue.Pop(); info.has_value())
             {
-                ProcessCompiledShader(shader.value());
+                ProcessCompiledShader(info.value());
                 ++compiled_shader_num;
             }
         }
-        if (compiled_shader_num > 0u)
-        {
-            LOG_INFO("Compiled {} shaders!", compiled_shader_num);
-            UpdateAllPSOObject();
-        }
+        if (compiled_shader_num != 0) LOG_INFO("Compiled {} shaders!", compiled_shader_num);
     }
 
-    void GraphicsPipelineStateMgr::AddPSO(Ref<GraphicsPipelineStateObject> p_gpso)
+    GraphicsPipelineStateObject *GraphicsPipelineStateMgr::AddPSO(Ref<GraphicsPipelineStateObject> pso)
     {
-        std::lock_guard<std::mutex> lock(g_pPSOMgr->_pso_lock);
-        auto it = g_pPSOMgr->_pso_library.find(p_gpso->Hash());
-        if (it != g_pPSOMgr->_pso_library.end()) { g_pPSOMgr->_pso_library[p_gpso->Hash()] = std::move(p_gpso); }
-        else
-        {
-            LOG_MODULE_DEBUG(ELogModule::kRHI, "Add Pso id: {} to library!", p_gpso->Name());
-            g_pPSOMgr->_pso_library.insert(std::make_pair(p_gpso->Hash(), std::move(p_gpso)));
-        }
+        if (pso == nullptr || !pso->IsReady())
+            throw std::invalid_argument("Only ready graphics PSOs can enter the runtime cache");
+        std::lock_guard lock(g_pPSOMgr->_pso_lock);
+        const auto key = pso->Hash();
+        const auto [it, inserted] = g_pPSOMgr->_pso_library.try_emplace(key, pso);
+        if (!inserted) ValidatePsoHit(*it->second->Request(), *pso->Request());
+        // Never replace a published pointer: recordings may still refer to that immutable version.
+        return it->second.get();
     }
 
     void GraphicsPipelineStateMgr::ProcessCompiledShader(const ShaderCompiledInfo &info)
     {
-        auto shader = info._shader;
-        auto pass_id = info._pass_index;
-        auto variant_hash = info._variant_hash;
-        auto &pass = shader->GetPassInfo(pass_id);
-        GraphicsPipelineStateInitializer gpso_desc;
-        u8 input_layout, blend_state, raster_state, ds_state, rt_state;
-        u64 shader_hash;
-        gpso_desc._input_layout = shader->PipelineInputLayout(pass_id, variant_hash);
-        gpso_desc._p_pixel_shader = shader;
-        gpso_desc._p_vertex_shader = shader;
-        u64 new_pso_shader_hash = Shader::ConstructHash(shader->ID(), pass_id, variant_hash);
-        //更新库中pso的筛选条件：
-        //- pass_name一致即可
-        Vector<PSOHash> pso_hashes;
+        const auto snapshot = static_cast<RHI::DX12::D3DShader *>(info._shader)->CaptureGraphicsSnapshot(
+            info._pass_index, info._variant_hash);
+        if (snapshot == nullptr) return;
+        Vector<GraphicsPipelineStateInitializer> states;
         {
-            std::lock_guard<std::mutex> lock(g_pPSOMgr->_pso_lock);
-            pso_hashes.reserve(g_pPSOMgr->_pso_library.size());
-            for (auto &pso: g_pPSOMgr->_pso_library)
-                pso_hashes.emplace_back(pso.first);
-        }
-        for (auto &pso_hash: pso_hashes)
-        {
-            GraphicsPipelineStateObject::ExtractPSOHash(pso_hash, input_layout, shader_hash, blend_state, raster_state, ds_state,
-                                                        rt_state);
-            //这里还需要处理关键字组的增删导致的hash相同但实际关键字序列不同的情况，暂时没做
-            if (shader_hash == new_pso_shader_hash)
+            std::lock_guard lock(_pso_lock);
+            for (const auto &[key, pso] : _pso_library)
             {
-                gpso_desc._blend_state = BlendState::_s_hash_obj.Get(blend_state);
-                gpso_desc._raster_state = RasterizerState::_s_hash_obj.Get(raster_state);
-                gpso_desc._depth_stencil_state = DepthStencilState::_s_hash_obj.Get(ds_state);
-                gpso_desc._topology = shader->PipelineTopology(pass_id);
-                gpso_desc._rt_state = RenderTargetState::_s_hash_obj.Get(rt_state);
-                auto pso = GraphicsPipelineStateObject::Create(gpso_desc);
-                g_pGfxContext->CreateResource(pso.get(),
-                                              AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, pass_id, variant_hash));
-                {
-                    std::lock_guard<std::mutex> l(g_pPSOMgr->_pso_lock);
-                    g_pPSOMgr->_update_pso.emplace_back(std::move(pso));
-                }
+                const auto &request = *pso->Request();
+                if (request._shader_id == info._shader->ID() && request._pixel_shader_id == request._shader_id &&
+                    request._pass_name == snapshot->_pass_name && request._variant_hash == info._variant_hash)
+                    states.push_back(request._state);
             }
         }
-        gpso_desc._blend_state = shader->PipelineBlendState(pass_id);
-        gpso_desc._raster_state = shader->PipelineRasterizerState(pass_id);
-        gpso_desc._depth_stencil_state = shader->PipelineDepthStencilState(pass_id);
-        gpso_desc._topology = shader->PipelineTopology(pass_id);
-        gpso_desc._rt_state = RenderTargetState{};
-        auto pso = GraphicsPipelineStateObject::Create(gpso_desc);
-        g_pGfxContext->CreateResource(pso.get(),
-                                      AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, pass_id, variant_hash));
+        GraphicsPipelineStateInitializer defaults;
+        defaults._blend_state = snapshot->_blend_state;
+        defaults._raster_state = snapshot->_raster_state;
+        defaults._depth_stencil_state = snapshot->_depth_stencil_state;
+        states.push_back(std::move(defaults));
+        for (auto &state : states)
         {
-            std::lock_guard<std::mutex> l(g_pPSOMgr->_pso_lock);
-            g_pPSOMgr->_update_pso.emplace_back(std::move(pso));
+            state._p_vertex_shader = state._p_pixel_shader = info._shader;
+            state._topology = snapshot->_topology;
+            if (auto request = GraphicsPipelineStateObject::BuildRequest(state, info._pass_index, info._variant_hash))
+                CreatePSO(request);
         }
     }
 
-    GraphicsPipelineStateObject *GraphicsPipelineStateMgr::CreatePSO(const PSOCreateRequest &request)
+    GraphicsPipelineStateObject *GraphicsPipelineStateMgr::CreatePSO(const Ref<const GraphicsPsoRequest> &request)
     {
-        if (auto pso = FindReadyPSO(request._hash); pso != nullptr)
-            return pso;
-        const PSOHash &hash = request._hash;
-        Shader *shader = request._shader;
-        const u16 pass_index = request._pass_index;
-        const ShaderVariantHash variant_hash = request._variant_hash;
-        u8 input_layout, blend_state, raster_state, ds_state, rt_state;
-        u64 shader_hash;
-        GraphicsPipelineStateObject::ExtractPSOHash(hash, input_layout, shader_hash, blend_state, raster_state, ds_state, rt_state);
-        GraphicsPipelineStateObject *matched_pso = nullptr;
-        auto new_shader = shader;
-        auto variant_state = new_shader->GetVariantState(pass_index, variant_hash);
-        if (variant_state == EShaderVariantState::kReady)
+        if (request == nullptr) return nullptr;
+        if (auto *pso = FindReadyPSO(*request)) return pso;
+        try
         {
-            GraphicsPipelineStateInitializer new_desc;
-            new_desc._input_layout = VertexInputLayout::_s_hash_obj.Get(input_layout);
-            new_desc._blend_state = BlendState::_s_hash_obj.Get(blend_state);
-            new_desc._raster_state = RasterizerState::_s_hash_obj.Get(raster_state);
-            new_desc._depth_stencil_state = DepthStencilState::_s_hash_obj.Get(ds_state);
-            new_desc._topology = new_shader->GetTopology();
-            new_desc._p_pixel_shader = new_shader;
-            new_desc._p_vertex_shader = new_shader;
-            new_desc._rt_state = RenderTargetState::_s_hash_obj.Get(rt_state);
-            auto pso = std::move(GraphicsPipelineStateObject::Create(new_desc));
-            g_pGfxContext->CreateResourceSync(pso.get(),
-                                              AL_NEW_TAG(EMemoryTag::kRenderer, UploadParamsGPSO, pass_index, variant_hash));
-            matched_pso = pso.get();
-            GraphicsPipelineStateMgr::AddPSO(std::move(pso));
+            auto pso = GraphicsPipelineStateObject::Create(request);
+            g_pGfxContext->CreateResourceSync(pso.get());
+            return AddPSO(std::move(pso));
         }
-        return matched_pso;
+        catch (const std::exception &error)
+        {
+            LOG_ERROR("Graphics PSO creation failed shader={} pass={} variant={}: {}", request->_shader_name,
+                      request->_pass_index, request->_variant_hash, error.what());
+            return nullptr;
+        }
     }
 
     void CommandRecordingContext::Clear()
     {
         _render_target_state = RenderTargetState{};
-        _cur_pos_hash = PSOHash{};
-        _hash_shader = 0u;
-        _hash_input_layout = 0u;
-        _hash_topology = 0u;
-        _hash_blend_state = 0u;
-        _hash_raster_state = 0u;
-        _hash_depth_stencil_state = 0u;
-        _hash_rt_state = 0u;
+        _blend_state = BlendState{};
+        _raster_state = RasterizerState{};
+        _depth_stencil_state = DepthStencilState{};
+        _current_key = {};
+        _current_request.reset();
+        _hash_shader = 0;
+        _hash_input_layout = 0;
+        _shader_revision = 0;
         _current_pso = nullptr;
         MarkPSODirty();
         _current_shader = nullptr;
-        _current_pass_index = 0u;
-        _current_variant_hash = 0u;
+        _current_pass_index = 0;
+        _current_variant_hash = 0;
         _resolved_bind_res.clear();
-        memset(&_rendering_states_data, 0, sizeof(CommandRenderingStatesData));
-        _stencil_ref = 0u;
+        _rendering_states_data = {};
+        _stencil_ref = 0;
         _current_topology = ETopology::kTriangle;
     }
 
@@ -444,55 +355,62 @@ namespace Ailu::Render
         ++_rendering_states_data.PsoLookupCount;
         if (_current_shader == nullptr)
         {
-            if (!_pso_creation_attempted)
-            {
-                LOG_WARNING("PSO creation failed during command recording: shader=<null> pass={} variant={}",
-                            _current_pass_index, _current_variant_hash);
-                _pso_creation_attempted = true;
-            }
+            ++_rendering_states_data.PsoCacheMissCount;
             return nullptr;
         }
-        if (_is_pso_dirty)
+        const auto snapshot = static_cast<RHI::DX12::D3DShader *>(_current_shader)->CaptureGraphicsSnapshot(
+            _current_pass_index, _current_variant_hash);
+        const u64 revision = snapshot != nullptr ? snapshot->_revision : 0;
+        if (revision != _shader_revision)
         {
-            ++_rendering_states_data.GfxPsoDirtyCount;
-            GraphicsPipelineStateObject::ConstructPSOHash(_cur_pos_hash, _hash_input_layout, _hash_shader, _hash_blend_state,
-                                                          _hash_raster_state, _hash_depth_stencil_state, _hash_rt_state);
-            _current_pso = GraphicsPipelineStateMgr::Get().FindReadyPSO(_cur_pos_hash);
-            if (_current_pso == nullptr)
-            {
-                ++s_pso_miss_count;
-                if (!_pso_creation_attempted)
-                {
-                    _current_pso = GraphicsPipelineStateMgr::Get().CreatePSO(
-                        PSOCreateRequest{_cur_pos_hash, _current_shader, _current_pass_index, _current_variant_hash});
-                    if (_current_pso == nullptr)
-                        LOG_WARNING("PSO creation failed during command recording: shader={}, pass={}, variant={}",
-                                    _current_shader->Name(), _current_pass_index, _current_variant_hash);
-                    _pso_creation_attempted = true;
-                }
-            }
-            _is_pso_dirty = _current_pso == nullptr;
+            _shader_revision = revision;
+            MarkPSODirty(FrameDebugger::EPsoDirtyReason::kShaderChanged);
         }
-        else if (_current_pso != nullptr && _current_pso->IsReady())
+        if (!_is_pso_dirty && _current_pso != nullptr && _current_pso->IsReady())
         {
             ++_rendering_states_data.PsoCacheHitCount;
+            return _current_pso;
         }
+        ++_rendering_states_data.GfxPsoDirtyCount;
+        GraphicsPipelineStateInitializer state;
+        state._p_vertex_shader = state._p_pixel_shader = _current_shader;
+        state._blend_state = _blend_state;
+        state._raster_state = _raster_state;
+        state._depth_stencil_state = _depth_stencil_state;
+        state._topology = _current_topology;
+        state._rt_state = _render_target_state;
+        _current_request = GraphicsPipelineStateObject::BuildRequest(state, _current_pass_index, _current_variant_hash);
+        _current_pso = nullptr;
+        if (_current_request != nullptr)
+        {
+            _current_key = _current_request->_key;
+            _shader_revision = _current_request->_shader_revision;
+            _current_pso = GraphicsPipelineStateMgr::Get().FindReadyPSO(*_current_request);
+        }
+        if (_current_pso != nullptr)
+            ++_rendering_states_data.PsoCacheHitCount;
         else
         {
             ++_rendering_states_data.PsoCacheMissCount;
+            ++s_pso_miss_count;
+            if (!_pso_creation_attempted && _current_request != nullptr)
+            {
+                _current_pso = GraphicsPipelineStateMgr::Get().CreatePSO(_current_request);
+                _pso_creation_attempted = true;
+            }
         }
-        _current_topology = _current_shader->GetTopology();
-        _stencil_ref = _current_shader->_stencil_ref;
+        _is_pso_dirty = _current_pso == nullptr;
         return _current_pso;
     }
 
-    void CommandRecordingContext::ConfigureShader(Shader *shader, u16 pass_index, ShaderVariantHash variant_hash, const u64 &shader_hash)
+    void CommandRecordingContext::ConfigureShader(Shader *shader, u16 pass_index, ShaderVariantHash variant_hash,
+                                                  const u64 &shader_hash)
     {
         if (shader_hash == _hash_shader && shader == _current_shader && pass_index == _current_pass_index &&
-            variant_hash == _current_variant_hash)
-            return;
-        FrameDebugger::EPsoDirtyReason reason = FrameDebugger::EPsoDirtyReason::kNone;
-        if (shader_hash != _hash_shader || shader != _current_shader) reason = reason | FrameDebugger::EPsoDirtyReason::kShaderChanged;
+            variant_hash == _current_variant_hash) return;
+        auto reason = FrameDebugger::EPsoDirtyReason::kNone;
+        if (shader_hash != _hash_shader || shader != _current_shader)
+            reason = reason | FrameDebugger::EPsoDirtyReason::kShaderChanged;
         if (pass_index != _current_pass_index) reason = reason | FrameDebugger::EPsoDirtyReason::kShaderPassChanged;
         if (variant_hash != _current_variant_hash) reason = reason | FrameDebugger::EPsoDirtyReason::kShaderVariantChanged;
         _hash_shader = shader_hash;
@@ -501,7 +419,6 @@ namespace Ailu::Render
         _current_variant_hash = variant_hash;
         MarkPSODirty(reason);
     }
-
 
     void CommandRecordingContext::ConfigureShader(Shader *shader, const u64 &shader_hash)
     {
@@ -514,84 +431,61 @@ namespace Ailu::Render
         _hash_input_layout = hash;
         MarkPSODirty(FrameDebugger::EPsoDirtyReason::kVertexLayoutChanged);
     }
-    void CommandRecordingContext::ConfigureTopology(const u8 &hash)
+
+    void CommandRecordingContext::ConfigureTopology(ETopology topology)
     {
-        // if (hash == _hash_topology) return;
-        // _hash_topology = hash;
-        // _is_pso_dirty = true;
+        if (topology == _current_topology) return;
+        _current_topology = topology;
+        MarkPSODirty(FrameDebugger::EPsoDirtyReason::kTopologyChanged);
     }
+
     void CommandRecordingContext::ConfigureBlendState(const u8 &hash)
     {
-        if (hash == _hash_blend_state) return;
-        _hash_blend_state = hash;
+        if (hash == _blend_state.Hash()) return;
+        _blend_state = BlendState::_s_hash_obj.Get(hash);
         MarkPSODirty(FrameDebugger::EPsoDirtyReason::kBlendStateChanged);
     }
+
     void CommandRecordingContext::ConfigureRasterizerState(const u8 &hash)
     {
-        if (hash == _hash_raster_state) return;
-        _hash_raster_state = hash;
+        if (hash == _raster_state.Hash()) return;
+        _raster_state = RasterizerState::_s_hash_obj.Get(hash);
         MarkPSODirty(FrameDebugger::EPsoDirtyReason::kRasterizerStateChanged);
     }
+
     void CommandRecordingContext::ConfigureDepthStencilState(const u8 &hash)
     {
-        if (hash == _hash_depth_stencil_state) return;
-        _hash_depth_stencil_state = hash;
+        if (hash == _depth_stencil_state.Hash()) return;
+        _depth_stencil_state = DepthStencilState::_s_hash_obj.Get(hash);
         MarkPSODirty(FrameDebugger::EPsoDirtyReason::kDepthStencilStateChanged);
     }
 
     void CommandRecordingContext::SetRenderTargetState(EALGFormat color_format, EALGFormat depth_format, u8 color_rt_id)
     {
+        if (color_rt_id >= 8) throw std::out_of_range("Graphics render target slot");
+        const u8 count = color_format == EALGFormat::kALGFormatUNKOWN ? 0 : static_cast<u8>(color_rt_id + 1);
+        if (_render_target_state._color_rt[color_rt_id] == color_format &&
+            _render_target_state._color_rt_num == count && _render_target_state._depth_rt == depth_format) return;
         _render_target_state._color_rt[color_rt_id] = color_format;
-        _render_target_state._color_rt_num =
-                color_format == EALGFormat::kALGFormatUNKOWN ? 0 : static_cast<u8>(color_rt_id + 1u);
+        _render_target_state._color_rt_num = count;
         _render_target_state._depth_rt = depth_format;
-        auto cur_rt_hash = RenderTargetState::_s_hash_obj.GenHash(_render_target_state);
-        if (cur_rt_hash != _hash_rt_state) 
-            MarkPSODirty(FrameDebugger::EPsoDirtyReason::kRenderTargetStateChanged);
-        _hash_rt_state = cur_rt_hash;
+        MarkPSODirty(FrameDebugger::EPsoDirtyReason::kRenderTargetStateChanged);
     }
+
     void CommandRecordingContext::SetRenderTargetState(EALGFormat color_format, u8 color_rt_id)
     {
-        _render_target_state._color_rt[color_rt_id] = color_format;
-        _render_target_state._color_rt_num =
-                color_format == EALGFormat::kALGFormatUNKOWN ? 0 : static_cast<u8>(color_rt_id + 1u);
-        auto cur_rt_hash = RenderTargetState::_s_hash_obj.GenHash(_render_target_state);
-        if (cur_rt_hash != _hash_rt_state) 
-            MarkPSODirty(FrameDebugger::EPsoDirtyReason::kRenderTargetStateChanged);
-        _hash_rt_state = cur_rt_hash;
+        SetRenderTargetState(color_format, _render_target_state._depth_rt, color_rt_id);
     }
+
     void CommandRecordingContext::ResetRenderTargetState()
     {
+        if (_render_target_state._color_rt_num == 0 &&
+            _render_target_state._depth_rt == EALGFormat::kALGFormatUNKOWN) return;
         _render_target_state._color_rt_num = 0;
-        for (int i = 0; i < 8; i++) _render_target_state._color_rt[i] = EALGFormat::kALGFormatUNKOWN;
+        for (auto &format : _render_target_state._color_rt) format = EALGFormat::kALGFormatUNKOWN;
         _render_target_state._depth_rt = EALGFormat::kALGFormatUNKOWN;
-        auto cur_rt_hash = RenderTargetState::_s_hash_obj.GenHash(_render_target_state);
-        if (cur_rt_hash != _hash_rt_state)
-            MarkPSODirty(FrameDebugger::EPsoDirtyReason::kRenderTargetStateChanged);
-        _hash_rt_state = cur_rt_hash;
+        MarkPSODirty(FrameDebugger::EPsoDirtyReason::kRenderTargetStateChanged);
     }
-
-    void GraphicsPipelineStateMgr::UpdateAllPSOObject()
-    {
-        if (!g_pPSOMgr->_update_pso.empty())
-        {
-            std::lock_guard<std::mutex> lock(g_pPSOMgr->_pso_lock);
-            Vector<Ref<GraphicsPipelineStateObject>> temp;
-            for (auto &it: g_pPSOMgr->_update_pso)
-            {
-                auto hash = it->Hash();
-                if (g_pPSOMgr->_pso_library.contains(hash))
-                {
-                    auto exist_pso = g_pPSOMgr->_pso_library[hash].get();
-                    g_pPSOMgr->_pso_library[hash] = std::move(it);
-                }
-                else
-                    g_pPSOMgr->_pso_library.insert(std::make_pair(hash, std::move(it)));
-            }
-            g_pPSOMgr->_update_pso = std::move(temp);
-        }
-    }
-
 #pragma endregion
 
     //------------------------------------------------------------------------------GraphicsPipelineStateMgr---------------------------------------------------------------------------------

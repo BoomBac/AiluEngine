@@ -4,6 +4,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Render/CommandBuffer.h"
+#include <optional>
 #include "Render/GfxCommand.h"
 #include "Render/Material.h"
 #include "Render/GraphicsContext.h"
@@ -112,6 +113,7 @@ namespace Ailu::Render
     struct CommandBuffer::Impl
     {
     public:
+        std::optional<u8> _stencil_reference;
         explicit Impl(String name): _name(std::move(name)), _commands(){}
         ~Impl() = default;
 
@@ -188,6 +190,7 @@ namespace Ailu::Render
                                                                   _global_resource_snapshot,
                                                                   nullptr, &_rendering_states_data,
                                                                   cmd->_variant_override_hash);
+                if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
                 return;
             }
 
@@ -234,6 +237,7 @@ namespace Ailu::Render
                                                               _global_resource_snapshot,
                                                               &resolved_bindings, &_rendering_states_data,
                                                               cmd->_variant_override_hash);
+            if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
         }
 
     public:
@@ -244,6 +248,7 @@ namespace Ailu::Render
         }
         void Clear()
         {
+            _stencil_reference.reset();
             if (_commands.size() > 0)
             {
                 for (auto &cmd: _commands)
@@ -1106,6 +1111,10 @@ namespace Ailu::Render
     void CommandBuffer::SetScissorRect(Rect rect, u16 index)
     {
         _impl->SetScissorRect(rect, index);
+    }
+    void CommandBuffer::SetStencilReference(u8 reference)
+    {
+        _impl->_stencil_reference = reference;
     }
     void CommandBuffer::SetViewports(const std::initializer_list<Rect> &viewports)
     {

@@ -74,6 +74,7 @@ namespace Ailu::Render
         bool _is_ready = false;
         u64 _pipeline_shader_hash = 0u;
         u8 _raster_state_hash = 0u;
+        u8 _stencil_ref = 0u;
         PipelineBindingSnapshot _bindings;
         u32 _material_version = 0u;
         u32 _material_binding_invalid_reasons = 0u;
