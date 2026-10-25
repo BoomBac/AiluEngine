@@ -9,6 +9,7 @@
 #include "Assets/AssetArtifact.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/MeshArtifact.h"
+#include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/TextureArtifact.h"
@@ -64,8 +65,8 @@ using namespace SceneManagement;
 
 namespace
 {
-    WString ResolveExternalAssetPath(const WString &asset_path, const WString &stored_external_path);
-    WString MakeStoredExternalAssetPath(const WString &external_asset_path);
+    String ResolveExternalAssetPath(const String &asset_path, const String &stored_external_path);
+    String MakeStoredExternalAssetPath(const String &external_asset_path);
 
     u64 ElapsedMicroseconds(const std::chrono::steady_clock::time_point start)
     {
@@ -74,7 +75,7 @@ namespace
                                     .count());
     }
 
-    bool ReadBinaryFile(const WString &path, Vector<u8> &out_data)
+    bool ReadBinaryFile(const Path &path, Vector<u8> &out_data)
     {
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open())
@@ -90,9 +91,9 @@ namespace
         return file.good() || file.eof();
     }
 
-    u64 CalculateMeshDependencyHash(const WString &source_system_path)
+    u64 CalculateMeshDependencyHash(const Path &source_system_path)
     {
-        const String extension = StringUtils::ToLower(fs::path(ToChar(source_system_path)).extension().string());
+        const String extension = StringUtils::ToLower(PathUtils::ToUtf8(source_system_path.extension()));
         if (extension != ".gltf")
             return 0u;
 
@@ -100,7 +101,7 @@ namespace
         const fs::path source_path(source_system_path);
         for (const String &uri : GltfParser::CollectExternalDependencyUris(source_system_path))
         {
-            const fs::path dependency_path = (source_path.parent_path() / fs::path(ToWChar(uri))).lexically_normal();
+            const fs::path dependency_path = (source_path.parent_path() / PathUtils::FromUtf8(uri)).lexically_normal();
             SourceFingerprint fingerprint;
             if (!CalculateSourceFingerprint(dependency_path.wstring(), fingerprint))
                 fingerprint = {};
@@ -117,9 +118,9 @@ namespace
 }
 
 template<typename TDocument>
-bool SaveAssetDocument(const WString &sys_path, TDocument &document);
+bool SaveAssetDocument(const Path &sys_path, TDocument &document);
 template<typename TDocument>
-bool LoadAssetDocument(const WString &sys_path, TDocument &document);
+bool LoadAssetDocument(const Path &sys_path, TDocument &document);
 AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset);
 
 // ============================================================
@@ -137,9 +138,8 @@ Scope<Asset> ScriptAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(context._system_path, document))
         return nullptr;
 
-    const WString source_file = ResolveExternalAssetPath(context._asset_path, ToWChar(document._file));
-    const EAssetDomain asset_domain = context._resource_mgr->GetAssetPathDomain(context._asset_path);
-    auto script_asset = MakeRef<ScriptAsset>(ToChar(ResourceMgr::NormalizeAssetPath(source_file, asset_domain)));
+    const String source_file = ResolveExternalAssetPath(context._asset_path, document._file);
+    auto script_asset = MakeRef<ScriptAsset>(source_file);
     script_asset->Name(document._header._asset_name);
     auto asset = MakeScope<Asset>(Guid(document._header._guid), ScriptAsset::StaticType(), context._asset_path);
     asset->_p_obj = script_asset;
@@ -155,7 +155,7 @@ bool ScriptAssetHandler::Save(const AssetSaveContext &context)
 
     ScriptAssetDocument document;
     document._header = MakeAssetDocumentHeader(context._asset);
-    document._file = ToChar(PathUtils::GetFileName(ToWChar(script_asset->SourceFile()), true));
+    document._file = PathUtils::GetFileName(script_asset->SourceFile(), true);
     return SaveAssetDocument(context._system_path, document);
 }
 
@@ -164,12 +164,12 @@ bool ScriptAssetHandler::Save(const AssetSaveContext &context)
 // ============================================================
 
 template<typename TDocument>
-bool SaveAssetDocument(const WString &sys_path, TDocument &document)
+bool SaveAssetDocument(const Path &sys_path, TDocument &document)
 {
     const Type *type = document.GetType();
     if (type == nullptr)
     {
-        LOG_ERROR(L"Save asset document to {} failed, document type is nullptr", sys_path);
+        LOG_ERROR("Save asset document to {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
         return false;
     }
     JsonArchive ar;
@@ -189,7 +189,7 @@ bool SaveAssetDocument(const WString &sys_path, TDocument &document)
 }
 
 template<typename TDocument>
-bool LoadAssetDocument(const WString &sys_path, TDocument &document)
+bool LoadAssetDocument(const Path &sys_path, TDocument &document)
 {
     JsonArchive ar;
     ar.Load(sys_path);
@@ -198,7 +198,7 @@ bool LoadAssetDocument(const WString &sys_path, TDocument &document)
     const Type *type = document.GetType();
     if (type == nullptr)
     {
-        LOG_ERROR(L"Load asset document from {} failed, document type is nullptr", sys_path);
+        LOG_ERROR("Load asset document from {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
         return false;
     }
     if constexpr (Deserializable<TDocument>)
@@ -232,29 +232,29 @@ AssetDocumentHeader MakeAssetDocumentHeader(const Asset *asset)
 
 namespace
 {
-    WString ResolveExternalAssetPath(const WString &asset_path, const WString &stored_external_path)
+    String ResolveExternalAssetPath(const String &asset_path, const String &stored_external_path)
     {
         if (stored_external_path.empty() || PathUtils::IsSystemPath(stored_external_path))
             return stored_external_path;
 
-        WString normalized_stored_path = PathUtils::FormatFilePath(stored_external_path);
-        const bool has_directory = normalized_stored_path.find(L'/') != WString::npos;
+        String normalized_stored_path = PathUtils::FormatFilePath(stored_external_path);
+        const bool has_directory = normalized_stored_path.find('/') != String::npos;
         if (has_directory)
         {
             return ResourceMgr::NormalizeAssetPath(normalized_stored_path, ResourceMgr::GetAssetPathDomain(asset_path));
         }
 
-        WString asset_dir = asset_path;
+        String asset_dir = asset_path;
         for (auto &ch : asset_dir)
         {
-            if (ch == L'\\')
-                ch = L'/';
+            if (ch == '\\')
+                ch = '/';
         }
-        asset_dir = asset_dir.substr(0, asset_dir.find_last_of(L"/") + 1);
+        asset_dir = asset_dir.substr(0, asset_dir.find_last_of("/") + 1);
         return asset_dir + normalized_stored_path;
     }
 
-    WString MakeStoredExternalAssetPath(const WString &external_asset_path)
+    String MakeStoredExternalAssetPath(const String &external_asset_path)
     {
         if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path))
             return external_asset_path;
@@ -698,14 +698,14 @@ Scope<Asset> AudioClipAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(context._system_path, doc))
         return nullptr;
 
-    const WString source_file = ToWChar(doc._source_file);
-    const WString resolved_file = ResolveExternalAssetPath(context._asset_path, source_file);
+    const String source_file = doc._source_file;
+    const String resolved_file = ResolveExternalAssetPath(context._asset_path, source_file);
         auto clip = MakeRef<AudioClip>();
         clip->Name(doc._header._asset_name);
     clip->_load_mode = doc._load_mode;
     clip->_channel_mode = doc._channel_mode;
     clip->_force_mono = doc._force_mono;
-    clip->_runtime_path = ToChar(context._resource_mgr->GetResSysPath(resolved_file));
+    clip->_runtime_path = PathUtils::ToUtf8(context._resource_mgr->GetResSysPath(resolved_file));
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), AudioClip::StaticType(), context._asset_path);
     asset->_external_asset_path = source_file;
@@ -722,14 +722,14 @@ bool AudioClipAssetHandler::Save(const AssetSaveContext &context)
 
     AudioClipDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._source_file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    doc._source_file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
     doc._load_mode = clip->_load_mode;
     doc._channel_mode = clip->_channel_mode;
     doc._force_mono = clip->_force_mono;
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save audio clip to {} failed!", context._system_path);
+        LOG_ERROR("Save audio clip to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -751,11 +751,11 @@ Scope<Asset> ShaderAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
 
-    auto file = ToWChar(doc._file);
+    auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Shader::StaticType(),context._asset_path);
     asset->_external_asset_path = file;
-    asset->_p_obj = Shader::Create(context._resource_mgr->GetResSysPath(resolved_file));
+    asset->_p_obj = Shader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring());
     asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
     return asset;
 }
@@ -766,12 +766,12 @@ bool ShaderAssetHandler::Save(const AssetSaveContext &context)
     auto [vs, ps] = shader->GetShaderEntry();
     ShaderAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
     doc._vs_entry = vs;
     doc._ps_entry = ps;
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save shader to {} failed!", context._system_path);
+        LOG_ERROR("Save shader to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -793,11 +793,11 @@ Scope<Asset> ComputeShaderAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
 
-    auto file = ToWChar(doc._file);
+    auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),ComputeShader::StaticType(),context._asset_path);
     asset->_external_asset_path = file;
-    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file));
+    asset->_p_obj = ComputeShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring());
     asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
     return asset;
 }
@@ -806,7 +806,7 @@ bool ComputeShaderAssetHandler::Save(const AssetSaveContext &context)
 {
     ComputeShaderAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
     doc._kernel = "Noname";
 
     // Check import settings for kernel name
@@ -821,7 +821,7 @@ bool ComputeShaderAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save compute shader to {} failed!", context._system_path);
+        LOG_ERROR("Save compute shader to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -843,11 +843,12 @@ Scope<Asset> RayTracingShaderAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
 
-    auto file = ToWChar(doc._file);
+    auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid), RayTracingShader::StaticType(), context._asset_path);
     asset->_external_asset_path = file;
-    asset->_p_obj = RayTracingShader::Create(context._resource_mgr->GetResSysPath(resolved_file), doc._header._asset_name);
+    asset->_p_obj = RayTracingShader::Create(context._resource_mgr->GetResSysPath(resolved_file).wstring(),
+                                             doc._header._asset_name);
     asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
     return asset;
 }
@@ -856,10 +857,10 @@ bool RayTracingShaderAssetHandler::Save(const AssetSaveContext &context)
 {
     ShaderAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save ray tracing shader to {} failed!", context._system_path);
+        LOG_ERROR("Save ray tracing shader to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -880,11 +881,11 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
     Texture2DAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
-    auto file = ToWChar(doc._file);
+    auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     auto json_setting = doc._import_setting;
 
-    const WString source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
+    const Path source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
     AssetArtifactKey artifact_key;
     SourceFingerprint source_fingerprint;
     artifact_key._importer_version = kTextureImporterVersion;
@@ -899,7 +900,7 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
     u64 gpu_upload_us = 0u;
     u64 artifact_write_us = 0u;
     u64 artifact_size = 0u;
-    WString artifact_path;
+    Path artifact_path;
     Vector<u8> artifact_data;
     bool artifact_loaded = false;
     bool artifact_deserialized = false;
@@ -927,8 +928,8 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
         artifact_data.clear();
         if (tex == nullptr)
         {
-            LOG_ERROR(L"Texture cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
-                      context._runtime_payload_path);
+            LOG_ERROR("Texture cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+                      PathUtils::ToUtf8(context._runtime_payload_path));
             return nullptr;
         }
     }
@@ -941,7 +942,8 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
             std::error_code artifact_error;
             artifact_exists_before_load = fs::is_regular_file(artifact_path, artifact_error);
             if (artifact_error && artifact_error != std::errc::no_such_file_or_directory)
-                LOG_WARNING(L"Texture artifact inspect failed: {} ({})", artifact_path, ToWChar(artifact_error.message()));
+                LOG_WARNING("Texture artifact inspect failed: {} ({})", PathUtils::ToUtf8(artifact_path),
+                            artifact_error.message());
         }
         const auto artifact_read_start = std::chrono::steady_clock::now();
         artifact_loaded = !context._force_reimport && context._derived_data_cache != nullptr &&
@@ -959,7 +961,8 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
                 if (tex != nullptr)
                 {
                     loaded_from_artifact = true;
-                    LOG_MODULE_DEBUG(ELogModule::kAsset, L"Texture artifact cache hit: {}", source_system_path);
+                    LOG_MODULE_DEBUG(ELogModule::kAsset, "Texture artifact cache hit: {}",
+                                     PathUtils::ToUtf8(source_system_path));
                 }
             }
             runtime_create_us = ElapsedMicroseconds(runtime_create_start);
@@ -991,8 +994,8 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
                     std::error_code artifact_error;
                     artifact_exists_after_store = fs::is_regular_file(artifact_path, artifact_error);
                     if (artifact_error && artifact_error != std::errc::no_such_file_or_directory)
-                        LOG_WARNING(L"Texture artifact inspect after store failed: {} ({})", artifact_path,
-                                    ToWChar(artifact_error.message()));
+                        LOG_WARNING("Texture artifact inspect after store failed: {} ({})",
+                                    PathUtils::ToUtf8(artifact_path), artifact_error.message());
                 }
                 artifact_write_us = ElapsedMicroseconds(artifact_write_start);
             }
@@ -1004,34 +1007,38 @@ Scope<Asset> TextureAssetHandler::Load(const AssetLoadContext &context)
     }
     if (tex == nullptr)
     {
-        LOG_ERROR(L"Texture load failed: asset_path={}, source_path={}, artifact_path={}, "
-                  L"has_source_fingerprint={}, cache_available={}, artifact_exists_before_load={}, "
-                  L"artifact_loaded={}, artifact_deserialized={}, native_imported={}, artifact_store_attempted={}, "
-                  L"artifact_serialized={}, artifact_stored={}, artifact_read={} us, native_import={} us, "
-                  L"runtime_create={} us, artifact_write={} us)",
-                  context._asset_path, source_system_path, artifact_path, has_source_fingerprint,
-                  context._derived_data_cache != nullptr, artifact_exists_before_load, artifact_loaded,
-                  artifact_deserialized, native_imported, artifact_store_attempted, artifact_serialized,
-                  artifact_stored, artifact_read_us, native_import_us, runtime_create_us, artifact_write_us);
+        LOG_ERROR("Texture load failed: asset_path={}, source_path={}, PathUtils::ToUtf8(artifact_path)={}, "
+                  "has_source_fingerprint={}, cache_available={}, artifact_exists_before_load={}, "
+                  "artifact_loaded={}, artifact_deserialized={}, native_imported={}, artifact_store_attempted={}, "
+                  "artifact_serialized={}, artifact_stored={}, artifact_read={} us, native_import={} us, "
+                  "runtime_create={} us, artifact_write={} us)",
+                  context._asset_path, PathUtils::ToUtf8(source_system_path), PathUtils::ToUtf8(artifact_path),
+                  has_source_fingerprint, context._derived_data_cache != nullptr, artifact_exists_before_load,
+                  artifact_loaded, artifact_deserialized, native_imported, artifact_store_attempted,
+                  artifact_serialized, artifact_stored, artifact_read_us, native_import_us, runtime_create_us,
+                  artifact_write_us);
         return nullptr;
     }
     const String texture_name = !doc._header._asset_name.empty()
         ? doc._header._asset_name
-        : ToChar(PathUtils::GetFileName(context._asset_path).c_str());
+        : PathUtils::GetFileName(context._asset_path);
     tex->Name(texture_name);
     tex->SetSamplerDesc(json_setting._sampler_desc);
     const auto gpu_upload_start = std::chrono::steady_clock::now();
     tex->Apply();
     gpu_upload_us = ElapsedMicroseconds(gpu_upload_start);
-    LOG_MODULE_DEBUG(ELogModule::kAsset, L"Texture artifact {}: {} (artifact_path={}, has_source_fingerprint={}, cache_available={}, "
-             L"artifact_exists_before_load={}, artifact_store_attempted={}, artifact_serialized={}, "
-             L"artifact_stored={}, artifact_exists_after_store={}, artifact_read={} us, "
-             L"native_import={} us, runtime_create={} us, gpu_upload={} us, artifact_write={} us, "
-             L"artifact_size={} bytes)",
-             loaded_from_artifact ? L"hit" : L"miss", source_system_path, artifact_path, has_source_fingerprint,
-             context._derived_data_cache != nullptr, artifact_exists_before_load, artifact_store_attempted,
-             artifact_serialized, artifact_stored, artifact_exists_after_store, artifact_read_us, native_import_us,
-             runtime_create_us, gpu_upload_us, artifact_write_us, artifact_size);
+    LOG_MODULE_DEBUG(ELogModule::kAsset,
+                     "Texture artifact {}: {} (PathUtils::ToUtf8(artifact_path)={}, has_source_fingerprint={}, "
+                     "cache_available={}, "
+                     "artifact_exists_before_load={}, artifact_store_attempted={}, artifact_serialized={}, "
+                     "artifact_stored={}, artifact_exists_after_store={}, artifact_read={} us, "
+                     "native_import={} us, runtime_create={} us, gpu_upload={} us, artifact_write={} us, "
+                     "artifact_size={} bytes)",
+                     loaded_from_artifact ? "hit" : "miss", PathUtils::ToUtf8(source_system_path),
+                     PathUtils::ToUtf8(artifact_path), has_source_fingerprint, context._derived_data_cache != nullptr,
+                     artifact_exists_before_load, artifact_store_attempted, artifact_serialized, artifact_stored,
+                     artifact_exists_after_store, artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
+                     artifact_write_us, artifact_size);
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Texture2D::StaticType(),context._asset_path);
     asset->_external_asset_path = file;
     asset->_artifact_key = artifact_key;
@@ -1047,7 +1054,7 @@ bool TextureAssetHandler::Save(const AssetSaveContext &context)
 {
     Texture2DAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
 
     if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
     {
@@ -1062,7 +1069,7 @@ bool TextureAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save texture2d to {} failed!", context._system_path);
+        LOG_ERROR("Save texture2d to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -1079,7 +1086,7 @@ const Type *MaterialAssetHandler::AssetType() const
 
 Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
 {
-    WString sys_path = context._system_path;
+    Path sys_path = context._system_path;
     MaterialAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
@@ -1088,7 +1095,8 @@ Scope<Asset> MaterialAssetHandler::Load(const AssetLoadContext &context)
     Ref<Shader> shader_asset = shader_guid.IsEmpty() ? nullptr : context._resource_mgr->Load<Shader>(shader_guid);
     Shader *shader = shader_asset.get();
     if (shader == nullptr && !shader_guid.IsEmpty())
-        LOG_WARNING(L"Load material with path: {} has missing shader reference {}", sys_path, ToWChar(doc._shader_guid));
+        LOG_WARNING("Load material with path: {} has missing shader reference {}", PathUtils::ToUtf8(sys_path),
+                    doc._shader_guid);
 
     Ref<Material> mat = MakeRef<Material>(shader, doc._header._asset_name);
     mat->SetShaderGuid(shader_guid);
@@ -1158,7 +1166,7 @@ bool MaterialAssetHandler::Save(const AssetSaveContext &context)
     Material *mat = context._asset->As<Material>();
     if (mat == nullptr)
     {
-        LOG_ERROR(L"Save material to {} failed, asset is not a Material", context._system_path);
+        LOG_ERROR("Save material to {} failed, asset is not a Material", PathUtils::ToUtf8(context._system_path));
         return false;
     }
 
@@ -1263,10 +1271,10 @@ bool MaterialAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save material to {} failed!", context._system_path);
+        LOG_ERROR("Save material to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
-    LOG_WARNING(L"Save material to {}", context._system_path);
+    LOG_WARNING("Save material to {}", PathUtils::ToUtf8(context._system_path));
     return true;
 }
 
@@ -1344,8 +1352,13 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     MeshAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
+    if (doc._material_identity_version > 1u)
+    {
+        LOG_ERROR("Unsupported mesh material identity version {}", doc._material_identity_version);
+        return nullptr;
+    }
 
-    auto file = ToWChar(doc._file);
+    auto file = doc._file;
     auto resolved_file = ResolveExternalAssetPath(context._asset_path, file);
     MeshImportSetting setting = doc._import_setting;
     setting._import_flag |= MeshImportSetting::kImportFlagMesh;
@@ -1358,12 +1371,20 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     for (const String &material_guid : doc._materials)
         slot_material_guids.emplace_back(material_guid.empty() ? Guid::EmptyGuid() : Guid(material_guid));
 
-    const auto apply_doc_material_refs = [&slot_material_guids](const Ref<Mesh> &mesh)
+    const auto apply_doc_material_refs = [&slot_material_guids, &doc](const Ref<Mesh> &mesh) -> bool
     {
         if (mesh == nullptr)
-            return;
+            return false;
         for (u16 slot = 0u; slot < slot_material_guids.size() && slot < mesh->GetCacheMaterials().size(); ++slot)
             mesh->SetCacheMaterialAssetGuid(slot, slot_material_guids[slot]);
+        String error;
+        if (!ResolveEmbeddedMaterialIdentities(mesh->GetMutableCacheMaterials(), doc._embedded_materials,
+                                              doc._material_identity_version >= 1u, error))
+        {
+            LOG_ERROR("Mesh material identity: {}", error);
+            return false;
+        }
+        return true;
     };
 
     if (context._has_runtime_payload)
@@ -1373,19 +1394,19 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
             !DeserializeMeshArtifact(payload, context._runtime_artifact_key, artifact))
         {
-            LOG_ERROR(L"Mesh cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
-                      context._runtime_payload_path);
+            LOG_ERROR("Mesh cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+                      PathUtils::ToUtf8(context._runtime_payload_path));
             return nullptr;
         }
 
         Ref<Mesh> mesh = CreateMeshFromArtifact(artifact);
         if (mesh == nullptr)
         {
-            LOG_ERROR(L"Mesh cooked payload created no runtime mesh: asset_path={}, payload_path={}", context._asset_path,
-                      context._runtime_payload_path);
+            LOG_ERROR("Mesh cooked payload created no runtime mesh: asset_path={}, payload_path={}",
+                      context._asset_path, PathUtils::ToUtf8(context._runtime_payload_path));
             return nullptr;
         }
-        apply_doc_material_refs(mesh);
+        if (!apply_doc_material_refs(mesh)) return nullptr;
         if (!doc._skeleton.IsEmpty())
         {
             Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
@@ -1394,7 +1415,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
             auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get());
             if (skeleton_mesh == nullptr)
             {
-                LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", ToChar(context._asset_path),
+                LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._asset_path,
                           doc._skeleton.ToString());
                 return nullptr;
             }
@@ -1413,9 +1434,9 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         return asset;
     }
 
-    const WString source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
+    const Path source_system_path = context._resource_mgr->GetResSysPath(resolved_file);
     // Durable procedural mesh source, independent of disposable DDC and external DCC files.
-    if (std::filesystem::path(source_system_path).extension() == L".almesh")
+    if (std::filesystem::path(source_system_path).extension() == ".almesh")
     {
         std::ifstream source(source_system_path, std::ios::binary);
         Vector<u8> bytes((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
@@ -1426,6 +1447,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
             return nullptr;
         auto mesh = CreateMeshFromArtifact(artifact);
         if (!mesh) return nullptr;
+        if (!apply_doc_material_refs(mesh)) return nullptr;
         mesh->Apply();
         auto asset = MakeScope<Asset>(Guid(doc._header._guid), Mesh::StaticType(), context._asset_path);
         asset->_p_obj = mesh;
@@ -1434,7 +1456,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     }
     AssetArtifactKey artifact_key;
     SourceFingerprint source_fingerprint;
-    artifact_key._importer_version = 3u;
+    artifact_key._importer_version = kMeshImporterVersion;
     artifact_key._artifact_version = kMeshArtifactVersion;
     artifact_key._import_setting_hash = HashMeshImportSetting(setting);
     artifact_key._dependency_hash = CalculateMeshDependencyHash(source_system_path);
@@ -1447,7 +1469,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     u64 gpu_upload_us = 0u;
     u64 artifact_write_us = 0u;
     u64 artifact_size = 0u;
-    WString artifact_path;
+    Path artifact_path;
     if (CalculateSourceFingerprint(source_system_path, source_fingerprint))
     {
         artifact_key._source_hash = source_fingerprint._content_hash;
@@ -1471,7 +1493,8 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
                 {
                     mesh_list.emplace_back(std::move(mesh));
                     loaded_from_artifact = true;
-                    LOG_MODULE_DEBUG(ELogModule::kAsset, L"Mesh artifact cache hit: {}", source_system_path);
+                    LOG_MODULE_DEBUG(ELogModule::kAsset, "Mesh artifact cache hit: {}",
+                                     PathUtils::ToUtf8(source_system_path));
                 }
             }
             runtime_create_us = ElapsedMicroseconds(runtime_create_start);
@@ -1479,19 +1502,20 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     }
 
     // 文档是材质引用的权威来源：写回 cache materials，避免重新导入或重建 artifact 时丢掉引用
-    const auto apply_doc_material_refs_to_list = [&apply_doc_material_refs, &mesh_list]()
+    const auto apply_doc_material_refs_to_list = [&apply_doc_material_refs, &mesh_list]() -> bool
     {
         for (const Ref<Mesh> &mesh : mesh_list)
-            apply_doc_material_refs(mesh);
+            if (!apply_doc_material_refs(mesh)) return false;
+        return true;
     };
 
     if (!loaded_from_artifact)
     {
-        LOG_MODULE_DEBUG(ELogModule::kAsset, L"Mesh artifact cache miss: {}", source_system_path);
+        LOG_MODULE_DEBUG(ELogModule::kAsset, "Mesh artifact cache miss: {}", PathUtils::ToUtf8(source_system_path));
         const auto native_import_start = std::chrono::steady_clock::now();
-        mesh_list = std::move(context._resource_mgr->LoadExternalMesh(resolved_file, setting, clips));
+        mesh_list = std::move(context._resource_mgr->LoadExternalMesh(source_system_path, setting, clips));
         native_import_us = ElapsedMicroseconds(native_import_start);
-        apply_doc_material_refs_to_list();
+        if (!apply_doc_material_refs_to_list()) return nullptr;
         if (!mesh_list.empty() && artifact_key._source_hash != 0u && context._derived_data_cache != nullptr)
         {
             const auto artifact_write_start = std::chrono::steady_clock::now();
@@ -1508,7 +1532,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
     }
     if (mesh_list.empty())
         return nullptr;
-    apply_doc_material_refs_to_list();
+    if (!apply_doc_material_refs_to_list()) return nullptr;
     if (!doc._skeleton.IsEmpty())
     {
         Ref<SkeletonAsset> skeleton_asset = context._resource_mgr->GetRef<SkeletonAsset>(doc._skeleton);
@@ -1517,7 +1541,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh_list.front().get());
         if (skeleton_mesh == nullptr)
         {
-            LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", ToChar(context._asset_path),
+            LOG_ERROR("Mesh {} references an invalid SkeletonAsset {}", context._asset_path,
                       doc._skeleton.ToString());
             return nullptr;
         }
@@ -1526,7 +1550,7 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         else
         {
             skeleton_mesh->SetSkeletonAsset(doc._skeleton, nullptr);
-            LOG_WARNING("Mesh {} has missing SkeletonAsset reference {}", ToChar(context._asset_path),
+            LOG_WARNING("Mesh {} has missing SkeletonAsset reference {}", context._asset_path,
                         doc._skeleton.ToString());
         }
     }
@@ -1536,10 +1560,13 @@ static Scope<Asset> LoadMeshImpl(const AssetLoadContext &context)
         mesh_list.front()->Apply();
         gpu_upload_us = ElapsedMicroseconds(gpu_upload_start);
     }
-    LOG_MODULE_DEBUG(ELogModule::kAsset, L"Mesh artifact {}: {} (artifact_path={}, artifact_read={} us, native_import={} us, "
-             L"runtime_create={} us, gpu_upload={} us, artifact_write={} us, artifact_size={} bytes)",
-             loaded_from_artifact ? L"hit" : L"miss", source_system_path, artifact_path, artifact_read_us,
-             native_import_us, runtime_create_us, gpu_upload_us, artifact_write_us, artifact_size);
+    LOG_MODULE_DEBUG(
+            ELogModule::kAsset,
+            "Mesh artifact {}: {} (PathUtils::ToUtf8(artifact_path)={}, artifact_read={} us, native_import={} us, "
+            "runtime_create={} us, gpu_upload={} us, artifact_write={} us, artifact_size={} bytes)",
+            loaded_from_artifact ? "hit" : "miss", PathUtils::ToUtf8(source_system_path),
+            PathUtils::ToUtf8(artifact_path), artifact_read_us, native_import_us, runtime_create_us, gpu_upload_us,
+            artifact_write_us, artifact_size);
 
     bool is_sk_mesh = dynamic_cast<SkeletonMesh *>(mesh_list.front().get()) != nullptr;
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Mesh::StaticType(),context._asset_path);
@@ -1582,6 +1609,8 @@ static void CollectMeshMaterialRefs(const Render::Mesh *mesh, MeshAssetDocument 
                 continue;
             MeshEmbeddedMaterialDocument &embedded = doc._embedded_materials.emplace_back();
             embedded._local_id = local_id;
+            embedded._binding_key = material_info._binding_key;
+            embedded._legacy_slots = material_info._legacy_slots;
             embedded._slot = static_cast<u16>(index);
             embedded._name = material_info._name;
             embedded._source_id = material_info._source_id;
@@ -1609,9 +1638,18 @@ static void CollectMeshMaterialRefs(const Render::Mesh *mesh, MeshAssetDocument 
 bool MeshAssetHandler::Save(const AssetSaveContext &context)
 {
     MeshAssetDocument doc;
+    auto *runtime_mesh = dynamic_cast<Mesh *>(context._asset->_p_obj.get());
+    if (runtime_mesh == nullptr) return false;
+    String identity_error;
+    if (!ResolveEmbeddedMaterialIdentitiesForDocument(*runtime_mesh, Path(context._system_path), identity_error))
+    {
+        LOG_ERROR("Cannot save mesh material identities: {}", identity_error);
+        return false;
+    }
+    doc._material_identity_version = 1u;
     doc._header = MakeAssetDocumentHeader(context._asset);
     if (context._asset->_external_asset_path.empty()
-        || std::filesystem::path(context._asset->_external_asset_path).extension() == L".almesh")
+        || context._asset->_external_asset_path.ends_with(".almesh"))
     {
         const auto *mesh = dynamic_cast<const Mesh*>(context._asset->_p_obj.get());
         if (!mesh || dynamic_cast<const SkeletonMesh*>(mesh)) return false;
@@ -1619,17 +1657,17 @@ bool MeshAssetHandler::Save(const AssetSaveContext &context)
         Vector<u8> bytes;
         AssetArtifactKey native_key;
         native_key._artifact_version = kMeshArtifactVersion;
-        const WString native_path = context._asset_path + L".almesh";
-        const WString native_system_path = context._resource_mgr->GetResSysPath(native_path);
+        const String sidecar_uri = context._asset_path + ".almesh";
+        const Path native_system_path = context._resource_mgr->GetResSysPath(sidecar_uri);
         std::filesystem::create_directories(std::filesystem::path(native_system_path).parent_path());
         if (!BuildMeshArtifact(*mesh, artifact) || !SerializeMeshArtifact(artifact, native_key, bytes)) return false;
         std::ofstream source(native_system_path, std::ios::binary | std::ios::trunc);
         source.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         source.close();
         if (!source) return false;
-        doc._file = ToChar(MakeStoredExternalAssetPath(native_path));
+        doc._file = MakeStoredExternalAssetPath(sidecar_uri);
     }
-    if (doc._file.empty()) doc._file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    if (doc._file.empty()) doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
     doc._inner_file_name = context._asset->_p_obj->Name();
 
     if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
@@ -1650,7 +1688,7 @@ bool MeshAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save mesh to {} failed!", context._system_path);
+        LOG_ERROR("Save mesh to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -1675,7 +1713,7 @@ bool SkeletonMeshAssetHandler::Save(const AssetSaveContext &context)
     // Same as MeshAssetHandler::Save - the document is identical
     MeshAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);
-    doc._file = ToChar(MakeStoredExternalAssetPath(context._asset->_external_asset_path));
+    doc._file = MakeStoredExternalAssetPath(context._asset->_external_asset_path);
     doc._inner_file_name = context._asset->_p_obj->Name();
 
     if (const auto *setting = context._resource_mgr->GetImportSetting(context._asset_path))
@@ -1696,7 +1734,7 @@ bool SkeletonMeshAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save skeleton mesh to {} failed!", context._system_path);
+        LOG_ERROR("Save skeleton mesh to {} failed!", PathUtils::ToUtf8(context._system_path));
         return false;
     }
     return true;
@@ -1726,11 +1764,10 @@ Scope<Asset> PrefabAssetHandler::Load(const AssetLoadContext &context)
     // otherwise the Asset Browser changes the displayed name as soon as the prefab is loaded.
     const String prefab_name = !prefab->_header._asset_name.empty()
         ? prefab->_header._asset_name
-        : ToChar(PathUtils::GetFileName(context._asset_path).c_str());
+        : PathUtils::GetFileName(context._asset_path);
     prefab->Name(prefab_name);
 
     auto asset = MakeScope<Asset>(Guid(prefab->_header._guid), PrefabAssetDocument::StaticType(), context._asset_path);
-    asset->_asset_path = context._asset_path;
     asset->_asset_type = PrefabAssetDocument::StaticType();
     asset->_p_obj = std::move(prefab);
     asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
@@ -1789,14 +1826,14 @@ bool PrefabAssetHandler::Save(const AssetSaveContext &context)
 
 Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
 {
-    WString sys_path = context._system_path;
+    Path sys_path = context._system_path;
     SceneAssetDocument doc;
     if (!LoadAssetDocument(sys_path, doc))
         return nullptr;
 
     const String scene_name = !doc._header._asset_name.empty()
         ? doc._header._asset_name
-        : ToChar(PathUtils::GetFileName(context._asset_path).c_str());
+        : PathUtils::GetFileName(context._asset_path);
 
     Ref<Scene> loaded_scene = MakeRef<Scene>(scene_name);
     loaded_scene->SetAssetGuid(Guid(doc._header._guid));
@@ -2327,7 +2364,6 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         loaded_scene->MarkDirty();
 
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),Scene::StaticType(),context._asset_path);
-    asset->_asset_path = context._asset_path;
     asset->_asset_type = Scene::StaticType();
     asset->_p_obj = loaded_scene;
     asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
@@ -2417,10 +2453,10 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(sys_path, doc))
     {
-        LOG_ERROR(L"Save scene failed to {}", sys_path);
+        LOG_ERROR("Save scene failed to {}", PathUtils::ToUtf8(sys_path));
         return false;
     }
-    LOG_INFO(L"Save scene to {}", sys_path);
+    LOG_INFO("Save scene to {}", PathUtils::ToUtf8(sys_path));
     return true;
 }
 
@@ -2436,7 +2472,7 @@ const Type *AnimationClipAssetHandler::AssetType() const
 Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
 {
     const auto load_start = std::chrono::steady_clock::now();
-    WString sys_path = context._system_path;
+    Path sys_path = context._system_path;
     AssetDocumentHeader header;
     const bool has_header = LoadAssetDocumentHeader(sys_path, header);
     AssetArtifactKey artifact_key;
@@ -2454,15 +2490,15 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
         if (!ReadBinaryFile(context._runtime_payload_path, payload) ||
             !DeserializeAnimationClipArtifact(payload, context._runtime_artifact_key, artifact))
         {
-            LOG_ERROR(L"Animation cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
-                      context._runtime_payload_path);
+            LOG_ERROR("Animation cooked payload failed: asset_path={}, payload_path={}", context._asset_path,
+                      PathUtils::ToUtf8(context._runtime_payload_path));
             return nullptr;
         }
         Ref<AnimationClip> loaded_clip = CreateAnimationClipFromArtifact(artifact);
         if (loaded_clip == nullptr)
         {
-            LOG_ERROR(L"Animation cooked payload created no runtime clip: asset_path={}, payload_path={}", context._asset_path,
-                      context._runtime_payload_path);
+            LOG_ERROR("Animation cooked payload created no runtime clip: asset_path={}, payload_path={}",
+                      context._asset_path, PathUtils::ToUtf8(context._runtime_payload_path));
             return nullptr;
         }
         auto asset = MakeScope<Asset>(Guid(header._guid), AnimationClip::StaticType(), context._asset_path);
@@ -2493,11 +2529,11 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
                 asset->_p_obj = loaded_clip;
                 asset->_domain = context._resource_mgr->GetAssetPathDomain(asset->_asset_path);
                 AnimationClipLibrary::AddClip(loaded_clip);
-                LOG_MODULE_DEBUG(ELogModule::kAsset, L"AnimationClip artifact cache hit: {} (read {} us, build {} us)", sys_path,
-                         artifact_read_us, runtime_create_us);
+                LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip artifact cache hit: {} (read {} us, build {} us)",
+                                 PathUtils::ToUtf8(sys_path), artifact_read_us, runtime_create_us);
                 return asset;
             }
-            LOG_WARNING(L"AnimationClip artifact rejected, rebuilding from JSON: {}", sys_path);
+            LOG_WARNING("AnimationClip artifact rejected, rebuilding from JSON: {}", PathUtils::ToUtf8(sys_path));
         }
     }
 
@@ -2573,13 +2609,14 @@ Scope<Asset> AnimationClipAssetHandler::Load(const AssetLoadContext &context)
             SerializeAnimationClipArtifact(artifact, artifact_key, serialized_artifact))
         {
             if (context._derived_data_cache->Store(Guid(header._guid), artifact_key, serialized_artifact))
-                LOG_MODULE_DEBUG(ELogModule::kAsset, L"AnimationClip artifact rebuilt: {} ({} bytes)", sys_path, serialized_artifact.size());
+                LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip artifact rebuilt: {} ({} bytes)",
+                                 PathUtils::ToUtf8(sys_path), serialized_artifact.size());
         }
     }
 
-    LOG_MODULE_DEBUG(ELogModule::kAsset, L"AnimationClip JSON load: {} (load {} us, total {} us)", sys_path, json_load_us,
-             ElapsedMicroseconds(load_start));
-    
+    LOG_MODULE_DEBUG(ELogModule::kAsset, "AnimationClip JSON load: {} (load {} us, total {} us)",
+                     PathUtils::ToUtf8(sys_path), json_load_us, ElapsedMicroseconds(load_start));
+
     auto asset = MakeScope<Asset>(Guid(doc._header._guid),AnimationClip::StaticType(),context._asset_path);
     asset->_artifact_key = artifact_key;
     asset->_p_obj = loaded_clip;
@@ -2666,10 +2703,10 @@ bool AnimationClipAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(sys_path, doc))
     {
-        LOG_ERROR(L"Save animclip failed to {}", sys_path);
+        LOG_ERROR("Save animclip failed to {}", PathUtils::ToUtf8(sys_path));
         return false;
     }
-    LOG_INFO(L"Save animclip to {}", sys_path);
+    LOG_INFO("Save animclip to {}", PathUtils::ToUtf8(sys_path));
     return true;
 }
 
@@ -2726,10 +2763,10 @@ bool AnimationControllerAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save animation controller failed to {}", context._system_path);
+        LOG_ERROR("Save animation controller failed to {}", PathUtils::ToUtf8(context._system_path));
         return false;
     }
-    LOG_INFO(L"Save animation controller to {}", context._system_path);
+    LOG_INFO("Save animation controller to {}", PathUtils::ToUtf8(context._system_path));
     return true;
 }
 
@@ -2787,10 +2824,10 @@ bool BlendSpaceAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save blend space failed, {}", context._system_path);
+        LOG_ERROR("Save blend space failed, {}", PathUtils::ToUtf8(context._system_path));
         return false;
     }
-    LOG_INFO(L"Save blend space to {}", context._system_path);
+    LOG_INFO("Save blend space to {}", PathUtils::ToUtf8(context._system_path));
     return true;
 }
 
@@ -2836,10 +2873,10 @@ bool InputActionAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save input action asset failed to {}", context._system_path);
+        LOG_ERROR("Save input action asset failed to {}", PathUtils::ToUtf8(context._system_path));
         return false;
     }
-    LOG_INFO(L"Save input action asset to {}", context._system_path);
+    LOG_INFO("Save input action asset to {}", PathUtils::ToUtf8(context._system_path));
     return true;
 }
 
@@ -2886,10 +2923,10 @@ bool GraphAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save graph asset failed to {}", context._system_path);
+        LOG_ERROR("Save graph asset failed to {}", PathUtils::ToUtf8(context._system_path));
         return false;
     }
-    LOG_INFO(L"Save graph asset to {}", context._system_path);
+    LOG_INFO("Save graph asset to {}", PathUtils::ToUtf8(context._system_path));
     return true;
 }
 
@@ -2913,8 +2950,9 @@ Scope<Asset> StaticDiffuseProbeDataAssetHandler::Load(const AssetLoadContext &co
     data->_revision = document._revision;
     const u32 probe_count = data->_grid.ProbeCount();
     if (document._coefficients.size() != static_cast<size_t>(probe_count) * Render::SphericalHarmonicsL2::kCoefficientCount)
-        LOG_WARNING(L"Static diffuse probe asset '{}' has {} coefficients, expected {}", context._system_path,
-                    document._coefficients.size(), probe_count * Render::SphericalHarmonicsL2::kCoefficientCount);
+        LOG_WARNING("Static diffuse probe asset '{}' has {} coefficients, expected {}",
+                    PathUtils::ToUtf8(context._system_path), document._coefficients.size(),
+                    probe_count * Render::SphericalHarmonicsL2::kCoefficientCount);
     data->_probes.resize(probe_count);
     for (u32 probe_index = 0u; probe_index < probe_count; ++probe_index)
     {
@@ -2986,10 +3024,10 @@ bool WidgetAssetHandler::Save(const AssetSaveContext &context)
 
     if (!SaveAssetDocument(context._system_path, doc))
     {
-        LOG_ERROR(L"Save widget asset failed to {}", context._system_path);
+        LOG_ERROR("Save widget asset failed to {}", PathUtils::ToUtf8(context._system_path));
         return false;
     }
-    LOG_INFO(L"Save widget asset to {}", context._system_path);
+    LOG_INFO("Save widget asset to {}", PathUtils::ToUtf8(context._system_path));
     return true;
 }
 

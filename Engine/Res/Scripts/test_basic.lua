@@ -3,19 +3,19 @@
 --            RunFile table return, Entity handle APIs.
 -- Instance state is mirrored to globals (keyed by entity name) for C++ verification.
 
-engine.log("test_basic.lua loaded")
+engine.log_info("test_basic.lua loaded")
 
 -- Global-level binding checks
-test_basic_time = engine.time()
-test_basic_delta_time = engine.delta_time()
-test_basic_fixed_dt = engine.fixed_delta_time()
-test_basic_render_alpha = engine.render_alpha()
+test_basic_time = time.time
+test_basic_delta_time = time.delta_time
+test_basic_fixed_dt = time.fixed_delta_time
+test_basic_render_alpha = time.render_alpha
 test_basic_loaded = true
 
 local TestBasic = {}
 
 function TestBasic:on_create()
-    engine.log("TestBasic:OnCreate called")
+    engine.log_info("TestBasic:OnCreate called")
     self.init_called = true
 
     if self.entity then
@@ -31,7 +31,7 @@ function TestBasic:on_create()
 end
 
 function TestBasic:on_update(dt)
-    engine.log("TestBasic:OnUpdate called, dt=" .. tostring(dt))
+    engine.log_info("TestBasic:OnUpdate called, dt=" .. tostring(dt))
     self.update_called = true
     self.last_dt = dt
 

@@ -77,7 +77,7 @@ namespace Ailu
         WString _runtime_user_data_root;
         WString _runtime_startup_scene;
         WString _runtime_manifest_path;
-        WString _scene_path;
+        String _scene_path;
         f32 _fixed_delta_seconds = 0.0f;
         u32 _render_width = 0u;
         u32 _render_height = 0u;
@@ -240,6 +240,7 @@ namespace Ailu
         virtual bool OnMouseScroll(MouseScrollEvent& e);
         virtual bool OnKeyDown(KeyPressedEvent& e);
         virtual bool OnKeyUp(KeyReleasedEvent& e);
+        virtual bool OnTextInput(TextInputEvent &e);
         virtual bool OnSetCursor(MouseSetCursorEvent &e);
 
         virtual void OnEvent(Event &e);

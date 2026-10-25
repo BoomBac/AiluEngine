@@ -250,7 +250,7 @@ namespace Ailu
         //LogMgr::Get().AddAppender(new ConsoleAppender());
         if (_graphics_mode != EApplicationGraphicsMode::kOffscreen && _graphics_mode != EApplicationGraphicsMode::kNone)
         {
-            const WString window_title = g_engine_config.isMultiThreadRender ? L"AiluEngine -mt" : L"AiluEngine";
+            const String window_title = g_engine_config.isMultiThreadRender ? "AiluEngine -mt" : "AiluEngine";
             _p_window = std::move(WindowFactory::Create(window_title, desc._window_width, desc._window_height,
                                                         desc._window_flags));
             _p_window->SetEventHandler(BIND_EVENT_HANDLER(OnEvent));
@@ -626,6 +626,7 @@ namespace Ailu
         dispather.Dispatch<MouseScrollEvent>(BIND_EVENT_HANDLER(OnMouseScroll));
         dispather.Dispatch<KeyPressedEvent>(BIND_EVENT_HANDLER(OnKeyDown));
         dispather.Dispatch<KeyReleasedEvent>(BIND_EVENT_HANDLER(OnKeyUp));
+        dispather.Dispatch<TextInputEvent>(BIND_EVENT_HANDLER(OnTextInput));
 #else
 #ifdef DEAR_IMGUI
         if (_p_imgui_layer != nullptr && _p_imgui_layer->ShouldBlockEngineInputEvent(e))
@@ -675,6 +676,12 @@ namespace Ailu
     bool Application::OnKeyUp(KeyReleasedEvent &e)
     {
         _raw_event_queue->Push<KeyReleasedEvent>(e);
+        return true;
+    }
+
+    bool Application::OnTextInput(TextInputEvent &e)
+    {
+        _raw_event_queue->Push<TextInputEvent>(e);
         return true;
     }
 

@@ -97,7 +97,7 @@ namespace Ailu
             struct FailedDirectClip
             {
                 Guid _guid = Guid::EmptyGuid();
-                WString _asset_path;
+                String _asset_path;
                 bool _file_exists = false;
             };
 

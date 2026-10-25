@@ -85,7 +85,7 @@ namespace Ailu::Render
 
     TAAExecutePass::TAAExecutePass() : RenderPass("TAAExecutePass")
     {
-        _taa_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/taa.alasset");
+        _taa_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/taa.alasset");
         if (_taa_gen)
         {
             _taa_kernel = _taa_gen->FindKernel("CSMain");

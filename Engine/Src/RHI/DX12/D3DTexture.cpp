@@ -343,7 +343,7 @@ namespace Ailu::RHI::DX12
     void D3DTexture2D::GenerateMipmap()
     {
         auto cmd = CommandBufferPool::Get("MipmapGen2D");
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>(L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         if (s_mipmap_gen == nullptr)
             return;
         static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
@@ -593,8 +593,10 @@ namespace Ailu::RHI::DX12
     {
         if (_p_mipmapgen_cs0 == nullptr)
         {
-            _p_mipmapgen_cs0 = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
-            _p_mipmapgen_cs1 = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+            _p_mipmapgen_cs0 =
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+            _p_mipmapgen_cs1 =
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         }
         _mipmap_gen_3d_kernel = _p_mipmapgen_cs0->FindKernel("MipmapGen3D");
     }
@@ -1300,7 +1302,7 @@ namespace Ailu::RHI::DX12
         if (cmd == nullptr)
             return;
         cmd->RequireState(this, D3DConvertUtils::ToALResState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>(L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         if (s_mipmap_gen == nullptr)
             return;
         static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
@@ -1320,7 +1322,7 @@ namespace Ailu::RHI::DX12
 
         output_mip_count = std::min<u16>(output_mip_count, 4u);
         output_mip_count = std::min<u16>(output_mip_count, _mipmap_count - source_mip - 1u);
-        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>(L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+        auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         if (s_mipmap_gen == nullptr)
             return;
         static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");

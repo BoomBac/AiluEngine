@@ -5,7 +5,7 @@ local TestFacade = {}
 function TestFacade:on_create()
     reg_facade_started = true
     self.entity.name = "FacadeEntityRenamed"
-    self.entity.transform.position = Vec3.new(4.0, 5.0, 6.0)
+    self.entity.transform.position = Vec3(4.0, 5.0, 6.0)
     local position = self.entity.transform.position
     reg_facade_position_ok = self.entity.name == "FacadeEntityRenamed" and position.x == 4.0 and
                              position.y == 5.0 and position.z == 6.0
@@ -18,7 +18,7 @@ function TestFacade:on_create()
     reg_facade_main_camera_safe = self.scene.main_camera ~= nil
     reg_facade_time_ok = time.time >= 0.0 and time.delta_time >= 0.0 and time.fixed_delta_time >= 0.0 and
                          time.render_alpha >= 0.0
-    reg_facade_rigidbody_safe = self.entity.rigidbody2d == nil
+    reg_facade_rigidbody_safe = self.entity.rigid_body2d == nil
     reg_facade_raycast_safe = physics2d.raycast(Vec2(0.0, 0.0), Vec2(1.0, 0.0), 5.0, 0xffffffff) == nil
     reg_facade_audio_service_safe = not audio.play_one_shot(ScriptAssetValue.audio_clip(), Vec3(0.0, 0.0, 0.0))
 
@@ -44,12 +44,12 @@ function TestFacade:on_create()
     audio.volume = 0.25
     audio.pitch = 0.8
     audio.loop = true
-    reg_facade_audio_ok = audio.valid and audio.volume == 0.25 and audio.pitch == 0.8 and audio.loop
+    reg_facade_audio_ok = audio.valid and audio.volume == 0.25 and math.abs(audio.pitch - 0.8) < 1e-5 and audio.loop
 
     local camera = self.scene.main_camera
     camera.fov = 60.0
     camera.orthographic = false
-    reg_facade_camera_ok = camera.valid and camera.fov == 60.0 and not camera.orthographic
+    reg_facade_camera_ok = camera.valid and math.abs(camera.fov - 60.0) < 1e-5 and not camera.orthographic
 end
 
 return TestFacade

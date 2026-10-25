@@ -1401,7 +1401,7 @@ namespace Ailu::SceneManagement
         LateUpdate(delta_time, 0.0f);
     }
 
-    Ref<Scene> SceneMgr::OpenScene(const WString &scene_path)
+    Ref<Scene> SceneMgr::OpenScene(const String &scene_path)
     {
         if (scene_path.empty())
         {
@@ -1426,14 +1426,14 @@ namespace Ailu::SceneManagement
         //{
         //    Ref<Scene> default_scene = MakeRef<Scene>("DefaultScene");
         //    auto p = default_scene->AddObject("empty");
-        //    auto child1 = default_scene->AddObject(ResourceMgr::Get().GetRef<Mesh>(L"Meshs/src_res/plane.alasset"), ResourceMgr::Get().GetRef<Material>(L"Materials/StandardPBR.alasset"));
+        //    auto child1 = default_scene->AddObject(ResourceMgr::Get().GetRef<Mesh>("Meshs/src_res/plane.alasset"), ResourceMgr::Get().GetRef<Material>("Materials/StandardPBR.alasset"));
         //    default_scene->Attach(child1, p);
         //    {
         //        auto &comp = default_scene->GetRegister().AddComponent<LightComponent>(default_scene->AddObject("directional_light"));
         //        comp._type = ELightType::kDirectional;
         //        comp._light._light_color = Colors::kWhite;
         //    }
-        //    auto cube = default_scene->AddObject(Mesh::s_cube.lock(), ResourceMgr::Get().GetRef<Material>(L"Materials/StandardPBR.alasset"));
+        //    auto cube = default_scene->AddObject(Mesh::s_cube.lock(), ResourceMgr::Get().GetRef<Material>("Materials/StandardPBR.alasset"));
         //    default_scene->GetRegister().GetComponent<TagComponent>(cube)->_name = "cube";
         //    _all_scene.push_back(std::move(default_scene));
         //    _all_scene

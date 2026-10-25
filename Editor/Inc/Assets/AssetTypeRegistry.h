@@ -47,7 +47,7 @@ namespace Ailu
             String _dialog_title;
             String _default_name;
             String _exists_message;
-            WString _extension;
+            String _extension;
             // 简单文本输入创建；为空时表示该类型使用 _create_dialog。
             std::function<bool(const fs::path &, const String &)> _create;
             // 自定义创建（如 Material 需要选择 Shader）；优先于 _create 使用。
@@ -74,7 +74,7 @@ namespace Ailu
         private:
             AssetTypeRegistry();
             Render::Texture *GetStaticIcon(const Type *type);
-            WString ResolveIconPath(const Type *type);
+            String ResolveIconPath(const Type *type);
             void RetirePreview(const Ref<Render::Texture> &preview);
             void CachePreview(Asset *asset, const Ref<Render::Texture> &preview);
             void RetryPendingPreviews();
@@ -91,7 +91,7 @@ namespace Ailu
             inline static constexpr u32 kPreviewRetryDelayFrames = 4u;
 
             Map<const Type *, AssetPreviewProvider> _preview_providers;
-            Map<const Type *, WString> _resolved_icon_paths;
+            Map<const Type *, String> _resolved_icon_paths;
             Map<const Type *, Ref<Render::Texture2D>> _icon_cache;
             HashMap<Asset *, Ref<Render::Texture>> _preview_cache;
             HashMap<Asset *, PendingPreview> _pending_previews;

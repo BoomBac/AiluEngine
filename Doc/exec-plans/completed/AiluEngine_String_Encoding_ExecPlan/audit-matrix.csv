@@ -1,0 +1,32 @@
+file;symbol;public_api;current_type;semantic_category;encoding_source;consumers;persisted;target_type;stage;risk
+Engine/Inc/Framework/Core/String.h:String;String;yes;std::string;UTF8_TEXT;UTF-8 byte sequence;Engine/Editor/serialization/log;no;String;M1;medium
+Engine/Inc/Framework/Core/String.h:WString;WString;yes;std::wstring;WIN32_UTF16 or legacy text;Win32/DXC/asset paths;no;WString at native boundary;M1-M4;high
+Engine/Inc/Framework/Common/Utils.h:ToWChar;ToWChar;yes;char* to WString;WIN32_UTF16;Win32 thread/window/file APIs;no;explicit Utf8ToUtf16 result;M1;high
+Engine/Inc/Framework/Common/Utils.h:ToChar;ToChar;yes;wchar_t* to String;UTF8_TEXT;JSON/log/third-party calls;no;explicit Utf16ToUtf8 result;M1;high
+Engine/Inc/Framework/Common/Path.h:Path;Path;yes;std::filesystem::path;NATIVE_PATH;filesystem/FileManager/watcher;no;Path plus explicit UTF8 adapters;M2;high
+Engine/Src/Framework/Common/Path.cpp:GetFileName;GetFileName;yes;string_view/wstring_view;UTF8_TEXT or WIN32_UTF16;asset names/UI/importers;no;view length preserved;M2;high
+Engine/Inc/Framework/Common/FileManager.h:ReadFile;ReadFile;yes;WString path plus String/WString data;NATIVE_PATH plus file-content contract;importers/serialization;no;Path plus bytes/text adapter;M2;high
+Engine/Inc/Framework/Common/FileManager.h:WriteFile;WriteFile;yes;WString path plus String/WString data;NATIVE_PATH plus file-content contract;asset documents/shaders;no;Path plus bytes/text adapter;M2;high
+Engine/Inc/Framework/Common/FileWatcher.h:FileChangeEvent::_path;FileChangeEvent;yes;WString;NATIVE_PATH;reload dispatcher/shader cache;no;Path or explicit native path string;M2-M4;high
+Engine/Inc/Framework/Common/ResourceMgr.h:AssetPath;AssetPath;yes;WString;LOGICAL_URI;asset DB/resource lookup;yes;UTF-8 AssetPath;M3;critical
+Engine/Inc/Framework/Common/ResourceMgr.h:SystemPath;SystemPath;yes;WString;NATIVE_PATH;resource IO/import/reload;no;Path/SystemPath;M2-M3;critical
+Engine/Inc/Framework/Common/ResourceMgr.h:ResourcePoolContainer;resource key;yes;Map<WString,Ref<Object>>;LOGICAL_URI;runtime global resources;no;UTF-8 key;M3;high
+Engine/Src/Framework/Common/ResourceMgr.cpp:NormalizeAssetPath;NormalizeAssetPath;yes;WString;LOGICAL_URI;asset lookup/database;yes;UTF-8 URI normalization;M3;critical
+Engine/Src/Framework/Common/ResourceMgr.cpp:GetResSysPath;GetResSysPath;yes;WString;LOGICAL_URI to NATIVE_PATH;file IO/importers;no;Path adapter;M2-M3;critical
+Engine/Src/Framework/Common/ResourceMgr.cpp:GuidToAssetPath;GuidToAssetPath;yes;WString;LOGICAL_URI;registry/load callers;yes;UTF-8 URI;M3;high
+Engine/Src/Framework/Common/ResourceMgr.cpp:GetAsset;GetAsset;yes;WString;LOGICAL_URI;asset DB lookup;yes;UTF-8 URI;M3;high
+Engine/Inc/Assets/Asset.h:Asset::_asset_path;Asset path;yes;WString;LOGICAL_URI;registry/import/save;yes;UTF-8 AssetPath;M3;critical
+Engine/Inc/Assets/Asset.h:Asset::_addi_info;Asset metadata;yes;WString;THIRD_PARTY_UNKNOWN or text;asset handlers;yes;case-by-case String/WString;M3-M4;high
+Engine/Inc/Assets/Asset.h:Asset::_external_asset_path;external path;yes;WString;NATIVE_PATH;import/reimport;yes;SystemPath with migration;M3-M4;critical
+Engine/Inc/Assets/AssetDocument.h:AssetDocumentHeader;header;yes;String;UTF8_TEXT;JSON/golden assets;yes;String unchanged;M3;medium
+Engine/Src/Objects/SerializeSpecializations.cpp:SerializerWrapper<WString>;WString serializer;yes;WString to String;UTF8_TEXT in JSON;asset documents;yes;explicit conversion;M1-M3;high
+Engine/Inc/Project/ProjectDescriptor.h:ProjectDescriptor::_startup_scene;startup scene;yes;WString;LOGICAL_URI;project boot/build graph;yes;UTF-8 URI;M3;high
+Engine/Inc/Project/ProjectDescriptor.h:ProjectDescriptor directories;directory fields;yes;WString;NATIVE_PATH or relative path;project IO;yes;Path/relative path contract;M2-M3;critical
+Engine/Inc/Framework/Common/Log.h:LogMessage::_message;log message;yes;std::wstring;UTF8_TEXT internal plus wide formatter;log appenders/Editor output;no;String internal with native sink adapter;M5;high
+Engine/Inc/Render/ShaderDependencyPath.h:NormalizeShaderDependencyPath;shader dependency key;yes;WString;NATIVE_PATH;shader registry/cache;yes;native Path key;M4;high
+Engine/Inc/RHI/DX12/D3DShaderCompiler.h:filename;shader filename;yes;WString;WIN32_UTF16;DXC/Win32;no;WString at DXC boundary;M4;low
+Engine/Src/Platform/WinProcess.cpp:CreateFileW;native handle;no;UTF-16 literal;WIN32_UTF16;Win32 process pipe;no;WString/native API;M4;low
+Engine/Src/Framework/Parser/GltfParser.cpp:ResolveDependencyPath;glTF URI;no;String to WString;UTF8_TEXT to NATIVE_PATH;glTF importer/FileManager;no;verified Path adapter;M4;critical
+Engine/Src/Framework/Parser/FbxParser.cpp:FBX filename;third-party filename;no;char* from FBX SDK;THIRD_PARTY_UNKNOWN;FBX SDK/importer;no;UNKNOWN until SDK contract;M4;critical
+Editor/Src/Widgets/OutputWindow.cpp:output text;output UI;no;String/WString mixed;UTF8_TEXT;Editor UI/clipboard;no;String plus Unicode text adapter;M5;high
+Engine/Src/UI/Basic.cpp:ToChar(...)[0];text input;no;first UTF-8 byte;UTF8_TEXT;UI cursor/editing;no;Unicode code-point event;M5;critical

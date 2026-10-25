@@ -782,7 +782,7 @@ namespace Ailu
             if (scene != nullptr && scene_mgr.HasTemporarySceneEdits())
             {
                 const Guid &asset_guid = scene_mgr.TemporaryPrefabAssetGuid();
-                const WString &asset_path = ResourceMgr::Get().GuidToAssetPath(asset_guid);
+                const String &asset_path = ResourceMgr::Get().GuidToAssetPath(asset_guid);
                 Asset *asset = ResourceMgr::Get().GetAsset(asset_path);
                 auto *prefab = asset != nullptr ? asset->As<PrefabAssetDocument>() : nullptr;
                 if (asset == nullptr || prefab == nullptr ||
@@ -794,7 +794,7 @@ namespace Ailu
                 {
                     ResourceMgr::Get().MarkAssetDirty(asset);
                     if (!ResourceMgr::Get().SaveAsset(asset))
-                        LOG_ERROR(L"WorldOutline: failed to save prefab asset {}", asset_path);
+                        LOG_ERROR("WorldOutline: failed to save prefab asset {}", asset_path);
                 }
             }
 

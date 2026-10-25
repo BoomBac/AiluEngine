@@ -1,18 +1,21 @@
 #include "Assets/Asset.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/Utils.h"
+#include "Framework/Core/StringEncoding.h"
+#include <stdexcept>
 #include "pch.h"
 
 namespace Ailu
 {
-    Asset::Asset(const Type *type, const WString &asset_path) : Asset(Guid::Generate(), type, asset_path)
-    {
-    }
 
-    Asset::Asset(Guid guid, const Type *type, const WString &asset_path) : _guid(guid), _asset_type(type), _p_obj(nullptr)
+    Asset::Asset(const Type *type, StringView asset_path) : Asset(Guid::Generate(), type, asset_path) {}
+
+    Asset::Asset(Guid guid, const Type *type, StringView asset_path) : _guid(guid), _asset_type(type)
     {
+        WString validated;
+        if (asset_path.find('\0') != StringView::npos || !Utf8ToWide(asset_path, validated))
+            throw std::invalid_argument("Asset: invalid UTF-8 logical URI");
         _asset_path = asset_path;
-        _name = ToChar(PathUtils::GetFileName(_asset_path));
+        _name = PathUtils::GetFileName(_asset_path);
     }
 
     void Asset::CopyFrom(const Asset &other)

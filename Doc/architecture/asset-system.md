@@ -153,6 +153,43 @@ project://
 
 路径转换应通过现有 ResourceMgr/path API。
 
+`AssetPath` aliases UTF-8 `String`; `SystemPath` aliases native `Path`. ResourceMgr's URI-to-GUID
+lookup table and runtime resource pool use UTF-8 keys. Runtime pool keys also include raw runtime IDs;
+encoding those IDs does not add a URI scheme or otherwise change their identity.
+
+`TryNormalizeAssetUri` validates bounded UTF-8 and rejects embedded NUL, native paths and mount-root
+traversal. `TryResolveAssetUri` resolves a logical URI to native `Path`; additional separators after the
+scheme cannot turn its relative suffix into an absolute native path. `GetResSysPath` returns `Path` and
+also decodes absolute UTF-8 source references read from asset documents. `GetAssetUri(Path)` performs
+the reverse mount lookup; filesystem locations are not passed through the logical URI normalizer.
+
+Asset and ResourceMgr logical URI APIs use UTF-8 only. Asset constructors accept `StringView` and reject
+malformed encoding/NUL; there are no wide constructors or `AssetPathWide` adapter. Load/Get/Create/Move,
+resource pool IDs, search filters and import settings use UTF-8 directly. Raw runtime IDs retain their
+identity; asset registration uses the explicit runtime domain for such IDs. Runtime pool insertion
+validates encoding; lookup does not repeatedly encode an already UTF-8 key.
+
+Asset handler contexts use UTF-8 `_asset_path` and native `Path` for `_system_path` and cooked payloads.
+Mount roots/databases, import source/destination and external loader arguments are native `Path`.
+Asset `_external_asset_path` is a UTF-8 serialized source reference (URI, source filename or absolute
+source path); resolve/decode it before filesystem access. Serialized field names, versions and GUIDs
+are unchanged. ResourceMgr `GetAssetPath` and `GuidToAssetPath` return references to stored UTF-8
+URIs (or a stable empty string), never converted temporaries.
+
+FileManager has one native `Path` API family; text read/write uses UTF-8 `String` and binary operations
+retain their byte contracts. Wide-path forwarding overloads, locale-dependent wide text streams and
+duplicate wide current-path caches have been removed. `PathUtils::FromUtf8/ToUtf8` provide strict
+throwing forms of the existing Try conversions for internal paths; use the Try forms for recoverable
+input validation. Window titles likewise use UTF-8, with UTF-16 conversion at Win32/DX12 calls.
+
+UTF-8 GetAsset first recognizes an exact registered key, including established legacy runtime keys;
+only an unregistered input goes through strict URI normalization. Strict parsing must not make a
+previously registered GUID's own canonical key unresolvable.
+
+Rename/move update URI and pool indices without unregistering the AssetRegistry slot. A path change
+therefore retains the runtime snapshot, generation, revision and dependency links. RegisterAsset
+rejects a URI already owned by another GUID rather than silently overwriting its lookup entry.
+
 不要在 subsystem 中重复拼接 engine/editor/project system paths。
 
 ## Reload model
@@ -273,10 +310,23 @@ Shaders without shared ownership retain the existing caller-managed lifetime con
 
 ## Embedded mesh material sub-assets
 
-An imported Mesh remains the owner of embedded material payloads; an embedded material is not treated as an independent
-AssetDatabase document. Its identity is owner-scoped and derived from a stable local ID: `source:<source_id>` when the
-importer provides a source identity, otherwise a deterministic value key covering the imported material content. The
-submesh slot is only a binding position and is not the material identity.
+An imported Mesh owns its embedded material payloads. The canonical reference is
+`ownerGuid:EmbeddedMaterial:<localId>`; the submesh slot is a binding position. New embedded materials receive a
+random local GUID persisted in the Mesh document. Existing local IDs, including legacy `source:40` IDs, are retained
+verbatim when reconciliation finds a unique match.
+
+FBX import reads the actual Material UID from binary FBX 7.x or ASCII source records, rather than the SDK object's
+process-local `GetUniqueID()`. The source UID is matching metadata, not the canonical persistent local ID.
+Reconciliation tries trusted source UID, cached local ID, name plus node binding, unique name, then unique node binding.
+Material parameter changes therefore do not change identity. Ambiguous matches or simultaneous unmatched old/new
+materials fail before candidate publication or document writes. Version 1 rejects duplicate source material names
+because associating those source records with SDK objects would otherwise require guessing.
+
+The additive document identity version distinguishes legacy SDK IDs (version 0) from source UIDs (version 1).
+Embedded manifest rows retain node binding keys and legacy slot aliases. Runtime registration and BuildGraph resolve
+those aliases to the same owner-local identity, including after slot reordering. Optional MeshArtifact section 20 stores
+this metadata; legacy version-3 artifacts without that section remain readable. Mesh importer version 4 invalidates old
+DDC entries without changing the durable artifact format version.
 
 `MeshAssetDocument::_materials` stores independent material asset GUIDs for extracted materials. For embedded materials,
 `MeshAssetDocument::_embedded_materials` stores the local ID, slot, imported values and source texture paths. The existing

@@ -63,29 +63,30 @@ namespace Ailu
         EditorStyle g_editor_style = {};
         UI::UITheme g_editor_ui_theme = {};
 
-        WString ResolveStartupScenePath()
+        String ResolveStartupScenePath()
         {
             if (!ProjectManager::Get().HasOpenedProject())
                 return {};
 
             const auto &project = ProjectManager::Get().CurrentProject();
-            WString startup_scene = project.Descriptor()._startup_scene;
+            String startup_scene = ToChar(project.Descriptor()._startup_scene);
             if (startup_scene.empty())
                 return {};
 
-            if (startup_scene.starts_with(L"project://"))
+            if (startup_scene.starts_with("project://"))
                 return ResourceMgr::NormalizeAssetPath(startup_scene, EAssetDomain::kProject);
 
             startup_scene = PathUtils::FormatFilePath(startup_scene);
             if (PathUtils::IsSystemPath(startup_scene))
                 return ResourceMgr::NormalizeAssetPath(startup_scene, EAssetDomain::kProject);
 
-            const WString asset_directory = PathUtils::NormalizeRelativeDirectory(project.Descriptor()._asset_directory);
-            const WString asset_prefix = asset_directory.empty() ? WString{} : asset_directory + L'/';
+            const String asset_directory =
+                    PathUtils::NormalizeRelativeDirectory(ToChar(project.Descriptor()._asset_directory));
+            const String asset_prefix = asset_directory.empty() ? String{} : asset_directory + '/';
             if (!asset_prefix.empty() && startup_scene.starts_with(asset_prefix))
                 startup_scene = startup_scene.substr(asset_prefix.size());
 
-            return ResourceMgr::NormalizeAssetPath(L"project://" + startup_scene, EAssetDomain::kProject);
+            return ResourceMgr::NormalizeAssetPath("project://" + startup_scene, EAssetDomain::kProject);
         }
 
         EditorApp::EditorApp()
@@ -216,7 +217,7 @@ namespace Ailu
                 {
                     _initialization_error_code = "scene_not_found";
                     _initialization_error_message = std::format("failed to load scene '{}'",
-                        ToChar(_opened_scene_path));
+                        _opened_scene_path);
                     LOG_ERROR("{}", _initialization_error_message);
                     Finalize();
                     return 1;
@@ -458,7 +459,7 @@ namespace Ailu
             _camera_controller->_rotation = _editor_config._controller_rot;
             _camera_controller->_base_camera_move_speed = _editor_config._move_speed;
             _p_scene_camera->RecalculateMatrix(true);
-            _opened_scene_path = ToWChar(_editor_config._scene_path);
+            _opened_scene_path = _editor_config._scene_path;
             desc._window_width = _editor_config._window_size.x;
             desc._window_height = _editor_config._window_size.y;            desc._gameview_width = _editor_config._viewport_size.x;
             desc._gameview_height = _editor_config._viewport_size.y;
@@ -477,7 +478,8 @@ namespace Ailu
             _editor_config._far = Camera::sCurrent->Far();
             _editor_config._move_speed = _camera_controller->_base_camera_move_speed;
             _editor_config._controller_rot = _camera_controller->_rotation;
-            _editor_config._scene_path = ToChar(ResourceMgr::Get().GetAssetPath(SceneManagement::SceneMgr::Get().ActiveScene()));
+            _editor_config._scene_path =
+                ResourceMgr::Get().GetAssetPath(SceneManagement::SceneMgr::Get().ActiveScene());
 
             JsonArchive ar;
             const Type *type = EditorConfig::StaticType();
@@ -500,53 +502,76 @@ namespace Ailu
             color_tex_setting._generate_mipmap = false;
             normal_tex_setting._is_srgb = false;
             auto& job_sys = JobSystem::Get();
-            Vector<WString> texture_sys_path = {
-                    EnginePath::kEngineIconPathW + L"folder.alasset",
-                    EnginePath::kEngineIconPathW + L"file.alasset",
-                    EnginePath::kEngineIconPathW + L"3d.alasset",
-                    EnginePath::kEngineIconPathW + L"shader.alasset",
-                    EnginePath::kEngineIconPathW + L"image.alasset",
-                    EnginePath::kEngineIconPathW + L"dark/material.alasset",
-                    EnginePath::kEngineIconPathW + L"dark/scene.alasset",
-                    EnginePath::kEngineIconPathW + L"point_light.alasset",
-                    EnginePath::kEngineIconPathW + L"directional_light.alasset",
-                    EnginePath::kEngineIconPathW + L"spot_light.alasset",
-                    EnginePath::kEngineIconPathW + L"area_light.alasset",
-                    EnginePath::kEngineIconPathW + L"camera.alasset",
-                    EnginePath::kEngineIconPathW + L"light_probe.alasset",
-                    EnginePath::kEngineIconPathW + L"dark/anim_clip.alasset",
-                    EnginePath::kEngineIconPathW + L"dark/skeleton.alasset",
-                    EnginePath::kEngineTexturePathW + L"ibl_brdf_lut.alasset",
-                    EnginePath::kEngineTexturePathW + L"T_Default_Material_Grid_M.alasset"
+            Vector<String> texture_sys_path = {
+                    EnginePath::kEngineIconPath + "folder.alasset",
+                    EnginePath::kEngineIconPath + "file.alasset",
+                    EnginePath::kEngineIconPath + "3d.alasset",
+                    EnginePath::kEngineIconPath + "shader.alasset",
+                    EnginePath::kEngineIconPath + "image.alasset",
+                    EnginePath::kEngineIconPath + "dark/material.alasset",
+                    EnginePath::kEngineIconPath + "dark/scene.alasset",
+                    EnginePath::kEngineIconPath + "point_light.alasset",
+                    EnginePath::kEngineIconPath + "directional_light.alasset",
+                    EnginePath::kEngineIconPath + "spot_light.alasset",
+                    EnginePath::kEngineIconPath + "area_light.alasset",
+                    EnginePath::kEngineIconPath + "camera.alasset",
+                    EnginePath::kEngineIconPath + "light_probe.alasset",
+                    EnginePath::kEngineIconPath + "dark/anim_clip.alasset",
+                    EnginePath::kEngineIconPath + "dark/skeleton.alasset",
+                    EnginePath::kEngineTexturePath + "ibl_brdf_lut.alasset",
+                    EnginePath::kEngineTexturePath + "T_Default_Material_Grid_M.alasset"
                 };
             for (auto &path: texture_sys_path)
             {
                 job_sys.Dispatch([path, color_tex_setting]()
                                           { ResourceMgr::Get().Load<Texture2D>(path, &color_tex_setting); });
             }
-            job_sys.Dispatch([normal_tex_setting]()
-                            { ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePathW + L"T_Default_Material_Grid_N.alasset", &normal_tex_setting); });
+            job_sys.Dispatch(
+                    [normal_tex_setting]()
+                    {
+                        ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath +
+                                                                   "T_Default_Material_Grid_N.alasset",
+                                                           &normal_tex_setting);
+                    });
             job_sys.Wait();
-            auto mat_creator = [this](const WString &shader_path, const WString &mat_path, const String &mat_name) -> Material *
+            auto mat_creator = [this](const String &shader_path, const String &mat_path,
+                                      const String &mat_name) -> Material *
             {
                 auto mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(shader_path), mat_name);
                 ResourceMgr::Get().RegisterResource(mat_path, mat);
                 return mat.get();
             };
-            mat_creator(L"Shaders/hlsl/billboard.alasset", L"Runtime/Material/PointLightBillboard", "PointLightBillboard");
-            mat_creator(L"Shaders/hlsl/billboard.alasset", L"Runtime/Material/DirectionalLightBillboard", "DirectionalLightBillboard");
-            mat_creator(L"Shaders/hlsl/billboard.alasset", L"Runtime/Material/SpotLightBillboard", "SpotLightBillboard");
-            mat_creator(L"Shaders/hlsl/billboard.alasset", L"Runtime/Material/AreaLightBillboard", "AreaLightBillboard");
-            mat_creator(L"Shaders/hlsl/billboard.alasset", L"Runtime/Material/CameraBillboard", "CameraBillboard");
-            mat_creator(L"Shaders/hlsl/billboard.alasset", L"Runtime/Material/LightProbeBillboard", "LightProbeBillboard");
-            ResourceMgr::Get().Get<Material>(L"Runtime/Material/PointLightBillboard")->SetTexture("_MainTex", EnginePath::kEngineIconPathW + L"point_light.alasset");
-            ResourceMgr::Get().Get<Material>(L"Runtime/Material/DirectionalLightBillboard")->SetTexture("_MainTex", EnginePath::kEngineIconPathW + L"directional_light.alasset");
-            ResourceMgr::Get().Get<Material>(L"Runtime/Material/SpotLightBillboard")->SetTexture("_MainTex", EnginePath::kEngineIconPathW + L"spot_light.alasset");
-            ResourceMgr::Get().Get<Material>(L"Runtime/Material/AreaLightBillboard")->SetTexture("_MainTex", EnginePath::kEngineIconPathW + L"area_light.alasset");
-            ResourceMgr::Get().Get<Material>(L"Runtime/Material/CameraBillboard")->SetTexture("_MainTex", EnginePath::kEngineIconPathW + L"camera.alasset");
-            ResourceMgr::Get().Get<Material>(L"Runtime/Material/LightProbeBillboard")->SetTexture("_MainTex", EnginePath::kEngineIconPathW + L"light_probe.alasset");
-            mat_creator(L"Shaders/hlsl/plane_grid.alasset", L"Runtime/Material/GridPlane", "GridPlane")->SetFloat("_grid_alpha", 1.0f);
-            Material::s_checker = ResourceMgr::Get().Load<Material>(EnginePath::kEngineMaterialPathW + L"M_Default.alasset");
+            mat_creator("Shaders/hlsl/billboard.alasset", "Runtime/Material/PointLightBillboard",
+                        "PointLightBillboard");
+            mat_creator("Shaders/hlsl/billboard.alasset", "Runtime/Material/DirectionalLightBillboard",
+                        "DirectionalLightBillboard");
+            mat_creator("Shaders/hlsl/billboard.alasset", "Runtime/Material/SpotLightBillboard", "SpotLightBillboard");
+            mat_creator("Shaders/hlsl/billboard.alasset", "Runtime/Material/AreaLightBillboard", "AreaLightBillboard");
+            mat_creator("Shaders/hlsl/billboard.alasset", "Runtime/Material/CameraBillboard", "CameraBillboard");
+            mat_creator("Shaders/hlsl/billboard.alasset", "Runtime/Material/LightProbeBillboard",
+                        "LightProbeBillboard");
+            ResourceMgr::Get()
+                    .Get<Material>("Runtime/Material/PointLightBillboard")
+                    ->SetTexture("_MainTex", EnginePath::kEngineIconPath + "point_light.alasset");
+            ResourceMgr::Get()
+                    .Get<Material>("Runtime/Material/DirectionalLightBillboard")
+                    ->SetTexture("_MainTex", EnginePath::kEngineIconPath + "directional_light.alasset");
+            ResourceMgr::Get()
+                    .Get<Material>("Runtime/Material/SpotLightBillboard")
+                    ->SetTexture("_MainTex", EnginePath::kEngineIconPath + "spot_light.alasset");
+            ResourceMgr::Get()
+                    .Get<Material>("Runtime/Material/AreaLightBillboard")
+                    ->SetTexture("_MainTex", EnginePath::kEngineIconPath + "area_light.alasset");
+            ResourceMgr::Get()
+                    .Get<Material>("Runtime/Material/CameraBillboard")
+                    ->SetTexture("_MainTex", EnginePath::kEngineIconPath + "camera.alasset");
+            ResourceMgr::Get()
+                    .Get<Material>("Runtime/Material/LightProbeBillboard")
+                    ->SetTexture("_MainTex", EnginePath::kEngineIconPath + "light_probe.alasset");
+            mat_creator("Shaders/hlsl/plane_grid.alasset", "Runtime/Material/GridPlane", "GridPlane")
+                    ->SetFloat("_grid_alpha", 1.0f);
+            Material::s_checker =
+                    ResourceMgr::Get().Load<Material>(EnginePath::kEngineMaterialPath + "M_Default.alasset");
         }
 
         void EditorApp::ConfigureResourceReloading()
@@ -584,10 +609,10 @@ namespace Ailu
             _file_change_dispatcher.AddPostDispatchHandler([this](const FileChangeEvent &event)
                                                            { _on_file_changed_delegate.Invoke(fs::path(event._path)); });
 
-            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() + EnginePath::kEngineShaderPathW);
-            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() + EnginePath::kEngineTexturePathW);
-            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() + EnginePath::kEngineScriptPathW);
-            _file_watch_service.AddDirectory(ResourceMgr::ProjectRootPath() + L"/Assets");
+            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineShaderPath);
+            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineTexturePath);
+            _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineScriptPath);
+            _file_watch_service.AddDirectory(ResourceMgr::ProjectRootPath() / "Assets");
             _file_watch_service.AddDirectory(s_editor_root_path + L"/Res/UI/");
             _file_watch_service.AddFile(s_editor_root_path + L"/EngineConfig.json");
             _file_watch_service.Snapshot();

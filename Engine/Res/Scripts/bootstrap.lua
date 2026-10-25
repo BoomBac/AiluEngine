@@ -1,6 +1,6 @@
-engine.log("bootstrap.lua loaded")
+engine.log_info("bootstrap.lua loaded")
 
-local seconds = engine.time()
+local seconds = time.time
 bootstrap_loaded = true
 bootstrap_last_time = seconds
-engine.log(string.format("engine.time() = %.3f", seconds))
+engine.log_info(string.format("time.time = %.3f", seconds))

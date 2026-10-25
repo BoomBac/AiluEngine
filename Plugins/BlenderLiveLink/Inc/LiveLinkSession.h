@@ -33,7 +33,7 @@ namespace Ailu
 
     private:
         bool Begin(const std::string& session_guid);
-        std::wstring AssetPath(const std::string& category, const std::string& guid) const;
+        String AssetPath(const std::string& category, const std::string& guid) const;
         bool UpsertObject(const std::string& payload);
         bool UpsertInstanceBatch(const std::string& payload);
         bool UpsertMesh(const std::vector<unsigned char>& payload, bool prototype_only = false,

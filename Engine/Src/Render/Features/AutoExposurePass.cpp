@@ -43,7 +43,7 @@ namespace Ailu::Render
 
     AutoExposurePass::AutoExposurePass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/auto_exposure.alasset");
+        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/auto_exposure.alasset");
         if (_shader != nullptr)
         {
             _clear_histogram_kernel = _shader->FindKernel("ClearHistogram");

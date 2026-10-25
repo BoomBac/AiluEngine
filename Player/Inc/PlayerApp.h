@@ -17,7 +17,7 @@ namespace Ailu
 
     private:
         WString _launch_config_path;
-        WString _startup_scene_path;
+        String _startup_scene_path;
         WString _engine_root_path;
         WString _project_root_path;
         WString _manifest_path;

@@ -194,7 +194,7 @@ namespace Ailu
             Ref<Shader> _wireframe_shader;
             Ref<Material> _wireframe_mat;
             std::unordered_map<String, Ref<Material>> _wireframe_mats;
-            std::set<WString> _wireframe_shaders;
+            std::set<String> _wireframe_shaders;
         };
 
         class GUIPass : public RenderPass

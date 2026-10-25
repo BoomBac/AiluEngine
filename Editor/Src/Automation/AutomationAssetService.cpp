@@ -18,7 +18,7 @@ namespace Ailu
             {
                 if (asset->_p_obj && !asset->_p_obj->Name().empty())
                     return asset->_p_obj->Name();
-                const String path = ToChar(asset->_asset_path);
+                const String path = asset->_asset_path;
                 const size_t pos = path.find_last_of("/\\");
                 return pos == String::npos ? path : path.substr(pos + 1);
             }
@@ -89,7 +89,7 @@ namespace Ailu
                     continue;
                 if (!path_prefix.empty())
                 {
-                    const String path = ToChar(asset->_asset_path);
+                    const String path = asset->_asset_path;
                     if (path.rfind(path_prefix, 0) != 0)
                         continue;
                 }
@@ -104,7 +104,7 @@ namespace Ailu
                 item.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
                 item.emplace("name", AutomationValue(AssetName(asset)));
                 item.emplace("type", AutomationValue(AssetTypeName(asset)));
-                item.emplace("path", AutomationValue(ToChar(asset->_asset_path)));
+                item.emplace("path", AutomationValue(asset->_asset_path));
                 items.emplace_back(AutomationValue(std::move(item)));
                 ++count;
             }
@@ -130,7 +130,7 @@ namespace Ailu
             }
             else if (const auto it = arguments.find("asset_path"); it != arguments.end())
             {
-                asset = ResourceMgr::Get().GetAsset(ToWChar(it->second.AsString()));
+                asset = ResourceMgr::Get().GetAsset(it->second.AsString());
                 if (asset == nullptr)
                     return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "asset not found");
             }
@@ -143,7 +143,7 @@ namespace Ailu
             result.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
             result.emplace("name", AutomationValue(AssetName(asset)));
             result.emplace("type", AutomationValue(AssetTypeName(asset)));
-            result.emplace("path", AutomationValue(ToChar(asset->_asset_path)));
+            result.emplace("path", AutomationValue(asset->_asset_path));
 
             const String type_name = AssetTypeName(asset);
             if (asset->_p_obj != nullptr)

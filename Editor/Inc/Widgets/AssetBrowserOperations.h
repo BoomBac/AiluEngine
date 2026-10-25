@@ -59,7 +59,8 @@ namespace Ailu
             bool MoveAssets(const Vector<Asset *> &assets, const fs::path &target_directory);
             bool CopyAssets(const Vector<Asset *> &assets, const fs::path &target_directory);
 
-            String MakeUniqueEntryName(const fs::path &directory, const String &base_name, const WString &extension, bool is_directory) const;
+            String MakeUniqueEntryName(const fs::path &directory, const String &base_name, const String &extension,
+                                       bool is_directory) const;
         };
     }// namespace Editor
 }// namespace Ailu

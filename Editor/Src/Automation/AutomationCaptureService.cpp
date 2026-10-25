@@ -86,25 +86,28 @@ namespace Ailu
                 result.emplace("error", AutomationValue(status._error));
 
                 const String project_root = ResolveProjectRoot();
-                const String relative = ToChar(session._output_directory);
-                const String absolute = project_root.empty()
-                                            ? relative
-                                            : (std::filesystem::path(project_root) / relative).string();
+                Path directory(session._output_directory);
+                if (directory.is_relative() && !project_root.empty())
+                    directory = Path(ToWChar(project_root)) / directory;
+                String absolute;
+                PathUtils::TryPathToUtf8(directory, absolute);
                 result.emplace("output_directory", AutomationValue(absolute));
 
                 // 列出已落盘的图片，便于调用方直接读文件。
                 AutomationArray files;
                 std::error_code ec;
-                if (std::filesystem::is_directory(absolute, ec))
+                if (std::filesystem::is_directory(directory, ec))
                 {
-                    for (const auto &entry : std::filesystem::directory_iterator(absolute, ec))
+                    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory, ec))
                     {
                         if (!entry.is_regular_file())
                             continue;
                         const String extension = entry.path().extension().string();
                         if (extension != ".png" && extension != ".dds")
                             continue;
-                        files.emplace_back(AutomationValue(entry.path().string()));
+                        String file_path;
+                        if (PathUtils::TryPathToUtf8(entry.path(), file_path))
+                            files.emplace_back(AutomationValue(std::move(file_path)));
                     }
                 }
                 result.emplace("files", AutomationValue(std::move(files)));
@@ -114,6 +117,46 @@ namespace Ailu
 
         void AutomationCaptureService::Register(EditorAutomationRegistry &registry)
         {
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.capture_window";
+                desc._description = "Capture the main window after native UI composition, including dock panels.";
+                desc._permission = EAutomationPermission::kExternalEffect;
+                desc._input_schema.AddParam("output_directory", "Absolute output directory for one PNG capture.",
+                                            EAutomationValueType::kString, true);
+                registry.Register("render.capture_window", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const auto directory = arguments.find("output_directory");
+                        Path output;
+                        if (directory == arguments.end() || !directory->second.IsString() ||
+                            !PathUtils::TryPathFromUtf8(directory->second.AsString(), output) || !output.is_absolute())
+                            return AutomationResult::Fail(AutomationError::Make(
+                                AutomationErrors::kInvalidArgument, "output_directory must be an absolute UTF-8 path"));
+                        auto *pipeline = RenderPipeline::Instance();
+                        if (pipeline == nullptr || Application::Get().IsOffscreen())
+                            return AutomationResult::Fail(AutomationError::Make(
+                                AutomationErrors::kCommandFailed, "main window rendering is unavailable"));
+                        auto &session = SessionSlot();
+                        if (session._session_id != 0u)
+                        {
+                            ImageCaptureService::Cancel(session._session_id);
+                            RenderGraphImageCaptureBridge::RemoveSelector(session._session_id);
+                        }
+                        ImageCaptureSequenceDesc capture;
+                        capture._frame_count = 1u;
+                        capture._output_format = EImageCaptureOutputFormat::kPng;
+                        capture._output_directory = output.wstring();
+                        capture._file_prefix = "window";
+                        const auto session_id = ImageCaptureService::BeginSequence(capture);
+                        if (session_id == 0u)
+                            return AutomationResult::Fail(AutomationError::Make(
+                                AutomationErrors::kCommandFailed, "window capture could not start"));
+                        session = {session_id, "MainWindowUI", "BackBuffer", output.wstring(), 1u};
+                        pipeline->RequestWindowCapture(session_id);
+                        return AutomationResult::Ok(AutomationValue(BuildStatusObject()));
+                    });
+            }
             {
                 AutomationMethodDesc desc;
                 desc._name = "render.gpu_timings";

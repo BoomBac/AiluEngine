@@ -38,7 +38,7 @@ namespace Ailu::Render
         CreateStaticGeometry();
 
         _default_material = MakeRef<Material>(
-            ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/default_sprite.alasset"),
+            ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_sprite.alasset"),
             "DefaultSpriteMaterial");
         _default_material->SetTexture("_MainTex", Texture2D::s_p_default_white);
 

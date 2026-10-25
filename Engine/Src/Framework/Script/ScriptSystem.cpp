@@ -8,6 +8,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Path.h"
+#include "Framework/Core/StringEncoding.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -168,21 +169,42 @@ namespace Ailu
             if (path.empty())
                 return std::nullopt;
 
-            fs::path direct_path(path);
-            if (fs::exists(direct_path))
+            Path direct_path;
+            if (PathUtils::TryPathFromUtf8(path, direct_path) && fs::exists(direct_path))
                 return fs::weakly_canonical(direct_path);
 
-            fs::path resource_path(ToChar(ResourceMgr::GetResSysPath(ToWChar(path))));
+            WString wide_path;
+            if (path.find('\0') != String::npos || !Utf8ToWide(path, wide_path))
+                return std::nullopt;
+            const Path resource_path(ResourceMgr::GetResSysPath(path));
             if (fs::exists(resource_path))
                 return fs::weakly_canonical(resource_path);
 
             return std::nullopt;
         }
 
-            String NormalizeScriptKey(const fs::path &path)
+        String NormalizeScriptKey(const fs::path &path)
+        {
+            String utf8_path;
+            if (!PathUtils::TryPathToUtf8(path, utf8_path))
+                throw std::invalid_argument("ScriptSystem: invalid native script path");
+            return PathUtils::FormatFilePath(utf8_path);
+        }
+
+        bool ReadScriptSource(const Path &path, String &source)
+        {
+            if (!FileManager::ReadFile(path, source))
+                return false;
+            // Match Lua loadfile's UTF-8 BOM and leading interpreter-line handling.
+            if (source.starts_with("\xEF\xBB\xBF"))
+                source.erase(0, 3);
+            if (!source.empty() && source.front() == '#')
             {
-                return PathUtils::FormatFilePath(path.string());
+                const auto newline = source.find('\n');
+                source.replace(0, newline == String::npos ? source.size() : newline, "");
             }
+            return true;
+        }
 
     }
 
@@ -190,7 +212,7 @@ namespace Ailu
         {
             if (script_asset == Guid::EmptyGuid())
                 return std::nullopt;
-            const WString &asset_path = ResourceMgr::Get().GuidToAssetPath(script_asset);
+            const String &asset_path = ResourceMgr::Get().GuidToAssetPath(script_asset);
             Asset *asset = asset_path.empty() ? nullptr : ResourceMgr::Get().GetAsset(asset_path);
             if (asset != nullptr && asset->As<ScriptAsset>() != nullptr)
                 return ResolveScriptPath(asset->As<ScriptAsset>()->SourceFile());
@@ -357,7 +379,8 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
         PruneInvalidInstances();
 #endif
-        while (Application::Get()._is_playing_mode && !_reload_queue.empty())
+        const auto *application = Application::Instance();
+        while ((application == nullptr || application->_is_playing_mode) && !_reload_queue.empty())
         {
             const Guid script_asset = _reload_queue.front();
             _reload_queue.pop();
@@ -385,8 +408,12 @@ namespace Ailu
             return false;
         }
 
-        sol::load_result chunk = _lua.load_file(resolved->string());
-        if (!ExecuteChunk(std::move(chunk), resolved->string()))
+        String source;
+        const String path_key = NormalizeScriptKey(*resolved);
+        if (!ReadScriptSource(*resolved, source))
+            return false;
+        sol::load_result chunk = _lua.load(source, "@" + path_key);
+        if (!ExecuteChunk(std::move(chunk), path_key))
             return false;
 
         _loaded_script_files[NormalizeScriptKey(*resolved)] = *resolved;
@@ -454,7 +481,7 @@ namespace Ailu
         if (path.extension() != ".lua")
             return;
 
-        auto resolved = ResolveScriptPath(path.string());
+        auto resolved = ResolveScriptPath(NormalizeScriptKey(path));
         if (!resolved.has_value())
             return;
 
@@ -462,6 +489,11 @@ namespace Ailu
         Vector<Guid> changed_assets;
         for (const auto &[script_asset_key, loaded_path] : _loaded_script_files)
         {
+#if AILU_ENABLE_LUA_SCRIPTING
+            // RunFile also tracks paths here; only asset-backed prototypes have a reloadable GUID.
+            if (!_prototypes.contains(script_asset_key))
+                continue;
+#endif
             if (NormalizeScriptKey(loaded_path) != path_key)
                 continue;
             changed_assets.emplace_back(Guid(script_asset_key));
@@ -563,7 +595,8 @@ namespace Ailu
         instance._is_initialized = true;
         _loaded_script_files[instance._resolved_script_path] = *resolved;
         _instances.insert_or_assign(key, std::move(instance));
-        LOG_INFO("ScriptComponent instance created for entity '{}' with script '{}'", entity.GetName(), resolved->string());
+        LOG_INFO("ScriptComponent instance created for entity '{}' with script '{}'",
+                 entity.GetName(), NormalizeScriptKey(*resolved));
         return true;
     }
 
@@ -773,7 +806,7 @@ namespace Ailu
             return false;
         }
 
-        LOG_INFO("ScriptSystem hot reload: ScriptAsset {} ({})", script_asset.ToString(), resolved_path->string());
+        LOG_INFO("ScriptSystem hot reload: ScriptAsset {} ({})", script_asset.ToString(), NormalizeScriptKey(*resolved_path));
         ScriptPrototype prototype;
         if (!LoadPrototype(script_asset, *resolved_path, prototype))
             return false;
@@ -814,11 +847,15 @@ namespace Ailu
 
     bool ScriptSystem::LoadPrototype(const Guid &script_asset, const fs::path &resolved_path, ScriptPrototype &prototype)
     {
-        sol::load_result chunk = _lua.load_file(resolved_path.string());
+        String source;
+        const String path_key = NormalizeScriptKey(resolved_path);
+        if (!ReadScriptSource(resolved_path, source))
+            return false;
+        sol::load_result chunk = _lua.load(source, "@" + path_key);
         if (!chunk.valid())
         {
             sol::error error = chunk;
-            ReportError(resolved_path.string(), error);
+            ReportError(path_key, error);
             return false;
         }
 
@@ -829,22 +866,21 @@ namespace Ailu
         if (!result.valid())
         {
             sol::error error = result;
-            ReportError(resolved_path.string(), error);
+            ReportError(path_key, error);
             return false;
         }
 
         sol::object object = result.get<sol::object>();
         if (!object.valid() || object.get_type() != sol::type::table)
         {
-            LOG_ERROR("Lua script must return a table: {}", resolved_path.string());
+            LOG_ERROR("Lua script must return a table: {}", path_key);
             return false;
         }
 
         prototype._resolved_path = script_asset.ToString();
         prototype._version = _script_versions[prototype._resolved_path];
         prototype._prototype = object.as<sol::table>();
-        String source;
-        if (FileManager::ReadFile(ToWChar(resolved_path.string()), source))
+        if (!source.empty())
         {
             Vector<std::pair<String, String>> declarations;
             ParseScriptPropertyDeclarations(source, declarations);

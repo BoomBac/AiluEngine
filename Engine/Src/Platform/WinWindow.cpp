@@ -17,6 +17,7 @@
 #include "Framework/Common/Utils.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Core/StringEncoding.h"
 
 
 //#define _USE_CONSOLE
@@ -31,6 +32,14 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace
 {
+    Ailu::WString ToNativeWindowTitle(const Ailu::String &title)
+    {
+        Ailu::WString wide_title;
+        if (!Ailu::Utf8ToWide(title, wide_title))
+            return L"[invalid UTF-8 window title]";
+        return wide_title;
+    }
+
     class MyDropTarget : public IDropTarget
     {
     public:
@@ -277,7 +286,7 @@ namespace Ailu
         _data._flags = prop._flag;
         _reserver_area = {0.0f, 0.0f, 0.0f, 0.0f};
         auto hinstance = GetModuleHandle(NULL);
-        LOG_INFO(L"Create window {}, ({},{})", prop.Title, prop.Width, prop.Height);
+        LOG_INFO("Create window {}, ({},{})", prop.Title, prop.Width, prop.Height);
         // Initialize the window class.
         WNDCLASSEX windowClass = {0};
         windowClass.cbSize = sizeof(WNDCLASSEX);
@@ -294,10 +303,11 @@ namespace Ailu
         if ((prop._flag & EWindowFlags::kWindow_NoTitleBar) == 0u)
             AdjustWindowRect(&windowRect, style_flags, FALSE);
         // Create the window and store a handle to it.
-        _hwnd = CreateWindowEx(
+        const WString native_title = ToNativeWindowTitle(_data.Title);
+        _hwnd = CreateWindowExW(
                 is_sub_window? WS_EX_TOOLWINDOW: WS_EX_APPWINDOW,
                 windowClass.lpszClassName,
-                _data.Title.c_str(),
+                native_title.c_str(),
                 style_flags,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -324,9 +334,11 @@ namespace Ailu
             ShowWindow(_hwnd, SW_SHOW);
             UpdateWindow(_hwnd);
         }
-        SetWindowText(_hwnd, prop.Title.c_str());
-        HANDLE hTitleIcon = LoadImage(0, ResourceMgr::GetResSysPath(L"Icons/app_title_icon.ico").c_str(), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_LOADFROMFILE);
-        HANDLE hIcon = LoadImage(0, ResourceMgr::GetResSysPath(L"Icons/app_icon.ico").c_str(), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_LOADFROMFILE);
+        SetWindowTextW(_hwnd, native_title.c_str());
+        HANDLE hTitleIcon = LoadImage(0, ResourceMgr::GetResSysPath("Icons/app_title_icon.ico").c_str(), IMAGE_ICON, 0,
+                                      0, LR_DEFAULTSIZE | LR_LOADFROMFILE);
+        HANDLE hIcon = LoadImage(0, ResourceMgr::GetResSysPath("Icons/app_icon.ico").c_str(), IMAGE_ICON, 0, 0,
+                                 LR_DEFAULTSIZE | LR_LOADFROMFILE);
         if (hTitleIcon && hIcon)
         {
             //Change both icons to the same icon handle.
@@ -479,15 +491,26 @@ namespace Ailu
         return {rc.left, rc.top};// 窗口左上角在屏幕坐标的位置
     }
 
-    void WinWindow::SetTitle(const WString& title)
+    void WinWindow::SetTitle(const String& title)
     {
         _data.Title = title;
-        SetWindowText(_hwnd,_data.Title.c_str());
+        const WString native_title = ToNativeWindowTitle(_data.Title);
+        SetWindowTextW(_hwnd, native_title.c_str());
     }
 
-    WString WinWindow::GetTitle()
+    String WinWindow::GetTitle()
     {
         return _data.Title;
+    }
+
+    void WinWindow::EmitTextInput(const WString &text)
+    {
+        String utf8_text;
+        if (text.empty() || !WideToUtf8(text, utf8_text))
+            return;
+        TextInputEvent event(std::move(utf8_text));
+        event._window = this;
+        _data.Handler(event);
     }
 
     void WinWindow::Minimize()
@@ -627,6 +650,62 @@ namespace Ailu
                 DragFinish(hDrop);
             }
                 return 0;
+            case WM_CHAR:
+            {
+                const wchar_t code_unit = static_cast<wchar_t>(wParam);
+                if (code_unit >= 0xD800 && code_unit <= 0xDBFF)
+                {
+                    _pending_high_surrogate = code_unit;
+                    return 0;
+                }
+                if (code_unit >= 0xDC00 && code_unit <= 0xDFFF)
+                {
+                    if (_pending_high_surrogate == 0)
+                        return 0;
+                    WString text{_pending_high_surrogate, code_unit};
+                    _pending_high_surrogate = 0;
+                    EmitTextInput(text);
+                    return 0;
+                }
+                if (_pending_high_surrogate != 0)
+                    _pending_high_surrogate = 0;
+                EmitTextInput(WString(1, code_unit));
+            }
+                return 0;
+            case WM_UNICHAR:
+            {
+                if (wParam == UNICODE_NOCHAR)
+                    return TRUE;
+                const u32 codepoint = static_cast<u32>(wParam);
+                if (codepoint <= 0xFFFFu)
+                    EmitTextInput(WString(1, static_cast<wchar_t>(codepoint)));
+                else if (codepoint <= 0x10FFFFu)
+                {
+                    const u32 value = codepoint - 0x10000u;
+                    EmitTextInput(WString{static_cast<wchar_t>(0xD800u + (value >> 10u)),
+                                          static_cast<wchar_t>(0xDC00u + (value & 0x3FFu))});
+                }
+            }
+                return 0;
+            case WM_IME_COMPOSITION:
+            {
+                if ((lParam & GCS_RESULTSTR) != 0)
+                {
+                    const HIMC input_context = ImmGetContext(hWnd);
+                    if (input_context != nullptr)
+                    {
+                        const LONG byte_count = ImmGetCompositionStringW(input_context, GCS_RESULTSTR, nullptr, 0);
+                        if (byte_count > 0)
+                        {
+                            WString text(static_cast<size_t>(byte_count) / sizeof(wchar_t), L'\0');
+                            ImmGetCompositionStringW(input_context, GCS_RESULTSTR, text.data(), byte_count);
+                            EmitTextInput(text);
+                        }
+                        ImmReleaseContext(hWnd, input_context);
+                    }
+                }
+            }
+                return 0;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
             {
@@ -648,6 +727,17 @@ namespace Ailu
             {
             }
                 return 0;
+            case WM_CLOSE:
+            {
+                auto *application = Application::Instance();
+                if (application == nullptr || this != application->GetWindowPtr())
+                    break;
+                // Keep the main HWND alive until rendering and the swapchain have shut down.
+                WindowCloseEvent e(_hwnd);
+                e._window = this;
+                _data.Handler(e);
+                return 0;
+            }
             case WM_DESTROY:
             {
                 const HWND destroyed_hwnd = _hwnd != nullptr ? _hwnd : hWnd;

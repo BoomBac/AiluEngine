@@ -192,7 +192,7 @@ namespace Ailu::Editor
                 case 2: return ModuleLabel(record->_module);
                 case 3:
                 {
-                    String text = OneLine(ToChar(record->_message));
+                    String text = OneLine(record->_message);
                     if (visible_row._repeat_count > 1u)
                         text += std::format(" [x{}]", visible_row._repeat_count);
                     return text;
@@ -465,7 +465,7 @@ namespace Ailu::Editor
         if (_filter._search_text.empty())
             return true;
         const String search = _filter._search_text;
-        return ContainsInsensitive(ToChar(record._message), search) || ContainsInsensitive(record._file, search) ||
+        return ContainsInsensitive(record._message, search) || ContainsInsensitive(record._file, search) ||
                ContainsInsensitive(record._function, search) || ContainsInsensitive(ModuleLabel(record._module), search);
     }
 
@@ -572,7 +572,7 @@ namespace Ailu::Editor
 
     String OutputWindow::FormatRecord(const EditorLogRecord &record, u32 repeat_count) const
     {
-        String text = std::format("[{}] [{}] {}", FormatTime(record._timestamp), LevelName(record._level), OneLine(ToChar(record._message)));
+        String text = std::format("[{}] [{}] {}", FormatTime(record._timestamp), LevelName(record._level), OneLine(record._message));
         if (repeat_count > 1u)
             text += std::format(" [x{}]", repeat_count);
         return text;
@@ -584,7 +584,7 @@ namespace Ailu::Editor
         thread_id << record._thread_id;
         return std::format("{}\nModule: {}\nSource: {}\nFunction: {}\nThread: {} ({})\nMessage:\n{}",
                            FormatRecord(record, repeat_count), ModuleLabel(record._module), SourceLabel(record), record._function,
-                           record._thread_name.empty() ? "unnamed" : record._thread_name, thread_id.str(), ToChar(record._message));
+                           record._thread_name.empty() ? "unnamed" : record._thread_name, thread_id.str(), record._message);
     }
 
     void OutputWindow::SetLevelVisible(u32 level_index)

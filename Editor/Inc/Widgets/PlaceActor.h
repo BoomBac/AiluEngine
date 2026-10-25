@@ -34,7 +34,7 @@ namespace Ailu
             String _display_name;
             String _category;
             i32 _order = 0;
-            WString _asset_path;
+            String _asset_path;
             Asset *_asset = nullptr;
             Ref<Render::Mesh> _mesh = nullptr;
             bool _is_mesh = false;

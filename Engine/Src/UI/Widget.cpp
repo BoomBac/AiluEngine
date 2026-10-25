@@ -283,6 +283,13 @@ namespace Ailu
                     e._key_code = event._key_code;
                     event._is_handled = DispatchEvent(e);
                 }
+                else if (event._type == UIEvent::EType::kTextInput)
+                {
+                    UIEvent e(event);
+                    e._type = UIEvent::EType::kTextInput;
+                    e._target = focus;
+                    event._is_handled = DispatchEvent(e);
+                }
             }
             UIElement *target = nullptr;
             for (auto &ele: *_root)

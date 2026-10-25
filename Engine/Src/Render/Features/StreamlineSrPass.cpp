@@ -31,7 +31,7 @@ namespace Ailu::Render
     {
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforePostprocess) + 10u);
         _color_domain_shader = Shader::Create(ResourceMgr::GetResSysPath(
-            L"Shaders/hlsl/pre_exposure_domain_transform.hlsl"));
+            "Shaders/hlsl/pre_exposure_domain_transform.hlsl"));
         if (_color_domain_shader != nullptr && _color_domain_shader->Compile())
             _color_domain_material = MakeRef<Material>(_color_domain_shader.get(), "SuperResolutionColorDomain");
     }

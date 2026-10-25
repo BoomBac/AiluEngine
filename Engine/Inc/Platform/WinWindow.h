@@ -23,8 +23,8 @@ namespace Ailu
 		void* GetNativeWindowPtr() const override;
 		std::tuple<i32, i32> GetClientPosition() const final;
         std::tuple<i32, i32> GetWindowPosition() const final;
-		void SetTitle(const WString& title) final;
-        WString GetTitle() final;
+		void SetTitle(const String& title) final;
+        String GetTitle() final;
         void Minimize() final;
         void ToggleMaximize() final;
         void RequestClose() final;
@@ -35,12 +35,13 @@ namespace Ailu
 	private:
 		void Init(const WindowProps& prop);
 		void Shutdown();
+		void EmitTextInput(const WString &text);
 		static LRESULT WindowProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 		LRESULT WindowProcImpl(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 	private:
 		struct WindowData
 		{
-			std::wstring Title;
+			String Title;
 			u32 Width, Height;
 			bool VSync;
 			EventHandler Handler;
@@ -49,6 +50,7 @@ namespace Ailu
 		WindowData _data;
 		HWND _hwnd;
         bool _is_focused;
+        wchar_t _pending_high_surrogate = 0;
         bool _ole_initialized = false;
         Array<f32, 4u> _reserver_area;
 	};

@@ -38,12 +38,13 @@ namespace Ailu::Render
     EnvironmentSystem::EnvironmentSystem()
     {
         _fallback_cubemap = RenderTexture::Create(1u, "EnvironmentFallback", ERenderTargetFormat::kDefaultHDR, true, true, true);
-        _procedural_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/skybox.alasset"),
+        _procedural_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/skybox.alasset"),
                                                   "ProceduralSkyIBL");
-        _debug_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/cubemap_debug.alasset"),
+        _debug_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/cubemap_debug.alasset"),
                                             "EnvironmentDebug");
         _runtime._debug_material = _debug_material.get();
-        _lut_generator = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/atmosphere_lut_gen.alasset");
+        _lut_generator =
+                ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/atmosphere_lut_gen.alasset");
         _transmittance_lut_kernel = _lut_generator->FindKernel("TransmittanceGen");
         _mult_scatter_lut_kernel = _lut_generator->FindKernel("MultiScattGen");
         _sky_lut_kernel = _lut_generator->FindKernel("SkyLightGen");

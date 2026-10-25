@@ -213,7 +213,7 @@ namespace Ailu::Render
         _use_inline_ray_tracing = g_pGfxContext != nullptr && g_pGfxContext->IsInlineRayTracingSupported();
         _scene_rt_proxy = MakeScope<SceneRayTracingProxy>();
         _compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/Compute/surfel_placement.alasset");
+            "Shaders/hlsl/Compute/surfel_placement.alasset");
         if (_compute_shader != nullptr)
         {
             _grid_clear_kernel = _compute_shader->FindKernel("SurfelGridClearCS");
@@ -244,11 +244,11 @@ namespace Ailu::Render
             _migration_finalize_kernel = _compute_shader->FindKernel("SurfelMigrationFinalizeCS");
             _prepare_draw_args_kernel = _compute_shader->FindKernel("SurfelPrepareDrawArgsCS");
         }
-        _blue_noise_texture = ResourceMgr::Get().LoadAssetRef<Texture2D>(EnginePath::kEngineTexturePathW +
-                                                                         L"blue_noise.alasset");
+        _blue_noise_texture = ResourceMgr::Get().LoadAssetRef<Texture2D>(EnginePath::kEngineTexturePath +
+                                                                         "blue_noise.alasset");
 
         _lighting_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/ray_trace/surfel_lighting.alasset");
+            "Shaders/hlsl/ray_trace/surfel_lighting.alasset");
         if (_lighting_compute_shader != nullptr)
         {
             _lighting_update_kernel = _lighting_compute_shader->FindKernel("SurfelLightingUpdateCS");
@@ -259,9 +259,9 @@ namespace Ailu::Render
                 _lighting_compute_shader->DisableKeyword("AL_RAY_QUERY_DXR_INLINE");
         }
 
-        _disk_shader = ResourceMgr::Get().LoadAssetRef<Shader>(L"Shaders/hlsl/surfel_disk.alasset");
-        _coverage_debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>(L"Shaders/hlsl/surfel_coverage_debug.alasset");
-        _tile_grid_shader = ResourceMgr::Get().LoadAssetRef<Shader>(L"Shaders/hlsl/surfel_tile_grid.alasset");
+        _disk_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_disk.alasset");
+        _coverage_debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_coverage_debug.alasset");
+        _tile_grid_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_tile_grid.alasset");
         if (_disk_shader != nullptr)
             _disk_material = MakeRef<Material>(_disk_shader.get(), "Runtime/SurfelDisk");
         if (_coverage_debug_shader != nullptr)

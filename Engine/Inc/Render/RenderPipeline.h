@@ -132,6 +132,7 @@ namespace Ailu::Render
         void Render();
         // Configure before rendering starts; Editor keeps texture presentation by default.
         void SetWindowPresentation(bool enabled) { _present_to_window = enabled; }
+        void RequestWindowCapture(u64 session_id) { _window_capture_session.store(session_id); }
         virtual void Setup();
         void SetPreviewCamera(Camera *camera, RenderTexture *target);
         bool HasPreviewCamera() const { return _preview_camera != nullptr && _preview_target != nullptr; }
@@ -172,6 +173,7 @@ namespace Ailu::Render
         Vector<Scope<Renderer>> _renderers;
         Vector<RenderTexture *> _targets;
         bool _present_to_window = false;
+        std::atomic<u64> _window_capture_session = 0u;
         FrameResource *_cur_frame_res;
         FramePacket *_cur_frame_packet;
         Vector<RenderObject> _render_objs;

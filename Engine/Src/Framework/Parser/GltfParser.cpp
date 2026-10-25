@@ -215,11 +215,27 @@ namespace Ailu
             return out;
         }
 
-        WString ResolveDependencyPath(const WString &gltf_sys_path, const String &uri)
+        bool TryResolveDependencyPath(const WString &gltf_sys_path, const String &uri, WString &out_path)
         {
-            fs::path base_dir = fs::path(gltf_sys_path).parent_path();
-            fs::path resolved = (base_dir / fs::path(ToWChar(uri))).lexically_normal();
-            return PathUtils::FormatFilePath(resolved.wstring());
+            out_path.clear();
+            Path relative_path;
+            if (uri.empty() || !PathUtils::TryPathFromUtf8(StringView(uri.data(), uri.size()), relative_path) ||
+                relative_path.has_root_name() || relative_path.has_root_directory() || relative_path.has_root_path())
+            {
+                return false;
+            }
+
+            const Path base_dir = fs::absolute(Path(gltf_sys_path).parent_path()).lexically_normal();
+            const Path resolved = (base_dir / relative_path).lexically_normal();
+            const Path relative_to_base = resolved.lexically_relative(base_dir);
+            for (const auto &component : relative_to_base)
+            {
+                if (component == L"..")
+                    return false;
+            }
+
+            out_path = PathUtils::FormatFilePath(resolved.wstring());
+            return true;
         }
 
         Mat4 Multiply(const Mat4 &lhs, const Mat4 &rhs)
@@ -616,7 +632,13 @@ namespace Ailu
                 return {};
             }
 
-            return ToChar(ResolveDependencyPath(gltf_sys_path, image._uri));
+            WString resolved_path;
+            if (!TryResolveDependencyPath(gltf_sys_path, image._uri, resolved_path))
+            {
+                LOG_ERROR("glTF external image URI escapes the import directory or is not valid UTF-8: {}", image._uri);
+                return {};
+            }
+            return ToChar(resolved_path);
         }
 
         Mesh::ImportedMaterialInfo BuildMaterialInfo(
@@ -658,7 +680,12 @@ namespace Ailu
                 return true;
             }
 
-            const WString dependency_path = ResolveDependencyPath(gltf_sys_path, out_buffer._uri);
+            WString dependency_path;
+            if (!TryResolveDependencyPath(gltf_sys_path, out_buffer._uri, dependency_path))
+            {
+                LOG_ERROR("glTF buffer URI escapes the import directory or is not valid UTF-8: {}", out_buffer._uri);
+                return false;
+            }
             auto [file_data, file_size] = FileManager::ReadFile(dependency_path);
             if (file_data == nullptr)
             {
@@ -935,6 +962,16 @@ namespace Ailu
             collect_uris(document["images"]);
 
         return Vector<String>(unique_uris.begin(), unique_uris.end());
+    }
+
+    bool GltfParser::TryResolveExternalDependencyPath(const WString &sys_path, StringView uri, Path &out_path)
+    {
+        out_path.clear();
+        WString resolved_path;
+        if (!TryResolveDependencyPath(sys_path, String(uri), resolved_path))
+            return false;
+        out_path = Path(resolved_path);
+        return true;
     }
 
     void GltfParser::Parser(const WString &sys_path, const MeshImportSetting &import_setting)

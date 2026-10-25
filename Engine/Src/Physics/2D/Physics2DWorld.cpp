@@ -250,7 +250,8 @@ namespace Ailu
             shape_def.material.friction = std::max(shape._friction, 0.0f);
             shape_def.material.restitution = std::max(shape._restitution, 0.0f);
             shape_def.isSensor = shape._is_trigger;
-            shape_def.enableSensorEvents = shape._is_trigger;
+            // Box2D requires both the sensor and visitor shapes to enable sensor events.
+            shape_def.enableSensorEvents = true;
             shape_def.enableContactEvents = !shape._is_trigger;
             shape_def.enableCustomFiltering = true;
             shape_def.enablePreSolveEvents = !shape._is_trigger;

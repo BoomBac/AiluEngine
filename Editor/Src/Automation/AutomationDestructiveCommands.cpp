@@ -140,11 +140,9 @@ namespace Ailu
             if (asset == nullptr)
                 return {false, AutomationErrors::kAssetNotFound, "asset not found"};
 
-            const WString source = asset->_external_asset_path.empty() ? asset->_asset_path : asset->_external_asset_path;
-            const WString target_dir = std::filesystem::path(asset->_asset_path).parent_path().wstring();
-            ResourceMgr::Get().DeleteAsset(const_cast<Asset *>(asset));
-            ResourceMgr::Get().ImportResource(source, target_dir);
-            return {true, "", ""};
+            const bool succeeded = ResourceMgr::Get().ReimportAsset(const_cast<Asset *>(asset));
+            return succeeded ? EditorCommandResult{true, "", ""}
+                             : EditorCommandResult{false, AutomationErrors::kCommandFailed, "asset reimport failed"};
         }
 
         EditorCommandResult AssetReimportCommand::Undo(EditorCommandContext &)

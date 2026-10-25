@@ -25,7 +25,7 @@ namespace Ailu::RHI::DX12
         {
             Render::ShaderArtifactKey key;
             key._type = Render::EShaderArtifactType::kRayTracing;
-            key._source_path = ToChar(Render::NormalizeShaderDependencyPath(desc._filename));
+            key._source_path = ToChar(Render::NormalizeShaderDependencyPath(desc._filename.wstring()));
             key._variant_hash = variant_hash;
             key._backend = "dx12";
             Vector<Render::ShaderMacro> macros;
@@ -34,7 +34,7 @@ namespace Ailu::RHI::DX12
             macros.push_back({"SHADER_DXC", "1"});
             macros.push_back({"AL_SHADER_INTEROP_CBUFFER_AS_STRUCT", "1"});
             const auto packaged_interop = PathUtils::ResolveRelPath(
-                L"../ShaderInterop.h", PathUtils::Parent(desc._filename)).wstring();
+                L"../ShaderInterop.h", desc._filename.parent_path()).wstring();
             if (FileManager::Exist(packaged_interop))
                 macros.push_back({"AL_PACKAGE_SHADER_INTEROP", "1"});
             key._compile_config_hash = Render::HashCompileConfig(key._backend, desc._target, desc._compile_mode, macros);
@@ -95,7 +95,7 @@ namespace Ailu::RHI::DX12
                         artifact._reflection_blob.assign(
                             reflection, reflection + output._reflection_blob->GetBufferSize());
                         auto dependencies = Render::NormalizeShaderDependencyPaths(output._include_files);
-                        const auto source_path = Render::NormalizeShaderDependencyPath(desc._filename);
+                        const auto source_path = Render::NormalizeShaderDependencyPath(desc._filename.wstring());
                         dependencies.erase(source_path);
                         auto append_dependency = [&](const WString &path)
                         {
@@ -658,7 +658,7 @@ namespace Ailu::RHI::DX12
     {
         D3DShaderCompileDesc desc{};
         D3DShaderCompileOutput output;
-        desc._filename = _src_file_path;
+        desc._filename = Path(_src_file_path);
         desc._target = Render::RenderConstants::kLibModel_6_3;
         desc._is_load_cache = policy == Render::EShaderCompilePolicy::kUseArtifact;
         const auto variant_it = _variants.find(variant_hash);
@@ -669,7 +669,7 @@ namespace Ailu::RHI::DX12
         if (!LoadRayTracingLibrary(desc, variant_hash, output))
         {
             LOG_ERROR("RayTracingShader: failed to compile raytracing shader library: {} variant={}",
-                      ToChar(desc._filename), variant_hash);
+                      ToChar(desc._filename.wstring()), variant_hash);
             return false;
         }
 

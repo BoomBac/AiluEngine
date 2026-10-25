@@ -223,7 +223,7 @@ namespace Ailu::Render
                     auto cmd = CommandBufferPool::Get("FinalBlit");
                     {
                         PROFILE_BLOCK_GPU(cmd.get(), cmd->Name())
-                        auto blit_material = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+                        auto blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
                         const u16 pass_index = cam.UpsamplingFilter() == EUpsamplingFilter::kPoint ? 1u : 0u;
                         cmd->Blit(_rendering_data._camera_color_target_handle, cam.TargetTexture(), blit_material, pass_index);
                     }
@@ -251,7 +251,7 @@ namespace Ailu::Render
                         auto cmd = CommandBufferPool::Get("FinalBlit");
                         {
                             PROFILE_BLOCK_GPU(cmd.get(), cmd->Name())
-                            auto blit_material = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+                            auto blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
                             const u16 pass_index = cam.UpsamplingFilter() == EUpsamplingFilter::kPoint ? 1u : 0u;
                             cmd->Blit(g_pRenderTexturePool->Get(_rendering_data._camera_color_target_handle), cam.TargetTexture(), 0,
                                       dst_view_index, blit_material, pass_index);
@@ -546,8 +546,8 @@ namespace Ailu::Render
         ComputeShader::SetGlobalBuffer("_RasterAreaLights", _rendering_data._raster_area_light_buffer);
         Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, _cur_fs->GetSceneCB(s.HashCode()));
         Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _cur_fs->GetCameraCB(cam.HashCode()));
-        Shader::SetGlobalTexture("_LTC_Lut1", ResourceMgr::Get().Get<Texture2D>(L"Runtime/ltc_lut1"));
-        Shader::SetGlobalTexture("_LTC_Lut2", ResourceMgr::Get().Get<Texture2D>(L"Runtime/ltc_lut2"));
+        Shader::SetGlobalTexture("_LTC_Lut1", ResourceMgr::Get().Get<Texture2D>("Runtime/ltc_lut1"));
+        Shader::SetGlobalTexture("_LTC_Lut2", ResourceMgr::Get().Get<Texture2D>("Runtime/ltc_lut2"));
         ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, _cur_fs->GetSceneCB(s.HashCode()));
         ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _cur_fs->GetCameraCB(cam.HashCode()));
         {
@@ -1398,7 +1398,7 @@ namespace Ailu::Render
                     auto *dst = graph.Resolve<RenderTexture>(target_handle);
                     if (src == nullptr || dst == nullptr)
                         return;
-                    auto blit_material = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+                    auto blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
                     const u16 pass_index = point_sampling ? 1u : 0u;
                     if (output_view_index >= 0)
                         cmd->Blit(src, dst, 0, static_cast<u16>(output_view_index), blit_material, pass_index);

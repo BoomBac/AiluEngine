@@ -24,6 +24,7 @@ namespace Ailu
         kAppRender,
         kKeyPressed,
         kKeyReleased,
+        kTextInput,
         kMouseButtonPressed,
         kMouseButtonReleased,
         kMouseMoved,

@@ -73,7 +73,9 @@ namespace Ailu
         VolumetricFogPass::VolumetricFogPass()
         {
             _event = ERenderPassEvent::kAfterDeferedLighting;
-            _debug_material = MakeRef<Material>(ResourceMgr::Get().Load<Shader>(L"Shaders/hlsl/voxel_drawer.alasset").get(), "VolumeRayDebugLineMat");
+            _debug_material =
+                    MakeRef<Material>(ResourceMgr::Get().Load<Shader>("Shaders/hlsl/voxel_drawer.alasset").get(),
+                                      "VolumeRayDebugLineMat");
             _debug_material->SetVector("_GridNum", Vector4Int(8,8,8,0));
             _debug_material->SetFloat("_DebugExtinction", 0.0f);
         }
@@ -223,7 +225,7 @@ namespace Ailu
                 _volumetric_fog->SetTexture(_local_light_kernel, "_FogMedium", medium_texture);
                 _volumetric_fog->SetTexture(_local_light_kernel, "_VolumetricLight", cur_light);
                 _volumetric_fog->SetTexture(_local_light_kernel, "_BlueNoise",
-                    ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineTexturePathW + L"blue_noise.alasset"));
+                    ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset"));
                 if (spot_shadow_handle.IsValid())
                     _volumetric_fog->SetTexture(_local_light_kernel, "_AddLightShadowMaps",
                         graph.Resolve<Texture>(spot_shadow_handle));
@@ -354,7 +356,7 @@ namespace Ailu
         VolumetricFogCompositePass::VolumetricFogCompositePass() : RenderPass("VolumetricFog_Composite")
         {
             _event = ERenderPassEvent::kAfterSkybox;
-            auto shader = ResourceMgr::Get().Load<Shader>(L"Shaders/hlsl/volumetric_fog_composite.alasset");
+            auto shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/volumetric_fog_composite.alasset");
             _composite_material = MakeRef<Material>(shader.get(), "VolumetricFogComposite");
         }
 
@@ -400,8 +402,9 @@ namespace Ailu
             _composite_pass = MakeScope<VolumetricFogCompositePass>();
             _scratch_light_a = CreateLightTexture(_voxel_num, "VolumetricLightScratchA");
             _scratch_light_b = CreateLightTexture(_voxel_num, "VolumetricLightScratchB");
-            _volumetric_fog_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/volumetric_light.alasset");
-            _max_z_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/max_z.alasset");
+            _volumetric_fog_cs =
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/volumetric_light.alasset");
+            _max_z_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/max_z.alasset");
             _accum_texture = CreateAccumTexture(_voxel_num);
             _medium_texture = CreateLightTexture(_voxel_num, "VolumetricFogMedium");
             _volumetric_fog_cs->SetFloat("_FogDensity", _fog_density);
@@ -418,7 +421,7 @@ namespace Ailu
             _volumetric_fog_pass->_local_light_kernel = _volumetric_fog_cs->FindKernel("LocalLightInjection");
             _volumetric_fog_pass->_temporal_kernel = _volumetric_fog_cs->FindKernel("TemporalLighting");
             _volumetric_fog_pass->_light_integration_kernel = _volumetric_fog_cs->FindKernel("LightIntegration");
-            const auto blue_noise_path = EnginePath::kEngineTexturePathW + L"blue_noise.alasset";
+            const auto blue_noise_path = EnginePath::kEngineTexturePath + "blue_noise.alasset";
             auto *blue_noise = ResourceMgr::Get().Get<Texture2D>(blue_noise_path);
             _volumetric_fog_cs->SetTexture(_volumetric_fog_pass->_light_injection_kernel, "_BlueNoise", blue_noise);
             _volumetric_fog_pass->_voxel_num = _voxel_num;

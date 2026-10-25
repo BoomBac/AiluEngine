@@ -201,7 +201,7 @@ namespace Ailu::Render
         void RemoveTexture(const String &name);
         virtual void SetTexture(const String &name, Texture *texture);
         virtual void SetTexture(ShaderPropertyId property_id, Texture *texture);
-        virtual void SetTexture(const String &name, const WString &texture_path);
+        virtual void SetTexture(const String &name, const String &texture_path);
         virtual void SetTexture(const String &name, RTHandle texture);
         //标准材质纹理绑定，自动维护 _SamplerMask
         void SetTexture(ETextureUsage usage, Texture *tex);

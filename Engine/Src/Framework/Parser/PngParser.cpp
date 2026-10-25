@@ -117,8 +117,15 @@ namespace Ailu
     bool PngParser::LoadTextureData(const WString &sys_path, TextureLoadData &data)
     {
 		int x, y;
-        String sys_path_n = ToChar(sys_path);
-        u8 *raw_data = stbi_load(sys_path_n.data(), &x, &y, nullptr, 4);
+        FILE *source_file = nullptr;
+        if (sys_path.find(L'\0') != WString::npos ||
+            _wfopen_s(&source_file, sys_path.c_str(), L"rb") != 0 || source_file == nullptr)
+        {
+            LOG_ERROR(L"PngParser::LoadTextureData: Cannot open {}", sys_path);
+            return false;
+        }
+        u8 *raw_data = stbi_load_from_file(source_file, &x, &y, nullptr, 4);
+        fclose(source_file);
         if (raw_data != nullptr)
         {
             const size_t data_size = static_cast<size_t>(x) * static_cast<size_t>(y) * 4u;
@@ -132,7 +139,7 @@ namespace Ailu
         }
         else
         {
-            LOG_ERROR("PngParser::LoadTextureData: Load {} failed: {}", sys_path_n, stbi_failure_reason());
+            LOG_ERROR(L"PngParser::LoadTextureData: Load {} failed: {}", sys_path, ToWChar(stbi_failure_reason()));
             return false;
         }
     }

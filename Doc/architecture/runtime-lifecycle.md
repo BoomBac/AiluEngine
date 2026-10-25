@@ -226,3 +226,13 @@ Static access required:
 
 During shutdown, Application disables event handling before releasing layers and runtime services. OnEvent checks this
 flag before platform/layer dispatch, since DestroyWindow can synchronously emit events after LayerStack destruction.
+
+Player owns its RenderPipeline. After stopping render submission, Player waits for GPU completion
+before deleting that pipeline and its renderers/features. Application's subsequent shutdown wait is
+still retained; it does not authorize releasing Player-owned GPU resources before the earlier wait.
+
+The main Win32 window consumes WM_CLOSE as an application exit request and keeps its HWND alive. Runtime graphics
+shutdown releases GPU/swapchain state before the owned window reaches WinWindow::Shutdown and DestroyWindow.
+WM_DESTROY remains the actual destruction notification/fallback. Application's event-handling gate suppresses repeated
+close notifications during teardown. Secondary windows retain the default WM_CLOSE behavior. Destroying the main HWND
+before GPU drain can stall queue completion when the PIX GPU Capturer is loaded.

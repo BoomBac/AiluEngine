@@ -46,11 +46,11 @@ namespace Ailu
         };
 
         // 逻辑路径辅助函数，供 AssetBrowser / AssetBrowserOperations 共用。
-        WString FormatLogicalAssetPath(WString path);
-        WString NormalizeLogicalPathWithoutTrailingSlash(const WString &path);
-        WString NormalizeLogicalDirectoryPath(const WString &path);
-        WString StripLogicalAssetPathScheme(const WString &path);
-        WString AppendChildAssetPath(const WString &directory_asset_path, const WString &file_name);
+        String FormatLogicalAssetPath(String path);
+        String NormalizeLogicalPathWithoutTrailingSlash(const String &path);
+        String NormalizeLogicalDirectoryPath(const String &path);
+        String StripLogicalAssetPathScheme(const String &path);
+        String AppendChildAssetPath(const String &directory_asset_path, const String &file_name);
 
         class AssetBrowserContent
         {
@@ -67,9 +67,9 @@ namespace Ailu
 
             EAssetDomain GetDomain(const fs::path &path) const;
 
-            WString GetAssetDirectory(const fs::path &path) const;
+            String GetAssetDirectory(const fs::path &path) const;
 
-            Vector<Asset *> CollectAssetsUnderDirectory(const WString &directory_asset_path) const;
+            Vector<Asset *> CollectAssetsUnderDirectory(const String &directory_asset_path) const;
         };
 
         class DirectoryTreeDataSource final : public UI::ITreeViewDataSource
@@ -103,7 +103,7 @@ namespace Ailu
             UI::TreeItemId _next_id = 1u;
             Vector<UI::TreeItemId> _roots;
             HashMap<UI::TreeItemId, DirectoryNode> _nodes;
-            HashMap<WString, UI::TreeItemId> _path_to_id;
+            HashMap<Path, UI::TreeItemId> _path_to_id;
         };
     }// namespace Editor
 }// namespace Ailu

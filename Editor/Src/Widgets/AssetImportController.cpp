@@ -110,7 +110,7 @@ namespace Ailu
             {
                 _progress.SetMessage("Importing: " + ToChar(fs::path(item._sys_path).filename().wstring()));
                 success = _import_resource ? _import_resource(item._sys_path, item._target_directory.wstring(), setting) :
-                    ResourceMgr::Get().ImportResource(item._sys_path, item._target_directory.wstring(), setting) != nullptr;
+                    ResourceMgr::Get().ImportResource(item._sys_path, item._target_directory, setting) != nullptr;
                 if (!success) _last_error = "No resource produced: " + ToChar(fs::path(item._sys_path).filename().wstring());
             }
             catch (const std::exception &error) { _last_error = error.what(); LOG_ERROR("Asset import: {}", error.what()); }

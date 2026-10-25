@@ -42,6 +42,59 @@ namespace Ailu
                 return brush;
             }
 
+            bool IsUtf8Continuation(unsigned char value)
+            {
+                return (value & 0xC0u) == 0x80u;
+            }
+
+            u32 ClampUtf8Boundary(StringView text, u32 offset)
+            {
+                offset = std::min<u32>(offset, static_cast<u32>(text.size()));
+                while (offset > 0u && offset < text.size() && IsUtf8Continuation(static_cast<unsigned char>(text[offset])))
+                    --offset;
+                return offset;
+            }
+
+            u32 PreviousUtf8Boundary(StringView text, u32 offset)
+            {
+                offset = ClampUtf8Boundary(text, offset);
+                if (offset == 0u)
+                    return 0u;
+                --offset;
+                while (offset > 0u && IsUtf8Continuation(static_cast<unsigned char>(text[offset])))
+                    --offset;
+                return offset;
+            }
+
+            u32 NextUtf8Boundary(StringView text, u32 offset)
+            {
+                offset = ClampUtf8Boundary(text, offset);
+                while (offset < text.size() && IsUtf8Continuation(static_cast<unsigned char>(text[offset])))
+                    ++offset;
+                if (offset < text.size())
+                    ++offset;
+                while (offset < text.size() && IsUtf8Continuation(static_cast<unsigned char>(text[offset])))
+                    ++offset;
+                return offset;
+            }
+
+            u32 Utf8BoundaryAt(StringView text, u32 boundary_index)
+            {
+                u32 offset = 0u;
+                for (u32 index = 0u; index < boundary_index && offset < text.size(); ++index)
+                    offset = NextUtf8Boundary(text, offset);
+                return offset;
+            }
+
+            u32 Utf8BoundaryIndex(StringView text, u32 offset)
+            {
+                offset = ClampUtf8Boundary(text, offset);
+                u32 index = 0u;
+                for (u32 cursor = 0u; cursor < offset; ++index)
+                    cursor = NextUtf8Boundary(text, cursor);
+                return index;
+            }
+
         }
 
 #pragma region Button
@@ -1044,6 +1097,13 @@ namespace Ailu
                 KeepCursorVisible();
             };
             SetContent(content);
+            OnTextInput() += [this](UIEvent &e)
+            {
+                if (!IsFocused() || e._text.empty())
+                    return;
+                InsertText(e._text);
+                e._is_handled = true;
+            };
             OnKeyDown() += [this](UIEvent &e)
             {
                 if (!IsFocused())
@@ -1095,8 +1155,9 @@ namespace Ailu
                     }
                     else if (_cursor_pos > 0 && !new_content.empty())
                     {
-                        new_content.erase(_cursor_pos - 1, 1);
-                        _cursor_pos--;
+                        const u32 previous_pos = PreviousUtf8Boundary(new_content, _cursor_pos);
+                        new_content.erase(previous_pos, _cursor_pos - previous_pos);
+                        _cursor_pos = previous_pos;
                         content_changed = true;
                     }
                     if (content_changed)
@@ -1116,7 +1177,8 @@ namespace Ailu
                     }
                     else if (_cursor_pos < new_content.size() && !new_content.empty())
                     {
-                        new_content.erase(_cursor_pos, 1);
+                        const u32 next_pos = NextUtf8Boundary(new_content, _cursor_pos);
+                        new_content.erase(_cursor_pos, next_pos - _cursor_pos);
                         content_changed = true;
                     }
                     if (content_changed)
@@ -1132,7 +1194,7 @@ namespace Ailu
                         if (!has_selection)
                             _select_start = _cursor_pos;
                         if (_cursor_pos > 0)
-                            _cursor_pos--;
+                            _cursor_pos = PreviousUtf8Boundary(_content, _cursor_pos);
                         _select_end = _cursor_pos;
                     }
                     else if (has_selection)
@@ -1142,9 +1204,7 @@ namespace Ailu
                         ClearSelection();
                     }
                     else if (_cursor_pos > 0)
-                    {
-                        _cursor_pos--;
-                    }
+                        _cursor_pos = PreviousUtf8Boundary(_content, _cursor_pos);
                 }
                 else if (e._key_code == EKey::kRIGHT)
                 {
@@ -1155,7 +1215,7 @@ namespace Ailu
                         if (!has_selection)
                             _select_start = _cursor_pos;
                         if (_cursor_pos < _content.size())
-                            _cursor_pos++;
+                            _cursor_pos = NextUtf8Boundary(_content, _cursor_pos);
                         _select_end = _cursor_pos;
                     }
                     else if (has_selection)
@@ -1164,9 +1224,7 @@ namespace Ailu
                         ClearSelection();
                     }
                     else if (_cursor_pos < _content.size())
-                    {
-                        _cursor_pos++;
-                    }
+                        _cursor_pos = NextUtf8Boundary(_content, _cursor_pos);
                 }
                 else if (e._key_code == EKey::kRETURN)
                 {
@@ -1186,8 +1244,8 @@ namespace Ailu
                 }
                 else
                 {
-                    char c = ToChar(Input::GetCharFromKeyCode((EKey)e._key_code))[0];
-                    if (c != '\0')
+                    String text = ToChar(Input::GetCharFromKeyCode((EKey)e._key_code));
+                    if (!text.empty())
                     {
                         String new_content = _content;
                         if (has_selection)
@@ -1198,14 +1256,14 @@ namespace Ailu
                             ClearSelection();
                         }
 
-                        new_content.insert(_cursor_pos, 1, c);
-                        _cursor_pos++;
+                        new_content.insert(_cursor_pos, text);
+                        _cursor_pos += static_cast<u32>(text.size());
                         SetContent(new_content);
                         CommitEdit(false);
                     }
                 }
 
-                _cursor_pos = std::clamp<u32>(_cursor_pos, 0, (u32) _content.size());
+                _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
                 KeepCursorVisible();
             };
 
@@ -1394,6 +1452,26 @@ namespace Ailu
                 _on_content_changed_delegate.Invoke(content);
         }
 
+        void InputBlock::InsertText(const String &text)
+        {
+            if (text.empty())
+                return;
+            String new_content = _content;
+            const u32 begin = std::min(_select_start, _select_end);
+            const u32 end = std::max(_select_start, _select_end);
+            if (begin != end)
+            {
+                new_content.erase(begin, end - begin);
+                _cursor_pos = begin;
+            }
+            new_content.insert(_cursor_pos, text);
+            _cursor_pos += static_cast<u32>(text.size());
+            _cursor_pos = ClampUtf8Boundary(new_content, _cursor_pos);
+            ClearSelection();
+            SetContent(new_content);
+            CommitEdit(false);
+        }
+
         void InputBlock::SelectAllText()
         {
             _select_start = 0u;
@@ -1463,8 +1541,8 @@ namespace Ailu
             if (IsFocused() && _select_start != _select_end && !_cursor_offsets.empty())
             {
                 const u32 max_offset_index = static_cast<u32>(_cursor_offsets.size() - 1u);
-                const u32 select_start = std::min(std::min(_select_start, _select_end), max_offset_index);
-                const u32 select_end = std::min(std::max(_select_start, _select_end), max_offset_index);
+                const u32 select_start = std::min(Utf8BoundaryIndex(_content, _select_start), max_offset_index);
+                const u32 select_end = std::min(Utf8BoundaryIndex(_content, _select_end), max_offset_index);
                 f32 start_offset = select_start == 0u ? 0.0f : _cursor_offsets[select_start];
                 f32 end_offset = select_end == 0u ? 0.0f : _cursor_offsets[select_end];
                 UIBrush selection;
@@ -1477,7 +1555,8 @@ namespace Ailu
                                 (f32) _cursor_visible);
             if (IsFocused() && !_is_selecting && !_cursor_offsets.empty())
             {
-                const u32 cursor_pos = std::min(_cursor_pos, static_cast<u32>(_cursor_offsets.size() - 1u));
+                const u32 cursor_pos = std::min(Utf8BoundaryIndex(_content, _cursor_pos),
+                                                static_cast<u32>(_cursor_offsets.size() - 1u));
                 r.DrawQuad({_content_rect.x + (cursor_pos == 0u ? 1.0f : _cursor_offsets[cursor_pos]), caret_y,
                             _resolved_style._caret_width, caret_height}, _matrix, caret);
             }
@@ -1502,11 +1581,13 @@ namespace Ailu
             _cursor_offsets.push_back(1.0f);
             EnsureStyleResolved();
             f32 font_height = _resolved_style._font_size;
-            for (u64 i = 0; i < _content.size(); i++)
+            for (u32 i = 0u; i < _content.size();)
             {
-                Vector2f size = TextRenderer::CalculateTextSize(_content.substr(0u, i + 1), (u16)font_height);
+                i = NextUtf8Boundary(_content, i);
+                Vector2f size = TextRenderer::CalculateTextSize(_content.substr(0u, i), (u16)font_height);
                 _cursor_offsets.push_back(size.x + 1.0f);
             }
+            _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
             _text_rect_size = TextRenderer::CalculateTextSize(_content, (u16) font_height);
             _is_numeric = StringUtils::IsNumeric(_content);
             _select_start = _select_end = _cursor_pos;
@@ -1523,7 +1604,7 @@ namespace Ailu
             if (local_x <= _cursor_offsets.front())
                 return 0u;
             if (local_x >= _cursor_offsets.back())
-                return static_cast<u32>(_cursor_offsets.size() - 1u);
+                return static_cast<u32>(_content.size());
             // 找到第一个 >= localX 的位置（右候选）
             auto it = std::lower_bound(_cursor_offsets.begin(), _cursor_offsets.end(), local_x);
             u64 hi = static_cast<u64>(std::distance(_cursor_offsets.begin(), it));
@@ -1536,7 +1617,8 @@ namespace Ailu
 
             // 选离鼠标最近的索引；相等时选择左边（<=），
             // 如果想偏向右边，把 <= 改成 <。
-            return ((local_x - left) <= (right - local_x)) ? static_cast<u32>(lo) : static_cast<u32>(hi);
+            const u32 boundary_index = ((local_x - left) <= (right - local_x)) ? static_cast<u32>(lo) : static_cast<u32>(hi);
+            return Utf8BoundaryAt(_content, boundary_index);
         }
 
         void InputBlock::CommitEdit(bool is_finish_edit)

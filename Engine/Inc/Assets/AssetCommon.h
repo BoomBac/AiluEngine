@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Common/Path.h"
 #include "AssetArtifact.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Core/ReflectionMacros.h"
@@ -55,11 +56,11 @@ namespace Ailu
     struct AILU_API AssetLoadContext
     {
         class ResourceMgr *_resource_mgr = nullptr;
-        WString _asset_path;
-        WString _system_path;
+        String _asset_path;
+        Path _system_path;
         const ImportSetting *_import_setting = nullptr;
         DerivedDataCache *_derived_data_cache = nullptr;
-        WString _runtime_payload_path;
+        Path _runtime_payload_path;
         AssetArtifactKey _runtime_artifact_key;
         bool _has_runtime_payload = false;
         // Reload consumes an existing artifact when its key matches. Manual reimport skips that
@@ -70,8 +71,8 @@ namespace Ailu
     struct AILU_API AssetSaveContext
     {
         class ResourceMgr *_resource_mgr = nullptr;
-        WString _asset_path;
-        WString _system_path;
+        String _asset_path;
+        Path _system_path;
         const Asset *_asset = nullptr;
     };
 

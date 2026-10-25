@@ -277,6 +277,7 @@ namespace Ailu
             void RenderImpl(UIRenderer &r) final;
             void FillCursorOffsetTable();
             u32 IndexFromMouseX(f32 x);
+            void InsertText(const String &text);
             void ClearSelection(){_select_start = _select_end = _cursor_pos;}
             void KeepCursorVisible();
             void CommitEdit(bool is_finish_edit = true);

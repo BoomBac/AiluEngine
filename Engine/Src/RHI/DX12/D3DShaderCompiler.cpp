@@ -119,7 +119,7 @@ namespace Ailu
                 }
                 else
                 {
-                    candidate_path = ResourceMgr::GetResSysPath(search_path) + include_path;
+                    candidate_path = (ResourceMgr::GetResSysPath(ToChar(search_path)) / Path(include_path)).wstring();
                 }
 
                 if (try_use_path(candidate_path))
@@ -409,24 +409,26 @@ namespace Ailu
         bool CompileDxcStage(const D3DShaderCompileDesc &desc, D3DShaderCompileOutput &output)
         {
             const bool needs_entry_point = NeedsEntryPoint(desc);
+            const WString filename = desc._filename.wstring();
             auto &context = GetThreadDxcCompilerContext();
             if (!context.IsValid())
             {
-                LOG_ERROR(L"DXC context creation failed for shader {}", desc._filename);
+                LOG_ERROR(L"DXC context creation failed for shader {}", filename);
                 return false;
             }
             auto *utils = context.Utils();
             auto *compiler = context.Compiler();
 
-            auto base_path = std::filesystem::path(desc._filename).parent_path().wstring();
+            const auto base_path = desc._filename.parent_path().wstring();
             auto *include = AL_NEW_TAG(EMemoryTag::kRenderer, DxcIncludeHandlerEx, utils);
-            include->_cur_source_file_path = desc._filename;
+            include->_cur_source_file_path = filename;
 
             ComPtr<IDxcBlobEncoding> source;
-            if (FAILED(utils->LoadFile(desc._filename.c_str(), nullptr, &source)) || source == nullptr)
+            const HRESULT load_hr = utils->LoadFile(desc._filename.c_str(), nullptr, &source);
+            if (FAILED(load_hr) || source == nullptr)
             {
                 include->Release();
-                LOG_ERROR(L"DXC source load failed for shader {}", desc._filename);
+                LOG_ERROR(L"DXC source load failed for shader {}", filename);
                 return false;
             }
 
@@ -436,7 +438,7 @@ namespace Ailu
             src.Encoding = DXC_CP_UTF8;
 
             std::vector<LPCWSTR> args;
-            auto source_name_w = desc._filename;
+            auto source_name_w = filename;
             auto entry_point_w = ToWChar(desc._entry_point);
             auto target_w = ToWChar(desc._target);
             args.push_back(source_name_w.c_str());
@@ -469,7 +471,8 @@ namespace Ailu
                 define_strings.emplace_back(def_name + L"=" + (kw.Definition ? ToWChar(kw.Definition) : L"1"));
             }
             define_strings.emplace_back(L"SHADER_DXC=1");
-            const WString packaged_shader_interop = PathUtils::ResolveRelPath(L"../ShaderInterop.h", PathUtils::Parent(desc._filename)).wstring();
+            const WString packaged_shader_interop =
+                PathUtils::ResolveRelPath(L"../ShaderInterop.h", desc._filename.parent_path()).wstring();
             if (FileManager::Exist(packaged_shader_interop))
             {
                 define_strings.emplace_back(L"AL_PACKAGE_SHADER_INTEROP=1");
@@ -507,7 +510,7 @@ namespace Ailu
             hr = result->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(shader_blob.GetAddressOf()), nullptr);
             if (FAILED(hr) || !CopyDxcBlob(shader_blob.Get(), output._byte_code))
             {
-                LOG_ERROR(L"DXC object extraction failed for shader {}", desc._filename);
+                LOG_ERROR(L"DXC object extraction failed for shader {}", filename);
                 return false;
             }
             ComPtr<IDxcBlob> reflection_blob;
@@ -525,7 +528,7 @@ namespace Ailu
             }
             else
             {
-                LOG_WARNING(L"DXC generate reflection failed for shader {}", desc._filename);
+                LOG_WARNING(L"DXC generate reflection failed for shader {}", filename);
             }
 
             if (desc._compile_mode == Render::EShaderCompileMode::kDebug)
@@ -544,14 +547,15 @@ namespace Ailu
 
         bool CreateFromFileFXC(const D3DShaderCompileDesc &desc, D3DShaderCompileOutput &output)
         {
+            const WString filename = desc._filename.wstring();
             if (IsDxrLibraryTarget(desc._target) || desc._skip_entry_point || desc._entry_point.empty())
             {
-                LOG_ERROR(L"FXC does not support DXR library compilation for shader {}", desc._filename);
+                LOG_ERROR(L"FXC does not support DXR library compilation for shader {}", filename);
                 return false;
             }
 
             D3DShaderInclude include;
-            include._cur_source_file_path = desc._filename;
+            include._cur_source_file_path = filename;
             ID3DBlob *pErrorBlob = nullptr;
             UINT compileFlags = desc._compile_mode == Render::EShaderCompileMode::kDebug
                 ? D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION | D3DCOMPILE_DEBUG_NAME_FOR_SOURCE : 0u;
@@ -565,7 +569,7 @@ namespace Ailu
                 while (std::getline(iss, line))
                 {
                     if (line.find("ERROR") != line.npos || line.find("error") != line.npos)
-                        LOG_ERROR("{} when compile shader {}", line, ToChar(desc._filename));
+                        LOG_ERROR("{} when compile shader {}", line, ToChar(filename));
                 }
                 pErrorBlob->Release();
             }
@@ -585,7 +589,7 @@ namespace Ailu
                                bool is_load_cache, Render::EShaderCompileMode compile_mode)
         {
             D3DShaderCompileOutput output;
-            if (!CreateFromFileDXC(D3DShaderCompileDesc{filename, entryPoint, target, keywords, is_load_cache, false, compile_mode}, output))
+            if (!CreateFromFileDXC(D3DShaderCompileDesc{Path(filename), entryPoint, target, keywords, is_load_cache, false, compile_mode}, output))
                 return false;
 
             p_blob = output._byte_code;
@@ -600,7 +604,7 @@ namespace Ailu
                                bool is_load_cache)
         {
             D3DShaderCompileOutput output;
-            if (!CreateFromFileFXC(D3DShaderCompileDesc{filename, entryPoint, target, keywords, is_load_cache, false}, output))
+            if (!CreateFromFileFXC(D3DShaderCompileDesc{Path(filename), entryPoint, target, keywords, is_load_cache, false}, output))
                 return false;
 
             p_blob = output._byte_code;

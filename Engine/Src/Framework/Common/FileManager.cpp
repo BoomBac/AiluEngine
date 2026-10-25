@@ -5,11 +5,12 @@
 
 namespace Ailu
 {
-    void FileManager::CreateDirectory(const WString &dir_name)
+    void FileManager::CreateDirectory(const Path &dir_name)
     {
         fs::create_directories(dir_name);
     }
-    void FileManager::DeleteDirectory(const WString &dir_name)
+
+    void FileManager::DeleteDirectory(const Path &dir_name)
     {
         try
         {
@@ -20,23 +21,24 @@ namespace Ailu
             LOG_WARNING(e.what());
         }
     }
-    void FileManager::RenameDirectory(const WString &old_name, const WString &new_name)
+
+    void FileManager::RenameDirectory(const Path &old_name, const Path &new_name)
     {
         fs::rename(fs::path(old_name), fs::path(new_name));
     }
-    bool FileManager::CopyFile(const WString &src_file, const WString &dest_file)
+
+    bool FileManager::CopyFile(const Path &src_file, const Path &dest_file)
     {
-        if (PathUtils::FormatFilePath(src_file) == PathUtils::FormatFilePath(dest_file))
+        if (src_file == dest_file)
             return true;
         try
         {
-            if (!FileManager::Exist(src_file))
+            if (!Exist(src_file))
             {
-                LOG_ERROR(L"CopyFile: Path {} not exist on the disk!", src_file);
+                LOG_ERROR(L"CopyFile: Path {} not exist on the disk!", src_file.wstring());
                 return false;
             }
             fs::copy_file(src_file, dest_file, fs::copy_options::overwrite_existing);
-            LOG_INFO("File copied successfully.");
             return true;
         }
         catch (const std::filesystem::filesystem_error &e)
@@ -45,15 +47,16 @@ namespace Ailu
             return false;
         }
     }
-    bool FileManager::CopyDirectory(const WString &src_file, const WString &dest_file, bool recursive)
+
+    bool FileManager::CopyDirectory(const Path &src_file, const Path &dest_file, bool recursive)
     {
-        if (PathUtils::FormatFilePath(src_file) == PathUtils::FormatFilePath(dest_file))
+        if (src_file == dest_file)
             return true;
         try
         {
-            if (!FileManager::Exist(src_file))
+            if (!Exist(src_file))
             {
-                LOG_ERROR(L"CopyDirectory: Path {} not exist on the disk!", src_file);
+                LOG_ERROR(L"CopyDirectory: Path {} not exist on the disk!", src_file.wstring());
                 return false;
             }
             auto flag = fs::copy_options::overwrite_existing;
@@ -62,7 +65,6 @@ namespace Ailu
                 flag |= fs::copy_options::recursive;
             }
             fs::copy(src_file, dest_file, flag);
-            LOG_INFO("Directory copied successfully.");
             return true;
         }
         catch (const std::filesystem::filesystem_error &e)
@@ -71,7 +73,8 @@ namespace Ailu
             return false;
         }
     }
-    bool FileManager::Exist(const WString &path)
+
+    bool FileManager::Exist(const Path &path)
     {
         return fs::exists(path);
     }
@@ -85,77 +88,38 @@ namespace Ailu
             SetCurPath(s_cur_path);
         }
     }
-    void FileManager::SetCurPath(const fs::path &path)
+    void FileManager::SetCurPath(const Path &path)
     {
         s_cur_path = path;
-        fs::directory_entry cur_entry(path);
-        if (cur_entry.is_directory())
-        {
-            s_cur_dir_str = path.wstring();
-            PathUtils::FormatFilePathInPlace(s_cur_dir_str);
-            s_cur_path_str = s_cur_dir_str;
-        }
-        else
-        {
-            s_cur_dir_str = path.parent_path().wstring();
-            PathUtils::FormatFilePathInPlace(s_cur_dir_str);
-            s_cur_path_str = path.wstring();
-            PathUtils::FormatFilePathInPlace(s_cur_path_str);
-        }
     }
 
-    bool FileManager::CreateFile(const WString &sys_path, bool override)
+    bool FileManager::CreateFile(const Path &sys_path, bool override)
     {
         fs::path p(sys_path);
         if (fs::exists(p) && !override)
         {
-            LOG_WARNING(L"CreateFile: File {} already exist!", sys_path);
+            LOG_WARNING(L"CreateFile: File {} already exist!", sys_path.wstring());
             return false;
         }
         if (!p.parent_path().empty() && !fs::exists(p.parent_path()))
         {
             CreateDirectory(p.parent_path());
         }
-        std::wofstream out_file(sys_path);
+        std::ofstream out_file(sys_path, std::ios::binary | std::ios::trunc);
         AL_ASSERT(out_file.is_open());
         out_file.close();
         return true;
     }
-    bool FileManager::WriteFile(const WString &sys_path, bool append, const WString &data)
+
+    bool FileManager::WriteFile(const Path &sys_path, bool append, const String &data)
     {
         fs::path p(sys_path);
         if (!fs::exists(p))
         {
-            LOG_WARNING(L"WriteFile: File {} not exist!", sys_path);
-            return false;
-        }
-        std::wofstream out_asset_file(sys_path, append ? std::ios::app : std::ios::trunc);
-        if (!out_asset_file.is_open())
-        {
-            if (out_asset_file.fail())
+            if (!p.parent_path().empty() && !fs::exists(p.parent_path()))
             {
-                std::cerr << "Failed to open file: Format error or file doesn't exist" << std::endl;
+                CreateDirectory(p.parent_path());
             }
-            else if (out_asset_file.bad())
-            {
-                std::cerr << "Failed to open file: Unrecoverable error occurred" << std::endl;
-            }
-            else
-            {
-                std::cerr << "Failed to open file: Unknown reason" << std::endl;
-            }
-        }
-        out_asset_file << data;
-        out_asset_file.close();
-        return true;
-    }
-    bool FileManager::WriteFile(const WString &sys_path, bool append, const String &data)
-    {
-        fs::path p(sys_path);
-        if (!fs::exists(p))
-        {
-            FileManager::CreateFile(sys_path, true);
-            LOG_WARNING(L"WriteFile: File {} not exist! create it", sys_path);
         }
         std::ofstream out_asset_file(sys_path, append ? std::ios::app : std::ios::trunc);
         if (!out_asset_file.is_open())
@@ -177,13 +141,16 @@ namespace Ailu
         out_asset_file.close();
         return true;
     }
-    bool FileManager::WriteFile(const WString &sys_path, bool append, const u8 *data, u64 data_size)
+
+    bool FileManager::WriteFile(const Path &sys_path, bool append, const u8 *data, u64 data_size)
     {
         fs::path p(sys_path);
         if (!fs::exists(p))
         {
-            FileManager::CreateFile(sys_path, true);
-            LOG_WARNING(L"WriteFile: File {} not exist! create it", sys_path);
+            if (!p.parent_path().empty() && !fs::exists(p.parent_path()))
+            {
+                CreateDirectory(p.parent_path());
+            }
         }
         auto flag = std::ios::trunc | std::ios::binary;
         std::ofstream out_asset_file(sys_path, append ? flag | std::ios::app : flag);
@@ -191,31 +158,13 @@ namespace Ailu
         out_asset_file.close();
         return true;
     }
-    bool FileManager::ReadFile(const WString &sys_path, WString &data)
+
+    bool FileManager::ReadFile(const Path &sys_path, String &data)
     {
         fs::path p(sys_path);
         if (!fs::exists(p))
         {
-            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path);
-            return false;
-        }
-        std::wifstream in_file(sys_path, std::ios::in);
-        AL_ASSERT(in_file.is_open());
-        WString line;
-        while (std::getline(in_file, line))
-        {
-            data += line;
-            data += L"\n";
-        }
-        in_file.close();
-        return true;
-    }
-    bool FileManager::ReadFile(const WString &sys_path, String &data)
-    {
-        fs::path p(sys_path);
-        if (!fs::exists(p))
-        {
-            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path);
+            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path.wstring());
             return false;
         }
         std::ifstream in_file(sys_path, std::ios::in);
@@ -229,12 +178,13 @@ namespace Ailu
         in_file.close();
         return true;
     }
-    bool FileManager::ReadFile(const WString &sys_path, std::stringstream &ss)
+
+    bool FileManager::ReadFile(const Path &sys_path, std::stringstream &ss)
     {
         fs::path p(sys_path);
         if (!fs::exists(p))
         {
-            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path);
+            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path.wstring());
             return false;
         }
         std::ifstream in_file(sys_path, std::ios::in);
@@ -243,12 +193,13 @@ namespace Ailu
         in_file.close();
         return true;
     }
-    bool FileManager::ReadFile(const WString &sys_path, u8 *data, u64 data_start, u64 data_size)
+
+    bool FileManager::ReadFile(const Path &sys_path, u8 *data, u64 data_start, u64 data_size)
     {
         fs::path p(sys_path);
         if (!fs::exists(p))
         {
-            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path);
+            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path.wstring());
             return false;
         }
         std::ifstream in_file(sys_path, std::ios::binary);
@@ -259,20 +210,21 @@ namespace Ailu
         in_file.read(reinterpret_cast<char *>(data), data_size == -1 ? (u64) file_size : data_size);
         if (in_file.fail())
         {
-            LOG_ERROR(L"Failed to read file {} at position {}!", sys_path, data_start);
+            LOG_ERROR(L"Failed to read file {} at position {}!", sys_path.wstring(), data_start);
             in_file.close();
             return false;
         }
         in_file.close();
         return true;
     }
-    std::tuple<u8 *, u64> FileManager::ReadFile(const WString &sys_path, u64 data_start, u64 data_size)
+
+    std::tuple<u8 *, u64> FileManager::ReadFile(const Path &sys_path, u64 data_start, u64 data_size)
     {
         fs::path p(sys_path);
         u64 file_byte_size = -1;
         if (!fs::exists(p))
         {
-            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path);
+            LOG_ERROR(L"ReadFile: File {} not exist!", sys_path.wstring());
             return std::tuple<u8 *, u64>(nullptr, -1);
         }
         std::ifstream in_file(sys_path, std::ios::binary);
@@ -286,13 +238,14 @@ namespace Ailu
         in_file.close();
         if (in_file.fail())
         {
-            LOG_ERROR(L"Failed to read file {} at position {}!", sys_path, data_start);
+            LOG_ERROR(L"Failed to read file {} at position {}!", sys_path.wstring(), data_start);
             AL_FREE(read_data);
             return std::tuple<u8 *, u64>(nullptr, -1);
         }
         return std::tuple<u8 *, u64>(read_data, file_byte_size);
     }
-    bool FileManager::IsFileNewer(const WString &a, const WString &b)
+
+    bool FileManager::IsFileNewer(const Path &a, const Path &b)
     {
         try
         {

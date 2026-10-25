@@ -469,7 +469,7 @@ int WINAPI WinMain(
             report_path = startup_batch._report_path;
     }
     if (!scene_path.empty())
-        context._scene_path = scene_path;
+        context._scene_path = ToChar(scene_path);
 
     if (profile_capture && !Profiler::IsEngineProfilerEnabled())
     {

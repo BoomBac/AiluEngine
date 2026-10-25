@@ -81,20 +81,20 @@ namespace Ailu
     class AILU_API LogMessage
     {
     public:
-        static std::wstring LogLevelToString(ELogLevel level)
+        static String LogLevelToString(ELogLevel level)
         {
             switch (level)
             {
                 case ELogLevel::kInfo:
-                    return L"INFO";
+                    return "INFO";
                 case ELogLevel::kWarning:
-                    return L"WARNING";
+                    return "WARNING";
                 case ELogLevel::kError:
-                    return L"ERROR";
+                    return "ERROR";
                 case ELogLevel::kFatal:
-                    return L"FATAL";
+                    return "FATAL";
                 default:
-                    return L"UNKNOWN";
+                    return "UNKNOWN";
             }
         }
         LogMessage(ELogLevel level, const std::string &message, const std::string &file, int line,
@@ -103,12 +103,12 @@ namespace Ailu
                    const std::string &function, ELogModule module = ELogModule::kGeneral);
         /// @brief 只包含线程名称，日志级别和内容
         /// @return 
-        std::wstring ToString() const;
+        String ToString() const;
         /// @brief 包含时间，线程名称，日志级别，文件名，行号，函数名和内容
-        std::wstring ToDetailString() const;
+        String ToDetailString() const;
     public:
         ELogLevel _level;
-        std::wstring _message;
+        String _message;
         std::string _file;
         int _line;
         std::string _function;
@@ -128,14 +128,11 @@ namespace Ailu
         virtual void Print(const LogMessage &log_msg) = 0;
     };
 
-    AILU_API std::wstring ANSIColorful(const LogMessage &log_msg);
-    class ConsoleAppender : public IAppender
+    AILU_API String ANSIColorful(const LogMessage &log_msg);
+    class AILU_API ConsoleAppender : public IAppender
     {
     public:
-        void Print(const LogMessage &log_msg) override
-        {
-            std::wcout << ANSIColorful(log_msg) << std::endl;
-        }
+        void Print(const LogMessage &log_msg) override;
     };
     class AILU_API FileAppender : public IAppender
     {
@@ -146,16 +143,13 @@ namespace Ailu
         void Print(const LogMessage &log_msg) override;
     private:
         static std::mutex s_output_mutex;
-        std::wofstream _output;
+        std::ofstream _output;
     };
     class OutputAppender : public IAppender
     {
     public:
         OutputAppender() = default;
-        void Print(const LogMessage &log_msg) override
-        {
-            OutputDebugString((ANSIColorful(log_msg) + L"\r\n").c_str());
-        }
+        void Print(const LogMessage &log_msg) override;
     };
 
 

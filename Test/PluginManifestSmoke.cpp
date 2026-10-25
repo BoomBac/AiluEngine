@@ -47,11 +47,11 @@ class ManifestAppender final : public IAppender
 public:
     void Print(const LogMessage& message) override
     {
-        if (message._message.find(L"Manifest ignored:") != WString::npos)
+        if (message._message.find("Manifest ignored:") != String::npos)
             ++_invalid_count;
-        if (message._message.find(L"Duplicate manifest id:") != WString::npos)
+        if (message._message.find("Duplicate manifest id:") != String::npos)
             ++_duplicate_count;
-        if (message._message.find(L"API version mismatch:") != WString::npos)
+        if (message._message.find("API version mismatch:") != String::npos)
             ++_runtime_mismatch_count;
     }
     u32 _invalid_count = 0;

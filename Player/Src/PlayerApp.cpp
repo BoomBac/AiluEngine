@@ -8,6 +8,7 @@
 #include "Framework/Common/Utils.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Camera.h"
+#include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
 
@@ -62,21 +63,21 @@ namespace Ailu
             return true;
         }
 
-        bool ValidateStartupScene(const char *value, WString &scene_path)
+        bool ValidateStartupScene(const char *value, String &scene_path)
         {
-            const WString value_w = ToWChar(value);
-            WString scheme;
-            if (value_w.starts_with(L"engine://"))
-                scheme = L"engine://";
-            else if (value_w.starts_with(L"project://"))
-                scheme = L"project://";
+            const String uri = String(value);
+            String scheme;
+            if (uri.starts_with("engine://"))
+                scheme = "engine://";
+            else if (uri.starts_with("project://"))
+                scheme = "project://";
             else
             {
                 LOG_ERROR("player.json field 'startupScene' must use engine:// or project://");
                 return false;
             }
 
-            WString relative_path = value_w.substr(scheme.size());
+            String relative_path = uri.substr(scheme.size());
             const fs::path relative_fs_path(relative_path);
             if (relative_path.empty() || relative_fs_path.has_root_path() || HasParentPath(relative_fs_path))
             {
@@ -123,7 +124,7 @@ namespace Ailu
         init_ctx._runtime_asset_root = _project_root_path;
         init_ctx._runtime_user_data_root = Application::GetUserHomePath() + L"AiluEngine/Player/";
         Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
-        init_ctx._runtime_startup_scene = _startup_scene_path;
+        init_ctx._runtime_startup_scene = ToWChar(_startup_scene_path);
         init_ctx._runtime_manifest_path = _manifest_path;
 
         auto ret = Application::Initialize(desc, init_ctx);
@@ -134,10 +135,10 @@ namespace Ailu
         }
 
         log_stage("ApplicationInitialize");
-        const WString scene_system_path = ResourceMgr::GetResSysPath(_startup_scene_path);
+        const Path scene_system_path = ResourceMgr::GetResSysPath(_startup_scene_path);
         if (!FileManager::Exist(scene_system_path))
         {
-            LOG_ERROR(L"Player startup scene does not exist: {}", scene_system_path);
+            LOG_ERROR("Player startup scene does not exist: {}", PathUtils::ToUtf8(scene_system_path));
             Finalize();
             return 1;
         }
@@ -149,12 +150,12 @@ namespace Ailu
         auto scene = SceneManagement::SceneMgr::Get().OpenScene(_startup_scene_path);
         if (scene == nullptr)
         {
-            LOG_ERROR(L"Player failed to load startup scene: {}", _startup_scene_path);
+            LOG_ERROR("Player failed to load startup scene: {}", _startup_scene_path);
             Finalize();
             return 1;
         }
         log_stage("OpenScene");
-        LOG_INFO(L"Player startup scene loaded: {}", _startup_scene_path);
+        LOG_INFO("Player startup scene loaded: {}", _startup_scene_path);
         SceneManagement::SceneMgr::Get().Tick(0.0f);
         BindActiveSceneCamera();
         log_stage("SceneTickAndCamera");
@@ -165,6 +166,8 @@ namespace Ailu
     {
         if (_is_multi_thread_rendering.load())
             SetMultiThreadRendering(false);
+        if (_pipeline != nullptr && Render::g_pGfxContext != nullptr)
+            Render::g_pGfxContext->WaitForGpu();
         Render::RenderPipeline::Register(nullptr);
         AL_DELETE(_pipeline);
         _pipeline = nullptr;
@@ -255,7 +258,7 @@ namespace Ailu
                 LOG_ERROR("Player manifest startup scene is missing or not a project asset");
                 return false;
             }
-            _startup_scene_path = startup->_logical_path;
+            _startup_scene_path = ToChar(startup->_logical_path);
         }
         const WString engine_config_path = PathUtils::FormatFilePath((config_dir / L"EngineConfig.json").wstring());
         if (!FileManager::Exist(engine_config_path))
@@ -274,7 +277,7 @@ namespace Ailu
 
         LOG_INFO(L"Player engine root: {}", _engine_root_path);
         LOG_INFO(L"Player project root: {}", _project_root_path);
-        LOG_INFO(L"Player startup scene: {}", _startup_scene_path);
+        LOG_INFO("Player startup scene: {}", _startup_scene_path);
         return true;
     }
 

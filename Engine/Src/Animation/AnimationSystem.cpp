@@ -274,8 +274,8 @@ namespace Ailu::ECS
                 if (use_direct_clip)
                 {
                     ResourceMgr &resource_mgr = ResourceMgr::Get();
-                    const WString asset_path = resource_mgr.GuidToAssetPath(source_id);
-                    const WString system_path = asset_path.empty() ? WString{} : ResourceMgr::GetResSysPath(asset_path);
+                    const String &asset_path = resource_mgr.GuidToAssetPath(source_id);
+                    const Path system_path = asset_path.empty() ? Path{} : ResourceMgr::GetResSysPath(asset_path);
                     const bool file_exists = !system_path.empty() && FileManager::Exist(system_path);
                     auto failed_iter = _failed_direct_clips.find(entity);
                     if (failed_iter != _failed_direct_clips.end() && failed_iter->second._guid == source_id)

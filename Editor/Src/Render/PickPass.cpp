@@ -84,11 +84,17 @@ namespace Ailu
 
         PickPass::PickPass() : RenderPass("PickPass")
         {
-            _pick_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/pick_buffer.alasset"), "Runtime/PickGen");
-            _select_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/select_buffer.alasset"), "Runtime/SelectGen");
-            _sprite_pick_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/sprite_pick_buffer.alasset"), "Runtime/SpritePickGen");
-            _sprite_select_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/sprite_select_buffer.alasset"), "Runtime/SpriteSelectGen");
-            _editor_outline = MakeScope<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/editor_outline.alasset"), "Runtime/EditorOutline");
+            _pick_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/pick_buffer.alasset"),
+                                            "Runtime/PickGen");
+            _select_gen = MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/select_buffer.alasset"),
+                                              "Runtime/SelectGen");
+            _sprite_pick_gen = MakeScope<Material>(
+                    ResourceMgr::Get().Get<Shader>("Shaders/hlsl/sprite_pick_buffer.alasset"), "Runtime/SpritePickGen");
+            _sprite_select_gen =
+                    MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/sprite_select_buffer.alasset"),
+                                        "Runtime/SpriteSelectGen");
+            _editor_outline = MakeScope<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/editor_outline.alasset"),
+                                                  "Runtime/EditorOutline");
             _sprite_batcher = MakeScope<SpriteBatcher>();
             _sprite_batcher->Initialize();
             _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kAfterPostprocess) - 1u);//before gizmo pass
@@ -167,13 +173,14 @@ namespace Ailu
         }
         void PickPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
         {
-            static auto mat_point_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/PointLightBillboard");
-            static auto mat_directional_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/DirectionalLightBillboard");
-            static auto mat_spot_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/SpotLightBillboard");
-            static auto mat_area_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/AreaLightBillboard");
-            static auto mat_camera = ResourceMgr::Get().Get<Material>(L"Runtime/Material/CameraBillboard");
-            static auto mat_gird_plane = ResourceMgr::Get().Get<Material>(L"Runtime/Material/GridPlane");
-            static auto mat_lightprobe = ResourceMgr::Get().Get<Material>(L"Runtime/Material/LightProbeBillboard");
+            static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
+            static auto mat_directional_light =
+                    ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
+            static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
+            static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
+            static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
+            static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
+            static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
             const auto read_sprite_resources = [this](RDG::RenderGraphBuilder &builder)
             {
                 if (auto *instance_buffer = _sprite_batcher->InstanceBuffer(); instance_buffer != nullptr)
@@ -419,13 +426,14 @@ namespace Ailu
         }
         void PickPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
         {
-            static auto mat_point_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/PointLightBillboard");
-            static auto mat_directional_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/DirectionalLightBillboard");
-            static auto mat_spot_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/SpotLightBillboard");
-            static auto mat_area_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/AreaLightBillboard");
-            static auto mat_camera = ResourceMgr::Get().Get<Material>(L"Runtime/Material/CameraBillboard");
-            static auto mat_gird_plane = ResourceMgr::Get().Get<Material>(L"Runtime/Material/GridPlane");
-            static auto mat_lightprobe = ResourceMgr::Get().Get<Material>(L"Runtime/Material/LightProbeBillboard");
+            static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
+            static auto mat_directional_light =
+                    ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
+            static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
+            static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
+            static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
+            static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
+            static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
 
             auto cmd = CommandBufferPool::Get(_name);
             {
@@ -714,7 +722,8 @@ namespace Ailu
         //-----------------------------------------------------------------------PickFeature----------------------------------------------------------------------------
         PickFeature::PickFeature() : RenderFeature("Pick")
         {
-            _read_pickbuf = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/pick_buffer_reader.alasset");
+            _read_pickbuf =
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/pick_buffer_reader.alasset");
             _read_pickbuf_kernel = _read_pickbuf->FindKernel("cs_main");
             BufferDesc desc{};
             desc._size = 256;

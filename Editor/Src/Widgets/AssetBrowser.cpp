@@ -281,7 +281,8 @@ namespace Ailu
                         if (selected_entry._asset != nullptr)
                         {
                             selected_asset_directory =
-                                fs::path(ResourceMgr::GetResSysPath(selected_entry._asset->_asset_path)).parent_path();
+                                fs::path(ResourceMgr::GetResSysPath(
+                                    selected_entry._asset->_asset_path)).parent_path();
                             break;
                         }
                     }
@@ -551,7 +552,8 @@ namespace Ailu
 
         void AssetBrowser::CreateFolderWidget(const AssetBrowserEntry &entry)
         {
-            static auto s_folder_icon = ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineIconPathW + L"folder.alasset");
+            static auto s_folder_icon =
+                    ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineIconPath + "folder.alasset");
             auto [vb, icon, text] = CreateEntryWidgetRoot(entry._display_name);
             icon->Name(entry._display_name);
             icon->SetTexture(s_folder_icon);
@@ -922,9 +924,9 @@ namespace Ailu
             const SelectedEntry &first = _selected_entries.front();
             String path;
             if (first._asset != nullptr)
-                path = ToChar(FormatLogicalAssetPath(first._asset->_asset_path));
+                path = FormatLogicalAssetPath(first._asset->_asset_path);
             else
-                path = ToChar(_content.GetAssetDirectory(first._path));
+                path = _content.GetAssetDirectory(first._path);
             if (_selected_entries.size() > 1u)
                 path += "...";
             _selected_path_title->SetText(path);
@@ -1150,7 +1152,7 @@ namespace Ailu
 
             Vector<std::pair<String, fs::path>> crumbs;
             crumbs.push_back({root->_label, root->_sys_path});
-            const WString relative_directory = StripLogicalAssetPathScheme(_content.GetAssetDirectory(_current_path));
+            const String relative_directory = StripLogicalAssetPathScheme(_content.GetAssetDirectory(_current_path));
             if (!relative_directory.empty())
             {
                 fs::path walk_path = root->_sys_path;
@@ -1255,7 +1257,7 @@ namespace Ailu
             actions.push_back({"New Folder", [this, popup_pos, target_directory]()
             {
                 EditorPopup::ShowTextInputAt(popup_pos, "Create Folder",
-                                             _operations.MakeUniqueEntryName(target_directory, "NewFolder", L"", true),
+                                             _operations.MakeUniqueEntryName(target_directory, "NewFolder", "", true),
                                              [this, target_directory](const String &input) -> std::optional<String>
                                              {
                                                  const String name = TrimNameCopy(input);

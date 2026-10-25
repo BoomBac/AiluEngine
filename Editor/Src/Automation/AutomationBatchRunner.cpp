@@ -292,7 +292,7 @@ namespace Ailu
                         if (!archive.IsLoaded())
                         {
                             passed = false;
-                            failure = std::format("failed to load scene document '{}'", ToChar(asset->_asset_path));
+                            failure = std::format("failed to load scene document '{}'", asset->_asset_path);
                             break;
                         }
                         SceneAssetDocument document;
@@ -300,7 +300,7 @@ namespace Ailu
                         if (Guid(document._header._guid) != asset->GetGuid())
                         {
                             passed = false;
-                            failure = std::format("scene document GUID mismatch for '{}'", ToChar(asset->_asset_path));
+                            failure = std::format("scene document GUID mismatch for '{}'", asset->_asset_path);
                             break;
                         }
                         const bool requires_entity_guids = document._scene_format_version >=
@@ -313,7 +313,7 @@ namespace Ailu
                             {
                                 passed = false;
                                 failure = std::format("missing or duplicate entity GUID in '{}'",
-                                    ToChar(asset->_asset_path));
+                                    asset->_asset_path);
                                 break;
                             }
                         }
@@ -326,7 +326,7 @@ namespace Ailu
                                 !entity_guids.contains(parent_guid))
                             {
                                 passed = false;
-                                failure = std::format("broken parent GUID in '{}'", ToChar(asset->_asset_path));
+                                failure = std::format("broken parent GUID in '{}'", asset->_asset_path);
                                 break;
                             }
                         }
@@ -345,7 +345,7 @@ namespace Ailu
                 {
                     TestResult result;
                     result._name = test._name;
-                    const auto shader = ResourceMgr::Get().Load<Shader>(L"Shaders/hlsl/default_ui.alasset");
+                    const auto shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/default_ui.alasset");
                     const bool passed = ResourceMgr::Get().IsCpuOnly() && shader == nullptr &&
                         Render::g_pGfxContext == nullptr;
                     result._status = passed ? "passed" : "failed";

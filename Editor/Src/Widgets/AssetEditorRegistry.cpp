@@ -98,7 +98,7 @@ namespace Ailu
                 auto *script = asset->As<ScriptAsset>();
                 if (script == nullptr)
                     return;
-                const WString script_sys_path = ResourceMgr::GetResSysPath(ToWChar(script->SourceFile()));
+                const WString script_sys_path = ResourceMgr::GetResSysPath(script->SourceFile());
                 if (!fs::exists(script_sys_path))
                 {
                     LOG_WARNING(L"AssetBrowser: script source file does not exist, {}", script_sys_path);

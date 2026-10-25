@@ -3,25 +3,60 @@
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
+#include "Framework/Core/StringEncoding.h"
 #include "pch.h"
+
+#include <Windows.h>
 
 namespace Ailu
 {
-    std::wstring ANSIColorful(const LogMessage &log_msg)
+    namespace
+    {
+        thread_local bool s_is_dispatching_log = false;
+
+        class LogDispatchGuard final
+        {
+        public:
+            explicit LogDispatchGuard(bool &state) : _state(state), _previous(state) { _state = true; }
+            ~LogDispatchGuard() { _state = _previous; }
+
+        private:
+            bool &_state;
+            bool _previous;
+        };
+
+        String WideLogMessageToUtf8(const WString &message)
+        {
+            String utf8;
+            if (WideToUtf8(message, utf8))
+                return utf8;
+            return "[LogMessage] Rejected invalid UTF-16 message";
+        }
+
+        WString Utf8LogMessageToWide(const String &message)
+        {
+            WString wide;
+            if (Utf8ToWide(message, wide))
+                return wide;
+            return L"[LogAppender] Rejected invalid UTF-8 message";
+        }
+    }
+
+    String ANSIColorful(const LogMessage &log_msg)
     {
         //https://talyian.github.io/ansicolors/
-        const wchar_t *color = L"\u001b[1;37m";
+        const char *color = "\u001b[1;37m";
         switch (log_msg._level)
         {
-            case ELogLevel::kWarning: color = L"\x1b[38;5;220m"; break;
-            case ELogLevel::kError: color = L"\u001b[1;31m"; break;
-            case ELogLevel::kFatal: color = L"\u001b[1;41m"; break;
+            case ELogLevel::kWarning: color = "\x1b[38;5;220m"; break;
+            case ELogLevel::kError: color = "\u001b[1;31m"; break;
+            case ELogLevel::kFatal: color = "\u001b[1;41m"; break;
             case ELogLevel::kTrace:
             case ELogLevel::kDebug:
             case ELogLevel::kInfo:
             default: break;
         }
-        std::wstring msg = color;
+        String msg = color;
         msg.append(log_msg.ToString());
         return msg;
     }
@@ -29,7 +64,7 @@ namespace Ailu
 #pragma region LogMessage
     LogMessage::LogMessage(ELogLevel level, const std::wstring &message, const std::string &file, int line,
                            const std::string &function, ELogModule module)
-        : _level(level), _message(message), _file(file), _line(line), _function(function), _module(module),
+        : _level(level), _message(WideLogMessageToUtf8(message)), _file(file), _line(line), _function(function), _module(module),
           _thread_id(std::this_thread::get_id())
     {
         _timestamp = std::chrono::system_clock::now();
@@ -38,21 +73,33 @@ namespace Ailu
     }
     LogMessage::LogMessage(ELogLevel level, const std::string &message, const std::string &file, int line,
                            const std::string &function, ELogModule module)
-        : _level(level), _message(ToWChar(message)), _file(file), _line(line), _function(function), _module(module),
+        : _level(level), _message(message), _file(file), _line(line), _function(function), _module(module),
           _thread_id(std::this_thread::get_id())
     {
         _timestamp = std::chrono::system_clock::now();
         _time_str = TimeMgr::CurrentTime();
         _thread_name = GetThreadName();
     }
-    std::wstring LogMessage::ToString() const
+    String LogMessage::ToString() const
     {
-        return std::format(L"[{}] [{}] {}", ToWChar(_thread_name), LogLevelToString(_level), _message);
+        return std::format("[{}] [{}] {}", _thread_name, LogLevelToString(_level), _message);
     }
-    std::wstring LogMessage::ToDetailString() const
+    String LogMessage::ToDetailString() const
     {
-        return std::format(L"[{}] [{}] [{}] [{}:{} ({})] {}", ToWChar(_time_str),
-                           ToWChar(_thread_name), LogLevelToString(_level), ToWChar(_file), _line, ToWChar(_function), _message);
+        return std::format("[{}] [{}] [{}] [{}:{} ({})] {}", _time_str,
+                           _thread_name, LogLevelToString(_level), _file, _line, _function, _message);
+    }
+
+    void ConsoleAppender::Print(const LogMessage &log_msg)
+    {
+        std::wcout << Utf8LogMessageToWide(ANSIColorful(log_msg)) << std::endl;
+    }
+
+    void OutputAppender::Print(const LogMessage &log_msg)
+    {
+        WString message = Utf8LogMessageToWide(ANSIColorful(log_msg));
+        message.append(L"\r\n");
+        OutputDebugStringW(message.c_str());
     }
 #pragma endregion
 
@@ -162,6 +209,9 @@ namespace Ailu
     }
     void LogMgr::LogMsgImpl(const LogMessage &msg)
     {
+        if (s_is_dispatching_log)
+            return;
+        LogDispatchGuard dispatch_guard(s_is_dispatching_log);
         std::lock_guard output_lock(_output_mutex);
         std::vector<IAppender *> appenders;
         {
@@ -183,7 +233,7 @@ namespace Ailu
         // });
     }
 
-    FileAppender::FileAppender() : _output(s_out_path, std::ios_base::out | std::ios_base::app)
+    FileAppender::FileAppender() : _output(s_out_path, std::ios_base::out | std::ios_base::app | std::ios_base::binary)
     {
     }
     FileAppender::~FileAppender()
@@ -199,7 +249,7 @@ namespace Ailu
     {
         std::lock_guard lock(s_output_mutex);
         if (!_output.is_open()) { return; }
-        _output << log_msg.ToDetailString() << L'\n';
+        _output << log_msg.ToDetailString() << '\n';
         if (log_msg._level >= ELogLevel::kError) { _output.flush(); }
     }
 #pragma endregion

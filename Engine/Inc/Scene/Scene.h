@@ -218,7 +218,7 @@ namespace Ailu
             void Tick(f32 delta_time);
             void MarkCurSceneDirty() { _p_current->MarkDirty(); };
             Ref<Scene> Create(String name);
-            Ref<Scene> OpenScene(const WString &scene_path);
+            Ref<Scene> OpenScene(const String &scene_path);
             void OpenTemporaryScene(Ref<Scene> scene, const Guid &prefab_asset_guid = Guid::EmptyGuid(),
                                     ECS::Entity prefab_root_entity = ECS::kInvalidEntity);
             void CloseTemporaryScene();
@@ -239,7 +239,7 @@ namespace Ailu
             void EnterSimulateMode();
             void ExitSimulateMode();
         private:
-            Map<WString, Ref<Scene>> _all_scene;
+            Map<String, Ref<Scene>> _all_scene;
             u16 _scene_index = 0u;
             Scene *_p_current = nullptr;
             Scene *_runtime_scene = nullptr;

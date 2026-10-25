@@ -81,6 +81,8 @@ namespace Ailu
         Map<u16, FbxAMatrix> _skeleton_bind_globals;
         Map<u16, FbxNode *> _skeleton_joint_nodes;
         MeshImportSetting _import_setting;
+        Map<String, u64> _material_source_ids;
+        bool _material_identity_failed = false;
         //Record the location and its corresponding control point index,
         //when the normal mapping method is control point, we need to get the normal based on this information to generate the index mesh
         Vector<u32> _positon_conrtol_index_mapper;

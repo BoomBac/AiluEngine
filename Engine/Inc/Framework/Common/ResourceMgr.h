@@ -50,7 +50,7 @@ namespace Ailu
 
     struct RuntimeCookedPayload
     {
-        WString _path;
+        Path _path;
         AssetArtifactKey _artifact_key;
         EAssetArtifactType _type = EAssetArtifactType::kUnknown;
     };
@@ -63,14 +63,14 @@ namespace Ailu
     class AILU_API SearchFilterByDirectory : public ISearchFilter
     {
     public:
-        SearchFilterByDirectory(Vector<WString> directories) : _directories(directories)
+        SearchFilterByDirectory(Vector<String> directories) : _directories(directories)
         {
         }
         bool Filter(Asset *asset) const final
         {
             for (auto &dir: _directories)
             {
-                auto path_prex = asset->_asset_path.substr(0, asset->_asset_path.find_last_of(L"/"));
+                auto path_prex = asset->_asset_path.substr(0, asset->_asset_path.find_last_of("/"));
                 if (path_prex == dir)
                     return true;
             }
@@ -78,13 +78,13 @@ namespace Ailu
         }
 
     private:
-        Vector<WString> _directories;
+        Vector<String> _directories;
     };
 
     class AILU_API SearchFilterByPath : public ISearchFilter
     {
     public:
-        SearchFilterByPath(Vector<WString> asset_pathes) : _asset_pathes(asset_pathes)
+        SearchFilterByPath(Vector<String> asset_pathes) : _asset_pathes(asset_pathes)
         {
         }
         bool Filter(Asset *asset) const final
@@ -98,13 +98,13 @@ namespace Ailu
         }
 
     private:
-        Vector<WString> _asset_pathes;
+        Vector<String> _asset_pathes;
     };
 
     class AILU_API SearchFilterByFileName : public ISearchFilter
     {
     public:
-        SearchFilterByFileName(Vector<WString> asset_names) : _asset_names(asset_names)
+        SearchFilterByFileName(Vector<String> asset_names) : _asset_names(asset_names)
         {
         }
         bool Filter(Asset *asset) const final
@@ -118,12 +118,11 @@ namespace Ailu
         }
 
     private:
-        Vector<WString> _asset_names;
+        Vector<String> _asset_names;
     };
     class Project;
     class FileWatchService;
-    using AssetPath = WString;
-    using SystemPath = WString;
+    using SystemPath = Path;
 
     class AILU_API ResourceMgr : public NonCopyable
     {
@@ -145,9 +144,9 @@ namespace Ailu
         struct AssetMountDesc
         {
             EAssetDomain _domain;
-            WString _scheme;
-            WString _asset_root;
-            WString _database_path;
+            String _scheme;
+            SystemPath _asset_root;
+            SystemPath _database_path;
             bool _read_only;
         };
 
@@ -162,16 +161,16 @@ namespace Ailu
                 _read_only = desc._read_only;
             }
             EAssetDomain _domain;
-            WString _scheme;
-            WString _asset_root;
-            WString _database_path;
+            String _scheme;
+            SystemPath _asset_root;
+            SystemPath _database_path;
             bool _read_only;
         };
 
         static void Init();
         static void Shutdown();
         static ResourceMgr& Get();
-        using ResourcePoolContainer = Map<WString, Ref<Object>>;
+        using ResourcePoolContainer = Map<String, Ref<Object>>;
         using ResourcePoolContainerIter = ResourcePoolContainer::iterator;
         using ResourcePoolLut = Map<u32, ResourcePoolContainer::iterator>;
         using ResourceTypeLut = Map<const Type *, Vector<ResourcePoolContainerIter>>;
@@ -183,22 +182,29 @@ namespace Ailu
         inline const static std::set<String> kHDRImageExt = {".exr", ".EXR", ".hdr", ".HDR"};
         inline const static std::set<String> kMeshExt = {".obj", ".OBJ", ".fbx", ".FBX", ".gltf", ".GLTF"};
         inline const static std::set<String> kAudioExt = {".wav", ".WAV", ".mp3", ".MP3", ".flac", ".FLAC", ".ogg", ".OGG"};
-        inline const static Array<WString,3> kPathScheme = {L"engine://",L"editor://",L"project://"};
+        inline const static Array<String,3> kPathScheme = {"engine://","editor://","project://"};
 
     public:
-        static const WString &EngineResRootPath() { return s_engine_res_root_path; };
-        static const WString &EditorResRootPath() { return s_editor_res_root_path; };
-        static const WString &ProjectRootPath() { return s_project_root_path; };
+        static const Path &EngineResRootPath() { return s_engine_res_root_path; };
+        static const Path &EditorResRootPath() { return s_editor_res_root_path; };
+        static const Path &ProjectRootPath() { return s_project_root_path; };
         static void ConfigProject(Project* proj);
-        static void ConfigEditorResRoot(const WString &root);
-        static void ConfigEngineResRoot(const WString &root);
-        static void ConfigRuntimeManifest(const WString &path);
+        static void ConfigEditorResRoot(const Path &root);
+        static void ConfigEngineResRoot(const Path &root);
+        static void ConfigRuntimeManifest(const Path &path);
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const;
 
-        static WString GetResSysPath(const WString &p);
-        static WString GetResSysPath(EAssetDomain domain, const WString &relative_path);
-        static WString NormalizeAssetPath(const WString &asset_path, EAssetDomain default_domain = EAssetDomain::kEngine);
-        static EAssetDomain GetAssetPathDomain(const WString &asset_path, EAssetDomain default_domain = EAssetDomain::kEngine);
+        static Path GetResSysPath(const String &p);
+        static String GetAssetUri(const Path &path);
+        static Path GetResSysPath(EAssetDomain domain, const String &relative_path);
+        static String NormalizeAssetPath(const String &asset_path, EAssetDomain default_domain = EAssetDomain::kEngine);
+        static EAssetDomain GetAssetPathDomain(const String &asset_path,
+                                               EAssetDomain default_domain = EAssetDomain::kEngine);
+        // Logical URIs use UTF-8; filesystem locations are resolved at the native path boundary.
+        static bool TryNormalizeAssetUri(StringView input, String &out_uri,
+                                         EAssetDomain default_domain = EAssetDomain::kEngine);
+        static bool TryResolveAssetUri(StringView input, Path &out_path,
+                                       EAssetDomain default_domain = EAssetDomain::kEngine);
 
         ResourceMgr();
         ~ResourceMgr();
@@ -213,10 +219,10 @@ namespace Ailu
         u64 AssetNum() { return _asset_db.size(); }
         bool IsCpuOnly() const { return _cpu_only; }
         //在目标位置创建资产对象并将其注册
-        Asset *CreateAsset(const WString &asset_path, Ref<Object> obj, bool overwrite = true);
+        Asset *CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite = true);
         void DeleteAsset(Asset *asset);
-        bool RenameAsset(Asset *p_asset, const WString &new_name);
-        bool MoveAsset(Asset *p_asset, const WString &new_asset_path);
+        bool RenameAsset(Asset *p_asset, const String &new_name);
+        bool MoveAsset(Asset *p_asset, const String &new_asset_path);
         bool SaveAsset(Asset *asset);
         bool ReloadAsset(Asset *asset);
         bool ReimportAsset(Asset *asset);
@@ -231,7 +237,7 @@ namespace Ailu
         //Editor 启动时注入文件监视服务，用于保存后同步 watcher baseline。
         static void SetFileWatchService(FileWatchService *service);
         static FileWatchService *GetFileWatchService();
-        void MigrateLegacyAssetDocuments(const WString &root_asset_dir = L"");
+        void MigrateLegacyAssetDocuments(const Path &root_asset_dir = {});
         Asset *GetLinkedAsset(Object *obj);
         void RegisterSubAsset(Asset *owner, const Guid &guid, Ref<Object> object, StringView name);
         void UnregisterSubAsset(const Guid &guid);
@@ -241,13 +247,16 @@ namespace Ailu
         void SubmitTaskSync(ResourceTask task);
         void SubmitTaskSync(ResourceTask task,std::function<void(bool)> callback);
         //static Material* LoadAsset(const String& asset_path);
-        Ref<void> ImportResource(const WString &sys_path, const WString &target_dir, const ImportSetting &setting = ImportSetting::Default());
+        Ref<void> ImportResource(const Path &sys_path, const Path &target_dir,
+                                 const ImportSetting &setting = ImportSetting::Default());
         //async editon always reutn nullptr
-        Ref<void> ImportResourceAsync(const WString &sys_path, const WString &target_dir, const ImportSetting &setting = ImportSetting::Default(), OnResourceTaskCompleted callback = [](Ref<void> asset) {});
+        Ref<void> ImportResourceAsync(
+                const Path &sys_path, const Path &target_dir, const ImportSetting &setting = ImportSetting::Default(),
+                OnResourceTaskCompleted callback = [](Ref<void> asset) {});
 
-        const WString &GetAssetPath(Object *obj) const;
+        const AssetPath &GetAssetPath(Object *obj) const;
         const Guid &GetAssetGuid(Object *obj) const;
-        const WString &GuidToAssetPath(const Guid &guid) const;
+        const AssetPath &GuidToAssetPath(const Guid &guid) const;
 
         template<typename T>
         AssetHandle<T> GetOrCreateAssetHandle(const Guid &guid)
@@ -259,12 +268,12 @@ namespace Ailu
         // 资产发布监听需要非 const 访问（Material 用它跟踪 shader/texture 热重载）。
         [[nodiscard]] AssetRegistry &GetMutableAssetRegistry() { return _asset_registry; }
 
-        Asset *GetAsset(const WString &asset_path) const;
+        Asset *GetAsset(StringView asset_uri) const;
         Vector<Asset *> GetAssets(const ISearchFilter &filter) const;
         Asset *RegisterAsset(Scope<Asset> &&asset, bool override = true);
         void UnRegisterAsset(Asset *asset);
-        void RegisterResource(const WString &asset_path, Ref<Object> obj, bool override = true);
-        void UnRegisterResource(const WString &asset_path);
+        void RegisterResource(const String &asset_path, Ref<Object> obj, bool override = true);
+        void UnRegisterResource(const String &asset_path);
 
         using AssetReloadedCallback = std::function<void(Asset *)>;
         u64 AddAssetReloadedListener(AssetReloadedCallback callback);
@@ -278,21 +287,22 @@ namespace Ailu
                                    { return fn.target<void()>() == callback.target<void()>(); }),
                     _asset_changed_callbacks.end());
         }
-        Ref<Object> Load(const WString& p,const ImportSetting* settings,const Type* type);
+        Ref<Object> Load(const String& p,const ImportSetting* settings,const Type* type);
         template<typename T>
-        Ref<T> Load(const WString &asset_path, const ImportSetting *setting = nullptr);
+        Ref<T> Load(const String &asset_path, const ImportSetting *setting = nullptr);
         template<typename T>
         Ref<T> Load(const Guid &guid, const ImportSetting *setting = nullptr);
         template<typename T>
-        AssetRef<T> LoadAssetRef(const WString &asset_path, const ImportSetting *setting = nullptr);
+        AssetRef<T> LoadAssetRef(const String &asset_path, const ImportSetting *setting = nullptr);
         template<typename T>
-        void LoadAsync(const WString &asset_path, const ImportSetting *setting = nullptr, OnLoadTaskCompleted<T> callback = {});
+        void LoadAsync(const String &asset_path, const ImportSetting *setting = nullptr,
+                       OnLoadTaskCompleted<T> callback = {});
         template<typename T>
         void LoadAsync(const Guid &guid, const ImportSetting *setting = nullptr, OnLoadTaskCompleted<T> callback = {});
         template<typename T>
-        T *Get(const WString &res_id);
+        T *Get(const String &res_id);
         template<typename T>
-        Ref<T> GetRef(const WString &res_id);
+        Ref<T> GetRef(const String &res_id);
         template<typename T>
         T *Get(const Guid &guid);
         template<typename T>
@@ -301,18 +311,20 @@ namespace Ailu
         T *Get(u32 object_id);
         template<typename T>
         u32 TotalNum() const;
-        void Release(const WString &asset_path)
+        void Release(const String &asset_path)
         {
             std::lock_guard<std::mutex> lock(_asset_db_mutex);
-            const WString resource_path = _global_resources.contains(asset_path) ? asset_path : NormalizeAssetPath(asset_path);
-            if (_global_resources.contains(resource_path))
+            const String resource_path = _global_resources.contains(asset_path) ?
+                asset_path : NormalizeAssetPath(asset_path);
+            const String resource_key = resource_path;
+            if (_global_resources.contains(resource_key))
             {
-                auto ref_count = _global_resources[resource_path].use_count();
-                if (Asset *asset = GetLinkedAsset(_global_resources[resource_path].get()); asset != nullptr)
+                auto ref_count = _global_resources[resource_key].use_count();
+                if (Asset *asset = GetLinkedAsset(_global_resources[resource_key].get()); asset != nullptr)
                     UnregisterSubAssets(asset->GetGuid());
-                _global_resources.erase(resource_path);
+                _global_resources.erase(resource_key);
                 RebuildResourceLookups();
-                LOG_INFO(L"Release resource: {},and current ref count is {}", resource_path.c_str(), ref_count - 1);
+                LOG_INFO("Release resource: {},and current ref count is {}", resource_path.c_str(), ref_count - 1);
             }
         }
         void Release(Object *obj)
@@ -328,20 +340,20 @@ namespace Ailu
         Ref<Material> GetEmbeddedMaterial(Mesh *mesh,u16 slot);
 
         // External resource loaders (used by asset handlers)
-        List<Ref<Mesh>> LoadExternalMesh(const WString &asset_path, const MeshImportSetting &setting,
+        List<Ref<Mesh>> LoadExternalMesh(const Path &asset_path, const MeshImportSetting &setting,
                                          List<Ref<AnimationClip>> &clips,
                                          Ref<SkeletonAsset> *out_skeleton_asset = nullptr);
-        Ref<Texture2D> LoadExternalTexture(const WString &asset_path,const ImportSetting& settings);
-        bool LoadExternalTexture(const WString &asset_path,Ref<Texture2D>& tex,const ImportSetting& settings);
-        Ref<Shader> LoadExternalShader(const WString &asset_path);
-        Ref<ComputeShader> LoadExternalComputeShader(const WString &asset_path);
+        Ref<Texture2D> LoadExternalTexture(const Path &asset_path,const ImportSetting& settings);
+        bool LoadExternalTexture(const Path &asset_path,Ref<Texture2D>& tex,const ImportSetting& settings);
+        Ref<Shader> LoadExternalShader(const Path &asset_path);
+        Ref<ComputeShader> LoadExternalComputeShader(const Path &asset_path);
         void CreateAndRegisterEmbeddedMaterial(Mesh* mesh);
         // slot_material_assets 按 submesh 顺序给出导入时生成的材质资产，命中槽位时优先使用它们
         void CreateAndRegisterEmbeddedMaterial(Mesh *mesh, std::span<const Guid> slot_material_assets);
 
         // Import settings management
-        const ImportSetting *GetImportSetting(const WString &asset_path) const;
-        void SetImportSetting(const WString &asset_path, const ImportSetting &setting);
+        const ImportSetting *GetImportSetting(const String &asset_path) const;
+        void SetImportSetting(const String &asset_path, const ImportSetting &setting);
 
         // Handler lookup (used by GetAssetLoader lambda which needs public access)
         IAssetHandler* FindAssetHandler(const Type *asset_type) const;
@@ -364,8 +376,8 @@ namespace Ailu
         };
 
         bool ReloadAsset(Asset *asset, EAssetUpdateReason reason, bool force_reimport = false);
-        static WString GetAssetTypeName(const Type *type);
-        static const Type *FindAssetType(const WString &type_name);
+        static String GetAssetTypeName(const Type *type);
+        static const Type *FindAssetType(const String &type_name);
 
         static bool IsTypeCompatible(const Type *requested_type, const Type *actual_type)
         {
@@ -414,23 +426,24 @@ namespace Ailu
             return typed_setting ? *typed_setting : ShaderImportSetting::Default();
         }
 
+        static void CheckResourceKey(StringView path);
         static void FormatLine(const String &line, String &key, String &value);
-        static void ExtractCommonAssetInfo(const WString &asset_path, WString &name, Guid &guid, const Type *&type);
+        static void ExtractCommonAssetInfo(const String &asset_path, String &name, Guid &guid, const Type *&type);
 
         bool ExistInAssetDB(const Asset *asset) const;
-        bool ExistInAssetDB(const WString &asset_path) const;
+        bool ExistInAssetDB(const String &asset_path) const;
         void RemoveFromAssetDB(const Asset *asset);
-        bool IsAssetLoaded(const WString &asset_path) const;
+        bool IsAssetLoaded(const String &asset_path) const;
 
         void LoadAssetDB(const AssetMountDomain& domain);
-        void LoadRuntimeManifest(const WString &manifest_path);
-        void IndexSubAssets(const Asset *owner, const WString &system_path);
+        void LoadRuntimeManifest(const Path &manifest_path);
+        void IndexSubAssets(const Asset *owner, const Path &system_path);
         void RegisterEmbeddedMaterialSubAssets(Asset *owner);
         void SaveAssetDB(EAssetDomain domain);
         void RebuildResourceLookups();
 
         //导入外部资源并创建对应的asset
-        Ref<void> ImportResourceImpl(const WString &sys_path,const WString& target_dir,const ImportSetting *setting);
+        Ref<void> ImportResourceImpl(const Path &sys_path,const Path& target_dir,const ImportSetting *setting);
         void OnAssetDataBaseChanged();
 
     private:
@@ -466,24 +479,24 @@ namespace Ailu
         using ImportSettingValue = std::variant<ImportSetting, TextureImportSetting, MeshImportSetting,
                                                 ShaderImportSetting>;
 
-        inline static WString s_engine_res_root_path;
-        inline static WString s_editor_res_root_path;
-        inline static WString s_project_root_path;
-        inline static WString s_project_asset_root_path;
-        inline static WString s_project_library_root_path;
-        inline static WString s_project_asset_database_path;
-        inline static WString s_runtime_manifest_path;
+        inline static Path s_engine_res_root_path;
+        inline static Path s_editor_res_root_path;
+        inline static Path s_project_root_path;
+        inline static Path s_project_asset_root_path;
+        inline static Path s_project_library_root_path;
+        inline static Path s_project_asset_database_path;
+        inline static Path s_runtime_manifest_path;
 
-        inline static Map<u32, WString> s_object_sys_path_map;
+        inline static Map<u32, Path> s_object_sys_path_map;
         inline static Queue<Asset *> s_pending_save_assets;
         inline static FileWatchService *s_p_file_watch_service = nullptr;
         bool _is_watching_directory = true;
-        WString _project_root_path;
+        Path _project_root_path;
         std::mutex _asset_db_mutex;
         //<GUID,Asset>
         std::map<Guid, Scope<Asset>> _asset_db{};
         //AssetPath,GUID
-        std::map<WString, Guid> _asset_looktable{};
+        std::map<String, Guid> _asset_looktable{};
         //object_id,asset*
         std::map<u32, Asset *> _object_to_asset{};
         HashMap<Guid, SubAssetLocation, GuidHasher> _sub_asset_locations;
@@ -499,7 +512,7 @@ namespace Ailu
         HashMap<Guid, PendingAssetReload, GuidHasher> _pending_reload_requests;
         Queue<Guid> _pending_artifact_cleanup_guids;
         mutable std::mutex _importers_mutex;
-        HashMap<WString, ImportSettingValue> _importers;
+        HashMap<String, ImportSettingValue> _importers;
         Vector<AssetMountDomain> _asset_domains;
         AssetHandlerRegistry _asset_handler_registry;
         AssetRegistry _asset_registry;
@@ -515,13 +528,13 @@ namespace Ailu
     using ResourceSystem = ResourceMgr;
 
     template<typename T>
-    inline Ref<T> ResourceMgr::Load(const WString &asset_path, const ImportSetting *setting)
+    inline Ref<T> ResourceMgr::Load(const String &asset_path, const ImportSetting *setting)
     {
         return std::static_pointer_cast<T>(Load(asset_path,setting,T::StaticType()));
     }
 
     template<typename T>
-    inline AssetRef<T> ResourceMgr::LoadAssetRef(const WString &asset_path, const ImportSetting *setting)
+    inline AssetRef<T> ResourceMgr::LoadAssetRef(const String &asset_path, const ImportSetting *setting)
     {
         Ref<T> asset = Load<T>(asset_path, setting);
         AssetRef<T> asset_ref;
@@ -545,7 +558,8 @@ namespace Ailu
     }
 
     template<typename T>
-    inline void ResourceMgr::LoadAsync(const WString &asset_path, const ImportSetting *setting, OnLoadTaskCompleted<T> callback)
+    inline void ResourceMgr::LoadAsync(const String &asset_path, const ImportSetting *setting,
+                                       OnLoadTaskCompleted<T> callback)
     {
         auto execute_callback = [callback = std::move(callback)](Ref<T> asset) mutable
         {
@@ -577,13 +591,13 @@ namespace Ailu
                               });
     }
     template<typename T>
-    inline T *ResourceMgr::Get(const WString &res_id)
+    inline T *ResourceMgr::Get(const String &res_id)
     {
         if (_global_resources.contains(res_id))
         {
             return std::static_pointer_cast<T>(_global_resources[res_id]).get();
         }
-        const WString normalized_asset_path = NormalizeAssetPath(res_id);
+        const String normalized_asset_path = NormalizeAssetPath(res_id);
         if (normalized_asset_path != res_id && _global_resources.contains(normalized_asset_path))
         {
             return std::static_pointer_cast<T>(_global_resources[normalized_asset_path]).get();
@@ -591,13 +605,13 @@ namespace Ailu
         return nullptr;
     }
     template<typename T>
-    inline Ref<T> ResourceMgr::GetRef(const WString &res_id)
+    inline Ref<T> ResourceMgr::GetRef(const String &res_id)
     {
         if (_global_resources.contains(res_id))
         {
             return std::static_pointer_cast<T>(_global_resources[res_id]);
         }
-        const WString normalized_asset_path = NormalizeAssetPath(res_id);
+        const String normalized_asset_path = NormalizeAssetPath(res_id);
         if (normalized_asset_path != res_id && _global_resources.contains(normalized_asset_path))
         {
             return std::static_pointer_cast<T>(_global_resources[normalized_asset_path]);

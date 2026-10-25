@@ -4,6 +4,7 @@
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/MeshArtifact.h"
+#include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/TextureImporter.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Path.h"
@@ -376,6 +377,21 @@ namespace Ailu::Build
             }
             else
                 return false;
+            MeshAssetDocument identity_document;
+            if (!LoadCookDocument(document_path, identity_document)) return false;
+            if (identity_document._material_identity_version > 1u) return false;
+            for (size_t slot = 0u; slot < identity_document._materials.size() && slot < artifact._materials.size(); ++slot)
+                artifact._materials[slot]._asset_guid = Guid(identity_document._materials[slot]);
+            if (!identity_document._embedded_materials.empty())
+            {
+                String identity_error;
+                if (!ResolveEmbeddedMaterialIdentities(artifact._materials, identity_document._embedded_materials,
+                    identity_document._material_identity_version >= 1u, identity_error))
+                {
+                    LOG_ERROR("Cook mesh material identity: {}", identity_error);
+                    return false;
+                }
+            }
             return SerializeMeshArtifact(artifact, key, out_payload);
         }
 
@@ -627,7 +643,7 @@ namespace Ailu::Build
                                                                   ? &document["_import_setting"] : nullptr);
                 out_key._dependency_hash = CalculateDependencyHash(ResolveInputPath(document_path, source_root, external_path));
                 out_type = EAssetArtifactType::kMesh;
-                out_key._importer_version = 3u;
+                out_key._importer_version = kMeshImporterVersion;
                 out_key._artifact_version = kMeshArtifactVersion;
             }
             const WString source_path = ResolveInputPath(document_path, source_root, external_path);

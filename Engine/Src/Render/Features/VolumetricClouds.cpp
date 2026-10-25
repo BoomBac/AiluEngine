@@ -37,12 +37,14 @@ namespace Ailu::Render
         //r覆盖率,g降雨概率,b类型(0.0层云，0.5积云，1.0积雨云)
         TextureImportSetting setting;
         setting._generate_mipmap = true;
-        _weather_map = ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePathW + L"weather_map.alasset", &setting);
-        auto cloud_shader = ResourceMgr::Get().Load<Shader>(L"Shaders/hlsl/global_volumetric_cloud.alasset");
+        _weather_map =
+                ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath + "weather_map.alasset", &setting);
+        auto cloud_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/global_volumetric_cloud.alasset");
         _global_cloud = MakeRef<Material>(cloud_shader.get(), "Runtime/VolumetricClouds");
         _event = ERenderPassEvent::kAfterMotionVector;
-        _noise_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/volumetric_noise_generator.alasset");
-        _cloud_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/volumetric_cloud.alasset");
+        _noise_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
+                "Shaders/hlsl/Compute/volumetric_noise_generator.alasset");
+        _cloud_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/volumetric_cloud.alasset");
         _cloud_main_kernel = _cloud_gen->FindKernel("CloudMain");
         _cloud_reprojection_kernel = _cloud_gen->FindKernel("CloudReprojection");
         _cloud_gen->EnableKeyword("_QUALITY_HIGH");
@@ -96,8 +98,8 @@ namespace Ailu::Render
         CommandBufferPool::Release(cmd);
         _shape_noise->GenerateMipmap();
         _detail_noise->GenerateMipmap();
-        ResourceMgr::Get().RegisterResource(L"Runtime/CloudTex", _shape_noise);
-        _blue_noise = ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePathW + L"blue_noise.alasset");
+        ResourceMgr::Get().RegisterResource("Runtime/CloudTex", _shape_noise);
+        _blue_noise = ResourceMgr::Get().Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
     }
     VolumetricCloudsPass::~VolumetricCloudsPass()
     {

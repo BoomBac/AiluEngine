@@ -33,7 +33,7 @@ namespace Ailu::Render
     const ShaderPropertyId &RenderPropertyIds::PerScene() { return Resolve(s_per_scene_property_id, "CBufferPerSceneData"); }
 
 #pragma region Utils
-    static List<String> ReadFileToLines(const String &sys_path, u32 &line_count, String begin = "", String end = "")
+    static List<String> ReadFileToLines(const Path &sys_path, u32 &line_count, String begin = "", String end = "")
     {
         std::ifstream file(sys_path);
         List<String> lines{};
@@ -705,7 +705,7 @@ namespace Ailu::Render
         List<String> lines{};
         String line{};
         u32 line_count = 0;
-        auto sys_path = ToChar(_src_file_path);
+        const Path sys_path(_src_file_path);
         if (ShaderArtifactCache::Get().IsPackageStrict())
         {
             std::istringstream metadata(ShaderArtifactCache::Get().ReadPackageMetadata(_src_file_path));

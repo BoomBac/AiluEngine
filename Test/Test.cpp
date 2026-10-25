@@ -1824,7 +1824,7 @@ namespace
         ResourceMgr resource_mgr;
         const Guid owner_guid = Guid::Generate();
         const Guid sprite_guid = Guid::Generate();
-        Asset owner(owner_guid, Render::SpriteAtlas::StaticType(), L"project://TestAtlas.alasset");
+        Asset owner(owner_guid, Render::SpriteAtlas::StaticType(), "project://TestAtlas.alasset");
         auto sprite = MakeRef<Render::Sprite>("idle_00");
         resource_mgr.RegisterSubAsset(&owner, sprite_guid, sprite, sprite->Name());
         return resource_mgr.Get<Render::Sprite>(sprite_guid) == sprite.get() &&

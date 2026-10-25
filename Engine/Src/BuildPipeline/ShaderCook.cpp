@@ -64,7 +64,7 @@ namespace Ailu::Build
             for (const auto &keywords : permutations)
             {
                 RHI::DX12::D3DShaderCompileDesc desc;
-                desc._filename = source.wstring();
+                desc._filename = source;
                 desc._target = Render::RenderConstants::kLibModel_6_3;
                 desc._compile_mode = Render::EShaderCompileMode::kRelease;
                 for (const auto &keyword : keywords) desc._keywords.push_back({keyword.c_str(), "1"});
@@ -221,7 +221,10 @@ namespace Ailu::Build
                 }
                 else if (!is_library)
                     throw std::runtime_error("unsupported shader metadata, explicit cook support required: " + logical_path);
-                if (is_library) CookRayLibrary(source_path, metadata, cooked);
+                if (is_library)
+                {
+                    CookRayLibrary(source_path, metadata, cooked);
+                }
                 if (cooked.empty()) throw std::runtime_error("no compiled variants: " + logical_path);
                 PackageShaderRecord record;
                 record._logical_path = logical_path;

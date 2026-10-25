@@ -62,7 +62,7 @@ namespace Ailu::RHI::DX12
         _cur_backbuf_index = _swapchain->GetCurrentBackBufferIndex();
         if (_is_streamline_proxy)
             LOG_INFO("Streamline: hooked DXGI swapchain APIs for window '{}'.",
-                     ToChar(initializer._window->GetTitle()));
+                     initializer._window->GetTitle());
         SetCreatedFence(0u);
         RegisterWindowBackBuffer(_window, this);
     }

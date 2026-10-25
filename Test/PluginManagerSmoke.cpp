@@ -21,14 +21,14 @@ public:
     void Print(const LogMessage& message) override
     {
         _messages.push_back(message._message);
-        if (_manager && message._message == L"[Plugin] com.ailu.test.lifecycle:tick")
+        if (_manager && message._message == "[Plugin] com.ailu.test.lifecycle:tick")
         {
             _unload_rejected = !_manager->UnloadPlugin("com.ailu.test.lifecycle");
             _load_rejected = !_manager->LoadPlugin(_path);
             _manager->Shutdown();
         }
     }
-    std::vector<WString> _messages;
+    std::vector<String> _messages;
     PluginManager* _manager = nullptr;
     WString _path;
     bool _unload_rejected = false;
@@ -100,12 +100,12 @@ int main()
                 "Load failure fully rolls back");
             if (std::wstring_view(file) == L"AiluPluginLoadFail.dll")
             {
-                std::vector<WString> lifecycle;
+                std::vector<String> lifecycle;
                 for (const auto& message : appender->_messages)
-                    if (message.starts_with(L"[Plugin] com.ailu.test.loadfail:"))
+                    if (message.starts_with("[Plugin] com.ailu.test.loadfail:"))
                         lifecycle.push_back(message);
-                Require(lifecycle == std::vector<WString>{L"[Plugin] com.ailu.test.loadfail:load",
-                    L"[Plugin] com.ailu.test.loadfail:unload", L"[Plugin] com.ailu.test.loadfail:destroy"},
+                Require(lifecycle == std::vector<String>{"[Plugin] com.ailu.test.loadfail:load",
+                    "[Plugin] com.ailu.test.loadfail:unload", "[Plugin] com.ailu.test.loadfail:destroy"},
                     "Failed OnLoad pairs OnUnload before Destroy");
             }
         }
@@ -117,13 +117,13 @@ int main()
         manager.Shutdown();
         Require(manager.LoadedPluginCount() == 0 && GetModuleHandleW(path.c_str()) == nullptr
             && GetModuleHandleW(second_path.c_str()) == nullptr, "Shutdown unloads all");
-        std::vector<WString> destruction;
+        std::vector<String> destruction;
         for (const auto& message : appender->_messages)
-            if (message.ends_with(L":unload") || message.ends_with(L":destroy"))
+            if (message.ends_with(":unload") || message.ends_with(":destroy"))
                 destruction.push_back(message);
-        Require(destruction == std::vector<WString>{L"[Plugin] com.ailu.test.second:unload",
-            L"[Plugin] com.ailu.test.second:destroy", L"[Plugin] com.ailu.test.lifecycle:unload",
-            L"[Plugin] com.ailu.test.lifecycle:destroy"}, "Reverse shutdown with Destroy after OnUnload");
+        Require(destruction == std::vector<String>{"[Plugin] com.ailu.test.second:unload",
+            "[Plugin] com.ailu.test.second:destroy", "[Plugin] com.ailu.test.lifecycle:unload",
+            "[Plugin] com.ailu.test.lifecycle:destroy"}, "Reverse shutdown with Destroy after OnUnload");
         manager.Shutdown();
         Require(manager.Initialize(), "Reinitialize");
         std::cout << "M2 PluginManager: PASS (rollback, duplicates, affinity, Tick mutation, reverse shutdown)\n";

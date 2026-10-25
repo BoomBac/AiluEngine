@@ -24,9 +24,11 @@ namespace Ailu
         {
             TIMER_BLOCK("TextRenderer::Init")
             s_default_font = ResourceMgr::Get()._default_font.get();
-            _bitmap_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/default_text.alasset"), "DefaultTextMaterial");
+            _bitmap_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
+                                            "DefaultTextMaterial");
             _bitmap_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
-            _msdf_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/default_text.alasset"), "DefaultTextMaterial");
+            _msdf_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
+                                          "DefaultTextMaterial");
             _msdf_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
             _msdf_mat->EnableKeyword("_MSDF");
             _default_block = AL_NEW_TAG(EMemoryTag::kUi, DrawerBlock, _bitmap_mat);

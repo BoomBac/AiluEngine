@@ -145,18 +145,18 @@ namespace Ailu::Render
     {
         LOG_MODULE_DEBUG(ELogModule::kRHI, "Begin initialize PSO cache...");
         TimeMgr::Get().Mark();
-        const auto get_valid_shader = [](const WString &path)
+        const auto get_valid_shader = [](const String &path)
         {
             auto *shader = ResourceMgr::Get().Get<Shader>(path);
             if (shader == nullptr || shader->PassCount() == 0)
             {
-                LOG_ERROR(L"PSO cache skipped invalid shader {}", path);
+                LOG_ERROR("PSO cache skipped invalid shader {}", path);
                 return static_cast<Shader *>(nullptr);
             }
             return shader;
         };
 
-        Shader *shader = get_valid_shader(L"Shaders/hlsl/defered_standard_lit.alasset");
+        Shader *shader = get_valid_shader("Shaders/hlsl/defered_standard_lit.alasset");
         if (shader == nullptr)
             return;
         auto pso_desc = GraphicsPipelineStateInitializer::GetNormalOpaquePSODesc();
@@ -173,7 +173,7 @@ namespace Ailu::Render
         AddPSO(std::move(stand_pso));
 
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/deferred_lighting.alasset");
+        shader = get_valid_shader("Shaders/hlsl/deferred_lighting.alasset");
         if (shader == nullptr)
             return;
         pso_desc = GraphicsPipelineStateInitializer::GetNormalOpaquePSODesc();
@@ -187,7 +187,7 @@ namespace Ailu::Render
         AddPSO(std::move(stand_pso));
 
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/blit.alasset");
+        shader = get_valid_shader("Shaders/hlsl/blit.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
@@ -206,7 +206,7 @@ namespace Ailu::Render
 
 
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/wireframe.alasset");
+        shader = get_valid_shader("Shaders/hlsl/wireframe.alasset");
         if (shader == nullptr)
             return;
         pso_desc._p_vertex_shader = shader;
@@ -219,7 +219,7 @@ namespace Ailu::Render
         AddPSO(std::move(wireframe_pso));
 
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/cubemap_gen.alasset");
+        shader = get_valid_shader("Shaders/hlsl/cubemap_gen.alasset");
         if (shader == nullptr)
             return;
         pso_desc._input_layout = shader->PipelineInputLayout();
@@ -235,7 +235,7 @@ namespace Ailu::Render
         GraphicsPipelineStateMgr::AddPSO(std::move(pso));
 
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/filter_irradiance.alasset");
+        shader = get_valid_shader("Shaders/hlsl/filter_irradiance.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
@@ -255,7 +255,7 @@ namespace Ailu::Render
         }
 
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/debug.alasset");
+        shader = get_valid_shader("Shaders/hlsl/debug.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)
@@ -274,7 +274,7 @@ namespace Ailu::Render
             GraphicsPipelineStateMgr::AddPSO(std::move(pso));
         }
         memset(&pso_desc, 0, sizeof(GraphicsPipelineStateInitializer));
-        shader = get_valid_shader(L"Shaders/hlsl/forwardlit.alasset");
+        shader = get_valid_shader("Shaders/hlsl/forwardlit.alasset");
         if (shader == nullptr)
             return;
         for (i16 i = 0; i < shader->PassCount(); i++)

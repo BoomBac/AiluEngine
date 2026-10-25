@@ -33,9 +33,10 @@ namespace Ailu
 
         Ailu::ECS::LightingSystem::LightingSystem()
         {
-            _light_probe_debug_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/cubemap_debug.alasset"), "lightprobe_debug");
+            _light_probe_debug_mat = MakeRef<Material>(
+                    ResourceMgr::Get().Get<Shader>("Shaders/hlsl/cubemap_debug.alasset"), "lightprobe_debug");
             //TODO: 似乎存在额外的对齐原因导致读写大小不匹配，后续在看看
-            //auto [probe_data, data_size] = FileManager::ReadFile(ResourceMgr::GetResSysPath(L"ScreenGrab/light_probe.data"));
+            //auto [probe_data, data_size] = FileManager::ReadFile(ResourceMgr::GetResSysPath("ScreenGrab/light_probe.data"));
             //LightProbeHeadInfo head;
             //memcpy(&head, probe_data, sizeof(LightProbeHeadInfo));
             //u16 w = head._prefilter_size;
@@ -172,8 +173,8 @@ namespace Ailu
                             delete[] data;
                             offset += cur_mip_size;
                         }
-                        FileManager::CreateFile(ResourceMgr::GetResSysPath(L"ScreenGrab/light_probe.data"));
-                        FileManager::WriteFile(ResourceMgr::GetResSysPath(L"ScreenGrab/light_probe.data"), false, (u8 *) probe_data,light_probe_data_size);
+                        FileManager::CreateFile(ResourceMgr::GetResSysPath("ScreenGrab/light_probe.data"));
+                        FileManager::WriteFile(ResourceMgr::GetResSysPath("ScreenGrab/light_probe.data"), false, (u8 *) probe_data,light_probe_data_size);
                         delete[] probe_data;
                         */
                     }
@@ -367,7 +368,7 @@ namespace Ailu
                     return;
 
                 bake_data->_revision++;
-                const WString asset_path = ToWChar(std::format("project://StaticDiffuseProbeData_{}.alasset", bake_group));
+                const String asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", bake_group);
                 Asset *asset = ResourceMgr::Get().CreateAsset(asset_path, bake_data, true);
                 if (asset != nullptr)
                 {
@@ -379,7 +380,7 @@ namespace Ailu
                         active_scene->MarkEdited();
                     }
                     ResourceMgr::Get().SaveAllUnsavedAssets();
-                    LOG_INFO(L"Baked {} static diffuse probes (pass {}/{}) to {}", bake_data->_probes.size(),
+                    LOG_INFO("Baked {} static diffuse probes (pass {}/{}) to {}", bake_data->_probes.size(),
                              _static_probe_bake_pass + 1u, _static_probe_bake_pass_count, asset_path);
                 }
                 _static_probe_bake_active = false;

@@ -19,8 +19,8 @@ namespace Ailu
     {
         namespace
         {
-            constexpr const wchar_t *kAssetIconDirectory = L"editor://Icons/Assets/";
-            constexpr const wchar_t *kDefaultAssetIconName = L"default.alasset";
+            constexpr const char *kAssetIconDirectory = "editor://Icons/Assets/";
+            constexpr const char *kDefaultAssetIconName = "default.alasset";
 
             // 这些 provider 都在 AssetBrowser 建 item widget 时被调用，而那时贴图/顶点缓冲
             // /shader 变体经常还在异步创建。生成器返回 false 时保留 target 交给上层的重试，
@@ -124,61 +124,59 @@ namespace Ailu
             RegisterPreview(Render::Material::StaticType(), GenerateMaterialPreview);
 
             RegisterCreator({
-                "New Scene", "Create Scene", "NewScene", "Scene already exists.", L".almap",
+                "New Scene", "Create Scene", "NewScene", "Scene already exists.", ".almap",
                 [](const fs::path &directory, const String &name) { return CreateSceneAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Sprite Atlas", "Create Sprite Atlas", "NewSpriteAtlas", "Sprite Atlas already exists.", L".alasset",
+                "New Sprite Atlas", "Create Sprite Atlas", "NewSpriteAtlas", "Sprite Atlas already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateSpriteAtlasAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Sprite", "Create Sprite", "NewSprite", "Sprite already exists.", L".alasset",
+                "New Sprite", "Create Sprite", "NewSprite", "Sprite already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateSpriteAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Material", "Create Material", "NewMaterial", "Material already exists.", L".alasset",
+                "New Material", "Create Material", "NewMaterial", "Material already exists.", ".alasset",
                 nullptr,
                 [](const fs::path &directory, Vector2f popup_pos, std::function<void()> on_created)
                 {
                     ShowCreateMaterialDialog(popup_pos, directory, std::move(on_created));
                 }
             });
-            RegisterCreator({
-                "New Input Action Asset", "Create Input Action Asset", "NewInputActions", "Input Action Asset already exists.", L".alasset",
-                [](const fs::path &directory, const String &name) { return CreateInputActionAsset(directory, name); },
-                nullptr
-            });
-            RegisterCreator({
-                "New Animation Clip", "Create Animation Clip", "NewAnimationClip", "Animation Clip already exists.", L".alasset",
-                [](const fs::path &directory, const String &name) { return CreateAnimationClipAsset(directory, name); },
-                nullptr
-            });
+            RegisterCreator({"New Input Action Asset", "Create Input Action Asset", "NewInputActions",
+                             "Input Action Asset already exists.", ".alasset",
+                             [](const fs::path &directory, const String &name)
+                             { return CreateInputActionAsset(directory, name); }, nullptr});
+            RegisterCreator({"New Animation Clip", "Create Animation Clip", "NewAnimationClip",
+                             "Animation Clip already exists.", ".alasset",
+                             [](const fs::path &directory, const String &name)
+                             { return CreateAnimationClipAsset(directory, name); }, nullptr});
             RegisterCreator({
                 "New Animation Controller", "Create Animation Controller", "NewAnimationController",
-                "Animation Controller already exists.", L".alasset",
+                "Animation Controller already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateAnimationControllerAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Blend Space", "Create Blend Space", "NewBlendSpace", "Blend Space already exists.", L".alasset",
+                "New Blend Space", "Create Blend Space", "NewBlendSpace", "Blend Space already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateBlendSpaceAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Widget Asset", "Create Widget Asset", "NewWidget", "Widget Asset already exists.", L".alasset",
+                "New Widget Asset", "Create Widget Asset", "NewWidget", "Widget Asset already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateWidgetAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Flow Graph", "Create Flow Graph", "NewFlowGraph", "Flow Graph already exists.", L".alasset",
+                "New Flow Graph", "Create Flow Graph", "NewFlowGraph", "Flow Graph already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateFlowGraphAsset(directory, name); },
                 nullptr
             });
             RegisterCreator({
-                "New Script", "Create Script", "NewScript", "Script already exists.", L".lua",
+                "New Script", "Create Script", "NewScript", "Script already exists.", ".lua",
                 [](const fs::path &directory, const String &name) { return CreateScriptAsset(directory, name); },
                 nullptr
             });
@@ -336,7 +334,7 @@ namespace Ailu
                     continue;
                 }
 
-                Asset preview_asset(type, L"");
+                Asset preview_asset(type, "");
                 preview_asset._p_obj = pending._object;
                 AssetPreviewResult result = provider_it->second(&preview_asset, pending._target);
                 if (result._texture != nullptr)
@@ -366,8 +364,8 @@ namespace Ailu
             auto path_it = _resolved_icon_paths.find(type);
             if (path_it == _resolved_icon_paths.end())
                 path_it = _resolved_icon_paths.emplace(type, ResolveIconPath(type)).first;
-            const WString &icon_path = path_it->second;
-            const WString default_icon_path = WString(kAssetIconDirectory) + kDefaultAssetIconName;
+            const String &icon_path = path_it->second;
+            const String default_icon_path = String(kAssetIconDirectory) + kDefaultAssetIconName;
             const Type *cache_type = icon_path == default_icon_path ? nullptr : type;
             if (auto cache_it = _icon_cache.find(cache_type); cache_it != _icon_cache.end())
                 return cache_it->second.get();
@@ -382,15 +380,15 @@ namespace Ailu
             return icon.get();
         }
 
-        WString AssetTypeRegistry::ResolveIconPath(const Type *type)
+        String AssetTypeRegistry::ResolveIconPath(const Type *type)
         {
-            const WString type_name = type == nullptr ? L"" : ToWChar(type->Name().c_str());
-            const WString type_path = WString(kAssetIconDirectory) + type_name + L".alasset";
+            const String type_name = type == nullptr ? "" : type->Name();
+            const String type_path = String(kAssetIconDirectory) + type_name + ".alasset";
             if (!type_name.empty() && std::filesystem::exists(ResourceMgr::GetResSysPath(type_path)))
                 return type_path;
 
-            const WString default_path = WString(kAssetIconDirectory) + kDefaultAssetIconName;
-            return std::filesystem::exists(ResourceMgr::GetResSysPath(default_path)) ? default_path : WString{};
+            const String default_path = String(kAssetIconDirectory) + kDefaultAssetIconName;
+            return std::filesystem::exists(ResourceMgr::GetResSysPath(default_path)) ? default_path : String{};
         }
 
         void AssetTypeRegistry::RetirePreview(const Ref<Render::Texture> &preview)

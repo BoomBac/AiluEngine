@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Framework/Common/Path.h"
 #include "Framework/Core/String.h"
 #include <algorithm>
 #include <cwctype>
@@ -8,16 +9,21 @@
 
 namespace Ailu::Render
 {
-    inline WString NormalizeShaderDependencyPath(const WString &path)
+    inline WString NormalizeShaderDependencyPath(const Path &path)
     {
         if (path.empty())
             return {};
-        WString normalized = std::filesystem::absolute(std::filesystem::path(path)).lexically_normal().generic_wstring();
+        WString normalized = std::filesystem::absolute(path).lexically_normal().wstring();
 #ifdef AL_PLATFORM_WINDOWS
         std::transform(normalized.begin(), normalized.end(), normalized.begin(),
                        [](wchar_t character) { return static_cast<wchar_t>(std::towlower(character)); });
 #endif
         return normalized;
+    }
+
+    inline WString NormalizeShaderDependencyPath(const WString &path)
+    {
+        return NormalizeShaderDependencyPath(Path(path));
     }
 
     inline std::set<WString> NormalizeShaderDependencyPaths(const std::set<WString> &paths)

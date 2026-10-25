@@ -30,6 +30,8 @@ namespace Ailu
                     return UI::UIEvent::EType::kKeyDown;
                 case EEventType::kKeyReleased:
                     return UI::UIEvent::EType::kKeyUp;
+                case EEventType::kTextInput:
+                    return UI::UIEvent::EType::kTextInput;
                 case EEventType::kDragFile:
                     return UI::UIEvent::EType::kDropFiles;
                 default:
@@ -75,6 +77,8 @@ namespace Ailu
                 ue._key_code = dynamic_cast<KeyEvent *>(&e)->GetKeyCode();
             else if (e.GetEventType() == EEventType::kKeyReleased)
                 ue._key_code = dynamic_cast<KeyReleasedEvent *>(&e)->GetKeyCode();
+            else if (e.GetEventType() == EEventType::kTextInput)
+                ue._text = static_cast<const TextInputEvent &>(e).GetText();
             UIElement *capture_target = s_mgr->_capture_target;
             Widget *modal_widget = s_mgr->GetModalPopupWidget();
             const bool has_capture = s_mgr->_capture_target != nullptr;

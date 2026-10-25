@@ -117,7 +117,7 @@ namespace Ailu::Render
     {
         _event = ERenderPassEvent::kAfterPostprocess;
         _light_probe_preview_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
-            L"Shaders/hlsl/light_probe_preview.alasset");
+            "Shaders/hlsl/light_probe_preview.alasset");
     }
 
     void EditorDebugPass::DrawLightProbeGroups(const RenderingData &rendering_data)
@@ -163,7 +163,7 @@ namespace Ailu::Render
 
             if (_light_probe_preview_shader == nullptr)
                 _light_probe_preview_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
-                    L"Shaders/hlsl/light_probe_preview.alasset");
+                    "Shaders/hlsl/light_probe_preview.alasset");
             if (_light_probe_preview_shader == nullptr)
                 continue;
             if (_light_probe_preview_empty_material == nullptr && _light_probe_preview_shader != nullptr)
@@ -275,7 +275,7 @@ namespace Ailu::Render
                 continue;
             if (_light_probe_preview_shader == nullptr)
                 _light_probe_preview_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
-                    L"Shaders/hlsl/light_probe_preview.alasset");
+                    "Shaders/hlsl/light_probe_preview.alasset");
             if (_light_probe_preview_shader == nullptr)
                 continue;
             if (_ddgi_probe_preview_material == nullptr)

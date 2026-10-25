@@ -26,19 +26,19 @@ namespace Ailu
             {
                 const char *_id;
                 const char *_display_name;
-                const wchar_t *_asset_path;
+                const char *_asset_path;
                 i32 _order;
             };
 
             constexpr PrimitiveDefinition kPrimitiveDefinitions[] = {
-                    {"basic.cube", "Cube", L"Meshs/src_res/cube.alasset", 0},
-                    {"basic.sphere", "Sphere", L"Meshs/src_res/sphere.alasset", 1},
-                    {"basic.capsule", "Capsule", L"Meshs/src_res/capsule.alasset", 2},
-                    {"basic.cylinder", "Cylinder", L"Meshs/src_res/cylinder.alasset", 3},
-                    {"basic.cone", "Cone", L"Meshs/src_res/cone.alasset", 4},
-                    {"basic.torus", "Torus", L"Meshs/src_res/torus.alasset", 5},
-                    {"basic.plane", "Plane", L"Meshs/src_res/plane.alasset", 6},
-                    {"basic.monkey", "Monkey", L"Meshs/src_res/monkey.alasset", 7}};
+                    {"basic.cube", "Cube", "Meshs/src_res/cube.alasset", 0},
+                    {"basic.sphere", "Sphere", "Meshs/src_res/sphere.alasset", 1},
+                    {"basic.capsule", "Capsule", "Meshs/src_res/capsule.alasset", 2},
+                    {"basic.cylinder", "Cylinder", "Meshs/src_res/cylinder.alasset", 3},
+                    {"basic.cone", "Cone", "Meshs/src_res/cone.alasset", 4},
+                    {"basic.torus", "Torus", "Meshs/src_res/torus.alasset", 5},
+                    {"basic.plane", "Plane", "Meshs/src_res/plane.alasset", 6},
+                    {"basic.monkey", "Monkey", "Meshs/src_res/monkey.alasset", 7}};
         }
 
         PlaceActor::PlaceActor() : DockWindow("Place Actor", {440.0f, 520.0f})
@@ -229,7 +229,7 @@ namespace Ailu
                 ResolveEntries();
                 if (entry._asset == nullptr)
                 {
-                    LOG_WARNING(L"PlaceActor: primitive asset is not available: {}",
+                    LOG_WARNING("PlaceActor: primitive asset is not available: {}",
                                 entry._asset_path);
                     return;
                 }

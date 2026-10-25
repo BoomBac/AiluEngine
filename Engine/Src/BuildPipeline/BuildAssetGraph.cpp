@@ -648,6 +648,11 @@ namespace Ailu::Build
                     embedded._name = document_material._name;
                     embedded._guid = Guid(std::format("{}:EmbeddedMaterial:{}", node._guid.ToString(), embedded._local_id));
                     node._sub_asset_guids.emplace_back(embedded._guid);
+                    for (const auto slot : document_material._legacy_slots)
+                        node._sub_asset_guids.emplace_back(Guid(std::format("{}:EmbeddedMaterial:{}", node._guid.ToString(), slot)));
+                    if (document._material_identity_version == 0u && document_material._legacy_slots.empty())
+                        node._sub_asset_guids.emplace_back(Guid(std::format("{}:EmbeddedMaterial:{}", node._guid.ToString(),
+                                                                          document_material._slot)));
                     for (const String &texture_path : document_material._texture_paths)
                     {
                         embedded._texture_paths.emplace_back(ToWChar(texture_path));
@@ -1021,6 +1026,19 @@ namespace Ailu::Build
                         const String name = material.HasMember("_name") && material["_name"].IsString()
                             ? String(material["_name"].GetString(), material["_name"].GetStringLength()) : String{};
                         sub_assets.emplace(sub_guid, SubAssetRecord{sub_guid, owner_guid, "Material", name});
+                        Vector<u32> legacy_slots;
+                        if (material.HasMember("_legacy_slots") && material["_legacy_slots"].IsArray())
+                            for (const auto &slot : material["_legacy_slots"].GetArray())
+                                if (slot.IsUint() && slot.GetUint() <= 65535u) legacy_slots.emplace_back(slot.GetUint());
+                        const bool legacy_identity = !document.HasMember("_material_identity_version") ||
+                            !document["_material_identity_version"].IsUint() || document["_material_identity_version"].GetUint() == 0u;
+                        if (legacy_identity && legacy_slots.empty() && material.HasMember("_slot") && material["_slot"].IsUint())
+                            legacy_slots.emplace_back(material["_slot"].GetUint());
+                        for (const auto slot : legacy_slots)
+                        {
+                            const Guid alias(std::format("{}:EmbeddedMaterial:{}", owner_guid.ToString(), slot));
+                            sub_assets.emplace(alias, SubAssetRecord{alias, owner_guid, "Material", name});
+                        }
                     }
                 }
                 continue;

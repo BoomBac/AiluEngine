@@ -19,13 +19,13 @@ namespace Ailu
 		kWindow_NoMove = 1 << 2,
 		kWindow_Hidden = 1 << 3,
 	};
-	struct WindowProps
+	struct AILU_API WindowProps
 	{
-		std::wstring Title;
+		String Title;
 		u32 Width;
 		u32 Height;
 		u32 _flag;
-		WindowProps(const std::wstring& title = L"Ailu Engine",
+		WindowProps(const String& title = "Ailu Engine",
 			u32 width = 1600,
 			u32 height = 900)
 			: Title(title), Width(width), Height(height), _flag(0u)
@@ -50,8 +50,8 @@ namespace Ailu
 		virtual void SetVSync(bool enabled) = 0;
 		virtual bool IsVSync() const = 0;
 		virtual void* GetNativeWindowPtr() const = 0;
-		virtual void SetTitle(const WString& title) = 0;
-		virtual WString GetTitle() = 0;
+		virtual void SetTitle(const String& title) = 0;
+		virtual String GetTitle() = 0;
 		virtual void Minimize() = 0;
 		virtual void ToggleMaximize() = 0;
 		virtual void RequestClose() = 0;
@@ -67,7 +67,7 @@ namespace Ailu
 	class AILU_API WindowFactory
 	{
 	public:
-		static Scope<Window> Create(const WString &title, u32 width, u32 height,u32 flags = 0u);
+		static Scope<Window> Create(const String &title, u32 width, u32 height, u32 flags = 0u);
 	};
 }
 

@@ -884,7 +884,7 @@ namespace Ailu::Render
         // visualization as the final scene overlay so the sampled debug colors remain visible.
         _event = ERenderPassEvent::kAfterRender;
         _debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>(
-            L"Shaders/hlsl/ray_trace/ddgi_probe_debug.alasset");
+            "Shaders/hlsl/ray_trace/ddgi_probe_debug.alasset");
         RefreshDebugMaterial();
     }
 
@@ -1088,7 +1088,7 @@ namespace Ailu::Render
     {
         _is_active = true;
         _use_inline_ray_tracing = g_pGfxContext != nullptr && g_pGfxContext->IsInlineRayTracingSupported();
-        _compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/ray_trace/ddgi.alasset");
+        _compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/ddgi.alasset");
         if (_compute_shader != nullptr)
         {
             _probe_trace_kernel = _compute_shader->FindKernel("ProbeTrace");
@@ -1098,20 +1098,20 @@ namespace Ailu::Render
                 _compute_shader->DisableKeyword("AL_RAY_QUERY_DXR_INLINE");
         }
         _radiance_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/ray_trace/ddgi_radiance.alasset");
+            "Shaders/hlsl/ray_trace/ddgi_radiance.alasset");
         _probe_radiance_kernel = FindRequiredKernel(_radiance_compute_shader, "ProbeRadiance", "ddgi_radiance");
         _border_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/ray_trace/ddgi_border.alasset");
+            "Shaders/hlsl/ray_trace/ddgi_border.alasset");
         _probe_border_kernel = FindRequiredKernel(_border_compute_shader, "ProbeBorder", "ddgi_border");
         _distance_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/ray_trace/ddgi_distance.alasset");
+            "Shaders/hlsl/ray_trace/ddgi_distance.alasset");
         _probe_distance_kernel = FindRequiredKernel(_distance_compute_shader, "ProbeDistance", "ddgi_distance");
         _distance_border_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/ray_trace/ddgi_distance_border.alasset");
+            "Shaders/hlsl/ray_trace/ddgi_distance_border.alasset");
         _probe_distance_border_kernel = FindRequiredKernel(_distance_border_compute_shader, "ProbeDistanceBorder",
                                                           "ddgi_distance_border");
         _relocation_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
-            L"Shaders/hlsl/ray_trace/ddgi_relocation.alasset");
+            "Shaders/hlsl/ray_trace/ddgi_relocation.alasset");
         _probe_relocation_kernel = FindRequiredKernel(_relocation_compute_shader, "ProbeRelocation",
                                                      "ddgi_relocation");
         _scene_rt_proxy = MakeScope<SceneRayTracingProxy>();

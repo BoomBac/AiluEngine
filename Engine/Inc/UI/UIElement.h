@@ -43,12 +43,14 @@ namespace Ailu
                 kMouseExitWindow,
                 kKeyDown,
                 kKeyUp,
+                kTextInput,
                 kDropFiles
             };
 
             EType _type;
             Vector2f _mouse_position;
             Vector2f _mouse_delta;
+            String _text;
             UIElement *_target = nullptr;
             UIElement *_current_target = nullptr;// 用于冒泡阶段
             u32 _key_code = 0u;                  // 按键事件使用
@@ -95,6 +97,8 @@ namespace Ailu
                         return "KeyDown";
                     case EType::kKeyUp:
                         return "KeyUp";
+                    case EType::kTextInput:
+                        return "TextInput";
                     case EType::kDropFiles:
                         return "DropFiles";
                 }
@@ -313,6 +317,7 @@ namespace Ailu
             ElementEvent::EventView OnMouseMove();
             ElementEvent::EventView OnKeyDown();
             ElementEvent::EventView OnKeyUp();
+            ElementEvent::EventView OnTextInput();
             ElementEvent::EventView OnMouseScroll();
             ElementEvent::EventView OnFileDrop();
             //pos

@@ -1,4 +1,5 @@
 #include "Framework/Parser/FbxParser.h"
+#include "Framework/Parser/FbxMaterialSource.h"
 #include "Animation/SkeletonAsset.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
@@ -301,6 +302,11 @@ namespace Ailu
     void FbxParser::Parser(const WString &sys_path, const MeshImportSetting &import_setting)
     {
         std::unique_lock<std::mutex> lock(_parser_lock);
+        _loaded_meshes.clear();
+        _loaded_anims.clear();
+        _skeleton_asset.reset();
+        _material_source_ids.clear();
+        _material_identity_failed = false;
         _import_setting = import_setting;
         ParserImpl(sys_path);
     }
@@ -624,7 +630,30 @@ namespace Ailu
                     if (mat)
                     {
                         Mesh::ImportedMaterialInfo mat_info(i, mat->GetName());
-                        mat_info._source_id = static_cast<u64>(mat->GetUniqueID());
+                        const auto source_id = _material_source_ids.find(mat_info._name);
+                        if (source_id == _material_source_ids.end())
+                        {
+                            LOG_ERROR("FBX material '{}' has no unambiguous file identity", mat_info._name);
+                            _material_identity_failed = true;
+                            return false;
+                        }
+                        mat_info._source_id = source_id->second;
+                        Vector<String> bindings;
+                        for (int binding = 0; binding < mat->GetDstObjectCount<FbxNode>(); ++binding)
+                        {
+                            String binding_path;
+                            for (auto *bound_node = mat->GetDstObject<FbxNode>(binding);
+                                 bound_node != nullptr && bound_node->GetParent() != nullptr;
+                                 bound_node = bound_node->GetParent())
+                            {
+                                const String name = bound_node->GetName();
+                                binding_path = std::format("{}:{}{}", name.size(), name, binding_path);
+                            }
+                            bindings.emplace_back(std::move(binding_path));
+                        }
+                        std::sort(bindings.begin(), bindings.end());
+                        for (const auto &binding : bindings)
+                            mat_info._binding_key += std::format("{}:{}", binding.size(), binding);
                         if (auto prop = mat->FindProperty(FbxSurfaceMaterial::sDiffuse); prop.IsValid())
                         {
                             FbxTextureInfo tex_info;
@@ -1555,6 +1584,13 @@ namespace Ailu
         }
         if (import_succeeded)
         {
+            String identity_error;
+            if (_import_setting.ShouldImportMesh() && _import_setting.ShouldImportMaterial() &&
+                !ReadFbxMaterialSourceIds(Path(sys_path), _material_source_ids, identity_error))
+            {
+                LOG_ERROR("Cannot read FBX source material identities: {} ({})", path, identity_error);
+                return;
+            }
             if (s_validate_import)
             {
                 PROFILE_BLOCK_CPU("FBX Scene Validate");
@@ -1656,7 +1692,16 @@ namespace Ailu
                 }
                 //_time_mgr.Mark();
                 if (_import_setting.ShouldImportMesh())
+                {
                     ParserMesh(mesh_node.front(), _loaded_meshes);
+                    if (_material_identity_failed)
+                    {
+                        _loaded_meshes.clear();
+                        _loaded_anims.clear();
+                        _skeleton_asset.reset();
+                        return;
+                    }
+                }
                 //LOG_INFO("parser mesh {} cost {}ms", mesh_node.front()->GetName(), _time_mgr.GetElapsedSinceLastMark());
                 mesh_node.pop();
             }

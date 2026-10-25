@@ -17,7 +17,7 @@ namespace Ailu::Editor
             return nullptr;
 
         //只有标准 Lit 材质才切到 forwardlit 的预览变体，自定义 shader 材质保持原样
-        auto forward_lit_shader = ResourceMgr::Get().Get<Render::Shader>(L"Shaders/hlsl/forwardlit.alasset");
+        auto forward_lit_shader = ResourceMgr::Get().Get<Render::Shader>("Shaders/hlsl/forwardlit.alasset");
         if (!source_material->IsStandardLit() && source_material->GetShader() != forward_lit_shader)
             return preview_material;
         if (forward_lit_shader == nullptr)
@@ -35,7 +35,7 @@ namespace Ailu::Editor
 
     Ref<Render::Material> CreatePerObjectPreviewWireframeMaterial()
     {
-        auto source_material = ResourceMgr::Get().Get<Render::Material>(L"Runtime/Material/Wireframe");
+        auto source_material = ResourceMgr::Get().Get<Render::Material>("Runtime/Material/Wireframe");
         if (source_material == nullptr)
         {
             LOG_ERROR("Wireframe material is unavailable for preview material!");

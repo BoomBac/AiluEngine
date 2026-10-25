@@ -316,7 +316,7 @@ namespace Ailu::Editor
             return false;
         _preview_mesh_ref = Render::Mesh::s_sphere.lock();
         if (_preview_mesh_ref == nullptr)
-            _preview_mesh_ref = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+            _preview_mesh_ref = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
         _preview_mesh = _preview_mesh_ref.get();
         _preview.SetMesh(_preview_mesh);
         _preview.SetMaterial(_material);

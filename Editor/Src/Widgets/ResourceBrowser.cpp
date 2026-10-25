@@ -206,7 +206,7 @@ namespace Ailu
 
                     const String asset_path = [&]()
                     {
-                        String s = ToChar(asset->_asset_path);
+                        String s = asset->_asset_path;
                         std::transform(s.begin(), s.end(), s.begin(), ::tolower);
                         return s;
                     }();
@@ -344,7 +344,7 @@ namespace Ailu
                     // Build display name: prefer _name, fall back to filename from _asset_path
                     auto display_name = asset->Name();
                     if (display_name.empty())
-                        display_name = ToChar(PathUtils::GetFileName(asset->_asset_path));
+                        display_name = PathUtils::GetFileName(asset->_asset_path);
                     if (display_name.empty())
                         display_name = "(Unnamed)";
 
@@ -364,7 +364,7 @@ namespace Ailu
                     {
                         if (ImGui::MenuItem("Copy Path"))
                         {
-                            auto path_str = ToChar(asset->_asset_path);
+                            auto path_str = asset->_asset_path;
                             ImGui::SetClipboardText(path_str.c_str());
                         }
                         if (asset->_p_obj != nullptr && ImGui::MenuItem("Copy Object Name"))
@@ -378,7 +378,7 @@ namespace Ailu
                     if (ImGui::IsItemHovered())
                     {
                         ImGui::BeginTooltip();
-                        auto path_str = ToChar(asset->_asset_path);
+                        auto path_str = asset->_asset_path;
                         ImGui::Text("Path: %s", path_str.c_str());
                         ImGui::Text("Type: %s", asset->_asset_type ? asset->_asset_type->Name().c_str() : "Unknown");
                         ImGui::Text("Domain: %d", (int)asset->_domain);
@@ -407,14 +407,14 @@ namespace Ailu
                     ImGui::Separator();
 
                     // Path info
-                    auto path_str = ToChar(s_selected_asset->_asset_path);
+                    auto path_str = s_selected_asset->_asset_path;
                     ImGui::TextDisabled("Path:");
                     ImGui::SameLine();
                     ImGui::TextUnformatted(path_str.c_str());
 
                     if (!s_selected_asset->_addi_info.empty())
                     {
-                        auto addi_str = ToChar(s_selected_asset->_addi_info);
+                        auto addi_str = s_selected_asset->_addi_info;
                         ImGui::TextDisabled("Addi Info:");
                         ImGui::SameLine();
                         ImGui::TextUnformatted(addi_str.c_str());
@@ -449,7 +449,8 @@ namespace Ailu
                         {
                             // Auto-load sprite if not loaded
                             if (s_selected_asset->_p_obj == nullptr)
-                                s_selected_asset->_p_obj = ResourceMgr::Get().Load<Sprite>(s_selected_asset->_asset_path);
+                                s_selected_asset->_p_obj =
+                                    ResourceMgr::Get().Load<Sprite>(s_selected_asset->_asset_path);
 
                             sprite = s_selected_asset->As<Sprite>();
                             if (sprite)

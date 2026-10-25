@@ -99,12 +99,85 @@ M0 必须先定位当前 checkout 中所有 key、cache/DB 路径、反射字段
 ## Acceptance Criteria
 
 - [ ] AST-01..14 均有真实 fixture 与运行命令、结果及证据路径。
-- [ ] `AssetPath` 与 `SystemPath` 有明确 canonical 表示；旧公共调用通过受控 adapter 可过渡。
+- [x] `AssetPath` 与 `SystemPath` 有明确 canonical 表示；旧公共调用通过受控 adapter 可过渡。
 - [ ] 同 URI/同内容在迁移前后的 GUID/依赖/Identity 不变；DDC key 变化必须解释并版本化验证。
-- [ ] 旧 `.alasset`、Scene/Prefab/Project 配置能打开，generated reflection diff 已审查。
+- [x] 旧 `.alasset`、Scene/Prefab/Project 配置能打开，generated reflection diff 已审查。
 - [ ] 资源热重载、重命名移动、sub-assets、Editor Browser/Player 测试都通过，否则标记 `BLOCKED`。
 - [ ] M3 diff 不包含无关重构；`progress.md` 记录回退点和 M4 未迁移边界。
 
 ## Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 
 为每个 key/序列化兼容决策写 `D3xx`：`旧语义 → 新语义 → 迁移策略 → golden 结果 → 可回退提交`。异常必须记录 `file:line, current behavior, sample URI/GUID, observed output`；不把“推测稳定”记作事实。恢复只读 README、progress、本文件及本阶段受影响的少量文件。**任一 AST 用例无证据，M3 不可 PASSED，也不得启动 M4**。
+
+## D301 — Legacy key baseline and prerequisite gap (2026-10-23)
+
+`AssetPathSmoke` calls the existing ResourceMgr implementation; its successful run is a key baseline,
+not migration acceptance. Logical normalization preserves interior duplicate separators, dot segments
+and trailing separators; scheme matching is case-sensitive. M2 logical normalization must not replace
+this behavior without a separately verified compatibility decision.
+
+Current flow: input → NormalizeAssetPath → _asset_looktable → GUID → _asset_db → AssetRegistry handle;
+GetResSysPath resolves schemes to configured roots. RegisterAsset normalizes before lookup insertion;
+SaveAssetDB writes the normalized wide URI as UTF-8. RenameAsset/MoveAsset update registration and pool
+keys; their shown implementations do not themselves rename disk files, so lifecycle testing must trace
+the Editor operation too. The FBX source cache key already converts the system path to UTF-8, but no
+actual DDC equality test has been performed.
+
+M0's synthetic JSON is not a replayable legacy project. Its cache key is a placeholder and runtime
+snapshot rows remain NOT RUN. This violates this milestone's explicit prerequisite. T3.1 is BLOCKED
+pending an isolated real baseline; T3.2–T3.7 are TODO. All migrated-asset acceptance remains NOT RUN.
+No production key semantics or persistent data were changed.
+## D302 — Real CPU baseline and staged key migration (2026-10-23)
+
+D301's missing replayable baseline is resolved for the Script/CPU project path by
+`Fixtures/replay-project` and `AssetMigrationSmoke`. The old GUID/URI, document bytes and actual DDC
+key/payload are compared in replay; source timestamps are restored in a temporary copy because the
+existing dependency hash includes last_write_time. Scene/Prefab/import/watch/live coverage is still open.
+
+The ResourceMgr URI index and runtime pool now encode UTF-8 keys, preserving old key spelling and
+raw runtime IDs. AssetPath aliases String and SystemPath aliases Path. Named strict URI APIs reject
+invalid sequences/NUL/native syntax/root escape; legacy wide interfaces remain compatibility paths.
+Rename/Move now retain the AssetRegistry slot rather than unregister/recreate it; duplicate URI
+registration cannot steal another GUID. No persistent schema or artifact version change was made.
+See `m3-validation-report.md` for the partial AST coverage and exact observation values.
+## D303 — Asset fields and mixed external-source compatibility (2026-10-23)
+
+_asset_path is UTF-8 AssetPath and _addi_info is UTF-8 mesh/shader text. AssetPathWide is an owning
+strict compatibility conversion; GetAssetPath/GuidToAssetPath return stable UTF-8 references. Asset
+has no APROPERTY metadata, so this changes no reflected schema. Project/document reflected fields
+and generated files are unchanged. _external_asset_path remains wide because existing handlers mix
+source URI and native paths; separating that meaning is required before a later type migration.
+
+The original Script project/assetdb/document/DDC oracle still matches. A legacy runtime://script key
+revealed that strict URI parsing must not reject an exact registered canonical key; GetAsset(StringView)
+now tries the exact index first. The regression failed before this repair and passes afterward.
+T3.5 inspected fingerprint/hash/subasset inputs and retained versions; CPU .almesh/cache checks pass.
+T3.6 adds actual Unicode audio import/save/disk rename+move/reload/delete checks; live acceptance is open.
+
+
+### D304 - Persistent embedded material identity (2026-10-24)
+
+Persist new local GUIDs; retain old local IDs verbatim. Source UID and binding metadata only reconcile identity.
+Legacy document version 0 uses name/binding matching; version 1 trusts actual source UIDs. Importer version 4
+invalidates old DDC while optional artifact section 20 preserves old version-3 payload readability.
+See m3-fbx-material-identity-investigation.md for implementation, limits and validation evidence.
+
+## M3 user acceptance — 2026-10-24
+
+Status: **PASSED**, following the user's explicit instruction “M3标记通过”. This decision supersedes earlier
+BLOCKED/IN_PROGRESS milestone states and accepts the current implementation with the following follow-ups.
+It does not turn unexecuted checks into successful test results; historical results and unchecked original criteria
+remain as an evidence record. No additional source changes or tests were performed for this status update.
+
+Accepted evidence includes legacy replay and asset inventory, UTF-8/native-path and asset lifecycle smoke tests,
+persistent FBX material identity and cold/warm/forced cooking tests, PIX-on cold/warm/repeated normal-close and
+PIX-off runtime exit checks, and the full Debug build. Exact commands and evidence remain in the validation reports.
+
+Deferred follow-ups (not blockers to this user-accepted M3):
+- Editor FBX reimport -> save scene -> close/reopen material-reference acceptance.
+- Full AssetBrowser interactive import/save/rename/move/reload/delete matrix beyond existing smoke coverage.
+- Consolidated AST-01..14 evidence/diff/compatibility review and remaining-boundary documentation cleanup.
+- Chinese glyph rendering remains outside the current scope, as previously requested.
+- Direct RequestExit completion-notification synchronization remains an independent runtime follow-up.
+
+Next milestone: M4 / T4.1, still TODO; no M4 implementation was started by this acceptance update.

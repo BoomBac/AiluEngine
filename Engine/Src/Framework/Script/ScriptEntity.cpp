@@ -447,7 +447,7 @@ namespace Ailu
         {
             if (guid == Guid::EmptyGuid())
                 return nullptr;
-            const WString &path = ResourceMgr::Get().GuidToAssetPath(guid);
+            const String &path = ResourceMgr::Get().GuidToAssetPath(guid);
             return path.empty() ? nullptr : ResourceMgr::Get().GetAsset(path);
         }
     }

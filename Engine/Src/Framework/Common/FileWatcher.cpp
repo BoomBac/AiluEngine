@@ -70,23 +70,44 @@ namespace Ailu
         for (const auto &file: files)
             current_files[file] = fs::last_write_time(file);
 
+        Vector<fs::path> added_files;
         for (const auto &[file, last_write_time]: current_files)
         {
             auto it = _known_files.find(file);
             if (it == _known_files.end())
             {
-                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, NormalizePath(file), L""});
+                added_files.emplace_back(file);
                 continue;
             }
             if (it->second != last_write_time)
                 events.emplace_back(FileChangeEvent{FileChangeType::kModified, NormalizePath(file), L""});
         }
 
+        Vector<fs::path> removed_files;
         for (const auto &[file, last_write_time]: _known_files)
         {
             if (!current_files.contains(file))
-                events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, NormalizePath(file), L""});
+                removed_files.emplace_back(file);
         }
+
+        for (const fs::path &added_file: added_files)
+        {
+            auto removed_it = std::find_if(removed_files.begin(), removed_files.end(), [&](const fs::path &removed_file) {
+                return _known_files.at(removed_file) == current_files.at(added_file);
+            });
+            if (removed_it == removed_files.end())
+            {
+                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, NormalizePath(added_file), L""});
+                continue;
+            }
+
+            events.emplace_back(FileChangeEvent{FileChangeType::kRenamed, NormalizePath(added_file),
+                                                NormalizePath(*removed_it)});
+            removed_files.erase(removed_it);
+        }
+
+        for (const fs::path &removed_file: removed_files)
+            events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, NormalizePath(removed_file), L""});
 
         _known_files = std::move(current_files);
         return events;
@@ -259,7 +280,7 @@ namespace Ailu
     u16 ResourceReloadService::ReloadTextureDependencies(const WString &sys_path) const
     {
         u16 count = 0;
-        const WString cur_asset_path = PathUtils::ExtractAssetPath(sys_path);
+        const String cur_asset_path = PathUtils::ToUtf8(Path(PathUtils::ExtractAssetPath(sys_path)));
         for (auto it = ResourceMgr::Get().ResourceBegin<Render::Texture2D>(); it != ResourceMgr::Get().ResourceEnd<Render::Texture2D>(); it++)
         {
             auto tex = ResourceMgr::IterToRefPtr<Render::Texture2D>(it);

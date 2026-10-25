@@ -363,7 +363,7 @@ namespace Ailu
             if (auto *linked = ResourceMgr::Get().GetLinkedAsset(_input_asset))
             {
                 if (_txt_asset_path)
-                    _txt_asset_path->SetText("Path: " + ToChar(linked->_asset_path));
+                    _txt_asset_path->SetText("Path: " + linked->_asset_path);
                 if (_txt_asset_guid)
                     _txt_asset_guid->SetText("GUID: " + linked->GetGuid().ToString());
             }

@@ -11,6 +11,8 @@ namespace Ailu::Render
 {
     String GetImportedMaterialLocalId(const Mesh::ImportedMaterialInfo &material)
     {
+        if (!material._local_id.empty())
+            return material._local_id;
         if (material._source_id != 0u)
             return std::format("source:{}", material._source_id);
         return std::format("value:{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",

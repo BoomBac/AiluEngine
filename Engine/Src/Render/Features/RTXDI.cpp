@@ -11,7 +11,8 @@ namespace Ailu::Render
     #define GET_MEMBER_NAME(member_name) (std::string_view(#member_name))
     RTXDI::RTXDI() : RenderFeature("RTXDI")
     {
-        _rtxdi_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/ray_trace/RTXDI/rtxdi.alasset");
+        _rtxdi_compute_shader =
+                ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/RTXDI/rtxdi.alasset");
         _rtxdi_pass = MakeScope<RTXDIPass>(_rtxdi_compute_shader);
         _rtxdi_compute_shader->SetInt("_light_sample_count", static_cast<i32>(_light_sample_count));
         _rtxdi_compute_shader->SetInt("_brdf_sample_count", static_cast<i32>(_brdf_sample_count));

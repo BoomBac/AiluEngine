@@ -5,6 +5,7 @@
 #include <dxcapi.h>
 #include <wrl/client.h>
 
+#include "Framework/Common/Path.h"
 #include "Render/RenderConstants.h"
 #include "Render/ShaderArtifact.h"
 
@@ -14,7 +15,7 @@ namespace Ailu::RHI::DX12
 {
     struct D3DShaderCompileDesc
     {
-        std::wstring _filename;
+        Path _filename;
         std::string _entry_point;
         std::string _target;
         Vector<D3D_SHADER_MACRO> _keywords;

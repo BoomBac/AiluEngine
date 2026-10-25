@@ -1079,7 +1079,7 @@ namespace Ailu
             if (_txt_asset_type) _txt_asset_type->SetText(_sprite_atlas ? "SpriteAtlas" : "SpriteAsset");
             if (_txt_asset_guid) _txt_asset_guid->SetText(linked ? linked->GetGuid().ToString() : "-");
             if (linked && _txt_asset_path)
-                _txt_asset_path->SetText(ToChar(linked->_asset_path));
+                _txt_asset_path->SetText(linked->_asset_path);
             if (_texture)
             {
                 if (_txt_tex_name) _txt_tex_name->SetText(_texture->Name());
@@ -1572,9 +1572,9 @@ namespace Ailu
                     TextureChoice choice;
                     choice._guid = asset->GetGuid();
                     choice._name = asset->_p_obj ? asset->_p_obj->Name() : asset->Name();
-                    choice._path = ToChar(asset->_asset_path);
+                    choice._path = asset->_asset_path;
                     if (choice._name.empty())
-                        choice._name = ToChar(PathUtils::GetFileName(asset->_asset_path));
+                        choice._name = PathUtils::GetFileName(asset->_asset_path);
                     choices.emplace_back(std::move(choice));
                 }
                 std::sort(choices.begin(), choices.end(), [](const TextureChoice& lhs, const TextureChoice& rhs)

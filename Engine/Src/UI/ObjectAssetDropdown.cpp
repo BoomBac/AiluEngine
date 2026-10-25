@@ -218,7 +218,8 @@ namespace Ailu
                 return;
             }
             if (!entry._is_missing && entry._object == nullptr && entry._asset != nullptr)
-                entry._object = ResourceMgr::Get().Load(entry._asset->_asset_path, nullptr, entry._asset->_asset_type).get();
+                entry._object =
+                        ResourceMgr::Get().Load(entry._asset->_asset_path, nullptr, entry._asset->_asset_type).get();
             if (!entry._is_missing && entry._object == nullptr && !entry._guid.IsEmpty())
                 entry._object = ResourceMgr::Get().Load<Object>(entry._guid).get();
             _selected_guid = entry._guid;

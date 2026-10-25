@@ -304,6 +304,16 @@ namespace Ailu
                     [](Vector<u8> &data, const Mesh::ImportedMaterialInfo &value) { AppendMaterial(data, value); });
         AddSection(writer, kMeshArtifactMaterialsSection, material_data,
                    static_cast<u32>(artifact._materials.size()), 0u);
+        Vector<u8> material_identity;
+        AppendArray(material_identity, artifact._materials, [](Vector<u8> &data, const auto &material)
+        {
+            AppendString(data, material._local_id);
+            AppendString(data, material._binding_key);
+            AppendValue(data, static_cast<u32>(material._legacy_slots.size()));
+            for (const auto slot : material._legacy_slots) AppendValue(data, slot);
+        });
+        AddSection(writer, kMeshArtifactMaterialIdentitySection, material_identity,
+                   static_cast<u32>(artifact._materials.size()), 0u);
         AddSection(writer, kMeshArtifactBoundsSection, bounds, static_cast<u32>(artifact._bounds.size()), sizeof(AABB));
         AddSection(writer, kMeshArtifactTriangleBoundsSection, triangle_bounds,
                    static_cast<u32>(artifact._triangle_bounds.size()), sizeof(AABB));
@@ -400,6 +410,26 @@ namespace Ailu
         if (!ReadArray(reader.GetSectionData(kMeshArtifactMaterialsSection), out_artifact._materials,
                        [](auto data, auto &offset, auto &value) { return ReadMaterial(data, offset, value); }))
             return false;
+        const auto identity_data = reader.GetSectionData(kMeshArtifactMaterialIdentitySection);
+        if (!identity_data.empty())
+        {
+            u32 material_count = 0u;
+            size_t identity_offset = 0u;
+            if (!ReadValue(identity_data, identity_offset, material_count) || material_count != out_artifact._materials.size())
+                return false;
+            for (auto &material : out_artifact._materials)
+            {
+                if (!ReadString(identity_data, identity_offset, material._local_id) ||
+                    !ReadString(identity_data, identity_offset, material._binding_key)) return false;
+                u32 slot_count = 0u;
+                if (!ReadValue(identity_data, identity_offset, slot_count) ||
+                    slot_count > (identity_data.size() - identity_offset) / sizeof(u16)) return false;
+                material._legacy_slots.resize(slot_count);
+                for (auto &slot : material._legacy_slots)
+                    if (!ReadValue(identity_data, identity_offset, slot)) return false;
+            }
+            if (identity_offset != identity_data.size()) return false;
+        }
 
         if (out_artifact._is_skeleton)
         {

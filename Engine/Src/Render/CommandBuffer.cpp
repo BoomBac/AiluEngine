@@ -590,7 +590,7 @@ namespace Ailu::Render
         void Blit(Texture *src, RenderTexture *dst, Material *mat, u16 pass_index)
         {
             std::lock_guard lock(_mutex);
-            static const auto blit_mat = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+            static const auto blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
             mat = mat ? mat : blit_mat;
             SetRenderTarget(dst);
             SetGlobalTexture("_BlitSourceTex", src);
@@ -599,7 +599,7 @@ namespace Ailu::Render
         void Blit(Texture *src, RenderTexture *dst, u16 src_view_index, u16 dst_view_index, Material *mat, u16 pass_index)
         {
             std::lock_guard lock(_mutex);
-            static const auto blit_mat = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+            static const auto blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
             mat = mat ? mat : blit_mat;
             SetRenderTarget(dst, dst_view_index);
             SetGlobalTexture("_BlitSourceTex", src);

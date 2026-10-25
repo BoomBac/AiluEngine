@@ -3,7 +3,8 @@
 
 namespace Ailu
 {
-    Scope<Window> WindowFactory::Create(const WString &title, u32 width, u32 height, u32 flags)
+
+    Scope<Window> WindowFactory::Create(const String &title, u32 width, u32 height, u32 flags)
     {
         WindowProps prop(title, width, height);
         prop._flag = flags;
@@ -14,4 +15,5 @@ namespace Ailu
 #endif// AL_PLATFORM_WINDOWS
 
     }
+
 }

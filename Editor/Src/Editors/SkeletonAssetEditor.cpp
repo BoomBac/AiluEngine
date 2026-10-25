@@ -578,13 +578,13 @@ namespace Ailu::Editor
         if (_skeleton_cone == nullptr)
             _skeleton_cone = Render::Mesh::s_cone.lock();
         if (!IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!IsDrawableMesh(_skeleton_cone.get()))
-            _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>(L"Meshs/src_res/cone.alasset");
+            _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
         if (!IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!IsDrawableMesh(_skeleton_cone.get()))
-            _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/cone.alasset");
+            _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
         if (!IsDrawableMesh(_skeleton_sphere.get()) || !IsDrawableMesh(_skeleton_cone.get()))
             return;
 

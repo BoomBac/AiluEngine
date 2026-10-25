@@ -133,7 +133,7 @@ namespace Ailu
         LONG WINAPI CrashExceptionHandler(EXCEPTION_POINTERS *exception_info)
         {
             // 报告写在工作目录（编辑器运行目录），与 FileAppender_log.txt 同级，便于一起收集。
-            HANDLE file = CreateFileA("crash.log", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+            HANDLE file = CreateFileW(L"crash.log", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 
             if (file != INVALID_HANDLE_VALUE)
@@ -173,7 +173,7 @@ namespace Ailu
         {
             if (report_type == _CRT_ASSERT)
             {
-                HANDLE file = CreateFileA("crash.log", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                HANDLE file = CreateFileW(L"crash.log", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (file != INVALID_HANDLE_VALUE)
                 {

@@ -10,9 +10,12 @@
 #include <Windows.h>
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
+#include "Framework/Core/StringEncoding.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Vector.h"
 #include <algorithm>
+#include <cstring>
+#include <cwchar>
 #include <numeric>
 #include <fstream>
 #include <limits>
@@ -24,38 +27,38 @@ namespace Ailu
 {
     static WString ToWChar(const char* multi_byte_str)
     {
-        if (!multi_byte_str) return {};
-        int size = MultiByteToWideChar(CP_UTF8, 0, multi_byte_str, -1, nullptr, 0);
-        if (size <= 0) return {};
-        WString wstr(size, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, multi_byte_str, -1, &wstr[0], size);
-        wstr.resize(size - 1); 
-        return wstr;
+        if (multi_byte_str == nullptr)
+            return {};
+
+        WString wide;
+        Utf8ToWide(StringView(multi_byte_str, std::strlen(multi_byte_str)), wide);
+        return wide;
     }
     
     static WString ToWChar(const String& multi_byte_str)
     {
-        return ToWChar(multi_byte_str.c_str());
+        WString wide;
+        Utf8ToWide(StringView(multi_byte_str.data(), multi_byte_str.size()), wide);
+        return wide;
     }
 
     static String ToChar(const wchar_t* wide_str)
     {
-        if (!wide_str) return {};
+        if (wide_str == nullptr)
+            return {};
     
-        int size = WideCharToMultiByte(CP_UTF8, 0, wide_str, -1, nullptr, 0, nullptr, nullptr);
-        if (size <= 0) return {};
+        String utf8;
+        WideToUtf8(WStringView(wide_str, std::wcslen(wide_str)), utf8);
+        return utf8;
     
-        String str(size, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, wide_str, -1, &str[0], size, nullptr, nullptr);
-    
-        str.resize(size - 1); // 去掉末尾 '\0'
-        return str;
     }
     
 
     static String ToChar(const WString& wide_str)
     {
-        return ToChar(wide_str.c_str());
+        String utf8;
+        WideToUtf8(WStringView(wide_str.data(), wide_str.size()), utf8);
+        return utf8;
     }
     static String GetIndentation(int level)
     {

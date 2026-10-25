@@ -3,13 +3,14 @@
 #define __GLTF_PARSER_H__
 
 #include "Framework/Interface/IParser.h"
+#include "Framework/Common/Path.h"
 #include <mutex>
 
 namespace Ailu
 {
     using Render::Mesh;
 
-    class GltfParser : public IMeshParser
+    class AILU_API GltfParser : public IMeshParser
     {
     public:
         GltfParser() = default;
@@ -23,6 +24,7 @@ namespace Ailu
         }
 
         static Vector<String> CollectExternalDependencyUris(const WString &sys_path);
+        static bool TryResolveExternalDependencyPath(const WString &sys_path, StringView uri, Path &out_path);
 
     private:
         void ParserImpl(const WString &sys_path);

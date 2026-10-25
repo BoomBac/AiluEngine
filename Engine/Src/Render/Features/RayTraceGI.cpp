@@ -258,8 +258,9 @@ namespace Ailu
             _use_hardware_ray_tracing = GraphicsContext::Get().IsHardwareRayTracingSupported();
             if (_use_hardware_ray_tracing)
                 _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
-                    L"Shaders/hlsl/DXR/raytracing.alasset");
-            _gi_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/ray_trace/raytrace_gi.alasset");
+                    "Shaders/hlsl/DXR/raytracing.alasset");
+            _gi_compute_shader =
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/raytrace_gi.alasset");
             _gi_pass = MakeScope<GIPass>(_gi_compute_shader, _gi_raytracing_shader);
             _gi_compute_shader->SetInts("_PickPixel",{200,200});
             _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
@@ -395,7 +396,9 @@ namespace Ailu
             g_perCamData = ConstantBuffer::Create(sizeof(CBufferPerCameraData), "PerCamData");
 
 
-            _debug_line_mat = MakeRef<Material>(ResourceMgr::Get().Load<Shader>(L"Shaders/hlsl/ray_trace/raytrace_debug_draw.alasset").get(), "RayDebugLineMat");
+            _debug_line_mat = MakeRef<Material>(
+                    ResourceMgr::Get().Load<Shader>("Shaders/hlsl/ray_trace/raytrace_debug_draw.alasset").get(),
+                    "RayDebugLineMat");
             _kernel_primary_ray = cs->FindKernel("PrimaryRay");
             _kernel_denoise = cs->FindKernel("Denoise");
             _kernel_build_environment_weights = cs->FindKernel("BuildEnvironmentWeights");

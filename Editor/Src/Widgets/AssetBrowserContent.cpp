@@ -15,20 +15,15 @@ namespace Ailu
     {
         namespace
         {
-            WString NormalizeSysPath(const fs::path &path)
+            Path NormalizeSysPath(const Path &path)
             {
-                return PathUtils::NormalizePathWithoutTrailingSlash(PathUtils::FormatFilePath(path.wstring()));
+                return path.lexically_normal();
             }
 
-            bool IsSameOrChildPath(const fs::path &path, const fs::path &root)
+            bool IsSameOrChildPath(const Path &path, const Path &root)
             {
-                const WString normalized_path = NormalizeSysPath(path);
-                const WString normalized_root = NormalizeSysPath(root);
-                if (normalized_path == normalized_root)
-                    return true;
-
-                const WString root_prefix = PathUtils::NormalizeDirectoryPath(normalized_root);
-                return normalized_path.compare(0, root_prefix.size(), root_prefix) == 0;
+                const Path relative = path.lexically_normal().lexically_relative(root.lexically_normal());
+                return !relative.empty() && !relative.is_absolute() && *relative.begin() != L"..";
             }
 
             Vector<AssetBrowserRootDesc> GetAssetBrowserRoots()
@@ -36,7 +31,7 @@ namespace Ailu
                 Vector<AssetBrowserRootDesc> roots;
                 if (ProjectManager::Get().HasOpenedProject())
                 {
-                    const WString project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
+                    const Path project_asset_root = ProjectManager::Get().CurrentProject().AssetDirectory();
                     if (!project_asset_root.empty())
                     {
                         roots.push_back({EAssetDomain::kProject, "ProjAssets", fs::path(project_asset_root)});
@@ -64,29 +59,17 @@ namespace Ailu
                 return EAssetDomain::kEngine;
             }
 
-            WString GetRelativeAssetDirectory(const fs::path &path)
+            String GetRelativeAssetDirectory(const Path &path)
             {
-                if (auto root = FindRootForPath(path); root.has_value())
-                {
-                    const WString normalized_path = NormalizeSysPath(path);
-                    const WString normalized_root = NormalizeSysPath(root->_sys_path);
-                    if (normalized_path == normalized_root)
-                        return ResourceMgr::kPathScheme[static_cast<int>(root->_domain)];
-
-                    std::error_code error;
-                    fs::path relative_path = fs::relative(fs::path(normalized_path), fs::path(normalized_root), error);
-                    if (!error)
-                        return ResourceMgr::NormalizeAssetPath(relative_path.wstring(), root->_domain);
-                }
-                return ResourceMgr::NormalizeAssetPath(path.wstring(), GetDomainForPath(path));
+                return ResourceMgr::GetAssetUri(path);
             }
 
-            WString ExtractLogicalAssetDirectory(const WString &path)
+            String ExtractLogicalAssetDirectory(const String &path)
             {
-                WString normalized = FormatLogicalAssetPath(path);
-                const size_t slash_pos = normalized.find_last_of(L'/');
-                if (slash_pos == WString::npos)
-                    return L"";
+                String normalized = FormatLogicalAssetPath(path);
+                const size_t slash_pos = normalized.find_last_of('/');
+                if (slash_pos == String::npos)
+                    return "";
                 for (const auto &scheme: ResourceMgr::kPathScheme)
                 {
                     if (normalized.starts_with(scheme) && slash_pos < scheme.size())
@@ -109,33 +92,34 @@ namespace Ailu
                 return search_text.empty() || ToLowerCopy(value).find(search_text) != String::npos;
             }
 
-            bool IsAssetInDirectory(const WString &asset_directory, const WString &directory, bool recursive)
+            bool IsAssetInDirectory(const String &asset_directory, const String &directory, bool recursive)
             {
-                const WString normalized_asset_directory = NormalizeLogicalPathWithoutTrailingSlash(asset_directory);
-                const WString normalized_directory = NormalizeLogicalPathWithoutTrailingSlash(directory);
+                const String normalized_asset_directory = NormalizeLogicalPathWithoutTrailingSlash(asset_directory);
+                const String normalized_directory = NormalizeLogicalPathWithoutTrailingSlash(directory);
                 if (normalized_asset_directory == normalized_directory)
                     return true;
                 if (!recursive)
                     return false;
 
-                const WString directory_prefix = normalized_directory.empty() ? WString{} : NormalizeLogicalDirectoryPath(normalized_directory);
+                const String directory_prefix =
+                        normalized_directory.empty() ? String{} : NormalizeLogicalDirectoryPath(normalized_directory);
                 return directory_prefix.empty() || normalized_asset_directory.compare(0, directory_prefix.size(), directory_prefix) == 0;
             }
         }// namespace
 
-        WString FormatLogicalAssetPath(WString path)
+        String FormatLogicalAssetPath(String path)
         {
             for (auto &ch: path)
             {
-                if (ch == L'\\')
-                    ch = L'/';
+                if (ch == '\\')
+                    ch = '/';
             }
             return path;
         }
 
-        WString NormalizeLogicalPathWithoutTrailingSlash(const WString &path)
+        String NormalizeLogicalPathWithoutTrailingSlash(const String &path)
         {
-            WString normalized = FormatLogicalAssetPath(path);
+            String normalized = FormatLogicalAssetPath(path);
             size_t min_size = 0u;
             for (const auto &scheme: ResourceMgr::kPathScheme)
             {
@@ -145,22 +129,22 @@ namespace Ailu
                     break;
                 }
             }
-            while (normalized.size() > min_size && normalized.back() == L'/')
+            while (normalized.size() > min_size && normalized.back() == '/')
                 normalized.pop_back();
             return normalized;
         }
 
-        WString NormalizeLogicalDirectoryPath(const WString &path)
+        String NormalizeLogicalDirectoryPath(const String &path)
         {
-            WString normalized = FormatLogicalAssetPath(path);
-            if (!normalized.empty() && normalized.back() != L'/')
-                normalized.push_back(L'/');
+            String normalized = FormatLogicalAssetPath(path);
+            if (!normalized.empty() && normalized.back() != '/')
+                normalized.push_back('/');
             return normalized;
         }
 
-        WString StripLogicalAssetPathScheme(const WString &path)
+        String StripLogicalAssetPathScheme(const String &path)
         {
-            WString normalized = FormatLogicalAssetPath(path);
+            String normalized = FormatLogicalAssetPath(path);
             for (const auto &scheme: ResourceMgr::kPathScheme)
             {
                 if (normalized.starts_with(scheme))
@@ -169,7 +153,7 @@ namespace Ailu
             return normalized;
         }
 
-        WString AppendChildAssetPath(const WString &directory_asset_path, const WString &file_name)
+        String AppendChildAssetPath(const String &directory_asset_path, const String &file_name)
         {
             if (directory_asset_path.empty())
                 return file_name;
@@ -183,7 +167,7 @@ namespace Ailu
                 return entries;
 
             const EAssetDomain domain = GetDomainForPath(directory);
-            const WString asset_directory = GetRelativeAssetDirectory(directory);
+            const String asset_directory = GetRelativeAssetDirectory(directory);
             const bool is_searching = !search_text.empty();
 
             Vector<fs::directory_entry> directories;
@@ -213,12 +197,13 @@ namespace Ailu
                 if (asset->_domain != domain)
                     continue;
 
-                const WString asset_dir = ExtractLogicalAssetDirectory(asset->_asset_path);
+                const String asset_dir = ExtractLogicalAssetDirectory(asset->_asset_path);
                 if (!IsAssetInDirectory(asset_dir, asset_directory, is_searching))
                     continue;
 
                 const String asset_display_name = asset->Name();
-                if (is_searching && !ContainsSearchText(asset_display_name, search_text) && !ContainsSearchText(ToChar(asset->_asset_path.c_str()), search_text))
+                if (is_searching && !ContainsSearchText(asset_display_name, search_text) &&
+                    !ContainsSearchText(asset->_asset_path, search_text))
                     continue;
                 assets.push_back(asset);
             }
@@ -244,11 +229,12 @@ namespace Ailu
             if (owner == nullptr)
                 return entries;
 
-            const WString owner_path = NormalizeLogicalPathWithoutTrailingSlash(owner->_asset_path);
+            const String owner_path = NormalizeLogicalPathWithoutTrailingSlash(owner->_asset_path);
             const fs::path owner_system_path = fs::path(ResourceMgr::GetResSysPath(owner->_asset_path));
             for (const auto &sub_asset: ResourceMgr::Get().GetSubAssets())
             {
-                if (NormalizeLogicalPathWithoutTrailingSlash(ResourceMgr::Get().GuidToAssetPath(sub_asset._guid)) != owner_path)
+                const String sub_asset_path = ResourceMgr::Get().GuidToAssetPath(sub_asset._guid);
+                if (NormalizeLogicalPathWithoutTrailingSlash(sub_asset_path) != owner_path)
                     continue;
 
                 AssetBrowserEntry entry;
@@ -287,20 +273,20 @@ namespace Ailu
             return GetDomainForPath(path);
         }
 
-        WString AssetBrowserContent::GetAssetDirectory(const fs::path &path) const
+        String AssetBrowserContent::GetAssetDirectory(const fs::path &path) const
         {
             return GetRelativeAssetDirectory(path);
         }
 
-        Vector<Asset *> AssetBrowserContent::CollectAssetsUnderDirectory(const WString &directory_asset_path) const
+        Vector<Asset *> AssetBrowserContent::CollectAssetsUnderDirectory(const String &directory_asset_path) const
         {
             Vector<Asset *> assets;
-            const WString normalized_dir = NormalizeLogicalPathWithoutTrailingSlash(directory_asset_path);
-            const WString normalized_prefix = NormalizeLogicalDirectoryPath(normalized_dir);
+            const String normalized_dir = NormalizeLogicalPathWithoutTrailingSlash(directory_asset_path);
+            const String normalized_prefix = NormalizeLogicalDirectoryPath(normalized_dir);
             for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
             {
                 Asset *asset = it->second.get();
-                WString asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
+                String asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
                 if (asset_path == normalized_dir || asset_path.compare(0, normalized_prefix.size(), normalized_prefix) == 0)
                     assets.push_back(asset);
             }
@@ -370,7 +356,7 @@ namespace Ailu
 
         UI::TreeItemId DirectoryTreeDataSource::FindItemByPath(const fs::path &path) const
         {
-            const WString normalized_path = NormalizeSysPath(path);
+            const Path normalized_path = NormalizeSysPath(path);
             if (const auto it = _path_to_id.find(normalized_path); it != _path_to_id.end())
                 return it->second;
             return UI::kInvalidTreeItemId;
@@ -385,7 +371,7 @@ namespace Ailu
             node._domain = domain;
             node._label = label;
             node._path = path;
-            _path_to_id[NormalizeSysPath(path)] = id;
+            _path_to_id[path.lexically_normal()] = id;
             _nodes[id] = std::move(node);
             if (parent != UI::kInvalidTreeItemId)
                 _nodes[parent]._children.push_back(id);

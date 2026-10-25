@@ -369,6 +369,9 @@ namespace Ailu
                 case UIEvent::EType::kKeyUp:
                     _eventmap[UIEvent::EType::kKeyUp].Invoke(e);
                     break;
+                case UIEvent::EType::kTextInput:
+                    _eventmap[UIEvent::EType::kTextInput].Invoke(e);
+                    break;
                 case UIEvent::EType::kMouseScroll:
                     _eventmap[UIEvent::EType::kMouseScroll].Invoke(e);
                     break;
@@ -415,6 +418,10 @@ namespace Ailu
         ElementEvent::EventView UIElement::OnKeyUp()
         {
             return _eventmap[UIEvent::EType::kKeyUp].GetEventView();
+        }
+        ElementEvent::EventView UIElement::OnTextInput()
+        {
+            return _eventmap[UIEvent::EType::kTextInput].GetEventView();
         }
         ElementEvent::EventView UIElement::OnMouseScroll()
         {

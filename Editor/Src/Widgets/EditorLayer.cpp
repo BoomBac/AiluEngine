@@ -1381,7 +1381,7 @@ namespace Ailu
 
             _main_widget = MakeRef<UI::Widget>();
 
-            auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,L"UI/main_widget.json");
+            auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
             JsonArchive ar;
             ar.Load(p);
             ar >> *_main_widget;
@@ -1445,8 +1445,8 @@ namespace Ailu
             {
                 JsonArchive ar;
                 ar << *_main_widget;
-                auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,L"UI/main_widget.json");
-                LOG_INFO(L"Save widget to ", p);
+                auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
+                LOG_INFO("Save widget to {}", PathUtils::ToUtf8(p));
                 ar.Save(p);
             }
         }
@@ -2561,7 +2561,7 @@ namespace Ailu
                     clip->_runtime_path = "D:/BaiduNetdisk/module/BrowserEngine/resources/3.wav"; // 支持 wav/mp3/flac，先用 wav 最稳
                     clip->_load_mode = EAudioLoadMode::kMemory;
 
-                    Asset *asset = ResourceMgr::Get().CreateAsset(L"project://Temp/EditorTestAudio.alasset", clip, true);
+                    Asset *asset = ResourceMgr::Get().CreateAsset("project://Temp/EditorTestAudio.alasset", clip, true);
                     s_test_audio_guid = asset->GetGuid();
                 }
 

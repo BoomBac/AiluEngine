@@ -348,7 +348,7 @@ namespace Ailu::ECS
     {
         if (_compute_shader == nullptr)
             _compute_shader = ResourceMgr::Get().LoadAssetRef<Render::ComputeShader>(
-                L"Shaders/hlsl/Compute/compute_skinning.alasset");
+                "Shaders/hlsl/Compute/compute_skinning.alasset");
         if (_compute_shader == nullptr)
             return false;
         if (!_compute_shader->IsKernelValid(_kernel))

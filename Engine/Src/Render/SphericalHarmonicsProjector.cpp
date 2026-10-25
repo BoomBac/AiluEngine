@@ -35,7 +35,7 @@ namespace Ailu::Render
         if (_initialized)
             return;
 
-        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/environment_sh_project.alasset");
+        _shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/environment_sh_project.alasset");
         _project_kernel = _shader != nullptr ? _shader->FindKernel("SHProject") : kInvalidComputeShaderKernelId;
         _reduce_kernel = _shader != nullptr ? _shader->FindKernel("SHReduce") : kInvalidComputeShaderKernelId;
         BufferDesc partial_desc;

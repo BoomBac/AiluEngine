@@ -1,4 +1,5 @@
 #include "Framework/Common/ResourceMgr.h"
+#include "Assets/EmbeddedMaterialIdentity.h"
 
 #include "BuildPipeline/PackageManifest.h"
 #include "Render/ShaderArtifactCache.h"
@@ -18,6 +19,7 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
+#include "Framework/Core/StringEncoding.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/List.h"
@@ -48,8 +50,10 @@ namespace Ailu
 	namespace
 	{
 		ResourceMgr *g_pResourceMgr = nullptr;
-		const WString kEmptyWString;
-		constexpr WStringView kWindowsInvalidFileNameChars = L"<>:\"/\\|?*";
+
+        const String kEmptyAssetPath;
+
+		constexpr StringView kWindowsInvalidFileNameChars = "<>:\"/\\|?*";
 
 		bool ShouldInjectInitializationFailure(const char *stage)
 		{
@@ -63,20 +67,20 @@ namespace Ailu
 			return -1001;
 		}
 
-		WString SanitizeAssetFileName(const WString &file_name)
+		String SanitizeAssetFileName(const String &file_name)
 		{
-			WString sanitized;
+			String sanitized;
 			sanitized.reserve(file_name.size());
-			for (const wchar_t character: file_name)
+			for (const unsigned char character: file_name)
 			{
-				if (character < L' ' || kWindowsInvalidFileNameChars.find(character) != WStringView::npos)
-					sanitized.push_back(L'_');
+				if (character < ' ' || kWindowsInvalidFileNameChars.find(character) != StringView::npos)
+					sanitized.push_back('_');
 				else
 					sanitized.push_back(character);
 			}
-			while (!sanitized.empty() && (sanitized.back() == L' ' || sanitized.back() == L'.'))
+			while (!sanitized.empty() && (sanitized.back() == ' ' || sanitized.back() == '.'))
 				sanitized.pop_back();
-			return sanitized.empty() ? L"Asset" : sanitized;
+			return sanitized.empty() ? "Asset" : sanitized;
 		}
 
 		String GetEmbeddedMaterialKey(const Mesh::ImportedMaterialInfo &material)
@@ -84,9 +88,9 @@ namespace Ailu
 			return Render::GetImportedMaterialLocalId(material);
 		}
 
-		std::optional<EMeshLoader> ResolveMeshLoader(const WString &path)
+		std::optional<EMeshLoader> ResolveMeshLoader(const Path &path)
 		{
-			const String ext = StringUtils::ToLower(fs::path(ToChar(path)).extension().string());
+			const String ext = StringUtils::ToLower(PathUtils::ToUtf8(path.extension()));
 			if (ext == ".fbx")
 				return EMeshLoader::kFbx;
 			if (ext == ".gltf")
@@ -94,25 +98,26 @@ namespace Ailu
 			return std::nullopt;
 		}
 
-		void CopyGltfDependencies(const WString &source_gltf_path, const fs::path &copied_gltf_path)
+		void CopyGltfDependencies(const Path &source_gltf_path, const fs::path &copied_gltf_path)
 		{
 			for (const auto &uri: GltfParser::CollectExternalDependencyUris(source_gltf_path))
 			{
-				const fs::path source_path = fs::path(source_gltf_path).parent_path() / fs::path(ToWChar(uri));
-				const fs::path destination_path = (copied_gltf_path.parent_path() / fs::path(ToWChar(uri))).lexically_normal();
-				if (!destination_path.parent_path().empty())
-					FileManager::CreateDirectory(destination_path.parent_path().wstring());
-				FileManager::CopyFile(source_path.wstring(), destination_path.wstring());
+				const fs::path source_path = fs::path(source_gltf_path).parent_path() / PathUtils::FromUtf8(uri);
+                const fs::path destination_path =
+                        (copied_gltf_path.parent_path() / PathUtils::FromUtf8(uri)).lexically_normal();
+                if (!destination_path.parent_path().empty())
+					FileManager::CreateDirectory(destination_path.parent_path());
+				FileManager::CopyFile(source_path, destination_path);
 			}
 		}
 
 		template<typename TDocument>
-		bool SaveAssetDocument(const WString &sys_path, TDocument &document)
+		bool SaveAssetDocument(const Path &sys_path, TDocument &document)
 		{
 			Type *type = document.GetType();
 			if (type == nullptr)
 			{
-				LOG_ERROR(L"Save asset document to {} failed, document type is nullptr", sys_path);
+				LOG_ERROR("Save asset document to {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
 				return false;
 			}
 			JsonArchive ar;
@@ -124,7 +129,7 @@ namespace Ailu
 		}
 
 		template<typename TDocument>
-		bool LoadAssetDocument(const WString &sys_path, TDocument &document)
+		bool LoadAssetDocument(const Path &sys_path, TDocument &document)
 		{
 			JsonArchive ar;
 			ar.Load(sys_path);
@@ -133,7 +138,7 @@ namespace Ailu
 			const Type *type = document.GetType();
 			if (type == nullptr)
 			{
-				LOG_ERROR(L"Load asset document from {} failed, document type is nullptr", sys_path);
+				LOG_ERROR("Load asset document from {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
 				return false;
 			}
 			for (auto &prop: type->GetProperties())
@@ -143,7 +148,7 @@ namespace Ailu
 			return true;
 		}
 
-		bool TryLoadAssetDocumentHeader(const WString &sys_path, AssetDocumentHeader &header)
+		bool TryLoadAssetDocumentHeader(const Path &sys_path, AssetDocumentHeader &header)
 		{
 			return LoadAssetDocumentHeader(sys_path, header);
 		}
@@ -205,94 +210,30 @@ namespace Ailu
 			return it != old_to_new_entities.end() ? it->second : ECS::kInvalidEntity;
 		}
 
-		WString ResolveExternalAssetPath(const WString &asset_path, const WString &stored_external_path)
-		{
-			if (stored_external_path.empty() || PathUtils::IsSystemPath(stored_external_path))
-				return stored_external_path;
 
-			WString normalized_stored_path = PathUtils::FormatFilePath(stored_external_path);
-			const bool has_directory = normalized_stored_path.find(L'/') != WString::npos;
-			if (has_directory)
-			{
-				return ResourceMgr::NormalizeAssetPath(normalized_stored_path, ResourceMgr::GetAssetPathDomain(asset_path));
-			}
 
-			WString asset_dir = asset_path;
-			for (auto &ch: asset_dir)
-			{
-				if (ch == L'\\')
-					ch = L'/';
-			}
-			asset_dir = asset_dir.substr(0, asset_dir.find_last_of(L"/") + 1);
-			return asset_dir + normalized_stored_path;
-		}
-
-		WString MakeStoredExternalAssetPath(const WString &external_asset_path)
+		String MakeStoredExternalAssetPath(const String &external_asset_path)
 		{
 			if (external_asset_path.empty() || PathUtils::IsSystemPath(external_asset_path))
 				return external_asset_path;
 			return PathUtils::GetFileName(external_asset_path, true);
 		}
 
-		WString FormatLogicalPath(WString path)
+		String FormatLogicalPath(String path)
 		{
 			for (auto &ch: path)
 			{
-				if (ch == L'\\')
-					ch = L'/';
+				if (ch == '\\')
+					ch = '/';
 			}
 			return path;
 		}
 
-		void StripLeadingPathSeparators(WString &path)
+		String NormalizeLogicalDirectoryPath(const String &path)
 		{
-			while (!path.empty() && (path.front() == L'/' || path.front() == L'\\'))
-				path.erase(path.begin());
-		}
-
-		WString NormalizeSysPathNoTrailingSlash(const WString &path)
-		{
-			WString normalized = PathUtils::FormatFilePath(path);
-			while (!normalized.empty() && normalized.back() == L'/')
-				normalized.pop_back();
-			return normalized;
-		}
-
-		bool TryMakeRelativeAssetPath(const WString &sys_path, const WString &root_path, const WString &scheme, WString &out_asset_path)
-		{
-			if (root_path.empty())
-				return false;
-
-			const WString normalized_sys_path = NormalizeSysPathNoTrailingSlash(sys_path);
-			const WString normalized_root_path = NormalizeSysPathNoTrailingSlash(root_path);
-			if (normalized_sys_path == normalized_root_path)
-			{
-				out_asset_path = scheme;
-				return true;
-			}
-			else
-			{
-				const WString root_prefix = PathUtils::NormalizeDirectoryPath(normalized_root_path);
-				if (normalized_sys_path.compare(0, root_prefix.size(), root_prefix) != 0)
-					return false;
-			}
-
-			std::error_code error;
-			fs::path relative_path = fs::relative(fs::path(normalized_sys_path), fs::path(normalized_root_path), error);
-			if (error)
-				return false;
-
-			WString relative_asset_path = FormatLogicalPath(relative_path.wstring());
-			StripLeadingPathSeparators(relative_asset_path);
-			out_asset_path = scheme + relative_asset_path;
-			return true;
-		}
-
-		WString NormalizeLogicalDirectoryPath(const WString &path)
-		{
-			WString normalized = FormatLogicalPath(path);
-			if (!normalized.empty() && normalized.back() != L'/')
-				normalized.push_back(L'/');
+			String normalized = FormatLogicalPath(path);
+			if (!normalized.empty() && normalized.back() != '/')
+				normalized.push_back('/');
 			return normalized;
 		}
 
@@ -336,7 +277,7 @@ namespace Ailu
 			return clone;
 		}
 
-		String MakeFbxSourceCacheKey(const WString &system_path, const SourceFingerprint &fingerprint,
+		String MakeFbxSourceCacheKey(const Path &system_path, const SourceFingerprint &fingerprint,
 			const MeshImportSetting &setting)
 		{
 			MeshImportSetting source_setting = setting;
@@ -346,7 +287,7 @@ namespace Ailu
 			source_setting._mesh_name.clear();
 			source_setting._is_combine_mesh = false;
 			source_setting._skeleton = Guid::EmptyGuid();
-			return std::format("{}|{}|{}|{}|{}", ToChar(system_path), fingerprint._content_hash,
+			return std::format("{}|{}|{}|{}|{}", PathUtils::ToUtf8(system_path), fingerprint._content_hash,
 			                   fingerprint._file_size, fingerprint._last_write_time, HashMeshImportSetting(source_setting));
 		}
 	}// namespace
@@ -384,113 +325,131 @@ namespace Ailu
 		return *g_pResourceMgr;
 	}
 
-	WString ResourceMgr::GetResSysPath(const WString &p)
-	{
-		// 1. System path (e.g., C:/...) → format and return as-is
-		if (PathUtils::IsSystemPath(p))
-			return PathUtils::FormatFilePath(p);
+    void ResourceMgr::CheckResourceKey(StringView path)
+    {
+        WString validated;
+        if (path.find('\0') != StringView::npos || !Utf8ToWide(path, validated))
+            throw std::invalid_argument("ResourceMgr: invalid UTF-8 asset key");
+    }
+    Path ResourceMgr::GetResSysPath(const String &source)
+    {
+        if (PathUtils::IsSystemPath(source))
+            return PathUtils::FromUtf8(source);
+        Path path;
+        if (!TryResolveAssetUri(source, path))
+            throw std::invalid_argument("ResourceMgr: invalid or unmounted asset URI");
+        return path;
+    }
 
-		WString path = FormatLogicalPath(p);
-		WString base_path;
+    Path ResourceMgr::GetResSysPath(EAssetDomain domain, const String &relative_path)
+    {
+        if (domain == EAssetDomain::kRuntime)
+            throw std::invalid_argument("ResourceMgr: runtime IDs have no filesystem location");
+        return GetResSysPath(kPathScheme[static_cast<size_t>(domain)] + relative_path);
+    }
 
-		// 2. Check for known scheme prefixes, resolve to the corresponding root
-		//     Order must match kPathScheme: { engine://, editor://, project:// }
-		const WString *const kSchemeRoots[] = {
-			&s_engine_res_root_path,
-			&s_editor_res_root_path,
-			&s_project_asset_root_path,
-		};
+    String ResourceMgr::GetAssetUri(const Path &path)
+    {
+        const Path normalized = path.lexically_normal();
+        const Path *roots[] = {&s_engine_res_root_path, &s_editor_res_root_path, &s_project_asset_root_path};
+        for (size_t i = 0; i < kPathScheme.size(); ++i)
+        {
+            if (roots[i]->empty())
+                continue;
+            const Path relative = normalized.lexically_relative(roots[i]->lexically_normal());
+            if (relative.empty() || relative.is_absolute() || *relative.begin() == "..")
+                continue;
+            String uri;
+            const String suffix = relative == "." ? String{} : PathUtils::ToUtf8(relative);
+            if (TryNormalizeAssetUri(kPathScheme[i] + suffix, uri, static_cast<EAssetDomain>(i)))
+                return uri;
+        }
+        return {};
+    }
 
-		bool found_scheme = false;
-		for (size_t i = 0; i < kPathScheme.size(); ++i)
-		{
-			if (path.starts_with(kPathScheme[i]))
-			{
-				base_path = *kSchemeRoots[i];
-				path = path.substr(kPathScheme[i].length());
-				found_scheme = true;
-				break;
-			}
-		}
+    String ResourceMgr::NormalizeAssetPath(const String &asset_path, EAssetDomain default_domain)
+    {
+        if (asset_path.empty())
+            return {};
+        String path(asset_path);
+        std::replace(path.begin(), path.end(), '\\', '/');
+        if (default_domain == EAssetDomain::kRuntime)
+            return path;
+        String normalized;
+        return TryNormalizeAssetUri(path, normalized, default_domain) ? normalized : String{};
+    }
 
-		if (!found_scheme)
-		{
-			// 3. Plain relative path — default to engine res root (backward compatible)
-			base_path = s_engine_res_root_path;
-		}
+    EAssetDomain ResourceMgr::GetAssetPathDomain(const String &asset_path, EAssetDomain default_domain)
+    {
+        for (size_t i = 0; i < kPathScheme.size(); ++i)
+            if (asset_path.starts_with(kPathScheme[i]))
+                return static_cast<EAssetDomain>(i);
+        return default_domain;
+    }
 
-		// Strip leading slashes/backslashes from the path portion
-		while (!path.empty() && (path.front() == L'/' || path.front() == L'\\'))
-			path.erase(path.begin());
+    bool ResourceMgr::TryNormalizeAssetUri(StringView input, String &out_uri, EAssetDomain default_domain)
+    {
+        out_uri.clear();
+        WString wide;
+        if (input.empty() || input.find('\0') != StringView::npos || !Utf8ToWide(input, wide))
+            return false;
+        String path(input);
+        std::replace(path.begin(), path.end(), '\\', '/');
+        const bool has_scheme = PathUtils::IsLogicalAssetUri(path);
+        if ((!has_scheme && (path.front() == '/' || path.find(':') != String::npos)) ||
+            default_domain == EAssetDomain::kRuntime)
+            return false;
+        const size_t start = has_scheme ? path.find("://") + 3 : 0;
+        size_t depth = 0;
+        for (size_t position = start; position < path.size();)
+        {
+            const size_t separator = path.find('/', position);
+            const size_t end = separator == String::npos ? path.size() : separator;
+            const StringView segment(path.data() + position, end - position);
+            if (segment == "..")
+            {
+                if (depth == 0)
+                    return false;
+                --depth;
+            }
+            else if (!segment.empty() && segment != ".")
+            {
+                // Reject native drive/ADS syntax in logical segments.
+                if (segment.find(':') != StringView::npos)
+                    return false;
+                ++depth;
+            }
+            position = end == path.size() ? end : end + 1;
+        }
+        if (has_scheme)
+        {
+            size_t relative_start = start;
+            while (relative_start < path.size() && path[relative_start] == '/')
+                ++relative_start;
+            out_uri = path.substr(0, start) + path.substr(relative_start);
+        }
+        else
+            out_uri = kPathScheme[static_cast<size_t>(default_domain)] + path;
+        return true;
+    }
 
-		return base_path + path;
-	}
-
-	WString ResourceMgr::GetResSysPath(EAssetDomain domain, const WString &relative_path)
-	{
-		if (domain == EAssetDomain::kRuntime)
-		{
-			LOG_ERROR("GetResSysPath: kRuntime domain has no scheme mapping");
-			return relative_path;
-		}
-		return GetResSysPath(kPathScheme[static_cast<int>(domain)] + relative_path);
-	}
-
-	WString ResourceMgr::NormalizeAssetPath(const WString &asset_path, EAssetDomain default_domain)
-	{
-		if (asset_path.empty())
-			return kEmptyWString;
-
-		WString path = FormatLogicalPath(asset_path);
-		if (PathUtils::IsSystemPath(path))
-		{
-			WString logical_path;
-			if (TryMakeRelativeAssetPath(path, s_engine_res_root_path, kPathScheme[static_cast<int>(EAssetDomain::kEngine)], logical_path))
-				return logical_path;
-			if (TryMakeRelativeAssetPath(path, s_editor_res_root_path, kPathScheme[static_cast<int>(EAssetDomain::kEditor)], logical_path))
-				return logical_path;
-			if (TryMakeRelativeAssetPath(path, s_project_asset_root_path, kPathScheme[static_cast<int>(EAssetDomain::kProject)], logical_path))
-				return logical_path;
-			return path;
-		}
-
-		for (const auto &scheme: kPathScheme)
-		{
-			if (path.starts_with(scheme))
-			{
-				WString relative_path = path.substr(scheme.length());
-				StripLeadingPathSeparators(relative_path);
-				return scheme + relative_path;
-			}
-		}
-
-		StripLeadingPathSeparators(path);
-		if (default_domain == EAssetDomain::kRuntime)
-			return path;
-		return kPathScheme[static_cast<int>(default_domain)] + path;
-	}
-
-	EAssetDomain ResourceMgr::GetAssetPathDomain(const WString &asset_path, EAssetDomain default_domain)
-	{
-		const WString path = FormatLogicalPath(asset_path);
-		for (size_t i = 0; i < kPathScheme.size(); ++i)
-		{
-			if (path.starts_with(kPathScheme[i]))
-				return static_cast<EAssetDomain>(i);
-		}
-
-		if (PathUtils::IsSystemPath(path))
-		{
-			WString logical_path;
-			if (TryMakeRelativeAssetPath(path, s_engine_res_root_path, kPathScheme[static_cast<int>(EAssetDomain::kEngine)], logical_path))
-				return EAssetDomain::kEngine;
-			if (TryMakeRelativeAssetPath(path, s_editor_res_root_path, kPathScheme[static_cast<int>(EAssetDomain::kEditor)], logical_path))
-				return EAssetDomain::kEditor;
-			if (TryMakeRelativeAssetPath(path, s_project_asset_root_path, kPathScheme[static_cast<int>(EAssetDomain::kProject)], logical_path))
-				return EAssetDomain::kProject;
-		}
-		return default_domain;
-	}
+    bool ResourceMgr::TryResolveAssetUri(StringView input, Path &out_path, EAssetDomain default_domain)
+    {
+        out_path.clear();
+        String uri;
+        if (!TryNormalizeAssetUri(input, uri, default_domain))
+            return false;
+        const auto domain = GetAssetPathDomain(uri, default_domain);
+        const Path *roots[] = {&s_engine_res_root_path, &s_editor_res_root_path, &s_project_asset_root_path};
+        const Path &root = *roots[static_cast<size_t>(domain)];
+        if (root.empty())
+            return false;
+        Path relative;
+        if (!PathUtils::TryPathFromUtf8(StringView(uri).substr(uri.find("://") + 3), relative))
+            return false;
+        out_path = (root / relative).lexically_normal();
+        return true;
+    }
 
 	void ResourceMgr::ConfigProject(Project *proj)
 	{
@@ -499,22 +458,22 @@ namespace Ailu
 			LOG_ERROR("ResourceMgr::ConfigProject: proj is null");
 			return;
 		}
-		s_project_root_path = PathUtils::NormalizeDirectoryPath(proj->RootDirectory());
-		s_project_asset_root_path = PathUtils::NormalizeDirectoryPath(proj->AssetDirectory());
-		s_project_library_root_path = PathUtils::NormalizeDirectoryPath(proj->LibraryDirectory());
-		s_project_asset_database_path = s_project_library_root_path + L"AssetDatabase.json";
+		s_project_root_path = Path(proj->RootDirectory());
+		s_project_asset_root_path = Path(proj->AssetDirectory());
+		s_project_library_root_path = Path(proj->LibraryDirectory());
+		s_project_asset_database_path = s_project_library_root_path / "AssetDatabase.json";
 	}
 
-	WString ResourceMgr::GetAssetTypeName(const Type *type)
+	String ResourceMgr::GetAssetTypeName(const Type *type)
 	{
-		return type ? ToWChar(type->FullName().c_str()) : L"null";
+		return type ? type->FullName() : "null";
 	}
 
-	const Type *ResourceMgr::FindAssetType(const WString &type_name)
+	const Type *ResourceMgr::FindAssetType(const String &type_name)
 	{
 		if (type_name.empty())
 			return nullptr;
-		String name = ToChar(type_name);
+		String name = type_name;
 		// 兼容旧版 StandardMaterial 资产：该类型已删除，统一解析为 Material
 		if (name == "Ailu::Render::StandardMaterial")
 			return Material::StaticType();
@@ -557,7 +516,7 @@ namespace Ailu
 			EAssetDomain::kEngine,
 			kPathScheme[0],
 			s_engine_res_root_path,
-			s_engine_res_root_path + L"assetdb.alasset",
+			s_engine_res_root_path / "assetdb.alasset",
 			true
 		});
 		if (!read_only_project)
@@ -566,7 +525,7 @@ namespace Ailu
 				EAssetDomain::kEditor,
 				kPathScheme[1],
 				s_editor_res_root_path,
-				s_editor_res_root_path + L"assetdb.alasset",
+				s_editor_res_root_path / "assetdb.alasset",
 				true
 			});
 		}
@@ -627,79 +586,80 @@ namespace Ailu
 			return 0;
 		}
 		
-		Vector<WString> shader_asset_pathes = {
-				L"Shaders/hlsl/deferred_lighting.alasset",
-				L"Shaders/hlsl/wireframe.alasset",
-				L"Shaders/hlsl/gizmo.alasset",
-				L"Shaders/hlsl/cubemap_gen.alasset",
-				L"Shaders/hlsl/filter_irradiance.alasset",
-                                L"Shaders/hlsl/blit.alasset",
-                                L"Shaders/hlsl/skybox.alasset",
-                                L"Shaders/hlsl/texture_sky.alasset",
-                                L"Shaders/hlsl/PostProcess/bloom.alasset",
-				L"Shaders/hlsl/forwardlit.alasset",
-				L"Shaders/hlsl/default_ui.alasset",
-				L"Shaders/hlsl/color_picker_sv.alasset",
-				L"Shaders/hlsl/ui_shadow.alasset",
-				L"Shaders/hlsl/default_text.alasset",
-				L"Shaders/hlsl/voxel_drawer.alasset",
-				L"Shaders/hlsl/texture3d_drawer.alasset",
-				L"Shaders/hlsl/standard_volume.alasset",
-				L"Shaders/hlsl/motion_vector.alasset",
-				L"Shaders/hlsl/terrain.alasset",
-				L"Shaders/hlsl/default_sprite.alasset",
-				L"Shaders/hlsl/water.alasset"};
-		Vector<WString> shader_pathes = {
-				L"Shaders/hlsl/debug.alasset",
-				L"Shaders/hlsl/billboard.alasset",
-				L"Shaders/hlsl/ssao.alasset",
-				L"Shaders/hlsl/plane_grid.alasset",
-				L"Shaders/hlsl/cubemap_debug.alasset",
-				L"Shaders/hlsl/light_probe_preview.alasset",
-				L"Shaders/hlsl/taa.alasset",
-				L"Shaders/hlsl/pick_buffer.alasset",
-				L"Shaders/hlsl/select_buffer.alasset",
-				L"Shaders/hlsl/editor_outline.alasset",
-				L"Shaders/hlsl/sprite_pick_buffer.alasset",
-				L"Shaders/hlsl/sprite_select_buffer.alasset",
+		Vector<String> shader_asset_pathes = {
+				"Shaders/hlsl/deferred_lighting.alasset",
+				"Shaders/hlsl/wireframe.alasset",
+				"Shaders/hlsl/gizmo.alasset",
+				"Shaders/hlsl/cubemap_gen.alasset",
+				"Shaders/hlsl/filter_irradiance.alasset",
+                                "Shaders/hlsl/blit.alasset",
+                                "Shaders/hlsl/skybox.alasset",
+                                "Shaders/hlsl/texture_sky.alasset",
+                                "Shaders/hlsl/PostProcess/bloom.alasset",
+				"Shaders/hlsl/forwardlit.alasset",
+				"Shaders/hlsl/default_ui.alasset",
+				"Shaders/hlsl/color_picker_sv.alasset",
+				"Shaders/hlsl/ui_shadow.alasset",
+				"Shaders/hlsl/default_text.alasset",
+				"Shaders/hlsl/voxel_drawer.alasset",
+				"Shaders/hlsl/texture3d_drawer.alasset",
+				"Shaders/hlsl/standard_volume.alasset",
+				"Shaders/hlsl/motion_vector.alasset",
+				"Shaders/hlsl/terrain.alasset",
+				"Shaders/hlsl/default_sprite.alasset",
+				"Shaders/hlsl/water.alasset"};
+		Vector<String> shader_pathes = {
+				"Shaders/hlsl/debug.alasset",
+				"Shaders/hlsl/billboard.alasset",
+				"Shaders/hlsl/ssao.alasset",
+				"Shaders/hlsl/plane_grid.alasset",
+				"Shaders/hlsl/cubemap_debug.alasset",
+				"Shaders/hlsl/light_probe_preview.alasset",
+				"Shaders/hlsl/taa.alasset",
+				"Shaders/hlsl/pick_buffer.alasset",
+				"Shaders/hlsl/select_buffer.alasset",
+				"Shaders/hlsl/editor_outline.alasset",
+				"Shaders/hlsl/sprite_pick_buffer.alasset",
+				"Shaders/hlsl/sprite_select_buffer.alasset",
 		};
 
 		//        std::atomic<int> shader_load_count = shader_asset_pathes.size() + shader_pathes.size();
 		//		{
-		//			Shader::s_p_defered_standart_lit = Load<Shader>(L"Shaders/hlsl/defered_standard_lit.alasset");
+		//			Shader::s_p_defered_standart_lit = Load<Shader>("Shaders/hlsl/defered_standard_lit.alasset");
 		//            for (auto &p: shader_asset_pathes)
-		//                Core::ThreadPool::Get().Enqueue([&](WString p)
+		//                Core::ThreadPool::Get().Enqueue([&](String p)
 		//                                       { Load<Shader>(p); --shader_load_count ; }, p);
 		//
 		//            for (auto &p: shader_pathes)
-		//                Core::ThreadPool::Get().Enqueue([&](WString p)
+		//                Core::ThreadPool::Get().Enqueue([&](String p)
 		//                                       { RegisterResource(p, LoadExternalShader(p)); --shader_load_count ; }, p);
-		//			//Load<Shader>(L"Shaders/hlsl/forwardlit.alasset");
+		//			//Load<Shader>("Shaders/hlsl/forwardlit.alasset");
 		//
-		//			Load<ComputeShader>(L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
+		//			Load<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
 		//		}
-		JobSystem::Get().Dispatch([](ResourceMgr *mgr)
-								  { Shader::s_p_defered_standart_lit = mgr->Load<Shader>(L"Shaders/hlsl/defered_standard_lit.alasset"); },
-								  this);
-		Vector<WString> compute_shader_pathes = {
-				L"Shaders/hlsl/Compute/cs_mipmap_gen.alasset",
-				L"Shaders/hlsl/Compute/compute_skinning.alasset",
-				L"Shaders/hlsl/Compute/voxelize.alasset",
-				L"Shaders/hlsl/Compute/ssao_cs.alasset",
-                                L"Shaders/hlsl/Compute/taa.alasset",
-                                L"Shaders/hlsl/Compute/hzb.alasset",
-                                L"Shaders/hlsl/Compute/environment_sh_project.alasset",
+        JobSystem::Get().Dispatch(
+                [](ResourceMgr *mgr)
+                { Shader::s_p_defered_standart_lit = mgr->Load<Shader>("Shaders/hlsl/defered_standard_lit.alasset"); },
+                this);
+        Vector<String> compute_shader_pathes = {
+				"Shaders/hlsl/Compute/cs_mipmap_gen.alasset",
+				"Shaders/hlsl/Compute/compute_skinning.alasset",
+				"Shaders/hlsl/Compute/voxelize.alasset",
+				"Shaders/hlsl/Compute/ssao_cs.alasset",
+                                "Shaders/hlsl/Compute/taa.alasset",
+                                "Shaders/hlsl/Compute/hzb.alasset",
+                                "Shaders/hlsl/Compute/environment_sh_project.alasset",
                 };
 		for (auto &p: shader_asset_pathes)
-			JobSystem::Get().Dispatch([&](WString p)
+			JobSystem::Get().Dispatch([&](String p)
 									  { Load<Shader>(p); },
 									  p);
 		for (auto &p: shader_pathes)
-			JobSystem::Get().Dispatch([&](WString p)
+			JobSystem::Get().Dispatch([&](String p)
 									  { Load<Shader>(p); },
 									  p);
 		for (auto &p: compute_shader_pathes)
-			JobSystem::Get().Dispatch([&](WString p)
+			JobSystem::Get().Dispatch([&](String p)
 									  { Load<ComputeShader>(p); }, p);
 		JobSystem::Get().Wait();//防止加载mesh时，shader未加载完成
 		{
@@ -709,7 +669,7 @@ namespace Ailu
 			default_white->SetPixelData(default_data, 0);
 			default_white->Name("default_white");
 			default_white->Apply();
-			RegisterResource(L"Runtime/default_white", default_white);
+			RegisterResource("Runtime/default_white", default_white);
 
 			memset(default_data, 0, 64);
 			for (int i = 3; i < 64; i += 4)
@@ -718,7 +678,7 @@ namespace Ailu
 			default_black->SetPixelData(default_data, 0);
 			default_black->Name("default_black");
 			default_black->Apply();
-			RegisterResource(L"Runtime/default_black", default_black);
+			RegisterResource("Runtime/default_black", default_black);
 			memset(default_data, 128, 64);
 			for (int i = 3; i < 64; i += 4)
 				default_data[i] = 255;
@@ -726,7 +686,7 @@ namespace Ailu
 			default_gray->SetPixelData(default_data, 0);
 			default_gray->Name("default_gray");
 			default_gray->Apply();
-			RegisterResource(L"Runtime/default_gray", default_gray);
+			RegisterResource("Runtime/default_gray", default_gray);
 			memset(default_data, 255, 64);
 			for (int i = 0; i < 64; i += 4)
 			{
@@ -737,45 +697,54 @@ namespace Ailu
 			default_normal->SetPixelData(default_data, 0);
 			default_normal->Name("default_normal");
 			default_normal->Apply();
-			RegisterResource(L"Runtime/default_normal", default_normal);
+			RegisterResource("Runtime/default_normal", default_normal);
 			AL_FREE(default_data);
 			Texture::s_p_default_white = default_white.get();
 			Texture::s_p_default_black = default_black.get();
 			Texture::s_p_default_gray = default_gray.get();
 			Texture::s_p_default_normal = default_normal.get();
-			//Load<Texture2D>(EnginePath::kEngineTexturePathW + L"small_cave_1k.alasset");
+			//Load<Texture2D>(EnginePath::kEngineTexturePath + "small_cave_1k.alasset");
 			TextureImportSetting setting;
 			setting._is_srgb = false;
 			setting._generate_mipmap = false;
-			auto lut1 = LoadExternalTexture(EnginePath::kEngineTexturePathW + L"ltc_1.dds", setting);
-			auto lut2 = LoadExternalTexture(EnginePath::kEngineTexturePathW + L"ltc_2.dds", setting);
-			RegisterResource(L"Runtime/ltc_lut1", lut1);
-			RegisterResource(L"Runtime/ltc_lut2", lut2);
-			auto noise = LoadExternalTexture(EnginePath::kEngineTexturePathW + L"rgba-noise-medium.png", setting);
-			RegisterResource(L"Textures/noise_medium.png", noise);
-			JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-									  { mgr->Load<Texture2D>(EnginePath::kEngineTexturePathW + L"blue_noise.alasset", &TextureImportSetting::Default()); },
-									  this);
-			JobSystem::Get().Dispatch([this](ResourceMgr *mgr)
+			auto lut1 = LoadExternalTexture(GetResSysPath(EnginePath::kEngineTexturePath + "ltc_1.dds"), setting);
+			auto lut2 = LoadExternalTexture(GetResSysPath(EnginePath::kEngineTexturePath + "ltc_2.dds"), setting);
+			RegisterResource("Runtime/ltc_lut1", lut1);
+			RegisterResource("Runtime/ltc_lut2", lut2);
+            auto noise = LoadExternalTexture(GetResSysPath(EnginePath::kEngineTexturePath + "rgba-noise-medium.png"),
+                                             setting);
+            RegisterResource("Textures/noise_medium.png", noise);
+            JobSystem::Get().Dispatch(
+                    [&](ResourceMgr *mgr)
+                    {
+                        mgr->Load<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset",
+                                             &TextureImportSetting::Default());
+                    },
+                    this);
+            JobSystem::Get().Dispatch([this](ResourceMgr *mgr)
 									  { 
 										  auto setting = TextureImportSetting::Default();
 										  setting._is_srgb = false;
 										  setting._generate_mipmap = false;
-										  auto terrain_map = LoadExternalTexture(EnginePath::kEngineTexturePathW + L"terrain_height.png", setting); 
-										  RegisterResource(L"Textures/TerrainHeight", terrain_map);
+                                          auto terrain_map = LoadExternalTexture(
+                                                  GetResSysPath(EnginePath::kEngineTexturePath + "terrain_height.png"),
+                                                  setting);
+                                          RegisterResource("Textures/TerrainHeight", terrain_map);
 										  setting._is_srgb = true;
 										  setting._generate_mipmap = true;
-										  terrain_map = LoadExternalTexture(EnginePath::kEngineTexturePathW + L"terrain_color.png", setting); 
-										  RegisterResource(L"Textures/TerrainDiffuse", terrain_map); }, this);
+                                          terrain_map = LoadExternalTexture(
+                                                  GetResSysPath(EnginePath::kEngineTexturePath + "terrain_color.png"),
+                                                  setting);
+                                          RegisterResource("Textures/TerrainDiffuse", terrain_map); }, this);
 		}
-		WString mesh_path_cube = L"Meshs/src_res/cube.alasset";
-		WString mesh_path_sphere = L"Meshs/src_res/sphere.alasset";
-		WString mesh_path_plane = L"Meshs/src_res/plane.alasset";
-		WString mesh_path_monkey = L"Meshs/src_res/monkey.alasset";
-		WString mesh_path_capsule = L"Meshs/src_res/capsule.alasset";
-		WString mesh_path_cone = L"Meshs/src_res/cone.alasset";
-		WString mesh_path_cylinder = L"Meshs/src_res/cylinder.alasset";
-		WString mesh_path_torus = L"Meshs/src_res/torus.alasset";
+		String mesh_path_cube = "Meshs/src_res/cube.alasset";
+		String mesh_path_sphere = "Meshs/src_res/sphere.alasset";
+		String mesh_path_plane = "Meshs/src_res/plane.alasset";
+		String mesh_path_monkey = "Meshs/src_res/monkey.alasset";
+		String mesh_path_capsule = "Meshs/src_res/capsule.alasset";
+		String mesh_path_cone = "Meshs/src_res/cone.alasset";
+		String mesh_path_cylinder = "Meshs/src_res/cylinder.alasset";
+		String mesh_path_torus = "Meshs/src_res/torus.alasset";
 
 		//		Load<Mesh>(mesh_path_cube);
 		//        Load<Mesh>(mesh_path_sphere);
@@ -812,7 +781,7 @@ namespace Ailu
 								  { Mesh::s_torus = mgr->Load<Mesh>(mesh_path_torus); },
 								  this);
 		JobSystem::Get().Dispatch([&](ResourceMgr *mgr)
-								  { mgr->Load<Mesh>(L"Meshs/src_res/terrain_plane.alasset"); },
+								  { mgr->Load<Mesh>("Meshs/src_res/terrain_plane.alasset"); },
 								  this);
 
 		auto FullScreenQuad = MakeRef<Mesh>("FullScreenQuad");
@@ -824,38 +793,40 @@ namespace Ailu
 		FullScreenQuad->AddSubmesh(indices);
 		FullScreenQuad->SetUVs({{0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f}, {1.f, 1.f}}, 0);
 		FullScreenQuad->Apply();
-		RegisterResource(L"Runtime/Mesh/FullScreenQuad", FullScreenQuad);
+		RegisterResource("Runtime/Mesh/FullScreenQuad", FullScreenQuad);
 		auto FullScreenTriangle = MakeRef<Mesh>("FullScreenTriangle");
 		FullScreenTriangle->SetVerticesCount(3);
 		FullScreenTriangle->AddSubmesh(Vector<u32>{0, 1, 2});
 		FullScreenTriangle->Apply();
-		RegisterResource(L"Runtime/Mesh/FullScreenTriangle", FullScreenTriangle);
-		Mesh::s_quad = std::static_pointer_cast<Mesh>(_global_resources[L"Runtime/Mesh/FullScreenQuad"]);
-		Mesh::s_fullscreen_triangle = std::static_pointer_cast<Mesh>(_global_resources[L"Runtime/Mesh/FullScreenTriangle"]);
-		JobSystem::Get().Wait();
+		RegisterResource("Runtime/Mesh/FullScreenTriangle", FullScreenTriangle);
+		Mesh::s_quad = std::static_pointer_cast<Mesh>(_global_resources["Runtime/Mesh/FullScreenQuad"]);
+        Mesh::s_fullscreen_triangle =
+                std::static_pointer_cast<Mesh>(_global_resources["Runtime/Mesh/FullScreenTriangle"]);
+        JobSystem::Get().Wait();
 		//这里所有需要的shader应该加载完毕，此时再进行预热
 		{
 			GraphicsPipelineStateMgr::BuildPSOCache();
-			Load<Material>(L"Materials/StandardPBR.alasset");
-			Material::s_standard_defered_lit = GetRef<Material>(L"Materials/StandardPBR.alasset");
-			auto mat_creator = [this](const WString &shader_path, const WString &mat_path, const String &mat_name)
+			Load<Material>("Materials/StandardPBR.alasset");
+			Material::s_standard_defered_lit = GetRef<Material>("Materials/StandardPBR.alasset");
+			auto mat_creator = [this](const String &shader_path, const String &mat_path, const String &mat_name)
 			{
 				RegisterResource(mat_path, MakeRef<Material>(Get<Shader>(shader_path), mat_name));
 			};
-			mat_creator(L"Shaders/hlsl/wireframe.alasset", L"Runtime/Material/Wireframe", "Wireframe");
-			mat_creator(L"Shaders/hlsl/skybox.alasset", L"Runtime/Material/Skybox", "Skybox");
-			mat_creator(L"Shaders/hlsl/cubemap_gen.alasset", L"Runtime/Material/CubemapGen", "CubemapGen");
-			mat_creator(L"Shaders/hlsl/filter_irradiance.alasset", L"Runtime/Material/EnvmapFilter", "EnvmapFilter");
-			mat_creator(L"Shaders/hlsl/blit.alasset", L"Runtime/Material/Blit", "Blit");
-			mat_creator(L"Shaders/hlsl/gizmo.alasset", L"Runtime/Material/Gizmo", "GizmoDrawer");
-			mat_creator(L"Shaders/hlsl/forwardlit.alasset", L"Runtime/Material/ForwardLit", "ForwardLit");
-			mat_creator(L"Shaders/hlsl/texture3d_drawer.alasset", L"Runtime/Material/Texture3dDrawer", "Texture3dDrawer");
-			Material::s_standard_forward_lit = GetRef<Material>(L"Runtime/Material/ForwardLit");
+			mat_creator("Shaders/hlsl/wireframe.alasset", "Runtime/Material/Wireframe", "Wireframe");
+			mat_creator("Shaders/hlsl/skybox.alasset", "Runtime/Material/Skybox", "Skybox");
+			mat_creator("Shaders/hlsl/cubemap_gen.alasset", "Runtime/Material/CubemapGen", "CubemapGen");
+			mat_creator("Shaders/hlsl/filter_irradiance.alasset", "Runtime/Material/EnvmapFilter", "EnvmapFilter");
+			mat_creator("Shaders/hlsl/blit.alasset", "Runtime/Material/Blit", "Blit");
+			mat_creator("Shaders/hlsl/gizmo.alasset", "Runtime/Material/Gizmo", "GizmoDrawer");
+			mat_creator("Shaders/hlsl/forwardlit.alasset", "Runtime/Material/ForwardLit", "ForwardLit");
+			mat_creator("Shaders/hlsl/texture3d_drawer.alasset", "Runtime/Material/Texture3dDrawer", "Texture3dDrawer");
+			Material::s_standard_forward_lit = GetRef<Material>("Runtime/Material/ForwardLit");
 			Material::s_standard_forward_lit.lock()->SetVector("_AlbedoValue", Colors::kWhite);
 		}
-		//_default_font = Font::Create(GetResSysPath(L"Fonts/Open_Sans/open_sans_regular_65.fnt"));
-		_default_font = Font::Create(GetResSysPath(L"Fonts/msdf/Open_Sans/atlas.png"), GetResSysPath(L"Fonts/msdf/Open_Sans/atlas.json"));
-		if (!_default_font)
+		//_default_font = Font::Create(GetResSysPath("Fonts/Open_Sans/open_sans_regular_65.fnt"));
+        _default_font = Font::Create(GetResSysPath("Fonts/msdf/Open_Sans/atlas.png"),
+                                     GetResSysPath("Fonts/msdf/Open_Sans/atlas.json"));
+        if (!_default_font)
 		{
 			LOG_ERROR("ResourceMgr initialization requires the native UI MSDF font atlas");
 			return -1;
@@ -866,7 +837,7 @@ namespace Ailu
 			setting._is_srgb = false;
 			setting._generate_mipmap = false;
 			p._texture = LoadExternalTexture(p._file, setting);
-			RegisterResource(PathUtils::ExtractAssetPath(p._file), p._texture);
+			RegisterResource(GetAssetUri(Path(p._file)), p._texture);
 		}
 		if (ShouldInjectInitializationFailure("after_gpu_runtime"))
 			return InitializationFailure("after_gpu_runtime");
@@ -1186,7 +1157,7 @@ namespace Ailu
 		SaveAssetDB(EAssetDomain::kProject);
 	}
 
-	void ResourceMgr::MigrateLegacyAssetDocuments(const WString &root_asset_dir)
+	void ResourceMgr::MigrateLegacyAssetDocuments(const Path &root_asset_dir)
 	{
 
 	}
@@ -1272,18 +1243,18 @@ namespace Ailu
 	}
 
 
-	void ResourceMgr::ConfigEditorResRoot(const WString &root)
+	void ResourceMgr::ConfigEditorResRoot(const Path &root)
 	{
-		s_editor_res_root_path = PathUtils::NormalizeDirectoryPath(root);
+		s_editor_res_root_path = root.lexically_normal();
 	}
 
-	void ResourceMgr::ConfigEngineResRoot(const WString &root)
+	void ResourceMgr::ConfigEngineResRoot(const Path &root)
 	{
-		s_engine_res_root_path = PathUtils::NormalizeDirectoryPath(root);
+		s_engine_res_root_path = root.lexically_normal();
 	}
-	void ResourceMgr::ConfigRuntimeManifest(const WString &path)
+	void ResourceMgr::ConfigRuntimeManifest(const Path &path)
 	{
-		s_runtime_manifest_path = path.empty() ? WString{} : PathUtils::FormatFilePath(path);
+		s_runtime_manifest_path = path.lexically_normal();
 	}
 
         bool ResourceMgr::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
@@ -1296,42 +1267,42 @@ namespace Ailu
         }
 
 
-	Ref<Shader> ResourceMgr::LoadExternalShader(const WString &asset_path)
+	Ref<Shader> ResourceMgr::LoadExternalShader(const Path &asset_path)
 	{
-		auto sys_path = ResourceMgr::GetResSysPath(asset_path);
+		auto sys_path = asset_path;
 		//auto s_setting = dynamic_cast<const ShaderImportSetting *>(setting);
-		auto s = Shader::Create(sys_path);
+		auto s = Shader::Create(sys_path.wstring());
 		return s;
 	}
 
-	Ref<ComputeShader> ResourceMgr::LoadExternalComputeShader(const WString &asset_path)
+	Ref<ComputeShader> ResourceMgr::LoadExternalComputeShader(const Path &asset_path)
 	{
-		auto sys_path = ResourceMgr::GetResSysPath(asset_path);
+		auto sys_path = asset_path;
 		//auto s_setting = dynamic_cast<const ShaderImportSetting *>(setting);
-		return ComputeShader::Create(sys_path);
+		return ComputeShader::Create(sys_path.wstring());
 	}
 
 	//TODO:移除
 	std::mutex g_mesh_load_mutex;
-	List<Ref<Mesh>> ResourceMgr::LoadExternalMesh(const WString &asset_path, const MeshImportSetting &setting,
+	List<Ref<Mesh>> ResourceMgr::LoadExternalMesh(const Path &asset_path, const MeshImportSetting &setting,
 		List<Ref<AnimationClip>> &clips, Ref<SkeletonAsset> *out_skeleton_asset)
 	{
 		std::unique_lock<std::mutex> lock(g_mesh_load_mutex);
 		auto loader = ResolveMeshLoader(asset_path);
 		if (!loader.has_value())
 		{
-			LOG_ERROR(L"Unsupported mesh format: {}", asset_path);
+			LOG_ERROR("Unsupported mesh format: {}", PathUtils::ToUtf8(asset_path));
 			return {};
 		}
 
 		auto parser = TStaticAssetLoader<EResourceType::kStaticMesh, EMeshLoader>::GetParser(*loader);
 		if (parser == nullptr)
 		{
-			LOG_ERROR(L"Failed to create mesh parser for {}", asset_path);
+			LOG_ERROR("Failed to create mesh parser for {}", PathUtils::ToUtf8(asset_path));
 			return {};
 		}
 
-		auto sys_path = ResourceMgr::GetResSysPath(asset_path);
+		auto sys_path = asset_path;
 		List<Ref<Mesh>> mesh_list{};
 		List<Ref<AnimationClip>> imported_clips;
 		Ref<SkeletonAsset> source_skeleton_asset;
@@ -1390,7 +1361,7 @@ namespace Ailu
 				source_setting._skeleton = Guid::EmptyGuid();
 				source_setting._is_combine_mesh = false;
 			}
-			parser->Parser(sys_path, source_setting);
+			parser->Parser(sys_path.wstring(), source_setting);
 			parser->GetMeshes(mesh_list);
 			source_skeleton_asset = parser->GetSkeletonAsset();
 			for (const Ref<AnimationClip> &clip : parser->GetAnimationClips())
@@ -1485,15 +1456,15 @@ namespace Ailu
 		return mesh_list;
 	}
 
-	Ref<Texture2D> ResourceMgr::LoadExternalTexture(const WString &asset_path, const ImportSetting &settings)
+	Ref<Texture2D> ResourceMgr::LoadExternalTexture(const Path &asset_path, const ImportSetting &settings)
 	{
-		auto sys_path = ResourceMgr::GetResSysPath(asset_path);
+		auto sys_path = asset_path;
 		if (!FileManager::Exist(sys_path))
 		{
-			LOG_ERROR(L"External texture file {} does not exist!", sys_path);
+			LOG_ERROR("External texture file {} does not exist!", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
-		String ext = fs::path(ToChar(asset_path.c_str())).extension().string();
+		String ext = PathUtils::ToUtf8(asset_path.extension());
 		Scope<ITextureParser> tex_parser = nullptr;
 		if (kLDRImageExt.contains(ext))
 		{
@@ -1509,29 +1480,29 @@ namespace Ailu
 		}
 		else
 		{
-			LOG_ERROR(L"Unsupported external texture extension '{}' for {}", ToWChar(ext.c_str()), sys_path);
+			LOG_ERROR("Unsupported external texture extension '{}' for {}", ext.c_str(), PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
 		const auto *texture_settings = dynamic_cast<const TextureImportSetting *>(&settings);
 		if (texture_settings == nullptr)
 		{
-			LOG_ERROR(L"Invalid import settings for external texture {}", sys_path);
+			LOG_ERROR("Invalid import settings for external texture {}", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
-		LOG_INFO(L"Start load image file {}...", sys_path);
-		auto tex = tex_parser->Parser(sys_path, *texture_settings);
+		LOG_INFO("Start load image file {}...", PathUtils::ToUtf8(sys_path));
+		auto tex = tex_parser->Parser(sys_path.wstring(), *texture_settings);
 		if (tex == nullptr)
 		{
-			LOG_ERROR(L"External texture parser returned no texture for {}", sys_path);
+			LOG_ERROR("External texture parser returned no texture for {}", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
 		tex->Apply();
 		return tex;
 	}
-	bool ResourceMgr::LoadExternalTexture(const WString &asset_path, Ref<Texture2D> &tex, const ImportSetting &settings)
+	bool ResourceMgr::LoadExternalTexture(const Path &asset_path, Ref<Texture2D> &tex, const ImportSetting &settings)
 	{
-		auto sys_path = ResourceMgr::GetResSysPath(asset_path);
-		String ext = fs::path(ToChar(asset_path.c_str())).extension().string();
+		auto sys_path = asset_path;
+		String ext = PathUtils::ToUtf8(asset_path.extension());
 		Scope<ITextureParser> tex_parser = nullptr;
 		if (kLDRImageExt.contains(ext))
 		{
@@ -1547,45 +1518,45 @@ namespace Ailu
 		}
 		else
 		{
-			LOG_ERROR(L"Unsupported external texture extension '{}' for {}", ToWChar(ext.c_str()), sys_path);
+			LOG_ERROR("Unsupported external texture extension '{}' for {}", ext.c_str(), PathUtils::ToUtf8(sys_path));
 			return false;
 		}
 		const auto *texture_settings = dynamic_cast<const TextureImportSetting *>(&settings);
 		if (texture_settings == nullptr)
 		{
-			LOG_ERROR(L"Invalid import settings for external texture {}", sys_path);
+			LOG_ERROR("Invalid import settings for external texture {}", PathUtils::ToUtf8(sys_path));
 			return false;
 		}
 		if (tex == nullptr)
 		{
-			LOG_ERROR(L"Cannot import external texture {} into a null texture", sys_path);
+			LOG_ERROR("Cannot import external texture {} into a null texture", PathUtils::ToUtf8(sys_path));
 			return false;
 		}
-		LOG_INFO(L"Start load image file {}...", sys_path);
-		const bool ret = tex_parser->Parser(sys_path, tex, *texture_settings);
+		LOG_INFO("Start load image file {}...", PathUtils::ToUtf8(sys_path));
+		const bool ret = tex_parser->Parser(sys_path.wstring(), tex, *texture_settings);
 		if (!ret)
 		{
-			LOG_ERROR(L"External texture parser failed for {}", sys_path);
+			LOG_ERROR("External texture parser failed for {}", PathUtils::ToUtf8(sys_path));
 			return false;
 		}
 		tex->Apply();
 		return true;
 	}
 
-	Ref<Object> ResourceMgr::Load(const WString& asset_path,const ImportSetting* settings,const Type* type)
+	Ref<Object> ResourceMgr::Load(const String& asset_path,const ImportSetting* settings,const Type* type)
 	{
 		if (_cpu_only && (type == Texture2D::StaticType() || type == Texture3D::StaticType() ||
 			type == Mesh::StaticType() || type == SkeletonMesh::StaticType() ||
 			type == Shader::StaticType() || type == ComputeShader::StaticType() ||
 			type == Material::StaticType() || type == Scene::StaticType()))
 		{
-			LOG_ERROR(L"ResourceMgr::Load: graphics_unavailable for {}", asset_path);
+			LOG_ERROR("ResourceMgr::Load: graphics_unavailable for {}", asset_path);
 			return nullptr;
 		}
-        const WString normalized_asset_path = NormalizeAssetPath(asset_path);
+        const String normalized_asset_path = NormalizeAssetPath(asset_path);
         if (normalized_asset_path.empty())
         {
-            LOG_ERROR(L"ResourceMgr::Load: Asset path is empty");
+            LOG_ERROR("ResourceMgr::Load: Asset path is empty");
             return nullptr;
         }
         if (settings == nullptr || !settings->_is_reimport)
@@ -1593,38 +1564,40 @@ namespace Ailu
             if (IsAssetLoaded(normalized_asset_path))
                 return _global_resources.at(normalized_asset_path);
         }
-        //LOG_WARNING(L"Begin load asset {}...", normalized_asset_path);
+        //LOG_WARNING("Begin load asset {}...", normalized_asset_path);
         TimeMgr timer;
         timer.Mark();
-        //using Loader = std::function<Scope<Asset>(ResourceMgr *, const WString &,const ImportSetting&)>;
-        WString sys_path = ResourceMgr::GetResSysPath(normalized_asset_path);
-        auto ext = PathUtils::ExtractExt(sys_path);
-        bool is_engine_asset = ext == L".alasset" || ext == L".almap";
+        //using Loader = std::function<Scope<Asset>(ResourceMgr *, const String &,const ImportSetting&)>;
+        Path sys_path = ResourceMgr::GetResSysPath(normalized_asset_path);
+        auto ext = PathUtils::ToUtf8(sys_path.extension());
+        bool is_engine_asset = ext == ".alasset" || ext == ".almap";
         AL_ASSERT(is_engine_asset);
 		AssetDocumentHeader header;
 		if (!TryLoadAssetDocumentHeader(sys_path,header))
 		{
 			if (FileManager::Exist(sys_path))
-				LOG_ERROR(L"Load asset {} failed: invalid asset document header (system path: {})", normalized_asset_path,
-				          sys_path);
-			return nullptr;
+                LOG_ERROR("Load asset {} failed: invalid asset document header (system path: {})",
+                          normalized_asset_path, PathUtils::ToUtf8(sys_path));
+            return nullptr;
 		}
-		auto src_type = FindAssetType(ToWChar(header._asset_type));
+		auto src_type = FindAssetType(header._asset_type);
         auto asset_handler = _asset_handler_registry.Find(type);
         if (type == nullptr || !IsTypeCompatible(src_type, type))
         {
-            LOG_ERROR(L"Load asset {} failed with mismatched asset type {} after {}ms", normalized_asset_path, GetAssetTypeName(type), timer.GetElapsedSinceLastMark());
+            LOG_ERROR("Load asset {} failed with mismatched asset type {} after {}ms", normalized_asset_path,
+                      GetAssetTypeName(type), timer.GetElapsedSinceLastMark());
             return nullptr;
         }
         if (asset_handler == nullptr)
         {
-            LOG_ERROR(L"Load asset {} failed because no loader is registered for asset type {} after {}ms", normalized_asset_path, GetAssetTypeName(type), timer.GetElapsedSinceLastMark());
+            LOG_ERROR("Load asset {} failed because no loader is registered for asset type {} after {}ms",
+                      normalized_asset_path, GetAssetTypeName(type), timer.GetElapsedSinceLastMark());
             return nullptr;
         }
 		if (settings == nullptr)
 			settings = &ImportSetting::Default();
 		AssetLoadContext load_ctx;
-		load_ctx._asset_path = asset_path;
+		load_ctx._asset_path = normalized_asset_path;
 		load_ctx._resource_mgr = this;
 		load_ctx._system_path = sys_path;
 		load_ctx._import_setting = settings;
@@ -1651,17 +1624,19 @@ namespace Ailu
 				auto handle = _asset_registry.GetOrCreateHandle<Object>(registered_asset->GetGuid());
 				_asset_registry.SetDependencies(handle, header._dependencies);
 				RegisterEmbeddedMaterialSubAssets(registered_asset);
-                LOG_MODULE_DEBUG(ELogModule::kAsset, L"Load asset {} succeed after {} ms", normalized_asset_path, timer.GetElapsedSinceLastMark());
+                LOG_MODULE_DEBUG(ELogModule::kAsset, "Load asset {} succeed after {} ms", normalized_asset_path,
+                                 timer.GetElapsedSinceLastMark());
             }
             else
-            LOG_ERROR(L"Load asset {} failed after {} ms", normalized_asset_path, timer.GetElapsedSinceLastMark());
+            LOG_ERROR("Load asset {} failed after {} ms", normalized_asset_path, timer.GetElapsedSinceLastMark());
         }
         else
         {
             if (settings->_is_reimport)
             {
                 asset_handler->Load(load_ctx);
-                LOG_MODULE_DEBUG(ELogModule::kAsset, L"Reload asset {} after {} ms", normalized_asset_path, timer.GetElapsedSinceLastMark());
+                LOG_MODULE_DEBUG(ELogModule::kAsset, "Reload asset {} after {} ms", normalized_asset_path,
+                                 timer.GetElapsedSinceLastMark());
             }
         }
 
@@ -1708,15 +1683,26 @@ namespace Ailu
 		return cached != _sub_assets.end() ? cached->second : nullptr;
 	}
 
-	Asset *ResourceMgr::CreateAsset(const WString &asset_path, Ref<Object> obj, bool overwrite)
+	Asset *ResourceMgr::CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite)
 	{
-		const WString normalized_asset_path = NormalizeAssetPath(asset_path);
+		const String normalized_asset_path = NormalizeAssetPath(asset_path);
+        if (normalized_asset_path.empty())
+            return nullptr;
 		bool is_already_exist = _asset_looktable.contains(normalized_asset_path);
 		if (is_already_exist && !overwrite)
 		{
-			LOG_WARNING(L"CreateAsset: Asset: {} already exist!", normalized_asset_path);
+			LOG_WARNING("CreateAsset: Asset: {} already exist!", normalized_asset_path);
 			return nullptr;
 		}
+        if (auto *mesh = dynamic_cast<Mesh *>(obj.get()))
+        {
+            String error;
+            if (!ResolveEmbeddedMaterialIdentitiesForDocument(*mesh, Path(GetResSysPath(normalized_asset_path)), error))
+            {
+                LOG_ERROR("CreateAsset material identity: {}", error);
+                return nullptr;
+            }
+        }
 		if (is_already_exist)
 		{
 			auto existing_guid = _asset_looktable.at(normalized_asset_path);
@@ -1733,17 +1719,17 @@ namespace Ailu
 				UnRegisterResource(normalized_asset_path);
 				existing_asset->_p_obj = obj;
 				existing_asset->_asset_type = asset_type;
-				existing_asset->_name = ToChar(PathUtils::GetFileName(normalized_asset_path));
+				existing_asset->_name = PathUtils::GetFileName(normalized_asset_path);
 				existing_asset->_addi_info.clear();
 				existing_asset->_external_asset_path.clear();
 				existing_asset->_dependencies.clear();
 				if (asset_type == Mesh::StaticType() || asset_type == SkeletonMesh::StaticType())
-					existing_asset->_addi_info = std::format(L"_{}", ToWChar(obj->Name().c_str()));
+					existing_asset->_addi_info = std::format("_{}", obj->Name());
 				if (asset_type == Shader::StaticType())
 				{
 					Shader *shader = dynamic_cast<Shader *>(obj.get());
 					auto [vs, ps] = shader->GetShaderEntry();
-					existing_asset->_addi_info = std::format(L"_{}_{}", ToWChar(vs.c_str()), ToWChar(ps.c_str()));
+					existing_asset->_addi_info = std::format("_{}_{}", vs, ps);
 				}
 				if (obj != nullptr)
 					_object_to_asset[obj->ID()] = existing_asset;
@@ -1770,13 +1756,13 @@ namespace Ailu
 		new_asset->_domain = GetAssetPathDomain(normalized_asset_path, EAssetDomain::kProject);
 		if (asset_type == Mesh::StaticType() || asset_type == SkeletonMesh::StaticType())
 		{
-			new_asset->_addi_info = std::format(L"_{}", ToWChar(obj->Name().c_str()));
+			new_asset->_addi_info = std::format("_{}", obj->Name());
 		}
 		if (asset_type == Shader::StaticType())
 		{
 			Shader *shader = dynamic_cast<Shader *>(obj.get());
 			auto [vs, ps] = shader->GetShaderEntry();
-			new_asset->_addi_info = std::format(L"_{}_{}", ToWChar(vs.c_str()), ToWChar(ps.c_str()));
+			new_asset->_addi_info = std::format("_{}_{}", vs, ps);
 		}
 		AL_ASSERT(new_asset != nullptr);
 		if (obj)
@@ -1806,15 +1792,15 @@ namespace Ailu
 		return _asset_db.contains(asset->GetGuid());
 	}
 
-	bool ResourceMgr::ExistInAssetDB(const WString &asset_path) const
+	bool ResourceMgr::ExistInAssetDB(const String &asset_path) const
 	{
 		return _asset_looktable.contains(NormalizeAssetPath(asset_path));
 	}
 
-	const WString &ResourceMgr::GetAssetPath(Object *obj) const
+	const AssetPath &ResourceMgr::GetAssetPath(Object *obj) const
 	{
 		if (obj == nullptr)
-			return kEmptyWString;
+			return kEmptyAssetPath;
 		if (_object_to_asset.contains(obj->ID()))
 		{
 			return _object_to_asset.at(obj->ID())->_asset_path;
@@ -1830,7 +1816,7 @@ namespace Ailu
 					return owner->second->_asset_path;
 			}
 		}
-		return kEmptyWString;
+		return kEmptyAssetPath;
 	}
 
 	const Guid &ResourceMgr::GetAssetGuid(Object *obj) const
@@ -1847,7 +1833,7 @@ namespace Ailu
 		return Guid::EmptyGuid();
 	}
 
-	const WString &ResourceMgr::GuidToAssetPath(const Guid &guid) const
+	const AssetPath &ResourceMgr::GuidToAssetPath(const Guid &guid) const
 	{
 		if (_asset_db.contains(guid))
 		{
@@ -1860,18 +1846,29 @@ namespace Ailu
 			if (owner != _asset_db.end())
 				return owner->second->_asset_path;
 		}
-		return kEmptyWString;
+		return kEmptyAssetPath;
 	}
 
-	Asset *ResourceMgr::GetAsset(const WString &asset_path) const
-	{
-		const WString normalized_asset_path = NormalizeAssetPath(asset_path);
-		if (_asset_looktable.contains(normalized_asset_path))
-		{
-			return _asset_db.contains(_asset_looktable.at(normalized_asset_path)) ? _asset_db.at(_asset_looktable.at(normalized_asset_path)).get() : nullptr;
-		}
-		return nullptr;
-	}
+
+
+    Asset *ResourceMgr::GetAsset(StringView asset_uri) const
+    {
+        // Existing registry keys may include legacy runtime identifiers. Preserve their exact identity.
+        const auto exact = _asset_looktable.find(String(asset_uri));
+        if (exact != _asset_looktable.end())
+        {
+            const auto asset = _asset_db.find(exact->second);
+            return asset == _asset_db.end() ? nullptr : asset->second.get();
+        }
+        String key;
+        if (!TryNormalizeAssetUri(asset_uri, key))
+            return nullptr;
+        const auto entry = _asset_looktable.find(key);
+        if (entry == _asset_looktable.end())
+            return nullptr;
+        const auto asset = _asset_db.find(entry->second);
+        return asset == _asset_db.end() ? nullptr : asset->second.get();
+    }
 
 	Vector<Asset *> ResourceMgr::GetAssets(const ISearchFilter &filter) const
 	{
@@ -1884,56 +1881,54 @@ namespace Ailu
 		return assets;
 	}
 
-	bool ResourceMgr::RenameAsset(Asset *p_asset, const WString &new_name)
-	{
-		if (p_asset == nullptr)
-			return false;
-		WString old_asset_path = p_asset->_asset_path;
-		WString new_asset_path = PathUtils::RenameFile(p_asset->_asset_path, new_name);
-		WString ext_name = PathUtils::ExtractExt(p_asset->_asset_path);
-		if (ExistInAssetDB(new_asset_path))
-		{
-			LOG_WARNING(L"Rename asset {} whih name {} failed,try another name!", p_asset->_asset_path, new_name);
-			return false;
-		}
-		if (p_asset->_p_obj != nullptr)
-		{
-			UnRegisterResource(old_asset_path);
-			RegisterResource(new_asset_path, p_asset->_p_obj);
-		}
-		Scope<Asset> asset = std::move(_asset_db.at(p_asset->GetGuid()));
-		UnRegisterAsset(p_asset);
-		p_asset->Name(ToChar(new_name));
-		p_asset->_asset_path = new_asset_path;
-		RegisterAsset(std::move(asset));
-		//p_asset->_p_obj->Name(ToChar(new_name));
-		return true;
-	}
+    bool ResourceMgr::RenameAsset(Asset *asset, const String &new_name)
+    {
+        if (asset == nullptr)
+            return false;
+        const size_t slash = asset->_asset_path.find_last_of('/');
+        const size_t dot = asset->_asset_path.find_last_of('.');
+        const String extension = dot != String::npos && (slash == String::npos || dot > slash)
+                                     ? asset->_asset_path.substr(dot) : String{};
+        const String new_uri = asset->_asset_path.substr(0, slash + 1) + new_name + extension;
+        if (!MoveAsset(asset, new_uri))
+            return false;
+        asset->Name(new_name);
+        return true;
+    }
 
-	bool ResourceMgr::MoveAsset(Asset *p_asset, const WString &new_asset_path)
-	{
-		if (p_asset == nullptr)
-			return false;
-		WString old_asset_path = p_asset->_asset_path;
-		WString normalized_new_asset_path = NormalizeAssetPath(new_asset_path, p_asset->_domain);
-		if (ExistInAssetDB(normalized_new_asset_path))
-		{
-			LOG_WARNING(L"MoveAsset to path {} failed,try another name!", normalized_new_asset_path);
-			return false;
-		}
-		if (p_asset->_p_obj != nullptr)
-		{
-			UnRegisterResource(old_asset_path);
-			RegisterResource(normalized_new_asset_path, p_asset->_p_obj);
-		}
-		Scope<Asset> asset = std::move(_asset_db.at(p_asset->GetGuid()));
-		UnRegisterAsset(p_asset);
-		p_asset->_asset_path = normalized_new_asset_path;
-		p_asset->_domain = GetAssetPathDomain(normalized_new_asset_path, p_asset->_domain);
-		RegisterAsset(std::move(asset));
-		return true;
-	}
-
+    bool ResourceMgr::MoveAsset(Asset *asset, const String &new_asset_path)
+    {
+        if (asset == nullptr)
+            return false;
+        const auto owner = _asset_db.find(asset->GetGuid());
+        if (owner == _asset_db.end() || owner->second.get() != asset)
+            return false;
+        const String normalized_path = NormalizeAssetPath(new_asset_path, asset->_domain);
+        if (normalized_path.empty())
+            return false;
+        CheckResourceKey(normalized_path);
+        const String new_key = normalized_path;
+        const String old_key = asset->_asset_path;
+        if (ExistInAssetDB(normalized_path))
+        {
+            LOG_WARNING("MoveAsset to path {} failed, try another name!", normalized_path);
+            return false;
+        }
+        if (asset->_p_obj != nullptr)
+        {
+            UnRegisterResource(asset->_asset_path);
+            RegisterResource(normalized_path, asset->_p_obj);
+        }
+        std::lock_guard<std::mutex> lock(_asset_db_mutex);
+        _asset_looktable.erase(old_key);
+        asset->_asset_path = new_key;
+        asset->_domain = GetAssetPathDomain(normalized_path, asset->_domain);
+        _asset_looktable.emplace(new_key, asset->GetGuid());
+        if (asset->_p_obj)
+            _object_to_asset[asset->_p_obj->ID()] = asset;
+        // A URI change does not replace the runtime snapshot or invalidate its stable handle/dependencies.
+        return true;
+    }
 	void ResourceMgr::RemoveFromAssetDB(const Asset *asset)
 	{
 		if (ExistInAssetDB(asset))
@@ -1943,9 +1938,9 @@ namespace Ailu
 		}
 	}
 
-	bool ResourceMgr::IsAssetLoaded(const WString &asset_path) const
+	bool ResourceMgr::IsAssetLoaded(const String &asset_path) const
 	{
-		const WString normalized_asset_path = NormalizeAssetPath(asset_path);
+		const String normalized_asset_path = NormalizeAssetPath(asset_path);
 		if (ExistInAssetDB(normalized_asset_path))
 		{
 			return _global_resources.contains(normalized_asset_path);
@@ -1959,7 +1954,7 @@ namespace Ailu
 		ar.Load(domain._database_path);
 		if (!ar.IsLoaded())
 		{
-			LOG_ERROR(L"Load asset_db with path: {} failed!", domain._database_path);
+			LOG_ERROR("Load asset_db with path: {} failed!", PathUtils::ToUtf8(domain._database_path));
 			return;
 		}
 
@@ -1987,11 +1982,11 @@ namespace Ailu
 
 			ar.EndObject(); // end of array item
 
-			WString asset_path = NormalizeAssetPath(ToWChar(asset_path_str), domain._domain);
+			String asset_path = NormalizeAssetPath(asset_path_str, domain._domain);
 
-			const Type *asset_type = FindAssetType(ToWChar(type_name));
+			const Type *asset_type = FindAssetType(type_name);
 			auto asset = MakeScope<Asset>(Guid(guid_str), asset_type, asset_path);
-			asset->Name(ToChar(PathUtils::GetFileName(asset_path).c_str()));
+			asset->Name(PathUtils::GetFileName(asset_path));
 			asset->_domain = domain._domain;
 			//先占位，不进行资源加载，实际有使用时才加载。
 			Asset *registered_asset = RegisterAsset(std::move(asset));
@@ -2003,21 +1998,21 @@ namespace Ailu
 	}
 
 
-	void ResourceMgr::LoadRuntimeManifest(const WString &manifest_path)
+	void ResourceMgr::LoadRuntimeManifest(const Path &manifest_path)
 	{
 		Build::PackageManifest manifest;
 		String error;
-		if (!Build::PackageManifestReader::Load(manifest_path, PathUtils::Parent(manifest_path), manifest, error))
+		if (!Build::PackageManifestReader::Load(manifest_path, manifest_path.parent_path(), manifest, error))
 		{
 			throw std::runtime_error("RUNTIME_MANIFEST_INVALID: " + error);
 		}
-		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, PathUtils::Parent(manifest_path));
+		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, manifest_path.parent_path());
 		_runtime_cooked_payloads.clear();
 		for (const auto &record : manifest._assets)
 		{
-			const Type *asset_type = FindAssetType(ToWChar(record._type));
-			auto asset = MakeScope<Asset>(record._guid, asset_type, record._logical_path);
-			asset->Name(ToChar(PathUtils::GetFileName(record._logical_path).c_str()));
+			const Type *asset_type = FindAssetType(record._type);
+			auto asset = MakeScope<Asset>(record._guid, asset_type, ToChar(record._logical_path));
+			asset->Name(PathUtils::GetFileName(ToChar(record._logical_path)));
 			asset->_domain = record._domain;
 			Asset *registered_asset = RegisterAsset(std::move(asset));
 			if (record._has_artifact_key)
@@ -2029,7 +2024,7 @@ namespace Ailu
 				{
 					RuntimeCookedPayload payload;
 					payload._path = Build::PackageManifestReader::ResolveDataPath(
-					    PathUtils::Parent(manifest_path), cooked_file->_path);
+					    manifest_path.parent_path(), cooked_file->_path);
 					payload._artifact_key = record._artifact_key;
 					payload._type = record._format == "cooked-texture-v1"
 					    ? EAssetArtifactType::kTexture
@@ -2043,7 +2038,7 @@ namespace Ailu
 				IndexSubAssets(registered_asset, GetResSysPath(registered_asset->_asset_path));
 		}
 	}
-void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
+void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 	{
 		if (owner == nullptr)
 			return;
@@ -2094,9 +2089,14 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			const Guid material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), material_local_id));
 			const String material_name = std::format("{}/Material[{}]/{}", mesh->Name(), index, cached_material._name);
 			// Keep the previous slot-based identity loadable for already serialized references.
-			const Guid legacy_material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), index));
-			if (legacy_material_guid != material_guid)
-				RegisterSubAsset(owner, legacy_material_guid, material, material_name);
+            Vector<u16> legacy_slots = cached_material._legacy_slots;
+            if (cached_material._local_id.empty()) legacy_slots.emplace_back(static_cast<u16>(index));
+            for (const auto slot : legacy_slots)
+            {
+                const Guid legacy_material_guid(std::format("{}:EmbeddedMaterial:{}", owner->GetGuid().ToString(), slot));
+                if (legacy_material_guid != material_guid)
+                    RegisterSubAsset(owner, legacy_material_guid, material, material_name);
+            }
 			RegisterSubAsset(owner, material_guid, material, material_name);
 		}
 	}
@@ -2142,7 +2142,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			ar.EndObject();
 
 			ar.BeginObject("path");
-			ar.WriteString(ToChar(NormalizeAssetPath(asset->_asset_path, asset->_domain)));
+			ar.WriteString(NormalizeAssetPath(asset->_asset_path, asset->_domain));
 			ar.EndObject();
 
 			ar.BeginObject("type");
@@ -2160,7 +2160,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 	Ref<Material> ResourceMgr::GetEmbeddedMaterial(Mesh *mesh, u16 slot)
 	{
 		auto id = std::format("EmbeddedMaterial/{}/{}", mesh->Name(), slot);
-		if (auto it = _global_resources.find(ToWChar(id)); it != _global_resources.end())
+		if (auto it = _global_resources.find(id); it != _global_resources.end())
 		{
 			return std::dynamic_pointer_cast<Material>(it->second);
 		}
@@ -2189,7 +2189,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 					slot_material = Load<Material>(slot_material_assets[index]);
 				if (slot_material != nullptr)
 				{
-					RegisterResource(ToWChar(std::format("EmbeddedMaterial/{}/{}", mesh->Name(), index)), slot_material,
+					RegisterResource(std::format("EmbeddedMaterial/{}/{}", mesh->Name(), index), slot_material,
 									 true);
 					++index;
 					continue;
@@ -2214,14 +2214,14 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 							continue;
 
 						const String tex_file_name = PathUtils::GetFileName(material_info._textures[texture_index]);
-						const auto asset_path = ToWChar(std::format("EmbeddedMaterial/{}/{}/{}", mesh->Name(), index,
-							tex_file_name));
+						const auto asset_path = std::format("EmbeddedMaterial/{}/{}/{}", mesh->Name(), index,
+							tex_file_name);
 						auto tex = GetRef<Texture2D>(asset_path);
 						if (!tex)
 						{
 							auto setting = TextureImportSetting::Default();
 							setting._is_srgb = texture_index != 1u;
-							tex = LoadExternalTexture(ToWChar(material_info._textures[texture_index]), setting);
+							tex = LoadExternalTexture(GetResSysPath(material_info._textures[texture_index]), setting);
 							if (tex)
 								RegisterResource(asset_path, tex);
 						}
@@ -2243,20 +2243,31 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			}
 
 			if (material != nullptr)
-				RegisterResource(ToWChar(std::format("EmbeddedMaterial/{}/{}", mesh->Name(), index)), material, true);
+				RegisterResource(std::format("EmbeddedMaterial/{}/{}", mesh->Name(), index), material, true);
 			++index;
 		}
 	}
 	Asset *ResourceMgr::RegisterAsset(Scope<Asset> &&asset, bool override)
 	{
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
-		asset->_asset_path = NormalizeAssetPath(asset->_asset_path, asset->_domain);
+		const String normalized_uri = NormalizeAssetPath(asset->_asset_path, asset->_domain);
+        if (normalized_uri.empty())
+            return nullptr;
+        CheckResourceKey(normalized_uri);
+        asset->_asset_path = normalized_uri;
 		asset->_domain = GetAssetPathDomain(asset->_asset_path, asset->_domain);
+        const String asset_key = asset->_asset_path;
+        const auto existing_key = _asset_looktable.find(asset_key);
+        if (existing_key != _asset_looktable.end() && existing_key->second != asset->GetGuid())
+        {
+            LOG_ERROR("RegisterAsset: URI {} is already owned by another GUID", asset->_asset_path);
+            return nullptr;
+        }
 
 		auto is_exist = ExistInAssetDB(asset.get());
 		if (is_exist && !override)
 		{
-			LOG_WARNING(L"Asset {} already exist in database,it will be destory...", asset->_asset_path);
+			LOG_WARNING("Asset {} already exist in database,it will be destory...", asset->_asset_path);
 			return nullptr;
 		}
 		if (is_exist)
@@ -2270,7 +2281,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 					new_guid = Guid::Generate();
 				}
 				is_exist = false;
-				LOG_WARNING(L"Asset {} guid conflict, assign a new one!", asset->_asset_path);
+				LOG_WARNING("Asset {} guid conflict, assign a new one!", asset->_asset_path);
 				asset->AssignGuid(new_guid);
 			}
 		}
@@ -2300,7 +2311,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 		{
 			_object_to_asset[cache_asset->_p_obj->ID()] = cache_asset;
 		}
-		_asset_looktable[asset_path] = guid;
+		_asset_looktable[asset_key] = guid;
 		auto handle = _asset_registry.GetOrCreateHandle<Object>(guid);
 		if (cache_asset->_p_obj != nullptr)
                         _asset_registry.Publish(handle, std::static_pointer_cast<const Object>(cache_asset->_p_obj),
@@ -2323,8 +2334,9 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 		}
 	}
 
-	void ResourceMgr::RegisterResource(const WString &asset_path, Ref<Object> obj, bool override)
+	void ResourceMgr::RegisterResource(const String &asset_path, Ref<Object> obj, bool override)
 	{
+        CheckResourceKey(asset_path);
 		if (obj == nullptr)
 			return;
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
@@ -2340,7 +2352,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 		}
 	}
 
-	void ResourceMgr::UnRegisterResource(const WString &asset_path)
+	void ResourceMgr::UnRegisterResource(const String &asset_path)
 	{
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
 		if (_global_resources.contains(asset_path))
@@ -2350,7 +2362,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			_object_to_asset.erase(obj->ID());
 			_global_resources.erase(asset_path);
 			RebuildResourceLookups();
-			LOG_WARNING(L"UnRegisterResource: {} ref count is {}", asset_path, ref_count - 1);
+			LOG_WARNING("UnRegisterResource: {} ref count is {}", asset_path, ref_count - 1);
 		}
 	}
 
@@ -2381,29 +2393,29 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 		}
 	}
 
-	void ResourceMgr::ExtractCommonAssetInfo(const WString &asset_path, WString &name, Guid &guid, const Type *&type)
+	void ResourceMgr::ExtractCommonAssetInfo(const String &asset_path, String &name, Guid &guid, const Type *&type)
 	{
 		auto sys_path = ResourceMgr::GetResSysPath(asset_path);
 		AssetDocumentHeader header;
 		if (TryLoadAssetDocumentHeader(sys_path, header))
 		{
 			guid = Guid(header._guid);
-			name = ToWChar(header._asset_name);
-			type = FindAssetType(ToWChar(header._asset_type));
+			name = header._asset_name;
+			type = FindAssetType(header._asset_type);
 			return;
 		}
 
-		WString data;
+		String data;
 		if (FileManager::ReadFile(sys_path, data))
 		{
-			auto c = StringUtils::Split(data, L"\n");
-			guid = Guid(ToChar(c[0].substr(c[0].find_first_of(L":") + 2)));
-			name = c[2].substr(c[2].find_first_of(L":") + 2);
-			type = FindAssetType(c[1].substr(c[1].find_first_of(L":") + 2));
+			auto c = StringUtils::Split(data, "\n");
+			guid = Guid(c[0].substr(c[0].find_first_of(":") + 2));
+			name = c[2].substr(c[2].find_first_of(":") + 2);
+			type = FindAssetType(c[1].substr(c[1].find_first_of(":") + 2));
 		}
 	}
 
-	Ref<void> ResourceMgr::ImportResource(const WString &sys_path, const WString &target_dir, const ImportSetting &setting)
+	Ref<void> ResourceMgr::ImportResource(const Path &sys_path, const Path &target_dir, const ImportSetting &setting)
 	{
 		return ImportResourceImpl(sys_path, target_dir, &setting);
 	}
@@ -2423,7 +2435,8 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
                                                  { callback(task()); });
         }
 
-        Ref<void> ResourceMgr::ImportResourceAsync(const WString &sys_path, const WString &target_dir, const ImportSetting &setting, OnResourceTaskCompleted callback)
+        Ref<void> ResourceMgr::ImportResourceAsync(const Path &sys_path, const Path &target_dir,
+                                                   const ImportSetting &setting, OnResourceTaskCompleted callback)
         {
                 if (_is_shutting_down)
                         return nullptr;
@@ -2434,55 +2447,57 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 		return nullptr;
 	}
 
-	Ref<void> ResourceMgr::ImportResourceImpl(const WString &sys_path, const WString &target_dir, const ImportSetting *setting)
-	{
+    Ref<void> ResourceMgr::ImportResourceImpl(const Path &sys_path, const Path &target_dir,
+                                              const ImportSetting *setting)
+    {
 		const ImportSetting *resolved_setting = setting ? setting : &ImportSetting::Default();
 		fs::path p(sys_path), dir(target_dir);
 		if (!FileManager::Exist(sys_path))
 		{
-			LOG_ERROR(L"Path {} not exist on the disk!", sys_path);
+			LOG_ERROR("Path {} not exist on the disk!", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
 		if (!fs::exists(dir) || !fs::is_directory(dir))
 		{
-			LOG_ERROR(L"Target dir {} is's a directory or is not exist,please provide a valid path!", target_dir);
-			return nullptr;
+            LOG_ERROR("Target dir {} is's a directory or is not exist,please provide a valid path!",
+                      PathUtils::ToUtf8(target_dir));
+            return nullptr;
 		}
 		auto ext = p.extension().string();
 		if (ext.empty() || (!kHDRImageExt.contains(ext) && !kLDRImageExt.contains(ext) && !kMeshExt.contains(ext) && !kAudioExt.contains(ext)))
 		{
-			LOG_ERROR(L"Path {} is not a supported file!", sys_path);
+			LOG_ERROR("Path {} is not a supported file!", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
 		auto res_copy_path = dir / p.filename();
 		if (resolved_setting->_is_copy)
 		{
-			FileManager::CopyFile(sys_path, res_copy_path.wstring());
+			FileManager::CopyFile(sys_path, res_copy_path);
 			if (StringUtils::ToLower(ext) == ".gltf")
 				CopyGltfDependencies(sys_path, res_copy_path);
 		}
-		WString external_asset_path = NormalizeAssetPath(res_copy_path.wstring(), GetAssetPathDomain(target_dir, EAssetDomain::kProject));
+		String external_asset_path = GetAssetUri(res_copy_path);
 		TimeMgr time_mgr;
 		Ref<void> ret_res = nullptr;
-		Queue<std::tuple<WString, Ref<Object>>> loaded_objects;
+		Queue<std::tuple<String, Ref<Object>>> loaded_objects;
 		Vector<Ref<AnimationClip>> imported_clips;
-		std::unordered_set<WString> queued_asset_paths;
+		std::unordered_set<String> queued_asset_paths;
 		// 网格导入时建立的材质对象 -> 资产 guid，以及每个网格按 submesh 顺序的材质槽
 		Map<const Material *, Guid> material_asset_guids;
 		Map<Mesh *, Vector<Ref<Material>>> mesh_slot_materials;
 		std::unordered_map<u64, Ref<Material>> imported_materials_by_source_id;
 		std::unordered_set<String> material_asset_names;
-		auto queue_asset = [&](const WString &asset_path, Ref<Object> object)
+		auto queue_asset = [&](const String &asset_path, Ref<Object> object)
 		{
 			if (object == nullptr || !queued_asset_paths.emplace(asset_path).second)
 				return;
 			loaded_objects.push(std::make_tuple(asset_path, std::move(object)));
 		};
 		time_mgr.Mark();
-		WString created_asset_dir = NormalizeLogicalDirectoryPath(NormalizeAssetPath(target_dir, GetAssetPathDomain(target_dir, EAssetDomain::kProject)));
+		String created_asset_dir = NormalizeLogicalDirectoryPath(GetAssetUri(target_dir));
 		if (ExistInAssetDB(external_asset_path))
 		{
-			LOG_WARNING(L"Asset with path {} already exist in database,skip import!", external_asset_path);
+			LOG_WARNING("Asset with path {} already exist in database,skip import!", external_asset_path);
 			return nullptr;
 		}
 		if (auto mesh_loader = ResolveMeshLoader(sys_path); mesh_loader.has_value())
@@ -2490,21 +2505,21 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			auto mesh_import_setting = dynamic_cast<const MeshImportSetting *>(resolved_setting);
             mesh_import_setting = mesh_import_setting ? mesh_import_setting : &MeshImportSetting::Default();
             List<Ref<AnimationClip>> clips;
-            const WString mesh_source_path = *mesh_loader == EMeshLoader::kGltf ? sys_path : external_asset_path;
+            const Path mesh_source_path = *mesh_loader == EMeshLoader::kGltf ? sys_path : res_copy_path;
 			Ref<SkeletonAsset> skeleton_asset;
 			auto mesh_list = std::move(LoadExternalMesh(mesh_source_path, *mesh_import_setting, clips, &skeleton_asset));
             if (skeleton_asset != nullptr && (mesh_import_setting->ShouldImportSkeleton() || !clips.empty()) &&
                 mesh_import_setting->_skeleton.IsEmpty())
             {
-                const WString skeleton_asset_path = created_asset_dir +
-				std::format(L"{}_Skeleton.alasset", PathUtils::GetFileName(sys_path, false));
+                const String skeleton_asset_path = created_asset_dir +
+				std::format("{}_Skeleton.alasset", PathUtils::ToUtf8(sys_path.stem()));
 				queue_asset(skeleton_asset_path, skeleton_asset);
             }
             for (auto &mesh: mesh_list)
 			{
-				WString imported_asset_path = created_asset_dir;
-				imported_asset_path.append(std::format(L"{}.alasset",
-					SanitizeAssetFileName(ToWChar(mesh->Name().c_str()))));
+				String imported_asset_path = created_asset_dir;
+				imported_asset_path.append(std::format("{}.alasset",
+					SanitizeAssetFileName(mesh->Name().c_str())));
 				queue_asset(imported_asset_path, mesh);
 				if (mesh_import_setting->ShouldImportMaterial())
 				{
@@ -2533,7 +2548,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 						auto mat = Material::CreateStandard(material_asset_name);
 						if (!it->_textures[0].empty())
 						{
-							auto albedo = ImportResource(ToWChar(it->_textures[0]), target_dir);
+							auto albedo = ImportResource(PathUtils::FromUtf8(it->_textures[0]), target_dir);
 							if (albedo != nullptr)
 								mat->SetTexture(StandardMaterialProperty::kAlbedo._tex_name, std::static_pointer_cast<Texture>(albedo).get());
 						}
@@ -2541,13 +2556,14 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 						{
 							auto normal_setting = TextureImportSetting::Default();
 							normal_setting._is_srgb = false;
-							auto normal = ImportResource(ToWChar(it->_textures[1]), target_dir, normal_setting);
-							if (normal != nullptr)
+                            auto normal =
+                                    ImportResource(PathUtils::FromUtf8(it->_textures[1]), target_dir, normal_setting);
+                            if (normal != nullptr)
 								mat->SetTexture(StandardMaterialProperty::kNormal._tex_name, std::static_pointer_cast<Texture>(normal).get());
 						}
 						if (!it->_textures[2].empty())
 						{
-							auto emissive = ImportResource(ToWChar(it->_textures[2]), target_dir);
+							auto emissive = ImportResource(PathUtils::FromUtf8(it->_textures[2]), target_dir);
 							if (emissive != nullptr)
 								mat->SetTexture(StandardMaterialProperty::kEmission._tex_name, std::static_pointer_cast<Texture>(emissive).get());
 						}
@@ -2555,8 +2571,8 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 						mat->SetFloat(StandardMaterialProperty::kRoughness._value_name, it->_roughness);
 						mat->SetVector(StandardMaterialProperty::kEmission._value_name, it->_emissive);
 						imported_asset_path = created_asset_dir;
-						imported_asset_path.append(std::format(L"{}.alasset",
-							SanitizeAssetFileName(ToWChar(mat->_name.c_str()))));
+						imported_asset_path.append(std::format("{}.alasset",
+							SanitizeAssetFileName(mat->_name.c_str())));
 						if (it->_source_id != 0u)
 							imported_materials_by_source_id.emplace(it->_source_id, mat);
 						slot_materials.emplace_back(mat);
@@ -2570,9 +2586,9 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			for (auto &clip: clips)
 			{
 				imported_clips.emplace_back(clip);
-				WString imported_asset_path = created_asset_dir;
-				imported_asset_path.append(std::format(L"{}.alasset",
-					SanitizeAssetFileName(ToWChar(clip->Name().c_str()))));
+				String imported_asset_path = created_asset_dir;
+				imported_asset_path.append(std::format("{}.alasset",
+					SanitizeAssetFileName(clip->Name().c_str())));
 				queue_asset(imported_asset_path, clip);
 			}
 		}
@@ -2580,27 +2596,27 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
         {
             auto tex_import_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
             tex_import_setting = tex_import_setting ? tex_import_setting : &TextureImportSetting::Default();
-            auto tex = LoadExternalTexture(external_asset_path, *tex_import_setting);
+            auto tex = LoadExternalTexture(res_copy_path, *tex_import_setting);
             if (tex == nullptr)
             {
-                LOG_ERROR(L"Failed to import texture {}", external_asset_path);
+                LOG_ERROR("Failed to import texture {}", external_asset_path);
             }
             else
             {
-                tex->Name(ToChar(p.stem().wstring()));
-                WString imported_asset_path = created_asset_dir;
-                imported_asset_path.append(std::format(L"{}.alasset", ToWChar(tex->Name().c_str())));
+                tex->Name(PathUtils::ToUtf8(p.stem()));
+                String imported_asset_path = created_asset_dir;
+                imported_asset_path.append(std::format("{}.alasset", tex->Name().c_str()));
 				queue_asset(imported_asset_path, tex);
             }
 		}
 		else if (kAudioExt.contains(ext))
 		{
             auto clip = MakeRef<AudioClip>();
-            clip->Name(ToChar(p.stem().wstring()));
-			clip->_runtime_path = ToChar(ResourceMgr::GetResSysPath(external_asset_path));
+            clip->Name(PathUtils::ToUtf8(p.stem()));
+			clip->_runtime_path = PathUtils::ToUtf8(ResourceMgr::GetResSysPath(external_asset_path));
 			clip->_load_mode = EAudioLoadMode::kMemory;
-			WString imported_asset_path = created_asset_dir;
-			imported_asset_path.append(std::format(L"{}.alasset", ToWChar(clip->Name().c_str())));
+			String imported_asset_path = created_asset_dir;
+			imported_asset_path.append(std::format("{}.alasset", clip->Name().c_str()));
 			queue_asset(imported_asset_path, clip);
 		}
 		else
@@ -2644,7 +2660,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 				tex_import_setting = tex_import_setting ? tex_import_setting : &TextureImportSetting::Default();
 				SetImportSetting(new_asset->_asset_path, *tex_import_setting);
 			}
-			LOG_INFO(L"Create asset at path {}", path);
+			LOG_INFO("Create asset at path {}", path);
 			RegisterEmbeddedMaterialSubAssets(new_asset);
 			loaded_objects.pop();
 		}
@@ -2702,7 +2718,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			_asset_reload_listeners.end());
 	}
 
-	const ImportSetting *ResourceMgr::GetImportSetting(const WString &asset_path) const
+	const ImportSetting *ResourceMgr::GetImportSetting(const String &asset_path) const
 	{
 		thread_local std::optional<ImportSettingValue> import_setting_snapshot;
 		std::lock_guard<std::mutex> lock(_importers_mutex);
@@ -2719,7 +2735,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const WString &system_path)
 			*import_setting_snapshot);
 	}
 
-	void ResourceMgr::SetImportSetting(const WString &asset_path, const ImportSetting &setting)
+	void ResourceMgr::SetImportSetting(const String &asset_path, const ImportSetting &setting)
 	{
 		std::lock_guard<std::mutex> lock(_importers_mutex);
 		if (const auto *texture_setting = dynamic_cast<const TextureImportSetting *>(&setting))

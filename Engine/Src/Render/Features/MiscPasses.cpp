@@ -11,7 +11,8 @@ namespace Ailu
     {
         VolumeTexturePreviewPass::VolumeTexturePreviewPass()
         {
-            _slice_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/texture3d_drawer.alasset"), "Runtime/VolumeSliceView");
+            _slice_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/texture3d_drawer.alasset"),
+                                           "Runtime/VolumeSliceView");
             _slice_mat->EnableKeyword("_DrawMode_Slice");
         }
         VolumeTexturePreviewPass::~VolumeTexturePreviewPass()

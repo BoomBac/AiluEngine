@@ -8,6 +8,7 @@
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/CommandBuffer.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
 #include "UI/UIRenderer.h"
 #include "Render/FrameAllocator.h"
 #include "pch.h"
@@ -200,6 +201,25 @@ namespace Ailu::Render
                 }
             }
             UI::UIRenderer::Get()->Record(ui_cmd.get(), scene_color, scene_target);
+            const u64 capture_session = _window_capture_session.load();
+            if (capture_session != 0u)
+            {
+                const auto status = ImageCaptureService::GetStatus(capture_session);
+                if (status._state == EImageCaptureState::kPending || status._state == EImageCaptureState::kCapturing)
+                {
+                    auto *backbuffer = RenderTexture::WindowBackBuffer(&Application::Get().GetWindow());
+                    ImageCaptureTextureDesc source;
+                    source._debug_name = "MainWindowUI";
+                    source._has_explicit_restore_state = true;
+                    source._restore_state = EResourceState::kRenderTarget;
+                    ImageCaptureService::TryCapture(capture_session, *ui_cmd, backbuffer, source);
+                }
+                else
+                {
+                    u64 expected_session = capture_session;
+                    _window_capture_session.compare_exchange_strong(expected_session, 0u);
+                }
+            }
         };
         JobGroup ui_group;
         const bool is_parallel_ui_record = render_ui && !_present_to_window && _renderers[0]->_is_use_render_graph;

@@ -31,7 +31,8 @@ int main()
     using namespace Ailu;
 
     LogMgr::Init();
-    auto &script_system = ScriptSystem::Get();
+    LogMgr::Get().AddAppender(new FileAppender());
+    ScriptSystem script_system;
     if (!Check(script_system.Initialize() == 0, "ScriptSystem initialize"))
     {
         LogMgr::Shutdown();
@@ -41,7 +42,7 @@ int main()
     TimeMgr::TickTimeSinceLoad = 12.5f;
     script_system.Tick(0.25f);
 
-    if (!Check(script_system.RunString("runstring_value = 42; delta_time_value = engine.delta_time()", "script_smoke_runstring"), "RunString returned false"))
+    if (!Check(script_system.RunString("runstring_value = 42; delta_time_value = time.delta_time", "script_smoke_runstring"), "RunString returned false"))
     {
         script_system.Finalize();
         LogMgr::Shutdown();
@@ -85,7 +86,7 @@ int main()
         LogMgr::Shutdown();
         return 1;
     }
-    if (!Check(std::fabs(bootstrap_last_time - 12.5) < 1e-6, "bootstrap.lua did not observe engine.time()"))
+    if (!Check(std::fabs(bootstrap_last_time - 12.5) < 1e-6, "bootstrap.lua did not observe time.time"))
     {
         script_system.Finalize();
         LogMgr::Shutdown();

@@ -78,7 +78,17 @@ namespace Ailu
                 || *relative_library.begin() == ".." || library.find(':') != String::npos)
                 return reject("library must stay relative to the manifest directory");
             const auto directory = fs::weakly_canonical(path.parent_path());
-            const auto library_path = fs::weakly_canonical(directory / relative_library);
+            const auto candidate_library_path = directory / relative_library;
+            std::error_code canonical_error;
+            auto library_path = fs::weakly_canonical(candidate_library_path, canonical_error);
+            if (canonical_error)
+            {
+                std::error_code exists_error;
+                const bool library_exists = fs::exists(candidate_library_path, exists_error);
+                if (exists_error || library_exists)
+                    return reject("library path cannot be canonicalized: " + canonical_error.message());
+                library_path = candidate_library_path.lexically_normal();
+            }
             const auto contained_path = library_path.lexically_relative(directory);
             if (contained_path.empty() || *contained_path.begin() == ".." || contained_path.has_root_path())
                 return reject("library resolves outside the manifest directory");

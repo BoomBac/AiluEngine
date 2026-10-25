@@ -10,7 +10,7 @@ namespace Ailu::Render
 {
     BloomPass::BloomPass()
     {
-        Shader *shader = ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/PostProcess/bloom.alasset");
+        Shader *shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/PostProcess/bloom.alasset");
         for (u16 i = 0u; i < _mip_count; ++i)
             _bloom_mats.emplace_back(MakeRef<Material>(shader, std::format("BloomMip_{}", i)));
         _bloom_compose_mat = MakeRef<Material>(shader, "BloomCompose");

@@ -199,6 +199,10 @@ namespace Ailu
         APROPERTY()
         String _local_id;
         APROPERTY()
+        String _binding_key;
+        APROPERTY()
+        Vector<u16> _legacy_slots;
+        APROPERTY()
         u16 _slot = 0u;
         APROPERTY()
         String _name;
@@ -238,6 +242,8 @@ namespace Ailu
         //导入材质没有独立资产时，记录 owner 下稳定的 embedded identity 和源纹理输入
         APROPERTY()
         Vector<MeshEmbeddedMaterialDocument> _embedded_materials;
+        APROPERTY()
+        u32 _material_identity_version = 0u;
     };
 
     ACLASS()

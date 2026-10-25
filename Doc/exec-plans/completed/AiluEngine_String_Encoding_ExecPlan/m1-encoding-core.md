@@ -86,10 +86,10 @@ namespace Ailu
 
 ## Acceptance Criteria
 
-- [ ] ENC-01..10 通过且有命令/退出码/数据。
-- [ ] 新编码 API 不依赖 Win32 头文件泄漏到 Core 头；转换成功/失败语义明确。
-- [ ] 使用 Unicode 字节序列与 `std::string::size` 含义得到代码注释/测试覆盖。
-- [ ] 无 Asset/Path/Log/UI 公共签名破坏；`progress.md` 记录通过后才转 M2。
+- [x] ENC-01..10 通过且有命令/退出码/数据。
+- [x] 新编码 API 不依赖 Win32 头文件泄漏到 Core 头；转换成功/失败语义明确。
+- [x] 使用 Unicode 字节序列与 `std::string::size` 含义得到代码注释/测试覆盖。
+- [x] 无 Asset/Path/Log/UI 公共签名破坏；`progress.md` 记录通过后才转 M2。
 
 ## Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 

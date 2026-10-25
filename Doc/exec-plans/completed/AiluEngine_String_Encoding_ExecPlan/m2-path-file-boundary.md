@@ -61,7 +61,18 @@
 2. 运行相关测试，执行 `cmake --build --preset build-debug`；记录旧 API 仍能成功被链接。
 3. 保存 `PATH-*` 结果，列出暂时未迁移的 `FileManager WString` / watcher 接口及下一阶段所属。
 
-## Validation — explicit case IDs
+## Completion Evidence
+
+- Status: `PASSED` on 2026-10-23.
+- `PathEncodingSmoke.exe` exited `0` and covers PATH-01..12, including native UTF-8 Path conversion, Unicode file I/O,
+  UNC/device/path semantics, logical URI normalization, watcher add/modify/rename/remove, Dispatcher compatibility, and
+  legacy `WString` FileManager adapters.
+- `cmake --build --preset build-debug` exited `0` and produced
+  `F:\AiluEngine\artifacts\out\editor\bin\x64\debug\Editor.exe`.
+- ResourceMgr AssetPath/SystemPath aliases and persistent asset keys were intentionally not migrated in M2; that work is
+  deferred to M3.
+
+## Validation - explicit case IDs
 
 | ID | 场景 | 预期 |
 |---|---|---|

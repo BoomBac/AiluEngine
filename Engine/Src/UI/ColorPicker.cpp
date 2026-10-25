@@ -472,7 +472,7 @@ namespace Ailu
         {
             if (!_sv_material)
             {
-                auto *shader = ResourceMgr::Get().Get<Render::Shader>(L"Shaders/hlsl/color_picker_sv.alasset");
+                auto *shader = ResourceMgr::Get().Get<Render::Shader>("Shaders/hlsl/color_picker_sv.alasset");
                 if (shader != nullptr)
                 {
                     _sv_material = MakeRef<Render::Material>(shader, "ColorPicker_SVMaterial");

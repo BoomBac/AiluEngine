@@ -288,7 +288,7 @@ namespace Ailu::Editor
         {
             if (_grid_material == nullptr)
             {
-                auto grid_source = ResourceMgr::Get().Get<Render::Material>(L"Runtime/Material/GridPlane");
+                auto grid_source = ResourceMgr::Get().Get<Render::Material>("Runtime/Material/GridPlane");
                 if (grid_source != nullptr && grid_source->GetShader() != nullptr)
                 {
                     _grid_material = MakeRef<Render::Material>(grid_source->GetShader(), "AssetPreviewViewport3DGrid");

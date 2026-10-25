@@ -66,7 +66,7 @@ namespace Ailu
     {
         auto *application = Application::Instance();
         if (application == nullptr || application->GetInputSystemPtr() == nullptr || asset_path.empty()) return false;
-        Ref<InputActionAsset> input_asset = ResourceMgr::Get().Load<InputActionAsset>(ToWChar(asset_path));
+        Ref<InputActionAsset> input_asset = ResourceMgr::Get().Load<InputActionAsset>(asset_path);
         if (!input_asset)
         {
             LOG_ERROR("Lua input: failed to load InputActionAsset '{}'", asset_path);

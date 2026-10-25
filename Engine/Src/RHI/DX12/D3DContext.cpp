@@ -1794,7 +1794,7 @@ namespace Ailu::RHI::DX12
         }
         ctx->_frame_index = ctx->_swapchain->GetCurrentBackBufferIndex();
         ThrowIfFailed(m_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(ctx->_fence.GetAddressOf())));
-        ctx->_fence->SetName(std::format(L"{}_fence", ctx->_window->GetTitle()).c_str());
+        ctx->_fence->SetName(std::format(L"{}_fence", ToWChar(ctx->_window->GetTitle())).c_str());
         ctx->_fence_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
         //ctx->_swapchain->Name(ToChar(ctx->_window->GetTitle()));
         _render_windows.emplace_back(std::move(ctx));

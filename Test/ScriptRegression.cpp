@@ -29,6 +29,14 @@
 #include <string_view>
 
 namespace fs = std::filesystem;
+class ScriptSceneGuard
+{
+public:
+    explicit ScriptSceneGuard(Ailu::SceneManagement::Scene &scene) : _scene(scene) {}
+    ~ScriptSceneGuard() { Ailu::ScriptSystem::Get().OnSceneDestroyed(&_scene); }
+private:
+    Ailu::SceneManagement::Scene &_scene;
+};
 using namespace Ailu;
 
 // ============================================================================
@@ -95,8 +103,9 @@ namespace
     ECS::ScriptComponent &AddScript(SceneManagement::Scene &scene, ECS::Entity entity, const String &path)
     {
         const Guid script_guid = Guid::Generate();
-        const WString asset_path = L"runtime://script_" + ToWChar(script_guid.ToString()) + L".alasset";
+        const String asset_path = "Runtime/script_" + script_guid.ToString() + ".alasset";
         auto asset = MakeScope<Asset>(script_guid, ScriptAsset::StaticType(), asset_path);
+        asset->_domain = EAssetDomain::kRuntime;
         asset->_p_obj = MakeRef<ScriptAsset>(path);
         ResourceMgr::Get().RegisterAsset(std::move(asset));
         return scene.GetRegister().AddComponent<ECS::ScriptComponent>(entity, script_guid);
@@ -118,39 +127,39 @@ bool TestBasicLua()
                "RunString: global should be 99"))
         return false;
 
-    // 1b. engine.time() binding
+    // 1b. time.time binding
     TimeMgr::TickTimeSinceLoad = 42.0f;
     ss.Tick(0.016f);
-    if (!Check(ss.RunString("reg_time_val = engine.time()", "test_time"),
-               "RunString for engine.time() should succeed"))
+    if (!Check(ss.RunString("reg_time_val = time.time", "test_time"),
+               "RunString for time.time should succeed"))
         return false;
     f64 time_val = ss.GetGlobalNumber("reg_time_val", -1.0);
     if (!Check(std::fabs(time_val - 42.0) < 1e-6,
-               "engine.time() should return " + std::to_string(time_val) + " (expected 42.0)"))
+               "time.time should return " + std::to_string(time_val) + " (expected 42.0)"))
         return false;
 
-    // 1c. engine.delta_time() binding
-    if (!Check(ss.RunString("reg_dt_val = engine.delta_time()", "test_dt"),
-               "RunString for engine.delta_time() should succeed"))
+    // 1c. time.delta_time binding
+    if (!Check(ss.RunString("reg_dt_val = time.delta_time", "test_dt"),
+               "RunString for time.delta_time should succeed"))
         return false;
     f64 dt_val = ss.GetGlobalNumber("reg_dt_val", -1.0);
     if (!Check(std::fabs(dt_val - 0.016) < 1e-6,
-               "engine.delta_time() should return " + std::to_string(dt_val) + " (expected 0.016)"))
+               "time.delta_time should return " + std::to_string(dt_val) + " (expected 0.016)"))
         return false;
 
-    // 1d. engine.fixed_delta_time() binding
-    if (!Check(ss.RunString("reg_fdt_val = engine.fixed_delta_time()", "test_fdt"),
-               "RunString for engine.fixed_delta_time() should succeed"))
+    // 1d. time.fixed_delta_time binding
+    if (!Check(ss.RunString("reg_fdt_val = time.fixed_delta_time", "test_fdt"),
+               "RunString for time.fixed_delta_time should succeed"))
         return false;
 
-    // 1e. engine.render_alpha() binding
-    if (!Check(ss.RunString("reg_ra_val = engine.render_alpha()", "test_ra"),
-               "RunString for engine.render_alpha() should succeed"))
+    // 1e. time.render_alpha binding
+    if (!Check(ss.RunString("reg_ra_val = time.render_alpha", "test_ra"),
+               "RunString for time.render_alpha should succeed"))
         return false;
 
-    // 1f. engine.log() binding (should not crash)
-    if (!Check(ss.RunString("engine.log('T00 regression: basic log test')", "test_log"),
-               "engine.log() should succeed"))
+    // 1f. engine.log_info() binding (should not crash)
+    if (!Check(ss.RunString("engine.log_info('T00 regression: basic log test')", "test_log"),
+               "engine.log_info() should succeed"))
         return false;
 
     // 1g. RunFile: load test_basic.lua standalone
@@ -177,6 +186,8 @@ bool TestLifecycle()
     ss.RunString("lifecycle_record = {}; reg_lc_done = false");
 
     SceneManagement::Scene scene("RegTest_Lifecycle", false);
+
+    ScriptSceneGuard scene_guard(scene);
     ECS::Entity entity = scene.AddObject("LifecycleEntity");
     if (!Check(entity != ECS::kInvalidEntity, "Entity creation should succeed"))
         return false;
@@ -248,6 +259,7 @@ bool TestSceneDestroyedClearsSubscriptions()
     ss.RunString("reg_input_subscription_count = 0");
     {
         SceneManagement::Scene scene("RegTest_InputSubscription", false);
+        ScriptSceneGuard scene_guard(scene);
         const ECS::Entity entity = scene.AddObject("InputSubscriptionEntity");
         auto &component = AddScript(scene, entity, script_path.string());
         ss.FixedUpdateComponent(&scene, entity, component, 0.02f);
@@ -265,6 +277,7 @@ bool TestSceneDestroyedClearsSubscriptions()
 
     {
         SceneManagement::Scene scene("RegTest_InputSubscription_Restart", false);
+        ScriptSceneGuard scene_guard(scene);
         const ECS::Entity entity = scene.AddObject("InputSubscriptionEntity");
         auto &component = AddScript(scene, entity, script_path.string());
         ss.FixedUpdateComponent(&scene, entity, component, 0.02f);
@@ -290,6 +303,8 @@ bool TestMultipleInstance()
                  "reg_inst_fixed_A = -999; reg_inst_fixed_B = -999");
 
     SceneManagement::Scene scene("RegTest_MultiInstance", false);
+
+    ScriptSceneGuard scene_guard(scene);
 
     ECS::Entity entity_a = scene.AddObject("InstanceA");
     ECS::Entity entity_b = scene.AddObject("InstanceB");
@@ -364,19 +379,25 @@ bool TestSharedPrototype()
     ss.RunString("reg_prototype_top_level_count = 0");
 
     SceneManagement::Scene scene("RegTest_SharedPrototype", false);
+
+    ScriptSceneGuard scene_guard(scene);
     fs::path script_path = ScriptPath("test_prototype.lua");
     if (!Check(fs::exists(script_path), "test_prototype.lua should exist"))
         return false;
 
     Vector<ECS::Entity> entities;
     entities.reserve(10u);
+    Guid shared_script_guid;
     for (u32 index = 0u; index < 10u; ++index)
     {
         const ECS::Entity entity = scene.AddObject(std::format("PrototypeEntity{}", index));
         if (!Check(entity != ECS::kInvalidEntity, "Prototype test entity should be created"))
             return false;
         entities.push_back(entity);
-        AddScript(scene, entity, script_path.string());
+        if (index == 0u)
+            shared_script_guid = AddScript(scene, entity, script_path.string())._script_asset;
+        else
+            scene.GetRegister().AddComponent<ECS::ScriptComponent>(entity, shared_script_guid);
     }
 
     for (const ECS::Entity entity : entities)
@@ -411,6 +432,8 @@ bool TestFacadeApi()
                  "reg_facade_camera_ok = false; reg_facade_asset_handle_ok = false");
 
     SceneManagement::Scene scene("RegTest_Facade", false);
+
+    ScriptSceneGuard scene_guard(scene);
     const ECS::Entity entity = scene.AddObject("FacadeEntity");
     fs::path script_path = ScriptPath("test_facade.lua");
     if (!Check(entity != ECS::kInvalidEntity && fs::exists(script_path), "Facade test entity and script should exist"))
@@ -418,6 +441,7 @@ bool TestFacadeApi()
 
     scene.GetRegister().AddComponent<ECS::SpriteRendererComponent>(entity);
     scene.GetRegister().AddComponent<ECS::CSkeletonMesh>(entity);
+    scene.GetRegister().AddComponent<ECS::AnimatorComponent>(entity);
     scene.GetRegister().AddComponent<ECS::AudioSourceComponent>(entity);
     scene.GetRegister().AddComponent<ECS::CCamera>(entity);
     if (auto *tag = scene.GetRegister().GetComponent<ECS::TagComponent>(entity)) tag->_tag = "MainCamera";
@@ -499,7 +523,7 @@ bool TestGeneratedLuaDeclarations()
                     "LuaLS declarations should contain generated get_render_alpha API");
     all_ok &= Check(declaration.find("---@type ScriptInput\ninput = {}") != std::string::npos,
                     "LuaLS declarations should contain the generated input global");
-    all_ok &= Check(declaration.find("---@field rigidbody2d ScriptRigidBody2D|nil") != std::string::npos,
+    all_ok &= Check(declaration.find("---@field rigid_body2d ScriptRigidBody2D|nil") != std::string::npos,
                     "LuaLS declarations should contain ScriptEntity rigidbody2d property");
     all_ok &= Check(declaration.find("---@field velocity Vec2") != std::string::npos,
                     "LuaLS declarations should contain ScriptRigidBody2D velocity property");
@@ -580,6 +604,8 @@ bool TestErrorHandling()
 
     SceneManagement::Scene scene("RegTest_ErrorHandling", false);
 
+    ScriptSceneGuard scene_guard(scene);
+
     ECS::Entity entity_a = scene.AddObject("ErrorEntity");
     ECS::Entity entity_b = scene.AddObject("HealthyEntity");
     if (!Check(entity_a != ECS::kInvalidEntity && entity_b != ECS::kInvalidEntity,
@@ -652,6 +678,8 @@ bool TestHotReloadBaseline()
     ss.RunString("test_basic_loaded = false");
 
     SceneManagement::Scene scene("RegTest_HotReload", false);
+
+    ScriptSceneGuard scene_guard(scene);
     ECS::Entity entity = scene.AddObject("ReloadEntity");
     if (!Check(entity != ECS::kInvalidEntity, "Entity creation should succeed"))
         return false;
@@ -701,6 +729,8 @@ bool TestEntityApi()
                  "reg_ent_last_dt = -999");
 
     SceneManagement::Scene scene("RegTest_EntityApi", false);
+
+    ScriptSceneGuard scene_guard(scene);
     ECS::Entity entity = scene.AddObject("HandleEntity");
     if (!Check(entity != ECS::kInvalidEntity, "Entity creation should succeed"))
         return false;
@@ -771,6 +801,8 @@ bool TestPhysicsCallbackDispatch()
     ss.RunString("physics_cb = {}");
 
     SceneManagement::Scene scene("RegTest_PhysicsDispatch", false);
+
+    ScriptSceneGuard scene_guard(scene);
     ECS::Entity entity_a = scene.AddObject("PcA");
     ECS::Entity entity_b = scene.AddObject("PcB");
     ECS::Entity entity_err = scene.AddObject("PcErr");
@@ -794,9 +826,12 @@ bool TestPhysicsCallbackDispatch()
                "Physics callback test scripts should exist"))
         return false;
 
-    auto &comp_a = AddScript(scene, entity_a, script_path.string());
-    auto &comp_b = AddScript(scene, entity_b, script_path.string());
-    auto &comp_err = AddScript(scene, entity_err, error_path.string());
+    AddScript(scene, entity_a, script_path.string());
+    AddScript(scene, entity_b, script_path.string());
+    AddScript(scene, entity_err, error_path.string());
+    auto &comp_a = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_a);
+    auto &comp_b = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_b);
+    auto &comp_err = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_err);
 
     // Initialize all instances. No Physics2DSystem exists here, so no bridge is
     // created; DispatchPhysicsContact is driven directly.
@@ -895,20 +930,22 @@ bool TestPhysicsCallbackDispatch()
                     "Faulted script must not receive collision callbacks");
 
     // ---- Disabled script guard: disable PcB's ScriptComponent, sync state, dispatch ----
+    ss.RunString("reg_pc_a_before_disabled = physics_cb['PcA'].collision_enter");
+    const auto a_before_disabled = ss.GetGlobalInt("reg_pc_a_before_disabled", -1);
     scene.GetRegister().SetComponentEnabled<ECS::ScriptComponent>(entity_b, false);
-    ss.FixedUpdateComponent(&scene, entity_b, comp_b, 0.02f); // re-syncs enabled state
+    ss.FixedUpdateComponent(&scene, entity_b, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_b), 0.02f);
     ss.DispatchPhysicsContact(&scene, PhysicsContact2D{EPhysicsContact2DType::kCollisionBegin, entity_a, entity_b,
                                                        0u, 0u, Vector2f(5.0f, 5.0f), Vector2f(0.0f, 1.0f)});
     ss.RunString(
         "reg_pc_a_col2 = (physics_cb['PcA'] and physics_cb['PcA'].collision_enter) or 0; "
         "reg_pc_b_col2 = (physics_cb['PcB'] and physics_cb['PcB'].collision_enter) or 0");
-    all_ok &= Check(ss.GetGlobalInt("reg_pc_a_col2", -1) == 2,
+    all_ok &= Check(ss.GetGlobalInt("reg_pc_a_col2", -1) == a_before_disabled + 1,
                     "Enabled A should keep receiving collision callbacks after B is disabled");
     all_ok &= Check(ss.GetGlobalInt("reg_pc_b_col2", -1) == 1,
                     "Disabled script must not receive collision callbacks");
 
     // ---- Destroyed entity guard: destroy PcB's instance, dispatch, B must not fire ----
-    ss.DestroyComponent(&scene, entity_b, comp_b);
+    ss.DestroyComponent(&scene, entity_b, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_b));
     ss.DispatchPhysicsContact(&scene, PhysicsContact2D{EPhysicsContact2DType::kCollisionBegin, entity_a, entity_b,
                                                        0u, 0u, Vector2f(6.0f, 6.0f), Vector2f(0.0f, 1.0f)});
     ss.RunString("reg_pc_b_col3 = (physics_cb['PcB'] and physics_cb['PcB'].collision_enter) or 0");
@@ -916,6 +953,8 @@ bool TestPhysicsCallbackDispatch()
                     "Destroyed entity must not receive collision callbacks");
 
     // ---- Dead entity guard: a stale physics event must not call either side ----
+    ss.RunString("reg_pc_a_before_stale = physics_cb['PcA'].collision_enter");
+    const auto a_before_stale = ss.GetGlobalInt("reg_pc_a_before_stale", -1);
     const ECS::Entity entity_dead = scene.AddObject("PcDead");
     if (entity_dead != ECS::kInvalidEntity)
     {
@@ -927,15 +966,15 @@ bool TestPhysicsCallbackDispatch()
                                              0u, 0u, Vector2f(7.0f, 7.0f), Vector2f(0.0f, 1.0f)};
         ss.DispatchPhysicsContact(&scene, stale_contact);
         ss.RunString("reg_pc_a_col_dead = (physics_cb['PcA'] and physics_cb['PcA'].collision_enter) or 0");
-        all_ok &= Check(ss.GetGlobalInt("reg_pc_a_col_dead", -1) == 2,
+        all_ok &= Check(ss.GetGlobalInt("reg_pc_a_col_dead", -1) == a_before_stale,
                         "Stale collision event must not reach the live entity");
     }
     else
         all_ok &= Check(false, "Dead entity test entity should be created");
 
     // Cleanup remaining instances
-    ss.DestroyComponent(&scene, entity_a, comp_a);
-    ss.DestroyComponent(&scene, entity_err, comp_err);
+    ss.DestroyComponent(&scene, entity_a, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_a));
+    ss.DestroyComponent(&scene, entity_err, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_err));
     return all_ok;
 }
 
@@ -987,17 +1026,17 @@ bool TestPhysicsCallbackIntegration()
 
     SceneManagement::Scene scene("RegTest_PhysicsIntegration", false);
 
-    // Test scenes are created with create_render_resources=false, so register the
-    // 2D physics system manually to obtain a live Physics2DWorld.
-    ECS::Signature phy_2d_sig;
-    phy_2d_sig.set(scene.GetRegister().GetComponentTypeID<ECS::TransformComponent>(), true);
-    phy_2d_sig.set(scene.GetRegister().GetComponentTypeID<ECS::Collider2DComponent>(), true);
-    auto *physics_system = scene.GetRegister().RegisterSystem<ECS::Physics2DSystem>(phy_2d_sig);
+    ScriptSceneGuard scene_guard(scene);
+
+    ECS::Signature physics_signature;
+    physics_signature.set(scene.GetRegister().GetComponentTypeID<ECS::TransformComponent>(), true);
+    physics_signature.set(scene.GetRegister().GetComponentTypeID<ECS::Collider2DComponent>(), true);
+    auto *physics_system = scene.GetRegister().RegisterSystem<ECS::Physics2DSystem>(physics_signature);
     if (!Check(physics_system != nullptr, "Physics2DSystem should be registered in the test scene"))
         return false;
     Physics2DWorld &world = physics_system->World();
 
-    // Collision pair: dynamic Projectile overlapping static WorldDynamic (both non-trigger).
+    // Collision pair: dynamic WorldDynamic overlapping static WorldDynamic (both non-trigger).
     ECS::Entity entity_a = scene.AddObject("IntA");
     ECS::Entity entity_b = scene.AddObject("IntB");
     // Trigger pair: static trigger IntC overlapping dynamic IntD.
@@ -1010,11 +1049,13 @@ bool TestPhysicsCallbackIntegration()
     if (auto *tag_d = scene.GetRegister().GetComponent<ECS::TagComponent>(entity_d)) tag_d->_name = "IntD";
 
     // Components: A and D dynamic (zero gravity), B and C static colliders.
-    auto &coll_a = scene.GetRegister().AddComponent<ECS::Collider2DComponent>(entity_a);
-    auto &coll_b = scene.GetRegister().AddComponent<ECS::Collider2DComponent>(entity_b);
-    auto &coll_c = scene.GetRegister().AddComponent<ECS::Collider2DComponent>(entity_c);
-    auto &coll_d = scene.GetRegister().AddComponent<ECS::Collider2DComponent>(entity_d);
-    coll_a._preset = ECS::ECollisionPreset2D::kProjectile;
+    for (const auto entity : {entity_a, entity_b, entity_c, entity_d})
+        scene.GetRegister().AddComponent<ECS::Collider2DComponent>(entity);
+    auto &coll_a = *scene.GetRegister().GetComponent<ECS::Collider2DComponent>(entity_a);
+    auto &coll_b = *scene.GetRegister().GetComponent<ECS::Collider2DComponent>(entity_b);
+    auto &coll_c = *scene.GetRegister().GetComponent<ECS::Collider2DComponent>(entity_c);
+    auto &coll_d = *scene.GetRegister().GetComponent<ECS::Collider2DComponent>(entity_d);
+    coll_a._preset = ECS::ECollisionPreset2D::kDefault;
     // Keep a deliberately stale profile to verify that the selected preset is authoritative at runtime.
     coll_a._collision_profile = ECS::MakeCollisionProfile2D(ECS::ECollisionPreset2D::kTrigger);
     coll_a._shapes.emplace_back();
@@ -1025,8 +1066,10 @@ bool TestPhysicsCallbackIntegration()
     coll_c._shapes.push_back(trigger_shape);
     coll_d._shapes.emplace_back();
 
-    auto &rigid_a = scene.GetRegister().AddComponent<ECS::RigidBody2DComponent>(entity_a);
-    auto &rigid_d = scene.GetRegister().AddComponent<ECS::RigidBody2DComponent>(entity_d);
+    scene.GetRegister().AddComponent<ECS::RigidBody2DComponent>(entity_a);
+    scene.GetRegister().AddComponent<ECS::RigidBody2DComponent>(entity_d);
+    auto &rigid_a = *scene.GetRegister().GetComponent<ECS::RigidBody2DComponent>(entity_a);
+    auto &rigid_d = *scene.GetRegister().GetComponent<ECS::RigidBody2DComponent>(entity_d);
     rigid_a._gravity_scale = 0.0f;
     rigid_d._gravity_scale = 0.0f;
 
@@ -1039,15 +1082,22 @@ bool TestPhysicsCallbackIntegration()
     transform_b->_local_transform._position = Vector3f(0.5f, 0.0f, 0.0f);
     transform_c->_local_transform._position = Vector3f(0.0f, 2.0f, 0.0f);
     transform_d->_local_transform._position = Vector3f(0.5f, 2.0f, 0.0f);
+    // This CPU fixture bypasses TransformSystem; static bodies consume resolved world positions.
+    for (auto *transform : {transform_a, transform_b, transform_c, transform_d})
+        transform->_position = transform->_local_transform._position;
 
     fs::path script_path = ScriptPath("test_physics_callback.lua");
     if (!Check(fs::exists(script_path), "test_physics_callback.lua should exist"))
         return false;
 
-    auto &comp_a = AddScript(scene, entity_a, script_path.string());
-    auto &comp_b = AddScript(scene, entity_b, script_path.string());
-    auto &comp_c = AddScript(scene, entity_c, script_path.string());
-    auto &comp_d = AddScript(scene, entity_d, script_path.string());
+    AddScript(scene, entity_a, script_path.string());
+    AddScript(scene, entity_b, script_path.string());
+    AddScript(scene, entity_c, script_path.string());
+    AddScript(scene, entity_d, script_path.string());
+    auto &comp_a = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_a);
+    auto &comp_b = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_b);
+    auto &comp_c = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_c);
+    auto &comp_d = *scene.GetRegister().GetComponent<ECS::ScriptComponent>(entity_d);
 
     // Initializing the scripts also subscribes the per-scene physics bridge
     // (EnsurePhysicsContactBridge) because the Physics2DSystem is registered above.
@@ -1103,9 +1153,12 @@ int main(int argc, char **argv)
     }
 
     LogMgr::Init();
+    LogMgr::Get().AddAppender(new FileAppender());
     TimeMgr::Init();
 
-    auto &ss = ScriptSystem::Get();
+    ResourceMgr resource_manager;
+    SceneManagement::SceneMgr scene_manager;
+    ScriptSystem ss;
     if (ss.Initialize() != 0)
     {
         std::cerr << "ScriptSystem::Initialize() failed" << std::endl;

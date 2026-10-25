@@ -1,6 +1,6 @@
 # AiluEngine 字符编码、路径与 Unicode 边界统一 ExecPlan
 
-> 状态：规划完成，尚未实施；制定日期：2026-10-23；基线：GitHub `BoomBac/AiluEngine` 的 `master` 分支源码抽查（**不是**本地构建或全仓库审计）。
+> 当前执行状态（2026-10-24）：M0–M2 PASSED；M3 PASSED（用户于 2026-10-24 确认通过；未完成交互验收作为后续项保留），M4 尚未开始，详见 `progress.md` 与 `m3-validation-report.md` 的最新检查点。以下最初规划基线来自 2026-10-23 的源码抽查。
 >
 > 建议放入仓库：`Doc/exec-plans/active/AiluEngine_String_Encoding_ExecPlan/`。本交付物尚未写入 GitHub 仓库。
 >
@@ -134,6 +134,9 @@
 依赖 `M0 → M1 → M2 → M3 → M4 → M5 → M6`，不并行跨越；每个文件有 `Tn.x` 级详细实现指导，拆分为可验证的微步骤。
 
 ## Current Milestone
+
+M0, M1, and M2 implementation and acceptance are complete in the working tree. M3 is the next gated stage; the
+initial M0 planning status below is historical.
 
 `M0 — Audit & Baseline`；状态 `TODO`；开始前记录本机 SHA、工作树和可用测试环境，先读 `m0-audit-baseline.md`。
 

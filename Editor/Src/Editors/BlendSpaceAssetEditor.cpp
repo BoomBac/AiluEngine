@@ -1085,7 +1085,7 @@ namespace Ailu::Editor
         {
             Asset *asset = it->second.get();
             if (asset != nullptr && asset->GetGuid() == sample._clip)
-                return asset->Name().empty() ? ToChar(asset->_asset_path) : asset->Name();
+                return asset->Name().empty() ? asset->_asset_path : asset->Name();
         }
         return std::format("Sample {} ({})", index + 1u, sample._clip.ToString());
     }

@@ -512,9 +512,9 @@ namespace Ailu::Editor
         if (_trajectory_cylinder == nullptr)
             _trajectory_cylinder = Render::Mesh::s_cylinder.lock();
         if (!IsDrawableMesh(_trajectory_cylinder.get()))
-            _trajectory_cylinder = ResourceMgr::Get().GetRef<Render::Mesh>(L"Meshs/src_res/cylinder.alasset");
+            _trajectory_cylinder = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cylinder.alasset");
         if (!IsDrawableMesh(_trajectory_cylinder.get()))
-            _trajectory_cylinder = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/cylinder.alasset");
+            _trajectory_cylinder = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cylinder.alasset");
         if (!IsDrawableMesh(_trajectory_cylinder.get()))
             return;
         if (_trajectory_material == nullptr)
@@ -543,9 +543,9 @@ namespace Ailu::Editor
         if (_skeleton_sphere == nullptr)
             _skeleton_sphere = Render::Mesh::s_sphere.lock();
         if (!IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!IsDrawableMesh(_skeleton_sphere.get()))
-            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+            _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
         if (!IsDrawableMesh(_skeleton_sphere.get()))
             return;
         const u32 current_index = _clip != nullptr && _clip->Duration() > Math::kFloatEpsilon ?
@@ -661,13 +661,13 @@ namespace Ailu::Editor
             if (_skeleton_cone == nullptr)
                 _skeleton_cone = Render::Mesh::s_cone.lock();
             if (!IsDrawableMesh(_skeleton_sphere.get()))
-                _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+                _skeleton_sphere = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/sphere.alasset");
             if (!IsDrawableMesh(_skeleton_cone.get()))
-                _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>(L"Meshs/src_res/cone.alasset");
+                _skeleton_cone = ResourceMgr::Get().GetRef<Render::Mesh>("Meshs/src_res/cone.alasset");
             if (!IsDrawableMesh(_skeleton_sphere.get()))
-                _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/sphere.alasset");
+                _skeleton_sphere = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/sphere.alasset");
             if (!IsDrawableMesh(_skeleton_cone.get()))
-                _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>(L"Meshs/src_res/cone.alasset");
+                _skeleton_cone = ResourceMgr::Get().Load<Render::Mesh>("Meshs/src_res/cone.alasset");
 
             Render::Mesh *sphere = _skeleton_sphere.get();
             Render::Mesh *cone = _skeleton_cone.get();

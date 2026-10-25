@@ -1001,12 +1001,12 @@ namespace Ailu::Render
         }
     }
 
-    void Material::SetTexture(const String &name, const WString &texture_path)
+    void Material::SetTexture(const String &name, const String &texture_path)
     {
         auto texture = ResourceMgr::Get().Get<Texture2D>(texture_path);
         if (texture == nullptr)
         {
-            LOG_ERROR("Cann't find texture: {} when set material {} texture{}!", ToChar(texture_path), _name, name);
+            LOG_ERROR("Cann't find texture: {} when set material {} texture{}!", texture_path, _name, name);
             return;
         }
         SetTexture(name, texture);
@@ -1792,7 +1792,7 @@ namespace Ailu::Render
             return;
         Shader *new_active_shader = _p_shader;
         if (value == ESurfaceType::kTransparent)
-            new_active_shader = ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/forwardlit.alasset");
+            new_active_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset");
         if (new_active_shader == nullptr)
         {
             LOG_ERROR("Material {} cannot switch surface: forwardlit shader is unavailable!", _name);

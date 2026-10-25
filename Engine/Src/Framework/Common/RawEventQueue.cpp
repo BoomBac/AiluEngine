@@ -38,6 +38,10 @@ namespace Ailu
                 {
                     return reinterpret_cast<KeyReleasedEvent *>(event_mem);
                 }
+                else if (type == EEventType::kTextInput)
+                {
+                    return reinterpret_cast<TextInputEvent *>(event_mem);
+                }
                 else if (type == EEventType::kWindowClose)
                 {
                     return reinterpret_cast<WindowCloseEvent *>(event_mem);

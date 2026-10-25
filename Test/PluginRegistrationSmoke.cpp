@@ -21,8 +21,8 @@ public:
     {
         if (!_manager)
             return;
-        const bool unload = message._message == L"[Plugin] com.ailu.test.lifecycle:unload";
-        const bool destroy = message._message == L"[Plugin] com.ailu.test.lifecycle:destroy";
+        const bool unload = message._message == "[Plugin] com.ailu.test.lifecycle:unload";
+        const bool destroy = message._message == "[Plugin] com.ailu.test.lifecycle:destroy";
         if (unload || destroy)
         {
             _clean_before_teardown = _clean_before_teardown && !_manager->HasRegistration(_handle)

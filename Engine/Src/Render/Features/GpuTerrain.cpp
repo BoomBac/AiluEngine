@@ -16,11 +16,12 @@ namespace Ailu::Render
     GpuTerrain::GpuTerrain() : RenderFeature("GpuTerrain")
     {
         _terrain_pass = AL_NEW(TerrainPass);
-        _terrain_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/gpu_terrain.alasset");
-        _plane = ResourceMgr::Get().Load<Mesh>(L"Meshs/src_res/terrain_plane.alasset");
-        _terrain_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/terrain.alasset"),"DefaultTerrain");
-        _terrain_mat->SetTexture("_BaseColor", ResourceMgr::Get().Get<Texture2D>(L"Textures/TerrainDiffuse"));
-        _terrain_mat->SetTexture("_HeightMap", ResourceMgr::Get().Get<Texture2D>(L"Textures/TerrainHeight"));
+        _terrain_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/gpu_terrain.alasset");
+        _plane = ResourceMgr::Get().Load<Mesh>("Meshs/src_res/terrain_plane.alasset");
+        _terrain_mat =
+                MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/terrain.alasset"), "DefaultTerrain");
+        _terrain_mat->SetTexture("_BaseColor", ResourceMgr::Get().Get<Texture2D>("Textures/TerrainDiffuse"));
+        _terrain_mat->SetTexture("_HeightMap", ResourceMgr::Get().Get<Texture2D>("Textures/TerrainHeight"));
         _terrain_pass->Setup(_terrain_gen, _plane.get(), _terrain_mat.get(), &_max_height);
         _terrain_mat->EnableKeyword("DEBUG_LOD");
     }
@@ -110,7 +111,7 @@ namespace Ailu::Render
             _terrain_gen->SetInt("lod", i);
             if (i == 0)
             {
-                auto *terrain_height = ResourceMgr::Get().Get<Texture2D>(L"Textures/TerrainHeight");
+                auto *terrain_height = ResourceMgr::Get().Get<Texture2D>("Textures/TerrainHeight");
                 _terrain_gen->SetTexture(_min_max_height_gen_kernel, "HeightMap", terrain_height);
                 _terrain_gen->SetTexture(_min_max_height_gen_kernel, "MinMaxMap", _minmax_height.get(), 0);
             }

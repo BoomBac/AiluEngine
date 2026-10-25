@@ -16,17 +16,20 @@ namespace Ailu
         static const String kEngineMeshPath = "Meshs/";
         static const String kEngineTexturePath = "Textures/";
         static const String kEngineScriptPath = "Scripts/";
-        static const WString kEngineShaderPathW = L"Shaders/";
-        static const WString kEngineMaterialPathW = L"Materials/";
-        static const WString kEngineMeshPathW = L"Meshs/";
-        static const WString kEngineTexturePathW = L"Textures/";
-        static const WString kEngineScriptPathW = L"Scripts/";
         static const String kEngineIconPath = "Icons/";
-        static const WString kEngineIconPathW = L"Icons/";
     }// namespace EnginePath
 
     namespace PathUtils
     {
+        // Classifies the logical asset URI schemes without constructing a native filesystem path.
+        bool AILU_API IsLogicalAssetUri(StringView path);
+        bool AILU_API NormalizeLogicalAssetUri(StringView uri, String &out_uri);
+        bool AILU_API TryPathFromUtf8(StringView utf8_path, Path &out_path);
+        bool AILU_API TryPathToUtf8(const Path &path, String &out_utf8_path);
+        // Strict conversions for paths whose failure cannot be recovered at the call site.
+        Path AILU_API FromUtf8(StringView utf8_path);
+        String AILU_API ToUtf8(const Path &path);
+        bool AILU_API IsSystemPath(const Path &path);
         bool AILU_API IsSystemPath(const String &path);
         bool AILU_API IsSystemPath(const WString &path);
         bool AILU_API IsInAssetFolder(const WString &path);
@@ -41,8 +44,8 @@ namespace Ailu
         void AILU_API FormatFilePathInPlace(String &file_path);
         std::filesystem::path AILU_API ResolveRelPath(const std::filesystem::path &relative_path, const std::filesystem::path &base_path);
         WString AILU_API ToPlatformPath(const WString &sys_path);
-        WString AILU_API GetFileName(const std::wstring_view filePath, bool include_ext = false);
-        String AILU_API GetFileName(const std::string_view filePath, bool include_ext = false);
+        WString AILU_API GetFileName(WStringView file_path, bool include_ext = false);
+        String AILU_API GetFileName(StringView file_path, bool include_ext = false);
         WString AILU_API RenameFile(const WString &asset_path, WString new_name);
         WString AILU_API ExtractExt(const WString &asset_path);
         /// @brief 返回格式化后的父目录

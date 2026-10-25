@@ -42,6 +42,9 @@ namespace Ailu
             {
                 std::string _name;
                 u64 _source_id = 0u;
+                String _local_id;
+                String _binding_key;
+                Vector<u16> _legacy_slots;
                 u16 _slot = 0;
                 std::array<std::string, 5> _textures;
                 Color _diffuse = Color(1.0f);
@@ -156,6 +159,7 @@ namespace Ailu
             //-----------------------------------------
             void AddCacheMaterial(ImportedMaterialInfo material) { _imported_taterials.emplace_back(std::move(material)); }
             [[nodiscard]] const Vector<ImportedMaterialInfo> &GetCacheMaterials() const noexcept { return _imported_taterials; }
+            Vector<ImportedMaterialInfo> &GetMutableCacheMaterials() noexcept { return _imported_taterials; }
             void SetCacheMaterialAssetGuid(u16 slot, const Guid &material_asset)
             {
                 if (slot < _imported_taterials.size())

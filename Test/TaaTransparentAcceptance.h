@@ -90,7 +90,7 @@ public:
         _failed |= !assets.Publish(sprite_handle, sprite, {});
 
         const auto mesh = CreateQuad();
-        auto forward = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/forwardlit.alasset"), "M5Blend");
+        auto forward = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset"), "M5Blend");
         forward->SetCullMode(ECullMode::kNone);
         forward->SetVector("_AlbedoValue", Vector4f(0.f, 0.f, 0.f, .3f));
         forward->SetVector("_EmissionValue", Vector4f(.7f, .15f, .08f, 1.f));
@@ -101,7 +101,7 @@ public:
         component._sprite_guid = component._sprite_handle_guid = _sprite_guid;
         component._sprite_handle = sprite_handle;
         component._color = Color(.9f, .1f, .05f, .65f);
-        auto billboard_shader = ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/billboard.alasset");
+        auto billboard_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/billboard.alasset");
         auto billboard = MakeRef<Material>(billboard_shader, "M5Billboard");
         billboard->SetTexture("_MainTex", texture.get());
         _entities[2] = scene.AddObject("M5BillboardTransform");

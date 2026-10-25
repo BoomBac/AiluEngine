@@ -155,6 +155,84 @@ add_custom_command(TARGET LogSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LogSmoke>"
     VERBATIM)
 
+add_executable(StringEncodingSmoke StringEncodingSmoke.cpp)
+target_link_libraries(StringEncodingSmoke PRIVATE Engine)
+target_compile_definitions(StringEncodingSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(StringEncodingSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET StringEncodingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:StringEncodingSmoke>"
+    VERBATIM)
+
+add_executable(UnicodeTextSmoke UnicodeTextSmoke.cpp)
+target_link_libraries(UnicodeTextSmoke PRIVATE Engine)
+target_compile_definitions(UnicodeTextSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(UnicodeTextSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET UnicodeTextSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:UnicodeTextSmoke>"
+    VERBATIM)
+
+add_executable(AssetMigrationSmoke AssetMigrationSmoke.cpp)
+target_link_libraries(AssetMigrationSmoke PRIVATE Engine)
+target_compile_definitions(AssetMigrationSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(AssetMigrationSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET AssetMigrationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetMigrationSmoke>"
+    VERBATIM)
+
+add_executable(AssetPathSmoke AssetPathSmoke.cpp)
+target_link_libraries(AssetPathSmoke PRIVATE Engine)
+target_compile_definitions(AssetPathSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(AssetPathSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET AssetPathSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetPathSmoke>"
+    VERBATIM)
+
+add_executable(AssetImportEncodingSmoke AssetImportEncodingSmoke.cpp)
+ailu_configure_test_target(AssetImportEncodingSmoke)
+target_link_libraries(AssetImportEncodingSmoke PRIVATE Engine ole32)
+target_compile_options(AssetImportEncodingSmoke PRIVATE /utf-8)
+add_custom_command(TARGET AssetImportEncodingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetImportEncodingSmoke>"
+    VERBATIM)
+
+add_executable(PathEncodingSmoke PathEncodingSmoke.cpp)
+target_link_libraries(PathEncodingSmoke PRIVATE Engine)
+target_compile_definitions(PathEncodingSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(PathEncodingSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET PathEncodingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PathEncodingSmoke>"
+    VERBATIM)
+
+add_executable(ShaderDependencyPathSmoke ShaderDependencyPathSmoke.cpp)
+target_link_libraries(ShaderDependencyPathSmoke PRIVATE Engine)
+target_compile_definitions(ShaderDependencyPathSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(ShaderDependencyPathSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET ShaderDependencyPathSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderDependencyPathSmoke>"
+    VERBATIM)
+
+add_executable(GltfPathSmoke GltfPathSmoke.cpp)
+target_link_libraries(GltfPathSmoke PRIVATE Engine)
+target_compile_definitions(GltfPathSmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(GltfPathSmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET GltfPathSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GltfPathSmoke>"
+    VERBATIM)
+
 add_executable(EditorLogServiceSmoke EditorLogServiceSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/EditorLogService.cpp")
 target_include_directories(EditorLogServiceSmoke PRIVATE "${EDITOR_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Inc")
@@ -505,6 +583,14 @@ set(AILU_TEST_TARGETS
     ScriptRegression
     DynamicLibrarySmoke
     LogSmoke
+    StringEncodingSmoke
+    UnicodeTextSmoke
+    AssetMigrationSmoke
+    AssetImportEncodingSmoke
+    AssetPathSmoke
+    PathEncodingSmoke
+    ShaderDependencyPathSmoke
+    GltfPathSmoke
     EditorLogServiceSmoke
     ConsoleCommandRegistrySmoke
     AutomationConsoleBridgeSmoke

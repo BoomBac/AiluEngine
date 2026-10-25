@@ -10,7 +10,7 @@ namespace Ailu::Render
 {
     DepthOfFieldPass::DepthOfFieldPass()
     {
-        _shader = ResourceMgr::Get().LoadAssetRef<Shader>(L"Shaders/hlsl/PostProcess/depth_of_field.alasset");
+        _shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/PostProcess/depth_of_field.alasset");
         if (_shader != nullptr && _shader->Compile())
             for (u32 i = 0; i < 6u; ++i)
                 _materials[i] = MakeRef<Material>(_shader.get(), std::format("DepthOfField_{}", i));

@@ -77,4 +77,12 @@
 
 ## Decision Log / Surprises & Discoveries / Known Follow-ups / Outcomes / Resume Protocol
 
+## M0 execution result
+
+M0 acceptance is complete on `2026-10-23` at source revision `8961d3c145e0b2668af300b6d27a42bda704eb6f` plus the
+working-tree M0 changes. AUD-01..AUD-06 have reproducible evidence in `progress.md`, `migration-inventory.md`,
+`audit-matrix.csv`, the two fixture JSON files, and `StringEncodingSmoke`. The next gated milestone is M1 `T1.1`.
+The direct wide-path `FileManager::WriteFile` trial blocked and remains a scoped M2 follow-up; it is not represented as
+a passing M0 IO result.
+
 阶段中新发现和反例 append 到 `progress.md`，审计列表可独立存档。本阶段不宣称解决任何编解码缺陷。恢复时只读 README、progress、本文件及本阶段源码。**门禁未通过不进入 M1**。

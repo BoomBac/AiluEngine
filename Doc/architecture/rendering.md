@@ -768,3 +768,12 @@ It supports Is Camera Ray branching; other linked Light Path outputs and World V
 The current representation is 512x256 latlong, reconstructed from six 128x128 faces, and is an environment approximation.
 World edits invalidate the cached export; exposure/Gamma changes only update display settings. No source blend or global
 preferences are saved. Existing EnvironmentSystem selection rules still choose the lowest enabled environment entity.
+
+## Main-window capture boundary
+
+Editor automation render.capture_window uses ImageCaptureService to read the main window backbuffer
+AFTER native UI composition in RenderPipeline's UI command buffer. RenderGraph pass captures do not
+include dock-panel UI. The pipeline owns an atomic pending session ID; ImageCaptureService retains
+session/readback lifetime and status. Capture restores render-target state before normal presentation.
+editor.activate_panel activates an already registered reflected DockWindow via DockManager; it changes
+panel focus, not scene data. Window capture transport completion does not establish text/glyph correctness.

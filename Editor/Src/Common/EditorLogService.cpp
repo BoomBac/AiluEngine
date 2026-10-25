@@ -8,11 +8,11 @@ namespace Ailu::Editor
 {
     namespace
     {
-        constexpr wchar_t kTruncationMarker[] = L"... [truncated]";
+        constexpr char kTruncationMarker[] = "... [truncated]";
 
         u64 EstimateRecordBytes(const EditorLogRecord &record)
         {
-            return static_cast<u64>(sizeof(EditorLogRecord)) + record._message.size() * sizeof(wchar_t) +
+            return static_cast<u64>(sizeof(EditorLogRecord)) + record._message.size() +
                    record._file.size() + record._function.size() + record._thread_name.size();
         }
 
@@ -27,17 +27,17 @@ namespace Ailu::Editor
             if (fixed_bytes < max_bytes)
             {
                 const u64 message_bytes = max_bytes - fixed_bytes;
-                const size_t max_message_chars = static_cast<size_t>(message_bytes / sizeof(wchar_t));
-                if (record._message.size() > max_message_chars)
+                const size_t max_message_bytes = static_cast<size_t>(message_bytes);
+                if (record._message.size() > max_message_bytes)
                 {
-                    const size_t marker_size = sizeof(kTruncationMarker) / sizeof(wchar_t) - 1u;
-                    if (max_message_chars > marker_size)
+                    const size_t marker_size = sizeof(kTruncationMarker) - 1u;
+                    if (max_message_bytes > marker_size)
                     {
-                        record._message.resize(max_message_chars - marker_size);
+                        record._message.resize(max_message_bytes - marker_size);
                         record._message.append(kTruncationMarker);
                     }
                     else
-                        record._message.resize(max_message_chars);
+                        record._message.resize(max_message_bytes);
                 }
             }
 

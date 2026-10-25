@@ -4,6 +4,7 @@
 #include <format>
 
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Core/String.h"
 #include "Event.h"
 
 namespace Ailu
@@ -42,6 +43,18 @@ namespace Ailu
 			return std::format("KeyReleasedEvent: {}",_key_code);
 		}
 		EVENT_CLASS_TYPE(kKeyReleased)
+	};
+
+	class AILU_API TextInputEvent : public Event
+	{
+	public:
+		explicit TextInputEvent(String text) : _text(std::move(text)) {}
+		const String &GetText() const { return _text; }
+		std::string ToString() const override { return std::format("TextInputEvent: {}", _text); }
+		EVENT_CLASS_TYPE(kTextInput)
+		EVENT_CLASS_CATEGORY(kEventCategoryKeyboard | kEventCategoryInput)
+	private:
+		String _text;
 	};
 }
 

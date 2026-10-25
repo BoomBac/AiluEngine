@@ -57,7 +57,7 @@ namespace Ailu
             Render::SkeletonMesh *_mesh = nullptr;
             AnimationClip *_clip = nullptr;
             Vector<Ref<AnimationClip>> _clips;
-            Vector<WString> _clip_asset_paths;
+            Vector<String> _clip_asset_paths;
             class SkeletonTreeDataSource;
             AnimationClipPreview _preview;
             Scope<SkeletonTreeDataSource> _data_source;

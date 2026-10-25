@@ -212,7 +212,7 @@ namespace Ailu
 
             String asset_name = _asset->Name();
             if (asset_name.empty())
-                asset_name = ToChar(_asset->_asset_path);
+                asset_name = _asset->_asset_path;
             SetTitle(_editor_title + " - " + asset_name + (IsDirty() ? " *" : ""));
         }
 

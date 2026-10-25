@@ -4,6 +4,7 @@
 #include "Automation/AutomationReadModel.h"
 #include "Common/CameraControllers.h"
 #include "Common/Selection.h"
+#include "Dock/DockManager.h"
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -201,6 +202,26 @@ namespace Ailu
 
         void AutomationSceneService::Register(EditorAutomationRegistry &registry)
         {
+            {
+                AutomationMethodDesc desc;
+                desc._name = "editor.activate_panel";
+                desc._description = "Activate an existing dock panel by reflected type name without changing scene data.";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._input_schema.AddParam("type_name", "Full reflected dock type name.",
+                                            EAutomationValueType::kString, true);
+                registry.Register("editor.activate_panel", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const auto type_name = arguments.find("type_name");
+                        if (type_name == arguments.end() || !type_name->second.IsString())
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "type_name required");
+                        if (Application::Get().IsBatchMode())
+                            return AutomationResult::Fail(AutomationErrors::kCommandFailed, "dock panels unavailable in batch mode");
+                        if (!DockManager::Get().ActivateDock(type_name->second.AsString()))
+                            return AutomationResult::Fail(AutomationErrors::kTargetNotFound, "dock panel not found");
+                        return AutomationResult::Ok(AutomationValue(true));
+                    });
+            }
             {
                 AutomationMethodDesc desc;
                 desc._name = "editor.get_state";
@@ -886,7 +907,7 @@ namespace Ailu
                     if (material)
                     {
                         const Vector4f base_color = material->GetVector("_AlbedoValue");
-                        const String asset_path = ToChar(ResourceMgr::Get().GetAssetPath(material.get()));
+                        const String asset_path = ResourceMgr::Get().GetAssetPath(material.get());
                         const size_t asset_name_start = asset_path.find_last_of("/\\");
                         const size_t asset_extension = asset_path.rfind(".alasset");
                         String source_guid;

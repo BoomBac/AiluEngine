@@ -116,6 +116,20 @@ int main()
         ++line_count;
     }
     Expect(line_count == kThreadCount * kMessagesPerThread, "concurrent log count");
+    log_file.close();
+
+    {
+        LogMgr unicode_logger("UnicodeLog", ELogLevel::kInfo);
+        unicode_logger.AddAppender(new FileAppender);
+        unicode_logger.LogMsg(ELogLevel::kInfo, std::source_location::current(), "UnicodeLog",
+                              L"project://中文_日本_😀.alasset");
+        unicode_logger.LogMsg(ELogLevel::kError, std::source_location::current(), "UnicodeLog", "after-unicode");
+        unicode_logger.Finalize();
+    }
+    std::ifstream unicode_file(FileAppender::s_out_path, std::ios::binary);
+    const std::string unicode_bytes((std::istreambuf_iterator<char>(unicode_file)), std::istreambuf_iterator<char>());
+    Expect(unicode_bytes.find("project://中文_日本_😀.alasset") != std::string::npos, "file logs preserve UTF-8");
+    Expect(unicode_bytes.find("after-unicode") != std::string::npos, "Unicode log does not poison later output");
 
     LogMgr module_logger("ModuleAudit", ELogLevel::kInfo);
     auto *counting_appender = new CountingAppender;

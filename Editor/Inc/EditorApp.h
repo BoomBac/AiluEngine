@@ -155,7 +155,7 @@ namespace Ailu
             SceneLayer *_p_scene_layer;
             ApplicationDesc _desc;
             Camera *_p_scene_camera;
-            WString _opened_scene_path;
+            String _opened_scene_path;
             EditorConfig _editor_config;
             Scope<FirstPersonCameraController> _camera_controller;
             FileWatchService _file_watch_service;

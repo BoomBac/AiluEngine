@@ -50,7 +50,7 @@ namespace Ailu::Render
 
         _draw_tex_items.resize(kMaxDrawTextureNum);
         s_color.a = 0.75f;
-        _line_drawer = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Gizmo");
+        _line_drawer = ResourceMgr::Get().Get<Material>("Runtime/Material/Gizmo");
         _text_renderer = AL_NEW_TAG(EMemoryTag::kUi, UI::TextRenderer);
     }
     void Gizmo::Initialize()

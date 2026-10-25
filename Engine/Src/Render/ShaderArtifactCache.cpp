@@ -133,8 +133,11 @@ namespace Ailu::Render
             const auto separator = shader._logical_path.find("://");
             const String domain = shader._logical_path.substr(0, separator);
             const String relative = shader._logical_path.substr(separator + 3);
-            const WString source_path = NormalizeShaderDependencyPath(Build::PackageManifestReader::ResolveDataPath(
-                data_root, (domain == "engine" ? "Engine/" : "Project/") + relative));
+            const String package_relative_source = (domain == "engine" ? "Engine/" : "Project/") + relative;
+            // The source is intentionally absent in a strict package; construct its identity without requiring the file.
+            const WString source_path = Build::PackageManifestReader::IsSafeDataPath(package_relative_source)
+                ? NormalizeShaderDependencyPath((fs::path(data_root) / ToWChar(package_relative_source)).wstring())
+                : WString{};
             _package_metadata.emplace(source_path, PackageArtifact{0, Build::PackageManifestReader::ResolveDataPath(data_root, shader._metadata._path), shader._metadata._hash});
             for (const auto &variant : shader._variants)
             {

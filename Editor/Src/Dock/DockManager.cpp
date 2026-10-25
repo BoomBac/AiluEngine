@@ -2868,12 +2868,12 @@ namespace Ailu
             if (!is_sync && !Application::IsMainThread())
             {
                 std::future<Scope<Window>> w = Application::Get()._dispatcher.Enqueue([&]()
-                                                                                      { return WindowFactory::Create(ToWChar(title), ww, wh, EWindowFlags::kWindow_NoTitleBar); });
+                                                                                      { return WindowFactory::Create(title, ww, wh, EWindowFlags::kWindow_NoTitleBar); });
                 _float_windows.emplace_back(std::move(w.get()));
             }
             else
             {
-                _float_windows.emplace_back(WindowFactory::Create(ToWChar(title), ww, wh, EWindowFlags::kWindow_NoTitleBar));
+                _float_windows.emplace_back(WindowFactory::Create(title, ww, wh, EWindowFlags::kWindow_NoTitleBar));
             }
             auto new_window = _float_windows.back().get();
             new_window->SetEventHandler(std::bind(&DockManager::WindowEventHandler, this, std::placeholders::_1));

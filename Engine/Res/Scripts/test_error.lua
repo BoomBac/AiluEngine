@@ -9,7 +9,7 @@
 local TestError = {}
 
 function TestError:on_create()
-    engine.log("TestError:OnCreate called")
+    engine.log_info("TestError:OnCreate called")
     _G["reg_err_init_called"] = true
 end
 

@@ -24,6 +24,7 @@ namespace Ailu
     inline constexpr u32 kMeshArtifactBoneWeightsSection = 17u;
     inline constexpr u32 kMeshArtifactMeshBindGlobalSection = 18u;
     inline constexpr u32 kMeshArtifactMaterialsSection = 19u;
+    inline constexpr u32 kMeshArtifactMaterialIdentitySection = 20u;
 
     struct AILU_API MeshArtifact
     {

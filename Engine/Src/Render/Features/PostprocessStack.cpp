@@ -77,7 +77,7 @@ namespace Ailu::Render
             if (_overlay_depth_material == nullptr)
             {
                 _overlay_depth_shader = Shader::Create(ResourceMgr::GetResSysPath(
-                    L"Shaders/hlsl/postprocess_overlay_depth.hlsl"));
+                    "Shaders/hlsl/postprocess_overlay_depth.hlsl"));
                 if (!_overlay_depth_shader->Compile())
                     return;
                 _overlay_depth_material = MakeRef<Material>(_overlay_depth_shader.get(), "PostprocessOverlayDepth");

@@ -4,7 +4,9 @@
 #include <stdexcept>
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Core/StringEncoding.h"
 #include "Framework/Math/Guid.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
@@ -52,6 +54,11 @@ namespace Ailu
                 else if (!std::isxdigit(static_cast<unsigned char>(value[index]))) return false;
             }
             return true;
+        }
+
+        bool TryNativePath(std::string_view utf8_path, Path &out_path)
+        {
+            return PathUtils::TryPathFromUtf8(StringView(utf8_path.data(), utf8_path.size()), out_path);
         }
 
         bool IsLiveLinkRoot(const ECS::TagComponent& tag) noexcept
@@ -271,9 +278,9 @@ namespace Ailu
         }
     }
 
-    std::wstring LiveLinkSession::AssetPath(const std::string& category, const std::string& guid) const
+    String LiveLinkSession::AssetPath(const std::string& category, const std::string& guid) const
     {
-        return ToWChar("project://BlenderLiveLink/" + _session_guid + "/" + category + "/" + guid + ".alasset");
+        return "project://BlenderLiveLink/" + _session_guid + "/" + category + "/" + guid + ".alasset";
     }
 
     bool LiveLinkSession::Begin(const std::string& session_guid)
@@ -824,6 +831,14 @@ namespace Ailu
                 iter->second->SetTexture(usage, nullptr);
                 return;
             }
+            Path native_path;
+            if (!TryNativePath(path, native_path))
+            {
+                LOG_ERROR("[BlenderLiveLink] Texture path is not valid UTF-8: {}", path);
+                iter->second->SetTexture(usage, nullptr);
+                return;
+            }
+            native_path = native_path.lexically_normal();
             TextureImportSetting settings;
             settings._content = usage == Render::ETextureUsage::kNormal ? ETextureContent::kNormal
                 : (usage == Render::ETextureUsage::kAlbedo || usage == Render::ETextureUsage::kEmission
@@ -840,15 +855,19 @@ namespace Ailu
             // TODO: Enable texture compression after Live Link validation; keep imports uncompressed for now.
             settings._compression = ETextureCompression::kNone;
 
-            std::string normalized_path = std::filesystem::path(path).lexically_normal().generic_string();
-            std::transform(normalized_path.begin(), normalized_path.end(), normalized_path.begin(),
-                [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+            std::string normalized_path;
+            if (!PathUtils::TryPathToUtf8(native_path, normalized_path))
+            {
+                LOG_ERROR("[BlenderLiveLink] Texture path cannot be represented as UTF-8: {}", path);
+                iter->second->SetTexture(usage, nullptr);
+                return;
+            }
             std::error_code file_error;
-            const auto file_size = std::filesystem::file_size(path, file_error);
+            const auto file_size = std::filesystem::file_size(native_path, file_error);
             const bool has_file_size = !file_error;
             if (file_error)
                 file_error.clear();
-            const auto write_time = std::filesystem::last_write_time(path, file_error);
+            const auto write_time = std::filesystem::last_write_time(native_path, file_error);
             const auto write_ticks = file_error ? 0ll : static_cast<long long>(write_time.time_since_epoch().count());
             const std::string cache_key = normalized_path + ":"
                 + std::to_string(static_cast<unsigned int>(settings._content)) + ":"
@@ -861,25 +880,25 @@ namespace Ailu
                 Ref<Render::Texture2D> loaded;
                 try
                 {
-                    loaded = ResourceMgr::Get().LoadExternalTexture(std::filesystem::path(path).wstring(), settings);
+                    loaded = ResourceMgr::Get().LoadExternalTexture(native_path, settings);
                 }
                 catch (const std::exception& exception)
                 {
                     const auto load_us = std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() - load_start).count();
                     LOG_ERROR(L"[BlenderLiveLink] Texture import exception: {} ({} bytes, {:.3f} ms): {}",
-                        ToWChar(path), has_file_size ? file_size : 0ull, load_us / 1000.0, ToWChar(exception.what()));
+                        native_path.wstring(), has_file_size ? file_size : 0ull, load_us / 1000.0, ToWChar(exception.what()));
                     iter->second->SetTexture(usage, nullptr);
                     return;
                 }
                 const auto load_us = std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() - load_start).count();
                 LOG_INFO(L"[BlenderLiveLink] Texture import: {} ({} bytes, usage={}, cache=miss, result={}, {:.3f} ms)",
-                    ToWChar(path), has_file_size ? file_size : 0ull, static_cast<unsigned int>(usage),
+                    native_path.wstring(), has_file_size ? file_size : 0ull, static_cast<unsigned int>(usage),
                     loaded ? L"ok" : L"failed", load_us / 1000.0);
                 if (!loaded)
                 {
-                    LOG_WARNING(L"[BlenderLiveLink] Texture unavailable; importing material without it: {}", ToWChar(path));
+                    LOG_WARNING(L"[BlenderLiveLink] Texture unavailable; importing material without it: {}", native_path.wstring());
                     iter->second->SetTexture(usage, nullptr);
                     return;
                 }
@@ -890,10 +909,14 @@ namespace Ailu
                 auto& resources = ResourceMgr::Get();
                 const auto texture_path = AssetPath("Textures", material_guid + "_"
                     + std::string(TextureAssetSuffix(field_name)));
-                const auto source_path = texture_path + std::filesystem::path(path).extension().wstring();
+                String extension;
+                const WString extension_w = native_path.extension().wstring();
+                if (!WideToUtf8(WStringView(extension_w.data(), extension_w.size()), extension))
+                    throw std::runtime_error("Live Link texture extension is not valid UTF-8");
+                const auto source_path = texture_path + extension;
                 const auto source_system_path = resources.GetResSysPath(source_path);
-                std::filesystem::create_directories(std::filesystem::path(source_system_path).parent_path());
-                std::filesystem::copy_file(std::filesystem::path(path), source_system_path, std::filesystem::copy_options::overwrite_existing);
+                std::filesystem::create_directories(Path(source_system_path).parent_path());
+                std::filesystem::copy_file(native_path, Path(source_system_path), std::filesystem::copy_options::overwrite_existing);
                 auto* asset = resources.CreateAsset(texture_path, loaded);
                 if (!asset) throw std::runtime_error("Live Link texture registration failed");
                 asset->_external_asset_path = source_path;
@@ -911,7 +934,7 @@ namespace Ailu
         auto& resources = ResourceMgr::Get();
         const auto material_path = AssetPath("Materials", material_guid);
         const auto material_system_path = resources.GetResSysPath(material_path);
-        std::filesystem::create_directories(std::filesystem::path(material_system_path).parent_path());
+        std::filesystem::create_directories(Path(material_system_path).parent_path());
         auto* material_asset = resources.GetLinkedAsset(iter->second.get());
         if (!material_asset) material_asset = resources.CreateAsset(material_path, iter->second);
         if (!material_asset) return false;
@@ -1064,13 +1087,17 @@ namespace Ailu
             settings._content = ETextureContent::kHdr;
             settings._is_srgb = false;
             settings._compression = ETextureCompression::kNone;
-            auto loaded = resources.LoadExternalTexture(std::filesystem::path(path).wstring(), settings);
+            Path native_path;
+            if (!TryNativePath(path, native_path))
+                throw std::runtime_error("Live Link world texture path is not valid UTF-8");
+            native_path = native_path.lexically_normal();
+            auto loaded = resources.LoadExternalTexture(native_path, settings);
             if (loaded == nullptr)
                 throw std::runtime_error("Live Link World texture import failed");
-            const auto source_path = asset_path + L".exr";
+            const auto source_path = asset_path + ".exr";
             const auto system_path = resources.GetResSysPath(source_path);
-            std::filesystem::create_directories(std::filesystem::path(system_path).parent_path());
-            std::filesystem::copy_file(path, system_path, std::filesystem::copy_options::overwrite_existing);
+            std::filesystem::create_directories(Path(system_path).parent_path());
+            std::filesystem::copy_file(native_path, Path(system_path), std::filesystem::copy_options::overwrite_existing);
             auto *asset = resources.CreateAsset(asset_path, loaded);
             if (asset == nullptr)
                 throw std::runtime_error("Live Link World texture registration failed");

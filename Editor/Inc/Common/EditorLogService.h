@@ -13,7 +13,7 @@ namespace Ailu::Editor
         u64 _sequence = 0;
         ELogLevel _level = ELogLevel::kInfo;
         ELogModule _module = ELogModule::kGeneral;
-        std::wstring _message;
+        String _message;
         std::string _file;
         i32 _line = 0;
         std::string _function;

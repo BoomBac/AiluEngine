@@ -397,12 +397,13 @@ namespace Ailu::Render
     //-------------------------------------------------------------OpaqueRenderPass-------------------------------------------------------------
     ForwardPass::ForwardPass() : RenderPass("TransparentPass")
     {
-        shader_state_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/debug.alasset"), "ShaderStateDebug");
+        shader_state_mat =
+                MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/debug.alasset"), "ShaderStateDebug");
         _error_shader_pass_id = 0;
         _compiling_shader_pass_id = 1;
-        _forward_lit_shader = ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/forwardlit.alasset");
+        _forward_lit_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset");
         AL_ASSERT(_forward_lit_shader != nullptr);
-        _brdf_lut = ResourceMgr::Get().Load<Texture2D>(L"Textures/ibl_brdf_lut.alasset");
+        _brdf_lut = ResourceMgr::Get().Load<Texture2D>("Textures/ibl_brdf_lut.alasset");
         TextureDesc shadow_desc(1u, 1u, ERenderTargetFormat::kShadowMap);
         shadow_desc._array_size = 1u;
         shadow_desc._dimension = ETextureDimension::kTex2DArray;
@@ -721,10 +722,11 @@ namespace Ailu::Render
         _prefilter_cubemap->_load_action = ELoadStoreAction::kNotCare;
         _radiance_map = RenderTexture::Create(size / 4, source_name + "_radiance", ERenderTargetFormat::kDefaultHDR, false);
         _radiance_map->_load_action = ELoadStoreAction::kNotCare;
-        _p_gen_material = source_material != nullptr ? source_material : ResourceMgr::Get().Get<Material>(L"Runtime/Material/CubemapGen");
+        _p_gen_material = source_material != nullptr ? source_material
+                                                     : ResourceMgr::Get().Get<Material>("Runtime/Material/CubemapGen");
         if (!_is_procedural_source)
             _p_gen_material->SetTexture("env", src_tex);
-        _p_filter_material = ResourceMgr::Get().Get<Material>(L"Runtime/Material/EnvmapFilter");
+        _p_filter_material = ResourceMgr::Get().Get<Material>("Runtime/Material/EnvmapFilter");
         Matrix4x4f view, proj;
         BuildPerspectiveFovLHMatrix(proj, 90 * k2Radius, 1.0f, 0.01f, 100.f);
         //BuildPerspectiveFovLHMatrix(proj, 2.0 * atan((f32)size / ((f32)size - 0.5)), 1.0, 1.0, 100000);
@@ -762,7 +764,8 @@ namespace Ailu::Render
         for (f32 i = 0.0f; i < mipmap_level; i++)
         {
             u16 cur_mipmap_size = size >> (u16) i;
-            _reflection_prefilter_mateirals.emplace_back(MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/filter_irradiance.alasset"), "ReflectionPrefilter"));
+            _reflection_prefilter_mateirals.emplace_back(MakeRef<Material>(
+                    ResourceMgr::Get().Get<Shader>("Shaders/hlsl/filter_irradiance.alasset"), "ReflectionPrefilter"));
             _reflection_prefilter_mateirals.back()->SetFloat("_roughness", i / mipmap_level);
             _reflection_prefilter_mateirals.back()->SetFloat("_width", cur_mipmap_size);
             //_reflection_prefilter_mateirals.back()->SetTexture("SrcTex", ToWChar(src_texture_name));
@@ -1031,9 +1034,10 @@ namespace Ailu::Render
     //-------------------------------------------------------------DeferedLightingPass-------------------------------------------------------------
     DeferredLightingPass::DeferredLightingPass() : RenderPass("DeferredLightingPass")
     {
-        _p_lighting_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/deferred_lighting.alasset"), "DeferedGbufferLighting");
+        _p_lighting_material = MakeRef<Material>(
+                ResourceMgr::Get().Get<Shader>("Shaders/hlsl/deferred_lighting.alasset"), "DeferedGbufferLighting");
         _p_lighting_material->EnableKeyword("STATIC_DIFFUSE_PROBE_GPU");
-        _brdf_lut = ResourceMgr::Get().Load<Texture2D>(L"Textures/ibl_brdf_lut.alasset");
+        _brdf_lut = ResourceMgr::Get().Load<Texture2D>("Textures/ibl_brdf_lut.alasset");
         TextureDesc shadow_desc(1u, 1u, ERenderTargetFormat::kShadowMap);
         shadow_desc._array_size = 1u;
         shadow_desc._dimension = ETextureDimension::kTex2DArray;
@@ -1269,11 +1273,11 @@ namespace Ailu::Render
     //-------------------------------------------------------------SkyboxPass-------------------------------------------------------------
     SkyPass::SkyPass() : RenderPass("SkyPass")
     {
-        _p_skybox_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/skybox.alasset"), "Skybox");
+        _p_skybox_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/skybox.alasset"), "Skybox");
         _p_procedural_material = _p_skybox_material;
-        auto texture_sky_shader = ResourceMgr::Get().GetRef<Shader>(L"Shaders/hlsl/texture_sky.alasset");
+        auto texture_sky_shader = ResourceMgr::Get().GetRef<Shader>("Shaders/hlsl/texture_sky.alasset");
         if (texture_sky_shader == nullptr)
-            texture_sky_shader = ResourceMgr::Get().Load<Shader>(L"Shaders/hlsl/texture_sky.alasset");
+            texture_sky_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/texture_sky.alasset");
         _p_texture_material = MakeRef<Material>(texture_sky_shader.get(), "TextureSky");
         _p_skybox_material->SetCullMode(ECullMode::kFront);
         _p_texture_material->SetCullMode(ECullMode::kFront);
@@ -1481,13 +1485,14 @@ namespace Ailu::Render
 
     void Ailu::Render::GizmoPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
-        static auto mat_point_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/PointLightBillboard");
-        static auto mat_directional_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/DirectionalLightBillboard");
-        static auto mat_spot_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/SpotLightBillboard");
-        static auto mat_area_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/AreaLightBillboard");
-        static auto mat_camera = ResourceMgr::Get().Get<Material>(L"Runtime/Material/CameraBillboard");
-        static auto mat_gird_plane = ResourceMgr::Get().Get<Material>(L"Runtime/Material/GridPlane");
-        static auto mat_lightprobe = ResourceMgr::Get().Get<Material>(L"Runtime/Material/LightProbeBillboard");
+        static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
+        static auto mat_directional_light =
+                ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
+        static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
+        static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
+        static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
+        static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
+        static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                 { 
                     // Gizmo 叠加在后处理结果之上，不再读写场景颜色。
@@ -1579,13 +1584,14 @@ namespace Ailu::Render
     void GizmoPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
     {
         auto cmd = CommandBufferPool::Get("GizmoPass");
-        static auto mat_point_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/PointLightBillboard");
-        static auto mat_directional_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/DirectionalLightBillboard");
-        static auto mat_spot_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/SpotLightBillboard");
-        static auto mat_area_light = ResourceMgr::Get().Get<Material>(L"Runtime/Material/AreaLightBillboard");
-        static auto mat_camera = ResourceMgr::Get().Get<Material>(L"Runtime/Material/CameraBillboard");
-        static auto mat_gird_plane = ResourceMgr::Get().Get<Material>(L"Runtime/Material/GridPlane");
-        static auto mat_lightprobe = ResourceMgr::Get().Get<Material>(L"Runtime/Material/LightProbeBillboard");
+        static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
+        static auto mat_directional_light =
+                ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
+        static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
+        static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
+        static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
+        static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
+        static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
         cmd->Clear();
         {
             Vector4f axis[3];
@@ -1680,10 +1686,10 @@ namespace Ailu::Render
 #pragma region CopyColorPass
     CopyColorPass::CopyColorPass() : RenderPass("CopyColor")
     {
-        _p_blit_mat = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+        _p_blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
         _p_obj_cb = ConstantBuffer::Create(256);
         memcpy(_p_obj_cb->GetData(), &BuildIdentityMatrix(), sizeof(Matrix4x4f));
-        _p_quad_mesh = ResourceMgr::Get().Get<Mesh>(L"Runtime/Mesh/FullScreenQuad");
+        _p_quad_mesh = ResourceMgr::Get().Get<Mesh>("Runtime/Mesh/FullScreenQuad");
         _event = ERenderPassEvent::kAfterTransparent;
     }
     CopyColorPass::~CopyColorPass()
@@ -1727,7 +1733,7 @@ namespace Ailu::Render
     //-------------------------------------------------------------CopyDepthPass-------------------------------------------------------------
     CopyDepthPass::CopyDepthPass() : RenderPass("CopyDepthPass")
     {
-        _p_blit_mat = ResourceMgr::Get().Get<Material>(L"Runtime/Material/Blit");
+        _p_blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
         _event = ERenderPassEvent::kAfterGbuffer;
     }
     CopyDepthPass::~CopyDepthPass()
@@ -1774,7 +1780,7 @@ namespace Ailu::Render
     WireFramePass::WireFramePass() : RenderPass("WireFramePass")
     {
 
-        _wireframe_mat = ResourceMgr::Get().GetRef<Material>(L"Runtime/Material/Wireframe");
+        _wireframe_mat = ResourceMgr::Get().GetRef<Material>("Runtime/Material/Wireframe");
         _event = ERenderPassEvent::kAfterPostprocess;
     }
     WireFramePass::~WireFramePass()
@@ -1799,19 +1805,20 @@ namespace Ailu::Render
                             {
                                 if (!_wireframe_mats.contains(obj._material->Name()))
                                 {
-                                    WString shader_name_w = ToWChar(obj._material->GetShader()->Name().c_str());
-                                    shader_name_w = std::format(L"Runtime/Shader/Wireframe_{}", shader_name_w);
-                                    if (!_wireframe_shaders.contains(shader_name_w))
+                                    String shader_name = obj._material->GetShader()->Name();
+                                    shader_name = std::format("Runtime/Shader/Wireframe_{}", shader_name);
+                                    if (!_wireframe_shaders.contains(shader_name))
                                     {
-                                        auto wireframe_shader = Shader::Create(ResourceMgr::GetResSysPath(L"Shaders/hlsl/wireframe.hlsl"));
+                                        auto wireframe_shader = Shader::Create(
+                                                ResourceMgr::GetResSysPath("Shaders/hlsl/wireframe.hlsl"));
                                         auto &pass = obj._material->GetShader()->GetPassInfo(0);
                                         wireframe_shader->SetVertexShader(0, pass._vert_src_file, pass._vert_entry);
                                         wireframe_shader->Compile();
-                                        ResourceMgr::Get().RegisterResource(shader_name_w, wireframe_shader);
-                                        _wireframe_shaders.insert(shader_name_w);
+                                        ResourceMgr::Get().RegisterResource(shader_name, wireframe_shader);
+                                        _wireframe_shaders.insert(shader_name);
                                     }
                                     auto mat = MakeRef<Material>(*obj._material);
-                                    mat->ChangeShader(ResourceMgr::Get().Get<Shader>(shader_name_w));
+                                    mat->ChangeShader(ResourceMgr::Get().Get<Shader>(shader_name));
                                     _wireframe_mats[obj._material->Name()] = mat;
                                 }
                                 cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, _wireframe_mats[obj._material->Name()].get(),
@@ -1834,19 +1841,20 @@ namespace Ailu::Render
                 {
                     if (!_wireframe_mats.contains(obj._material->Name()))
                     {
-                        WString shader_name_w = ToWChar(obj._material->GetShader()->Name().c_str());
-                        shader_name_w = std::format(L"Runtime/Shader/Wireframe_{}", shader_name_w);
-                        if (!_wireframe_shaders.contains(shader_name_w))
+                        String shader_name = obj._material->GetShader()->Name();
+                        shader_name = std::format("Runtime/Shader/Wireframe_{}", shader_name);
+                        if (!_wireframe_shaders.contains(shader_name))
                         {
-                            auto wireframe_shader = Shader::Create(ResourceMgr::GetResSysPath(L"Shaders/hlsl/wireframe.hlsl"));
+                            auto wireframe_shader =
+                                    Shader::Create(ResourceMgr::GetResSysPath("Shaders/hlsl/wireframe.hlsl"));
                             auto &pass = obj._material->GetShader()->GetPassInfo(0);
                             wireframe_shader->SetVertexShader(0, pass._vert_src_file, pass._vert_entry);
                             wireframe_shader->Compile();
-                            ResourceMgr::Get().RegisterResource(shader_name_w, wireframe_shader);
-                            _wireframe_shaders.insert(shader_name_w);
+                            ResourceMgr::Get().RegisterResource(shader_name, wireframe_shader);
+                            _wireframe_shaders.insert(shader_name);
                         }
                         auto mat = MakeRef<Material>(*obj._material);
-                        mat->ChangeShader(ResourceMgr::Get().Get<Shader>(shader_name_w));
+                        mat->ChangeShader(ResourceMgr::Get().Get<Shader>(shader_name));
                         _wireframe_mats[obj._material->Name()] = mat;
                     }
                     cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, _wireframe_mats[obj._material->Name()].get(),
@@ -1872,7 +1880,7 @@ namespace Ailu::Render
     {
         _event = ERenderPassEvent::kAfterPostprocess;
         const u16 vertex_count = 1000u;
-        _ui_default_shader = ResourceMgr::Get().LoadAssetRef<Shader>(L"Shaders/hlsl/default_ui.alasset");
+        _ui_default_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/default_ui.alasset");
         _ui_default_mat = MakeRef<Material>(_ui_default_shader.get(), "DefaultUIMaterial");
         _ui_default_mat->SetTexture("_MainTex", Texture::s_p_default_white);
         _ui_default_mat->SetVector("_Color", Colors::kWhite);
@@ -1948,7 +1956,7 @@ namespace Ailu::Render
     MotionVectorPass::MotionVectorPass() : RenderPass("MotionVectorPass")
     {
         _event = ERenderPassEvent::kBeforeTransparent;
-        auto *motion_vector_shader = ResourceMgr::Get().Get<Shader>(L"Shaders/hlsl/motion_vector.alasset");
+        auto *motion_vector_shader = ResourceMgr::Get().Get<Shader>("Shaders/hlsl/motion_vector.alasset");
         _motion_vector_mat = MakeRef<Material>(motion_vector_shader, "Runtime/MotionVector");
         _motion_vector_debug_mat = MakeRef<Material>(motion_vector_shader, "Runtime/MotionVectorDebug");
     }
@@ -2069,7 +2077,7 @@ namespace Ailu::Render
 #pragma region HZB
     HZBPass::HZBPass() : RenderPass("HZB")
     {
-        _hzb_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>(L"Shaders/hlsl/Compute/hzb.alasset");
+        _hzb_gen = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/hzb.alasset");
         _hzb_kernel = _hzb_gen->FindKernel("CSMain");
         _event = ERenderPassEvent::kAfterGbuffer;
     }

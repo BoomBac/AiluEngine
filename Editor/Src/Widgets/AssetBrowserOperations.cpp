@@ -53,25 +53,27 @@ namespace Ailu
                 return value.find_first_of(kInvalidChars) != String::npos;
             }
 
-            bool RewriteAssetHeaderName(const WString &sys_path, const String &new_name)
+            bool RewriteAssetHeaderName(const Path &sys_path, const String &new_name)
             {
-                WString content;
+                String content;
                 if (!FileManager::ReadFile(sys_path, content))
                     return false;
 
-                auto lines = StringUtils::Split(content, L"\n");
-                const WString key = L"\"_asset_name\"";
-                const WString value = ToWChar(new_name.c_str());
+                auto lines = StringUtils::Split(content, "\n");
+                const String key = "\"_asset_name\"";
+                const String value = new_name;
                 bool replaced = false;
                 for (auto &line: lines)
                 {
                     const size_t key_pos = line.find(key);
-                    if (key_pos == WString::npos)
+                    if (key_pos == String::npos)
                         continue;
-                    const size_t colon_pos = line.find(L':', key_pos + key.size());
-                    const size_t value_begin = colon_pos == WString::npos ? WString::npos : line.find(L'"', colon_pos + 1u);
-                    const size_t value_end = value_begin == WString::npos ? WString::npos : line.find(L'"', value_begin + 1u);
-                    if (value_end == WString::npos)
+                    const size_t colon_pos = line.find(':', key_pos + key.size());
+                    const size_t value_begin =
+                            colon_pos == String::npos ? String::npos : line.find('"', colon_pos + 1u);
+                    const size_t value_end =
+                            value_begin == String::npos ? String::npos : line.find('"', value_begin + 1u);
+                    if (value_end == String::npos)
                         continue;
                     line.replace(value_begin + 1u, value_end - value_begin - 1u, value);
                     replaced = true;
@@ -80,37 +82,39 @@ namespace Ailu
                 if (!replaced)
                     return false;
 
-                std::wstringstream buffer;
+                std::stringstream buffer;
                 for (size_t i = 0; i < lines.size(); ++i)
                 {
-                    if (!lines[i].empty() && lines[i].back() == L'\r')
+                    if (!lines[i].empty() && lines[i].back() == '\r')
                         lines[i].pop_back();
                     buffer << lines[i];
                     if (i + 1u < lines.size())
-                        buffer << L'\n';
+                        buffer << '\n';
                 }
                 return FileManager::WriteFile(sys_path, false, buffer.str());
             }
 
-            bool RewriteAssetHeaderGuid(const WString &sys_path, const Guid &guid)
+            bool RewriteAssetHeaderGuid(const Path &sys_path, const Guid &guid)
             {
-                WString content;
+                String content;
                 if (!FileManager::ReadFile(sys_path, content))
                     return false;
 
-                auto lines = StringUtils::Split(content, L"\n");
-                const WString key = L"\"_guid\"";
-                const WString value = ToWChar(guid.ToString().c_str());
+                auto lines = StringUtils::Split(content, "\n");
+                const String key = "\"_guid\"";
+                const String value = guid.ToString();
                 bool replaced = false;
                 for (auto &line: lines)
                 {
                     const size_t key_pos = line.find(key);
-                    if (key_pos == WString::npos)
+                    if (key_pos == String::npos)
                         continue;
-                    const size_t colon_pos = line.find(L':', key_pos + key.size());
-                    const size_t value_begin = colon_pos == WString::npos ? WString::npos : line.find(L'"', colon_pos + 1u);
-                    const size_t value_end = value_begin == WString::npos ? WString::npos : line.find(L'"', value_begin + 1u);
-                    if (value_end == WString::npos)
+                    const size_t colon_pos = line.find(':', key_pos + key.size());
+                    const size_t value_begin =
+                            colon_pos == String::npos ? String::npos : line.find('"', colon_pos + 1u);
+                    const size_t value_end =
+                            value_begin == String::npos ? String::npos : line.find('"', value_begin + 1u);
+                    if (value_end == String::npos)
                         continue;
                     line.replace(value_begin + 1u, value_end - value_begin - 1u, value);
                     replaced = true;
@@ -119,14 +123,14 @@ namespace Ailu
                 if (!replaced)
                     return false;
 
-                std::wstringstream buffer;
+                std::stringstream buffer;
                 for (size_t i = 0; i < lines.size(); ++i)
                 {
-                    if (!lines[i].empty() && lines[i].back() == L'\r')
+                    if (!lines[i].empty() && lines[i].back() == '\r')
                         lines[i].pop_back();
                     buffer << lines[i];
                     if (i + 1u < lines.size())
-                        buffer << L'\n';
+                        buffer << '\n';
                 }
                 return FileManager::WriteFile(sys_path, false, buffer.str());
             }
@@ -134,31 +138,32 @@ namespace Ailu
             fs::path MakeUniqueTransferPath(const fs::path &directory, const fs::path &source_path)
             {
                 AssetBrowserContent content;
-                const WString asset_directory = content.GetAssetDirectory(directory);
-                const String stem = source_path.stem().string();
-                const WString extension = source_path.extension().wstring();
+                const String asset_directory = content.GetAssetDirectory(directory);
+                const String stem = PathUtils::ToUtf8(source_path.stem());
+                const String extension = PathUtils::ToUtf8(source_path.extension());
                 auto is_available = [&](const String &name)
                 {
-                    const fs::path candidate = directory / fs::path(ToWChar(name.c_str()) + extension);
-                    const WString logical_path = AppendChildAssetPath(asset_directory, candidate.filename().wstring());
+                    const fs::path candidate = directory / PathUtils::FromUtf8(name + extension);
+                    const String logical_path =
+                            AppendChildAssetPath(asset_directory, PathUtils::ToUtf8(candidate.filename()));
                     return !fs::exists(candidate) && ResourceMgr::Get().GetAsset(logical_path) == nullptr;
                 };
 
                 if (is_available(stem))
-                    return directory / fs::path(ToWChar(stem.c_str()) + extension);
+                    return directory / PathUtils::FromUtf8(stem + extension);
 
                 for (u32 suffix = 1u;; ++suffix)
                 {
                     const String candidate_name = std::format("{}({})", stem, suffix);
                     if (is_available(candidate_name))
-                        return directory / fs::path(ToWChar(candidate_name.c_str()) + extension);
+                        return directory / PathUtils::FromUtf8(candidate_name + extension);
                 }
             }
 
-            WString GetAssetPathForSystemPath(const fs::path &path)
+            String GetAssetPathForSystemPath(const fs::path &path)
             {
                 AssetBrowserContent content;
-                return ResourceMgr::NormalizeAssetPath(path.wstring(), content.GetDomain(path));
+                return ResourceMgr::GetAssetUri(path);
             }
 
             Ref<Render::Shader> EnsureDefaultMaterialShader()
@@ -166,7 +171,7 @@ namespace Ailu
                 auto shader = Render::Shader::s_p_defered_standart_lit.lock();
                 if (!shader)
                 {
-                    shader = ResourceMgr::Get().Load<Render::Shader>(L"Shaders/hlsl/defered_standard_lit.alasset");
+                    shader = ResourceMgr::Get().Load<Render::Shader>("Shaders/hlsl/defered_standard_lit.alasset");
                     Render::Shader::s_p_defered_standart_lit = shader;
                 }
                 return shader;
@@ -216,7 +221,8 @@ namespace Ailu
                                       std::function<void()> on_created)
         {
             AssetBrowserOperations operations;
-            auto material_name = std::make_shared<String>(operations.MakeUniqueEntryName(target_sys_path, "NewMaterial", L".alasset", false));
+            auto material_name = std::make_shared<String>(
+                    operations.MakeUniqueEntryName(target_sys_path, "NewMaterial", ".alasset", false));
             auto shaders = std::make_shared<Vector<Ref<Render::Shader>>>(CollectMaterialShaders());
             auto shader_names = std::make_shared<Vector<String>>();
             shader_names->reserve(shaders->size());
@@ -289,7 +295,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), ToWChar(trimmed_name.c_str()) + WString(L".almap"));
+            const String asset_path =
+                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".almap"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -309,7 +316,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path =
+                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -327,8 +335,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
-                                                            ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
+                                                            trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -346,7 +354,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path =
+                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -375,12 +384,12 @@ namespace Ailu
             if (prefab_name.empty())
                 return false;
 
-            const WString file_name = ToWChar(prefab_name.c_str()) + WString(L".alasset");
+            const String file_name = prefab_name + String(".alasset");
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(target_directory), file_name);
+            const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(target_directory), file_name);
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
             {
-                LOG_WARNING(L"AssetBrowser: Prefab asset {} already exists.", asset_path);
+                LOG_WARNING("AssetBrowser: Prefab asset {} already exists.", asset_path);
                 return false;
             }
 
@@ -402,7 +411,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path =
+                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -419,8 +429,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
-                                                            ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
+                                                            trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -439,8 +449,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
-                                                            ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
+                                                            trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -458,8 +468,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
-                                                            ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory),
+                                                            trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -477,7 +487,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path =
+                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -495,7 +506,8 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), ToWChar(trimmed_name.c_str()) + WString(L".alasset"));
+            const String asset_path =
+                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
                 return false;
 
@@ -518,11 +530,11 @@ namespace Ailu
                 return false;
 
             AssetBrowserContent content;
-            const WString lua_file_name = ToWChar(trimmed_name.c_str()) + WString(L".lua");
-            const WString asset_file_name = ToWChar(trimmed_name.c_str()) + WString(L".alasset");
-            const WString lua_asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), lua_file_name);
-            const WString asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), asset_file_name);
-            const WString lua_sys_path = ResourceMgr::GetResSysPath(lua_asset_path);
+            const String lua_file_name = trimmed_name + String(".lua");
+            const String asset_file_name = trimmed_name + String(".alasset");
+            const String lua_asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), lua_file_name);
+            const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), asset_file_name);
+            const Path lua_sys_path = ResourceMgr::GetResSysPath(lua_asset_path);
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)) || fs::exists(lua_sys_path))
                 return false;
 
@@ -557,7 +569,7 @@ return script
 )", trimmed_name);
             if (!FileManager::WriteFile(lua_sys_path, false, script_template))
                 return false;
-            auto script_asset = MakeRef<ScriptAsset>(ToChar(lua_sys_path));
+            auto script_asset = MakeRef<ScriptAsset>(PathUtils::ToUtf8(lua_sys_path));
             script_asset->Name(trimmed_name);
             if (ResourceMgr::Get().CreateAsset(asset_path, script_asset) == nullptr)
                 return false;
@@ -573,13 +585,14 @@ return script
             const String name = TrimNameCopy(new_name);
             if (name.empty())
                 return false;
-            if (PathUtils::GetFileName(asset->_asset_path) == ToWChar(name.c_str()))
+            if (PathUtils::GetFileName(asset->_asset_path) == name)
                 return true;
 
-            const WString old_asset_path = asset->_asset_path;
-            const WString old_sys_path = ResourceMgr::GetResSysPath(old_asset_path);
-            const WString new_asset_path = PathUtils::RenameFile(old_asset_path, ToWChar(name.c_str()));
-            const WString new_sys_path = ResourceMgr::GetResSysPath(new_asset_path);
+            const String old_asset_path = asset->_asset_path;
+            const Path old_sys_path = ResourceMgr::GetResSysPath(old_asset_path);
+            const String new_asset_path = AppendChildAssetPath(ResourceMgr::GetAssetUri(old_sys_path.parent_path()),
+                                                               name + PathUtils::ToUtf8(old_sys_path.extension()));
+            const Path new_sys_path = ResourceMgr::GetResSysPath(new_asset_path);
             if (ResourceMgr::Get().GetAsset(new_asset_path) != nullptr || fs::exists(new_sys_path))
                 return false;
 
@@ -590,7 +603,7 @@ return script
                 LOG_WARNING("AssetBrowser: rename file failed, {}", rename_error.message());
                 return false;
             }
-            if (!ResourceMgr::Get().RenameAsset(asset, ToWChar(name.c_str())))
+            if (!ResourceMgr::Get().RenameAsset(asset, name))
             {
                 std::error_code rollback_error;
                 fs::rename(new_sys_path, old_sys_path, rollback_error);
@@ -618,13 +631,13 @@ return script
             if (old_path.filename().string() == name)
                 return true;
 
-            const fs::path new_path = old_path.parent_path() / fs::path(ToWChar(name.c_str()));
+            const fs::path new_path = old_path.parent_path() / PathUtils::FromUtf8(name);
             if (fs::exists(new_path))
                 return false;
 
             AssetBrowserContent content;
-            const WString old_dir_asset_path = ResourceMgr::NormalizeAssetPath(old_path.wstring(), content.GetDomain(old_path));
-            const WString new_dir_asset_path = ResourceMgr::NormalizeAssetPath(new_path.wstring(), content.GetDomain(new_path));
+            const String old_dir_asset_path = ResourceMgr::GetAssetUri(old_path);
+            const String new_dir_asset_path = ResourceMgr::GetAssetUri(new_path);
             auto nested_assets = content.CollectAssetsUnderDirectory(old_dir_asset_path);
 
             std::error_code rename_error;
@@ -635,16 +648,17 @@ return script
                 return false;
             }
 
-            const WString old_prefix = NormalizeLogicalDirectoryPath(old_dir_asset_path);
+            const String old_prefix = NormalizeLogicalDirectoryPath(old_dir_asset_path);
             for (auto *asset: nested_assets)
             {
-                WString asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
+                String asset_path = NormalizeLogicalPathWithoutTrailingSlash(asset->_asset_path);
                 if (asset_path.compare(0, old_prefix.size(), old_prefix) != 0)
                     continue;
-                WString suffix = asset_path.substr(old_prefix.size());
-                WString new_asset_path = AppendChildAssetPath(new_dir_asset_path, suffix);
+                String suffix = asset_path.substr(old_prefix.size());
+                String new_asset_path = AppendChildAssetPath(new_dir_asset_path, suffix);
                 if (!ResourceMgr::Get().MoveAsset(asset, new_asset_path))
-                    LOG_WARNING(L"AssetBrowser: move asset {} to {} failed after folder rename.", asset->_asset_path, new_asset_path);
+                    LOG_WARNING("AssetBrowser: move asset {} to {} failed after folder rename.",
+                                asset->_asset_path, new_asset_path);
             }
 
             ResourceMgr::Get().SaveAllUnsavedAssets();
@@ -656,7 +670,7 @@ return script
             if (asset == nullptr)
                 return false;
 
-            const WString asset_sys_path = ResourceMgr::GetResSysPath(asset->_asset_path);
+            const Path asset_sys_path = ResourceMgr::GetResSysPath(asset->_asset_path);
             std::error_code remove_error;
             const bool removed = fs::remove(asset_sys_path, remove_error);
             if (remove_error)
@@ -677,7 +691,8 @@ return script
                     LOG_WARNING("AssetBrowser: check asset file failed, {}", exists_error.message());
                     return false;
                 }
-                LOG_INFO(L"AssetBrowser: asset file {} was already absent, removing stale registration.", asset_sys_path);
+                LOG_INFO("AssetBrowser: asset file {} was already absent, removing stale registration.",
+                         PathUtils::ToUtf8(asset_sys_path));
             }
 
             ResourceMgr::Get().DeleteAsset(asset);
@@ -693,7 +708,7 @@ return script
                 return false;
 
             AssetBrowserContent content;
-            const WString dir_asset_path = ResourceMgr::NormalizeAssetPath(folder_path.wstring(), content.GetDomain(folder_path));
+            const String dir_asset_path = ResourceMgr::GetAssetUri(folder_path);
             auto assets_to_delete = content.CollectAssetsUnderDirectory(dir_asset_path);
 
             std::error_code remove_error;
@@ -717,7 +732,7 @@ return script
             if (trimmed_name.empty())
                 return false;
 
-            const fs::path new_folder_path = directory / fs::path(ToWChar(trimmed_name.c_str()));
+            const fs::path new_folder_path = directory / PathUtils::FromUtf8(trimmed_name);
             if (fs::exists(new_folder_path))
                 return false;
 
@@ -747,7 +762,7 @@ return script
 
                 fs::path target_path = MakeUniqueTransferPath(target_directory, source_path);
 
-                const WString target_asset_path = GetAssetPathForSystemPath(target_path);
+                const String target_asset_path = GetAssetPathForSystemPath(target_path);
                 std::error_code rename_error;
                 fs::rename(source_path, target_path, rename_error);
                 if (rename_error)
@@ -805,7 +820,7 @@ return script
                     continue;
                 }
 
-                const WString target_asset_path = GetAssetPathForSystemPath(target_path);
+                const String target_asset_path = GetAssetPathForSystemPath(target_path);
                 if (ResourceMgr::Get().Load(target_asset_path, nullptr, asset->_asset_type) == nullptr)
                 {
                     std::error_code remove_error;
@@ -818,7 +833,8 @@ return script
             return copied_any;
         }
 
-        String AssetBrowserOperations::MakeUniqueEntryName(const fs::path &directory, const String &base_name, const WString &extension, bool is_directory) const
+        String AssetBrowserOperations::MakeUniqueEntryName(const fs::path &directory, const String &base_name,
+                                                           const String &extension, bool is_directory) const
         {
             const String fallback_name = is_directory ? "NewFolder" : "NewAsset";
             const String seed = TrimNameCopy(base_name).empty() ? fallback_name : TrimNameCopy(base_name);
@@ -826,10 +842,10 @@ return script
             u32 suffix = 1u;
             while (true)
             {
-                WString file_name = ToWChar(candidate.c_str());
+                String file_name = candidate;
                 if (!is_directory)
                     file_name += extension;
-                const fs::path candidate_path = directory / fs::path(file_name);
+                const fs::path candidate_path = directory / PathUtils::FromUtf8(file_name);
                 if (!fs::exists(candidate_path))
                     return candidate;
                 candidate = std::format("{}_{}", seed, suffix++);

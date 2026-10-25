@@ -35,7 +35,7 @@ int main()
     while (TimeMgr::CurrentTime() == creation_time &&
            std::chrono::steady_clock::now() - wait_start < std::chrono::seconds(3))
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    Expect(stable_message.ToDetailString().find(ToWChar(creation_time)) != std::wstring::npos,
+    Expect(stable_message.ToDetailString().find(creation_time) != std::string::npos,
            "detail string retains event timestamp");
     Expect(stable_message._thread_id == std::this_thread::get_id(), "message captures creator thread");
     Expect(stable_message._module == ELogModule::kEditor, "message captures module");
@@ -55,9 +55,9 @@ int main()
     bool found_shader = false;
     for (const auto &record : snapshot)
     {
-        if (record._message == L"ordinary service record")
+        if (record._message == "ordinary service record")
             found_general = record._module == ELogModule::kGeneral;
-        if (record._message == L"module service record")
+        if (record._message == "module service record")
             found_shader = record._module == ELogModule::kShader;
     }
     Expect(found_general, "ordinary log uses general module");
@@ -122,7 +122,7 @@ int main()
     LOG_INFO("record after clear history");
     while (service.DrainPending(1024u, {}) != 0u) {}
     service.GetSnapshot(snapshot);
-    Expect(!snapshot.empty() && snapshot.back()._message == L"record after clear history",
+    Expect(!snapshot.empty() && snapshot.back()._message == "record after clear history",
            "clear history keeps future logging active");
 
     service.BeginShutdown();
