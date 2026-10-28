@@ -12,6 +12,7 @@
 - BuildPipeline orchestrator，协调 Validate -> Collect -> Cook -> (optionally build Player) -> Stage -> Verify -> Commit；可中止、安全清理。
 - `--project`、`--profile`、`--no-build-player`、`--rebuild-assets`、`--report`、`--output` 等 CLI options，稳定错误码和详细输出。
 - Editor Build Profiles 独立窗口：profile/platform/config、场景列表、additional assets、Build/Build&Run、Open Folder、进度/日志/失败详情。
+- 可选独立 C# Windows Forms 前端：调用同一 `AiluBuild.exe`，覆盖常用 CLI 命令、项目/Profile 选择、输出目录、取消与结构化进度；不得复制 BuildPipeline 规则。
 - Editor 使用既有 `EditorTaskService` 创建子进程、`EditorProgressService` 表示阶段进度、Output/Terminal 显示诊断，避免阻塞主线程。
 - 结构化日志 JSON lines / Report、自动化回归 CLI、取消时的状态一致性测试。
 
@@ -171,6 +172,7 @@ AILUBUILD_EVENT:{"version":1,"buildId":"b001","kind":"finished","success":false,
 ## Acceptance Criteria
 
 - [ ] `AiluBuild` 完整实现单一 `build/validate/collect/verify` 接口，有稳定 help、exit code、JSON report 和结构化 progress。
+- [ ] 独立 C# 前端可启动 CLI 并显示进度/日志；其可运行性需单独验证，不替代 Editor UI 验收。
 - [ ] Editor BuildWindow 编辑/选择 Profile、Scene、AdditionalAssets、Build/Build&Run、Cancel；窗口不阻塞 UI。
 - [ ] Editor 复用 `EditorTaskService/EditorProgressService/Terminal/Output`，不引入第二套进程生命周期。
 - [ ] Dirty project/asset 的交互有明确用户选择，构建报告明确 source snapshot；旧文件/未保存状态不会被悄悄覆盖。

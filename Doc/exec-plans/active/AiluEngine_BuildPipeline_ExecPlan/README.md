@@ -17,7 +17,7 @@
 - 独立 Player bootstrap、文件/资源 mount、GUID/逻辑路径解析、运行时读写边界。
 - CPU-only 静态依赖闭包；资源缺失、引用链、动态引用白名单/附加列表。
 - 兼容性打包 -> 按资源类型渐进式 Cooking；复用现有 DDC、AssetArtifactKey 与 AssetRegistry。
-- CLI、Editor 构建入口、取消、结构化报告、自动 smoke/regression、失败回滚与可重复构建。
+- CLI、Editor 构建入口、可选独立 C# 桌面前端、取消、结构化报告、自动 smoke/regression、失败回滚与可重复构建。
 
 ## Non-goals
 
@@ -70,7 +70,7 @@
 ## Architecture — minimal contracts
 
 ```text
-AiluBuild.exe or Editor
+AiluBuild.exe, Editor, or optional C# UI
   -> BuildRequest / BuildProfile
   -> ValidateProject / SnapshotInputs
   -> CollectAssets (CPU-only, GUID closure)

@@ -1,20 +1,20 @@
 project (AiluPlayer)
 set(PLAYER_ROOT_PATH ${CMAKE_SOURCE_DIR}/Player)
 set(ENGINE_ROOT_PATH ${CMAKE_SOURCE_DIR}/Engine)
-set(PLAYER_RUNTIME_OUTPUT_DIR ${AiluBuildPath}/out/player/bin/x64)
-set(PLAYER_PACKAGE_DIR "${AiluBuildPath}/out/player/package/x64/$<LOWER_CASE:$<CONFIG>>")
+set(PLAYER_RUNTIME_OUTPUT_DIR ${AILU_PLAYER_ARTIFACT_ROOT}/out/player/bin/x64)
+set(PLAYER_PACKAGE_DIR "${AILU_PLAYER_ARTIFACT_ROOT}/out/player/package/x64/$<LOWER_CASE:$<CONFIG>>")
 set(PLAYER_RUNTIME_CONFIG_FILE "${CMAKE_CURRENT_BINARY_DIR}/generated/player.runtime.$<LOWER_CASE:$<CONFIG>>.json")
 set(PLAYER_RUNTIME_PROJECT_DATABASE_FILE "${CMAKE_CURRENT_BINARY_DIR}/generated/player.project.assetdb.$<LOWER_CASE:$<CONFIG>>.json")
 set(PLAYER_RUNTIME_SCENE_FILE "${CMAKE_SOURCE_DIR}/Player/RuntimeFixtures/minimal_scene.almap")
 set(PLAYER_DXC_DLL_DIR ${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64)
 set(PLAYER_PIX_DLL ${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll)
 set(PLAYER_FBX_DLL "$<$<CONFIG:Debug>:${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/debug/libfbxsdk.dll>$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/release/libfbxsdk.dll>")
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${AiluBuildPath}/out/player/bin/x64)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PLAYER_RUNTIME_OUTPUT_DIR})
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${AiluBuildPath}/out/player/bin/x64/debug)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE ${AiluBuildPath}/out/player/bin/x64/release)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${AiluBuildPath}/out/player/bin/x64/relwithdebinfo)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${AiluBuildPath}/out/player/bin/x64/minsizerel)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${PLAYER_RUNTIME_OUTPUT_DIR}/debug)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE ${PLAYER_RUNTIME_OUTPUT_DIR}/release)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO ${PLAYER_RUNTIME_OUTPUT_DIR}/relwithdebinfo)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL ${PLAYER_RUNTIME_OUTPUT_DIR}/minsizerel)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -35,6 +35,7 @@ add_source_files_recursive(${PLAYER_ROOT_PATH}/Inc)
 
 add_executable(Player WIN32 ${PROJECT_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${PROJECT_SOURCES})
+set_target_properties(Player PROPERTIES EXCLUDE_FROM_ALL TRUE FOLDER "Player")
 
 target_include_directories(Player PUBLIC ${PLAYER_ROOT_PATH}/)
 target_include_directories(Player PUBLIC ${PLAYER_ROOT_PATH}/Inc)
@@ -125,3 +126,4 @@ add_custom_target(package_player
     DEPENDS Player
     COMMENT "Staging minimal Player package"
     VERBATIM)
+add_dependencies(package_player Player Engine)

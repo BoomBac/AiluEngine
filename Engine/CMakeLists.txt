@@ -366,26 +366,46 @@ endif()
 
 # 添加自定义命令
 # 添加自定义命令来运行批处理脚本
+set(AILU_PLAYER_DEPLOY_ROOT "")
+if (AILU_BUILD_PLAYER)
+        set(AILU_PLAYER_DEPLOY_ROOT "${AILU_PLAYER_ARTIFACT_ROOT}")
+endif()
 add_custom_command(TARGET Engine POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E echo "Running post-build script..."
-        COMMAND cmd /c "${PROJECT_SOURCE_DIR}/post_build_script.bat" "$<CONFIG>" "$<TARGET_FILE:Engine>" "${AiluBuildPath}"
+        COMMAND cmd /c "${PROJECT_SOURCE_DIR}/post_build_script.bat" "$<CONFIG>" "$<TARGET_FILE:Engine>" "${AiluBuildPath}" "${AILU_PLAYER_DEPLOY_ROOT}"
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
         COMMENT "Running post-build script..."
         VERBATIM
         )
 if (AILU_WITH_STREAMLINE)
-        foreach(AILU_STREAMLINE_APP editor player test)
+        set(AILU_STREAMLINE_APPS editor test)
+        if (AILU_BUILD_PLAYER)
+                list(APPEND AILU_STREAMLINE_APPS player)
+        endif()
+        foreach(AILU_STREAMLINE_APP IN LISTS AILU_STREAMLINE_APPS)
+                set(AILU_STREAMLINE_ROOT "${AiluBuildPath}")
+                if (AILU_STREAMLINE_APP STREQUAL "player")
+                        set(AILU_STREAMLINE_ROOT "${AILU_PLAYER_ARTIFACT_ROOT}")
+                endif()
                 add_custom_command(TARGET Engine POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E make_directory
-                                "${AiluBuildPath}/out/${AILU_STREAMLINE_APP}/bin/x64/$<LOWER_CASE:$<CONFIG>>/Streamline"
+                                "${AILU_STREAMLINE_ROOT}/out/${AILU_STREAMLINE_APP}/bin/x64/$<LOWER_CASE:$<CONFIG>>/Streamline"
                 COMMAND ${CMAKE_COMMAND} -E copy_directory "${AILU_STREAMLINE_SDK_ROOT}/bin/x64"
-                                "${AiluBuildPath}/out/${AILU_STREAMLINE_APP}/bin/x64/$<LOWER_CASE:$<CONFIG>>/Streamline"
+                                "${AILU_STREAMLINE_ROOT}/out/${AILU_STREAMLINE_APP}/bin/x64/$<LOWER_CASE:$<CONFIG>>/Streamline"
                         VERBATIM)
         endforeach()
 endif()
 if (AILU_WITH_FSR)
-        foreach(AILU_FSR_APP editor player test)
-                set(AILU_FSR_APP_RUNTIME "${AiluBuildPath}/out/${AILU_FSR_APP}/bin/x64/$<LOWER_CASE:$<CONFIG>>/FSR")
+        set(AILU_FSR_APPS editor test)
+        if (AILU_BUILD_PLAYER)
+                list(APPEND AILU_FSR_APPS player)
+        endif()
+        foreach(AILU_FSR_APP IN LISTS AILU_FSR_APPS)
+                set(AILU_FSR_ROOT "${AiluBuildPath}")
+                if (AILU_FSR_APP STREQUAL "player")
+                        set(AILU_FSR_ROOT "${AILU_PLAYER_ARTIFACT_ROOT}")
+                endif()
+                set(AILU_FSR_APP_RUNTIME "${AILU_FSR_ROOT}/out/${AILU_FSR_APP}/bin/x64/$<LOWER_CASE:$<CONFIG>>/FSR")
                 add_custom_command(TARGET Engine POST_BUILD
                         COMMAND ${CMAKE_COMMAND} -E make_directory "${AILU_FSR_APP_RUNTIME}"
                         COMMAND ${CMAKE_COMMAND} -E copy_if_different

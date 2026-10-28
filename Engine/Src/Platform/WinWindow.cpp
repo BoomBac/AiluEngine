@@ -730,13 +730,13 @@ namespace Ailu
             case WM_CLOSE:
             {
                 auto *application = Application::Instance();
-                if (application == nullptr || this != application->GetWindowPtr())
-                    break;
-                // Keep the main HWND alive until rendering and the swapchain have shut down.
                 WindowCloseEvent e(_hwnd);
                 e._window = this;
                 _data.Handler(e);
-                return 0;
+                // Owners may defer child-window destruction until their UI and swapchain are released.
+                if (e.Handled() || (application != nullptr && this == application->GetWindowPtr()))
+                    return 0;
+                break;
             }
             case WM_DESTROY:
             {

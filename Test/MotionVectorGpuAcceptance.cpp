@@ -262,7 +262,7 @@ int wmain(int argc, wchar_t **argv)
     LogMgr::Init();
     if (argc != 4 && argc != 5)
     {
-        std::cerr << "Usage: MotionVectorGpuAcceptance project.json output_directory engine_config.json [phase]\n";
+        std::cerr << "Usage: MotionVectorGpuAcceptance project.ailuproject output_directory engine_config.json [phase]\n";
         return 2;
     }
     std::filesystem::create_directories(argv[2]);

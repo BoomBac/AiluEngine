@@ -7,6 +7,8 @@
 #include "Render/ShaderArtifactCache.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
 #include <filesystem>
+#include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <thread>
 #include <Windows.h>
@@ -21,7 +23,9 @@ class PackageApplication final : public PlayerApp
 public:
     void Frame()
     {
+        GetWindow().OnUpdate();
         BeginFrame();
+        UpdateInputAndEvents(1.0f / 60.0f);
         UpdateResources(1.0f / 60.0f);
         UpdateLayers(1.0f / 60.0f);
         UpdateScenes(1.0f / 60.0f);
@@ -44,12 +48,23 @@ int main()
     bool initialized = false;
     try
     {
+        Application::SetAppCachePath((std::filesystem::current_path() / "acceptance-cache").wstring());
         if (app.Initialize() != 0) throw std::runtime_error("Player initialization failed");
         initialized = true;
-        ShowWindow(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), SW_HIDE);
-        app.SetMultiThreadRendering(false);
+        if (std::getenv("AILU_PSO_ACCEPTANCE_VISIBLE") == nullptr)
+            ShowWindow(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), SW_HIDE);
+        app.SetMultiThreadRendering(std::getenv("AILU_PSO_ACCEPTANCE_MULTI") != nullptr);
         if (!ShaderArtifactCache::Get().IsPackageStrict()) throw std::runtime_error("strict shader policy was not installed");
-        for (u32 frame = 0; frame < 4; ++frame) app.Frame();
+        const char *frames_env = std::getenv("AILU_PSO_ACCEPTANCE_FRAMES");
+        const u32 warmup_frames = frames_env != nullptr ? static_cast<u32>(std::clamp(std::atoi(frames_env), 4, 600)) : 4u;
+        for (u32 frame = 0; frame < warmup_frames; ++frame)
+        {
+            const auto begin = std::chrono::steady_clock::now();
+            app.Frame();
+            const auto elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+            if (frame % 30u == 0u || frame + 1u == warmup_frames)
+                std::cout << "[PsoAcceptance] frame=" << frame + 1u << " ms=" << elapsed_ms << std::endl;
+        }
         ImageCaptureSequenceDesc desc;
         desc._frame_count = 2;
         desc._output_format = EImageCaptureOutputFormat::kPng;

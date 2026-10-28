@@ -630,14 +630,17 @@ namespace Ailu
                     if (mat)
                     {
                         Mesh::ImportedMaterialInfo mat_info(i, mat->GetName());
-                        const auto source_id = _material_source_ids.find(mat_info._name);
-                        if (source_id == _material_source_ids.end())
+                        if (_import_setting.ShouldImportMaterial())
                         {
-                            LOG_ERROR("FBX material '{}' has no unambiguous file identity", mat_info._name);
-                            _material_identity_failed = true;
-                            return false;
+                            const auto source_id = _material_source_ids.find(mat_info._name);
+                            if (source_id == _material_source_ids.end())
+                            {
+                                LOG_ERROR("FBX material '{}' has no unambiguous file identity", mat_info._name);
+                                _material_identity_failed = true;
+                                return false;
+                            }
+                            mat_info._source_id = source_id->second;
                         }
-                        mat_info._source_id = source_id->second;
                         Vector<String> bindings;
                         for (int binding = 0; binding < mat->GetDstObjectCount<FbxNode>(); ++binding)
                         {

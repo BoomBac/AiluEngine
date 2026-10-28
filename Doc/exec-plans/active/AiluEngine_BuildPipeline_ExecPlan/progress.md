@@ -44,6 +44,8 @@
 - [x] M4.2 independent Editor BuildWindow and Build Profiles entry point
 - [x] M4.3 direct TaskService launch, transcript event bridge and ProgressService state
 - [x] M4.4 CLI smoke for Unicode/space paths, invalid profile and missing Player cases
+- [x] Project descriptor extension migration: loader strictness, template/test/tool updates, and current external AiluTestProj renames
+- [ ] M4 standalone C# AiluBuildUI launch/command acceptance (frontend implemented; runtime validation not run)
 - [ ] M4 live Editor acceptance and GUI/CLI parity capture
 - [x] M5.2 Shader metadata/artifact packaging and strict-runtime increment (2026-10-23; authorized out of order)
 - [ ] M5 release validation
@@ -83,6 +85,8 @@
 | D-029 | 2026-10-21 | Player artifact discovery is runtime data on `BuildRequest`; `AiluBuild` injects its configured artifact root and Engine no longer uses a compile-time artifact-root macro for Player validation. |
 | D-030 | 2026-10-23 | User explicitly authorized completing M5.2 before M4 GUI acceptance. This does not advance the overall M4/M5 gate. Reuse ShaderArtifactCache and serializers; export portable Release-mode bytes plus independent metadata and a logical Manifest index, without a second cache or offline GPU PSOs. |
 | D-031 | 2026-10-23 | Strict validation compares the complete metadata variant catalog against Manifest entries and checks Shader document source/type links before worker loading. Real failure injection showed that worker-loader exceptions alone can be swallowed; strict bootstrap must reject these packages first. |
+| D-032 | 2026-10-28 | Project descriptors use only the `.ailuproject` filename extension; JSON remains the serialized content. Project loading rejects other extensions, and existing workspace/project fixtures and tools are migrated in the same change. |
+| D-033 | 2026-10-28 | Debug Editor and Player share one CMake build tree and ImGui-enabled Engine target; Player output stays isolated. Release Player remains a separate runtime-only target because its Engine feature set differs. |
 
 ## Surprises & Discoveries
 
@@ -286,3 +290,24 @@ Build m52-uncompressed-005 and package verify PASS; packaged blue_noise/weather_
 
 Debug full build/package verify PASS. INFO timings: Application init 4.051s, RenderPipeline construction 146.291s, included RayTraceGI construction 142.952s / native Compute PSOs 142.866s; OpenScene 55.9ms, initial scene tick/camera 5.1ms; total 151.188s. 224 package shader read/deserialization calls sum to 136.5ms. Four heavy PrimaryRay native PSOs dominate (28.063/29.892/39.259/38.095s). Native scene ready and graceful exit code 0 this run; earlier intermittent close failures are not declared fixed. Temporary logs retained; no optimization applied. Evidence: .artifacts/m52-timing-report.md and m52-timing-summary.json.
 
+## Project descriptor extension migration (2026-10-28)
+
+- `.ailuproject` is now the sole accepted project descriptor extension; its contents remain the existing JSON `ProjectDescriptor` serialization.
+- The empty-project template and the validation, OIDN, raster-area, MCP, AiluBuildUI, and Blender performance tools now use or require `.ailuproject`.
+- Renamed `empty.json` and `rg_acceptance.json` to `.ailuproject` in both current external `AiluTestProj` roots (C: and F:); Editor session checks showed no live owner.
+- Old `.json` references remaining in historical ExecPlan evidence (including earlier rows in this active log) and runtime logs are recorded as-run paths, not current commands; current loaders and tools require `.ailuproject`.
+- No build or tests were run in this change.
+## AiluBuildUI feedback fixes (2026-10-28)
+
+- The UI now renders structured progress and diagnostics in the log pane and summarizes build-report fields/stages after completion. Low-value LogMgr file-truncation notices are filtered.
+- Build output is populated from the selected profile and ProjectDescriptor build directory; Open Output validates the directory and launches that directory through ShellExecute, with the report package path preferred after a build.
+- C# build/runtime interaction was not run in this change; acceptance remains open.
+
+## Editor/Player Debug Engine target reuse (2026-10-28)
+
+- `debug` and `player-debug` now configure the same `F:/AiluEngine/build/debug` tree. Both expose Editor and Player targets with the same ImGui-enabled Engine configuration; Player and package outputs stay under `F:/AiluEngine/artifacts/player`.
+- `Player` is excluded from the default ALL build. `package_player` explicitly depends on Player and Engine. Packaged Player uses `kPackagedPlayer`, so the shared ImGui-enabled Engine does not create an ImGui layer for the game.
+- Engine post-build deployment copies into the Player output root only when `AILU_BUILD_PLAYER=ON`, preventing Editor-only Release builds from replacing the separate runtime-only Player DLL.
+- Player Release remains a separate runtime-only configuration with ImGui disabled; its Engine is not shared with Editor Release.
+- Validation: `cmake --preset player-debug` PASS; `cmake --build --preset build-player-debug -- /m:1` PASS. A repeated diagnostic build ran CL.exe on 0 files for the unchanged Engine/Player targets. The shared `Engine_d.dll`, Editor copy, Player runtime copy, and staged package copy have identical SHA-256 `9F335FF53CF7A15A67FF920E7C517A2463E43F767C5EC4AA12B5180AD1B1814E`; Player and staged package executables exist.
+- No packaged Player launch/render test was run. M4 GUI/runtime acceptance remains open.

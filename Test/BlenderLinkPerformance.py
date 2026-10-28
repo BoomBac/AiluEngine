@@ -14,6 +14,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
+parser.add_argument("--project", type=Path, required=True, help=".ailuproject descriptor")
 parser.add_argument("--output", required=True)
 parser.add_argument("--stage", required=True)
 parser.add_argument("--replays", type=int, default=2)
@@ -29,7 +30,9 @@ args = parser.parse_args()
 output = Path(args.output)
 editor = Path("F:/AiluEngine/artifacts/out/editor/bin/x64/debug/Editor.exe")
 blender = Path("D:/blender5.0/blender.exe")
-project = Path("C:/Users/BoomBac/OneDrive/AiluTestProj/empty.json")
+project = args.project.resolve()
+if project.suffix.lower() != ".ailuproject" or not project.is_file():
+    raise ValueError("--project must name an existing .ailuproject descriptor")
 if output.parent != editor.parent:
     raise RuntimeError("Evidence must be beside the selected Editor.exe")
 stage = output / args.stage

@@ -10,7 +10,6 @@ namespace Ailu
 {
     namespace
     {
-        constexpr const wchar_t *kProjectFileExtension = L".ailuproject";
         ProjectManager *s_project_manager = nullptr;
 
         bool HasDirectoryTraversal(const WString &path)

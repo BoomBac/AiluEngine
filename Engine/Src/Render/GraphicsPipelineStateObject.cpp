@@ -487,7 +487,9 @@ namespace Ailu::Render
             CreateEntry(entry);
         else if (capture_ready)
             CaptureGraphicsRecipe(_recipe_cache, *request);
-        return MakeHandle(entry);
+        const auto handle = MakeHandle(entry);
+        if (policy == EPsoRequestPolicy::kMustComplete) EnsureReady(handle);
+        return handle;
     }
 
     PsoHandle GraphicsPipelineStateMgr::RetryFailed(const Ref<const GraphicsPsoRequest> &request,
@@ -527,66 +529,92 @@ namespace Ailu::Render
             return GetOrRequest(request, policy);
         if (create)
             CreateEntry(entry);
-        return MakeHandle(entry);
+        const auto handle = MakeHandle(entry);
+        if (policy == EPsoRequestPolicy::kMustComplete) EnsureReady(handle);
+        return handle;
     }
 
     Ref<GraphicsPipelineStateObject> GraphicsPipelineStateMgr::TryAcquireReady(const PsoHandle &handle)
     {
-        if (!handle.IsValid())
-            return nullptr;
+        if (!handle.IsValid()) return nullptr;
+        PsoEntryRef entry;
+        {
+            std::lock_guard lock(_pso_lock);
+            const auto it = _pso_library.find(handle._key);
+            if (it == _pso_library.end() || it->second->_generation != handle._generation) return nullptr;
+            entry = it->second;
+        }
+        CompleteEntry(entry, false);
         std::lock_guard lock(_pso_lock);
-        const auto it = _pso_library.find(handle._key);
-        if (it == _pso_library.end() || it->second->_generation != handle._generation ||
-            it->second->_status != EPsoStatus::kReady)
-            return nullptr;
-        return it->second->_pso;
+        return entry->_status == EPsoStatus::kReady ? entry->_pso : nullptr;
     }
 
     Ref<GraphicsPipelineStateObject> GraphicsPipelineStateMgr::TryAcquireReady(const GraphicsPsoRequest &request)
     {
-        std::lock_guard lock(_pso_lock);
-        const auto it = _pso_library.find(request._key);
-        if (it == _pso_library.end())
-            return nullptr;
-        ValidatePsoHit(*it->second->_request, request);
-        if (it->second->_status != EPsoStatus::kReady)
-            return nullptr;
-        return it->second->_pso;
+        PsoHandle handle;
+        {
+            std::lock_guard lock(_pso_lock);
+            const auto it = _pso_library.find(request._key);
+            if (it == _pso_library.end()) return nullptr;
+            ValidatePsoHit(*it->second->_request, request);
+            handle = MakeHandle(it->second);
+        }
+        return TryAcquireReady(handle);
     }
 
     Ref<GraphicsPipelineStateObject> GraphicsPipelineStateMgr::EnsureReady(const PsoHandle &handle)
     {
-        if (!handle.IsValid())
-            return nullptr;
-
+        if (!handle.IsValid()) return nullptr;
         PsoEntryRef entry;
         bool create = false;
         {
             std::unique_lock lock(_pso_lock);
             const auto it = _pso_library.find(handle._key);
-            if (it == _pso_library.end() || it->second->_generation != handle._generation)
-                return nullptr;
+            if (it == _pso_library.end() || it->second->_generation != handle._generation) return nullptr;
             entry = it->second;
-            if (entry->_status == EPsoStatus::kReady)
-                return entry->_pso;
-            if (entry->_status != EPsoStatus::kPending || _shutting_down)
-                return nullptr;
-            if (!entry->_producer_claimed)
-            {
-                entry->_producer_claimed = true;
-                create = true;
-            }
+            if (entry->_status == EPsoStatus::kReady) return entry->_pso;
+            if (entry->_status != EPsoStatus::kPending || _shutting_down) return nullptr;
+            if (!entry->_producer_claimed) { entry->_producer_claimed = true; create = true; }
         }
-
-        if (create)
-            CreateEntry(entry);
-
-        std::unique_lock lock(_pso_lock);
-        entry->_completion.wait(lock, [&entry, this]
+        if (create) CreateEntry(entry);
         {
-            return entry->_status != EPsoStatus::kPending || _shutting_down;
-        });
+            std::unique_lock lock(_pso_lock);
+            entry->_completion.wait(lock, [&] { return entry->_pso != nullptr || entry->_status != EPsoStatus::kPending || _shutting_down; });
+        }
+        CompleteEntry(entry, true);
+        std::lock_guard lock(_pso_lock);
         return entry->_status == EPsoStatus::kReady ? entry->_pso : nullptr;
+    }
+
+    void GraphicsPipelineStateMgr::CompleteEntry(const PsoEntryRef &entry, bool wait)
+    {
+        Ref<GraphicsPipelineStateObject> pso;
+        {
+            std::lock_guard lock(_pso_lock);
+            if (entry->_status != EPsoStatus::kPending || _shutting_down) return;
+            pso = entry->_pso;
+        }
+        if (pso == nullptr || (!wait && !pso->IsCompilationComplete())) return;
+        try { pso->WaitForCompilation(); }
+        catch (const std::exception &error)
+        {
+            std::lock_guard lock(_pso_lock);
+            // An old consumer must not publish its failure into a newer retry generation.
+            if (entry->_status != EPsoStatus::kPending || entry->_pso != pso) return;
+            entry->_failure = error.what();
+            entry->_status = EPsoStatus::kFailed;
+            _failed_count.fetch_add(1u, std::memory_order_relaxed);
+            entry->_completion.notify_all();
+            return;
+        }
+        {
+            std::lock_guard lock(_pso_lock);
+            if (entry->_status != EPsoStatus::kPending || entry->_pso != pso || _shutting_down) return;
+            entry->_status = EPsoStatus::kReady;
+            _ready_count.fetch_add(1u, std::memory_order_relaxed);
+            entry->_completion.notify_all();
+        }
+        CaptureGraphicsRecipe(_recipe_cache, *entry->_request);
     }
 
     EPsoStatus GraphicsPipelineStateMgr::GetStatus(const PsoHandle &handle) const
@@ -638,6 +666,7 @@ namespace Ailu::Render
     {
         std::lock_guard lock(_prewarm_lock);
         _prewarm_stats = {};
+        _pending_prewarm.clear();
         _prewarm_recipes.clear();
         _prewarm_cursor = 0u;
         _prewarm_budget = budget;
@@ -666,10 +695,23 @@ namespace Ailu::Render
     {
         // Called after the render-thread join, before recording the next frame; resolution stays on this thread.
         auto stats = GetPrewarmStats();
+        std::erase_if(_pending_prewarm, [&](const PendingPrewarm &pending)
+        {
+            const auto state = pending._compute != nullptr
+                ? pending._compute->GetKernelVariantCompilationState(pending._kernel, pending._variant)
+                : (TryAcquireReady(pending._graphics) != nullptr ? EShaderVariantState::kReady
+                    : GetStatus(pending._graphics) == EPsoStatus::kPending ? EShaderVariantState::kCompiling : EShaderVariantState::kError);
+            if (state == EShaderVariantState::kCompiling) return false;
+            if (state == EShaderVariantState::kReady) { ++stats._loaded_count; ++stats._ready_count; }
+            else ++stats._failed_count;
+            return true;
+        });
         if (!g_engine_config.PrewarmRecipe)
         {
             _prewarm_recipes.clear();
             _prewarm_cursor = 0u;
+            std::lock_guard lock(_prewarm_lock);
+            _prewarm_stats = stats;
             return;
         }
         Vector<PsoHandle> graphics_handles;
@@ -726,7 +768,17 @@ namespace Ailu::Render
                         // The package may be cooked with a different shader compile mode than
                         // the Editor capture. Resolve the current package artifact and prewarm it;
                         // the persisted fingerprint is diagnostic, not a native-cache identity.
-                        outcome = available ? EOutcome::kReady : EOutcome::kStale;
+                        if (available)
+                        {
+                            const auto state = shader->GetKernelVariantCompilationState(kernel, variant_hash);
+                            if (state == EShaderVariantState::kCompiling)
+                            {
+                                _pending_prewarm.push_back({{}, shader_ref, kernel, variant_hash});
+                                continue;
+                            }
+                            outcome = state == EShaderVariantState::kReady ? EOutcome::kReady : EOutcome::kFailed;
+                        }
+                        else outcome = EOutcome::kStale;
                     }
                 }
             }
@@ -750,31 +802,11 @@ namespace Ailu::Render
                     break;
             }
         }
-        // Only immutable M2 requests reach workers. Join every batch before leaving the resource update.
-        const auto concurrency = std::clamp(_prewarm_budget._max_concurrent, 1u, 16u);
-        for (std::size_t begin = 0; begin < graphics_handles.size(); begin += concurrency)
+        for (const auto &handle : graphics_handles)
         {
-            const auto count = std::min<std::size_t>(concurrency, graphics_handles.size() - begin);
-            Vector<u8> ready(count, 0u);
-            JobGroup group;
-            for (std::size_t index = 0; index < count; ++index)
-            {
-                JobSystem::Get().Dispatch(group, [this, &ready, index, handle = graphics_handles[begin + index]]
-                {
-                    ready[index] = EnsureReady(handle) != nullptr ? 1u : 0u;
-                });
-            }
-            JobSystem::Get().Wait(group);
-            for (const auto result : ready)
-            {
-                if (result != 0u)
-                {
-                    ++stats._loaded_count;
-                    ++stats._ready_count;
-                }
-                else
-                    ++stats._failed_count;
-            }
+            if (TryAcquireReady(handle) != nullptr) { ++stats._loaded_count; ++stats._ready_count; }
+            else if (GetStatus(handle) == EPsoStatus::kPending) _pending_prewarm.push_back({handle});
+            else ++stats._failed_count;
         }
         if (_prewarm_cursor == _prewarm_recipes.size())
         {
@@ -789,11 +821,7 @@ namespace Ailu::Render
 
     GraphicsPipelineStateObject *GraphicsPipelineStateMgr::FindReadyPSO(const GraphicsPsoRequest &request)
     {
-        std::lock_guard lock(_pso_lock);
-        const auto it = _pso_library.find(request._key);
-        if (it == _pso_library.end()) return nullptr;
-        ValidatePsoHit(*it->second->_request, request);
-        return it->second->_status == EPsoStatus::kReady ? it->second->_pso.get() : nullptr;
+        return TryAcquireReady(request).get();
     }
     void GraphicsPipelineStateMgr::BuildPSOCache()
     {
@@ -962,6 +990,7 @@ namespace Ailu::Render
 
     GraphicsPipelineStateObject *GraphicsPipelineStateMgr::AddPSO(Ref<GraphicsPipelineStateObject> pso)
     {
+        if (pso != nullptr) pso->WaitForCompilation();
         if (pso == nullptr || !pso->IsReady())
             throw std::invalid_argument("Only ready graphics PSOs can enter the runtime cache");
         std::lock_guard lock(g_pPSOMgr->_pso_lock);
@@ -1021,6 +1050,7 @@ namespace Ailu::Render
     void GraphicsPipelineStateMgr::PublishFailure(const PsoEntryRef &entry, const String &failure)
     {
         std::lock_guard lock(_pso_lock);
+        if (entry->_status != EPsoStatus::kPending) return;
         entry->_failure = failure;
         entry->_status = EPsoStatus::kFailed;
         _failed_count.fetch_add(1u, std::memory_order_relaxed);
@@ -1061,25 +1091,13 @@ namespace Ailu::Render
         }
 
         release_create();
-        bool published_ready = false;
         {
             std::lock_guard lock(_pso_lock);
-            if (_shutting_down)
-            {
-                entry->_status = EPsoStatus::kFailed;
-                entry->_failure = "Graphics PSO manager is shutting down";
-            }
-            else
-            {
-                entry->_pso = std::move(pso);
-                entry->_status = EPsoStatus::kReady;
-                _ready_count.fetch_add(1u, std::memory_order_relaxed);
-                published_ready = true;
-            }
+            if (_shutting_down) return;
+            entry->_pso = std::move(pso);
             entry->_completion.notify_all();
         }
-        if (published_ready)
-            CaptureGraphicsRecipe(_recipe_cache, *entry->_request);
+        CompleteEntry(entry, false);
     }
 
     Ref<GraphicsPipelineStateObject> GraphicsPipelineStateMgr::CreatePSO(

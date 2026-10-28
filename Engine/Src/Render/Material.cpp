@@ -518,8 +518,8 @@ namespace Ailu::Render
             AL_ASSERT_MSG(res_type != EBindResDescType::kUnknown, "Unknown resource type");
             binding._resource = res->Handle();
             binding._data_version = {};
-            if (auto *buffer = dynamic_cast<GPUBuffer *>(res))
-                binding._data_version = buffer->CurrentDataVersion();
+            if (const auto *data_version = res->CurrentBufferDataVersion())
+                binding._data_version = *data_version;
             binding._resource_type = res_type;
             binding._slot = slot;
             binding._priority = cur_state._bind_res_priority[slot];
@@ -1589,15 +1589,28 @@ namespace Ailu::Render
                     {ShaderPropertyRegistry::Get().Intern("_SpecularTex"), ShaderPropertyRegistry::Get().Intern("_SpecularTexSamplerIndex")},
                     {ShaderPropertyRegistry::Get().Intern("_EmissionTex"), ShaderPropertyRegistry::Get().Intern("_EmissionTexSamplerIndex")}};
                 static const ShaderPropertyId s_view_bias_mask = ShaderPropertyRegistry::Get().Intern("_TextureViewMipBiasMask");
-                u32 view_bias_mask = 0u;
-                for (u32 i = 0; i < 6u; ++i)
+                if (cache._sampler_indices_revision != sampler_revision ||
+                    cache._sampler_indices_property_version != _property_data_version)
                 {
-                    const auto &ids = s_sampler_properties[i];
-                    const u32 index = GetTextureSamplerIndex(ids._texture);
-                    copy_value(ids._index, &index, sizeof(index));
-                    if (GetTextureSamplingSettings(ids._texture)._apply_view_mip_bias) view_bias_mask |= 1u << i;
+                    u32 view_bias_mask = 0u;
+                    for (u32 i = 0; i < 6u; ++i)
+                    {
+                        const auto &ids = s_sampler_properties[i];
+                        cache._sampler_indices[i] = GetTextureSamplerIndex(ids._texture);
+                        if (GetTextureSamplingSettings(ids._texture)._apply_view_mip_bias) view_bias_mask |= 1u << i;
+                    }
+                    cache._view_bias_mask = view_bias_mask;
+                    cache._sampler_indices_revision = sampler_revision;
+                    cache._sampler_indices_property_version = _property_data_version;
+                    if (statistics != nullptr) statistics->MaterialSamplerIndexResolveCount += 6u;
                 }
-                copy_value(s_view_bias_mask, &view_bias_mask, sizeof(view_bias_mask));
+                else if (statistics != nullptr)
+                {
+                    ++statistics->MaterialSamplerIndexCacheHitCount;
+                }
+                for (u32 i = 0; i < 6u; ++i)
+                    copy_value(s_sampler_properties[i]._index, &cache._sampler_indices[i], sizeof(u32));
+                copy_value(s_view_bias_mask, &cache._view_bias_mask, sizeof(cache._view_bias_mask));
             }
         }
         if (upload_to_gpu && block._size > 0u)

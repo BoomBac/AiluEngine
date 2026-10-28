@@ -214,16 +214,23 @@ namespace Ailu
             bool EnsureBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
             void ApplyBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
             bool IsGraphicsPSOActive(const void *pso) const { return _graphics_state_cache._pso == pso; }
+            void RetainPipelineObject(IUnknown *object)
+            {
+                if (object != nullptr && (_pipeline_objects.empty() || _pipeline_objects.back().Get() != object))
+                    _pipeline_objects.emplace_back(object);
+            }
             void SetRayTracingPipelineState(ID3D12StateObject *state_object)
             {
                 // DXR replaces the native PSO too; the next draw must rebind its graphics PSO.
                 _graphics_state_cache._pso = nullptr;
+                RetainPipelineObject(state_object);
                 _p_cmd->SetPipelineState1(state_object);
             }
             void SetComputePipelineState(ID3D12PipelineState *native_pso)
             {
                 // Graphics and compute share the native PSO slot on a command list.
                 _graphics_state_cache._pso = nullptr;
+                RetainPipelineObject(native_pso);
                 _p_cmd->SetPipelineState(native_pso);
             }
             bool SetGraphicsPipelineState(const void *pso, ID3D12PipelineState *native_pso)
@@ -231,6 +238,7 @@ namespace Ailu
                 if (_graphics_state_cache._pso == pso)
                     return false;
                 _graphics_state_cache._pso = pso;
+                RetainPipelineObject(native_pso);
                 _p_cmd->SetPipelineState(native_pso);
                 return true;
             }
@@ -591,6 +599,7 @@ namespace Ailu
             Vector<D3D12_RESOURCE_BARRIER> _barrier_cache;
             // UAV barriers may be the only reference when a dispatch is skipped; retain them until this buffer's fence completes.
             Vector<ComPtr<ID3D12Resource>> _barrier_resources;
+            Vector<ComPtr<IUnknown>> _pipeline_objects;
             bool _is_batching_barriers = false;
         };
     }// namespace ::RHI::DX12

@@ -6,7 +6,6 @@
 #include "RHI/DX12/dxhelper.h"
 #include "Render/RenderingStates.h"
 #include "Framework/Common/EngineConfig.h"
-#include "Framework/Common/Application.h"
 #include <chrono>
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureWriter.h"
@@ -190,6 +189,14 @@ namespace Ailu::RHI::DX12
         AL_ASSERT(actual == request._canonical_bytes && HashPsoBytes(actual) == Hash());
 #endif
         _p_bind_res_desc_infos = &request._vertex->_bindings;
+        static constexpr const char *kGlobalDescriptorNames[]{
+            "g_material_samplers", "g_bindless_texture2d", "g_bindless_buffer",
+            "g_bindless_rw_texture2d", "g_bindless_rw_buffer"};
+        for (u32 index = 0u; index < _global_descriptor_slots.size(); ++index)
+        {
+            const auto it = _p_bind_res_desc_infos->find(kGlobalDescriptorNames[index]);
+            _global_descriptor_slots[index] = it == _p_bind_res_desc_infos->end() ? -1 : it->second._bind_slot;
+        }
         _bind_res_desc_type_lut.clear();
         _bind_res_name_lut.clear();
         for (const auto &[name, binding] : *_p_bind_res_desc_infos)
@@ -202,34 +209,31 @@ namespace Ailu::RHI::DX12
             it != _p_bind_res_desc_infos->end())
             _per_frame_cbuf_bind_slot = it->second._bind_slot;
         _p_sig = request._vertex->_root_signature;
-        const auto create_started = std::chrono::steady_clock::now();
-        auto &d3d_context = static_cast<D3DContext &>(*ctx);
-        const bool driver_cache_hit = d3d_context.GetPipelineCache() != nullptr &&
-            d3d_context.GetPipelineCache()->TryLoadGraphics(request._key, _d3d_pso_desc, _p_plstate.GetAddressOf());
-        HRESULT hr = S_OK;
-        if (!driver_cache_hit)
+        auto &context = static_cast<D3DContext &>(*ctx);
+        ComPtr<ID3D12Device> device = context.GetDevice();
+        auto *cache = context.GetPipelineCache();
+        auto owned_request = std::static_pointer_cast<const D3DGraphicsPsoRequest>(_request);
+        const bool asynchronous = context.IsAsyncPsoCompilationEnabled();
+        _pso_future = context.GetPsoCompiler().Submit(EPsoCompileType::kGraphics, [device, cache, owned_request]
         {
-            hr = d3d_context.GetDevice()->CreateGraphicsPipelineState(&_d3d_pso_desc, IID_PPV_ARGS(&_p_plstate));
-            if (SUCCEEDED(hr) && d3d_context.GetPipelineCache() != nullptr)
-                d3d_context.GetPipelineCache()->StoreGraphics(request._key, _p_plstate.Get());
-        }
-        if (Application::Get().IsBatchMode())
-        {
-            const auto create_ms = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - create_started).count();
-            LOG_INFO("[PsoValidation] GraphicsCreate shader={} pass={} variant={} source={} hr={} ms={}",
-                     request._shader_name, request._pass_index, request._variant_hash,
-                     driver_cache_hit ? "driver_cache" : "native", static_cast<u32>(hr), create_ms);
-        }
-        if (FAILED(hr))
-            LOG_ERROR("Graphics PSO creation failed shader={} pass={} variant={} hr={}",
-                      request._shader_name, request._pass_index, request._variant_hash, static_cast<u32>(hr));
-        ThrowIfFailed(hr);
+            const auto begin = std::chrono::steady_clock::now();
+            ComPtr<ID3D12PipelineState> pso;
+            const auto &request = *owned_request;
+            const bool hit = cache != nullptr && cache->TryLoadGraphics(request._key, request._native, pso.GetAddressOf());
+            const HRESULT result = hit ? S_OK : device->CreateGraphicsPipelineState(&request._native, IID_PPV_ARGS(&pso));
+            if (SUCCEEDED(result) && !hit && cache != nullptr) cache->StoreGraphics(request._key, pso.Get());
+            LOG_INFO("[PsoCompile] Graphics shader={} pass={} variant={} source={} hr={} ms={}",
+                     request._shader_name, request._pass_index, request._variant_hash, hit ? "driver_cache" : "native",
+                     static_cast<u32>(result), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+            ThrowIfFailed(result);
+            pso->SetName(ToWChar(std::format("{}_{}_{}", request._shader_name, request._pass_index, request._variant_hash)).c_str());
+            return pso;
+        }, asynchronous);
+        if (!asynchronous) _pso_future.Get();
         _defines = request._vertex->_keywords;
         _pass_name = request._pass_name;
         const auto debug_name = ToWChar(std::format("{}_{}_{}", request._shader_name,
                                                    request._pass_index, request._variant_hash));
-        _p_plstate->SetName(debug_name.c_str());
         _p_sig->SetName(debug_name.c_str());
     }
     void D3DGraphicsPipelineState::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
@@ -244,7 +248,7 @@ namespace Ailu::RHI::DX12
         const bool is_same_pso = d3dcmd->IsGraphicsPSOActive(this);
         auto& recording_ctx = d3dcmd->RecordingContext();
         const bool is_root_signature_changed = d3dcmd->SetGraphicsRootSignature(_p_sig.Get());
-        const bool is_pso_changed = d3dcmd->SetGraphicsPipelineState(this, _p_plstate.Get());
+        const bool is_pso_changed = d3dcmd->SetGraphicsPipelineState(this, _pso_future.Get().Get());
         d3dcmd->SetPrimitiveTopology(D3DConvertUtils::ConvertToDXTopology(recording_ctx._current_topology));
         if (_d3d_pso_desc.DepthStencilState.StencilEnable)
             d3dcmd->SetStencilReference(recording_ctx._stencil_ref);
@@ -264,26 +268,26 @@ namespace Ailu::RHI::DX12
         if (capture_writer)
             capture_writer->StateCache()._pso_ever_bound = true;
 #endif
-        if (const auto it = _p_bind_res_desc_infos->find("g_material_samplers"); it != _p_bind_res_desc_infos->end())
+        if (_global_descriptor_slots[0] >= 0)
         {
             d3dcmd->SetDescriptorHeap(D3DDescriptorMgr::Get().GetBindHeap(), 1024u);
-            d3dcmd->SetGraphicsRootDescriptorTable(it->second._bind_slot, D3DDescriptorMgr::Get().GetSamplerTable());
+            d3dcmd->SetGraphicsRootDescriptorTable(static_cast<u16>(_global_descriptor_slots[0]),
+                                                  D3DDescriptorMgr::Get().GetSamplerTable());
         }
         u32 resolved_slot_mask = 0u;
-        const auto bind_global_table = [&](const char *name, D3D12_GPU_DESCRIPTOR_HANDLE handle)
+        const auto bind_global_table = [&](i16 slot, D3D12_GPU_DESCRIPTOR_HANDLE handle)
         {
-            const auto it = _p_bind_res_desc_infos->find(name);
-            if (it == _p_bind_res_desc_infos->end())
+            if (slot < 0)
                 return;
             d3dcmd->SetDescriptorHeap(D3DDescriptorMgr::Get().GetBindHeap(), 1024u);
-            d3dcmd->SetGraphicsRootDescriptorTable(it->second._bind_slot, handle);
-            resolved_slot_mask |= 1u << it->second._bind_slot;
+            d3dcmd->SetGraphicsRootDescriptorTable(static_cast<u16>(slot), handle);
+            resolved_slot_mask |= 1u << slot;
         };
         auto &descriptor_mgr = D3DDescriptorMgr::Get();
-        bind_global_table("g_bindless_texture2d", descriptor_mgr.GetBindlessSRVBaseGpuHandle());
-        bind_global_table("g_bindless_buffer", descriptor_mgr.GetBindlessSRVBaseGpuHandle());
-        bind_global_table("g_bindless_rw_texture2d", descriptor_mgr.GetBindlessUAVBaseGpuHandle());
-        bind_global_table("g_bindless_rw_buffer", descriptor_mgr.GetBindlessUAVBaseGpuHandle());
+        bind_global_table(_global_descriptor_slots[1], descriptor_mgr.GetBindlessSRVBaseGpuHandle());
+        bind_global_table(_global_descriptor_slots[2], descriptor_mgr.GetBindlessSRVBaseGpuHandle());
+        bind_global_table(_global_descriptor_slots[3], descriptor_mgr.GetBindlessUAVBaseGpuHandle());
+        bind_global_table(_global_descriptor_slots[4], descriptor_mgr.GetBindlessUAVBaseGpuHandle());
         for (auto& res : recording_ctx.ResolvedBindResources())
         {
             const u16 slot = res._slot;

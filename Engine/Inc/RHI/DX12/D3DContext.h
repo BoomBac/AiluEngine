@@ -27,6 +27,7 @@
 #include "RHI/DX12/FsrRuntime.h"
 #include "RHI/DX12/StreamlineRuntime.h"
 #include "RHI/DX12/D3DPipelineCache.h"
+#include "Render/PsoCompiler.h"
 #include "D3DQueueResourceStateTracker.h"
 #include "Platform/WinWindow.h"
 #include "Framework/Math/ALMath.hpp"
@@ -173,6 +174,8 @@ namespace Ailu::RHI::DX12
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
         D3DPipelineCache *GetPipelineCache() { return _pipeline_cache.get(); }
+        Render::PsoCompiler &GetPsoCompiler() { return *_pso_compiler; }
+        bool IsAsyncPsoCompilationEnabled();
         ID3D12Fence *SubmissionFence() const { return _p_cmd_buffer_fence.Get(); }
         // Owner-thread registration/collection. Callbacks must retain COM objects, not the context pointer.
         void RegisterExternalGpuLifetime(std::function<void()> stop, std::function<bool()> retired);
@@ -243,6 +246,7 @@ namespace Ailu::RHI::DX12
         // Pipeline objects.
         ComPtr<ID3D12Device5> m_device;
         Scope<D3DPipelineCache> _pipeline_cache;
+        Scope<Render::PsoCompiler> _pso_compiler;
         ComPtr<ID3D12CommandQueue> m_commandQueue;
         ComPtr<ID3D12Device> _streamline_device_proxy;
         FsrRuntime _fsr_runtime;

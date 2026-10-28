@@ -581,6 +581,8 @@ namespace Ailu::Render
             return false;
         }
         ShaderVariantHash ActiveVariant(ComputeShaderKernelId kernel) const { return ResolveActiveVariant(kernel); }
+        virtual EShaderVariantState GetKernelVariantCompilationState(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const
+        { return GetKernelVariantState(kernel, variant_hash); }
         EShaderVariantState GetKernelVariantState(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const
         {
             if (!IsKernelValid(kernel))

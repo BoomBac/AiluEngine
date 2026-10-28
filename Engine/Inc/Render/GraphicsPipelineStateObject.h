@@ -189,6 +189,8 @@ namespace Ailu::Render
         AILU_API static Ref<GraphicsPipelineStateObject> Create(const Ref<const GraphicsPsoRequest> &request);
         GraphicsPipelineStateObject(const Ref<const GraphicsPsoRequest> &request);
         virtual ~GraphicsPipelineStateObject() = default;
+        virtual bool IsCompilationComplete() const { return true; }
+        virtual void WaitForCompilation() const {}
         bool IsValidPipelineResource(const EBindResDescType &res_type, i16 slot) const;
         bool IsValidPipelineResource(const EBindResDescType &res_type, const String &name) const;
         const PsoKey &Hash() const { return _request->_key; }
@@ -278,6 +280,7 @@ namespace Ailu::Render
         void ProcessCompiledShader(const ShaderCompiledInfo &info);
         Ref<GraphicsPipelineStateObject> CreatePSO(const Ref<const GraphicsPsoRequest> &request);
         void CreateEntry(const PsoEntryRef &entry);
+        void CompleteEntry(const PsoEntryRef &entry, bool wait);
         void PublishFailure(const PsoEntryRef &entry, const String &failure);
         PsoHandle MakeHandle(const PsoEntryRef &entry) const;
 
@@ -298,6 +301,14 @@ namespace Ailu::Render
         PsoRecipeCache _recipe_cache;
         PsoPrewarmStats _prewarm_stats;
         mutable std::mutex _prewarm_lock;
+        struct PendingPrewarm
+        {
+            PsoHandle _graphics;
+            Ref<ComputeShader> _compute;
+            ComputeShaderKernelId _kernel = kInvalidComputeShaderKernelId;
+            ShaderVariantHash _variant = 0u;
+        };
+        Vector<PendingPrewarm> _pending_prewarm;
         Vector<PsoRecipeArtifact> _prewarm_recipes;
         std::size_t _prewarm_cursor = 0u;
         PsoPrewarmBudget _prewarm_budget;

@@ -21,6 +21,8 @@ namespace Ailu::Render
         u64 VbBindCacheHitCount = 0u;
         u64 VbBindCacheMissCount = 0u;
         u64 MaterialCaptureCount = 0u;
+        u64 SceneDrawCount = 0u;
+        u64 SceneDrawAdjacentStateMatchCount = 0u;
         u64 DrawSortItemCount = 0u;
         u64 DrawSortCompareCount = 0u;
         u64 DrawBatchCompareCount = 0u;
@@ -43,6 +45,8 @@ namespace Ailu::Render
         u64 MaterialCBufferUploadCount = 0u;
         u64 MaterialCBufferUploadBytes = 0u;
         u64 MaterialCBufferCacheHitCount = 0u;
+        u64 MaterialSamplerIndexResolveCount = 0u;
+        u64 MaterialSamplerIndexCacheHitCount = 0u;
         u64 ResourceMarkRequestCount = 0u;
         u64 UniqueResourceMarkCount = 0u;
         u64 DescriptorCacheLookupCount = 0u;
@@ -85,6 +89,8 @@ namespace Ailu::Render
         u64 VbBindCacheHitCount = 0u;
         u64 VbBindCacheMissCount = 0u;
         u64 MaterialCaptureCount = 0u;
+        u64 SceneDrawCount = 0u;
+        u64 SceneDrawAdjacentStateMatchCount = 0u;
         u64 DrawSortItemCount = 0u;
         u64 DrawSortCompareCount = 0u;
         u64 DrawBatchCompareCount = 0u;
@@ -107,6 +113,8 @@ namespace Ailu::Render
         u64 MaterialCBufferUploadCount = 0u;
         u64 MaterialCBufferUploadBytes = 0u;
         u64 MaterialCBufferCacheHitCount = 0u;
+        u64 MaterialSamplerIndexResolveCount = 0u;
+        u64 MaterialSamplerIndexCacheHitCount = 0u;
         u64 ResourceMarkRequestCount = 0u;
         u64 UniqueResourceMarkCount = 0u;
         u64 DescriptorCacheLookupCount = 0u;
@@ -145,6 +153,8 @@ namespace Ailu::Render
             VbBindCacheHitCount += other.VbBindCacheHitCount;
             VbBindCacheMissCount += other.VbBindCacheMissCount;
             MaterialCaptureCount += other.MaterialCaptureCount;
+            SceneDrawCount += other.SceneDrawCount;
+            SceneDrawAdjacentStateMatchCount += other.SceneDrawAdjacentStateMatchCount;
             DrawSortItemCount += other.DrawSortItemCount;
             DrawSortCompareCount += other.DrawSortCompareCount;
             DrawBatchCompareCount += other.DrawBatchCompareCount;
@@ -167,6 +177,8 @@ namespace Ailu::Render
             MaterialCBufferUploadCount += other.MaterialCBufferUploadCount;
             MaterialCBufferUploadBytes += other.MaterialCBufferUploadBytes;
             MaterialCBufferCacheHitCount += other.MaterialCBufferCacheHitCount;
+            MaterialSamplerIndexResolveCount += other.MaterialSamplerIndexResolveCount;
+            MaterialSamplerIndexCacheHitCount += other.MaterialSamplerIndexCacheHitCount;
             ResourceMarkRequestCount += other.ResourceMarkRequestCount;
             UniqueResourceMarkCount += other.UniqueResourceMarkCount;
             DescriptorCacheLookupCount += other.DescriptorCacheLookupCount;
@@ -203,6 +215,8 @@ namespace Ailu::Render
             data.VbBindCacheHitCount += VbBindCacheHitCount;
             data.VbBindCacheMissCount += VbBindCacheMissCount;
             data.MaterialCaptureCount += MaterialCaptureCount;
+            data.SceneDrawCount += SceneDrawCount;
+            data.SceneDrawAdjacentStateMatchCount += SceneDrawAdjacentStateMatchCount;
             data.DrawSortItemCount += DrawSortItemCount;
             data.DrawSortCompareCount += DrawSortCompareCount;
             data.DrawBatchCompareCount += DrawBatchCompareCount;
@@ -225,6 +239,8 @@ namespace Ailu::Render
             data.MaterialCBufferUploadCount += MaterialCBufferUploadCount;
             data.MaterialCBufferUploadBytes += MaterialCBufferUploadBytes;
             data.MaterialCBufferCacheHitCount += MaterialCBufferCacheHitCount;
+            data.MaterialSamplerIndexResolveCount += MaterialSamplerIndexResolveCount;
+            data.MaterialSamplerIndexCacheHitCount += MaterialSamplerIndexCacheHitCount;
             data.ResourceMarkRequestCount += ResourceMarkRequestCount;
             data.UniqueResourceMarkCount += UniqueResourceMarkCount;
             data.DescriptorCacheLookupCount += DescriptorCacheLookupCount;

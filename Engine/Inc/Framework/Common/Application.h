@@ -176,7 +176,7 @@ namespace Ailu
         static void SetAppCachePath(const WString &app_cache_path);
         static const WString &GetProjectRootPath();
         static void SetProjectRootPath(const WString &project_root_path);
-        static void SetEngineConfigPath(const WString &engine_config_path);
+        static void SetEngineConfigPath(const WString &engine_config_path, const WString &fallback_path = {});
         /// @brief 获取用户目录，c:/UserName/
         /// @return 用户目录
         static WString GetUserHomePath();
@@ -264,6 +264,7 @@ namespace Ailu
         inline static Window *s_focus_window = nullptr;
         inline static WString s_project_root_path;
         inline static WString s_engine_config_path;
+        inline static WString s_engine_config_fallback_path;
         inline static WString s_app_cache_path;
         inline static std::thread::id s_main_thread_id;
 

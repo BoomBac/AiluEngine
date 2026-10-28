@@ -29,9 +29,9 @@ project = output / 'project'
 spec = importlib.util.spec_from_file_location('scene_helpers', root / 'Tools/generate_ddgi_test_scenes.py')
 helpers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helpers)
-config = json.loads((root / 'Engine/Res/ProjTemplate/empty/empty.json').read_text())
+config = json.loads((root / 'Engine/Res/ProjTemplate/empty/empty.ailuproject').read_text())
 config.update(_project_guid=str(uuid.uuid4()), _project_name='OIDN FirstHit', _startup_scene='project://guides.almap')
-(project / 'guides.json').write_text(json.dumps(config, indent=2))
+(project / 'guides.ailuproject').write_text(json.dumps(config, indent=2))
 database = {'assets': []}
 materials = {}
 for name, albedo, emission, roughness, metallic in [
@@ -86,7 +86,7 @@ try:
     engine_config.update(_enable_d3d12_debug_layer=True, _enable_pix=False, _enable_rdc=False)
     (root / 'Editor/EngineConfig.json').write_text(json.dumps(engine_config, indent=2))
     with (output / 'stdout.log').open('wb') as log:
-        process = start_editor([str(editor), str(project / 'guides.json')], root, log,
+        process = start_editor([str(editor), str(project / 'guides.ailuproject')], root, log,
                                dict(os.environ, AILU_BLENDER_LIVE_LINK_PORT=str(lifecycle.find_free_port())),
                                output / 'debug.log')
         summary['pid'] = process.pid

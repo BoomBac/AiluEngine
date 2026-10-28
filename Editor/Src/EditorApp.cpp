@@ -122,9 +122,11 @@ namespace Ailu
             Enum::InitTypeInfo();
 
             const WString ailu_root = Application::GetAiluRoot();
-            Application::SetEngineConfigPath(ailu_root + L"Editor/EngineConfig.json");
+            const WString runtime_config_root = Application::GetWorkingPath();
+            const WString project_engine_config_path = ailu_root + L"Editor/EngineConfig.json";
+            Application::SetEngineConfigPath(runtime_config_root + L"EngineConfig.json", project_engine_config_path);
             s_editor_root_path = ailu_root + L"Editor/";
-            s_editor_config_path = ailu_root + L"Editor/EditorConfig.json";
+            s_editor_config_path = runtime_config_root + L"EditorConfig.json";
             ApplicationDesc desc;
             desc._window_width = 1600;
             desc._window_height = 900;
@@ -433,7 +435,9 @@ namespace Ailu
         {
             //auto work_dir = PathUtils::ExtarctDirectory(Application::GetWorkingPath());
             JsonArchive ar;
-            ar.Load(s_editor_config_path);
+            const WString project_config_path = Application::GetAiluRoot() + L"Editor/EditorConfig.json";
+            const WString &load_path = fs::exists(s_editor_config_path) ? s_editor_config_path : project_config_path;
+            ar.Load(load_path);
             const Type *type = EditorConfig::StaticType();
             for (auto &it: type->GetProperties())
                 it.Deserialize(&_editor_config, ar);
@@ -614,7 +618,7 @@ namespace Ailu
             _file_watch_service.AddDirectory(ResourceMgr::EngineResRootPath() / EnginePath::kEngineScriptPath);
             _file_watch_service.AddDirectory(ResourceMgr::ProjectRootPath() / "Assets");
             _file_watch_service.AddDirectory(s_editor_root_path + L"/Res/UI/");
-            _file_watch_service.AddFile(s_editor_root_path + L"/EngineConfig.json");
+            _file_watch_service.AddFile(Application::GetWorkingPath() + L"EngineConfig.json");
             _file_watch_service.Snapshot();
             ResourceMgr::SetFileWatchService(&_file_watch_service);
 

@@ -21,6 +21,8 @@ parser.add_argument('--project-template', type=Path, required=True)
 parser.add_argument('--light-type', choices=['area', 'point'], default='area')
 parser.add_argument('--metallic-probe', action='store_true')
 args = parser.parse_args()
+if args.project_template.suffix.lower() != '.ailuproject':
+    raise ValueError('Project template must use the .ailuproject extension')
 point_test = args.light_type == 'point'
 out, editor = args.output.resolve(), args.editor.resolve()
 if out.exists():
@@ -41,7 +43,7 @@ project = out / 'project'
 config = json.loads(args.project_template.read_text(encoding='utf-8-sig'))
 config.update(_project_name='RasterAreaLightAcceptance', _project_guid=str(uuid.uuid4()),
               _startup_scene='project://agx.almap')
-(project / 'agx.json').write_text(json.dumps(config, indent=2))
+(project / 'agx.ailuproject').write_text(json.dumps(config, indent=2))
 db = {'assets': []}
 mat = h.material_document('AreaGray', (.5, .5, .5), (0, 0, 0), roughness=.8)
 (project / 'Assets/AreaGray.alasset').write_text(json.dumps(mat, indent=2))
@@ -99,7 +101,7 @@ try:
     folder.mkdir()
     env = dict(os.environ, AILU_BLENDER_LIVE_LINK_PORT=str(lifecycle.find_free_port()))
     with (folder / 'stdout.log').open('wb') as log:
-        process = start_editor([str(editor), str(project / 'agx.json')], root, log, env, folder / 'debug.log')
+        process = start_editor([str(editor), str(project / 'agx.ailuproject')], root, log, env, folder / 'debug.log')
         summary['phases'].append({'phase': 'initial', 'pid': process.pid})
         lifecycle.wait_for(lambda: lifecycle.has_editor_session(project, process.pid), 600,
                            'owned Editor automation session', {'Editor': process})

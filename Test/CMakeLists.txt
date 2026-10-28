@@ -527,11 +527,6 @@ add_custom_command(TARGET PlayerBootstrapSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PlayerBootstrapSmoke>"
     VERBATIM)
 
-add_executable(AiluBuild "${CMAKE_SOURCE_DIR}/Tools/AiluBuild.cpp")
-ailu_configure_test_target(AiluBuild)
-target_link_libraries(AiluBuild PRIVATE Engine)
-target_compile_definitions(AiluBuild PRIVATE AILU_BUILD_ARTIFACT_ROOT="${AiluBuildPath}")
-
 add_executable(BuildCliSmoke BuildCliSmoke.cpp)
 ailu_configure_test_target(BuildCliSmoke)
 target_compile_definitions(BuildCliSmoke PRIVATE AILU_BUILD_ARTIFACT_ROOT="${AiluBuildPath}")
@@ -578,7 +573,7 @@ add_custom_command(TARGET MaterialShaderLifetimeSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MaterialShaderLifetimeSmoke>"
     VERBATIM)
 
-add_executable(ShaderPsoIdentitySmoke ShaderPsoIdentitySmoke.cpp PsoDynamicDrawChecks.cpp)
+add_executable(ShaderPsoIdentitySmoke ShaderPsoIdentitySmoke.cpp PsoDynamicDrawChecks.cpp PsoAsyncGpuChecks.cpp)
 ailu_configure_test_target(ShaderPsoIdentitySmoke)
 target_link_libraries(ShaderPsoIdentitySmoke PRIVATE d3d12)
 add_custom_command(TARGET ShaderPsoIdentitySmoke POST_BUILD
@@ -621,7 +616,18 @@ add_custom_command(TARGET PsoRuntimeLifecycleSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PsoRuntimeLifecycleSmoke>"
     VERBATIM)
 
+
+add_executable(PsoCompilerSmoke PsoCompilerSmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/PsoCompiler.cpp")
+target_include_directories(PsoCompilerSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_features(PsoCompilerSmoke PRIVATE cxx_std_20)
+target_compile_definitions(PsoCompilerSmoke PRIVATE AILU_BUILD_DLL)
+if(MSVC)
+    target_compile_options(PsoCompilerSmoke PRIVATE /utf-8)
+endif()
+add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
+
 set(AILU_TEST_TARGETS
+    PsoCompilerSmoke
     ShaderPsoIdentitySmoke
     PsoKeySmoke
     PsoRecipeSmoke
@@ -674,7 +680,6 @@ set(AILU_TEST_TARGETS
     UISliderHoverSmoke
     EditorProgressSmoke
     PlayerBootstrapSmoke
-    AiluBuild
     BuildCliSmoke
     BuildAssetGraphSmoke
     PackageBuilderSmoke
@@ -700,3 +705,7 @@ foreach(target_name IN LISTS AILU_TEST_TARGETS)
     endif()
 endforeach()
 add_custom_target(ailu_test_targets DEPENDS ${AILU_EXISTING_TEST_TARGETS})
+get_property(test_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(target_name IN LISTS test_directory_targets)
+    set_property(TARGET ${target_name} PROPERTY FOLDER "Tests")
+endforeach()

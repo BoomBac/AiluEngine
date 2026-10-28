@@ -123,7 +123,9 @@ namespace Ailu
         init_ctx._runtime_engine_root = _engine_root_path;
         init_ctx._runtime_asset_root = _project_root_path;
         init_ctx._runtime_user_data_root = Application::GetUserHomePath() + L"AiluEngine/Player/";
-        Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
+        const auto default_cache_path = PathUtils::NormalizeDirectoryPath(Application::GetWorkingPath() + L"cache/");
+        if (PathUtils::NormalizeDirectoryPath(Application::GetAppCachePath()) == default_cache_path)
+            Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
         init_ctx._runtime_startup_scene = ToWChar(_startup_scene_path);
         init_ctx._runtime_manifest_path = _manifest_path;
 

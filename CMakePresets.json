@@ -40,17 +40,19 @@
     {
       "name": "debug",
       "displayName": "Ailu Debug",
-      "inherits": "windows-base"
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "AILU_BUILD_PLAYER": "ON"
+      }
     },
     {
       "name": "player-debug",
-      "displayName": "Ailu Player Debug",
+      "displayName": "Ailu Editor + Player Debug",
       "inherits": "debug",
+      "binaryDir": "F:/AiluEngine/build/debug",
       "cacheVariables": {
         "AILU_BUILD_PLAYER": "ON",
-        "AILU_BUILD_EDITOR": "OFF",
-        "AILU_WITH_IMGUI": "OFF",
-        "AiluBuildPath": "F:/AiluEngine/artifacts/player"
+        "AILU_PLAYER_ARTIFACT_ROOT": "F:/AiluEngine/artifacts/player"
       }
     },
     {
@@ -61,7 +63,8 @@
         "AILU_BUILD_PLAYER": "ON",
         "AILU_BUILD_EDITOR": "OFF",
         "AILU_WITH_IMGUI": "OFF",
-        "AiluBuildPath": "F:/AiluEngine/artifacts/player"
+        "AiluBuildPath": "F:/AiluEngine/artifacts/player",
+        "AILU_PLAYER_ARTIFACT_ROOT": "F:/AiluEngine/artifacts/player"
       }
     },
     {

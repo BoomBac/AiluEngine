@@ -21,6 +21,7 @@ using namespace Ailu::Render;
 using namespace Ailu::RHI::DX12;
 
 void TestPsoDynamicDraws(const std::filesystem::path &output);
+void TestPsoAsyncGpuPaths(const std::filesystem::path &output);
 
 static ID3D12InfoQueue *s_info_queue = nullptr;
 
@@ -239,6 +240,7 @@ static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_pat
     {
         {
             NativeDiagnostics diagnostics;
+            TestPsoAsyncGpuPaths(output);
             TestPsoDynamicDraws(output);
             const auto source = output / "snapshot.hlsl";
             Write(source, Source("_Value", "0.25"));
@@ -515,7 +517,7 @@ int wmain(int argc, wchar_t **argv)
         TestContentIdentity();
         TestRegistrySnapshots();
     if (argc == 3 || argc == 4) TestSnapshots(argv[1], argv[2], argc == 4 ? argv[3] : nullptr);
-    else Require(argc == 1, "Usage: ShaderPsoIdentitySmoke [project.json output_directory [engine_res_root]]");
+    else Require(argc == 1, "Usage: ShaderPsoIdentitySmoke [project.ailuproject output_directory [engine_res_root]]");
         std::cout << "ShaderPsoIdentitySmoke PASS\n";
         return 0;
     }

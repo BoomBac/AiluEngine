@@ -264,12 +264,16 @@ namespace Ailu
                         auto counter = [](u64 value) { return AutomationValue(static_cast<double>(value)); };
                         AutomationObject stats{
                             {"material_capture_count", counter(ds.MaterialCaptureCount)},
+                            {"scene_draw_count", counter(ds.SceneDrawCount)},
+                            {"scene_draw_adjacent_state_match_count", counter(ds.SceneDrawAdjacentStateMatchCount)},
                             {"material_binding_full_rebuild_count", counter(ds.MaterialBindingResolveCount)},
                             {"material_binding_global_update_count", counter(ds.MaterialBindingGlobalUpdateCount)},
                             {"material_binding_cache_hit_count", counter(ds.MaterialBindingCacheHitCount)},
                             {"material_cbuffer_upload_count", counter(ds.MaterialCBufferUploadCount)},
                             {"material_cbuffer_upload_bytes", counter(ds.MaterialCBufferUploadBytes)},
                             {"material_cbuffer_cache_hit_count", counter(ds.MaterialCBufferCacheHitCount)},
+                            {"material_sampler_index_resolve_count", counter(ds.MaterialSamplerIndexResolveCount)},
+                            {"material_sampler_index_cache_hit_count", counter(ds.MaterialSamplerIndexCacheHitCount)},
                             {"draw_command_count", counter(ds.DrawCommandCount)},
                             {"frame_rate_fps", AutomationValue(static_cast<double>(ds.FrameRate))},
                             {"draw_sort_item_count", counter(ds.DrawSortItemCount)},

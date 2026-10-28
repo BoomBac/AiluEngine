@@ -71,6 +71,7 @@ namespace Ailu::RHI::DX12
     {
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();
+        _pipeline_objects.clear();
     }
 
     void D3DCommandBuffer::Close()

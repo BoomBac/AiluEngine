@@ -53,6 +53,7 @@ option(AILU_MATH_BUILD_TESTS "Build the independent math smoke test" ${PROJECT_I
 if(AILU_MATH_BUILD_TESTS)
     enable_testing()
     add_executable(AiluMathSmoke tests/MathSmoke.cpp)
+    set_property(TARGET AiluMathSmoke PROPERTY FOLDER "Tests")
     target_link_libraries(AiluMathSmoke PRIVATE Ailu::Math)
     add_test(NAME AiluMathSmoke COMMAND AiluMathSmoke)
 endif()

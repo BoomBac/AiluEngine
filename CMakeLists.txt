@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 4.1)
 project(Ailu)
+# Let IDEs and CMake Tools display targets in logical folders.
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 # 设置项目名称
 message("AiluEngine generator is set to ${CMAKE_GENERATOR}")
 
@@ -9,6 +11,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED True)
 
 set(AiluBuildPath "${CMAKE_SOURCE_DIR}/.artifacts" CACHE PATH "Root path for built binaries and staged outputs")
 file(TO_CMAKE_PATH "${AiluBuildPath}" AiluBuildPath)
+set(AILU_PLAYER_ARTIFACT_ROOT "${AiluBuildPath}/player" CACHE PATH "Root path for standalone Player outputs")
+file(TO_CMAKE_PATH "${AILU_PLAYER_ARTIFACT_ROOT}" AILU_PLAYER_ARTIFACT_ROOT)
 message(STATUS "AiluBuildPath is set to ${AiluBuildPath}")
 set(AILU_ENGINE_IMPORT_LIB
 	$<$<CONFIG:Debug>:${AiluBuildPath}/out/engine/lib/x64/Debug/Engine_d.lib>
@@ -131,6 +135,7 @@ add_custom_target(ailu_reflection_run
 # 添加engine子目录
 add_subdirectory(AiluMath)
 add_subdirectory(Engine)
+add_subdirectory(Tools)
 
 # Editor plugins are discovered from <AiluRoot>/Plugins.
 if(AILU_BUILD_EDITOR)

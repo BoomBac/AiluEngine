@@ -172,6 +172,7 @@ namespace Ailu
             // Retain upload storage for data versions reused across frame-slot resets.
             void SetPersistentData(const u8 *data, u32 size);
             [[nodiscard]] const BufferDataVersion &CurrentDataVersion() const { return _current_data_version; }
+            [[nodiscard]] const BufferDataVersion *CurrentBufferDataVersion() const override { return &_current_data_version; }
 
         protected:
             virtual bool IsPhysicalResourceCreated() const { return false; }

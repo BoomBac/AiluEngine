@@ -114,6 +114,10 @@ namespace Ailu::Render
     {
     public:
         std::optional<u8> _stencil_reference;
+        CommandDraw *_last_scene_draw = nullptr;
+        Material *_last_scene_material = nullptr;
+        u32 _last_scene_draw_state_version = 0u;
+        u32 _last_scene_command_resources_version = 0u;
         explicit Impl(String name): _name(std::move(name)), _commands(){}
         ~Impl() = default;
 
@@ -249,6 +253,8 @@ namespace Ailu::Render
         void Clear()
         {
             _stencil_reference.reset();
+            _last_scene_draw = nullptr;
+            _last_scene_material = nullptr;
             if (_commands.size() > 0)
             {
                 for (auto &cmd: _commands)
@@ -511,6 +517,26 @@ namespace Ailu::Render
             cmd->_is_scene_primitive_draw = true;
             cmd->_instance_count = instance_count;
             PushMaterialState(cmd, material, variant_override_hash);
+            ++_rendering_states_data.SceneDrawCount;
+            const u32 resource_version = _command_resources_version.load(std::memory_order_relaxed);
+            const auto &state = cmd->_material_draw_state;
+            if (material != nullptr && !_commands.empty() && _commands.back() == _last_scene_draw &&
+                material == _last_scene_material && material->DrawStateVersion() == _last_scene_draw_state_version &&
+                resource_version == _last_scene_command_resources_version)
+            {
+                const auto &previous = _last_scene_draw->_material_draw_state;
+                if (state._shader == previous._shader && state._pass_index == previous._pass_index &&
+                    state._variant_hash == previous._variant_hash && state._is_ready == previous._is_ready &&
+                    state._material_version == previous._material_version && state._stencil_ref == previous._stencil_ref &&
+                    state._binding_layout_version == previous._binding_layout_version &&
+                    state._global_layout_version == previous._global_layout_version &&
+                    state._global_binding_version == previous._global_binding_version)
+                    ++_rendering_states_data.SceneDrawAdjacentStateMatchCount;
+            }
+            _last_scene_draw = cmd;
+            _last_scene_material = material;
+            _last_scene_draw_state_version = material != nullptr ? material->DrawStateVersion() : 0u;
+            _last_scene_command_resources_version = resource_version;
             _commands.push_back(cmd);
         }
         void SetViewport(Rect viewport)

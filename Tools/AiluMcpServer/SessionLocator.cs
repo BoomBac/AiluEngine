@@ -20,7 +20,7 @@ public static class SessionLocator
 {
     /// <summary>
     /// Find the session file. <paramref name="projectPath"/> may be the project
-    /// directory, the project file (.ailuproject / *.json), or null to walk up
+    /// directory, the project file (.ailuproject), or null to walk up
     /// from the current working directory.
     /// </summary>
     public static EditorSession? Find(string? projectPath)
@@ -28,10 +28,14 @@ public static class SessionLocator
         List<DirectoryInfo> candidates = new();
         if (!string.IsNullOrEmpty(projectPath))
         {
-            // Accept both "C:/proj/MyProject" and "C:/proj/MyProject.ailuproject".
+            // Accept either "C:/proj/MyProject" or its .ailuproject descriptor.
             string path = projectPath;
-            if (File.Exists(path))
+            if (!Directory.Exists(path) && Path.HasExtension(path))
+            {
+                if (!Path.GetExtension(path).Equals(".ailuproject", StringComparison.OrdinalIgnoreCase))
+                    return null;
                 path = Path.GetDirectoryName(path) ?? path;
+            }
             var dir = new DirectoryInfo(path);
             while (dir is not null)
             {

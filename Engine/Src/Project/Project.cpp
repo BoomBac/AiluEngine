@@ -21,6 +21,11 @@ namespace Ailu
     bool Project::Load(const WString &project_file_path)
     {
         const WString normalized_project_file = PathUtils::FormatFilePath(project_file_path);
+        if (fs::path(normalized_project_file).extension() != kProjectFileExtension)
+        {
+            LOG_ERROR(L"Project::Load: project descriptor must use the {} extension", kProjectFileExtension);
+            return false;
+        }
         if (!FileManager::Exist(normalized_project_file))
         {
             LOG_ERROR(L"Project::Load: project file {} not exist", normalized_project_file);

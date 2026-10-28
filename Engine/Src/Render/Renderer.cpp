@@ -34,6 +34,7 @@
 
 #include "pch.h"
 #include <chrono>
+#include <unordered_map>
 
 
 
@@ -1335,7 +1336,9 @@ namespace Ailu::Render
     {
         PROFILE_BLOCK_CPU("RenderPrepare.Material")
 
-        auto collect_materials = [this](auto &renderables)
+        // Preserve last-writer behavior if distinct materials share a material-data key.
+        std::unordered_map<u64, const Material *> prepared_materials;
+        auto collect_materials = [this, &prepared_materials](auto &renderables)
         {
             for (auto &renderable : renderables)
             {
@@ -1343,13 +1346,18 @@ namespace Ailu::Render
                 {
                     if (material == nullptr)
                         continue;
-                    if (!_material_data_lut.contains(material->HashCode()))
+                    const u64 material_key = material->HashCode();
+                    auto [prepared, first_use] = prepared_materials.try_emplace(material_key, material.get());
+                    if (!first_use && prepared->second == material.get())
+                        continue;
+                    prepared->second = material.get();
+                    auto [entry, inserted] = _material_data_lut.try_emplace(
+                        material_key, static_cast<u32>(_material_data_cache.size()));
+                    if (inserted)
                     {
-                        const u32 material_index = static_cast<u32>(_material_data_cache.size());
-                        _material_data_lut[material->HashCode()] = material_index;
                         _material_data_cache.push_back(MaterialData());
                     }
-                    FillMaterialData(material.get(), _material_data_cache[_material_data_lut[material->HashCode()]]);
+                    FillMaterialData(material.get(), _material_data_cache[entry->second]);
                 }
             }
         };

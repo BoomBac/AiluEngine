@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTER = ROOT / "Test/BlenderLinkPerformanceExport.py"
 DEFAULT_EDITOR = ROOT / "artifacts/out/editor/bin/x64/debug/Editor.exe"
-DEFAULT_TEMPLATE = ROOT / "Engine/Res/ProjTemplate/empty/empty.json"
+DEFAULT_TEMPLATE = ROOT / "Engine/Res/ProjTemplate/empty/empty.ailuproject"
 SHARED_STATE = (ROOT / "FileAppender_log.txt", ROOT / "imgui.ini", ROOT / "render_graph.dot",
                 ROOT / "render_graph_timeline.dot", ROOT / "Editor/EditorConfig.json",
                 ROOT / "Editor/EngineConfig.json", ROOT / "Editor/Res/UI/main_widget.json",
@@ -244,6 +244,8 @@ def run(args):
         raise FileNotFoundError(f"Blender executable not found: {blender}")
     if not editor.is_file():
         raise FileNotFoundError(f"Editor executable not found: {editor}")
+    if template.suffix.lower() != ".ailuproject":
+        raise ValueError("Project template must use the .ailuproject extension")
     if not template.is_file():
         raise FileNotFoundError(f"Project template not found: {template}")
     source_blend = getattr(args, "source_blend", None)
@@ -272,7 +274,7 @@ def run(args):
     port = find_free_port()
     project_root = stage / "project"
     project_root.mkdir()
-    project = project_root / "validation.json"
+    project = project_root / "validation.ailuproject"
     project_data = json.loads(template.read_text(encoding="utf-8-sig"))
     project_data.update(_project_name="BlenderLinkValidation", _project_guid=str(uuid.uuid4()),
                         _startup_scene="project://scene/empty.almap")

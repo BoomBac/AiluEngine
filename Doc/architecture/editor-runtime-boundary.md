@@ -130,9 +130,11 @@ Editor detects / coordinates
 ### Optional ImGui build capability
 
 `AILU_WITH_IMGUI` controls Engine's ImGui implementation and backends at compile time. Editor builds require it;
-`AILU_BUILD_EDITOR=OFF` permits a runtime-only build. The `player-debug` and `player-release` presets disable both
-Editor and ImGui and use the separate `F:/AiluEngine/artifacts/player` output root, preventing the runtime Engine DLL
-from replacing the Editor DLL. A tooling Player can explicitly configure `AILU_WITH_IMGUI=ON`.
+`AILU_BUILD_EDITOR=OFF` permits a runtime-only build. The Debug `debug` and `player-debug` presets share the
+`F:/AiluEngine/build/debug` CMake tree and one ImGui-enabled Engine target; Player executable/package output remains
+under `F:/AiluEngine/artifacts/player`. Packaged Player initializes `Application` with `kPackagedPlayer`, which skips
+creation of `ImGUILayer` even when the shared Engine includes ImGui support. The Release `player-release` preset remains
+a separate runtime-only configuration with Editor and ImGui disabled, and its Engine DLL is not shared with Editor.
 
 With ImGui disabled, Application does not create its layer or dispatch ImGui input/frame calls, GraphicsContext
 does not initialize its renderer, and WinWindow/DX12 omit backend input and rendering. ImGui, ImPlot, ImGuizmo,

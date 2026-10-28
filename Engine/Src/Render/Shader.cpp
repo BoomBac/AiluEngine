@@ -1741,8 +1741,8 @@ namespace Ailu::Render
                 return;
             entry->_resource = resource->Handle();
             entry->_data_version = {};
-            if (auto *buffer = dynamic_cast<GPUBuffer *>(resource))
-                entry->_data_version = buffer->CurrentDataVersion();
+            if (const auto *data_version = resource->CurrentBufferDataVersion())
+                entry->_data_version = *data_version;
             entry->_resource_type = resource_type;
             entry->_priority = priority;
             entry->_face = static_cast<u16>(params._face);

@@ -352,6 +352,12 @@ namespace Ailu::Render
             u32 _layout_version = 0u;
             u32 _property_data_version = 0u;
             u64 _sampler_revision = 0u;
+            // Sample indices only change with texture sampler state or material sampler settings; keep them
+            // across frame-slot rebuilds instead of re-resolving the descriptor-manager cache every frame.
+            u64 _sampler_indices_revision = static_cast<u64>(-1);
+            u32 _sampler_indices_property_version = 0u;
+            Array<u32, 6> _sampler_indices{};
+            u32 _view_bias_mask = 0u;
             u64 _frame_count = static_cast<u64>(-1);
             PropertyBlockView _block;
         };

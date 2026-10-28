@@ -502,16 +502,21 @@ namespace Ailu::RHI::DX12
                                            const Render::DispatchBindingSnapshot &snapshot)
     {
         const auto it = _dxr_variants.find(snapshot._variant_hash);
-        if (it == _dxr_variants.end() || it->second._state_object == nullptr || !snapshot._is_ready)
+        if (it == _dxr_variants.end() || !it->second._pipeline.IsValid() || !snapshot._is_ready)
             return;
         const auto &variant = it->second;
+        const auto &pipeline = variant._pipeline.Get();
         auto *d3d_cmd = static_cast<D3DCommandBuffer *>(cmd);
         auto *d3dcmd = d3d_cmd->NativeCmdList();
-        d3d_cmd->SetRayTracingPipelineState(variant._state_object.Get());
+        d3d_cmd->SetRayTracingPipelineState(pipeline._state_object.Get());
+        d3d_cmd->RetainPipelineObject(variant._global_root_signature.Get());
+        d3d_cmd->RetainPipelineObject(pipeline._ray_gen_stb.Get());
+        d3d_cmd->RetainPipelineObject(pipeline._miss_stb.Get());
+        d3d_cmd->RetainPipelineObject(pipeline._hit_group_stb.Get());
         d3dcmd->SetComputeRootSignature(variant._global_root_signature.Get());
         if (!BindResources(cmd, snapshot, variant))
             throw HrException(E_INVALIDARG);
-        auto dispatch_desc = variant._dispatch_desc;
+        auto dispatch_desc = pipeline._dispatch_desc;
         dispatch_desc.Width = w;
         dispatch_desc.Height = h;
         dispatch_desc.Depth = depth;
@@ -641,12 +646,8 @@ namespace Ailu::RHI::DX12
 
     const D3D12_DISPATCH_RAYS_DESC& D3DRayTracingShader::GetDispatchDesc(u32 w,u32 h, u32 depth)
     {
-        //_dispatch_desc.RayGenerationShaderRecord.SizeInBytes = _ray_gen_stb->GetDesc().Width;
-        //_dispatch_desc.RayGenerationShaderRecord.StartAddress = _ray_gen_stb->GetGPUVirtualAddress();
-        //_dispatch_desc.MissShaderTable.SizeInBytes = _miss_stb->GetDesc().Width;
-        //_dispatch_desc.MissShaderTable.StartAddress = _miss_stb->GetGPUVirtualAddress();
-        //_dispatch_desc.HitGroupTable.SizeInBytes = _hit_group_stb->GetDesc().Width;
-        //_dispatch_desc.HitGroupTable.StartAddress = _hit_group_stb->GetGPUVirtualAddress();
+        const auto variant = _dxr_variants.find(ActiveVariant());
+        if (variant != _dxr_variants.end()) _dispatch_desc = variant->second._pipeline.Get()._dispatch_desc;
         _dispatch_desc.Width = w;
         _dispatch_desc.Height = h;
         _dispatch_desc.Depth = depth;
@@ -680,41 +681,41 @@ namespace Ailu::RHI::DX12
         _dev = dynamic_cast<D3DContext&>(Render::GraphicsContext::Get()).GetDevice();
         GenerateRootSignature();
         _binding_layout = Render::BuildShaderBindingLayout(_bind_res_infos, _binding_layout_version++);
-        RTPSOBuilder builder;
-
-        auto& lib = builder.SetDXILibrary(_byte_code->GetBufferPointer(), _byte_code->GetBufferSize());
-        lib.AddExport(c_raygenShaderName)
-           .AddExport(c_closestHitShaderName0)
-           .AddExport(c_closestHitShaderName1)
-           .AddExport(c_missShaderName)
-           .AddExport(c_shadowMissShaderName);
-
-        builder.AddHitGroup(c_hitGroupName0, c_closestHitShaderName0)
-            .AddHitGroup(c_hitGroupName1, c_closestHitShaderName1)
-            .AddShaderConfig(kDxrHitAttributeSize, kDxrRayPayloadSize)
-            .SetGlobalRootSignature(_global_root_signature.Get())
-            .SetMaxRecursionDepth(kDxrMaxRecursionDepth);
-
-        _state_object.Attach(builder.Build(_dev));
-        _state_object->SetName(ToWChar(Name()).c_str());
-        BuildShaderTables();
-                // Since each shader table has only one shader record, the stride is same as the size.
-        _dispatch_desc.HitGroupTable.StartAddress = _hit_group_stb->GetGPUVirtualAddress();
-        _dispatch_desc.HitGroupTable.SizeInBytes = _hit_group_stb->GetDesc().Width;
-        _dispatch_desc.HitGroupTable.StrideInBytes = _hit_group_shader_record_size;
-        _dispatch_desc.MissShaderTable.StartAddress = _miss_stb->GetGPUVirtualAddress();
-        _dispatch_desc.MissShaderTable.SizeInBytes = _miss_stb->GetDesc().Width;
-        _dispatch_desc.MissShaderTable.StrideInBytes = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
-        _dispatch_desc.RayGenerationShaderRecord.StartAddress = _ray_gen_stb->GetGPUVirtualAddress();
-        _dispatch_desc.RayGenerationShaderRecord.SizeInBytes = _ray_gen_stb->GetDesc().Width;
         auto &variant = _dxr_variants[variant_hash];
         variant._byte_code = _byte_code;
-        variant._state_object = _state_object;
         variant._global_root_signature = _global_root_signature;
-        variant._ray_gen_stb = _ray_gen_stb;
-        variant._miss_stb = _miss_stb;
-        variant._hit_group_stb = _hit_group_stb;
-        variant._dispatch_desc = _dispatch_desc;
+        ComPtr<ID3D12Device5> device = _dev;
+        const auto byte_code = _byte_code;
+        const auto root_signature = _global_root_signature;
+        const auto debug_name = ToWChar(Name());
+        auto &context = static_cast<D3DContext &>(Render::GraphicsContext::Get());
+        const bool asynchronous = context.IsAsyncPsoCompilationEnabled();
+        auto &compiler = context.GetPsoCompiler();
+        variant._pipeline = compiler.Submit(Render::EPsoCompileType::kRayTracing, [device, byte_code, root_signature, debug_name]
+        {
+            DxrPipeline pipeline;
+            RTPSOBuilder builder;
+            auto &lib = builder.SetDXILibrary(byte_code->GetBufferPointer(), byte_code->GetBufferSize());
+            lib.AddExport(c_raygenShaderName).AddExport(c_closestHitShaderName0).AddExport(c_closestHitShaderName1)
+               .AddExport(c_missShaderName).AddExport(c_shadowMissShaderName);
+            builder.AddHitGroup(c_hitGroupName0, c_closestHitShaderName0)
+                .AddHitGroup(c_hitGroupName1, c_closestHitShaderName1)
+                .AddShaderConfig(kDxrHitAttributeSize, kDxrRayPayloadSize)
+                .SetGlobalRootSignature(root_signature.Get()).SetMaxRecursionDepth(kDxrMaxRecursionDepth);
+            LOG_INFO(L"[PsoCompile] RayTracing begin shader={}", debug_name);
+            pipeline._state_object.Attach(builder.Build(device.Get()));
+            pipeline._state_object->SetName(debug_name.c_str());
+            BuildShaderTables(device.Get(), pipeline);
+            auto &desc = pipeline._dispatch_desc;
+            desc.HitGroupTable = {pipeline._hit_group_stb->GetGPUVirtualAddress(), pipeline._hit_group_stb->GetDesc().Width,
+                                 D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES};
+            desc.MissShaderTable = {pipeline._miss_stb->GetGPUVirtualAddress(), pipeline._miss_stb->GetDesc().Width,
+                                   D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES};
+            desc.RayGenerationShaderRecord = {pipeline._ray_gen_stb->GetGPUVirtualAddress(), pipeline._ray_gen_stb->GetDesc().Width};
+            LOG_INFO(L"[PsoCompile] RayTracing end shader={}", debug_name);
+            return pipeline;
+        }, asynchronous);
+        if (!asynchronous) variant._pipeline.Get();
         variant._has_bindless_texture2d = _has_bindless_texture2d;
         variant._has_bindless_buffer = _has_bindless_buffer;
         variant._has_bindless_rw_texture2d = _has_bindless_rw_texture2d;
@@ -734,9 +735,8 @@ namespace Ailu::RHI::DX12
         ShaderReflectionUtils::AppendLibraryResources(reflection, _bind_res_infos);
     }
 
-    void D3DRayTracingShader::BuildShaderTables()
+    void D3DRayTracingShader::BuildShaderTables(ID3D12Device *dev, DxrPipeline &pipeline)
     {
-        const auto& dev = dynamic_cast<D3DContext&>(Render::GraphicsContext::Get()).GetDevice();
 
         void *rayGenShaderIdentifier;
         void *missShaderIdentifier;
@@ -757,8 +757,11 @@ namespace Ailu::RHI::DX12
         UINT shaderIdentifierSize;
         {
             ComPtr<ID3D12StateObjectProperties> stateObjectProperties;
-            ThrowIfFailed(_state_object.As(&stateObjectProperties));
+            ThrowIfFailed(pipeline._state_object.As(&stateObjectProperties));
             GetShaderIdentifiers(stateObjectProperties.Get());
+            if (rayGenShaderIdentifier == nullptr || missShaderIdentifier == nullptr || shadowMissShaderIdentifier == nullptr ||
+                hitGroupShaderIdentifier0 == nullptr || hitGroupShaderIdentifier1 == nullptr)
+                throw std::runtime_error("DXR pipeline is missing a required shader identifier");
             shaderIdentifierSize = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
         }
 
@@ -768,7 +771,7 @@ namespace Ailu::RHI::DX12
             UINT shaderRecordSize = shaderIdentifierSize;
             ShaderTable rayGenShaderTable(dev, numShaderRecords, shaderRecordSize, L"RayGenShaderTable");
             rayGenShaderTable.push_back(ShaderRecord(rayGenShaderIdentifier, shaderIdentifierSize));
-            _ray_gen_stb = rayGenShaderTable.GetResource();
+            pipeline._ray_gen_stb = rayGenShaderTable.GetResource();
         }
 
         // Miss shader table
@@ -778,18 +781,17 @@ namespace Ailu::RHI::DX12
             ShaderTable missShaderTable(dev, numShaderRecords, shaderRecordSize, L"MissShaderTable");
             missShaderTable.push_back(ShaderRecord(missShaderIdentifier, shaderIdentifierSize));
             missShaderTable.push_back(ShaderRecord(shadowMissShaderIdentifier, shaderIdentifierSize));
-            _miss_stb = missShaderTable.GetResource();
+            pipeline._miss_stb = missShaderTable.GetResource();
         }
 
         // Hit group shader table
         {
             UINT numShaderRecords = 2;
             UINT shaderRecordSize = shaderIdentifierSize;
-            _hit_group_shader_record_size = shaderRecordSize;
             ShaderTable hitGroupShaderTable(dev, numShaderRecords, shaderRecordSize, L"HitGroupShaderTable");
             hitGroupShaderTable.push_back(ShaderRecord(hitGroupShaderIdentifier0, shaderIdentifierSize));
             hitGroupShaderTable.push_back(ShaderRecord(hitGroupShaderIdentifier1, shaderIdentifierSize));
-            _hit_group_stb = hitGroupShaderTable.GetResource();
+            pipeline._hit_group_stb = hitGroupShaderTable.GetResource();
         }
     }
     

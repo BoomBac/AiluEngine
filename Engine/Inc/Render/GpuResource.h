@@ -42,6 +42,7 @@ namespace Ailu::Render
     static_assert(std::is_trivially_copyable_v<GpuResourceHandle>);
 
     class GpuResource;
+    struct BufferDataVersion;
     enum class EGpuResourceSlotState : u8
     {
         kFree,
@@ -243,6 +244,8 @@ namespace Ailu::Render
         void Bind(RHICommandBuffer* rhi_cmd, const BindParams& params);
         u64 GetSize() const {return _mem_size;}
         u64 UploadRevision() const { return _upload_revision.load(std::memory_order_acquire); }
+        // 热路径按绑定逐项查询物化数据版本；用虚函数替代 dynamic_cast<GPUBuffer*>。
+        virtual const BufferDataVersion *CurrentBufferDataVersion() const { return nullptr; }
         GpuResourceHandle Handle() const { return _handle; }
         template<typename tag_t>
         GpuHandle<tag_t> TypedHandle() const { return {_handle._index, _handle._generation}; }

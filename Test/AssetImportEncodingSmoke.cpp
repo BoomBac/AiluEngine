@@ -352,6 +352,14 @@ int main(int argc, char **argv)
                << texture_bytes.size() << "\ttrue\n";
 
         const Path model_source = output / L"model-ascii.fbx";
+        MeshImportSetting mesh_only_setting;
+        mesh_only_setting._is_combine_mesh = true;
+        FbxParser mesh_only_parser;
+        mesh_only_parser.Parser((source_root / L"Engine/Res/breakfast_room/living_room.fbx").wstring(), mesh_only_setting);
+        List<Ref<Render::Mesh>> mesh_only_results;
+        mesh_only_parser.GetMeshes(mesh_only_results);
+        Require(mesh_only_results.size() == 1 && !mesh_only_results.front()->GetCacheMaterials().empty(),
+                "mesh-only FBX import preserves geometry and material slots");
         std::filesystem::copy_file(source_root / L"Engine/Res/WaterTest/Grass_Wildgrass08.FBX", model_source);
         const Path model_unicode = output / L"模型_日本_😀.fbx";
         std::filesystem::copy_file(model_source, model_unicode);

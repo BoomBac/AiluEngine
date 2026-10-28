@@ -135,6 +135,8 @@ namespace Ailu
             //处理节点move/resize/split size
             void HandleNodeResize();
             void ReleaseMouseCapture();
+            void CancelFloatWindow();
+            void CloseFloatWindow(Window *window);
             bool HasMouseCapture() const { return _mouse_interaction != EDockMouseInteraction::kNone; }
             void TryAddFloatNode(Ref<DockNode>& n);
             void TryRemoveFloatNode(DockNode* n);
@@ -192,6 +194,7 @@ namespace Ailu
             Vector2f _main_dock_position = Vector2f::kZero;
             Vector2f _main_dock_size = Vector2f::kZero;
             Vector<DockWindow *> _pending_remove_docks;
+            Vector<Window *> _pending_close_windows;
         };
     }// namespace Editor
 }// namespace Ailu

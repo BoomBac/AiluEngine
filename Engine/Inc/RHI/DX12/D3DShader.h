@@ -8,6 +8,7 @@
 
 #include "Render/RenderConstants.h"
 #include "Render/Shader.h"
+#include "Render/PsoCompiler.h"
 #include "Render/ShaderArtifact.h"
 
 
@@ -419,7 +420,9 @@ namespace Ailu::RHI::DX12
             ComPtr<ID3DBlob> _p_blob = nullptr;
             ComPtr<ID3D12ShaderReflection> _p_c_reflection = nullptr;
             ComPtr<ID3D12RootSignature> _p_sig = nullptr;
-            ComPtr<ID3D12PipelineState> _pso = nullptr;
+            Render::PsoCompileFuture<ComPtr<ID3D12PipelineState>> _pso_future;
+            std::function<void()> _capture_recipe;
+            std::shared_ptr<std::once_flag> _recipe_once = std::make_shared<std::once_flag>();
             Vector<u8> _root_signature_blob;
             bool _has_bindless_texture2d = false;
             bool _has_bindless_buffer = false;
@@ -447,6 +450,8 @@ namespace Ailu::RHI::DX12
         void Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel) final;
         void Bind(RHICommandBuffer *cmd, Render::ComputeShaderKernelId kernel,
                   const Render::ComputeDispatchSnapshot &snapshot) final;
+        Render::EShaderVariantState GetKernelVariantCompilationState(Render::ComputeShaderKernelId kernel,
+                                                                     ShaderVariantHash variant_hash) const final;
         bool GetKernelVariantArtifactFingerprint(Render::ComputeShaderKernelId kernel,
                                                  ShaderVariantHash variant_hash,
                                                  Render::PsoKey &fingerprint) const final;

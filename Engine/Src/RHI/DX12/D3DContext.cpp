@@ -1076,6 +1076,8 @@ namespace Ailu::RHI::DX12
         LoadPipeline();
         log_initialize_stage("load_pipeline");
         _pipeline_cache = MakeScope<D3DPipelineCache>();
+        _pso_compiler = MakeScope<Render::PsoCompiler>(g_engine_config.MaxConcurrentPrewarm);
+        _pso_compiler->SetAsynchronous(g_engine_config._enable_async_pso_compilation);
         _pipeline_cache->Initialize(m_device.Get(), _p_adapter.Get(), Application::GetAppCachePath(),
                                     !g_engine_config._enable_d3d12_debug_layer);
         log_initialize_stage("pipeline_cache");
@@ -1313,6 +1315,15 @@ namespace Ailu::RHI::DX12
     void D3DContext::Destroy()
     {
         if (Application::Get()._is_multi_thread_rendering.load()) _cmd_worker->Stop();
+        if (_pso_compiler != nullptr)
+        {
+            _pso_compiler->Shutdown();
+            const auto stats = _pso_compiler->GetStats();
+            LOG_INFO("[PsoCompile] graphics={} compute={} raytracing={} completed={} failed={} canceled={} max_running={}",
+                     stats._submitted[0], stats._submitted[1], stats._submitted[2], stats._completed,
+                     stats._failed, stats._canceled, stats._max_running);
+            _pso_compiler.reset();
+        }
 
         // Ensure that the GPU is no longer referencing resources that are about to be
         // cleaned up by the destructor.
@@ -1692,8 +1703,16 @@ namespace Ailu::RHI::DX12
         }
     }
 
+    bool D3DContext::IsAsyncPsoCompilationEnabled()
+    {
+        // Reflection/UI owns EngineConfig on the main thread. Native producers only read this atomic snapshot.
+        if (Application::IsMainThread()) _pso_compiler->SetAsynchronous(g_engine_config._enable_async_pso_compilation);
+        return _pso_compiler->IsAsynchronous();
+    }
+
     void D3DContext::Present()
     {
+        IsAsyncPsoCompilationEnabled();
         ++_present_count;
         CollectExternalGpuLifetimes();
         Vector<GfxCommand *> cmds{CommandPool::Get().Alloc<CommandPresent>()};
@@ -1706,6 +1725,7 @@ namespace Ailu::RHI::DX12
 
     void D3DContext::EndFrame()
     {
+        IsAsyncPsoCompilationEnabled();
         CollectExternalGpuLifetimes();
         GpuResourceRegistry::Get().Sync(GetFenceValueGPU());
         GpuResourceRegistry::TakeResolveStats();

@@ -2,6 +2,7 @@
 #ifndef __D3DGFX_PIPELINE_STATE_H__
 #define __D3DGFX_PIPELINE_STATE_H__
 #include <d3dx12.h>
+#include "Render/PsoCompiler.h"
 
 #include "Framework/Common/Hash.hpp"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -117,7 +118,13 @@ namespace Ailu::RHI::DX12
             Ref<const D3DGraphicsShaderSnapshot> snapshot = nullptr);
         D3DGraphicsPipelineState(const Ref<const Render::GraphicsPsoRequest> &request);
         ~D3DGraphicsPipelineState();
-        Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_plstate.Get()}; }
+        bool IsCompilationComplete() const final
+        { return _pso_future.IsReady(); }
+        void WaitForCompilation() const final { _pso_future.Get(); }
+        Render::NativeHandle NativeResource() final
+        {
+            return {Render::RendererAPI::ERenderAPI::kDirectX12, _pso_future.IsReady() ? _pso_future.Get().Get() : nullptr};
+        }
 
     private:
         void BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params) final;
@@ -126,8 +133,9 @@ namespace Ailu::RHI::DX12
 
     private:
         D3D12_GRAPHICS_PIPELINE_STATE_DESC _d3d_pso_desc;
-        ComPtr<ID3D12PipelineState> _p_plstate;
+        Render::PsoCompileFuture<ComPtr<ID3D12PipelineState>> _pso_future;
         ComPtr<ID3D12RootSignature> _p_sig;
+        Array<i16, 5> _global_descriptor_slots{-1, -1, -1, -1, -1};
     };
 }// namespace Ailu::RHI::DX12
 

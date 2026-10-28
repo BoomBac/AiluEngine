@@ -25,6 +25,7 @@ Main thread
 Render thread / render synchronization
 JobSystem workers
 Core::ThreadPool workers
+Native PSO compiler workers
 GPU queues
 ```
 
@@ -129,6 +130,15 @@ frame slot reuse
 ```
 
 “CPU 逻辑已经不再使用”不等于“render thread/GPU 已经不再使用”。
+
+## Native PSO compilation
+
+`D3DContext` owns a bounded `PsoCompiler` worker set for graphics, compute and DXR native creation. It has no global
+singleton and never runs work on a JobSystem waiter or the shared background resource-loading pool. Requests retain
+immutable native inputs; workers do not mutate live Shader containers. Normal prewarm ticks poll futures instead of
+joining. Required rendering may wait for its specific pipeline. Shutdown cancels queued work and joins active calls
+before releasing device/cache state; running driver compilation is not interruptible. See `rhi-dx12.md` for the
+configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
 
 ## GPU synchronization
 

@@ -76,7 +76,10 @@ namespace Ailu
     void Application::LoadEngineConfig()
     {
         JsonArchive ar;
-        ar.Load(s_engine_config_path);
+        const WString &load_path = std::filesystem::exists(s_engine_config_path) || s_engine_config_fallback_path.empty()
+                                       ? s_engine_config_path
+                                       : s_engine_config_fallback_path;
+        ar.Load(load_path);
         const Type *type = EngineConfig::StaticType();
         for (auto &it: type->GetProperties())
             it.Deserialize(&g_engine_config, ar);
@@ -141,9 +144,10 @@ namespace Ailu
     {
         s_app_cache_path = PathUtils::NormalizeDirectoryPath(app_cache_path);
     }
-    void Application::SetEngineConfigPath(const WString &engine_config_path)
+    void Application::SetEngineConfigPath(const WString &engine_config_path, const WString &fallback_path)
     {
         s_engine_config_path = PathUtils::FormatFilePath(engine_config_path);
+        s_engine_config_fallback_path = fallback_path.empty() ? WString{} : PathUtils::FormatFilePath(fallback_path);
     }
     const WString& Application::GetProjectRootPath()
     {

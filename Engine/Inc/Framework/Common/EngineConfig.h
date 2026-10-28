@@ -28,11 +28,15 @@ namespace Ailu
         APROPERTY(Category = "Render")
         bool EnableIncrementalGraphicsBinding;
         APROPERTY(Category = "Render")
+        bool _enable_vsync = true;
+        APROPERTY(Category = "Render")
         bool _enable_compute_skinning;
         APROPERTY(Category = "Render")
         bool CaptureRecipe = true;
         APROPERTY(Category = "Render")
         bool PrewarmRecipe = true;
+        APROPERTY(Category = "Render")
+        bool _enable_async_pso_compilation = true;
         APROPERTY(Category = "Render")
         u32 MaxConcurrentPrewarm = 1u;
         APROPERTY(Category = "Render")

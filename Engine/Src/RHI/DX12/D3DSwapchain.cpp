@@ -6,6 +6,7 @@
 #include "RHI/DX12/D3DContext.h"
 #include "Render/CommandBuffer.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Window.h"
 
@@ -13,6 +14,19 @@
 
 namespace Ailu::RHI::DX12
 {
+    namespace
+    {
+        bool IsTearingSupported()
+        {
+            ComPtr<IDXGIFactory5> factory;
+            BOOL supported = FALSE;
+            return SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) &&
+                   SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &supported,
+                                                          sizeof(supported))) &&
+                   supported != FALSE;
+        }
+    }
+
     D3DSwapchainTexture::D3DSwapchainTexture(D3DSwapchainInitializer &initializer) 
         : SwapchainTexture((u16) initializer._swapchain_desc.Width, (u16) initializer._swapchain_desc.Height, Render::ConvertPixelFormatFormatToRenderTexture(initializer._format))
     {
@@ -85,7 +99,23 @@ namespace Ailu::RHI::DX12
         static std::atomic<bool> s_logged_streamline_present = false;
         if (_is_streamline_proxy && !s_logged_streamline_present.exchange(true))
             LOG_INFO("Streamline: first proxy Present observed.");
-        const HRESULT present_hr = _swapchain->Present(1, 0);
+        const bool vsync_enabled = g_engine_config._enable_vsync;
+        static const bool s_tearing_supported = IsTearingSupported();
+        if (!vsync_enabled && !s_tearing_supported)
+        {
+            static std::atomic<bool> s_logged_tearing_fallback = false;
+            if (!s_logged_tearing_fallback.exchange(true))
+                LOG_WARNING("VSync disabled but DXGI tearing is unavailable; falling back to VSync.");
+        }
+        const bool use_uncapped_present = !vsync_enabled && s_tearing_supported;
+        if (use_uncapped_present)
+        {
+            static std::atomic<bool> s_logged_uncapped = false;
+            if (!s_logged_uncapped.exchange(true))
+                LOG_INFO("VSync disabled: Present interval 0 with tearing.");
+        }
+        const HRESULT present_hr = _swapchain->Present(use_uncapped_present ? 0u : 1u,
+                                                      use_uncapped_present ? DXGI_PRESENT_ALLOW_TEARING : 0u);
         if (FAILED(present_hr))
             static_cast<D3DContext &>(Render::GraphicsContext::Get()).ReportDeviceRemoved(present_hr, "IDXGISwapChain::Present");
         ThrowIfFailed(present_hr);

@@ -11,7 +11,30 @@ An immutable, owned graphics request fixes the key before upload; the DX12 reque
 the native descriptor consumed by creation. Debug upload reconstructs canonical fields from that descriptor
 and checks the request identity. Dirty recording state and published shader revisions trigger request rebuilding.
 Duplicate insertion retains the first published object; old content versions remain owned until manager shutdown.
-Creation remains synchronous; pending-state coordination and fence-based retirement are separate follow-ups.
+Native graphics, compute and DXR creation share a D3DContext-owned `Render::PsoCompiler`. The reflected
+EngineConfig `_enable_async_pso_compilation` switch defaults to true; false executes new requests synchronously.
+The main thread publishes mode changes through an atomic compiler snapshot at frame submission (and direct
+main-thread requests); native producer threads never read the mutable reflected config directly. Pending requests
+keep their chosen execution mode when the switch changes. `MaxConcurrentPrewarm` bounds the
+compiler's dedicated worker count at context initialization (default 1, clamped to 16). Workers are separate from
+JobSystem and the general resource-loading pool: frame waiters cannot steal driver compilation onto the main
+thread, and resource loaders waiting for a required PSO cannot occupy all compiler workers.
+
+Each task owns fixed native inputs and a shared future containing its result or exception. Graphics retain the
+immutable graphics request/snapshots. Compute retain DXIL, root signature and the native cache key; Shader reflection,
+binding maps and variant containers are prepared on the original caller, never mutated by native workers. Compute
+`GetKernelVariantCompilationState` distinguishes prepared metadata from pending/ready/failed native state. DXR tasks
+build subobject descriptors inside the worker and own state-object creation plus shader-table buffers as one result.
+A required draw/dispatch promotes its queued native request ahead of optional prewarm and waits only for its own result; optional prewarm only submits and polls across frames and
+does not skip rendering or substitute an invalid pipeline. Asynchronous native failures propagate on required use;
+graphics publish one terminal failure for all consumers. Compute recipes are captured on successful first binding,
+rather than treating a submitted native request as a successfully used combination.
+
+Graphics manager entries remain Pending until native completion and publish Ready only after checking the future.
+Recorded command buffers retain native PSOs and DXR root signatures/shader-table resources until their submission
+fence has completed, so replacing a Shader's result does not release objects still referenced by GPU work.
+Context teardown stops recording, cancels unstarted compilation, joins active driver calls, then destroys the
+pipeline library/root-signature cache/device. Driver calls already in progress cannot be forcibly canceled.
 
 The DX12 backend also owns an optional machine-local `ID3D12PipelineLibrary` through `D3DPipelineCache`. It is
 initialized after device creation and shut down after GPU idle; Graphics and Compute native PSO creation try the
@@ -37,11 +60,11 @@ variants through the existing Shader path. Missing/changed records are marked st
 PsoKey is diagnostic and is never forced into the current M2/M3 libraries. Startup snapshots and prioritizes Recipe
 records without resolving the entire set synchronously. RenderPipeline advances the manager-owned cursor after joining
 the preceding render frame and before recording the next frame. _max_prewarm_records_per_frame (default 4) bounds resolution
-per frame; MaxConcurrentPrewarm (default 1, capped at 16) bounds joined Graphics native-create batches on the existing
-JobSystem and M2 EnsureReady path. Shader resolution stays on the calling thread. Compute first checks the published
-artifact fingerprint and compiles only absent variants, avoiding replacement of a ready variant still used by GPU work.
-Statistics publish under a short lock outside resolution/native creation; no detached work or second task queue is
-introduced. The built-in critical fallback list remains until Recipe coverage is established. PackageBuilder may
+per frame; native creation is submitted to the common compiler without an immediate join. Shader resolution
+stays on the calling thread. Compute first checks prepared artifact identity and compiles only absent variants,
+avoiding duplicate/replacement requests while native creation is pending. Pending graphics/compute recipes are polled
+on subsequent ticks and count as Ready only after native completion. Statistics publish under a short lock outside
+resolution/native creation. The compiler owns queued/running work and cancels/drains it explicitly at shutdown. The built-in critical fallback list remains until Recipe coverage is established. PackageBuilder may
 validate and stage an optional CPU-only Recipe under `Data/Project/PSO/recipes.bin`, recording its checksum and record
 count in the versioned manifest. Strict-package filtering resolves the Shader asset's authored `_file` reference to
 the existing ShaderCook source URI; asset URI and source URI are distinct identities and are not matched by renaming
@@ -67,7 +90,7 @@ Graphics PSO wrappers retain the snapshots they consume. Compile/preprocess muta
 snapshot readers take a short separate shared lock, so they can retain the previous revision during compilation.
 Failed compile/load restores mutable variant state and leaves the last published snapshot intact. Preprocess
 reindexes matching pass names/keyword sets when indices change. Legacy Shader reference getters remain compatibility
-APIs; concurrent consumers should use the snapshot API. Compute publication is unchanged.
+APIs; concurrent consumers should use the snapshot API. Compute native publication uses the shared-future path described above; graphics Shader snapshot publication remains unchanged.
 
 ## Purpose
 

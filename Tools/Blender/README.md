@@ -141,7 +141,7 @@ Focused regression entry points:
 - `Tools/Blender/tests/test_scene_display.py`: Blender source settings/incremental message and native display reference.
 - `Test/ToneMappingSmoke.cpp` + `Test/AnalyzeToneMappingSmoke.py`: production GPU transforms and Gamma/serialization.
 - `Test/RasterAreaLightAcceptance.py --output <new-directory-below-Editor> --editor <Editor.exe>
-  --project-template <empty.json>` then `Test/AnalyzeRasterAreaLights.py <output>/initial`: independent nine-light
+  --project-template <empty.ailuproject>` then `Test/AnalyzeRasterAreaLights.py <output>/initial`: independent nine-light
   contribution/additivity, shrink/regrow and delete-all checks. Uses a disposable project and restores shared state.
 - `Test/AnalyzeBlenderDisplay.py <native-run> <reference-root> <output>`: source Standard/Gamma against production
   captures. Constant-input GPU checks are separate from observed frame-variation bounds on scene captures.

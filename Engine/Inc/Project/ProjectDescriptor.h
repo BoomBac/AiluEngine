@@ -5,6 +5,8 @@
 
 namespace Ailu
 {
+    inline constexpr const wchar_t *kProjectFileExtension = L".ailuproject";
+
     ASTRUCT()
     struct AILU_API ProjectDescriptor
     {

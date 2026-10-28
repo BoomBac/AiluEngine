@@ -1455,6 +1455,10 @@ namespace Ailu
             if (node == nullptr)
                 return;
 
+            // Tree removal may release the last owning reference before this function finishes.
+            Ref<DockNode> node_ref = node->shared_from_this();
+            CancelFloatWindow();
+            ReleaseMouseCapture();
             SaveWindowPlacement(dock, node);
             Window *own_window = node->_own_window;
             UI::UIManager::Get()->UnRegisterWidget(dock->TitleWidget());
@@ -1493,6 +1497,7 @@ namespace Ailu
                 }
             }
 
+            _focused_node = _focused_window ? FindNodeByWindow(_focused_window) : nullptr;
             CleanupWindowIfEmpty(own_window);
         }
 
@@ -1501,7 +1506,7 @@ namespace Ailu
             DockWindow *target_window = nullptr;
             std::function<bool(DockNode *)> find_window = [&](DockNode *node) -> bool
             {
-                if (node == nullptr)
+                if (node == nullptr || !node->_is_valid)
                     return false;
                 if (node->_type == DockNode::EType::kLeaf && node->_window && node->_window->GetType()->FullName() == type_name)
                 {
@@ -1531,12 +1536,15 @@ namespace Ailu
                 return find_window(node->_left.get()) || find_window(node->_right.get());
             };
 
-            for (DockNode *root : _roots)
+            for (const auto &[window, nodes] : _float_nodes)
             {
-                if (!find_window(root))
-                    continue;
-                RequestFocus(target_window);
-                return true;
+                for (const auto &node : nodes)
+                {
+                    if (!find_window(node.get()))
+                        continue;
+                    RequestFocus(target_window);
+                    return true;
+                }
             }
             return false;
         }
@@ -1589,6 +1597,10 @@ namespace Ailu
         void DockManager::Update(f32 dt)
         {
             PROFILE_BLOCK_CPU("DockManager::Update")
+            Vector<Window *> pending_close_windows = std::move(_pending_close_windows);
+            _pending_close_windows.clear();
+            for (Window *window : pending_close_windows)
+                CloseFloatWindow(window);
             if (!_pending_remove_docks.empty())
             {
                 Vector<DockWindow *> pending_remove_docks = std::move(_pending_remove_docks);
@@ -1616,7 +1628,11 @@ namespace Ailu
             if (_is_any_floating)
             {
                 Vector2f global_pos = Input::GetGlobalMousePos();
-                if (_can_draw_float_preview)
+                if (!_can_draw_float_preview && !Input::IsKeyDown(EKey::kLBUTTON))
+                {
+                    CancelFloatWindow();
+                }
+                else if (_can_draw_float_preview)
                 {
                     OnWindowFloat(false);
                     Window *preview_window = _dock_preview_window ? _dock_preview_window : FindDockPreviewWindow(_float_nodes, global_pos);
@@ -1749,11 +1765,7 @@ namespace Ailu
         {
             if (!_floating_preview_node)
             {
-                _floating_preview_window = nullptr;
-                _is_any_floating = false;
-                _is_float_on_cancel_area = false;
-                _can_draw_float_preview = false;
-                _is_floating_whole_node = false;
+                CancelFloatWindow();
                 return;
             }
             Window *source_window = _floating_preview_node->_own_window;
@@ -1791,17 +1803,18 @@ namespace Ailu
             };
             auto finish_float = [&]()
             {
-                _floating_preview_window = nullptr;
-                _floating_preview_node = nullptr;
-                _is_any_floating = false;
-                _is_float_on_cancel_area = false;
-                _can_draw_float_preview = false;
-                _is_floating_whole_node = false;
+                CancelFloatWindow();
                 CleanupWindowIfEmpty(source_window);
                 LOG_INFO("DockManager::EndFloatWindow: at pos: {}", drop_pos.ToString());
             };
             const bool is_hover_self = _dock_quad_hover_node != nullptr &&
                                        _floating_preview_node->ContainsNode(_dock_quad_hover_node);
+            // A release outside the docking hints must leave the source tree intact.
+            if (_dock_quad_hover_area == EDockArea::kFloat && !is_hover_self)
+            {
+                finish_float();
+                return;
+            }
             if (is_hover_self && !_is_float_on_cancel_area && IsDockedNode(_floating_preview_node))
             {
                 if (_is_floating_whole_node || _floating_preview_node->_type == DockNode::EType::kLeaf)
@@ -1856,8 +1869,6 @@ namespace Ailu
                     {
                         String src_title = _floating_preview_window->GetTitle();
                         String dst_title = _dock_quad_hover_node->_window ? _dock_quad_hover_node->_window->GetTitle() : "null";
-                        if (_dock_quad_hover_area == EDockArea::kFloat)
-                            return;
                         auto t = StaticEnum<EDockArea>();
                         LOG_INFO("Window: {} dock to the {} of {}", src_title, t->GetNameByEnum(_dock_quad_hover_area), dst_title);
                         DetachFromTree(_floating_preview_node);
@@ -2198,6 +2209,20 @@ namespace Ailu
                 InputRouteState::Get().ClearOwner(InputChannel::kMouse, EInputOwner::kEngine);
         }
 
+        void DockManager::CancelFloatWindow()
+        {
+            _floating_preview_window = nullptr;
+            _floating_preview_node = nullptr;
+            _dock_quad_hover_node = nullptr;
+            _dock_preview_window = nullptr;
+            _dock_quad_hover_area = EDockArea::kFloat;
+            _is_any_floating = false;
+            _is_float_on_cancel_area = false;
+            _can_draw_float_preview = false;
+            _is_floating_whole_node = false;
+            _is_float_node_external_window = false;
+        }
+
         static void FindHoverSplitNodes(Ref<DockNode> node, Vector2f pos, DockNode **vertical_out, DockNode **horizontal_out);
 
         void DockManager::OnEvent(Event &e)
@@ -2205,6 +2230,7 @@ namespace Ailu
             if (e.GetEventType() == EEventType::kWindowLostFocus)
             {
                 ReleaseMouseCapture();
+                CancelFloatWindow();
                 return;
             }
 
@@ -2567,13 +2593,19 @@ namespace Ailu
                 _float_nodes.erase(nodes_it);
             }
 
-            Render::GraphicsContext::Get().UnRegisterWindow(window);
             auto window_it = std::find_if(_float_windows.begin(), _float_windows.end(), [window](const Scope<Window> &item) -> bool
                                           { return item.get() == window; });
             if (window_it != _float_windows.end())
             {
+                auto &app = Application::Get();
+                const bool restore_render_thread = app._is_multi_thread_rendering.load();
+                app.SetMultiThreadRendering(false);
+                Render::GraphicsContext::Get().WaitForGpu();
+                Render::GraphicsContext::Get().UnRegisterWindow(window);
                 (*window_it)->SetEventHandler([](Event &) {});
                 _float_windows.erase(window_it);
+                if (restore_render_thread)
+                    app.SetMultiThreadRendering(true);
             }
         }
         void DockManager::UntrackFloatNode(DockNode *n)
@@ -2685,6 +2717,62 @@ namespace Ailu
             }
         }
 
+        void DockManager::CloseFloatWindow(Window *window)
+        {
+            const auto window_it = std::find_if(_float_windows.begin(), _float_windows.end(),
+                                               [window](const Scope<Window> &item) { return item.get() == window; });
+            if (window_it == _float_windows.end())
+                return;
+
+            CancelFloatWindow();
+            ReleaseMouseCapture();
+            std::function<void(DockNode *)> release_node = [&](DockNode *node)
+            {
+                if (node == nullptr)
+                    return;
+                auto release_window = [&](DockWindow *dock)
+                {
+                    if (dock == nullptr)
+                        return;
+                    SaveWindowPlacement(dock, node);
+                    std::erase(_pending_remove_docks, dock);
+                    if (_focused_window == dock)
+                    {
+                        _focused_window = nullptr;
+                        _focused_node = nullptr;
+                    }
+                    UI::UIManager::Get()->UnRegisterWidget(dock->TitleWidget());
+                    UI::UIManager::Get()->UnRegisterWidget(dock->ContentWidget());
+                };
+                if (node->_type == DockNode::EType::kLeaf)
+                    release_window(node->_window.get());
+                else if (node->_type == DockNode::EType::kSplit)
+                {
+                    release_node(node->_left.get());
+                    release_node(node->_right.get());
+                }
+                else if (node->_tab)
+                {
+                    for (const auto &item : *node->_tab)
+                    {
+                        if (auto node_item = std::dynamic_pointer_cast<DockNodeTabItem>(item))
+                            release_node(node_item->Node().get());
+                        else
+                            release_window(item->PrimaryWindow());
+                    }
+                }
+            };
+            auto nodes_it = _float_nodes.find(window);
+            if (nodes_it != _float_nodes.end())
+            {
+                for (const auto &node : nodes_it->second)
+                    release_node(node.get());
+            }
+            std::erase_if(_roots, [window](DockNode *node) { return node->_own_window == window; });
+            _float_nodes.erase(window);
+            CleanupWindowIfEmpty(window);
+        }
+
         void DockManager::WindowEventHandler(Event &e)
         {
             Application::Get().UpdatePlatformEventState(e);
@@ -2696,12 +2784,12 @@ namespace Ailu
                                        { return w->GetNativeWindowPtr() == close_event->_handle; });
                 if (it != _float_windows.end())
                 {
-                    AL_ASSERT(false);
-                    //Render::GraphicsContext::Get().UnRegisterWindow(it->get());
-                    //auto itt = std::find_if(_float_nodes.begin(), _float_nodes.end(), [&](Ref<DockNode> &n) -> bool
-                    //                        { return n->_own_window == it->get(); });
-                    //TryRemoveFloatNode(itt->get());
-                    //_float_windows.erase(it);
+                    Window *window = it->get();
+                    if (std::find(_pending_close_windows.begin(), _pending_close_windows.end(), window) ==
+                        _pending_close_windows.end())
+                        _pending_close_windows.push_back(window);
+                    e.SetHandled();
+                    return;
                 }
             }
             else if (e.GetEventType() == EEventType::kWindowResize)
