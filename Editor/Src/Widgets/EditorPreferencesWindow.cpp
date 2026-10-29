@@ -133,12 +133,12 @@ namespace Ailu::Editor
         auto *page_scroll = _main_split->AddChild<UI::ScrollView>();
         _page_list = page_scroll->AddChild<UI::VerticalBox>();
         _page_list->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        _page_list->SlotPadding() = UI::Padding(4.0f);
+        _page_list->SetPadding(UI::Padding(4.0f));
 
         auto *detail_scroll = _main_split->AddChild<UI::ScrollView>();
         _details_content = detail_scroll->AddChild<UI::VerticalBox>();
         _details_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        _details_content->SlotPadding() = UI::Padding(8.0f);
+        _details_content->SetPadding(UI::Padding(8.0f));
 
         AddPageButton("Output", EPage::kOutput);
         AddPageButton("UI Theme", EPage::kUITheme);

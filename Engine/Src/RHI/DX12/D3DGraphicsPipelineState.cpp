@@ -221,10 +221,13 @@ namespace Ailu::RHI::DX12
             const auto &request = *owned_request;
             const bool hit = cache != nullptr && cache->TryLoadGraphics(request._key, request._native, pso.GetAddressOf());
             const HRESULT result = hit ? S_OK : device->CreateGraphicsPipelineState(&request._native, IID_PPV_ARGS(&pso));
-            if (SUCCEEDED(result) && !hit && cache != nullptr) cache->StoreGraphics(request._key, pso.Get());
+            if (SUCCEEDED(result) && !hit && cache != nullptr) 
+                cache->StoreGraphics(request._key, pso.Get());
+            /*
             LOG_INFO("[PsoCompile] Graphics shader={} pass={} variant={} source={} hr={} ms={}",
                      request._shader_name, request._pass_index, request._variant_hash, hit ? "driver_cache" : "native",
                      static_cast<u32>(result), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+            */
             ThrowIfFailed(result);
             pso->SetName(ToWChar(std::format("{}_{}_{}", request._shader_name, request._pass_index, request._variant_hash)).c_str());
             return pso;

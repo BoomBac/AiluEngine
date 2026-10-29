@@ -505,7 +505,7 @@ namespace
             auto *tree_panel = main_split->AddChild<UI::Border>();
             tree_panel->_bg_color = Color(0.055f, 0.06f, 0.075f, 1.0f);
             tree_panel->Thickness(0.0f);
-            tree_panel->SlotPadding() = Padding(4.0f);
+            tree_panel->SetPadding(Padding(4.0f));
             auto *tree_layout = tree_panel->AddChild<UI::VerticalBox>();
             tree_layout->GetSlotAs<UI::LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
             auto *tree_title = tree_layout->AddChild<UI::Text>("Frame 1234  |  Event Tree");
@@ -518,7 +518,7 @@ namespace
             auto *right_panel = main_split->AddChild<UI::Border>();
             right_panel->_bg_color = Color(0.055f, 0.06f, 0.075f, 1.0f);
             right_panel->Thickness(0.0f);
-            right_panel->SlotPadding() = Padding(0.0f, 2.0f, 0.0f, 0.0f);
+            right_panel->SetPadding(Padding(0.0f, 2.0f, 0.0f, 0.0f));
             auto *right_layout = right_panel->AddChild<UI::VerticalBox>();
             right_layout->GetSlotAs<UI::LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
             auto *event_title = right_layout->AddChild<UI::Text>("Event #--: Select an event");

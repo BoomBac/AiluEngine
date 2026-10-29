@@ -54,11 +54,11 @@ namespace Ailu
             _split_view->SetRatio(0.28f);
 
             _category_box = _split_view->AddChild<UI::VerticalBox>();
-            _category_box->SlotPadding() = UI::Padding(5.0f);
+            _category_box->SetPadding(UI::Padding(5.0f));
             _entry_scroll = _split_view->AddChild<UI::ScrollView>();
             _entry_content = _entry_scroll->AddChild<UI::VerticalBox>();
             _entry_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            _entry_content->SlotPadding() = UI::Padding(6.0f);
+            _entry_content->SetPadding(UI::Padding(6.0f));
 
             BuildEntries();
             BuildCategories();

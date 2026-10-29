@@ -366,6 +366,27 @@ namespace Ailu
         // =========================================================================
         // Data Source
         // =========================================================================
+        void TreeView::PostDeserialize()
+        {
+            _content_box = nullptr;
+            for (auto &child: _children)
+                if ((_content_box = dynamic_cast<VerticalBox *>(child.get())) != nullptr)
+                    break;
+            if (_content_box == nullptr)
+            {
+                _content_box = AddChild<VerticalBox>();
+                _content_box->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
+            }
+            _hovered_row = nullptr;
+            _item_rows.clear();
+            _visible_items.clear();
+            _empty_drop_handler = nullptr;
+            _empty_drop_handler_ref.reset();
+            ScrollView::PostDeserialize();
+            if (_data_source != nullptr)
+                Refresh();
+        }
+
         void TreeView::SetDataSource(ITreeViewDataSource* data_source)
         {
             _data_source = data_source;
@@ -1015,9 +1036,11 @@ namespace Ailu
                 return;
             const Vector4f rect = row->GetArrangeRect();
             const Color color(0.18f, 0.72f, 1.0f, 0.95f);
+            r.PushScissor(GetScrollViewportRect());
             if (_drop_preview_location == ETreeDropLocation::kOnItem)
             {
                 r.DrawBox(rect.xy, rect.zw, 2.0f, color, -0.5f);
+                r.PopScissor();
                 return;
             }
             const f32 y = _drop_preview_location == ETreeDropLocation::kBeforeItem ? rect.y : rect.y + rect.w;
@@ -1025,6 +1048,7 @@ namespace Ailu
             brush._type = EUIBrushType::kColor;
             brush._tint = color;
             r.DrawQuad({rect.x + 4.0f, y - 1.5f, std::max(0.0f, rect.z - 8.0f), 3.0f}, brush, -0.5f);
+            r.PopScissor();
         }
 
     }// namespace UI

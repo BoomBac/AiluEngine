@@ -266,7 +266,7 @@ namespace Ailu
         void AudioClipEditor::BuildToolbar(UI::HorizontalBox *toolbar)
         {
             AddAssetMenu(toolbar);
-            toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+            toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
 
             auto *save_button = toolbar->AddChild<UI::Button>("Save");
             save_button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
@@ -294,7 +294,7 @@ namespace Ailu
 
         void AudioClipEditor::BuildInfoPanel(UI::VerticalBox *panel)
         {
-            panel->SlotPadding() = UI::Padding(4.0f);
+            panel->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(panel, "Asset Info");
 
             auto add_text_row = [panel](const String &label, UI::Text *&out) {
@@ -318,7 +318,7 @@ namespace Ailu
 
         void AudioClipEditor::BuildImportPanel(UI::VerticalBox *panel)
         {
-            panel->SlotPadding() = UI::Padding(4.0f);
+            panel->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(panel, "Import Settings");
 
             auto *load_row = AddPropertyRow(panel, "Load Mode");

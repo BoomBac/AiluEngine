@@ -100,6 +100,7 @@ namespace Ailu
             CanvasSlot &Size(const Vector2f &size);
             CanvasSlot &Position(const Vector2f &position);
             CanvasSlot &Anchor(const Vector2f &anchor);
+            CanvasSlot &UseAnchorLayout(bool enabled);
             CanvasSlot &SizeToContent(bool value);
             CanvasSlot &Alignment(EAlignment horizontal, EAlignment vertical);
             APROPERTY()
@@ -112,6 +113,8 @@ namespace Ailu
             EAlignment _alignment_h = EAlignment::kLeft;
             APROPERTY()
             EAlignment _alignment_v = EAlignment::kCenter;
+            APROPERTY()
+            bool _use_anchor_layout = false;
         };
 
         ACLASS()
@@ -132,6 +135,10 @@ namespace Ailu
             f32 _fill_rate = 1.0f;
             APROPERTY()
             EAlignment _cross_align = EAlignment::kCenter;
+            APROPERTY()
+            bool _use_border_alignment = false;
+        protected:
+            void OnPropertyChanged(const PropertyInfo &prop) override;
         };
     }// namespace UI
 }// namespace Ailu

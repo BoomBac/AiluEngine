@@ -72,6 +72,16 @@ namespace Ailu
             if (NearbyEqual(_anchor, anchor))
                 return *this;
             _anchor = anchor;
+            _use_anchor_layout = true;
+            InvalidateLayout();
+            return *this;
+        }
+
+        CanvasSlot &CanvasSlot::UseAnchorLayout(bool enabled)
+        {
+            if (_use_anchor_layout == enabled)
+                return *this;
+            _use_anchor_layout = enabled;
             InvalidateLayout();
             return *this;
         }
@@ -87,10 +97,11 @@ namespace Ailu
 
         CanvasSlot &CanvasSlot::Alignment(EAlignment horizontal, EAlignment vertical)
         {
-            if (_alignment_h == horizontal && _alignment_v == vertical)
+            if (_alignment_h == horizontal && _alignment_v == vertical && _use_anchor_layout)
                 return *this;
             _alignment_h = horizontal;
             _alignment_v = vertical;
+            _use_anchor_layout = true;
             InvalidateLayout();
             return *this;
         }
@@ -129,11 +140,19 @@ namespace Ailu
 
         LinearSlot &LinearSlot::CrossAlignment(EAlignment alignment)
         {
-            if (_cross_align == alignment)
+            if (_cross_align == alignment && _use_border_alignment)
                 return *this;
             _cross_align = alignment;
+            _use_border_alignment = true;
             InvalidateLayout();
             return *this;
+        }
+
+        void LinearSlot::OnPropertyChanged(const PropertyInfo &prop)
+        {
+            if (prop.Name() == "_cross_align")
+                _use_border_alignment = true;
+            UISlot::OnPropertyChanged(prop);
         }
     }// namespace UI
 }// namespace Ailu

@@ -39,17 +39,18 @@ namespace Ailu::RHI::DX12
                 [device, cache, bytecode, signature, key, source = std::move(source), kernel = std::move(kernel), variant]
             {
                 const auto begin = std::chrono::steady_clock::now();
-                LOG_INFO(L"[PsoCompile] Compute begin shader={} kernel={} variant={}", source, ToWChar(kernel), variant);
+                //LOG_INFO(L"[PsoCompile] Compute begin shader={} kernel={} variant={}", source, ToWChar(kernel), variant);
                 D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
                 desc.pRootSignature = signature.Get();
                 desc.CS = {bytecode->GetBufferPointer(), bytecode->GetBufferSize()};
                 ComPtr<ID3D12PipelineState> pso;
                 const bool hit = cache != nullptr && cache->TryLoadCompute(key, desc, pso.GetAddressOf());
                 const HRESULT result = hit ? S_OK : device->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso));
-                if (SUCCEEDED(result) && !hit && cache != nullptr) cache->StoreCompute(key, pso.Get());
-                LOG_INFO(L"[PsoCompile] Compute end shader={} kernel={} variant={} source={} ms={} hr={}",
-                         source, ToWChar(kernel), variant, hit ? L"driver_cache" : L"native",
-                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(), static_cast<u32>(result));
+                if (SUCCEEDED(result) && !hit && cache != nullptr) 
+                    cache->StoreCompute(key, pso.Get());
+                // LOG_INFO(L"[PsoCompile] Compute end shader={} kernel={} variant={} source={} ms={} hr={}",
+                //          source, ToWChar(kernel), variant, hit ? L"driver_cache" : L"native",
+                //          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count(), static_cast<u32>(result));
                 ThrowIfFailed(result);
                 return pso;
             }, asynchronous);

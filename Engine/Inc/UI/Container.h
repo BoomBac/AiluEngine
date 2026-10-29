@@ -97,7 +97,7 @@ namespace Ailu
             void PreUpdate(f32 dt) override;
             void SetViewportHeight(f32 height) { GetSlot()->Size({GetSlot()->_size.x, height}); }
             void SetViewportWidth(f32 w) { GetSlot()->Size({w, GetSlot()->_size.y}); }
-            void ResetScrollOffset() { _current_offset = Vector2f::kZero; _target_offset = Vector2f::kZero; InvalidateLayout(); }
+            void ResetScrollOffset();
             /// 内容真正可用的视口尺寸（扣掉滚动条占位）。外部做内容布局时用它，而不是 GetContentRect().zw。
             Vector2f GetViewportSize() const { return GetScrollViewportSize(); }
             Vector2f MeasureDesiredSize() override;
@@ -117,7 +117,9 @@ namespace Ailu
             bool HasVerticalBar() const;
             bool HasHorizontalBar() const;
             Vector2f GetScrollViewportSize() const;
+            Vector4f GetScrollViewportRect() const;
             void UpdateScrollBarVisibility();
+            Vector2f GetChildLayoutOffset() const override { return _current_offset; }
             Vector4f CalculateVerticalBarRect() const;
             Vector4f CalculateHorizontalBarRect() const;
         protected:
@@ -166,6 +168,7 @@ namespace Ailu
         protected:
             APROPERTY()
             bool _is_size_to_content = false;// If true, the list will resize to fit its content
+            void PostDeserialize() override;
             void RenderImpl(UIRenderer &r) final override;
             void ResolveStyle(const UIStyleContext &context) override;
         private:
@@ -218,6 +221,7 @@ namespace Ailu
 
             Vector2f MeasureDesiredSize() final;
         private:
+            void CreateContent();
             void RenderImpl(UIRenderer &r) final;
             void PostDeserialize() final;
             UIElement *HitTest(Vector2f pos) final;

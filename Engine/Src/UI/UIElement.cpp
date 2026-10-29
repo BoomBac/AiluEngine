@@ -321,7 +321,7 @@ namespace Ailu
         }
         void UIElement::OnEvent(UIEvent &e)
         {
-            if (!IsInteractiveEnabled() || !IsStateVisible() || !WantsMouseEvents())
+            if (!_is_visible || !IsInteractiveEnabled() || !IsStateVisible() || !WantsMouseEvents())
                 return;// 不可交互控件直接忽略
             if (e._is_handled)
                 return;
@@ -442,8 +442,8 @@ namespace Ailu
             Vector4f new_content_rect = new_arrange_rect;
             new_content_rect.x += _padding._l;
             new_content_rect.y += _padding._t;
-            new_content_rect.z -= (_padding._l + _padding._r);
-            new_content_rect.w -= (_padding._t + _padding._b);
+            new_content_rect.z = std::max(0.0f, new_content_rect.z - (_padding._l + _padding._r));
+            new_content_rect.w = std::max(0.0f, new_content_rect.w - (_padding._t + _padding._b));
             const bool is_layout_changed = !NearbyEqual(_arrange_rect, new_arrange_rect) || !NearbyEqual(_content_rect, new_content_rect);
             if (!is_layout_changed && !_is_layout_dirty && !_is_transf_dirty)
                 return;
@@ -500,9 +500,15 @@ namespace Ailu
 
         void UIElement::SetVisible(bool visible)
         {
-            if (_is_visible == visible)
+            SetVisibility(visible ? EVisibility::kVisible : EVisibility::kHide);
+        }
+        void UIElement::SetVisibility(EVisibility visibility)
+        {
+            const bool visible = visibility == EVisibility::kVisible;
+            if (_is_visible == visible && _visibility == visibility)
                 return;
             _is_visible = visible;
+            _visibility = visibility;
             InvalidateHierarchy();
         }
         bool UIElement::IsVisible() const
@@ -514,9 +520,17 @@ namespace Ailu
             Vector4f rect = _abs_rect;
             rect.x += _padding._l * _scale.x;
             rect.y += _padding._t * _scale.y;
-            rect.z -= (_padding._l + _padding._r) * _scale.x;
-            rect.w -= (_padding._t + _padding._b) * _scale.y;
+            rect.z = std::max(0.0f, rect.z - (_padding._l + _padding._r) * _scale.x);
+            rect.w = std::max(0.0f, rect.w - (_padding._t + _padding._b) * _scale.y);
             return rect;
+        }
+        void UIElement::SetPadding(const Padding &padding)
+        {
+            if (_padding == padding)
+                return;
+            _padding = padding;
+            InvalidateLayout();
+            Arrange(_arrange_rect);
         }
         void UIElement::SetDepth(f32 depth)
         {
@@ -647,6 +661,7 @@ namespace Ailu
                 sar->EndArray();
                 sar->EndObject();
             }
+            _is_visible = (_visibility == EVisibility::kVisible);
             RestorePropertyVisualOverrides();
             PostDeserialize();
         }
@@ -919,6 +934,8 @@ namespace Ailu
         Matrix4x4f UIElement::CalculateWorldMatrix(bool is_exclude_self_offset) const
         {
             Math::Transform2D tmp = _transform;
+            if (_parent)
+                tmp._position.xy += _parent->GetChildLayoutOffset();
             if (!is_exclude_self_offset)
                 tmp._position.xy += _arrange_rect.xy;
             Matrix4x4f mat = Math::Transform2D::ToMatrix(tmp);

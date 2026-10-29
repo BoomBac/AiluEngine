@@ -98,7 +98,7 @@ namespace Ailu::Editor
         right_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *right = right_scroll->AddChild<UI::VerticalBox>();
         right->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        right->SlotPadding() = UI::Padding(5.0f);
+        right->SetPadding(UI::Padding(5.0f));
         BuildInfoPanel(right);
         BuildImportPanel(right);
     }

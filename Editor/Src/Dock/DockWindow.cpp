@@ -576,7 +576,7 @@ namespace Ailu
             bg->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill).Size({tab_width, DockWindow::kTitleBarHeight});
             auto *title = bg->AddChild<UI::Text>();
             title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill);
-            title->SlotPadding() = UI::Padding(5.0f, 0.0f, 5.0f, 0.0f);
+            title->SetPadding(UI::Padding(5.0f, 0.0f, 5.0f, 0.0f));
             title->_color = g_editor_style._tab_text_color;
             title->InvalidateLayout();
             title->SetText(item->GetTitle());

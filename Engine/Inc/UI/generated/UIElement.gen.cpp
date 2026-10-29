@@ -223,6 +223,7 @@ initializer._full_name = "Ailu::UI::EVisibility";
 initializer._size = sizeof(Ailu::UI::EVisibility);
 initializer._str_to_enum_lut["kVisible"] = 0;
 initializer._str_to_enum_lut["kHide"] = 1;
+initializer._str_to_enum_lut["kCollapsed"] = 2;
 s_enum_type_EVisibility = std::make_unique<Ailu::Enum>(initializer);
 Ailu::Enum::RegisterEnum(s_enum_type_EVisibility.get());
 }

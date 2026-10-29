@@ -255,7 +255,7 @@ namespace Ailu
             popup_style.SetBorderColor(Color(0.28f, 0.31f, 0.35f, 1.0f));
             popup_style.SetBorderWidth(1.0f);
             popup_style.SetCornerRadius(10.0f);
-            popup->SlotPadding() = Padding(kPopupPadding);
+            popup->SetPadding(Padding(kPopupPadding));
 
             auto *content = popup->AddChild<VerticalBox>();
             content->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);

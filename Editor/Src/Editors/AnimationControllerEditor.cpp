@@ -143,7 +143,7 @@ namespace Ailu
             auto *toolbar = root->AddChild<UI::HorizontalBox>();
             toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, kToolbarHeight));
-            toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+            toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
             AddAssetMenu(toolbar);
             auto add_button = [toolbar](const String &text, f32 width)
             {
@@ -176,7 +176,7 @@ namespace Ailu
             left_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *left = left_scroll->AddChild<UI::VerticalBox>();
             left->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            left->SlotPadding() = UI::Padding(5.0f);
+            left->SetPadding(UI::Padding(5.0f));
             AddSectionTitle(left, "Parameters");
             _parameters_root = left->AddChild<UI::VerticalBox>();
             _parameters_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
@@ -206,7 +206,7 @@ namespace Ailu
             inspector_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _details_root = inspector_scroll->AddChild<UI::VerticalBox>();
             _details_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            _details_root->SlotPadding() = UI::Padding(6.0f);
+            _details_root->SetPadding(UI::Padding(6.0f));
             _transitions_root = nullptr;
         }
 
@@ -724,7 +724,7 @@ namespace Ailu
 
             _transitions_root = _details_root->AddChild<UI::VerticalBox>();
             _transitions_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            _transitions_root->SlotPadding() = UI::Padding(0.0f, 8.0f, 0.0f, 0.0f);
+            _transitions_root->SetPadding(UI::Padding(0.0f, 8.0f, 0.0f, 0.0f));
             RefreshTransitions();
         }
 

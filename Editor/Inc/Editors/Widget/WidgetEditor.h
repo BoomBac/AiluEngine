@@ -77,9 +77,10 @@ namespace Ailu
             void OnPropertyChanging(const PropertyInfo &property, void *instance, UI::UIElement *owner);
             void OnPropertyChanged(const PropertyInfo &property, void *instance, UI::UIElement *owner);
             void FlushPendingPropertyEdit();
-            void ApplyCanvasEdit(UI::UIElement *element, Vector2f position, Vector2f size, bool size_to_content, Vector2f anchor);
+            void ApplyCanvasEdit(UI::UIElement *element, Vector2f position, Vector2f size, bool size_to_content,
+                                 Vector2f anchor, bool use_anchor_layout);
             void CommitCanvasEdit(UI::UIElement *element, Vector2f before_position, Vector2f before_size,
-                                  bool before_size_to_content, Vector2f before_anchor);
+                                  bool before_size_to_content, Vector2f before_anchor, bool before_anchor_layout);
             void RefreshPendingCanvasEdit();
             void CommitPropertyEdit(UI::UIElement *element, const String &property_name, bool is_slot, String before,
                                     String after);

@@ -180,7 +180,7 @@ namespace Ailu
             root->GetSlot()->Size({kMenuWidth, kMenuHeight});
             root->Thickness(1.0f);
             root->CornerRadius(4.0f);
-            root->SlotPadding() = UI::Padding(5.0f);
+            root->SetPadding(UI::Padding(5.0f));
             root->_bg_color = Color(0.095f, 0.10f, 0.11f, 0.98f);
             root->_border_color = Color(0.45f, 0.50f, 0.56f, 0.85f);
 

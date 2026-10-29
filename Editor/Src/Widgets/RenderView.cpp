@@ -178,7 +178,7 @@ namespace Ailu
         {
             _view_canvas = _content_root->AddChild<UI::Canvas>();
             _view_canvas->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed);
-            _view_canvas->SlotPadding() = UI::Padding(_content_root->Thickness());
+            _view_canvas->SetPadding(UI::Padding(_content_root->Thickness()));
             _view_canvas->InvalidateLayout();
             _source = _view_canvas->AddChild<UI::Image>();
             _source->GetSlotAs<UI::CanvasSlot>().Position(Vector2f::kZero).Size(_size);
@@ -644,7 +644,7 @@ namespace Ailu
             _scene_toolbar_bg->GetSlotAs<UI::CanvasSlot>().Position({kSceneToolbarLeft, kSceneToolbarTop});
 
             _scene_toolbar = _scene_toolbar_bg->AddChild<UI::HorizontalBox>();
-            _scene_toolbar->SlotPadding() = UI::Padding(6.0f, 3.0f, 6.0f, 3.0f);
+            _scene_toolbar->SetPadding(UI::Padding(6.0f, 3.0f, 6.0f, 3.0f));
             _scene_toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
             _btn_2d = _scene_toolbar->AddChild<UI::Button>("2D");
@@ -777,7 +777,7 @@ namespace Ailu
             scroll_style.SetFocused(transparent_scroll_visual);
             scroll_style.SetDisabled(transparent_scroll_visual);
             auto *content = settings_scroll->AddChild<UI::VerticalBox>();
-            content->SlotPadding() = UI::Padding(10.0f, 8.0f, 10.0f, 8.0f);
+            content->SetPadding(UI::Padding(10.0f, 8.0f, 10.0f, 8.0f));
             content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
             auto *title = content->AddChild<UI::Text>("Scene Camera");
             title->FontSize(15.0f);
@@ -1734,7 +1734,7 @@ namespace Ailu
             _left_preview->GetSlot()->Size({0.0f, 0.0f});
             _right_menu = _split_view->AddChild<UI::VerticalBox>();
             _right_menu->GetSlot()->Size({100.0f, 100.0f});
-            _right_menu->SlotPadding() = UI::Padding(_content_root->Thickness());
+            _right_menu->SetPadding(UI::Padding(_content_root->Thickness()));
             _right_menu->InvalidateLayout();
             _pass = AL_NEW_TAG(EMemoryTag::kEditor, Render::VolumeTexturePreviewPass);
             _orbit_controller.SetDistanceLimits(0.5f, 100.0f);

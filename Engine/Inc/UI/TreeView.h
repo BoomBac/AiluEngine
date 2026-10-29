@@ -136,6 +136,7 @@ namespace Ailu
 
         protected:
             void RenderImpl(UIRenderer& r) override;
+            void PostDeserialize() override;
 
         private:
             void ResolveStyle(const UIStyleContext &context) override;

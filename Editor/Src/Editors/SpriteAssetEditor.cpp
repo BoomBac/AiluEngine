@@ -813,7 +813,7 @@ namespace Ailu
             root->GetSlot()->Size(Vector2f(260.0f, 190.0f));
             root->Thickness(1.0f);
             root->CornerRadius(4.0f);
-            root->SlotPadding() = UI::Padding(6.0f);
+            root->SetPadding(UI::Padding(6.0f));
             root->_bg_color = Color(0.095f, 0.10f, 0.11f, 0.98f);
             root->_border_color = Color(0.45f, 0.50f, 0.56f, 0.85f);
             auto *layout = root->AddChild<UI::VerticalBox>();
@@ -1263,7 +1263,7 @@ namespace Ailu
         void SpriteAssetEditor::BuildToolbar(UI::HorizontalBox* toolbar)
         {
             AddAssetMenu(toolbar);
-            toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+            toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
 
             _btn_apply = toolbar->AddChild<UI::Button>("Save");
             _btn_apply->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(56.0f, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 2.0f, 0.0f));
@@ -1380,7 +1380,7 @@ namespace Ailu
         // =====================================================================
         void SpriteAssetEditor::BuildLeftPanel(UI::VerticalBox* left)
         {
-            left->SlotPadding() = UI::Padding(4.0f);
+            left->SetPadding(UI::Padding(4.0f));
 
             AddSectionTitle(left, "Asset Info");
             _txt_asset_name = left->AddChild<UI::Text>("-");
@@ -1484,7 +1484,7 @@ namespace Ailu
         // =====================================================================
         void SpriteAssetEditor::BuildRightPanel(UI::VerticalBox* right)
         {
-            right->SlotPadding() = UI::Padding(4.0f);
+            right->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(right, "Sprite");
             _txt_multi_selection_notice = right->AddChild<UI::Text>("Multiple selection editing is not supported.");
             _txt_multi_selection_notice->_color = Color(1.0f, 0.75f, 0.25f, 1.0f);
@@ -1545,7 +1545,7 @@ namespace Ailu
                 root->GetSlot()->Size({kPopupWidth, kPopupHeight});
                 root->Thickness(1.0f);
                 root->CornerRadius(4.0f);
-                root->SlotPadding() = UI::Padding(5.0f);
+                root->SetPadding(UI::Padding(5.0f));
                 root->_bg_color = Color(0.095f, 0.10f, 0.11f, 0.98f);
                 root->_border_color = Color(0.45f, 0.50f, 0.56f, 0.85f);
 
@@ -1804,7 +1804,7 @@ namespace Ailu
         // =====================================================================
         void SpriteAssetEditor::BuildStatusBar(UI::HorizontalBox* status_bar)
         {
-            status_bar->SlotPadding() = UI::Padding(6.0f, 2.0f, 6.0f, 2.0f);
+            status_bar->SetPadding(UI::Padding(6.0f, 2.0f, 6.0f, 2.0f));
             auto* border = dynamic_cast<UI::Border*>(status_bar->GetParent());
             if (border) { border->_bg_color = Color(0.14f, 0.15f, 0.16f, 1.0f); border->Thickness(Vector4f(0.0f, 1.0f, 0.0f, 0.0f)); border->_border_color = Color(0.25f, 0.26f, 0.28f, 1.0f); }
             _status_text = status_bar->AddChild<UI::Text>("Ready");

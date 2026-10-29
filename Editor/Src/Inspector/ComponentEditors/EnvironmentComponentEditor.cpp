@@ -98,7 +98,7 @@ namespace Ailu::Editor
         auto *preview_panel = context._content->AddChild<UI::CollapsibleView>("Scene Preview");
         preview_panel->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         auto *preview_content = static_cast<UI::VerticalBox *>(preview_panel->GetContent()->AddChild<UI::VerticalBox>());
-        preview_content->SlotPadding() = UI::Padding(2.0f, 2.0f, 2.0f, 2.0f);
+        preview_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
 
         auto *preview_source = AddDropdownRow(preview_content, "Texture", {"Original", "IBL Diffuse", "IBL Specular"});
         preview_source->SetSelectedIndex(std::clamp(component->_src_type, 0, 2), false);

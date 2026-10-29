@@ -194,7 +194,7 @@ namespace Ailu::Editor
         scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *right = scroll->AddChild<UI::VerticalBox>();
         right->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        right->SlotPadding() = UI::Padding(5.0f);
+        right->SetPadding(UI::Padding(5.0f));
         BuildInfoPanel(right);
         AssetEditorLayout::AddSectionTitle(right, "Shader Properties");
         _property_root = right->AddChild<UI::VerticalBox>();

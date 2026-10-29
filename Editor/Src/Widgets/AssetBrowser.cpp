@@ -199,10 +199,10 @@ namespace Ailu
         {
             _sv = _content_root->AddChild<UI::SplitView>();
             _sv->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            _sv->SlotPadding() = UI::Padding(_content_root->Thickness());
+            _sv->SetPadding(UI::Padding(_content_root->Thickness()));
             _sv->InvalidateLayout();
             auto left = _sv->AddChild<UI::VerticalBox>();
-            left->SlotPadding() = UI::Padding(2.0f);
+            left->SetPadding(UI::Padding(2.0f));
             left->InvalidateLayout();
             _directory_tree_data_source = AL_NEW_TAG(EMemoryTag::kEditor, DirectoryTreeDataSource);
             _directory_tree = left->AddChild<UI::TreeView>();
@@ -228,7 +228,7 @@ namespace Ailu
             });
 
             _right = _sv->AddChild<UI::VerticalBox>();
-            _right->SlotPadding() = UI::Padding(2.0f, 2.0f, 0.0f, 0.0f);
+            _right->SetPadding(UI::Padding(2.0f, 2.0f, 0.0f, 0.0f));
             _right->InvalidateLayout();
             _on_size_change += [this](Vector2f new_size)
             {
@@ -306,7 +306,7 @@ namespace Ailu
                 .Size({0.0f, 20.0f});
             _selected_path_title->_color = Colors::kGray;
             _selected_path_title->_horizontal_align = EAlignment::kLeft;
-            _selected_path_title->SlotPadding() = UI::Padding(4.0f, 0.0f, 4.0f, 0.0f);
+            _selected_path_title->SetPadding(UI::Padding(4.0f, 0.0f, 4.0f, 0.0f));
             auto slider = _right->AddChild<UI::Slider>();
             slider->_range = {50.0f, 200.0f};
             slider->SetValue(64.0f);
@@ -511,7 +511,7 @@ namespace Ailu
             if (_is_list_view)
             {
                 auto hb = MakeRef<UI::HorizontalBox>();
-                hb->SlotPadding() = UI::Padding(2.0f);
+                hb->SetPadding(UI::Padding(2.0f));
                 hb->InvalidateLayout();
                 icon = hb->AddChild<UI::Image>();
                 icon->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
@@ -520,14 +520,14 @@ namespace Ailu
                 text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                         .Size({0.0f, kListRowHeight}).FillRate(1.0f).CrossAlignment(UI::EAlignment::kFill);
                 text->_horizontal_align = UI::EAlignment::kLeft;
-                text->SlotPadding() = UI::Padding(kListTextLeftPadding + (is_sub_asset ? 12.0f : 0.0f), 0.0f,
-                                                  kListTextLeftPadding, 0.0f);
+                text->SetPadding(UI::Padding(kListTextLeftPadding + (is_sub_asset ? 12.0f : 0.0f), 0.0f,
+                                             kListTextLeftPadding, 0.0f));
                 canvas->AddChild(hb);
             }
             else
             {
                 auto vb = MakeRef<UI::VerticalBox>();
-                vb->SlotPadding() = UI::Padding(kIconCellPadding);
+                vb->SetPadding(UI::Padding(kIconCellPadding));
                 vb->InvalidateLayout();
                 icon = vb->AddChild<UI::Image>();
                 icon->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
@@ -544,7 +544,7 @@ namespace Ailu
             text->SetText(display_name);
             text->_vertical_align = UI::EAlignment::kCenter;
             if (!_is_list_view)
-                text->SlotPadding() = UI::Padding(kListTextLeftPadding, 0.0f, kListTextLeftPadding, 0.0f);
+                text->SetPadding(UI::Padding(kListTextLeftPadding, 0.0f, kListTextLeftPadding, 0.0f));
             text->InvalidateLayout();
             text->FontSize(14.0f);
             return std::make_tuple(root, icon, text);

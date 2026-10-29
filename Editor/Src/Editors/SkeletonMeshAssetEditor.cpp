@@ -231,7 +231,7 @@ namespace Ailu::Editor
         info_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *info = info_scroll->AddChild<UI::VerticalBox>();
         info->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        info->SlotPadding() = UI::Padding(5.0f);
+        info->SetPadding(UI::Padding(5.0f));
         BuildInfoPanel(info);
     }
 

@@ -232,7 +232,7 @@ namespace Ailu
             root->SetStyleId("Popup");
             root->GetSlot()->Size({size.x, size.y});
             root->Thickness(1.0f);
-            root->SlotPadding() = UI::Padding(1.0f);
+            root->SetPadding(UI::Padding(1.0f));
             root->InvalidateLayout();
             root->_bg_color = {0.12f, 0.12f, 0.12f, 0.96f};
             root->_border_color = Colors::kWhite;

@@ -22,6 +22,7 @@
             "_size_to_content": false,
             "_alignment_h": "kLeft",
             "_alignment_v": "kCenter",
+            "_use_anchor_layout": false,
             "_margin": [0.0, 0.0, 0.0, 0.0],
             "_size": [100.0, 100.0],
             "_name": "object_7083",

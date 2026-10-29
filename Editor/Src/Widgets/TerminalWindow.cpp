@@ -443,7 +443,7 @@ namespace Ailu::Editor
         for (u32 index = 0u; index < _completion_items.size(); ++index)
         {
             auto item = MakeRef<UI::HorizontalBox>();
-            item->SlotPadding() = UI::Padding(6.0f, 2.0f, 6.0f, 2.0f);
+            item->SetPadding(UI::Padding(6.0f, 2.0f, 6.0f, 2.0f));
             auto *label = item->AddChild<UI::Text>(_completion_items[index]);
             label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             label->_horizontal_align = UI::EAlignment::kLeft;

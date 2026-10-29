@@ -20,6 +20,7 @@
 | Texture sampling | `texture-sampling.md` | `SamplerDesc`, `Texture`, `Material`, `D3DDescriptorMgr` |
 | Reflection/codegen | `reflection-codegen.md` | `AiluHeadTool`, reflection macros, generated files |
 | Editor/runtime boundary | `editor-runtime-boundary.md` | `EditorApp`, Editor modules, Engine public APIs |
+| UI layout | `ui-layout.md` | `UIElement`, `UISlot`, UI containers, `Widget` |
 
 ## High-level dependency direction
 

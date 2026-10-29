@@ -202,7 +202,7 @@ namespace Ailu
             auto *palette_border = _main_split->AddChild<UI::Border>();
             palette_border->_bg_color = kPanelBgColor;
             palette_border->Thickness(0.0f);
-            palette_border->SlotPadding() = UI::Padding(4.0f);
+            palette_border->SetPadding(UI::Padding(4.0f));
             auto *palette_scroll = palette_border->AddChild<UI::ScrollView>();
             palette_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _palette_root = palette_scroll->AddChild<UI::VerticalBox>();
@@ -220,7 +220,7 @@ namespace Ailu
             auto *details_border = _right_split->AddChild<UI::Border>();
             details_border->_bg_color = kPanelBgColor;
             details_border->Thickness(0.0f);
-            details_border->SlotPadding() = UI::Padding(4.0f);
+            details_border->SetPadding(UI::Padding(4.0f));
             auto *details_scroll = details_border->AddChild<UI::ScrollView>();
             details_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _details_root = details_scroll->AddChild<UI::VerticalBox>();

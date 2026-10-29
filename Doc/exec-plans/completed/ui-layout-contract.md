@@ -1,0 +1,84 @@
+# UI layout contract and repairs
+
+## Purpose
+Define consistent layout semantics informed by Slate and Unity UI Toolkit, then repair layout regressions without breaking existing serialized widgets.
+
+## Scope / Non-goals
+UI elements, slots, containers, scrolling and popup sizing. Preserve existing assets and hidden-element behavior; do not introduce a Flexbox engine or silently change serialized defaults.
+
+## Architecture constraints
+Parents own slots and arrange children; elements report desired size. Layout changes propagate upward and transforms downward. Preserve reflection and serialized fields. Validate source, build, automated coordinates, and live visuals separately.
+
+## Relevant files
+Engine/Inc/UI, Engine/Src/UI, Test/UISliderHoverSmoke.cpp, Doc/architecture.
+
+## Current milestone
+M4: validation, architecture documentation and outcome (COMPLETE). M1-M3 implementation and targeted smoke/live validation are complete.
+
+## Progress
+- M1 complete: contract, compatibility audit and targeted regression coverage. Existing template Doc/exec-plans/TEMPLATE.md is absent.
+- M2 complete: container/control sizing and invalidation repairs, with smoke coverage and live Editor window captures.
+- M3 complete: scrolling, popup sizing and constrained-size behavior. Designer design size is clamped below the DX12 texture limit.
+- M4 complete: architecture documentation and validation record are current; follow-ups are recorded under Surprises.
+
+## Decision Log
+- Retain SetVisible(false) as hidden and occupying layout for compatibility. SetVisibility(kCollapsed) hides the element and removes its slot from parent layout; SetVisible(true) restores it.
+- Desired size and allocated geometry are distinct. Slot policy, margins and alignment belong to the parent. Preserve existing default slot values until compatibility is established.
+- Do not claim width-dependent text wrapping: current measurement API has no available-size argument and text has no wrapping contract.
+- For linear layout, fixed consumes the requested slot size, auto consumes the measured size, and fill shares nonnegative remaining main-axis space by weight. Margins consume space. Cross-axis fill is controlled by size policy; cross alignment positions a non-fill child. Existing over-constrained fixed/auto children may overflow rather than shrink silently.
+- ScrollView treats direct children as an overlay; callers needing a sequence insert a LinearBox. A scrollbar reduces the viewport on its axis, and parent-owned scrolling composes with child transforms. Content shrink clamps the offset before arranging children.
+- In the absence of constraints, desired sizes describe intrinsic non-wrapping content; zero or negative allocated content area must never produce negative content dimensions. Overflow/clipping must be explicit per container.
+- CanvasSlot anchor layout is opt-in through a serialized `_use_anchor_layout` flag. Missing flag defaults to false for old documents, preserving previously ignored anchors/alignment. Anchored position is content origin plus normalized anchor times content size plus position offset minus the alignment fraction of child size. Anchor setters enable this mode on a changed anchor; UseAnchorLayout allows explicit selection. Desired size remains intrinsic and does not solve an anchor/parent-size dependency.
+
+## Surprises & Discoveries
+- Existing ListView SizeToContent flag is unused; dropdown popup depends on it.
+- ScrollView overwrites child translation and clamps its offset after applying it.
+- Existing smoke covers hidden subtree invalidation but not general layout.
+- RenderView and WidgetEditor set canvas anchors; changing previously ignored anchor/alignment semantics requires an asset and call-site compatibility audit.
+- Implemented preliminary fixes for Canvas content measurement, LinearBox fixed cross-size measurement, ListView content sizing, dropdown height selection, scroll clamp order and ListView scrollbar visibility. These fixes were subsequently covered by run-02..20 and the live captures.
+- Scroll translation is now parent-owned rather than overwriting child translation. ScrollView direct children are overlaid, so their content extent is the component-wise maximum. Border measures and arranges fixed child sizes and margins; Button measures its overlaid text and image; content dimensions and ColorPicker's square are clamped non-negative.
+- Repository asset search found CanvasSlot objects in Editor/Res/UI/main_widget.json and title_bar.json, including the old vertical-center default. External user assets remain unknown; an opt-in/versioned migration is needed before enabling legacy-ignored alignment.
+- WidgetEditor currently treats CanvasSlot position as an absolute parent-relative coordinate while exposing a separate anchor marker; enabling anchors requires updating designer geometry, drag and undo paths as well as serialization compatibility.
+- Implemented opt-in anchor arrangement and synchronized the preview mode to the working slot. Designer computes anchored geometry from parent content, compensates alignment during resize and keeps position when dragging an anchor; moves retain SizeToContent. Dragging a legacy anchor converts its position to the new coordinate system; mode is included in cancel, undo and redo state. Live move, resize, undo, redo and anchor-drag captures on 2026-10-28 now cover the interactive path; zoom refit limits literal pixel comparison after a design-size change.
+- Hidden elements retain their measured/arranged space but must not be hit-tested or receive captured events. SetVisible now updates the reflected visibility value, and deserialization synchronizes runtime visibility even for controls whose PostDeserialize override omits the base call. kCollapsed is appended to the reflected enum; Canvas, LinearBox, ScrollView, Border, SplitView and compound layout paths skip collapsed children. Live captures covered the built-in layout containers; custom third-party layouts remain outside this audit.
+- SetPadding invalidates layout and immediately refreshes the content rectangle. All repository writes were migrated to it; SlotPadding is now read-only. This is a source API change for external C++ consumers: assignments through SlotPadding must use SetPadding. Reflection and serialized padding fields are unchanged.
+- Border respects LinearSlot cross alignment only when `_use_border_alignment` is enabled. Old serialized slots lack the new flag and retain the historical left position; the CrossAlignment setter and reflected cross-alignment edits enable the new behavior. LinearBox continues to interpret its existing cross-alignment value independently of this flag.
+- Slider, CheckBox, InputBlock, Image, ColorPicker, Canvas and LinearBox now apply fixed policies independently on each axis when reporting desired size. A fixed width no longer substitutes the slot's height for an automatic height, and vice versa.
+- ScrollView and ListView now clip child rendering to the transformed content viewport after scrollbar reservation, and scrollbar gutters intercept hit tests. Zero-size scrollbar tracks no longer divide by zero during dragging. Rotated viewport clipping uses an axis-aligned bounding box; exact rotated clipping is not implemented.
+- TreeView's drag/drop indicator is also clipped to the scroll viewport. A foreground live drag captured the on-item indicator box; a bottom-edge drag left no indicator paint outside the viewport, and the drop still reordered the entity.
+- ListView, TreeView and Dropdown now rebind internal child pointers after deserialization. ListView ignores hidden/collapsed items in hover and selection scans. If a Dropdown lacks its standard hierarchy, it preserves existing children and creates a usable hierarchy; repeated loads find the repaired hierarchy without duplication. Preserved unrelated children are excluded from Dropdown measurement.
+- The first smoke wrote StandardPBR.alasset during ResourceMgr shutdown. Its post-run hash matches the 2026-10-27 package copy and Git; the pre-run restricted Git status reported many false modifications, so pre-run differences cannot be established. Before run-03 an exact copy was saved under the run directory; subsequent tests must compare the source asset before and after, preserving any pre-existing user changes.
+- Live Editor capture uses an RGBA backbuffer. Transparent UI areas read as white in naive viewers; inspect RGB and alpha separately before judging paint results. `render.capture_window` includes dock panels and popup widgets but not the OS cursor.
+- The Widget Designer design-size editor clamped to 16384, which still hit the engine's strict `Width < 16384` texture assertion. The clamp is now 16383 in both the edit path and the preview target sizing path; entering 20000 no longer crashes.
+- Widget Designer zoom refits after a design-size change. Anchored elements keep their normalized position, but the simultaneous zoom change prevents a literal pixel comparison of parent-resize movement.
+- The UI context menu (`UI::Menu` ListView with the `Popup` style) shows its border but not its item labels in the captured backbuffer; a Dropdown popup ListView with a solid style renders correctly in the same session. This is a Menu/popup paint issue rather than a layout or scissor regression and needs a separate rendering follow-up.
+- TreeView drop preview requires the Editor window to be foreground because it checks `Input::GetMousePos(Application::FocusedWindow())`. With foreground focus, dragging UIItem_03 onto UIItem_08 produced the on-item indicator box; the drop then reparented the entity. A bottom-edge drop produced no indicator pixels outside the viewport, consistent with clipping.
+
+## Validation
+- 2026-10-28: built UISliderHoverSmoke with the Debug preset's specific test target; run-02 exited 0 in an isolated project. It checks hidden layouts, Canvas/LinearBox/ListView measurement, Border fixed size and margin, Button text measurement, nonnegative content, and scroll transform preservation and shrink clamping. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-02/.
+- 2026-10-28: run-03 exited 0 with the additional dynamic SetPadding check. The source StandardPBR content hash matched its saved pre-run copy. Logs and pre-run copy: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-03/.
+- 2026-10-28: run-04 exited 0 after migration of repository padding writes, including dynamic padding, Dropdown style resolution, and CollapsibleView collapse/expand. Source StandardPBR content hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-04/.
+- 2026-10-28: run-06 exited 0 with hidden-child occupancy, control hit-testing, captured-event rejection and hidden Border JSON roundtrip assertions. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-06/.
+- 2026-10-28: run-08 exited 0 with collapse/restore, Canvas, SplitView, CollapsibleView header and JSON roundtrip assertions. Generated enum retains kVisible=0 and kHide=1, adding kCollapsed=2. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-08/.
+- 2026-10-28: run-10 exited 0 for anchored placement and parent resize, legacy slot without the new flag, and new slot JSON roundtrip. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-10/.
+- 2026-10-28: build-debug passed after Designer geometry and drag changes. No automated or interactive Designer drag/resize/undo test was run; these changes remain unaccepted.
+- 2026-10-28: run-11 exited 0 for a padded legacy canvas conversion to anchored coordinates and restoration to legacy mode, using actual engine arrangement. This tests the geometry invariant, not the Designer drag or command implementation. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-11/. build-debug passed after the Designer conversion/undo implementation.
+- 2026-10-28: run-12 exited 0 for legacy Border positioning, explicit center alignment, and new/legacy LinearSlot JSON compatibility. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-12/.
+- 2026-10-28: run-13 exited 0 for both fixed/auto axis combinations on Slider, CheckBox, InputBlock, Image, ColorPicker, Canvas and VerticalBox. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-13/. build-debug passed after these changes.
+- 2026-10-28: run-14 exited 0 for padded, translated scroll viewport dimensions with both bars and gutter hit-testing. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-14/. This checks geometry, not visual scissor output.
+- 2026-10-28: run-15 additionally passed an empty rotated viewport check. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-15/. build-debug passed; no capture or interactive visual acceptance was performed.
+- 2026-10-28: run-17 passed ListView, TreeView and Dropdown JSON roundtrips followed by layout and use, plus selection with a collapsed list item. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-17/. build-debug passed.
+- 2026-10-28: run-19 passed Dropdown recovery from missing content, repeat serialization/load, retention of an unrelated child and measurement excluding it. Source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-19/.
+- 2026-10-28: run-20 repeated the recovery smoke after fixture formatting and passed; source StandardPBR hash matched its pre-run copy. Logs: F:/AiluEngine/TestArtifacts/ui-layout-contract-20261028/run-20/. build-debug passed after the recovery implementation.
+- 2026-10-28: build-debug passed after TreeView drag-indicator scissor change. No visual capture or drag/drop interaction test has been run for that change.
+- Architecture facts were recorded in Doc/architecture/ui-layout.md and linked from the architecture index. Live Editor validation preflight found no running Editor. DockManager reads and writes the checkout's Editor/dock_layout.json, while the runtime config follows the executable directory; any isolated Editor run must preserve and verify those files.
+- 2026-10-28: cmake --build --preset build-debug passed (Engine and Editor). Live Editor visual checks and scroll regression remain pending.
+- 2026-10-28: build-debug passed after run-12 changes, including Engine, plugin and Editor. Runtime smoke is not live visual acceptance.
+- Scoped git diff --check passed with elevated read access. First smoke initially wrote FileAppender_log.txt in the checkout; saved the run log to the task artifact directory and restored the previously clean file from its index blob. Subsequent runs use the artifact directory as working directory.
+- 2026-10-28: live Editor window capture passed in an isolated project with a copied NewWidget widget asset. Captures cover baseline UI, WidgetEditor open, Border move, resize, undo, redo, anchor drag, design-size resize, palette/details scrolling and a Dropdown popup. Evidence: F:/AiluEngine/artifacts/out/editor/bin/x64/debug/ui_layout_acceptance_20261028/run-01/ (window-baseline, window-d0..window-d-anchor, window-pr-canvas-1000, window-s-palette, window-s-details, window-dropdown-open).
+- 2026-10-28: TreeView live check created 40 temporary entities and scrolled the WorldOutline tree; rows remained clipped to the panel. Foreground drag produced the on-item indicator box (window-outline-drag-hold2) and reparented UIItem_03 under UIItem_18; the bottom-edge drag left no indicator paint outside the viewport. The scene was force-closed without saving and its source hash matched the pre-run value.
+- 2026-10-28: Designer design-size clamp lowered from 16384 to 16383 after a live 20000-wide edit asserted in D3DTexture. The same edit after the fix stayed alive, reported Design Size 16383 x 1080 and continued rendering (window-pmax). `cmake --build --preset build-debug` passed.
+- Live Editor run restored EditorConfig.json, EngineConfig.json, main_widget.json, dock_layout.json, imgui.ini, FileAppender_log.txt and the temporary project-scoped session files from verified pre-run backups. NewWidget.alasset and main.almap hashes matched their pre-run values.
+
+## Outcomes
+UI layout contract implementation and validation are complete for the planned scope. The context-menu label rendering issue and exact rotated-viewport clipping remain recorded follow-ups rather than layout-contract blockers.

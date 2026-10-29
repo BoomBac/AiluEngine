@@ -452,7 +452,7 @@ namespace Ailu::RHI::DX12
                 ID3D12StateObject *result = nullptr;
                 ThrowIfFailed(device->CreateStateObject(&desc, IID_PPV_ARGS(&result)));
 
-                PrintStateObjectDesc(&desc);
+                //PrintStateObjectDesc(&desc);
 
                 return result;
             }
@@ -702,7 +702,7 @@ namespace Ailu::RHI::DX12
                 .AddHitGroup(c_hitGroupName1, c_closestHitShaderName1)
                 .AddShaderConfig(kDxrHitAttributeSize, kDxrRayPayloadSize)
                 .SetGlobalRootSignature(root_signature.Get()).SetMaxRecursionDepth(kDxrMaxRecursionDepth);
-            LOG_INFO(L"[PsoCompile] RayTracing begin shader={}", debug_name);
+            //LOG_INFO(L"[PsoCompile] RayTracing begin shader={}", debug_name);
             pipeline._state_object.Attach(builder.Build(device.Get()));
             pipeline._state_object->SetName(debug_name.c_str());
             BuildShaderTables(device.Get(), pipeline);
@@ -712,7 +712,7 @@ namespace Ailu::RHI::DX12
             desc.MissShaderTable = {pipeline._miss_stb->GetGPUVirtualAddress(), pipeline._miss_stb->GetDesc().Width,
                                    D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES};
             desc.RayGenerationShaderRecord = {pipeline._ray_gen_stb->GetGPUVirtualAddress(), pipeline._ray_gen_stb->GetDesc().Width};
-            LOG_INFO(L"[PsoCompile] RayTracing end shader={}", debug_name);
+            //LOG_INFO(L"[PsoCompile] RayTracing end shader={}", debug_name);
             return pipeline;
         }, asynchronous);
         if (!asynchronous) variant._pipeline.Get();

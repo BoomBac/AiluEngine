@@ -23,7 +23,8 @@ namespace Ailu
         enum class EVisibility
         {
             kVisible,
-            kHide
+            kHide,
+            kCollapsed
         };
 
         class UIElement;
@@ -275,7 +276,9 @@ namespace Ailu
             //容器类实际进行布局的地方
             virtual void MeasureAndArrange(f32 dt) {};
             void SetVisible(bool visible);
+            void SetVisibility(EVisibility visibility);
             [[nodiscard]] bool IsVisible() const;
+            [[nodiscard]] bool IsLayoutCollapsed() const { return _visibility == EVisibility::kCollapsed; }
             //分配局部空间
             void Arrange(f32 x, f32 y, f32 width, f32 height);
             void Arrange(Vector4f rect);
@@ -351,8 +354,8 @@ namespace Ailu
             void SetOwningWidgetRecursive(Widget *widget);
             Widget *GetOwningWidget() const { return _owning_widget; }
             //内边距
-            Padding &SlotPadding() { return _padding; }
-            Padding SlotPadding() const { return _padding; }
+            const Padding &SlotPadding() const { return _padding; }
+            void SetPadding(const Padding &padding);
             //变换
             void Translate(f32 x, f32 y)
             {
@@ -402,6 +405,8 @@ namespace Ailu
             void EnsureStyleResolvedRecursive();
             void RestorePropertyVisualOverrides();
             virtual Ref<UISlot> CreateSlotForChild();
+            // Parent-owned layout translation, applied before each child's own transform.
+            virtual Vector2f GetChildLayoutOffset() const { return Vector2f::kZero; }
             virtual bool UsesVerticalChildLayout() const { return false; }
         protected:
             void OnPropertyChanged(const PropertyInfo& prop) override;

@@ -372,7 +372,7 @@ namespace Ailu::Editor
         auto *toolbar = root->AddChild<UI::HorizontalBox>();
         toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, kToolbarHeight));
-        toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+        toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
         AddAssetMenu(toolbar);
         auto add_button = [toolbar](const String &text, f32 width)
         {
@@ -411,7 +411,7 @@ namespace Ailu::Editor
         settings_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *settings = settings_scroll->AddChild<UI::VerticalBox>();
         settings->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        settings->SlotPadding() = UI::Padding(5.0f);
+        settings->SetPadding(UI::Padding(5.0f));
         AddSectionTitle(settings, "Blend Space");
         _input_name = AddTextInput(settings, "Name", "", [this](String value)
         {
@@ -455,7 +455,7 @@ namespace Ailu::Editor
         preview_border->_bg_color = kPanelColor;
         auto *preview = preview_border->AddChild<UI::VerticalBox>();
         preview->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-        preview->SlotPadding() = UI::Padding(8.0f);
+        preview->SetPadding(UI::Padding(8.0f));
         AddSectionTitle(preview, "Preview");
         auto *preview_canvas = preview->AddChild<UI::Border>();
         preview_canvas->_bg_color = Color(0.06f, 0.07f, 0.08f, 1.0f);
@@ -522,7 +522,7 @@ namespace Ailu::Editor
         auto *playback_row = preview->AddChild<UI::HorizontalBox>();
         playback_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 26.0f));
-        playback_row->SlotPadding() = UI::Padding(2.0f, 1.0f, 2.0f, 1.0f);
+        playback_row->SetPadding(UI::Padding(2.0f, 1.0f, 2.0f, 1.0f));
         auto add_playback_button = [playback_row](const String &text, f32 width)
         {
             auto *button = playback_row->AddChild<UI::Button>(text);
@@ -581,7 +581,7 @@ namespace Ailu::Editor
         blend_border->_bg_color = kCenterColor;
         auto *blend = blend_border->AddChild<UI::VerticalBox>();
         blend->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-        blend->SlotPadding() = UI::Padding(5.0f);
+        blend->SetPadding(UI::Padding(5.0f));
         AddSectionTitle(blend, "Blend Space");
         auto *graph_border = blend->AddChild<UI::Border>();
         graph_border->_bg_color = kCenterColor;
@@ -610,7 +610,7 @@ namespace Ailu::Editor
         details_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         auto *details = details_scroll->AddChild<UI::VerticalBox>();
         details->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        details->SlotPadding() = UI::Padding(5.0f);
+        details->SetPadding(UI::Padding(5.0f));
         AddSectionTitle(details, "Samples");
         _samples_root = details->AddChild<UI::VerticalBox>();
         _samples_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);

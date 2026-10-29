@@ -2,8 +2,11 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
+#include "Objects/JsonArchive.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/ColorPicker.h"
+#include "UI/TreeView.h"
 #include "UI/UIFramework.h"
 #include "UI/Style/UITheme.h"
 #include "UI/UIRenderer.h"
@@ -24,6 +27,13 @@ class PreviewSmokePipeline final : public Render::RenderPipeline
 {
 public:
     size_t CameraCount() const { return _cameras.size(); }
+};
+
+class LayoutSmokeScrollView final : public UI::ScrollView
+{
+public:
+    void SetTargetOffset(Vector2f offset) { _target_offset = offset; }
+    Vector4f ViewportRect() const { return GetScrollViewportRect(); }
 };
 
 class SmokeApplication final : public Application
@@ -83,6 +93,369 @@ namespace
         rect = child->GetArrangeRect();
         Require(rect.x == 150.0f && rect.y == 140.0f, "reshown child must use resized parent's current transform");
         std::cout << "Hidden layout first show, nested mutation and parent resize PASS\n" << std::flush;
+    }
+
+    void CheckLayoutMeasurements()
+    {
+        UI::VerticalBox mixed_policies;
+        auto check_mixed_axes = [&](UI::UIElement *element)
+        {
+            auto &slot = element->GetSlotAs<UI::LinearSlot>();
+            slot.SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kAuto);
+            const Vector2f intrinsic = element->MeasureDesiredSize();
+            slot.Size({123.0f, 456.0f}).SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto);
+            Vector2f size = element->MeasureDesiredSize();
+            Require(size.x == 123.0f && size.y == intrinsic.y, "fixed width must not override auto height");
+            slot.SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFixed);
+            size = element->MeasureDesiredSize();
+            Require(size.x == intrinsic.x && size.y == 456.0f, "fixed height must not override auto width");
+        };
+        check_mixed_axes(mixed_policies.AddChild<UI::Slider>());
+        check_mixed_axes(mixed_policies.AddChild<UI::CheckBox>());
+        check_mixed_axes(mixed_policies.AddChild<UI::InputBlock>());
+        check_mixed_axes(mixed_policies.AddChild<UI::Image>());
+        check_mixed_axes(mixed_policies.AddChild<UI::ColorPicker>());
+        check_mixed_axes(mixed_policies.AddChild<UI::Canvas>());
+        check_mixed_axes(mixed_policies.AddChild<UI::VerticalBox>());
+
+        UI::Canvas anchor_canvas;
+        auto *anchored = anchor_canvas.AddChild<UI::Border>();
+        auto &anchor_slot = anchored->GetSlotAs<UI::CanvasSlot>();
+        anchor_slot.Size({40.0f, 20.0f}).Anchor({0.5f, 0.5f})
+                .Alignment(UI::EAlignment::kCenter, UI::EAlignment::kCenter);
+        anchor_canvas.Arrange(0.0f, 0.0f, 200.0f, 100.0f);
+        anchor_canvas.Update(0.0f);
+        Require(anchored->GetArrangeRect().x == 80.0f && anchored->GetArrangeRect().y == 40.0f,
+                "anchor and alignment must position the child relative to the canvas");
+        anchor_canvas.Arrange(0.0f, 0.0f, 300.0f, 200.0f);
+        anchor_canvas.Update(0.0f);
+        Require(anchored->GetArrangeRect().x == 130.0f && anchored->GetArrangeRect().y == 90.0f,
+                "anchored child must follow canvas resize");
+        const String slot_name = "slot";
+        JsonArchive anchor_writer;
+        SerializerWrapper<UI::CanvasSlot>::Serialize(&anchor_slot, anchor_writer, &slot_name);
+        JsonArchive anchor_reader;
+        Require(anchor_reader.LoadFromString(anchor_writer.SaveToString()), "anchored canvas slot JSON must parse");
+        UI::CanvasSlot restored_slot;
+        SerializerWrapper<UI::CanvasSlot>::Deserialize(&restored_slot, anchor_reader, &slot_name);
+        Require(restored_slot._use_anchor_layout && restored_slot._anchor.x == 0.5f,
+                "anchored canvas slot must preserve its layout mode and anchor");
+
+        UI::Canvas legacy_canvas;
+        auto *legacy_child = legacy_canvas.AddChild<UI::Border>();
+        auto &legacy_slot = legacy_child->GetSlotAs<UI::CanvasSlot>();
+        JsonArchive legacy_reader;
+        Require(legacy_reader.LoadFromString(
+                    R"({"slot":{"_position":[10,20],"_size":[40,20],"_anchor":[0.5,0.5],"_alignment_v":"kCenter"}})"),
+                "legacy canvas slot JSON must parse");
+        SerializerWrapper<UI::CanvasSlot>::Deserialize(&legacy_slot, legacy_reader, &slot_name);
+        legacy_canvas.Arrange(0.0f, 0.0f, 200.0f, 100.0f);
+        legacy_canvas.Update(0.0f);
+        Require(!legacy_slot._use_anchor_layout && legacy_child->GetArrangeRect().x == 10.0f &&
+                    legacy_child->GetArrangeRect().y == 20.0f,
+                "legacy canvas slots must retain their original position");
+        legacy_canvas.SetPadding(UI::Padding(4.0f, 6.0f, 4.0f, 6.0f));
+        legacy_canvas.Update(0.0f);
+        const Vector4f legacy_rect = legacy_child->GetArrangeRect();
+        const Vector2f anchor = {0.25f, 0.75f};
+        const Vector4f parent_content = legacy_canvas.GetContentRect();
+        const Vector2f offset = {legacy_rect.x - parent_content.x - anchor.x * parent_content.z,
+                                 legacy_rect.y - parent_content.y - anchor.y * parent_content.w + 10.0f};
+        legacy_slot.Position(offset).Anchor(anchor).UseAnchorLayout(true);
+        legacy_canvas.Update(0.0f);
+        Require(legacy_child->GetArrangeRect().x == legacy_rect.x && legacy_child->GetArrangeRect().y == legacy_rect.y,
+                "converting legacy coordinates to anchors must preserve the child position");
+        legacy_slot.Position({10.0f, 20.0f}).Anchor({0.5f, 0.5f}).UseAnchorLayout(false);
+        legacy_canvas.Update(0.0f);
+        Require(legacy_child->GetArrangeRect().x == legacy_rect.x && legacy_child->GetArrangeRect().y == legacy_rect.y,
+                "restoring legacy mode must restore the original geometry");
+
+        UI::Canvas canvas;
+        auto *nested = canvas.AddChild<UI::Canvas>();
+        nested->GetSlotAs<UI::CanvasSlot>().SizeToContent(true);
+        auto *leaf = nested->AddChild<UI::Border>();
+        leaf->GetSlotAs<UI::CanvasSlot>().Position({10.0f, 20.0f}).Size({30.0f, 40.0f});
+        const Vector2f desired = canvas.MeasureDesiredSize();
+        Require(desired.x == 40.0f && desired.y == 60.0f, "canvas must measure size-to-content children");
+
+        UI::VerticalBox box;
+        auto *check = box.AddChild<UI::CheckBox>();
+        check->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto)
+                .Size({150.0f, 20.0f});
+        Require(box.MeasureDesiredSize().x == 150.0f, "vertical box must measure fixed cross-axis width");
+
+        UI::ListView list;
+        list.AddItem(MakeRef<UI::Border>());
+        list.AddItem(MakeRef<UI::Border>());
+        list.SizeToContent(true);
+        Require(list.MeasureDesiredSize().y == 40.0f, "list size-to-content must measure its items");
+        list.SizeToContent(false);
+        list.SetViewportHeight(75.0f);
+        Require(list.MeasureDesiredSize().y == 75.0f, "list viewport height must apply when size-to-content is off");
+
+        UI::Border border;
+        auto *border_child = border.AddChild<UI::CheckBox>();
+        border_child->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                .Size({30.0f, 15.0f}).Margin({5.0f, 3.0f, 7.0f, 4.0f});
+        border.Arrange(0.0f, 0.0f, 100.0f, 50.0f);
+        border.Update(0.0f);
+        const Vector4f child_rect = border_child->GetArrangeRect();
+        Require(child_rect.z == 30.0f && child_rect.w == 15.0f, "border must honor child fixed size");
+        Require(child_rect.x >= 5.0f && child_rect.y >= 3.0f, "border must honor child margins");
+        Require(child_rect.x == border.GetContentRect().x + 5.0f,
+                "legacy border alignment must retain left positioning");
+        border_child->GetSlotAs<UI::LinearSlot>().CrossAlignment(UI::EAlignment::kCenter);
+        border.Update(0.0f);
+        const f32 centered_x = border.GetContentRect().x + 5.0f + (border.GetContentRect().z - 12.0f - 30.0f) * 0.5f;
+        Require(border_child->GetArrangeRect().x == centered_x, "explicit border center alignment must be honored");
+        const String linear_name = "linear_slot";
+        JsonArchive linear_writer;
+        auto &linear_slot = border_child->GetSlotAs<UI::LinearSlot>();
+        SerializerWrapper<UI::LinearSlot>::Serialize(&linear_slot, linear_writer, &linear_name);
+        JsonArchive linear_reader;
+        Require(linear_reader.LoadFromString(linear_writer.SaveToString()), "linear slot JSON must parse");
+        UI::LinearSlot restored_linear;
+        SerializerWrapper<UI::LinearSlot>::Deserialize(&restored_linear, linear_reader, &linear_name);
+        Require(restored_linear._use_border_alignment, "explicit border alignment must survive serialization");
+        JsonArchive legacy_linear_reader;
+        Require(legacy_linear_reader.LoadFromString(R"({"linear_slot":{"_cross_align":"kCenter"}})"),
+                "legacy linear slot JSON must parse");
+        UI::LinearSlot legacy_linear;
+        SerializerWrapper<UI::LinearSlot>::Deserialize(&legacy_linear, legacy_linear_reader, &linear_name);
+        Require(!legacy_linear._use_border_alignment, "legacy linear slots must retain their border alignment mode");
+
+        UI::Button button("a");
+        const f32 short_width = button.MeasureDesiredSize().x;
+        button.SetText("A considerably longer button label");
+        Require(button.MeasureDesiredSize().x > short_width, "auto button must measure its text");
+
+        UI::Border small;
+        small.SetPadding(UI::Padding(10.0f));
+        small.Arrange(0.0f, 0.0f, 5.0f, 5.0f);
+        const Vector4f content = small.GetContentRect();
+        Require(content.z == 0.0f && content.w == 0.0f, "content dimensions must not be negative");
+        small.Update(0.0f);
+        small.SetPadding(UI::Padding(1.0f));
+        Require(small.GetContentRect().z == 3.0f, "changing padding must invalidate layout");
+
+        UI::Dropdown dropdown({"first", "second"});
+        dropdown.Arrange(0.0f, 0.0f, 160.0f, 30.0f);
+        dropdown.Update(0.0f);
+        UI::CollapsibleView collapsible("section");
+        collapsible.Arrange(0.0f, 0.0f, 160.0f, 80.0f);
+        collapsible.Update(0.0f);
+        collapsible.SetCollapsed(true);
+        collapsible.Update(0.0f);
+        collapsible.SetCollapsed(false);
+        collapsible.Update(0.0f);
+
+        LayoutSmokeScrollView scroll;
+        auto *scroll_content = scroll.AddChild<UI::Canvas>();
+        auto *scroll_leaf = scroll_content->AddChild<UI::Border>();
+        scroll_leaf->GetSlotAs<UI::CanvasSlot>().Size({40.0f, 200.0f});
+        scroll_content->Translate({7.0f, 11.0f});
+        scroll.Arrange(0.0f, 0.0f, 100.0f, 100.0f);
+        scroll.Update(0.0f);
+        scroll.SetTargetOffset({0.0f, -80.0f});
+        scroll.PreUpdate(1.0f);
+        scroll.Update(0.0f);
+        Vector4f scroll_rect = scroll_content->GetArrangeRect();
+        Require(scroll_rect.x == 7.0f && scroll_rect.y == -69.0f, "scroll must preserve child translation");
+        scroll_leaf->GetSlotAs<UI::CanvasSlot>().Size({40.0f, 20.0f});
+        scroll.Update(0.0f);
+        scroll_rect = scroll_content->GetArrangeRect();
+        Require(scroll_rect.x == 7.0f && scroll_rect.y == 11.0f, "shrinking content must clamp scroll immediately");
+
+        LayoutSmokeScrollView clipped_scroll;
+        auto *clipped_content = clipped_scroll.AddChild<UI::Canvas>();
+        auto *large_child = clipped_content->AddChild<UI::Border>();
+        large_child->GetSlotAs<UI::CanvasSlot>().Size({200.0f, 200.0f});
+        clipped_scroll.SetPadding(UI::Padding(2.0f));
+        clipped_scroll.Translate({30.0f, 40.0f});
+        clipped_scroll.Arrange(0.0f, 0.0f, 104.0f, 104.0f);
+        clipped_scroll.Update(0.0f);
+        const Vector4f viewport_rect = clipped_scroll.ViewportRect();
+        Require(viewport_rect.x == 32.0f && viewport_rect.y == 42.0f && viewport_rect.z == 94.0f &&
+                    viewport_rect.w == 94.0f, "scroll clip must match the padded viewport after both bars");
+        Require(clipped_scroll.HitTest({129.0f, 130.0f}) == &clipped_scroll,
+                "scrollbar gutter must not pass hit tests to content");
+        clipped_scroll.Arrange(0.0f, 0.0f, 4.0f, 4.0f);
+        clipped_scroll.Rotate(45.0f);
+        clipped_scroll.Update(0.0f);
+        const Vector4f empty_viewport = clipped_scroll.ViewportRect();
+        Require(empty_viewport.z == 0.0f && empty_viewport.w == 0.0f,
+                "an empty rotated viewport must produce an empty clip");
+    }
+
+    void CheckHiddenHitTesting()
+    {
+        UI::VerticalBox root;
+        auto *button = root.AddChild<UI::Button>("hidden");
+        button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                .Size({100.0f, 30.0f});
+        root.Arrange(0.0f, 0.0f, 120.0f, 60.0f);
+        root.Update(0.0f);
+        const Vector2f before = root.MeasureDesiredSize();
+        button->SetVisible(false);
+        root.Update(0.0f);
+        Require(root.MeasureDesiredSize().y == before.y, "hidden elements must retain their layout space");
+        Require(root.HitTest({10.0f, 10.0f}) != button, "hidden button must not receive hit tests");
+        Require(button->_visibility == UI::EVisibility::kHide, "visibility changes must update serialized state");
+        bool clicked = false;
+        button->OnMouseClick() += [&](UI::UIEvent &) { clicked = true; };
+        UI::UIEvent event{};
+        event._type = UI::UIEvent::EType::kMouseClick;
+        event._target = event._current_target = button;
+        button->OnEvent(event);
+        Require(!clicked, "hidden controls must ignore captured events");
+
+        UI::Border hidden_border;
+        hidden_border.SetVisible(false);
+        const String name = "element";
+        JsonArchive writer;
+        SerializerWrapper<UI::Border>::Serialize(&hidden_border, writer, &name);
+        JsonArchive reader;
+        Require(reader.LoadFromString(writer.SaveToString()), "hidden element JSON must parse");
+        UI::Border restored_border;
+        SerializerWrapper<UI::Border>::Deserialize(&restored_border, reader, &name);
+        Require(!restored_border.IsVisible(), "serialized hidden element must remain hidden after loading");
+
+        button->SetVisibility(UI::EVisibility::kCollapsed);
+        root.Update(0.0f);
+        Require(root.MeasureDesiredSize().y == 0.0f, "collapsed child must consume no layout space");
+        button->SetVisible(true);
+        root.Update(0.0f);
+        Require(root.MeasureDesiredSize().y == before.y, "restoring a collapsed child must restore its space");
+
+        UI::Border collapsed_border;
+        collapsed_border.SetVisibility(UI::EVisibility::kCollapsed);
+        JsonArchive collapsed_writer;
+        SerializerWrapper<UI::Border>::Serialize(&collapsed_border, collapsed_writer, &name);
+        JsonArchive collapsed_reader;
+        Require(collapsed_reader.LoadFromString(collapsed_writer.SaveToString()), "collapsed element JSON must parse");
+        UI::Border restored_collapsed;
+        SerializerWrapper<UI::Border>::Deserialize(&restored_collapsed, collapsed_reader, &name);
+        Require(restored_collapsed.IsLayoutCollapsed() && !restored_collapsed.IsVisible(),
+                "collapsed visibility must survive serialization");
+
+        UI::Canvas collapsed_canvas;
+        auto *canvas_item = collapsed_canvas.AddChild<UI::Border>();
+        canvas_item->GetSlotAs<UI::CanvasSlot>().Position({10.0f, 20.0f}).Size({30.0f, 40.0f});
+        canvas_item->SetVisibility(UI::EVisibility::kCollapsed);
+        Require(collapsed_canvas.MeasureDesiredSize().x == 0.0f && collapsed_canvas.MeasureDesiredSize().y == 0.0f,
+                "canvas must ignore collapsed children when measuring");
+
+        UI::SplitView split_layout;
+        auto *first = split_layout.AddChild<UI::Border>();
+        auto *second = split_layout.AddChild<UI::Border>();
+        split_layout.Arrange(0.0f, 0.0f, 100.0f, 50.0f);
+        split_layout.Update(0.0f);
+        first->SetVisibility(UI::EVisibility::kCollapsed);
+        split_layout.Update(0.0f);
+        Require(second->GetArrangeRect().z == 100.0f, "remaining split child must fill when its sibling is collapsed");
+
+        UI::CollapsibleView section("section");
+        Require(section.MeasureDesiredSize().y > 0.0f, "section header must have a desired height");
+        section.GetHeader()->SetVisibility(UI::EVisibility::kCollapsed);
+        Require(section.MeasureDesiredSize().y == 0.0f, "collapsed section header must consume no height");
+
+        UI::Canvas canvas;
+        UI::Slider slider;
+        UI::ScrollView scroll;
+        UI::Dropdown dropdown;
+        UI::SplitView split;
+        UI::ColorPicker picker;
+        UI::UIElement *elements[] = {&canvas, &slider, &scroll, &dropdown, &split, &picker};
+        for (UI::UIElement *element: elements)
+        {
+            element->Arrange(0.0f, 0.0f, 100.0f, 100.0f);
+            element->SetVisible(false);
+            Require(element->HitTest({10.0f, 10.0f}) == nullptr, "hidden controls must not receive hit tests");
+        }
+    }
+
+    void CheckContainerRoundTrips()
+    {
+        const String name = "element";
+        UI::ListView source_list;
+        source_list.AddItem(MakeRef<UI::Border>());
+        source_list.SizeToContent(true);
+        JsonArchive list_writer;
+        SerializerWrapper<UI::ListView>::Serialize(&source_list, list_writer, &name);
+        JsonArchive list_reader;
+        Require(list_reader.LoadFromString(list_writer.SaveToString()), "list JSON must parse");
+        UI::ListView restored_list;
+        SerializerWrapper<UI::ListView>::Deserialize(&restored_list, list_reader, &name);
+        Require(restored_list.MeasureDesiredSize().y == 20.0f, "loaded list must measure its restored item");
+        restored_list.AddItem(MakeRef<UI::Border>());
+        Require(restored_list.MeasureDesiredSize().y == 40.0f,
+                "loaded list must add items to the restored content box");
+        auto *first_item = restored_list.GetChildren()[0]->GetChildren()[0].get();
+        first_item->SetVisibility(UI::EVisibility::kCollapsed);
+        restored_list.Arrange(0.0f, 0.0f, 100.0f, 60.0f);
+        restored_list.Update(0.0f);
+        UI::UIEvent click{};
+        click._type = UI::UIEvent::EType::kMouseClick;
+        click._target = click._current_target = &restored_list;
+        click._mouse_position = {10.0f, 10.0f};
+        restored_list.OnEvent(click);
+        Require(restored_list.GetSelectedIndices().size() == 1 && restored_list.GetSelectedIndices()[0] == 1,
+                "collapsed list items must not intercept selection");
+
+        UI::TreeView source_tree;
+        JsonArchive tree_writer;
+        SerializerWrapper<UI::TreeView>::Serialize(&source_tree, tree_writer, &name);
+        JsonArchive tree_reader;
+        Require(tree_reader.LoadFromString(tree_writer.SaveToString()), "tree JSON must parse");
+        UI::TreeView restored_tree;
+        SerializerWrapper<UI::TreeView>::Deserialize(&restored_tree, tree_reader, &name);
+        restored_tree.SetDataSource(nullptr);
+        restored_tree.Arrange(0.0f, 0.0f, 100.0f, 100.0f);
+        restored_tree.Update(0.0f);
+
+        UI::Dropdown source_dropdown({"one", "two"});
+        JsonArchive dropdown_writer;
+        SerializerWrapper<UI::Dropdown>::Serialize(&source_dropdown, dropdown_writer, &name);
+        JsonArchive dropdown_reader;
+        Require(dropdown_reader.LoadFromString(dropdown_writer.SaveToString()), "dropdown JSON must parse");
+        UI::Dropdown restored_dropdown;
+        SerializerWrapper<UI::Dropdown>::Deserialize(&restored_dropdown, dropdown_reader, &name);
+        restored_dropdown.SetSelectedIndex(1, false);
+        restored_dropdown.Arrange(0.0f, 0.0f, 120.0f, 30.0f);
+        restored_dropdown.Update(0.0f);
+        Require(restored_dropdown.GetSelectedText() == "two", "loaded dropdown must use its restored content");
+
+        JsonArchive missing_dropdown_reader;
+        Require(missing_dropdown_reader.LoadFromString(R"({"element":{"_children":[]}})"),
+                "incomplete dropdown JSON must parse");
+        UI::Dropdown missing_dropdown;
+        SerializerWrapper<UI::Dropdown>::Deserialize(&missing_dropdown, missing_dropdown_reader, &name);
+        missing_dropdown.SetItems({"recovered"});
+        missing_dropdown.SetSelectedIndex(0, false);
+        missing_dropdown.Arrange(0.0f, 0.0f, 120.0f, 30.0f);
+        missing_dropdown.Update(0.0f);
+        Require(missing_dropdown.GetSelectedText() == "recovered", "incomplete dropdown must rebuild usable content");
+        JsonArchive repaired_writer;
+        SerializerWrapper<UI::Dropdown>::Serialize(&missing_dropdown, repaired_writer, &name);
+        JsonArchive repaired_reader;
+        Require(repaired_reader.LoadFromString(repaired_writer.SaveToString()), "repaired dropdown JSON must parse");
+        UI::Dropdown repaired_dropdown;
+        SerializerWrapper<UI::Dropdown>::Deserialize(&repaired_dropdown, repaired_reader, &name);
+        Require(repaired_dropdown.GetChildren().size() == 1, "reloading repaired dropdown must not duplicate content");
+        JsonArchive foreign_child_reader;
+        Require(foreign_child_reader.LoadFromString(
+                    R"({"element":{"_children":[{"_type_name":"Ailu::UI::Text",)"
+                    R"("_text":"unused long text","_children":[]}]}})"),
+                "dropdown with unrelated child JSON must parse");
+        UI::Dropdown foreign_child_dropdown;
+        SerializerWrapper<UI::Dropdown>::Deserialize(&foreign_child_dropdown, foreign_child_reader, &name);
+        Require(foreign_child_dropdown.GetChildren().size() == 2 &&
+                    foreign_child_dropdown.GetChildren()[0]->As<UI::Text>() != nullptr,
+                "dropdown recovery must retain unrelated serialized children");
+        foreign_child_dropdown.SetItems({"recovered"});
+        foreign_child_dropdown.SetSelectedIndex(0, false);
+        Require(foreign_child_dropdown.MeasureDesiredSize().x == missing_dropdown.MeasureDesiredSize().x,
+                "preserved unrelated children must not change dropdown measurement");
     }
 
     void CheckSlider()
@@ -222,6 +595,9 @@ int wmain(int argc, wchar_t **argv)
     try
     {
         CheckHiddenLayout();
+        CheckLayoutMeasurements();
+        CheckHiddenHitTesting();
+        CheckContainerRoundTrips();
         CheckSlider();
         std::cout << "Slider track/thumb hover, click, exit, transform and disabled checks PASS\n" << std::flush;
         CheckImageCache(app);

@@ -26,7 +26,7 @@ namespace Ailu::Editor
         auto *toolbar = root->AddChild<UI::HorizontalBox>();
         toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
             .Size(Vector2f(0.0f, kToolbarHeight));
-        toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+        toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
 
         auto *save_button = toolbar->AddChild<UI::Button>("Save");
         save_button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
@@ -55,7 +55,7 @@ namespace Ailu::Editor
         scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         _content = scroll->AddChild<UI::VerticalBox>();
         _content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-        _content->SlotPadding() = UI::Padding(8.0f);
+        _content->SetPadding(UI::Padding(8.0f));
     }
 
     void ProjectSettingsEditor::Update(f32 dt)

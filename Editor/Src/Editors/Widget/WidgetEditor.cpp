@@ -44,13 +44,14 @@ namespace Ailu
                 return nullptr;
             }
 
-            void SetCanvasSlotValues(UI::CanvasSlot *slot, Vector2f position, Vector2f size, bool size_to_content, Vector2f anchor,
-                                     bool notify_observers)
+            void SetCanvasSlotValues(UI::CanvasSlot *slot, Vector2f position, Vector2f size, bool size_to_content,
+                                     Vector2f anchor, bool use_anchor_layout, bool notify_observers)
             {
                 if (slot == nullptr) return;
                 if (!notify_observers)
                 {
                     slot->Position(position).Size(size).SizeToContent(size_to_content).Anchor(anchor);
+                    slot->UseAnchorLayout(use_anchor_layout);
                     return;
                 }
                 const Type *slot_type = slot->GetType();
@@ -62,6 +63,8 @@ namespace Ailu
                     property->Set<bool>(slot, size_to_content, PropertyInfo::EPropertyChangeSource::kUI);
                 if (auto *property = FindPropertyInHierarchy(slot_type, "_anchor"); property != nullptr)
                     property->Set<Vector2f>(slot, anchor, PropertyInfo::EPropertyChangeSource::kUI);
+                if (auto *property = FindPropertyInHierarchy(slot_type, "_use_anchor_layout"); property != nullptr)
+                    property->Set<bool>(slot, use_anchor_layout, PropertyInfo::EPropertyChangeSource::kUI);
             }
         }
 
@@ -74,6 +77,7 @@ namespace Ailu
             constexpr f32 kDesignerHandleSize = 8.0f;
             constexpr f32 kDesignerSnapSize = 8.0f;
             constexpr f32 kMinimumCanvasSize = 1.0f;
+            constexpr f32 kMaxDesignSize = 16383.0f;
 
             enum class EWidgetDesignerHandle
             {
@@ -86,12 +90,13 @@ namespace Ailu
                 Vector2f _size = Vector2f::kZero;
                 Vector2f _anchor = Vector2f::kZero;
                 bool _size_to_content = false;
+                bool _use_anchor_layout = false;
 
                 bool operator==(const CanvasEditState &other) const
                 {
                     return NearbyEqual(_position, other._position) && NearbyEqual(_size, other._size) &&
                            NearbyEqual(_anchor, other._anchor) &&
-                           _size_to_content == other._size_to_content;
+                           _size_to_content == other._size_to_content && _use_anchor_layout == other._use_anchor_layout;
                 }
             };
 
@@ -140,7 +145,7 @@ namespace Ailu
                 border->_bg_color = background;
                 auto *panel = border->AddChild<UI::VerticalBox>();
                 panel->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-                panel->SlotPadding() = UI::Padding(8.0f);
+                panel->SetPadding(UI::Padding(8.0f));
                 auto *header = panel->AddChild<UI::Text>(title);
                 header->FontSize(16.0f);
                 return panel;
@@ -312,7 +317,8 @@ namespace Ailu
                 auto *slot = element == nullptr ? nullptr : dynamic_cast<UI::CanvasSlot *>(element->GetSlot().get());
                 if (slot == nullptr)
                     return;
-                SetCanvasSlotValues(slot, state._position, state._size, state._size_to_content, state._anchor, true);
+                SetCanvasSlotValues(slot, state._position, state._size, state._size_to_content, state._anchor,
+                                    state._use_anchor_layout, true);
                 session->_canvas_element_guid = _element_guid;
                 session->_canvas_edit_state = state;
                 session->_canvas_refresh_pending = true;
@@ -694,7 +700,16 @@ namespace Ailu
                 UI::UIElement *parent = _editor->_selected_element->GetParent();
                 if (slot == nullptr || parent == nullptr || parent->As<UI::Canvas>() == nullptr)
                     return Vector2f::kZero;
-                const Vector4f parent_rect = GetElementScreenRect(parent);
+                Vector4f parent_rect = GetElementScreenRect(parent);
+                UI::UIElement *preview_parent = _editor->ResolvePreviewElement(parent);
+                UI::UIElement *preview_root = _editor->_preview_widget == nullptr ? nullptr :
+                                               _editor->_preview_widget->Root();
+                if (preview_parent != nullptr && preview_root != nullptr)
+                {
+                    const Vector4f content_rect = preview_parent->GetContentRect();
+                    const Vector2f design_pos = content_rect.xy - preview_root->GetArrangeRect().xy;
+                    parent_rect = {_editor->DesignToScreen(design_pos), content_rect.zw * _editor->_designer_zoom};
+                }
                 if (parent_rect.z <= 0.0f || parent_rect.w <= 0.0f)
                     return Vector2f::kZero;
                 return parent_rect.xy + parent_rect.zw * slot->_anchor;
@@ -723,7 +738,8 @@ namespace Ailu
             {
                 const auto *source_slot = asset_element == nullptr ? nullptr :
                     dynamic_cast<const UI::CanvasSlot *>(asset_element->GetSlot().get());
-                if (_editor != nullptr && source_slot != nullptr &&
+                if (_editor != nullptr && source_slot != nullptr && !source_slot->_use_anchor_layout &&
+                    !source_slot->_size_to_content &&
                     asset_element->GetParent() == _editor->WorkingRoot())
                     return {source_slot->_position, source_slot->_size};
 
@@ -736,6 +752,25 @@ namespace Ailu
                         asset_element->GetParent()->As<UI::Canvas>() != nullptr)
                         return {source_slot->_position, source_slot->_size};
                     return Vector4f::kZero;
+                }
+
+                if (source_slot != nullptr && source_slot->_use_anchor_layout && asset_element->GetParent() != nullptr)
+                {
+                    UI::UIElement *preview_parent = _editor->ResolvePreviewElement(asset_element->GetParent());
+                    if (preview_parent != nullptr)
+                    {
+                        const Vector4f parent_rect = preview_parent->GetContentRect();
+                        const Vector2f size = source_slot->_size_to_content ? preview_element->MeasureDesiredSize() :
+                                                                                 source_slot->_size;
+                        const f32 align_x = source_slot->_alignment_h == UI::EAlignment::kCenter ? 0.5f :
+                                            source_slot->_alignment_h == UI::EAlignment::kRight ? 1.0f : 0.0f;
+                        const f32 align_y = source_slot->_alignment_v == UI::EAlignment::kCenter ? 0.5f :
+                                            source_slot->_alignment_v == UI::EAlignment::kBottom ? 1.0f : 0.0f;
+                        Vector2f position = parent_rect.xy - preview_root->GetArrangeRect().xy + source_slot->_position;
+                        position.x += source_slot->_anchor.x * parent_rect.z - align_x * size.x;
+                        position.y += source_slot->_anchor.y * parent_rect.w - align_y * size.y;
+                        return {position, size};
+                    }
                 }
 
                 Vector4f design_rect = preview_element->GetArrangeRect();
@@ -855,7 +890,11 @@ namespace Ailu
                 _canvas_drag_element = _editor->_selected_element;
                 _canvas_drag_handle = handle;
                 _canvas_drag_start_screen = screen_pos;
-                _canvas_drag_before = {slot->_position, slot->_size, slot->_anchor, slot->_size_to_content};
+                _canvas_drag_before = {slot->_position, slot->_size, slot->_anchor, slot->_size_to_content,
+                                       slot->_use_anchor_layout};
+                UI::UIElement *preview_element = _editor->ResolvePreviewElement(_canvas_drag_element);
+                _canvas_drag_start_size = slot->_size_to_content && preview_element != nullptr ?
+                    preview_element->MeasureDesiredSize() : slot->_size;
                 _is_canvas_dragging = true;
             }
 
@@ -868,6 +907,11 @@ namespace Ailu
                 Vector2f position = _canvas_drag_before._position;
                 Vector2f size = _canvas_drag_before._size;
                 Vector2f anchor = _canvas_drag_before._anchor;
+                bool use_anchor_layout = _canvas_drag_before._use_anchor_layout;
+                const bool is_resize = _canvas_drag_handle != EWidgetDesignerHandle::kMove &&
+                                       _canvas_drag_handle != EWidgetDesignerHandle::kAnchor;
+                if (is_resize)
+                    size = _canvas_drag_start_size;
 
                 const bool snap = !Input::IsKeyDown(EKey::kCONTROL);
                 const auto snap_value = [snap](f32 value)
@@ -884,7 +928,16 @@ namespace Ailu
 
                     case EWidgetDesignerHandle::kAnchor:
                     {
-                        const Vector4f parent_rect = GetElementDesignRect(_canvas_drag_element->GetParent());
+                        const Vector4f parent_outer_rect = GetElementDesignRect(_canvas_drag_element->GetParent());
+                        Vector4f parent_rect = parent_outer_rect;
+                        UI::UIElement *preview_parent = _editor->ResolvePreviewElement(_canvas_drag_element->GetParent());
+                        UI::UIElement *preview_root = _editor->_preview_widget == nullptr ? nullptr :
+                                                       _editor->_preview_widget->Root();
+                        if (preview_parent != nullptr && preview_root != nullptr)
+                        {
+                            parent_rect = preview_parent->GetContentRect();
+                            parent_rect.xy -= preview_root->GetArrangeRect().xy;
+                        }
                         if (parent_rect.z > 0.0f && parent_rect.w > 0.0f)
                         {
                             const Vector2f design_pos = _editor->ScreenToDesign(screen_pos);
@@ -892,6 +945,24 @@ namespace Ailu
                                 std::clamp((design_pos.x - parent_rect.x) / parent_rect.z, 0.0f, 1.0f),
                                 std::clamp((design_pos.y - parent_rect.y) / parent_rect.w, 0.0f, 1.0f)
                             };
+                            auto &slot = _canvas_drag_element->GetSlotAs<UI::CanvasSlot>();
+                            if (_canvas_drag_before._use_anchor_layout)
+                            {
+                                position.x -= (anchor.x - _canvas_drag_before._anchor.x) * parent_rect.z;
+                                position.y -= (anchor.y - _canvas_drag_before._anchor.y) * parent_rect.w;
+                            }
+                            else
+                            {
+                                const f32 align_x = slot._alignment_h == UI::EAlignment::kCenter ? 0.5f :
+                                                    slot._alignment_h == UI::EAlignment::kRight ? 1.0f : 0.0f;
+                                const f32 align_y = slot._alignment_v == UI::EAlignment::kCenter ? 0.5f :
+                                                    slot._alignment_v == UI::EAlignment::kBottom ? 1.0f : 0.0f;
+                                position.x += parent_outer_rect.x - parent_rect.x - anchor.x * parent_rect.z +
+                                              align_x * _canvas_drag_start_size.x;
+                                position.y += parent_outer_rect.y - parent_rect.y - anchor.y * parent_rect.w +
+                                              align_y * _canvas_drag_start_size.y;
+                                use_anchor_layout = true;
+                            }
                         }
                         break;
                     }
@@ -945,7 +1016,20 @@ namespace Ailu
                 size.x = std::max(size.x, kMinimumCanvasSize);
                 size.y = std::max(size.y, kMinimumCanvasSize);
 
-                _editor->ApplyCanvasEdit(_canvas_drag_element, position, size, false, anchor);
+                auto &slot = _canvas_drag_element->GetSlotAs<UI::CanvasSlot>();
+                if (slot._use_anchor_layout && _canvas_drag_handle != EWidgetDesignerHandle::kAnchor &&
+                    _canvas_drag_handle != EWidgetDesignerHandle::kMove)
+                {
+                    const f32 align_x = slot._alignment_h == UI::EAlignment::kCenter ? 0.5f :
+                                        slot._alignment_h == UI::EAlignment::kRight ? 1.0f : 0.0f;
+                    const f32 align_y = slot._alignment_v == UI::EAlignment::kCenter ? 0.5f :
+                                        slot._alignment_v == UI::EAlignment::kBottom ? 1.0f : 0.0f;
+                    position.x += align_x * (size.x - _canvas_drag_start_size.x);
+                    position.y += align_y * (size.y - _canvas_drag_start_size.y);
+                }
+
+                _editor->ApplyCanvasEdit(_canvas_drag_element, position, size,
+                                         is_resize ? false : _canvas_drag_before._size_to_content, anchor, use_anchor_layout);
                 UpdateAlignmentGuides();
                 InvalidatePaint();
             }
@@ -994,10 +1078,12 @@ namespace Ailu
                 if (!_is_canvas_dragging || _editor == nullptr || _canvas_drag_element == nullptr) return;
                 auto *slot = dynamic_cast<UI::CanvasSlot *>(_canvas_drag_element->GetSlot().get());
                 const CanvasEditState after = slot == nullptr ? _canvas_drag_before :
-                  CanvasEditState{slot->_position, slot->_size, slot->_anchor, slot->_size_to_content};
+                  CanvasEditState{slot->_position, slot->_size, slot->_anchor, slot->_size_to_content,
+                                  slot->_use_anchor_layout};
                 if (!(_canvas_drag_before == after))
                     _editor->CommitCanvasEdit(_canvas_drag_element, _canvas_drag_before._position, _canvas_drag_before._size,
-                                              _canvas_drag_before._size_to_content, _canvas_drag_before._anchor);
+                                              _canvas_drag_before._size_to_content, _canvas_drag_before._anchor,
+                                              _canvas_drag_before._use_anchor_layout);
                 _is_canvas_dragging = false;
                 _canvas_drag_element = nullptr;
                 _canvas_drag_handle = EWidgetDesignerHandle::kNone;
@@ -1010,7 +1096,8 @@ namespace Ailu
             {
                 if (!_is_canvas_dragging || _editor == nullptr || _canvas_drag_element == nullptr) return;
                 _editor->ApplyCanvasEdit(_canvas_drag_element, _canvas_drag_before._position, _canvas_drag_before._size,
-                                         _canvas_drag_before._size_to_content, _canvas_drag_before._anchor);
+                                         _canvas_drag_before._size_to_content, _canvas_drag_before._anchor,
+                                         _canvas_drag_before._use_anchor_layout);
                 _is_canvas_dragging = false;
                 _canvas_drag_element = nullptr;
                 _canvas_drag_handle = EWidgetDesignerHandle::kNone;
@@ -1021,6 +1108,7 @@ namespace Ailu
 
             WidgetEditor *_editor = nullptr;
             Vector2f _last_mouse = Vector2f::kZero;
+            Vector2f _canvas_drag_start_size = Vector2f::kZero;
             bool _is_panning = false;
             bool _is_canvas_dragging = false;
             UI::UIElement *_canvas_drag_element = nullptr;
@@ -1531,7 +1619,7 @@ namespace Ailu
             {
                 if (WorkingAsset() == nullptr)
                     return;
-                const f32 dimension = std::clamp(static_cast<f32>(std::atof(value.c_str())), 1.0f, 16384.0f);
+                const f32 dimension = std::clamp(static_cast<f32>(std::atof(value.c_str())), 1.0f, kMaxDesignSize);
                 Vector2f size = WorkingAsset()->DesignSize();
                 if (is_width)
                     size.x = dimension;
@@ -1576,14 +1664,14 @@ namespace Ailu
             auto *status_bar = root->AddChild<UI::HorizontalBox>();
             status_bar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                       .Size({0.0f, kStatusBarHeight});
-            status_bar->SlotPadding() = UI::Padding(8.0f, 2.0f, 8.0f, 2.0f);
+            status_bar->SetPadding(UI::Padding(8.0f, 2.0f, 8.0f, 2.0f));
             _status_text = status_bar->AddChild<UI::Text>("No Widget Asset");
         }
 
         void WidgetEditor::BuildToolbar(UI::HorizontalBox *toolbar)
         {
             AddAssetMenu(toolbar);
-            toolbar->SlotPadding() = UI::Padding(8.0f, 4.0f, 8.0f, 4.0f);
+            toolbar->SetPadding(UI::Padding(8.0f, 4.0f, 8.0f, 4.0f));
             _save_button = toolbar->AddChild<UI::Button>("Save");
             _save_button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size({56.0f, 0.0f}).Margin({0.0f, 0.0f, 8.0f, 0.0f});
@@ -1771,31 +1859,33 @@ namespace Ailu
         }
 
         void WidgetEditor::ApplyCanvasEdit(UI::UIElement *element, Vector2f position, Vector2f size, bool size_to_content,
-                                           Vector2f anchor)
+                                           Vector2f anchor, bool use_anchor_layout)
         {
             if (WorkingAsset() == nullptr || element == nullptr) return;
             auto *slot = dynamic_cast<UI::CanvasSlot *>(element->GetSlot().get());
             // Keep the source slot on the regular reflected-property path so all property semantics stay intact.
             // CommitTreeEdit performs tree serialization and panel refresh once on mouse-up.
-            SetCanvasSlotValues(slot, position, size, size_to_content, anchor, true);
+            SetCanvasSlotValues(slot, position, size, size_to_content, anchor, use_anchor_layout, true);
             if (auto *preview_element = ResolvePreviewElement(element); preview_element != nullptr)
             {
                 auto *preview_slot = dynamic_cast<UI::CanvasSlot *>(preview_element->GetSlot().get());
-                SetCanvasSlotValues(preview_slot, position, size, size_to_content, anchor, false);
+                SetCanvasSlotValues(preview_slot, position, size, size_to_content, anchor, use_anchor_layout, false);
                 _preview_widget->Update(0.0f);
             }
         }
 
         void WidgetEditor::CommitCanvasEdit(UI::UIElement *element, Vector2f before_position, Vector2f before_size,
-                                            bool before_size_to_content, Vector2f before_anchor)
+                                            bool before_size_to_content, Vector2f before_anchor, bool before_anchor_layout)
         {
             if (element == nullptr || _edit_session == nullptr)
                 return;
             auto *slot = dynamic_cast<UI::CanvasSlot *>(element->GetSlot().get());
             if (slot == nullptr)
                 return;
-            const CanvasEditState before = {before_position, before_size, before_anchor, before_size_to_content};
-            const CanvasEditState after = {slot->_position, slot->_size, slot->_anchor, slot->_size_to_content};
+            const CanvasEditState before = {before_position, before_size, before_anchor, before_size_to_content,
+                                            before_anchor_layout};
+            const CanvasEditState after = {slot->_position, slot->_size, slot->_anchor, slot->_size_to_content,
+                                           slot->_use_anchor_layout};
             if (before == after)
                 return;
             if (g_pCommandMgr != nullptr)
@@ -1819,7 +1909,8 @@ namespace Ailu
             if (preview_slot != nullptr)
             {
                 const CanvasEditState &state = _edit_session->_canvas_edit_state;
-                SetCanvasSlotValues(preview_slot, state._position, state._size, state._size_to_content, state._anchor, false);
+                SetCanvasSlotValues(preview_slot, state._position, state._size, state._size_to_content, state._anchor,
+                                    state._use_anchor_layout, false);
                 _preview_widget->Update(0.0f);
             }
             if (_designer_preview != nullptr)
@@ -2128,8 +2219,8 @@ namespace Ailu
             if (WorkingAsset() == nullptr) return;
 
             const Vector2f design_size = WorkingAsset()->DesignSize();
-            const u16 width = static_cast<u16>(std::clamp(design_size.x, 1.0f, 16384.0f));
-            const u16 height = static_cast<u16>(std::clamp(design_size.y, 1.0f, 16384.0f));
+            const u16 width = static_cast<u16>(std::clamp(design_size.x, 1.0f, kMaxDesignSize));
+            const u16 height = static_cast<u16>(std::clamp(design_size.y, 1.0f, kMaxDesignSize));
             if (_preview_render_texture == nullptr || _preview_render_texture->Width() != width ||
                 _preview_render_texture->Height() != height)
             {

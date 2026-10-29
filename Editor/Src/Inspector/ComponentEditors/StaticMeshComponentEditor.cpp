@@ -285,7 +285,7 @@ namespace Ailu
             auto *materials_view = context._content->AddChild<CollapsibleView>("Materials");
             materials_view->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
             auto *materials_content = static_cast<VerticalBox *>(materials_view->GetContent()->AddChild<VerticalBox>());
-            materials_content->SlotPadding() = Padding(2.0f, 2.0f, 2.0f, 2.0f);
+            materials_content->SetPadding(Padding(2.0f, 2.0f, 2.0f, 2.0f));
 
             const u32 mesh_slot_count = comp->_p_mesh != nullptr ? comp->_p_mesh->SubmeshCount() : 0u;
             const u32 material_slot_count = std::max(mesh_slot_count,

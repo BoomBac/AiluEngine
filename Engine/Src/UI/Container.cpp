@@ -68,25 +68,28 @@ namespace Ailu
 
         Vector2f Canvas::MeasureDesiredSize()
         {
-            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
-                return GetSlot()->_size;
-            else
+            f32 w = 0.0f, h = 0.0f;
+            for (auto &c: _children)
             {
-                f32 w = 0.0f, h = 0.0f;
-                for (auto &c: _children)
-                {
-                    auto &slot = c->GetSlotAs<CanvasSlot>();
-                    auto p = slot._position;
-                    auto s = slot._size;
-                    w = std::max(w, p.x + s.x);
-                    h = std::max(h, p.y + s.y);
-                }
-                return {w, h};
+                if (c->IsLayoutCollapsed())
+                    continue;
+                auto &slot = c->GetSlotAs<CanvasSlot>();
+                auto p = slot._position;
+                auto s = slot._size_to_content ? c->MeasureDesiredSize() : slot._size;
+                w = std::max(w, p.x + s.x);
+                h = std::max(h, p.y + s.y);
             }
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                w = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                h = GetSlot()->_size.y;
+            return {w, h};
         }
 
         UIElement *Canvas::HitTest(Vector2f pos)
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f lpos = TransformCoord(_inv_matrix, {pos, 0.0f}).xy;
             if (!IsPointInside(lpos))
                 return nullptr;
@@ -103,9 +106,20 @@ namespace Ailu
         {
             for (auto &c: _children)
             {
+                if (c->IsLayoutCollapsed())
+                    continue;
                 auto &slot = c->GetSlotAs<CanvasSlot>();
                 Vector2f pos = slot._position;
                 Vector2f s = slot._size_to_content ? c->MeasureDesiredSize() : slot._size;
+                if (slot._use_anchor_layout)
+                {
+                    const f32 align_x = slot._alignment_h == EAlignment::kCenter ? 0.5f :
+                                        slot._alignment_h == EAlignment::kRight ? 1.0f : 0.0f;
+                    const f32 align_y = slot._alignment_v == EAlignment::kCenter ? 0.5f :
+                                        slot._alignment_v == EAlignment::kBottom ? 1.0f : 0.0f;
+                    pos.x += _padding._l + slot._anchor.x * _content_rect.z - align_x * s.x;
+                    pos.y += _padding._t + slot._anchor.y * _content_rect.w - align_y * s.y;
+                }
                 c->Arrange(pos.x, pos.y, s.x, s.y);
             }
         }
@@ -154,6 +168,8 @@ namespace Ailu
             Vector2f desired_size = Vector2f::kZero;
             for (auto &c: _children)
             {
+                if (c->IsLayoutCollapsed())
+                    continue;
                 const auto &margin = c->GetSlot()->_margin;
                 const auto &slot = c->GetSlotAs<LinearSlot>();
                 Vector2f child_size = c->MeasureDesiredSize();
@@ -164,6 +180,10 @@ namespace Ailu
                     child_size.y = std::max(0.0f, slot._size.y);
                 else if (_orientation == EOrientation::kHorizontal && slot._size_policy_h == ESizePolicy::kFixed)
                     child_size.x = std::max(0.0f, slot._size.x);
+                if (_orientation == EOrientation::kVertical && slot._size_policy_h == ESizePolicy::kFixed)
+                    child_size.x = std::max(0.0f, slot._size.x);
+                else if (_orientation == EOrientation::kHorizontal && slot._size_policy_v == ESizePolicy::kFixed)
+                    child_size.y = std::max(0.0f, slot._size.y);
 
                 if (_orientation == EOrientation::kVertical)
                 {
@@ -193,6 +213,10 @@ namespace Ailu
                 desired_size.x = total_len + _padding._l + _padding._r;
                 desired_size.y = max_cross + _padding._t + _padding._b;
             }
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                desired_size.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                desired_size.y = GetSlot()->_size.y;
             return desired_size;
         }
         void LinearBox::RenderImpl(UIRenderer &r)
@@ -230,6 +254,8 @@ namespace Ailu
             // 统计主轴上非 Fill 元素占用的空间，以及 Fill 元素的权重和 margin。
             for (auto &child: _children)
             {
+                if (child->IsLayoutCollapsed())
+                    continue;
                 const auto &slot = child->GetSlotAs<LinearSlot>();
                 const Padding margin = slot._margin;
                 const Vector2f desired_size = child->MeasureDesiredSize();
@@ -295,6 +321,8 @@ namespace Ailu
 
             for (auto &child: _children)
             {
+                if (child->IsLayoutCollapsed())
+                    continue;
                 const auto &slot = child->GetSlotAs<LinearSlot>();
                 const Padding margin = slot._margin;
                 const Vector2f desired_size = child->MeasureDesiredSize();
@@ -566,11 +594,14 @@ namespace Ailu
                     // 根据滚动条比例转换到内容偏移
                     const f32 viewport_height = GetScrollViewportSize().y;
                     f32 scrollable_height = _content_size.y - viewport_height;
-                    if (scrollable_height > 0.0f)
+                    if (scrollable_height > 0.0f && viewport_height > 0.0f)
                     {
                         f32 bar_movable_height = viewport_height - CalculateVerticalBarRect().w;// _bar_rect.w = 滚动条高度
-                        f32 offset_delta = -(delta * (scrollable_height / bar_movable_height));
-                        _target_offset.y = std::clamp(_drag_start_offset + offset_delta, -scrollable_height, 0.0f);
+                        if (bar_movable_height > 0.0f)
+                        {
+                            f32 offset_delta = -(delta * (scrollable_height / bar_movable_height));
+                            _target_offset.y = std::clamp(_drag_start_offset + offset_delta, -scrollable_height, 0.0f);
+                        }
                     }
                 }
                 else
@@ -578,11 +609,14 @@ namespace Ailu
                     f32 delta = mpos.x - _drag_start_mouse.x;
                     const f32 viewport_width = GetScrollViewportSize().x;
                     f32 scrollable_width = _content_size.x - viewport_width;
-                    if (scrollable_width > 0.0f)
+                    if (scrollable_width > 0.0f && viewport_width > 0.0f)
                     {
                         f32 bar_movable_width = viewport_width - CalculateHorizontalBarRect().z;// _bar_rect.z = 滚动条宽度
-                        f32 offset_delta = -(delta * (scrollable_width / bar_movable_width));
-                        _target_offset.x = std::clamp(_drag_start_offset + offset_delta, -scrollable_width, 0.0f);
+                        if (bar_movable_width > 0.0f)
+                        {
+                            f32 offset_delta = -(delta * (scrollable_width / bar_movable_width));
+                            _target_offset.x = std::clamp(_drag_start_offset + offset_delta, -scrollable_width, 0.0f);
+                        }
                     }
                 }
                 if (!Input::IsKeyDown(EKey::kLBUTTON))
@@ -612,17 +646,26 @@ namespace Ailu
             {
                 _current_offset = new_current_offset;
                 for (auto &c: _children)
-                    c->Translate(_current_offset);
+                    c->InvalidateTransform();
             }
             if (!NearbyEqual(old_target_offset, _target_offset) || !NearbyEqual(old_current_offset, _current_offset))
                 InvalidatePaint();
+        }
+
+        void ScrollView::ResetScrollOffset()
+        {
+            _current_offset = Vector2f::kZero;
+            _target_offset = Vector2f::kZero;
+            for (auto &child: _children)
+                child->InvalidateTransform();
+            InvalidateLayout();
         }
 
         void ScrollView::RenderImpl(UIRenderer &r)
         {
             if (const UIControlVisual *visual = GetCurrentVisual())
                 r.DrawVisual(_arrange_rect, _matrix, *visual, this);
-            r.PushScissor(_abs_rect);
+            r.PushScissor(GetScrollViewportRect());
             for (auto &child: _children)
             {
                 child->Render(r);
@@ -689,7 +732,8 @@ namespace Ailu
             UIElement::PostDeserialize();
             _content_size = Vector2f::kZero;
             for (auto &c: _children)
-                _content_size = Max(c->MeasureDesiredSize(), _content_size);
+                if (!c->IsLayoutCollapsed())
+                    _content_size = Max(c->MeasureDesiredSize(), _content_size);
             UpdateScrollBarVisibility();
             _max_offset = Min(Vector2f::kZero, GetScrollViewportSize() - _content_size);
         }
@@ -698,24 +742,30 @@ namespace Ailu
             _content_size = Vector2f::kZero;
             for (auto &c: _children)
             {
+                if (c->IsLayoutCollapsed())
+                    continue;
                 const auto &s = c->MeasureDesiredSize();
-                _content_size += s;
+                _content_size = Max(_content_size, s);
             }
 
             UpdateScrollBarVisibility();
             const Vector2f viewport_size = GetScrollViewportSize();
+            _max_offset = Min(Vector2f::kZero, viewport_size - _content_size);
+            _target_offset = Max(_max_offset, Min(Vector2f::kZero, _target_offset));
+            const Vector2f old_offset = _current_offset;
+            _current_offset = Max(_max_offset, Min(Vector2f::kZero, _current_offset));
             for (auto &c: _children)
             {
+                if (c->IsLayoutCollapsed())
+                    continue;
+                if (!NearbyEqual(old_offset, _current_offset))
+                    c->InvalidateTransform();
                 const auto &s = c->MeasureDesiredSize();
                 const f32 content_width = _has_horizontal_bar ? (std::max)(viewport_size.x, s.x) : viewport_size.x;
                 const f32 content_height = _has_vertical_bar ? (std::max)(viewport_size.y, s.y) : s.y;
                 c->Arrange(0.0f, 0.0f, content_width, content_height);
-                c->Translate(_current_offset);
                 c->MeasureAndArrange(dt);
             }
-            _max_offset = Min(Vector2f::kZero, viewport_size - _content_size);
-            _target_offset = Max(_max_offset, Min(Vector2f::kZero, _target_offset));
-            _current_offset = Max(_max_offset, Min(Vector2f::kZero, _current_offset));
         }
         void ScrollView::PostArrange()
         {
@@ -743,6 +793,29 @@ namespace Ailu
         {
             return {(std::max)(0.0f, _content_rect.z - (_has_vertical_bar ? kScrollBarWidth : 0.0f)),
                     (std::max)(0.0f, _content_rect.w - (_has_horizontal_bar ? kScrollBarWidth : 0.0f))};
+        }
+        Vector4f ScrollView::GetScrollViewportRect() const
+        {
+            const Vector2f size = GetScrollViewportSize();
+            const Vector2f origin = _content_rect.xy;
+            if (size.x <= 0.0f || size.y <= 0.0f)
+            {
+                const Vector2f position = TransformCoord(_matrix, {origin.x, origin.y, 0.0f}).xy;
+                return {position, Vector2f::kZero};
+            }
+            const Vector2f corners[] = {
+                TransformCoord(_matrix, {origin.x, origin.y, 0.0f}).xy,
+                TransformCoord(_matrix, {origin.x + size.x, origin.y, 0.0f}).xy,
+                TransformCoord(_matrix, {origin.x, origin.y + size.y, 0.0f}).xy,
+                TransformCoord(_matrix, {origin.x + size.x, origin.y + size.y, 0.0f}).xy
+            };
+            Vector2f min_pos = corners[0], max_pos = corners[0];
+            for (const Vector2f &corner: corners)
+            {
+                min_pos = Min(min_pos, corner);
+                max_pos = Max(max_pos, corner);
+            }
+            return {min_pos, max_pos - min_pos};
         }
         void ScrollView::UpdateScrollBarVisibility()
         {
@@ -773,12 +846,17 @@ namespace Ailu
         }
         UIElement *ScrollView::HitTest(Vector2f pos)
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f local_pos = TransformCoord(_inv_matrix, Vector3f{pos, 0.0f}).xy;
             if (!IsPointInside(local_pos))
                 return nullptr;
 
             if ((HasVerticalBar() && IsPointInside(local_pos, CalculateVerticalBarRect())) ||
                 (HasHorizontalBar() && IsPointInside(local_pos, CalculateHorizontalBarRect())))
+                return this;
+            const Vector2f viewport_size = GetScrollViewportSize();
+            if (!IsPointInside(local_pos, {_content_rect.x, _content_rect.y, viewport_size.x, viewport_size.y}))
                 return this;
 
             for (auto &child: _children)
@@ -800,6 +878,8 @@ namespace Ailu
                 for (int i = 0; i < _content_box->GetChildren().size(); i++)
                 {
                     auto &child = _content_box->GetChildren()[i];
+                    if (!child->IsVisible())
+                        continue;
                     if (UIElement::IsPointInside(e._mouse_position, child->GetArrangeRect()))
                     {
                         hovered_item = child.get();
@@ -826,6 +906,8 @@ namespace Ailu
                 UIElement *selected_item = nullptr;
                 for (auto &child : _content_box->GetChildren())
                 {
+                    if (!child->IsVisible())
+                        continue;
                     if (UIElement::IsPointInside(e._mouse_position, child->GetArrangeRect()))
                     {
                         selected_item = child.get();
@@ -914,7 +996,7 @@ namespace Ailu
         void ListView::ScrollItemIntoView(i32 index)
         {
             const auto &items = _content_box->GetChildren();
-            if (index < 0 || index >= static_cast<i32>(items.size()))
+            if (index < 0 || index >= static_cast<i32>(items.size()) || items[index]->IsLayoutCollapsed())
                 return;
             const Vector4f item_rect = items[index]->GetArrangeRect();
             const f32 item_top = TransformCoord(_inv_matrix, Vector3f{item_rect.x, item_rect.y, 0.0f}).y;
@@ -999,7 +1081,28 @@ namespace Ailu
         }
         Vector2f ListView::MeasureDesiredSize()
         {
-            return ScrollView::MeasureDesiredSize();
+            Vector2f size = ScrollView::MeasureDesiredSize();
+            if (_is_size_to_content && _content_box != nullptr)
+                size.y = _content_box->MeasureDesiredSize().y;
+            return size;
+        }
+
+        void ListView::PostDeserialize()
+        {
+            _content_box = nullptr;
+            for (auto &child: _children)
+                if ((_content_box = dynamic_cast<VerticalBox *>(child.get())) != nullptr)
+                    break;
+            if (_content_box == nullptr)
+            {
+                _content_box = AddChild<VerticalBox>();
+                _content_box->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
+            }
+            _hovered_item = nullptr;
+            _selected_item = nullptr;
+            _selected_indices.clear();
+            _selection_anchor = -1;
+            ScrollView::PostDeserialize();
         }
 
         void ListView::RenderImpl(UIRenderer &r)
@@ -1022,9 +1125,11 @@ namespace Ailu
             if (_border_width > 0.0f && _border_color.a > 0.0f)
                 r.DrawBorder(_arrange_rect, _matrix, Vector4f(_border_width), _corner_radius, _border_color);
 
-            r.PushScissor(_abs_rect);
+            r.PushScissor(GetScrollViewportRect());
             for (auto &c: _content_box->GetChildren())
             {
+                if (!c->IsVisible())
+                    continue;
                 const Color *item_color = nullptr;
                 const i32 index = _content_box->IndexOf(c.get());
                 if (std::find(_selected_indices.begin(), _selected_indices.end(), index) != _selected_indices.end())
@@ -1042,7 +1147,7 @@ namespace Ailu
             }
             r.PopScissor();
 
-            if (_content_size.y > _content_rect.w)
+            if (HasVerticalBar())
             {
                 _vbar_rect = CalculateVerticalBarRect();
                 const auto &sb_style = _resolved_style._vertical_scrollbar;
@@ -1055,7 +1160,7 @@ namespace Ailu
                     thumb = &sb_style._thumb_hovered;
                 r.DrawQuad(_vbar_rect, _matrix, *thumb);
             }
-            if (_content_size.x > _content_rect.z)
+            if (HasHorizontalBar())
             {
                 _hbar_rect = CalculateHorizontalBarRect();
                 const auto &sb_style = _resolved_style._horizontal_scrollbar;
@@ -1077,7 +1182,7 @@ namespace Ailu
         Dropdown::Dropdown() : Dropdown(Vector<String>())
         {
         }
-        Dropdown::Dropdown(const Vector<String> &items) : UIElement("Dropdown")
+        void Dropdown::CreateContent()
         {
             _border = AddChild<Border>();
             _root = _border->AddChild<HorizontalBox>();
@@ -1087,6 +1192,10 @@ namespace Ailu
             _button = _root->AddChild<Text>("v");
             _button->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFill).Size({20.0f, 20.0f});
             _button->_horizontal_align = EAlignment::kCenter;
+        }
+        Dropdown::Dropdown(const Vector<String> &items) : UIElement("Dropdown")
+        {
+            CreateContent();
             _items = items;
             OnMouseClick() += [this](UIEvent &e)
             {
@@ -1132,13 +1241,13 @@ namespace Ailu
                     };
                     list_view->AddItem(item);
                 }
+                list_view->SizeToContent(true);
                 Vector2f size = list_view->MeasureDesiredSize();
                 if (size.y > 200.0f)
                 {
+                    list_view->SizeToContent(false);
                     list_view->SetViewportHeight(200.0f);
                 }
-                else
-                    list_view->SizeToContent(true);
                 Vector2f popup_size = list_view->MeasureDesiredSize();
                 popup_size.x = abs_rect.z;
                 list_view->GetSlot()->Size(popup_size);
@@ -1224,7 +1333,7 @@ namespace Ailu
             _style_override.ApplyTo(_resolved_style);
             _text->FontSize(_resolved_style._font_size, false);
             _button->FontSize(_resolved_style._font_size, false);
-            _border->SlotPadding() = Padding(_resolved_style._padding);
+            _border->SetPadding(Padding(_resolved_style._padding));
         }
         const UIControlVisual *Dropdown::GetVisual(EUIVisualState state) const
         {
@@ -1251,6 +1360,8 @@ namespace Ailu
                 size.x = 0.0f;
                 for (auto &c: _children)
                 {
+                    if (c.get() != _border || c->IsLayoutCollapsed())
+                        continue;
                     auto margin = c->GetSlot()->_margin;
                     auto c_size = c->MeasureDesiredSize();
                     size.x += c_size.x + margin._l + margin._r;
@@ -1261,6 +1372,8 @@ namespace Ailu
                 size.y = 0.0f;
                 for (auto &c: _children)
                 {
+                    if (c.get() != _border || c->IsLayoutCollapsed())
+                        continue;
                     auto margin = c->GetSlot()->_margin;
                     auto c_size = c->MeasureDesiredSize();
                     size.y = std::max(size.y, c_size.y + margin._t + margin._b);
@@ -1285,18 +1398,47 @@ namespace Ailu
         void Dropdown::PostDeserialize()
         {
             UIElement::PostDeserialize();
+            _border = nullptr;
+            _root = nullptr;
+            _text = nullptr;
+            _button = nullptr;
+            for (const auto &child: _children)
+            {
+                auto *border = dynamic_cast<Border *>(child.get());
+                if (border == nullptr || border->GetChildren().empty())
+                    continue;
+                auto *root = dynamic_cast<HorizontalBox *>(border->GetChildren()[0].get());
+                if (root == nullptr || root->GetChildren().size() < 2)
+                    continue;
+                auto *text = dynamic_cast<Text *>(root->GetChildren()[0].get());
+                auto *button = dynamic_cast<Text *>(root->GetChildren()[1].get());
+                if (text == nullptr || button == nullptr)
+                    continue;
+                _border = border;
+                _root = root;
+                _text = text;
+                _button = button;
+                break;
+            }
+            if (_border == nullptr)
+            {
+                LOG_WARNING("Dropdown({}): rebuilding missing content hierarchy", _name);
+                CreateContent();
+            }
             _text->SetText(GetSelectedText());
             _button->GetSlot()->Size({GetSlot()->_size.y, GetSlot()->_size.y});
         }
         UIElement *Dropdown::HitTest(Vector2f pos)
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f lpos = TransformCoord(_inv_matrix, Vector3f{pos, 0.0f}).xy;
             return IsPointInside(lpos) ? this : nullptr;
         }
         void Dropdown::PostArrange()
         {
             InvalidateTransform();
-            _border->SlotPadding() = Padding(_resolved_style._padding);
+            _border->SetPadding(Padding(_resolved_style._padding));
             _border->Arrange(0.0f, 0.0f, _content_rect.z, _content_rect.w);
         }
 #pragma endregion
@@ -1362,14 +1504,8 @@ namespace Ailu
             if (auto *header = dynamic_cast<LinearBox *>(_header))
             {
                 SetVisualOverride(header->GetStyleOverride(), _resolved_style._header);
-                Padding &header_padding = header->SlotPadding();
                 const Padding &style_padding = _resolved_style._header_padding;
-                if (header_padding._l != style_padding._l || header_padding._t != style_padding._t ||
-                    header_padding._r != style_padding._r || header_padding._b != style_padding._b)
-                {
-                    header_padding = style_padding;
-                    header->InvalidateLayout();
-                }
+                header->SetPadding(style_padding);
             }
             if (auto *content = dynamic_cast<Border *>(_content))
             {
@@ -1383,13 +1519,7 @@ namespace Ailu
                                                border_width.y + content_padding._t,
                                                border_width.z + content_padding._r,
                                                border_width.w + content_padding._b);
-                Padding &resolved_padding = content->SlotPadding();
-                if (resolved_padding._l != combined_padding._l || resolved_padding._t != combined_padding._t ||
-                    resolved_padding._r != combined_padding._r || resolved_padding._b != combined_padding._b)
-                {
-                    resolved_padding = combined_padding;
-                    content->InvalidateLayout();
-                }
+                content->SetPadding(combined_padding);
             }
             if (_title != nullptr)
             {
@@ -1401,11 +1531,13 @@ namespace Ailu
         Vector2f CollapsibleView::MeasureDesiredSize()
         {
             EnsureStyleResolved();
-            const f32 header_height = (std::max)(0.0f, _resolved_style._header_height);
+            const f32 header_height = _header->IsLayoutCollapsed() ? 0.0f :
+                                      (std::max)(0.0f, _resolved_style._header_height);
             Vector2f sz;
-            if (!_is_collapsed && !_content->GetChildren().empty())
+            if (!_is_collapsed && !_content->IsLayoutCollapsed() && !_content->GetChildren().empty())
                 sz = _content->MeasureDesiredSize();
-            sz.x = std::max(sz.x, _header->MeasureDesiredSize().x);
+            if (!_header->IsLayoutCollapsed())
+                sz.x = std::max(sz.x, _header->MeasureDesiredSize().x);
             sz.y += header_height;
             return sz;
         }
@@ -1437,9 +1569,11 @@ namespace Ailu
         void CollapsibleView::MeasureAndArrange(f32 dt)
         {
             EnsureStyleResolved();
-            const f32 header_height = (std::max)(0.0f, _resolved_style._header_height);
-            _header->Arrange(0.0f, 0.0f, _content_rect.z, header_height);
-            if (!_is_collapsed)
+            const f32 header_height = _header->IsLayoutCollapsed() ? 0.0f :
+                                      (std::max)(0.0f, _resolved_style._header_height);
+            if (!_header->IsLayoutCollapsed())
+                _header->Arrange(0.0f, 0.0f, _content_rect.z, header_height);
+            if (!_is_collapsed && !_content->IsLayoutCollapsed())
             {
                 Vector2f sz = _content->GetChildren().empty() ? Vector2f::kZero : _content->MeasureDesiredSize();
                 _content->Arrange(0.0f, header_height, _content_rect.z, sz.y);
@@ -1459,6 +1593,12 @@ namespace Ailu
             };
             OnMouseMove() += [this](UIEvent &e)
             {
+                if (_children.size() != 2 || _children[0]->IsLayoutCollapsed() || _children[1]->IsLayoutCollapsed())
+                {
+                    _is_hover_bar = false;
+                    _is_dragging_bar = false;
+                    return;
+                }
                 bool is_hover_bar = IsPointInside(e._mouse_position, CalculateSplitBarRect(true));
                 if (is_hover_bar != _is_hover_bar)
                 {
@@ -1517,10 +1657,13 @@ namespace Ailu
         }
         UIElement *SplitView::HitTest(Vector2f pos)
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f local_pos = TransformCoord(_inv_matrix, {pos, 0.0f}).xy;
             if (!IsPointInside(local_pos))
                 return nullptr;
-            if (IsPointInside(pos, CalculateSplitBarRect(true)))
+            if (_children.size() == 2 && !_children[0]->IsLayoutCollapsed() && !_children[1]->IsLayoutCollapsed() &&
+                IsPointInside(pos, CalculateSplitBarRect(true)))
                 return this;
             return UIElement::HitTest(pos);
         }
@@ -1531,6 +1674,8 @@ namespace Ailu
             {
                 child->Render(r);
             }
+            if (_children.size() != 2 || _children[0]->IsLayoutCollapsed() || _children[1]->IsLayoutCollapsed())
+                return;
             Vector4f bar_rect = CalculateSplitBarRect(false);
             UIBrush bar_brush;
             bar_brush._type = EUIBrushType::kColor;
@@ -1573,6 +1718,15 @@ namespace Ailu
             if (_children.size() != 2)
             {
                 LOG_WARNING("SplitView: splitview({}) must have exactly two children!", _name);
+                return;
+            }
+            if (_children[0]->IsLayoutCollapsed() || _children[1]->IsLayoutCollapsed())
+            {
+                _is_hover_bar = false;
+                _is_dragging_bar = false;
+                for (auto &child: _children)
+                    if (!child->IsLayoutCollapsed())
+                        child->Arrange(0.0f, 0.0f, _content_rect.z, _content_rect.w);
                 return;
             }
             if (_is_horizontal)

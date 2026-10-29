@@ -182,7 +182,7 @@ namespace Ailu
 
         void InputActionAssetEditor::BuildToolbar(UI::HorizontalBox *toolbar)
         {
-            toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+            toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
             AddAssetMenu(toolbar);
 
             auto add_button = [toolbar](const String &text, f32 width)
@@ -227,7 +227,7 @@ namespace Ailu
 
         void InputActionAssetEditor::BuildLeftPanel(UI::VerticalBox *left)
         {
-            left->SlotPadding() = UI::Padding(4.0f);
+            left->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(left, "Asset Info");
             _txt_asset_name = left->AddChild<UI::Text>("-");
             _txt_asset_path = left->AddChild<UI::Text>("-");
@@ -247,13 +247,13 @@ namespace Ailu
 
         void InputActionAssetEditor::BuildCenterPanel(UI::VerticalBox *center)
         {
-            center->SlotPadding() = UI::Padding(6.0f);
+            center->SetPadding(UI::Padding(6.0f));
             _detail_root = center;
         }
 
         void InputActionAssetEditor::BuildRightPanel(UI::VerticalBox *right)
         {
-            right->SlotPadding() = UI::Padding(4.0f);
+            right->SetPadding(UI::Padding(4.0f));
             AddSectionTitle(right, "Summary");
             auto make_stat = [right](const String &label, UI::Text *&out)
             {
@@ -282,7 +282,7 @@ namespace Ailu
 
         void InputActionAssetEditor::BuildStatusBar(UI::HorizontalBox *status_bar)
         {
-            status_bar->SlotPadding() = UI::Padding(6.0f, 2.0f, 6.0f, 2.0f);
+            status_bar->SetPadding(UI::Padding(6.0f, 2.0f, 6.0f, 2.0f));
             _txt_status = status_bar->AddChild<UI::Text>("Ready");
             _txt_status->_color = kMutedTextColor;
             _txt_status->FontSize(11.0f);

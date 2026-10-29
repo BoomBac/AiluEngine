@@ -80,7 +80,7 @@ namespace Ailu
             auto_exposure_panel->SetCollapsed(true);
             auto *auto_exposure_content = static_cast<UI::VerticalBox *>(
                 auto_exposure_panel->GetContent()->AddChild<UI::VerticalBox>());
-            auto_exposure_content->SlotPadding() = UI::Padding(2.0f, 2.0f, 2.0f, 2.0f);
+            auto_exposure_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
             auto *auto_exposure = &settings->_auto_exposure;
 
             Editor::AddFloatInputRow(auto_exposure_content, "Scene Luminance to cd/m2",
@@ -175,7 +175,7 @@ namespace Ailu
             depth_of_field_panel->SetCollapsed(true);
             auto *depth_of_field_content = static_cast<UI::VerticalBox *>(
                 depth_of_field_panel->GetContent()->AddChild<UI::VerticalBox>());
-            depth_of_field_content->SlotPadding() = UI::Padding(2.0f, 2.0f, 2.0f, 2.0f);
+            depth_of_field_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
             auto *depth_of_field = &settings->_depth_of_field;
             AddCheckBoxRow(depth_of_field_content, "Enabled", depth_of_field->_enabled)->_on_click +=
                 [depth_of_field, context](bool value)

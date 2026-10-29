@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::CanvasSlot>()
 //Class CanvasSlot end...........................
 
 //Class LinearSlot begin...........................
-#define UISLOT_GEN_H_120_GENERATED_BODY \
+#define UISLOT_GEN_H_123_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_LinearSlot_Type();\
                                 static const Type* GetPrivateStaticClass();\

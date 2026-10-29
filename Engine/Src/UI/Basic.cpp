@@ -78,6 +78,20 @@ namespace Ailu
                 return offset;
             }
 
+            String StripNonPrintableText(StringView text)
+            {
+                String result;
+                result.reserve(text.size());
+                for (const char character: text)
+                {
+                    const auto value = static_cast<unsigned char>(character);
+                    if (value < 0x20u || value == 0x7Fu)
+                        continue;
+                    result.push_back(character);
+                }
+                return result;
+            }
+
             u32 Utf8BoundaryAt(StringView text, u32 boundary_index)
             {
                 u32 offset = 0u;
@@ -128,6 +142,14 @@ namespace Ailu
         {
             EnsureStyleResolved();
             Vector2f desired_size = _resolved_style._min_size;
+            Vector2f content_size = Vector2f::kZero;
+            if (_text != nullptr && !_text->IsLayoutCollapsed())
+                content_size = Max(content_size, _text->MeasureDesiredSize());
+            if (_icon != nullptr && !_icon->IsLayoutCollapsed())
+                content_size = Max(content_size, _icon->MeasureDesiredSize());
+            content_size.x += _padding._l + _padding._r;
+            content_size.y += _padding._t + _padding._b;
+            desired_size = Max(desired_size, content_size);
             if (auto *slot = GetLinearSlot(this); slot != nullptr)
             {
                 if (slot->_size_policy_h == ESizePolicy::kFixed)
@@ -140,6 +162,8 @@ namespace Ailu
 
         UIElement *Button::HitTest(Vector2f pos)
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f local_pos = TransformCoord(_inv_matrix, Vector3f{pos, 0.0f}).xy;
             return IsPointInside(local_pos) ? this : nullptr;
         }
@@ -238,11 +262,11 @@ namespace Ailu
         void Button::PostArrange()
         {
             InvalidateTransform();
-            if (_text != nullptr)
+            if (_text != nullptr && !_text->IsLayoutCollapsed())
             {
                 _text->Arrange(_padding._l, _padding._t, _content_rect.z, _content_rect.w);
             }
-            if (_icon != nullptr)
+            if (_icon != nullptr && !_icon->IsLayoutCollapsed())
             {
                 _icon->Arrange(_padding._l, _padding._t, _content_rect.z, _content_rect.w);
             }
@@ -717,6 +741,8 @@ namespace Ailu
         }
         void Slider::OnEvent(UIEvent &e)
         {
+            if (!IsVisible())
+                return;
             UIElement::OnEvent(e);
             if (e._type == UIEvent::EType::kMouseEnter || e._type == UIEvent::EType::kMouseMove ||
                 e._type == UIEvent::EType::kMouseDown || e._type == UIEvent::EType::kMouseUp)
@@ -740,6 +766,8 @@ namespace Ailu
         }
         UIElement *Slider::HitTest(Vector2f pos) 
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f lpos = TransformCoord(_inv_matrix,Vector3f{pos,0.0f}).xy;
             Vector4f track_hit_rect = _bar_rect;
             track_hit_rect.y -= 6.0f;
@@ -767,9 +795,12 @@ namespace Ailu
         Vector2f Slider::MeasureDesiredSize()
         {
             EnsureStyleResolved();
+            Vector2f size = _resolved_style._min_size;
             if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
-                return GetSlot()->_size;
-            return _resolved_style._min_size;
+                size.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                size.y = GetSlot()->_size.y;
+            return size;
         }
         void Slider::SetStyleId(const UIStyleId &id)
         {
@@ -867,7 +898,12 @@ namespace Ailu
         Vector2f CheckBox::MeasureDesiredSize()
         {
             EnsureStyleResolved();
-            return _resolved_style._box_size + Vector2f(_padding._l + _padding._r, _padding._t + _padding._b);
+            Vector2f size = _resolved_style._box_size + Vector2f(_padding._l + _padding._r, _padding._t + _padding._b);
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                size.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                size.y = GetSlot()->_size.y;
+            return size;
         }
         void CheckBox::SetStyleId(const UIStyleId &id)
         {
@@ -952,7 +988,7 @@ namespace Ailu
             if (_thickness == ltrb)
                 return;
             _thickness = ltrb;
-            SlotPadding() = Padding(_thickness);
+            SetPadding(Padding(_thickness));
             InvalidateStyle();
             InvalidateLayout();
         }
@@ -995,7 +1031,7 @@ namespace Ailu
                                                        current_padding._r != _thickness.z ||
                                                        current_padding._b != _thickness.w;
             if (!has_explicit_content_padding)
-                SlotPadding() = Padding(_resolved_visual._border_width);
+                SetPadding(Padding(_resolved_visual._border_width));
         }
 
         void Border::SetStyleId(const UIStyleId &id)
@@ -1038,13 +1074,20 @@ namespace Ailu
         Vector2f Border::MeasureDesiredSize()
         {
             Vector2f desired_size = GetSlot()->_size;
-            if (!_children.empty())
+            if (!_children.empty() && !_children[0]->IsLayoutCollapsed())
             {
-                const Vector2f child_desired_size = _children[0]->MeasureDesiredSize();
+                Vector2f child_desired_size = _children[0]->MeasureDesiredSize();
+                const auto &slot = _children[0]->GetSlotAs<LinearSlot>();
+                if (slot._size_policy_h == ESizePolicy::kFixed)
+                    child_desired_size.x = std::max(0.0f, slot._size.x);
+                if (slot._size_policy_v == ESizePolicy::kFixed)
+                    child_desired_size.y = std::max(0.0f, slot._size.y);
                 if (GetSizePolicy(this, true) != ESizePolicy::kFixed)
-                    desired_size.x = child_desired_size.x + _padding._l + _padding._r;
+                    desired_size.x = child_desired_size.x + slot._margin._l + slot._margin._r +
+                                     _padding._l + _padding._r;
                 if (GetSizePolicy(this, false) != ESizePolicy::kFixed)
-                    desired_size.y = child_desired_size.y + _padding._t + _padding._b;
+                    desired_size.y = child_desired_size.y + slot._margin._t + slot._margin._b +
+                                     _padding._t + _padding._b;
                 return desired_size;
             }
             if (GetSizePolicy(this, true) != ESizePolicy::kFixed)
@@ -1056,20 +1099,31 @@ namespace Ailu
 
         void Border::MeasureAndArrange(f32 dt)
         {
-            if (!_children.empty())
+            if (!_children.empty() && !_children[0]->IsLayoutCollapsed())
             {
                 const auto &slot = _children[0]->GetSlotAs<LinearSlot>();
                 Vector2f desired_size = _children[0]->MeasureDesiredSize();
+                const f32 available_width = std::max(0.0f, _content_rect.z - slot._margin._l - slot._margin._r);
+                const f32 available_height = std::max(0.0f, _content_rect.w - slot._margin._t - slot._margin._b);
                 if (slot._size_policy_h == ESizePolicy::kFill)
-                    desired_size.x = _content_rect.z;
+                    desired_size.x = available_width;
+                else if (slot._size_policy_h == ESizePolicy::kFixed)
+                    desired_size.x = std::max(0.0f, slot._size.x);
                 if (slot._size_policy_v == ESizePolicy::kFill)
-                    desired_size.y = _content_rect.w;
-                _children[0]->Arrange(_padding._l, _padding._t, desired_size.x, desired_size.y);
+                    desired_size.y = available_height;
+                else if (slot._size_policy_v == ESizePolicy::kFixed)
+                    desired_size.y = std::max(0.0f, slot._size.y);
+                f32 x = _padding._l + slot._margin._l;
+                if (slot._use_border_alignment && slot._cross_align == EAlignment::kCenter)
+                    x += (available_width - desired_size.x) * 0.5f;
+                else if (slot._use_border_alignment && slot._cross_align == EAlignment::kRight)
+                    x += available_width - desired_size.x;
+                _children[0]->Arrange(x, _padding._t + slot._margin._t, desired_size.x, desired_size.y);
             }
         }
         void Border::PostDeserialize()
         {
-            SlotPadding() = Padding(_thickness);
+            SetPadding(Padding(_thickness));
             InvalidateLayout();
         }
         void Border::OnPropertyChanged(const PropertyInfo &prop)
@@ -1078,7 +1132,7 @@ namespace Ailu
             const String &name = prop.Name();
             if (name == "_thickness")
             {
-                SlotPadding() = Padding(_thickness);
+                SetPadding(Padding(_thickness));
                 InvalidateLayout();
             }
         }
@@ -1101,7 +1155,10 @@ namespace Ailu
             {
                 if (!IsFocused() || e._text.empty())
                     return;
-                InsertText(e._text);
+                String text = StripNonPrintableText(e._text);
+                if (text.empty())
+                    return;
+                InsertText(text);
                 e._is_handled = true;
             };
             OnKeyDown() += [this](UIEvent &e)
@@ -1241,26 +1298,6 @@ namespace Ailu
                 else if (e._key_code == EKey::kUP || e._key_code == EKey::kDOWN || e._key_code == EKey::kTAB)
                 {
                     return;
-                }
-                else
-                {
-                    String text = ToChar(Input::GetCharFromKeyCode((EKey)e._key_code));
-                    if (!text.empty())
-                    {
-                        String new_content = _content;
-                        if (has_selection)
-                        {
-                            // 覆盖选区
-                            new_content.erase(sb, se - sb);
-                            _cursor_pos = sb;
-                            ClearSelection();
-                        }
-
-                        new_content.insert(_cursor_pos, text);
-                        _cursor_pos += static_cast<u32>(text.size());
-                        SetContent(new_content);
-                        CommitEdit(false);
-                    }
                 }
 
                 _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
@@ -1495,9 +1532,13 @@ namespace Ailu
             const String clipboard_text = Clipboard::GetText();
             if (clipboard_text.empty())
                 return;
-            String pasted;
-            for (const char *character = clipboard_text.c_str(); *character != '\0'; ++character)
-                pasted += (*character == '\r' || *character == '\n') ? ' ' : *character;
+            String normalized;
+            normalized.reserve(clipboard_text.size());
+            for (const char character: clipboard_text)
+                normalized += (character == '\r' || character == '\n') ? ' ' : character;
+            const String pasted = StripNonPrintableText(normalized);
+            if (pasted.empty())
+                return;
             const u32 begin = std::min(_select_start, _select_end);
             const u32 end = std::max(_select_start, _select_end);
             String new_content = _content;
@@ -1639,9 +1680,12 @@ namespace Ailu
         Vector2f InputBlock::MeasureDesiredSize()
         {
             EnsureStyleResolved();
+            Vector2f size = _resolved_style._min_size;
             if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
-                return GetSlot()->_size;
-            return _resolved_style._min_size;
+                size.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                size.y = GetSlot()->_size.y;
+            return size;
         }
         void InputBlock::SetStyleId(const UIStyleId &id)
         {
@@ -1733,9 +1777,12 @@ namespace Ailu
         }
         Vector2f Image::MeasureDesiredSize()
         {
+            Vector2f size = Max(_tex_size, {32.0f, 32.0f});
             if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
-                return GetSlot()->_size;
-            return Max(_tex_size,{32.0f,32.0f});
+                size.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                size.y = GetSlot()->_size.y;
+            return size;
         }
         void Image::SetTexture(Render::Texture *tex)
         {

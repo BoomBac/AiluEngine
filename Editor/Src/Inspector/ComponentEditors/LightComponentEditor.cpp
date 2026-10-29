@@ -166,7 +166,7 @@ namespace Ailu
             shadow_panel->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
             shadow_panel->SetCollapsed(true);
             auto *shadow_content = static_cast<VerticalBox *>(shadow_panel->GetContent()->AddChild<VerticalBox>());
-            shadow_content->SlotPadding() = Padding(2.0f, 2.0f, 2.0f, 2.0f);
+            shadow_content->SetPadding(Padding(2.0f, 2.0f, 2.0f, 2.0f));
 
             auto *cast_shadow = Editor::AddCheckBoxRow(shadow_content, "Cast Shadow", comp->_shadow._is_cast_shadow);
             cast_shadow->_on_click += [comp, context](bool checked)

@@ -41,7 +41,7 @@ namespace Ailu
             frame->_bg_color = kComponentBlockBg;
             frame->_border_color = kComponentBlockBorder;
             frame->Thickness(1.0f);
-            frame->SlotPadding() = kComponentBlockPadding;
+            frame->SetPadding(kComponentBlockPadding);
             auto &style_override = frame->GetStyleOverride();
             style_override._corner_radius = Vector4f{6.0f};
             style_override._override_mask |= static_cast<u32>(UI::EUIControlVisualOverride::kCornerRadius);
@@ -140,7 +140,7 @@ namespace Ailu
             _root = _content_root->AddChild<UI::ScrollView>();
             _root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _vb = _root->AddChild<UI::VerticalBox>();
-            _vb->SlotPadding() = UI::Padding(4.0f, 6.0f, 0.0f, 0.0f);
+            _vb->SetPadding(UI::Padding(4.0f, 6.0f, 0.0f, 0.0f));
             _vb->InvalidateLayout();
             auto name_row = _vb->AddChild<UI::HorizontalBox>();
             _name_text = name_row->AddChild<UI::Text>("Name");
@@ -254,7 +254,7 @@ namespace Ailu
 
             auto popup = MakeRef<UI::VerticalBox>();
             popup->Name("AddComponentPopup");
-            popup->SlotPadding() = UI::Padding(4.0f);
+            popup->SetPadding(UI::Padding(4.0f));
 
             auto search = popup->AddChild<UI::InputBlock>("Search components...");
             search->GetSlotAs<UI::LinearSlot>()

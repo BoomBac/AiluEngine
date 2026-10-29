@@ -59,7 +59,7 @@ namespace Ailu
             auto *toolbar = root->AddChild<UI::HorizontalBox>();
             toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, kToolbarHeight));
-            toolbar->SlotPadding() = UI::Padding(4.0f, 2.0f, 4.0f, 2.0f);
+            toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
             AddAssetMenu(toolbar);
             auto add_button = [toolbar](const String &text, f32 width)
             {
@@ -90,7 +90,7 @@ namespace Ailu
             info_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             auto *info = info_scroll->AddChild<UI::VerticalBox>();
             info->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            info->SlotPadding() = UI::Padding(5.0f);
+            info->SetPadding(UI::Padding(5.0f));
             AddSectionTitle(info, "Clip");
             _input_name = AddTextInput(info, "Name", "", [this](String value)
             {
@@ -245,7 +245,7 @@ namespace Ailu
             timeline_border->_bg_color = kCenterColor;
             _timeline_root = timeline_border->AddChild<UI::VerticalBox>();
             _timeline_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            _timeline_root->SlotPadding() = UI::Padding(5.0f);
+            _timeline_root->SetPadding(UI::Padding(5.0f));
 
             auto *events_border = right->AddChild<UI::Border>();
             events_border->_bg_color = kPanelColor;
@@ -253,7 +253,7 @@ namespace Ailu
             events_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _events_root = events_scroll->AddChild<UI::VerticalBox>();
             _events_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            _events_root->SlotPadding() = UI::Padding(5.0f);
+            _events_root->SetPadding(UI::Padding(5.0f));
             _animation_preview = MakeScope<AnimationClipPreview>();
         }
 
@@ -675,7 +675,7 @@ namespace Ailu
             auto *playback_row = preview_info->AddChild<UI::HorizontalBox>();
             playback_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 26.0f));
-            playback_row->SlotPadding() = UI::Padding(2.0f, 1.0f, 2.0f, 1.0f);
+            playback_row->SetPadding(UI::Padding(2.0f, 1.0f, 2.0f, 1.0f));
             auto add_playback_button = [playback_row](const String &text, f32 width)
             {
                 auto *button = playback_row->AddChild<UI::Button>(text);
@@ -756,7 +756,7 @@ namespace Ailu
                         .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
                 frames_root = frames_scroll->AddChild<UI::VerticalBox>();
                 frames_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-                frames_root->SlotPadding() = UI::Padding(0.0f);
+                frames_root->SetPadding(UI::Padding(0.0f));
             }
             for (u32 index = 0u; frames_root != nullptr && index < Frames().size(); ++index)
             {

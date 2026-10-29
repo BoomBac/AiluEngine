@@ -200,10 +200,15 @@ namespace Ailu
 
         Vector2f ColorPicker::MeasureDesiredSize()
         {
-            if (auto slot = dynamic_cast<LinearSlot *>(GetSlot().get()); slot != nullptr && slot->_size_policy_h == ESizePolicy::kFixed)
-                return slot->_size;
-            // default minimum footprint
-            return {320.0f, 240.0f};
+            Vector2f size = {320.0f, 240.0f};
+            if (auto slot = dynamic_cast<LinearSlot *>(GetSlot().get()); slot != nullptr)
+            {
+                if (slot->_size_policy_h == ESizePolicy::kFixed)
+                    size.x = slot->_size.x;
+                if (slot->_size_policy_v == ESizePolicy::kFixed)
+                    size.y = slot->_size.y;
+            }
+            return size;
         }
 
         void ColorPicker::Update(f32 dt)
@@ -220,7 +225,7 @@ namespace Ailu
                 barsH += spacing + 16.0f;
             if (_show_hdr)
                 barsH += spacing + 16.0f;
-            f32 svSize = std::min(c.z, c.w - barsH - spacing);
+            f32 svSize = std::max(0.0f, std::min(c.z, c.w - barsH - spacing));
 
             // SV square at top-left
             _rect_sv = {c.x, c.y, svSize, svSize};
@@ -260,11 +265,12 @@ namespace Ailu
                 _rect_inputs = {c.x, _rect_preview.y + _rect_preview.w + spacing, svSize, 20.0f * 4.0f + spacing * 3.0f};
             }
 
+            u32 visible_row = 0;
             for (u32 i = 0; i < _channel_inputs.size(); ++i)
             {
-                if (_channel_inputs[i] == nullptr)
+                if (_channel_inputs[i] == nullptr || _channel_inputs[i]->IsLayoutCollapsed())
                     continue;
-                const f32 row_y = _rect_inputs.y + i * (20.0f + spacing);
+                const f32 row_y = _rect_inputs.y + visible_row++ * (20.0f + spacing);
                 _channel_inputs[i]->Arrange(_rect_inputs.x, row_y, _rect_inputs.z, 20.0f);
             }
             SyncInputFields();
@@ -410,6 +416,8 @@ namespace Ailu
 
         UIElement *ColorPicker::HitTest(Vector2f pos)
         {
+            if (!IsVisible())
+                return nullptr;
             Vector2f lpos = TransformCoord(_inv_matrix, {pos, 0.0f}).xy;
             if (!IsPointInside(lpos))
                 return nullptr;

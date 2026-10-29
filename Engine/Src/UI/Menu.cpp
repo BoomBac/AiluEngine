@@ -96,7 +96,7 @@ namespace Ailu::UI
             for (const MenuEntry &entry: entries)
             {
                 auto item = MakeRef<HorizontalBox>();
-                item->SlotPadding() = Padding(6.0f, 3.0f, 6.0f, 3.0f);
+                item->SetPadding(Padding(6.0f, 3.0f, 6.0f, 3.0f));
 
                 auto *label = item->AddChild<Text>(entry._is_separator ? "" : entry._label);
                 label->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
