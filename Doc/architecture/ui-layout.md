@@ -1,4 +1,7 @@
-# UI layout
+﻿# UI layout
+
+Editor UI 的配色、密度、字体/图标、控件状态与代码生成约束见 [UI design system](ui-design-system.md)。
+本文描述布局、ownership 与当前实现行为；设计规范不替代这些边界。
 
 ## Ownership and update
 
@@ -41,9 +44,160 @@ compatibility flags are serialized; changes to their interpretation must account
 Widget Designer clamps edited design sizes to 16383 and applies the same limit when sizing its preview render target,
 keeping it below the engine's strict 16384 texture assertion.
 
+## Control state and text
+
+Button paint uses the current visual state's foreground after resolving its Text child. Hover, pressed, focused and disabled
+state changes invalidate paint, so their text colors do not depend on a separate style-resolution event.
+
+InputBlock font/theme metrics recalculation preserves cursor and selection positions, clamped to valid UTF-8 boundaries.
+Replacing the content clears selection as before; empty content resets cursor/selection to zero. Initial mouse-selection state
+is false. Theme changes therefore update input metrics without discarding an active selection.
+
 ## Validation boundary
 
 Coordinate and serialization smoke tests exercise representative layout paths. Live Editor window captures additionally
 cover scroll clipping, Dropdown popups, TreeView drag indicators and Widget Designer move/resize/undo/redo/anchor drag.
 Exact rotated clipping and third-party custom layouts remain outside that coverage; the completed UI layout ExecPlan
 records the evidence and follow-ups.
+
+
+## Editor Dock chrome geometry
+
+DockTab passes its semantic title height to the active IDockTabItem before applying its rect. DockWindow reserves that
+host height when its own title is hidden; nested DockNodeTabItem reserves it before updating the child Dock tree.
+EditorStyle supplies the title heights and shared overlap. A title/overlap change invalidates Window geometry and notifies
+size subscribers, keeping viewport image bounds and render-output resize inputs consistent. Dock tab inner boxes fill the
+actual bar height; close buttons keep a 22px hit region. An Editor-local header draws a solid 2px active rule after its label,
+using the shell focus color, without changing the general Border SDF shader or Widget cache modes.
+Dock workspace/restore and close actions are atlas icon buttons rather than text placeholders; The Workspace
+Reset Layout uses the outlined toolbar style and legacy themes fall back to the flat toolbar style.
+
+
+Borderless main-window drag hit testing supports multiple disjoint client rectangles. EditorLayer derives the Toolbar gaps from the arranged left, centered playback and right groups, so playback and window-control buttons stay interactive.
+
+
+CheckBox supports an opt-in runtime switch appearance through `SetSwitchAppearance`; the default checkbox presentation
+and serialized checked state are unchanged. The switch uses the same state brushes, focus, mixed state and change delegate.
+Its thumb/track geometry is paint only; the arranged control remains the input target. Inspector enables this presentation.
+TreeView rows and their empty drop region explicitly override generic Border backgrounds and borders so flat tree surfaces
+do not inherit boxed row edges from the global Border style.
+
+TreeView can opt into transient row numbers with `SetShowRowNumbers`; numbers follow the currently visible, filtered
+hierarchy and do not change item IDs or serialized data. WorldOutline enables them. Rebuilt empty drop regions apply
+the same transparent, borderless overrides as their initial instances.
+
+The main Workspace tab bar owns a deferred Reset Layout button and a width-dependent drag hint. Reset uses DockManager's
+existing backup/reset request; it does not mutate the Dock tree inside the input callback. SceneView reserves a 12px
+inset in the source image, output sizing and overlay positions together; GameView retains zero inset.
+The viewport status displays current projection, entity count and selection. Narrow Output uses time/level/message
+columns; full details remain available through the existing context menu and expanded view.
+B1 disables full-frame focus borders through EditorStyle while retaining tab accent rules. The optional field defaults
+to true for older styles. Theme JSON merging accepts both boolean values as the same semantic type. Consecutive Dock
+resets choose distinct backup filenames even when they occur within one second.
+Inspector component headers own a native disclosure button that reads the CollapsibleView state, including title-driven
+and programmatic changes. CollapsibleView propagates header visual overrides through style invalidation, matching its
+content override path. Component More menus validate the scene and selection/structure revisions before removal.
+
+UIManager can own an optional default font. TextRenderer uses it for both layout and drawing, falling back to the
+ResourceMgr startup font when unset. Changing it invalidates descendant style/layout/paint, including hidden widgets;
+Text also keys its layout cache by font identity. The font lives through widget destruction; atlas textures use the
+existing ResourceMgr resource ownership. Engine does not select Editor presets.
+
+EditorStyle's optional `_ui_font_atlas` and `_ui_font_metrics` contain logical resource URIs. Editor theme application
+loads and validates these before committing the theme pair, binds linear non-mipmapped atlas textures, then hands the
+font to UIManager. Empty fields retain the startup font for custom styles. Built-in Light/Dark use bundled IBM Plex
+Sans Regular MSDF atlas with pinned source/license and generation instructions under `Editor/Res/Fonts/IBMPlexSans`.
+
+The legacy ImGui Common debug window is opt-in through Menu > Window > Common Debug and starts closed. Its visibility
+belongs to EditorLayer; closing it does not disable other debug windows or ImGui input routing. An ImGui window can
+intercept input above native controls. `render.capture_window` captures native UI before the later ImGui composition;
+use an additional presented desktop-window capture when validating ImGui overlays or their absence.
+
+DockWindow has an optional native header-actions container beside its drag spacer and standard window buttons.
+AssetBrowser retains references to its navigation and view-control rows and reparents those same elements into the
+header for panels with a visible title bar at sufficient width, including panels inside the main Workspace dock.
+Narrower panels use the content rows. Reparenting updates the owning Widget
+through UIElement::AddChild; there are no duplicate input models.
+The zoom slider and item/selection counts occupy the content footer. Compact header breadcrumbs expose ancestors
+through a real navigation menu and bound the current folder label width.
+
+InputBlock can display a transient placeholder while empty and unfocused. It does not participate in content, caret
+offsets, selection, clipboard or serialization. AssetBrowser enables its Search placeholder when the separate search
+label is hidden in the header.
+
+UI text supports body, emphasis and monospace font roles. UIManager owns the three optional font references and
+increments a family revision when they change. Missing role faces fall back to the body font, then the startup font.
+Editor theme application validates all supplied faces before committing any theme/font state. Text layout caches
+include the family revision; measurement, wrapping, hit testing, caret positioning and painting use the same face.
+Button, input, table and collapsible-header styles expose the corresponding role without changing content data.
+Collapsible headers can uppercase their displayed title; GetTitle and serialized logical titles preserve their case.
+B1 supplies Plex Sans Regular, Sans SemiBold and Mono Regular locally; custom themes with empty font paths retain the startup font.
+
+UIControlVisual border widths are independent left/top/right/bottom thicknesses. The default UI shader computes
+border coverage as the saturated difference of outer and inner rounded-rectangle coverage; coincident zero-width
+edges cancel. Border quads apply this coverage once, while filled rounded brushes retain their outer coverage mask.
+
+
+## Static images in Widget texture caches
+
+A Widget may retain one audited `Texture2D` atlas through `SetTextureCacheStaticImage`. Only draw nodes referencing that
+exact texture gain eligibility; readiness, shader/material and backdrop restrictions still apply. Existing per-node
+UploadRevision hashing repaints the cache after an atlas upload. Replacing/removing the declaration dirties the texture cache.
+The declaration is runtime-only and separate from `SetTextureCacheImageRevision`, which is the stronger owner contract
+for versioned images and published preview RTs. Static-atlas registration does not authorize other images or RenderTextures.
+ObjectDetail retains the shared Editor icon atlas and reapplies this declaration to its current content Widget during Update,
+including after layout deserialization. Engine UI does not load or recognize Editor resource paths.
+Debug `editor.chrome` includes each visible Widget's latest Prepare cache status (Geometry/Repaint/Hit) and invalidation count.
+These diagnostics are sampled on the main thread; cache status is not a claim of native-input or visual acceptance.
+
+
+Dock drag feedback is transient window-local UIRenderer paint owned by DockManager. Workspace and panel tab bars
+share a tinted rail, accent baseline and dashed candidate tab; split targets use the same hint fill/border and show
+the prospective half-panel. DockTab derives candidate space from arranged titles and action controls; insufficient
+space suppresses text rather than drawing over controls. Release instructions occupy available rail space, with a
+short label on narrow rails. The source panel is veiled with a dashed outline while dragging. The cursor card uses
+DrawWindowWidgetPreview to replay the prepared CPU geometry of the actual content; whole Dock groups replay visible
+child widgets in their relative positions. The helper uniformly scales geometry, SDF dimensions and source scissors
+into the destination and rebases indices in the current fence-protected window frame blocks. It does not mutate source
+paint/cache state, read back GPU pixels, retain source widgets or introduce render targets. Backdrop-sampling quads
+are skipped because their source-window dependency is not portable to the preview. Existing Dock hit testing,
+commit/cancel, serialization and ownership are unchanged; colors come from the current EditorStyle dock hint fields.
+
+
+Dock preview placement keeps the rotated card bounds 24 logical units from the cursor, normally to its lower right;
+each axis flips at the window edge before final viewport clamping. The card uses a -2.5 degree transform about its
+center. UIRenderer window overlays consume frame-local blocks in paint order and separate transform groups so the
+card shadow, chrome, text and replayed content share one object transform. The transform is restored before release
+badges and other overlays. Ordinary UI keeps the identity object buffer and original scissor path; transformed
+blocks use their existing per-block object buffer and transformed axis-aligned scissor bounds. Exact rotated
+scissor clipping remains outside the current UI clipping contract. Pools and transform state reset per frame slot
+after the existing fence wait; cursor movement does not create a new pool for every matrix value.
+
+
+During Dock drag paint, the hovered destination receives a 30% black backdrop before target rails, candidate tabs and
+release hints. This covers panel/tab destinations and the main Dock fallback area, skips the source/self branch, and
+uses the same opacity in Light/Dark. It only emits transient draw commands; hit testing and widget/theme/cache state
+are not modified. Moving away or ending/cancelling the drag therefore removes the backdrop on the next frame.
+
+
+Every Dock drag leaves a visible cancel drop zone over the source title/tab strip (the host title height, clamped
+to source bounds). It stays visible while hovering other targets. Returning to this zone shows Release to cancel;
+the remaining source content retains the detach action for docked nodes. Floating source/self releases keep the
+existing cancel behavior. Paint and hit testing use DockCancelDropRect for identical geometry. EndFloatWindow
+handles cancellation before any detach, active-tab extraction or whole-node transfer, retaining the original
+node ownership, tab order and active item.
+
+## Shared UI icon atlas
+
+ScrollView arranges children at its padding origin, matching its content scissor; TreeView row numbers do not add the same left inset twice.
+Engine UI owns `Icons/UIControls.alasset` and transient `UI::Icon` / `UI::IconButton` helpers in `UI/Icon.h`.
+Controls retain ResourceMgr texture references and tint white atlas geometry with the current visual foreground.
+Tree disclosure, submenu arrows and table sorting use this atlas without an Editor dependency.
+Editor may reuse these helpers; ObjectDetail keeps its existing Editor atlas button to preserve its single-atlas texture cache contract.
+The SVG source and offline rasterizer are documented in `Engine/Res/Icons/UIControls.README.md`.
+
+
+Dock detach accepts direct Tab-owned DockNodeTabItems as well as Split children and roots. Workspace removal uses the
+matching item index through DockTab::RemoveItemAt and normalizes the remaining container before publishing the
+detached node as floating. DetachFromTree retains strong references to the source and its parent for the entire
+operation, since removing a tab item or floating root may release the last previous owner.

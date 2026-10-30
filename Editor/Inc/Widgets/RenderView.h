@@ -49,6 +49,8 @@ namespace Ailu
         protected:
             UI::Canvas *_view_canvas = nullptr;
             UI::Image *_source = nullptr;
+            bool _use_view_inset = false;
+            f32 _view_inset = 0.0f;
         };
 
         class TransformGizmo;
@@ -103,6 +105,8 @@ namespace Ailu
             Scope<TransformGizmo> _transform_gizmo;
             UI::Border *_scene_toolbar_bg = nullptr;
             UI::HorizontalBox *_scene_toolbar = nullptr;
+            UI::Border *_scene_status = nullptr;
+            UI::Text *_scene_status_text = nullptr;
             UI::Button *_btn_2d = nullptr;
             UI::Dropdown *_dropdown_2d_orientation = nullptr;
             UI::Button *_btn_perspective = nullptr;
@@ -162,6 +166,7 @@ namespace Ailu
             bool _is_scene_toolbar_ortho_cached = false;
             bool _is_scene_toolbar_snap_cached = false;
             bool _is_scene_toolbar_state_dirty = true;
+            u64 _scene_toolbar_theme_revision = 0u;
             bool _is_motion_vector_debug_enabled = false;
             Vector2f _mouse_pos;
             Vector<PendingPlaceActorSpawn> _pending_place_actor_spawns;

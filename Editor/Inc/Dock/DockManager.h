@@ -86,6 +86,27 @@ namespace Ailu
             Vector<DockNodeData> _node_data;
             APROPERTY()
             Vector<DockWindowPlacement> _window_placements;
+            // Versioned default-template metadata: lets the fixed B-1 side/asset targets survive a
+            // restart without overriding user layouts that have no template marker.
+            APROPERTY()
+            String _layout_template;
+            APROPERTY()
+            u32 _template_root_id = 0xFFFFFFFFu;
+            APROPERTY()
+            u32 _template_center_right_id = 0xFFFFFFFFu;
+            APROPERTY()
+            u32 _template_center_id = 0xFFFFFFFFu;
+        };
+
+        struct DockWorkspaceTabInfo
+        {
+            String _title;
+            String _type_name;
+            bool _is_active = false;
+            bool _is_transient = false;
+            u32 _restore_anchor_node_id = UINT32_MAX;
+            i32 _restore_area = 0;
+            f32 _restore_ratio = 0.0f;
         };
 
         
@@ -119,6 +140,29 @@ namespace Ailu
             bool IsFocused(DockWindow *w) const;
             bool IsTabItemFocused(const IDockTabItem *item) const;
             bool HasDock(StringView persistence_id) const;
+            // True when the window's content is currently on screen (active tab and active workspace item).
+            bool IsDockActive(StringView type_name) const;
+            bool IsDockFocused(StringView type_name) const;
+            // Activate an existing dock, or create and add it when it does not exist yet.
+            bool EnsureDockVisible(StringView type_name);
+            DockWindow *FindDockWindow(StringView type_name) const;
+
+            // Workspace (top-level tab) behavior. The main Workspace tab keeps the existing
+            // DockManager tree; these calls only move a DockWindow between its dock slot and that tab.
+            bool OpenInWorkspace(DockWindow *dock);
+            bool RestoreFromWorkspace(DockWindow *dock);
+            bool IsWorkspaceWindow(const DockWindow *dock) const;
+            bool IsMainWorkspaceActive() const;
+            Vector<DockWorkspaceTabInfo> GetWorkspaceTabs() const;
+            u32 LayoutRevision() const { return _layout_revision; }
+            bool IsLayoutResetPending() const { return _is_layout_reset_pending; }
+            bool IsDefaultLayoutTemplateActive() const { return _default_layout_active; }
+            bool IsDefaultLayoutUserModified() const { return _default_layout_user_modified; }
+            const String &LastLayoutBackupPath() const { return _last_layout_backup_path; }
+            // Deferred reset: the actual tree rebuild runs at the start of the next Update.
+            bool RequestResetDefaultLayout();
+            // Immediate reset used by automation; backs up the current live tree first.
+            bool ResetDefaultLayout(String *out_backup_path = nullptr);
         private:
             enum class EDockMouseInteraction : u8
             {
@@ -149,7 +193,27 @@ namespace Ailu
             void SaveWindowPlacement(DockWindow *dock, DockNode *node);
             void SyncWindowPlacementArray();
             void EnsureMainWorkspaceTabs();
+            DockNode *FindMainWorkspaceNode() const;
+            DockNode *FindNodeById(u32 id) const;
+            DockNode *FindNodeContainingWindow(DockWindow *dock, i32 *out_tab_index = nullptr) const;
+            struct WorkspaceRestoreTarget
+            {
+                u32 _anchor_node_id = UINT32_MAX;
+                EDockArea _area = EDockArea::kCenter;
+                f32 _split_ratio = 0.5f;
+                i32 _tab_index = -1;
+            };
+            WorkspaceRestoreTarget ComputeRestoreTarget(DockNode *container, i32 tab_index) const;
+            bool AttachNodeToWorkspace(DockNode *workspace, Ref<DockNode> node, DockWindow *primary_window,
+                                       bool mark_transient);
+            bool BuildDefaultLayout();
+            void ApplyDefaultLayoutRatios();
+            void ApplyLayoutReset();
+            bool SaveLayoutBackup(const WString &path);
+            void SyncLayoutTemplateData();
+            void ClearLayoutTree();
             Window *CreateNewWindow(String title,u16 w,u16 h,bool is_sync = false);
+            Ref<DockWindow> CreateDockWindow(StringView type_name);
             void RequestFocus(DockWindow *w);
             DockNode *FindNodeByWindow(DockWindow *w);
             void BringNodeWidgetsToFront(DockNode *node);
@@ -195,6 +259,22 @@ namespace Ailu
             Vector2f _main_dock_size = Vector2f::kZero;
             Vector<DockWindow *> _pending_remove_docks;
             Vector<Window *> _pending_close_windows;
+            // Restore slots for windows promoted into the main Workspace tab. Keyed by the tab item
+            // node that owns the window; entries are dropped when the item is restored or closed.
+            HashMap<DockNode *, WorkspaceRestoreTarget> _workspace_restore_targets;
+            // Best-effort restore slots captured when a drag starts, consumed by a workspace drop.
+            HashMap<DockWindow *, WorkspaceRestoreTarget> _float_restore_targets;
+            bool _pending_default_layout = false;
+            bool _is_layout_reset_pending = false;
+            // The code-built B-1 template keeps fixed side/asset pixel targets on resize until the
+            // user drags one of its splitters or restructures the tree.
+            bool _default_layout_active = false;
+            bool _default_layout_user_modified = false;
+            u32 _default_split_root_id = 0xFFFFFFFFu;
+            u32 _default_split_center_right_id = 0xFFFFFFFFu;
+            u32 _default_split_center_id = 0xFFFFFFFFu;
+            u32 _layout_revision = 0u;
+            String _last_layout_backup_path;
         };
     }// namespace Editor
 }// namespace Ailu

@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Editors/BlendSpaceAssetEditor.h"
 
 #include "Animation/Clip.h"
@@ -374,16 +375,16 @@ namespace Ailu::Editor
                 .Size(Vector2f(0.0f, kToolbarHeight));
         toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
         AddAssetMenu(toolbar);
-        auto add_button = [toolbar](const String &text, f32 width)
+        auto add_button = [toolbar](const String &text, f32 width, UI::EUIIcon icon = UI::EUIIcon::None)
         {
-            auto *button = toolbar->AddChild<UI::Button>(text);
+            auto *button = toolbar->AddChild<UI::IconButton>(icon, text);
             button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(width, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 2.0f, 0.0f));
             return button;
         };
         auto *save_button = add_button("Save", 50.0f);
         save_button->OnMouseClick() += [this](UI::UIEvent &event) { Save(); event._is_handled = true; };
-        auto *add_button_widget = add_button("+ Sample", 70.0f);
+        auto *add_button_widget = add_button("Sample", 70.0f, UI::EUIIcon::Plus);
         add_button_widget->OnMouseClick() += [this](UI::UIEvent &event)
         {
             AddSampleAt(_graph != nullptr ? _graph->GetDefaultSamplePosition() : Vector2f::kZero);
@@ -523,14 +524,14 @@ namespace Ailu::Editor
         playback_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 26.0f));
         playback_row->SetPadding(UI::Padding(2.0f, 1.0f, 2.0f, 1.0f));
-        auto add_playback_button = [playback_row](const String &text, f32 width)
+        auto add_playback_button = [playback_row](const String &text, f32 width, UI::EUIIcon icon = UI::EUIIcon::None)
         {
-            auto *button = playback_row->AddChild<UI::Button>(text);
+            auto *button = playback_row->AddChild<UI::IconButton>(icon, text);
             button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                     .Size(Vector2f(width, 0.0f)).Margin(Vector4f(1.0f, 0.0f, 1.0f, 0.0f));
             return button;
         };
-        auto *reset_button = add_playback_button("|<", 32.0f);
+        auto *reset_button = add_playback_button("", 32.0f, UI::EUIIcon::First);
         reset_button->OnMouseClick() += [this](UI::UIEvent &event)
         {
             _is_preview_playing = false;
@@ -538,7 +539,7 @@ namespace Ailu::Editor
             RefreshPreviewControls();
             event._is_handled = true;
         };
-        auto *step_back_button = add_playback_button("<", 28.0f);
+        auto *step_back_button = add_playback_button("", 28.0f, UI::EUIIcon::ChevronLeft);
         step_back_button->OnMouseClick() += [this](UI::UIEvent &event)
         {
             StepPreview(-1.0f);
@@ -550,13 +551,13 @@ namespace Ailu::Editor
             TogglePreviewPlayback();
             event._is_handled = true;
         };
-        auto *step_forward_button = add_playback_button(">", 28.0f);
+        auto *step_forward_button = add_playback_button("", 28.0f, UI::EUIIcon::ChevronRight);
         step_forward_button->OnMouseClick() += [this](UI::UIEvent &event)
         {
             StepPreview(1.0f);
             event._is_handled = true;
         };
-        auto *end_button = add_playback_button(" >|", 32.0f);
+        auto *end_button = add_playback_button("", 32.0f, UI::EUIIcon::Last);
         end_button->OnMouseClick() += [this](UI::UIEvent &event)
         {
             _is_preview_playing = false;

@@ -21,7 +21,7 @@ const class Ailu::Type* Ailu::StaticClass<struct Ailu::Editor::EditorConfig>();
 //Struct EditorConfig end...........................
 
 //Struct TestObj begin...........................
-#define EDITORAPP_GEN_H_86_GENERATED_BODY \
+#define EDITORAPP_GEN_H_92_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TestObj_Type();\
                                 static const Type* GetPrivateStaticClass();\

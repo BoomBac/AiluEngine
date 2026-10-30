@@ -1,4 +1,7 @@
+#include "UI/Icon.h"
 #include "Widgets/AssetBrowser.h"
+#include "EditorApp.h"
+#include "Widgets/StyleThemeEditor.h"
 #include "EditorApp.h"
 #include "Framework/Common/Allocator.hpp"
 
@@ -10,6 +13,7 @@
 #include "Audio/Audio.h"
 #include "Audio/AudioClip.h"
 #include "Common/EditorPopup.h"
+#include "Common/EditorIconButton.h"
 #include "Dock/DockManager.h"
 #include "Editors/ProjectSettingsEditor.h"
 #include "Framework/Common/Input.h"
@@ -25,6 +29,7 @@
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"
+#include "UI/UIRenderer.h"
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
 #include "UI/TextRenderer.h"
@@ -49,20 +54,88 @@ namespace Ailu
         using namespace UI;
         namespace
         {
+            class AssetTileImage final : public UI::Image
+            {
+            public:
+                AssetTileImage() : _atlas(LoadEditorIconAtlas()) {}
+                bool _folder = false;
+                bool _selected = false;
+                bool _hovered = false;
+                bool _grid = true;
+            private:
+                void RenderImpl(UI::UIRenderer &renderer) override
+                {
+                    const auto &colors = g_editor_ui_theme._colors;
+                    const auto *folder_style = _folder ? g_editor_ui_theme.FindBorderStyle("Editor.FolderTile") : nullptr;
+                    if (_grid)
+                    {
+                        if (_selected)
+                        {
+                            UI::UIBrush ring;
+                            ring._type = UI::EUIBrushType::kColor;
+                            ring._tint = colors._surface_pressed;
+                            renderer.DrawQuad({_arrange_rect.x - 3.0f, _arrange_rect.y - 3.0f,
+                                               _arrange_rect.z + 6.0f, _arrange_rect.w + 6.0f}, _matrix, ring, Vector4f(11.0f));
+                        }
+                        UI::UIControlVisual card;
+                        card._background._type = UI::EUIBrushType::kColor;
+                        card._background._tint = folder_style != nullptr ? folder_style->_visual._background._tint : colors._surface;
+                        if (_hovered) card._background._tint = colors._surface_hovered;
+                        card._border_color = _selected ? colors._accent :
+                            folder_style != nullptr ? folder_style->_visual._border_color : colors._border;
+                        card._border_width = Vector4f(1.0f);
+                        card._corner_radius = Vector4f(8.0f);
+                        renderer.DrawVisual(_arrange_rect, _matrix, card, this);
+                    }
+                    if (_folder)
+                    {
+                        const Vector4f icon_rect{_arrange_rect.x + (_arrange_rect.z - 20.0f) * 0.5f,
+                                                 _arrange_rect.y + (_arrange_rect.w - 20.0f) * 0.5f, 20.0f, 20.0f};
+                        const Color icon_color = _selected ? colors._accent :
+                            folder_style != nullptr ? folder_style->_visual._content_color : colors._text_disabled;
+                        DrawEditorIcon(renderer, _atlas.get(), EEditorIcon::Folder, icon_rect, _matrix, icon_color);
+                    }
+                    else
+                    {
+                        UI::ImageDrawOptions options;
+                        options._transform = _matrix;
+                        options._uv_rect = _uv_rect;
+                        options._tint = _tint_color;
+                        Vector4f image_rect = _content_rect;
+                        if (_grid)
+                        {
+                            const f32 inset = std::min(8.0f, image_rect.z * 0.18f);
+                            image_rect.x += inset; image_rect.y += inset;
+                            image_rect.z -= inset * 2.0f; image_rect.w -= inset * 2.0f;
+                        }
+                        renderer.DrawImage(GetTexture(), image_rect, options);
+                    }
+                }
+                Ref<Render::Texture2D> _atlas;
+            };
+
+            class AssetNameText final : public UI::Text
+            {
+            private:
+                void RenderImpl(UI::UIRenderer &renderer) override
+                {
+                    const auto *visual = GetCurrentVisual();
+                    renderer.DrawVisual(_arrange_rect, _matrix, *visual, this);
+                    const Vector2f text_size = UI::TextRenderer::CalculateTextSize(GetText(), FontSize());
+                    renderer.DrawText(GetText(), {_arrange_rect.x + (_arrange_rect.z - text_size.x) * 0.5f,
+                                                  _arrange_rect.y + (_arrange_rect.w - FontSize()) * 0.5f},
+                                      _matrix, FontSize(), visual->_content_color);
+                }
+            };
+
             constexpr f32 kIconLabelHeight = 22.0f;
-            constexpr f32 kIconCellMinWidth = 88.0f;
-            constexpr f32 kIconCellGap = 8.0f;
+            constexpr f32 kIconCellMinWidth = 68.0f;
+            constexpr f32 kIconCellGap = 0.0f;
             constexpr f32 kIconCellPadding = 4.0f;
-            constexpr f32 kListViewIconThreshold = 60.0f;
             constexpr f32 kListRowHeight = 24.0f;
             constexpr f32 kListIconSize = 18.0f;
             constexpr f32 kListTextLeftPadding = 6.0f;
             AudioHandle s_audio_preview_handle;
-
-            bool IsListView(f32 icon_size)
-            {
-                return icon_size < kListViewIconThreshold;
-            }
 
             bool IsKeyDownNow(EKey key)
             {
@@ -162,8 +235,8 @@ namespace Ailu
                 if (canvas == nullptr)
                     return nullptr;
 
-                auto toggle = canvas->AddChild<UI::Button>(is_list_view ? (is_expanded ? "^" : "v")
-                                                                         : (is_expanded ? "<" : ">"));
+                auto toggle = canvas->AddChild<UI::IconButton>(is_list_view ? (is_expanded ? UI::EUIIcon::ChevronUp : UI::EUIIcon::ChevronDown)
+                    : (is_expanded ? UI::EUIIcon::ChevronLeft : UI::EUIIcon::ChevronRight));
                 toggle->Name("SubAssetToggle");
                 toggle->GetSlotAs<UI::CanvasSlot>().Size({18.0f, 18.0f});
 
@@ -198,6 +271,7 @@ namespace Ailu
         AssetBrowser::AssetBrowser() : DockWindow("Asset Browser"), _import_controller(EditorApp::GetEditor()->GetProgressService())
         {
             _sv = _content_root->AddChild<UI::SplitView>();
+            _sv->SetRatio(_split_ratio);
             _sv->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _sv->SetPadding(UI::Padding(_content_root->Thickness()));
             _sv->InvalidateLayout();
@@ -233,26 +307,32 @@ namespace Ailu
             _on_size_change += [this](Vector2f new_size)
             {
                 auto t = _content_root->Thickness();
-                _sv->GetSlot()->Size({new_size.x, new_size.y - kTitleBarHeight});
+                _sv->GetSlot()->Size({new_size.x, new_size.y - TitleContentOffset()});
             };
             auto roots = _content.GetRoots();
             _current_path = roots.empty() ? fs::path(ResourceMgr::Get().EngineResRootPath()) : roots.front()._sys_path;
-            auto hb = _right->AddChild<UI::HorizontalBox>();
-            hb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).CrossAlignment(UI::EAlignment::kFill);
-            auto back_btn = hb->AddChild<UI::Button>();
+            _navigation_bar = MakeRef<UI::HorizontalBox>();
+            auto *header = static_cast<UI::HorizontalBox *>(_right->AddChild(_navigation_bar));
+            header->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
+            auto back_btn = header->AddChild<EditorIconButton>(EEditorIcon::ChevronLeft);
             back_btn->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({22.0f, 22.0f});
-            back_btn->OnMouseClick() += [&](UI::UIEvent& e)
+            back_btn->SetStyleId("Editor.IconButton");
+            back_btn->Name("AssetBrowserBack");
+            back_btn->OnMouseClick() += [&](UI::UIEvent &e)
             {
                 const fs::path parent_path = _current_path.parent_path();
                 if (auto root = _content.FindRoot(_current_path); root.has_value() && _content.IsInsideRoot(parent_path))
                     NavigateToPath(parent_path);
+                e._is_handled = true;
             };
-            back_btn->SetText("<");
             if (ProjectManager::Get().HasOpenedProject())
             {
-                auto project_settings_btn = hb->AddChild<UI::Button>("Project Settings");
+                auto project_settings_btn = header->AddChild<UI::Button>("Project");
+                _project_settings_button = project_settings_btn;
+                project_settings_btn->Name("AssetBrowserProjectSettings");
                 project_settings_btn->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-                    .Size({124.0f, 22.0f});
+                    .Size({64.0f, 22.0f});
+                project_settings_btn->SetStyleId("Editor.IconButton");
                 project_settings_btn->OnMouseClick() += [](UI::UIEvent &event)
                 {
                     auto editor = MakeRef<ProjectSettingsEditor>();
@@ -261,16 +341,36 @@ namespace Ailu
                     event._is_handled = true;
                 };
             }
-            _path_bar = hb->AddChild<UI::HorizontalBox>();
-            _path_bar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 22.0f}).FillRate(1.0f);
+            _path_bar = header->AddChild<UI::HorizontalBox>();
+            _path_bar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).FillRate(1.0f);
             _path_title = _path_bar->AddChild<UI::Text>("Current Path");
-            _path_title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFixed).Size({120.0f, 22.0f});
+            _path_title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).FillRate(1.0f);
             _path_title->_horizontal_align = EAlignment::kLeft;
-            auto search_label = hb->AddChild<UI::Text>("Search");
-            search_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({48.0f, 22.0f});
-            search_label->_horizontal_align = EAlignment::kCenter;
-            _search_input = hb->AddChild<UI::InputBlock>();
-            _search_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({180.0f, 22.0f});
+            _path_title->SetPadding(Padding(4.0f, 0.0f, 4.0f, 0.0f));
+
+            _view_controls = MakeRef<UI::HorizontalBox>();
+            auto *controls = static_cast<UI::HorizontalBox *>(_right->AddChild(_view_controls));
+            controls->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
+            _search_label = controls->AddChild<UI::Text>("Search");
+            _search_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({42.0f, 22.0f});
+            _search_label->_color = g_editor_ui_theme._colors._text_disabled;
+            _search_label->FontSize(10.0f);
+            _search_button = controls->AddChild<EditorIconButton>(EEditorIcon::Search);
+            _search_button->SetStyleId("Editor.IconButton");
+            _search_button->Name("AssetBrowserSearchFocus");
+            _search_button->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({22.0f, 22.0f});
+            _search_button->SetVisibility(UI::EVisibility::kCollapsed);
+            _search_button->OnMouseClick() += [this](UI::UIEvent &event)
+            {
+                _search_input->RequestFocus();
+                event._is_handled = true;
+            };
+            _search_input = controls->AddChild<UI::InputBlock>();
+            _search_input->Name("AssetBrowserSearch");
+            _search_input->SetPlaceholder("Search");
+            _search_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 22.0f}).FillRate(1.0f);
+            _search_input->SetStyleId("Editor.PropertyInput");
             _search_input->_on_content_changed += [this](String value)
             {
                 fs::path selected_asset_directory;
@@ -280,14 +380,11 @@ namespace Ailu
                     {
                         if (selected_entry._asset != nullptr)
                         {
-                            selected_asset_directory =
-                                fs::path(ResourceMgr::GetResSysPath(
-                                    selected_entry._asset->_asset_path)).parent_path();
+                            selected_asset_directory = fs::path(ResourceMgr::GetResSysPath(selected_entry._asset->_asset_path)).parent_path();
                             break;
                         }
                     }
                 }
-
                 String lowered = std::move(value);
                 std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c)
                 {
@@ -299,18 +396,54 @@ namespace Ailu
                 _content_dirty = true;
             };
             _search_input->SetContent("", false);
+            _grid_view_button = controls->AddChild<EditorIconButton>(EEditorIcon::Tiles);
+            _grid_view_button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({42.0f, 22.0f});
+            _grid_view_button->SetStyleId("Editor.IconButton");
+            _grid_view_button->Name("AssetBrowserGridMode");
+            _grid_view_button->OnMouseClick() += [this](UI::UIEvent &e) { SetListView(false); e._is_handled = true; };
+            _list_view_button = controls->AddChild<EditorIconButton>(EEditorIcon::Menu);
+            _list_view_button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({42.0f, 22.0f});
+            _list_view_button->SetStyleId("Editor.IconButton");
+            _list_view_button->Name("AssetBrowserListMode");
+            _list_view_button->OnMouseClick() += [this](UI::UIEvent &e) { SetListView(true); e._is_handled = true; };
             _icon_area = _right->AddChild<UI::ScrollView>();
             _icon_area->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).CrossAlignment(UI::EAlignment::kFill);
-            _selected_path_title = _right->AddChild<UI::Text>();
+            auto *footer = _right->AddChild<UI::HorizontalBox>();
+            footer->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
+            footer->SetPadding(UI::Padding(8.0f, 0.0f, 8.0f, 0.0f));
+            _asset_count_label = footer->AddChild<UI::Text>();
+            _asset_count_label->Name("AssetBrowserItemCount");
+            _asset_count_label->FontSize(9.0f);
+            _asset_count_label->SetFontRole(UI::EUIFontRole::kMonospace);
+            _asset_count_label->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill).Margin(UI::Padding(0.0f, 0.0f, 10.0f, 0.0f));
+            _icon_size_label = footer->AddChild<UI::Text>("Size");
+            _icon_size_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({30.0f, 22.0f});
+            _icon_size_label->_color = g_editor_ui_theme._colors._text_disabled;
+            _icon_size_label->FontSize(10.0f);
+            _icon_size_slider = footer->AddChild<UI::Slider>();
+            _icon_size_slider->Name("AssetBrowserIconSize");
+            _icon_size_slider->SetStyleId("Editor.AssetZoom");
+            _icon_size_slider->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({74.0f, 22.0f});
+            _icon_size_slider->_range = {44.0f, 128.0f};
+            _icon_size_slider->SetValue(_icon_size);
+            _icon_size_slider->_on_value_change += [this](f32 value)
+            {
+                _icon_size = value;
+                _layout_dirty = true;
+            };
+            _selected_path_title = footer->AddChild<UI::Text>();
+            _selected_path_title->Name("AssetBrowserSelectionPath");
             _selected_path_title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                 .Size({0.0f, 20.0f});
             _selected_path_title->_color = Colors::kGray;
             _selected_path_title->_horizontal_align = EAlignment::kLeft;
             _selected_path_title->SetPadding(UI::Padding(4.0f, 0.0f, 4.0f, 0.0f));
-            auto slider = _right->AddChild<UI::Slider>();
-            slider->_range = {50.0f, 200.0f};
-            slider->SetValue(64.0f);
-            _is_list_view = IsListView(_icon_size);
+            footer->MoveChild(_selected_path_title, 1u);
+            _selected_path_title->FontSize(9.0f);
+            _selected_path_title->SetFontRole(UI::EUIFontRole::kMonospace);
+            UpdateViewModeButtons();
             _icon_content = _icon_area->AddChild<UI::Canvas>();
             _icon_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kAuto);
             const auto blank_context_handler = [this](UI::UIEvent &e)
@@ -342,16 +475,6 @@ namespace Ailu
                 else
                     return;
                 e._is_handled = true;
-            };
-            slider->_on_value_change += [&](f32 value)
-            {
-                const bool was_list_view = _is_list_view;
-                _icon_size = value;
-                _is_list_view = IsListView(_icon_size);
-                if (_is_list_view != was_list_view)
-                    _content_dirty = true;
-                else
-                    _layout_dirty = true;
             };
             DropHandler handler;
             handler._can_drop = [this](const DragPayload &payload) -> bool
@@ -430,6 +553,7 @@ namespace Ailu
             }
 
             _current_path = target_path;
+            _directory_selection_dirty = true;
             LOG_INFO("AssetBrowser: navigate to {}", _current_path.string());
             _content_dirty = true;
             _layout_dirty = true;
@@ -446,9 +570,11 @@ namespace Ailu
             if (current_item != UI::kInvalidTreeItemId)
             {
                 _directory_tree->ExpandParents(current_item);
+                _directory_tree->SetExpanded(current_item, true);
                 _directory_tree->SetSelectedItem(current_item, false);
             }
             _directory_tree_dirty = false;
+            _directory_selection_dirty = false;
         }
 
         void AssetBrowser::RefreshContent()
@@ -486,6 +612,7 @@ namespace Ailu
             }
 
             UpdatePathButtons();
+            UpdateSelectedPathDisplay();
 
             _content_dirty = false;
             _layout_dirty = true;
@@ -529,10 +656,10 @@ namespace Ailu
                 auto vb = MakeRef<UI::VerticalBox>();
                 vb->SetPadding(UI::Padding(kIconCellPadding));
                 vb->InvalidateLayout();
-                icon = vb->AddChild<UI::Image>();
+                icon = vb->AddChild<AssetTileImage>();
                 icon->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
                         .Size({_icon_size, _icon_size}).CrossAlignment(UI::EAlignment::kCenter);
-                text = vb->AddChild<UI::Text>();
+                text = vb->AddChild<AssetNameText>();
                 text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
                         .Size({kIconCellMinWidth, kIconLabelHeight}).CrossAlignment(UI::EAlignment::kCenter);
                 text->_horizontal_align = UI::EAlignment::kCenter;
@@ -542,11 +669,12 @@ namespace Ailu
             root->Name(display_name);
             text->Name(display_name);
             text->SetText(display_name);
+            text->_color = g_editor_ui_theme._colors._text_primary;
             text->_vertical_align = UI::EAlignment::kCenter;
             if (!_is_list_view)
                 text->SetPadding(UI::Padding(kListTextLeftPadding, 0.0f, kListTextLeftPadding, 0.0f));
             text->InvalidateLayout();
-            text->FontSize(14.0f);
+            text->FontSize(10.5f);
             return std::make_tuple(root, icon, text);
         }
 
@@ -557,6 +685,7 @@ namespace Ailu
             auto [vb, icon, text] = CreateEntryWidgetRoot(entry._display_name);
             icon->Name(entry._display_name);
             icon->SetTexture(s_folder_icon);
+            if (!_is_list_view) static_cast<AssetTileImage *>(icon)->_folder = true;
             const fs::path item_path = entry._sys_path;
             const WString folder_sys_path = item_path.wstring();
             const u32 entry_index = static_cast<u32>(&entry - _visible_entries.data());
@@ -768,11 +897,38 @@ namespace Ailu
             {
                 return entry._root == root;
             });
+            const auto &colors = g_editor_ui_theme._colors;
+            if (!_is_list_view)
+            {
+                auto *canvas = root->ChildAt(0u);
+                auto *tile = canvas != nullptr ? canvas->ChildAt(0u) : nullptr;
+                if (tile != nullptr && tile->ChildAt(0u) != nullptr)
+                {
+                    auto *image = static_cast<AssetTileImage *>(tile->ChildAt(0u));
+                    image->_selected = is_selected;
+                    image->_hovered = is_hovered;
+                    image->InvalidatePaint();
+                    auto *label = tile->ChildAt(1u)->As<UI::Text>();
+                    UI::UIBrush label_background;
+                    label_background._type = UI::EUIBrushType::kColor;
+                    label_background._tint = is_selected ? colors._accent : Colors::kTransparent;
+                    label->GetStyleOverride().SetBackground(label_background);
+                    label->GetStyleOverride().SetCornerRadius(4.0f);
+                    label->GetStyleOverride().SetContentColor(is_selected ? Colors::kWhite : colors._text_primary);
+                    label->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
+                }
+                border->GetStyleOverride().SetBorderWidth(0.0f);
+                border->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
+                return;
+            }
             Color background = Colors::kTransparent;
             if (is_selected)
-                background = Color(0.18f, 0.34f, 0.62f, 0.9f);
+                background = colors._surface_pressed;
             else if (is_hovered)
-                background = Color(0.20f, 0.25f, 0.38f, 0.75f);
+                background = colors._surface_hovered;
+            border->GetStyleOverride().SetBorderColor(is_selected ? colors._accent : Colors::kTransparent);
+            border->GetStyleOverride().SetBorderWidth(is_selected ? 1.0f : 0.0f);
+            border->GetStyleOverride().SetCornerRadius(8.0f);
 
             UI::UIBrush brush;
             brush._type = UI::EUIBrushType::kColor;
@@ -781,6 +937,50 @@ namespace Ailu
             border->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
         }
 
+        void AssetBrowser::SetListView(bool enabled)
+        {
+            if (_is_list_view == enabled)
+                return;
+            _is_list_view = enabled;
+            _content_dirty = true;
+            UpdateViewModeButtons();
+        }
+
+        void AssetBrowser::UpdateViewModeButtons()
+        {
+            const auto &colors = g_editor_ui_theme._colors;
+            const auto apply_style = [&colors](UI::Button *button, bool active)
+            {
+                if (button == nullptr)
+                    return;
+                const auto make_visual = [&colors](const Color &background)
+                {
+                    UI::UIControlVisual visual;
+                    visual._background._type = UI::EUIBrushType::kColor;
+                    visual._background._tint = background;
+                    visual._content_color = colors._text_primary;
+                    visual._border_color = Colors::kTransparent;
+                    visual._border_width = Vector4f::kZero;
+                    visual._corner_radius = Vector4f(4.0f);
+                    return visual;
+                };
+                auto &style = button->GetStyleOverride();
+                style._normal = make_visual(active ? colors._surface_hovered : Colors::kTransparent);
+                style._hovered = make_visual(colors._surface_hovered);
+                style._pressed = make_visual(colors._surface_hovered);
+                style._focused = style._normal;
+                style._padding = Padding(4.0f, 0.0f, 4.0f, 0.0f);
+                style._min_size = Vector2f(0.0f, 22.0f);
+                style._font_size = 10.0f;
+                style._override_mask = (u32)EUIButtonStyleOverride::kNormal | (u32)EUIButtonStyleOverride::kHovered |
+                                       (u32)EUIButtonStyleOverride::kPressed | (u32)EUIButtonStyleOverride::kFocused |
+                                       (u32)EUIButtonStyleOverride::kPadding | (u32)EUIButtonStyleOverride::kMinSize |
+                                       (u32)EUIButtonStyleOverride::kFontSize;
+                button->InvalidateStyle();
+            };
+            apply_style(_grid_view_button, !_is_list_view);
+            apply_style(_list_view_button, _is_list_view);
+        }
         void AssetBrowser::UpdateSelectionVisuals()
         {
             if (_icon_content == nullptr)
@@ -913,6 +1113,8 @@ namespace Ailu
 
         void AssetBrowser::UpdateSelectedPathDisplay()
         {
+            if (_asset_count_label)
+                _asset_count_label->SetText(std::format("{} items | {} selected", _visible_entries.size(), _selected_entries.size()));
             if (_selected_path_title == nullptr)
                 return;
             if (_selected_entries.empty())
@@ -1117,8 +1319,10 @@ namespace Ailu
                             icon->GetSlotAs<UI::LinearSlot>().Size({icon_draw_size, icon_draw_size});
                         if (auto text = tile->ChildAt(1u)->As<UI::Text>(); text != nullptr)
                         {
-                            text->GetSlotAs<UI::LinearSlot>().Size({label_width, kIconLabelHeight});
-                            text->SetText(FitTextToWidth(text->Name(), label_width, text->FontSize()));
+                            const f32 text_width = std::min(label_width,
+                                UI::TextRenderer::CalculateTextSize(text->Name(), text->FontSize()).x + kListTextLeftPadding * 2.0f);
+                            text->GetSlotAs<UI::LinearSlot>().Size({text_width, kIconLabelHeight});
+                            text->SetText(FitTextToWidth(text->Name(), text_width - kListTextLeftPadding * 2.0f, text->FontSize()));
                         }
                     }
                 }
@@ -1141,6 +1345,7 @@ namespace Ailu
                 return;
 
             _path_bar->ClearChildren();
+            _path_title = nullptr;
             const auto root = _content.FindRoot(_current_path);
             if (!root.has_value())
             {
@@ -1163,12 +1368,38 @@ namespace Ailu
                 }
             }
 
+            if (_toolbar_in_header && crumbs.size() > 1u)
+            {
+                auto parents = crumbs;
+                parents.pop_back();
+                auto *ancestors = _path_bar->AddChild<EditorIconButton>(EEditorIcon::More);
+                ancestors->Name("AssetBrowserAncestorMenu");
+                ancestors->SetStyleId("Editor.IconButton");
+                ancestors->GetSlotAs<UI::LinearSlot>()
+                    .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({24.0f, 22.0f});
+                ancestors->OnMouseClick() += [this, parents = std::move(parents)](UI::UIEvent &event)
+                {
+                    Vector<PopupMenuAction> actions;
+                    for (const auto &[label, path] : parents)
+                        actions.push_back({label, [this, path]() { NavigateToPath(path); }});
+                    EditorPopup::ShowActionMenuAt(event._mouse_position, actions);
+                    event._is_handled = true;
+                };
+                const auto current = crumbs.back();
+                crumbs = {current};
+            }
+
             for (size_t i = 0u; i < crumbs.size(); ++i)
             {
                 auto *button = _path_bar->AddChild<UI::Button>();
-                const f32 button_width = std::max(56.0f, static_cast<f32>(crumbs[i].first.size()) * 8.0f + 20.0f);
+                const f32 desired_width = UI::TextRenderer::CalculateTextSize(crumbs[i].first, 12.0f).x + 20.0f;
+                const f32 button_width = _toolbar_in_header ? std::clamp(desired_width, 56.0f, 100.0f) :
+                                                             std::max(56.0f, desired_width);
                 button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({button_width, 22.0f});
-                button->SetText(crumbs[i].first);
+                button->SetText(_toolbar_in_header ? FitTextToWidth(crumbs[i].first, button_width - 12.0f, 12.0f) :
+                                                    crumbs[i].first);
+                if (_toolbar_in_header) button->Name("AssetBrowserCurrentFolder");
+                button->SetStyleId("Editor.IconButton");
                 button->OnMouseClick() += [this, target_path = crumbs[i].second](UI::UIEvent &e)
                 {
                     NavigateToPath(target_path);
@@ -1177,9 +1408,12 @@ namespace Ailu
 
                 if (i + 1u < crumbs.size())
                 {
-                    auto *separator = _path_bar->AddChild<UI::Text>(">");
+                    auto *separator = _path_bar->AddChild<UI::Image>();
+                    separator->SetTexture(LoadEditorIconAtlas().get());
+                    separator->_uv_rect = EditorIconUV(EEditorIcon::ChevronRight);
+                    separator->_tint_color = g_editor_ui_theme._colors._text_disabled;
                     separator->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({14.0f, 22.0f});
-                    separator->_horizontal_align = EAlignment::kCenter;
+                    separator->SetInteractiveEnabled(false);
                 }
             }
         }
@@ -1193,9 +1427,71 @@ namespace Ailu
             e._is_handled = true;
         }
 
+        void AssetBrowser::UpdateToolbarPresentation()
+        {
+            const bool in_header = _is_title_bar_visible && Size().x >= 600.0f;
+            const bool wide = Size().x >= 1000.0f;
+            const i32 presentation = in_header ? (wide ? 2 : 1) : 0;
+            if (_toolbar_presentation == presentation) return;
+            _toolbar_presentation = presentation;
+            if (_toolbar_in_header != in_header)
+            {
+                auto *parent = in_header ? static_cast<UI::UIElement *>(_title_actions) : _right;
+                parent->AddChild(_navigation_bar);
+                parent->AddChild(_view_controls);
+                if (!in_header)
+                {
+                    _right->MoveChild(_navigation_bar.get(), 0u);
+                    _right->MoveChild(_view_controls.get(), 1u);
+                }
+                _toolbar_in_header = in_header;
+            }
+            SetHeaderActionsVisible(in_header);
+            _navigation_bar->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(in_header ? UI::ESizePolicy::kAuto : UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({0.0f, 24.0f});
+            _view_controls->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(in_header ? UI::ESizePolicy::kAuto : UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({0.0f, 24.0f}).CrossAlignment(UI::EAlignment::kCenter);
+            _search_input->SetPlaceholder(in_header ? "Search" : "");
+            _search_label->SetVisibility(in_header ? UI::EVisibility::kCollapsed : UI::EVisibility::kVisible);
+            _search_button->SetVisibility(in_header ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+            _search_input->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(in_header ? UI::ESizePolicy::kFixed : UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({in_header ? (wide ? 200.0f : 160.0f) : 0.0f, 22.0f});
+            _grid_view_button->GetSlotAs<UI::LinearSlot>().Size({26.0f, 22.0f});
+            _list_view_button->GetSlotAs<UI::LinearSlot>().Size({26.0f, 22.0f});
+            _icon_size_label->SetVisibility(UI::EVisibility::kVisible);
+            _icon_size_slider->GetSlotAs<UI::LinearSlot>().Size({110.0f, 22.0f});
+            if (_project_settings_button)
+            {
+                _project_settings_button->SetText(in_header && wide ? "Project Settings" : "Project");
+                _project_settings_button->GetSlotAs<UI::LinearSlot>().Size({in_header && wide ? 98.0f : 64.0f, 22.0f});
+            }
+            UpdatePathButtons();
+        }
+
         void AssetBrowser::Update(f32 dt)
         {
             DockWindow::Update(dt);
+            UpdateToolbarPresentation();
+            if (_theme_revision != g_editor_ui_theme.Revision())
+            {
+                _theme_revision = g_editor_ui_theme.Revision();
+                if (_path_title != nullptr) _path_title->_color = g_editor_ui_theme._colors._text_primary;
+                for (const auto &child : _path_bar->GetChildren())
+                    if (auto *image = dynamic_cast<UI::Image *>(child.get()))
+                        image->_tint_color = g_editor_ui_theme._colors._text_disabled;
+                if (_selected_path_title != nullptr) _selected_path_title->_color = g_editor_ui_theme._colors._text_disabled;
+                if (_search_label != nullptr) _search_label->_color = g_editor_ui_theme._colors._text_disabled;
+                if (_icon_size_label != nullptr) _icon_size_label->_color = g_editor_ui_theme._colors._text_disabled;
+                if (_asset_count_label != nullptr)
+                    _asset_count_label->_color = g_editor_ui_theme._colors._text_disabled;
+                for (const auto &child : _icon_content->GetChildren())
+                    if (UI::Text *text = GetEntryText(child.get()); text != nullptr) text->_color = g_editor_ui_theme._colors._text_primary;
+                UpdateSelectionVisuals();
+                UpdateViewModeButtons();
+            }
 
             if (!Input::IsKeyDown(EKey::kLBUTTON))
             {
@@ -1218,6 +1514,20 @@ namespace Ailu
 
             if (_directory_tree_dirty)
                 RefreshDirectoryTree();
+            if (_directory_selection_dirty)
+            {
+                const auto current_item = _directory_tree_data_source->FindItemByPath(_current_path);
+                if (current_item == UI::kInvalidTreeItemId)
+                    _directory_tree_dirty = true;
+                else
+                {
+                    _directory_tree->ExpandParents(current_item);
+                    _directory_tree->SetExpanded(current_item, true);
+                    _directory_tree->SetSelectedItem(current_item, false);
+                }
+                _directory_selection_dirty = false;
+            }
+
 
             // 用 ScrollView 真正给 Canvas 的可用视口（有滚动条时要扣掉条宽），
             // 这样列数/省略宽度和实际排布宽度一致；同时滚动条出现/消失也会被发现。
@@ -1523,6 +1833,12 @@ namespace Ailu
             ar.BeginObject("_split_ratio");
             ar << _split_ratio;
             ar.EndObject();
+            ar.BeginObject("_is_list_view");
+            ar << _is_list_view;
+            ar.EndObject();
+            ar.BeginObject("_icon_size");
+            ar << _icon_size;
+            ar.EndObject();
         }
 
         void AssetBrowser::LoadDockLayoutState(JsonArchive &ar)
@@ -1533,12 +1849,29 @@ namespace Ailu
                 ar >> _split_ratio;
                 ar.EndObject();
             }
+            if (ar.HasField("_is_list_view"))
+            {
+                ar.BeginObject("_is_list_view");
+                ar >> _is_list_view;
+                ar.EndObject();
+            }
+            if (ar.HasField("_icon_size"))
+            {
+                ar.BeginObject("_icon_size");
+                ar >> _icon_size;
+                ar.EndObject();
+                _icon_size = std::clamp(_icon_size, 44.0f, 128.0f);
+            }
         }
 
         void AssetBrowser::OnDockLayoutLoaded()
         {
             if (_sv)
                 _sv->SetRatio(_split_ratio);
+            if (_icon_size_slider != nullptr)
+                _icon_size_slider->SetValue(_icon_size);
+            UpdateViewModeButtons();
+            _content_dirty = true;
         }
     }// namespace Editor
 }// namespace Ailu

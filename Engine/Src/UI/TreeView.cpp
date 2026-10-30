@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "UI/TreeView.h"
 #include "UI/Basic.h"
 #include "UI/UIFramework.h"
@@ -19,32 +20,52 @@ namespace Ailu
             class TreeViewRow : public Border
             {
             public:
-                TreeViewRow(TreeView* tree, TreeItemId id, const TreeItemPresentation& pres, u32 depth, bool has_children, bool expanded)
+                TreeViewRow(TreeView* tree, TreeItemId id, const TreeItemPresentation& pres, u32 depth,
+                            bool has_children, bool expanded, u32 row_number)
                     : _tree(tree), _item_id(id), _depth(depth), _has_children(has_children)
                 {
                     _name = std::format("TreeRow_{}", id);
                     _bg_color = tree->_normal_color;
                     Thickness(0.0f);
+                    GetStyleOverride().SetBorderWidth(0.0f);
+                    UIBrush background;
+                    background._type = EUIBrushType::kColor;
+                    background._tint = tree->_normal_color;
+                    GetStyleOverride().SetBackground(background);
 
                     auto* hb = AddChild<HorizontalBox>();
                     hb->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
+                    if (tree->ShowRowNumbers())
+                    {
+                        auto *number = hb->AddChild<Text>(std::format("{:02}", row_number));
+                        number->Name("TreeRowNumber");
+                        number->FontSize(10.0f, false);
+                        number->SetFontRole(EUIFontRole::kMonospace);
+                        number->_color = pres._icon_color;
+                        number->GetStyleOverride().SetContentColor(pres._icon_color);
+                        number->GetSlotAs<LinearSlot>()
+                            .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFill).Size({18.0f, 0.0f});
+                    }
 
                     // Border arranges its single child directly and does not apply the child's slot margin.  Keep
                     // the indentation inside the row so every hierarchy level is reflected in the visual layout.
                     auto* indent_spacer = hb->AddChild<Border>();
                     indent_spacer->Thickness(0.0f);
+                    indent_spacer->GetStyleOverride().SetBorderWidth(0.0f);
+                    UIBrush transparent;
+                    transparent._type = EUIBrushType::kColor;
+                    transparent._tint = Colors::kTransparent;
+                    indent_spacer->GetStyleOverride().SetBackground(transparent);
                     indent_spacer->GetSlotAs<LinearSlot>().Size({depth * tree->_indent_width, tree->_row_height})
                         .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed);
 
                     // Expand button
                     if (_has_children)
                     {
-                        _expand_btn = hb->AddChild<Text>(expanded ? "v" : ">");
-                        _expand_btn->_horizontal_align = EAlignment::kCenter;
-                        _expand_btn->_vertical_align = EAlignment::kCenter;
-                        _expand_btn->GetSlotAs<LinearSlot>().Size({tree->_expand_button_width, tree->_row_height})
+                        _expand_btn = hb->AddChild<Icon>(expanded ? EUIIcon::ChevronDown : EUIIcon::ChevronRight);
+                        _expand_btn->GetSlotAs<LinearSlot>()
+                            .Size({tree->ShowRowNumbers() ? 12.0f : tree->_expand_button_width, tree->_row_height})
                             .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed);
-                        _expand_btn->FontSize(tree->GetStyleFontSize(), false);
                         _expand_btn->GetSlotAs<LinearSlot>().Margin(Padding(0.0f, 0.0f, 2.0f, 0.0f));
                     }
                     else
@@ -52,7 +73,9 @@ namespace Ailu
                         // Spacer for alignment with items that have expand buttons
                         auto* spacer = hb->AddChild<Text>(" ");
                         spacer->FontSize(tree->GetStyleFontSize(), false);
-                        spacer->GetSlotAs<LinearSlot>().Size({tree->_expand_button_width, tree->_row_height}).SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed)
+                        spacer->GetSlotAs<LinearSlot>()
+                            .Size({tree->ShowRowNumbers() ? 12.0f : tree->_expand_button_width, tree->_row_height})
+                            .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed)
                                 .Margin(Padding(0.0f, 0.0f, 2.0f, 0.0f));
                     }
 
@@ -61,6 +84,8 @@ namespace Ailu
                     {
                         auto* icon = hb->AddChild<Image>();
                         icon->SetTexture(pres._icon);
+                        icon->_uv_rect = pres._icon_uv_rect;
+                        icon->_tint_color = pres._icon_color;
                         icon->GetSlotAs<LinearSlot>().Size({16.0f, 16.0f}).SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed)
                                 .Margin(Padding(0.0f, 0.0f, 4.0f, 0.0f));
                     }
@@ -76,7 +101,7 @@ namespace Ailu
                 TreeItemId GetItemId() const { return _item_id; }
                 u32 GetDepth() const { return _depth; }
                 bool HasChildren() const { return _has_children; }
-                Text* GetExpandButton() const { return _expand_btn; }
+                UIElement* GetExpandButton() const { return _expand_btn; }
                 Text* GetLabel() const { return _label; }
 
             private:
@@ -84,7 +109,7 @@ namespace Ailu
                 TreeItemId _item_id;
                 u32 _depth;
                 bool _has_children;
-                Text* _expand_btn = nullptr;
+                UIElement* _expand_btn = nullptr;
                 Text* _label = nullptr;
             };
 
@@ -122,6 +147,7 @@ namespace Ailu
 
             void UpdateTreeViewRowBackground(TreeView* tree, TreeViewRow* row, bool is_hovered)
             {
+                row->GetLabel()->SetFontRole(tree->IsItemSelected(row->GetItemId()) ? EUIFontRole::kEmphasis : EUIFontRole::kBody);
                 Color bg_color = tree->_normal_color;
                 if (tree->IsItemSelected(row->GetItemId()))
                     bg_color = tree->IsFocused() ? tree->_selected_color : tree->_selected_unfocused_color;
@@ -291,6 +317,8 @@ namespace Ailu
                 _empty_drop_handler->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
             }
             _empty_drop_handler->Thickness(0.0f);
+            _empty_drop_handler->GetStyleOverride().SetBorderWidth(0.0f);
+            _empty_drop_handler->GetStyleOverride().SetBackground(MakeColorBrush(Colors::kTransparent));
             {
                 DropHandler dh;
                 dh._can_drop = [this](const DragPayload& p) -> bool
@@ -502,7 +530,8 @@ namespace Ailu
                 auto pres = _data_source->GetPresentation(vi._id);
                 bool expanded = _expanded_items.contains(vi._id);
 
-                auto row = MakeRef<TreeViewRow>(this, vi._id, pres, vi._depth, vi._has_children, expanded);
+                auto row = MakeRef<TreeViewRow>(this, vi._id, pres, vi._depth, vi._has_children, expanded,
+                    static_cast<u32>(_item_rows.size()) + 1u);
 
                 // Set up drop handler if this item accepts drops
                 if (pres._drop_target)
@@ -550,6 +579,8 @@ namespace Ailu
                 _empty_drop_handler = border.get();
                 _empty_drop_handler_ref = std::move(border);
                 _empty_drop_handler->Thickness(0.0f);
+                _empty_drop_handler->GetStyleOverride().SetBorderWidth(0.0f);
+                _empty_drop_handler->GetStyleOverride().SetBackground(MakeColorBrush(Colors::kTransparent));
                 {
                      DropHandler dh;
                      dh._can_drop = [this](const DragPayload& p) -> bool

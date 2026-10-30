@@ -1,4 +1,4 @@
-//
+﻿//
 // Created by 22292 on 2024/10/29.
 //
 
@@ -28,6 +28,33 @@ namespace Ailu
             constexpr u16 kBackdropBlurDownsample = 2u;
             constexpr u16 kMaxTempRTDimension = 4095u;
             using UIClock = std::chrono::high_resolution_clock;
+
+            // Axis-aligned screen scissor enclosing a transformed UI clip rectangle.
+            Rect TransformWindowScissor(Rect scissor, const Matrix4x4f &transform, Vector2f origin, Vector2f target_size)
+            {
+                const f32 w = target_size.x, h = target_size.y;
+                Vector3f corners[4] = {{static_cast<f32>(scissor.left), static_cast<f32>(scissor.top), 0.0f},
+                    {static_cast<f32>(scissor.width), static_cast<f32>(scissor.top), 0.0f},
+                    {static_cast<f32>(scissor.left), static_cast<f32>(scissor.height), 0.0f},
+                    {static_cast<f32>(scissor.width), static_cast<f32>(scissor.height), 0.0f}};
+                for (auto &corner : corners)
+                    TransformCoord(corner, transform);
+                f32 left = corners[0].x, top = corners[0].y, right = left, bottom = top;
+                for (const auto &corner : corners)
+                {
+                    left = std::min(left, corner.x);
+                    top = std::min(top, corner.y);
+                    right = std::max(right, corner.x);
+                    bottom = std::max(bottom, corner.y);
+                }
+                left = std::clamp(std::floor(left - origin.x), 0.0f, w);
+                top = std::clamp(std::floor(top - origin.y), 0.0f, h);
+                right = std::clamp(std::ceil(right - origin.x), left, w);
+                bottom = std::clamp(std::ceil(bottom - origin.y), top, h);
+                if (right <= left || bottom <= top)
+                    return {};
+                return Rect(static_cast<u16>(left), static_cast<u16>(top), static_cast<u16>(right), static_cast<u16>(bottom));
+            }
 
             f32 ElapsedMs(UIClock::time_point start)
             {
@@ -122,6 +149,9 @@ namespace Ailu
             ResetFrameStats();
             const bool collect_widget_draw_stats = Profiler::Get().IsRecording();
             _cur_global_block_index = 0u;
+            _window_block_indices.clear();
+            _window_draw_transform = Matrix4x4f::Identity();
+            _window_draw_group = 0u;
             for (auto *block: _drawer_blocks[_frame_index])
             {
                 if (block != nullptr)
@@ -347,7 +377,7 @@ namespace Ailu
                             continue;
                         if (first_block == nullptr)
                             first_block = block;
-                        // Ordinary images and static preview RTs require an audited owner revision contract.
+                        // Static atlases may be declared individually; preview RTs still require the owner revision contract.
                         for (const auto &node: block->_nodes)
                         {
                             if (node._main_tex != nullptr)
@@ -357,7 +387,8 @@ namespace Ailu
                                 (node._main_tex != nullptr && !node._main_tex->IsReady()) ||
                                 (node._mat != _default_material.get() && node._mat->GetActiveShader() != _text_block->_mat->GetActiveShader()) ||
                                 (node._mat == _default_material.get() && node._main_tex != nullptr &&
-                                    node._main_tex != Texture::s_p_default_white && !canvas->_has_texture_cache_image_revision))
+                                    node._main_tex != Texture::s_p_default_white && node._main_tex != canvas->_texture_cache_static_image.get() &&
+                                    !canvas->_has_texture_cache_image_revision))
                                 is_texture_cache_supported = false;
                         }
                     }
@@ -506,6 +537,14 @@ namespace Ailu
                 _overlay_draw_callback();
         }
 
+        EWidgetTextureCacheStatus UIRenderer::GetWidgetTextureCacheStatus(const Widget *widget) const
+        {
+            for (const auto &entry : _submit_entries)
+                if (entry._widget == widget && entry._use_texture_cache)
+                    return entry._texture_cache_needs_repaint ? EWidgetTextureCacheStatus::kRepaint : EWidgetTextureCacheStatus::kHit;
+            return EWidgetTextureCacheStatus::kGeometry;
+        }
+
         void UIRenderer::Record(CommandBuffer *cmd, RenderTexture *scene_color, RenderTexture *scene_target)
         {
             PROFILE_BLOCK_CPU("UIRenderer::Record")
@@ -639,6 +678,12 @@ namespace Ailu
             AppendQuadToBlock(cb, rect, matrix, brush, corner_radius, depth);
         }
 
+        void UIRenderer::SetWindowDrawTransform(const Matrix4x4f &transform)
+        {
+            _window_draw_transform = transform;
+            ++_window_draw_group;
+        }
+
         void UIRenderer::DrawWindowQuad(Window *window, Vector4f rect, const UIBrush &brush, f32 depth)
         {
             DrawWindowQuad(window, rect, brush, Vector4f::kZero, depth);
@@ -653,6 +698,78 @@ namespace Ailu
             }
             DrawerBlock *cb = GetAvailableWindowBlock(window, 4u, 6u);
             AppendQuadToBlock(cb, rect, kIdentityMatrix, brush, corner_radius, depth);
+        }
+
+        bool UIRenderer::DrawWindowWidgetPreview(Window *window, const Widget *widget, Vector4f destination)
+        {
+            if (window == nullptr || widget == nullptr || !std::isfinite(destination.x) || !std::isfinite(destination.y) ||
+                !std::isfinite(destination.z) || !std::isfinite(destination.w) || destination.z <= 0.0f || destination.w <= 0.0f)
+                return false;
+            const auto entry = std::find_if(_widget_drawer_blocks.begin(), _widget_drawer_blocks.end(),
+                [widget](const auto &item) { return item._widget == widget; });
+            if (entry == _widget_drawer_blocks.end() || !entry->_cache_built)
+                return false;
+            const Vector2f source_size = widget->GetSize();
+            if (!std::isfinite(source_size.x) || !std::isfinite(source_size.y) || source_size.x <= 0.0f || source_size.y <= 0.0f)
+                return false;
+            const f32 scale = std::min(destination.z / source_size.x, destination.w / source_size.y);
+            const Vector2f origin = widget->_position;
+            const Vector2f offset = destination.xy + (destination.zw - source_size * scale) * 0.5f;
+            bool drew_content = false;
+            for (const auto *source : entry->_cpu_blocks)
+            {
+                if (source == nullptr)
+                    continue;
+                for (const auto &node : source->_nodes)
+                {
+                    // Backdrop samplers refer to the source window, so keep the preview surface for those quads.
+                    if (node._is_backdrop_blur || node._vert_num == 0u || node._index_num == 0u)
+                        continue;
+                    f32 left = origin.x, top = origin.y;
+                    f32 right = origin.x + source_size.x, bottom = origin.y + source_size.y;
+                    if (node._is_custom_scissor)
+                    {
+                        left = std::max(left, static_cast<f32>(node._scissor.left));
+                        top = std::max(top, static_cast<f32>(node._scissor.top));
+                        right = std::min(right, static_cast<f32>(node._scissor.width));
+                        bottom = std::min(bottom, static_cast<f32>(node._scissor.height));
+                    }
+                    left = std::max(0.0f, offset.x + (left - origin.x) * scale);
+                    top = std::max(0.0f, offset.y + (top - origin.y) * scale);
+                    right = offset.x + (right - origin.x) * scale;
+                    bottom = offset.y + (bottom - origin.y) * scale;
+                    if (right <= left || bottom <= top || right > 65535.0f || bottom > 65535.0f)
+                        continue;
+                    auto *block = GetAvailableWindowBlock(window, node._vert_num, node._index_num);
+                    if (block == nullptr || !block->CanAppend(node._vert_num, node._index_num))
+                        continue;
+                    const u32 vertex_offset = block->CurrentVertNum();
+                    const u32 index_offset = block->CurrentIndexNum();
+                    for (u32 index = 0u; index < node._vert_num; ++index)
+                    {
+                        const u32 source_index = node._vert_offset + index;
+                        const u32 target_index = vertex_offset + index;
+                        const auto position = source->_pos_buf[source_index];
+                        block->_pos_buf[target_index] = {offset.x + (position.x - origin.x) * scale,
+                            offset.y + (position.y - origin.y) * scale, position.z};
+                        block->_uv_buf[target_index] = source->_uv_buf[source_index];
+                        block->_color_buf[target_index] = source->_color_buf[source_index];
+                        const auto rect = source->_rect_buf[source_index];
+                        block->_rect_buf[target_index] = {offset.x + (rect.x - origin.x) * scale,
+                            offset.y + (rect.y - origin.y) * scale, rect.z * scale, rect.w * scale};
+                        block->_corner_radius_buf[target_index] = source->_corner_radius_buf[source_index] * scale;
+                        block->_border_thickness_buf[target_index] = source->_border_thickness_buf[source_index] * scale;
+                    }
+                    for (u32 index = 0u; index < node._index_num; ++index)
+                        block->_index_buf[index_offset + index] = vertex_offset +
+                            source->_index_buf[node._index_offset + index] - node._vert_offset;
+                    const Rect scissor(static_cast<u16>(left), static_cast<u16>(top),
+                                       static_cast<u16>(std::ceil(right)), static_cast<u16>(std::ceil(bottom)));
+                    block->AppendNode(node._vert_num, node._index_num, node._mat, node._main_tex, scissor, node._msdf_px_range);
+                    drew_content = true;
+                }
+            }
+            return drew_content;
         }
 
         void UIRenderer::DrawWindowShadow(Window *window, Vector4f rect, Color color, Vector4f corner_radius)
@@ -1146,14 +1263,24 @@ namespace Ailu
             if (material == nullptr)
                 material = _default_material.get();
             auto &blocks = _window_drawer_blocks[_frame_index][window];
-            for (auto *block: blocks)
+            auto &block_index = _window_block_indices[window];
+            Ref<Material> block_material = material == _shadow_material.get() ? _shadow_material : _default_material;
+            // Consume the pool in paint order; reusing an earlier material block would cross a transform/shadow boundary.
+            for (;; ++block_index)
             {
-                if (block->_mat.get() == material && block->CanAppend(vert_num, index_num))
+                if (block_index >= blocks.size())
+                    blocks.push_back(AL_NEW(DrawerBlock, block_material, std::max(8092u * 4u, std::max(vert_num, index_num))));
+                auto *block = blocks[block_index];
+                if (block->CurrentVertNum() == 0u)
+                {
+                    block->_mat = block_material;
+                    block->_window_draw_group = _window_draw_group;
+                    block->_window_transform = _window_draw_transform;
+                }
+                if (block->_window_draw_group == _window_draw_group && block->_mat.get() == material &&
+                    block->CanAppend(vert_num, index_num))
                     return block;
             }
-            Ref<Material> block_material = material == _shadow_material.get() ? _shadow_material : _default_material;
-            blocks.push_back(AL_NEW(DrawerBlock, block_material, 8092u * 4));
-            return blocks.back();
         }
         Render::Texture *UIRenderer::GetOrCreateBackdropBlurTexture(Render::Texture *source, CommandBuffer *cmd)
         {
@@ -1248,8 +1375,10 @@ namespace Ailu
             cb_per_cam._MatrixVP = view * proj;
             cb_per_cam._ScreenParams = Vector4f(1.0f / w, 1.0f / h, w, h);
             CBufferPerObjectData per_obj_data;
-            per_obj_data._MatrixWorld = BuildIdentityMatrix();
-            memcpy(_obj_cb->GetData(), &per_obj_data, RenderConstants::kPerObjectDataSize);
+            per_obj_data._MatrixWorld = b->_window_transform;
+            const bool is_window_transformed = !(b->_window_transform == Matrix4x4f::Identity());
+            auto *object_buffer = is_window_transformed ? b->_obj_cb.get() : _obj_cb.get();
+            memcpy(object_buffer->GetData(), &per_obj_data, RenderConstants::kPerObjectDataSize);
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, RenderConstants::kPerCameraDataSize);
             Color tint = Colors::kWhite;
             b->_mat->SetVector("_Color", tint);
@@ -1287,18 +1416,27 @@ namespace Ailu
                 Rect scissor = full_rect;
                 if (node._is_custom_scissor)
                 {
-                    const f32 left = std::clamp(static_cast<f32>(node._scissor.left) - origin.x, 0.0f, w);
-                    const f32 top = std::clamp(static_cast<f32>(node._scissor.top) - origin.y, 0.0f, h);
-                    // UI scissors use (left, top, right, bottom), matching the DX12 conversion, despite the Rect field names.
-                    const f32 right = std::clamp(static_cast<f32>(node._scissor.width) - origin.x, left, w);
-                    const f32 bottom = std::clamp(static_cast<f32>(node._scissor.height) - origin.y, top, h);
-                    if (right <= left || bottom <= top)
-                        continue;
-                    scissor = Rect(static_cast<u16>(left), static_cast<u16>(top), static_cast<u16>(right), static_cast<u16>(bottom));
+                    if (is_window_transformed)
+                    {
+                        scissor = TransformWindowScissor(node._scissor, b->_window_transform, origin, {w, h});
+                        if (scissor.width <= scissor.left || scissor.height <= scissor.top)
+                            continue;
+                    }
+                    else
+                    {
+                        const f32 left = std::clamp(static_cast<f32>(node._scissor.left) - origin.x, 0.0f, w);
+                        const f32 top = std::clamp(static_cast<f32>(node._scissor.top) - origin.y, 0.0f, h);
+                        // UI scissors use (left, top, right, bottom), despite the Rect field names.
+                        const f32 right = std::clamp(static_cast<f32>(node._scissor.width) - origin.x, left, w);
+                        const f32 bottom = std::clamp(static_cast<f32>(node._scissor.height) - origin.y, top, h);
+                        if (right <= left || bottom <= top)
+                            continue;
+                        scissor = Rect(static_cast<u16>(left), static_cast<u16>(top), static_cast<u16>(right), static_cast<u16>(bottom));
+                    }
                 }
                 if (prev_scissor != scissor)
                     cmd->SetScissorRect(scissor);
-                cmd->DrawIndexed(b->_vbuf.get(), b->_ibuf.get(), _obj_cb.get(), material,0u,node._index_offset,node._index_num);
+                cmd->DrawIndexed(b->_vbuf.get(), b->_ibuf.get(), object_buffer, material,0u,node._index_offset,node._index_num);
                 ++_stats._ui_draw_call_count;
                 prev_scissor = scissor;
             }

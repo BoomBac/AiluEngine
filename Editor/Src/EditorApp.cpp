@@ -1,3 +1,4 @@
+#include "Widgets/StyleThemeEditor.h"
 #include <map>
 #include <limits>
 #include "EditorApp.h"
@@ -245,23 +246,7 @@ namespace Ailu
                 { return AssetTypeRegistry::Get().GetTypeIcon(asset); });
                 if (!_is_batch_mode)
                     ResourceMgr::Get().MigrateLegacyAssetDocuments();
-                g_editor_style = DefaultDark();
-                {
-                    JsonArchive ar;
-                    fs::path theme_path = fs::path(s_editor_root_path) / L"Res/UI/EditorStyle.json";
-                    ar.Load(theme_path);
-                    if (ar.IsLoaded())
-                        ar >> g_editor_style;
-                }
-                g_editor_ui_theme = UI::UITheme::DefaultDark();
-                {
-                    JsonArchive ar;
-                    fs::path theme_path = fs::path(s_editor_root_path) / L"Res/UI/UITheme_Dark.json";
-                    ar.Load(theme_path);
-                    if (ar.IsLoaded())
-                        ar >> g_editor_ui_theme;
-                    UI::UIManager::Get()->SetTheme(&g_editor_ui_theme);
-                }
+                InitializeEditorTheme();
             }
             if (!is_cpu_only)
             {
@@ -440,7 +425,7 @@ namespace Ailu
             ar.Load(load_path);
             const Type *type = EditorConfig::StaticType();
             for (auto &it: type->GetProperties())
-                it.Deserialize(&_editor_config, ar);
+                if (ar.IsLoaded() && ar.HasField(it.Name())) it.Deserialize(&_editor_config, ar);
             //INIParser parser;
             //parser.Load(s_editor_config_path);
             //const auto &config_values = parser.GetValues();
@@ -578,6 +563,20 @@ namespace Ailu
                     ResourceMgr::Get().Load<Material>(EnginePath::kEngineMaterialPath + "M_Default.alasset");
         }
 
+        void EditorApp::WatchEditorThemeFiles()
+        {
+            for (const auto &text : {_editor_config._theme_style_path, _editor_config._theme_ui_path})
+            {
+                if (text.empty()) continue;
+                const fs::path path(text);
+                // The stock theme directory is already watched recursively; do not dispatch its files twice.
+                if (fs::equivalent(path.parent_path(), fs::path(s_editor_root_path) / L"Res/UI")) continue;
+                if (std::find(_watched_theme_paths.begin(), _watched_theme_paths.end(), path) != _watched_theme_paths.end()) continue;
+                _watched_theme_paths.push_back(path);
+                _file_watch_service.AddFile(path);
+            }
+        }
+
         void EditorApp::ConfigureResourceReloading()
         {
             if (_is_resource_reload_configured)
@@ -590,25 +589,7 @@ namespace Ailu
             _file_change_dispatcher.SetReloadService(&_resource_reload_service);
             _file_change_dispatcher.RegisterExtensionHandler(L".json", [](const FileChangeEvent &event)
                                                              {
-                                                                 const fs::path file(event._path);
-                                                                 JsonArchive ar;
-                                                                 ar.Load(file);
-                                                                 if (!ar.IsLoaded())
-                                                                     return;
-                                                                 const String filename = file.filename().string();
-                                                                 if (filename.find("EditorStyle") != String::npos)
-                                                                 {
-                                                                     auto t = EditorStyle::StaticType();
-                                                                     for (auto &p: t->GetProperties())
-                                                                         p.Deserialize(&g_editor_style, ar);
-                                                                 }
-                                                                 else if (filename.find("UITheme_") != String::npos)
-                                                                 {
-                                                                     auto t = UI::UITheme::StaticType();
-                                                                     for (auto &p: t->GetProperties())
-                                                                         p.Deserialize(&g_editor_ui_theme, ar);
-                                                                     g_editor_ui_theme.PostDeserialize();
-                                                                 }
+                                                                 ReloadActiveEditorTheme(fs::path(event._path));
                                                               });
             _file_change_dispatcher.AddPostDispatchHandler([this](const FileChangeEvent &event)
                                                            { _on_file_changed_delegate.Invoke(fs::path(event._path)); });

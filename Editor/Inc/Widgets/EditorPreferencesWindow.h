@@ -11,6 +11,7 @@ namespace Ailu
     {
         class Border;
         class Button;
+        class Dropdown;
         class HorizontalBox;
         class InputBlock;
         class ScrollView;
@@ -81,8 +82,9 @@ namespace Ailu
             UI::VerticalBox *_page_list = nullptr;
             UI::VerticalBox *_details_content = nullptr;
             UI::InputBlock *_search_input = nullptr;
+            UI::Dropdown *_theme_dropdown = nullptr;
+            UI::HorizontalBox *_theme_row = nullptr;
             UI::Text *_status_text = nullptr;
-            UI::Text *_path_text = nullptr;
             Scope<ReflectedPropertyPanel> _property_panel;
             Path _theme_path;
             Path _editor_style_path;

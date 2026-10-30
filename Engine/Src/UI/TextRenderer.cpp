@@ -3,6 +3,7 @@
 //
 #include "UI/TextRenderer.h"
 #include "UI/UIRenderer.h"
+#include "UI/UIFramework.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Gizmo.h"
 #include "Render/Material.h"
@@ -16,6 +17,20 @@ namespace Ailu
     namespace UI
     {
         const static Matrix4x4f kIdentityMatrix = Matrix4x4f::Identity();
+        Font *TextRenderer::GetDefaultFont()
+        {
+            const auto *manager = UIManager::Get();
+            return manager && manager->GetDefaultFont() ? manager->GetDefaultFont() : s_default_font;
+        }
+        Font *TextRenderer::GetFont(EUIFontRole role)
+        {
+            const auto *manager = UIManager::Get();
+            return manager && manager->GetFont(role) ? manager->GetFont(role) : GetDefaultFont();
+        }
+        u64 TextRenderer::FontRevision()
+        {
+            return UIManager::Get() ? UIManager::Get()->FontRevision() : 0u;
+        }
         TextRenderer::TextRenderer()
         {
             TextRenderer::Initialize();
@@ -39,27 +54,27 @@ namespace Ailu
         }
         void TextRenderer::DrawText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Color color, Font *font)
         {
-            font = font ? font : s_default_font;
+            font = font ? font : GetDefaultFont();
             AppendText(text, pos, kIdentityMatrix,font_size, scale, color, Vector2f::kZero, font, _default_block);
         }
         void TextRenderer::DrawText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Color color, Font *font, DrawerBlock *block)
         {
-            font = font ? font : s_default_font;
+            font = font ? font : GetDefaultFont();
             AppendText(text, pos, kIdentityMatrix, font_size, scale, color, Vector2f::kZero, font, block);
         }
         void TextRenderer::DrawText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Color color, Matrix4x4f matrix, Font *font, DrawerBlock *block)
         {
-            font = font ? font : s_default_font;
+            font = font ? font : GetDefaultFont();
             AppendText(text, pos, matrix, font_size, scale, color, Vector2f::kZero, font, block);
         }
         void TextRenderer::DrawTextLayout(const Render::TextLayoutResult &layout, Vector2f pos, f32 font_size, Vector2f scale, Color color, Font *font, DrawerBlock *block)
         {
-            font = font ? font : s_default_font;
+            font = font ? font : GetDefaultFont();
             AppendTextLayout(layout, pos, kIdentityMatrix, color, font, block);
         }
         void TextRenderer::DrawTextLayout(const Render::TextLayoutResult &layout, Vector2f pos, f32 font_size, Vector2f scale, Color color, Matrix4x4f matrix, Font *font, DrawerBlock *block)
         {
-            font = font ? font : s_default_font;
+            font = font ? font : GetDefaultFont();
             AppendTextLayout(layout, pos, matrix, color, font, block);
         }
         void TextRenderer::Render(RenderTexture *target, Render::CommandBuffer *cmd)
@@ -197,7 +212,7 @@ namespace Ailu
             if (text.empty())
                 return {};
 
-            font = font ? font : s_default_font;
+            font = font ? font : GetDefaultFont();
             if (auto renderer = UIRenderer::Get(); renderer != nullptr)
                 ++renderer->MutableStats()._ui_text_layout_count;
             return LayoutText(text, pos, font_size, scale, Vector2f::kZero, font);

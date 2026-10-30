@@ -50,6 +50,7 @@ namespace Ailu
             u64 _observed_structure_revision = 0;
             u64 _observed_edit_revision = 0;
             u64 _observed_selection_revision = 0;
+            u64 _observed_theme_revision = 0;
             String _search_text;
             std::unordered_set<u64> _expanded_items_before_search;
             bool _has_expansion_snapshot = false;

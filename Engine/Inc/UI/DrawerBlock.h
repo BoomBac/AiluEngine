@@ -1,4 +1,4 @@
-#ifndef __DRAWER_BLOCK_H__
+﻿#ifndef __DRAWER_BLOCK_H__
 #define __DRAWER_BLOCK_H__
 
 #include "Framework/Common/NonCopyable.h"
@@ -85,6 +85,8 @@ namespace Ailu
             Vector<Vector4f> _border_thickness_buf;
             Vector<u32> _index_buf;
             u32 _max_vert_num = 0u;
+            Matrix4x4f _window_transform = Matrix4x4f::Identity();
+            u32 _window_draw_group = 0u;
             struct DrawNode
             {
                 u32 _vert_offset;

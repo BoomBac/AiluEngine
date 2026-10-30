@@ -224,6 +224,77 @@ namespace Ailu
             }
             {
                 AutomationMethodDesc desc;
+                desc._name = "editor.workspace";
+                desc._description = "Inspect the main Workspace tab or open/restore a dock panel, then report "
+                                    "workspace tabs, layout revision and the last reset backup.";
+                desc._permission = EAutomationPermission::kDestructiveWrite;
+                desc._input_schema.AddParam("action", "state (default), open, restore or reset.", EAutomationValueType::kString);
+                desc._input_schema.AddParam("type_name", "Full reflected dock type name for open/restore.",
+                                            EAutomationValueType::kString);
+                registry.Register("editor.workspace", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        if (Application::Get().IsBatchMode())
+                            return AutomationResult::Fail(AutomationErrors::kCommandFailed, "dock panels unavailable in batch mode");
+                        auto &dock_mgr = DockManager::Get();
+                        const auto action_it = arguments.find("action");
+                        const String action = action_it != arguments.end() && action_it->second.IsString()
+                                                  ? action_it->second.AsString() : String("state");
+                        bool action_ok = true;
+                        if (action == "open" || action == "restore")
+                        {
+                            const auto type_it = arguments.find("type_name");
+                            if (type_it == arguments.end() || !type_it->second.IsString())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "type_name required");
+                            DockWindow *window = dock_mgr.FindDockWindow(type_it->second.AsString());
+                            if (window == nullptr)
+                                return AutomationResult::Fail(AutomationErrors::kTargetNotFound, "dock panel not found");
+                            action_ok = action == "open" ? dock_mgr.OpenInWorkspace(window)
+                                                         : dock_mgr.RestoreFromWorkspace(window);
+                        }
+                        else if (action == "reset")
+                        {
+                            action_ok = dock_mgr.RequestResetDefaultLayout();
+                        }
+                        else if (action != "state")
+                        {
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "action must be state, open, restore or reset");
+                        }
+
+                        AutomationArray tabs;
+                        for (const auto &tab : dock_mgr.GetWorkspaceTabs())
+                        {
+                            AutomationObject entry;
+                            entry.emplace("title", AutomationValue(tab._title));
+                            entry.emplace("type_name", AutomationValue(tab._type_name));
+                            entry.emplace("active", AutomationValue(tab._is_active));
+                            entry.emplace("transient", AutomationValue(tab._is_transient));
+                            entry.emplace("restore_anchor_node_id",
+                                          AutomationValue(tab._restore_anchor_node_id == UINT32_MAX
+                                                              ? static_cast<i32>(-1)
+                                                              : static_cast<i32>(tab._restore_anchor_node_id)));
+                            entry.emplace("restore_area", AutomationValue(tab._restore_area));
+                            entry.emplace("restore_ratio", AutomationValue(static_cast<double>(tab._restore_ratio)));
+                            tabs.emplace_back(AutomationValue(std::move(entry)));
+                        }
+                        AutomationObject result;
+                        result.emplace("action", AutomationValue(action));
+                        result.emplace("action_ok", AutomationValue(action_ok));
+                        result.emplace("workspace_present", AutomationValue(!tabs.empty()));
+                        result.emplace("main_workspace_active", AutomationValue(dock_mgr.IsMainWorkspaceActive()));
+                        result.emplace("layout_revision", AutomationValue(static_cast<i32>(dock_mgr.LayoutRevision())));
+                        result.emplace("reset_pending", AutomationValue(dock_mgr.IsLayoutResetPending()));
+                        result.emplace("template_active", AutomationValue(dock_mgr.IsDefaultLayoutTemplateActive()));
+                        result.emplace("template_user_modified",
+                                       AutomationValue(dock_mgr.IsDefaultLayoutUserModified()));
+                        result.emplace("last_backup_path", AutomationValue(dock_mgr.LastLayoutBackupPath()));
+                        result.emplace("tabs", AutomationValue(std::move(tabs)));
+                        return AutomationResult::Ok(AutomationValue(std::move(result)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
                 desc._name = "editor.get_state";
                 desc._description = "Return editor state: mode, active scene, revisions and selection.";
                 desc._permission = EAutomationPermission::kReadOnly;

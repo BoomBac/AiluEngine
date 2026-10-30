@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Graph/GraphActionMenu.h"
 
 #include "Framework/Common/KeyCode.h"
@@ -76,9 +77,7 @@ namespace Ailu
                                  const GraphActionMenu::ActionCallback &on_action)
             {
                 String label = action._display_name.empty() ? action._node_type : action._display_name;
-                if (selected)
-                    label = "> " + label;
-                auto *button = list_root->AddChild<UI::Button>(label);
+                auto *button = list_root->AddChild<UI::IconButton>(selected ? UI::EUIIcon::ChevronRight : UI::EUIIcon::None, label);
                 button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                       .Size({0.0f, kRowHeight}).Margin({6.0f, 1.0f, 6.0f, 1.0f});
                 button->OnMouseClick() += [action, on_action](UI::UIEvent &e)

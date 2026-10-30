@@ -1,4 +1,5 @@
 #include "Graph/GraphCanvas.h"
+#include "UI/Icon.h"
 #include "Framework/Common/Input.h"
 #include "Graph/GraphActionMenu.h"
 #include "Graph/GraphNodeRegistry.h"
@@ -943,8 +944,10 @@ namespace Ailu
                 renderer.DrawQuad(marker_rect, MakeColorBrush(Color(0.92f, 0.22f, 0.18f, 1.0f)),
                                   Vector4f(marker_size * 0.5f), 0.22f);
                 if (_zoom >= kNodeTextZoomThreshold)
-                    renderer.DrawText("!", marker_rect.xy + Vector2f(marker_size * 0.34f, -1.0f * _zoom),
-                                      14.0f * _zoom, Colors::kWhite);
+                {
+                    auto atlas = UI::LoadUIIconAtlas();
+                    UI::DrawUIIcon(renderer, atlas.get(), UI::EUIIcon::Error, marker_rect, Matrix4x4f::Identity(), Colors::kWhite);
+                }
             }
 
             if (_zoom >= kNodeTextZoomThreshold)

@@ -1,106 +1,202 @@
 {
     "_colors": {
-        "_text_primary": [0.12, 0.14, 0.16, 1.0],
-        "_text_disabled": [0.52, 0.56, 0.60, 1.0],
-        "_surface": [0.94, 0.95, 0.96, 1.0],
-        "_surface_hovered": [0.88, 0.91, 0.94, 1.0],
-        "_surface_pressed": [0.80, 0.84, 0.88, 1.0],
-        "_border": [0.68, 0.72, 0.76, 1.0],
-        "_accent": [0.10, 0.42, 0.76, 1.0]
+        "_text_primary": [0.10980392, 0.10588235, 0.09411765, 1],
+        "_text_disabled": [0.41960784, 0.40392157, 0.36862745, 1],
+        "_surface": [0.96862745, 0.96470588, 0.94901961, 1],
+        "_surface_hovered": [0.89411765, 0.88235294, 0.85098039, 1],
+        "_surface_pressed": [0.96470588, 0.88627451, 0.85098039, 1],
+        "_border": [0.82745098, 0.81176471, 0.76862745, 1],
+        "_accent": [0.83921569, 0.23921569, 0.07843137, 1]
     },
     "_spacing": {
-        "_small": 2.0,
-        "_medium": 4.0,
-        "_large": 8.0,
-        "_control_padding": [6.0, 3.0, 6.0, 3.0]
+        "_small": 2,
+        "_medium": 4,
+        "_large": 8,
+        "_control_padding": [8, 0, 8, 0]
     },
     "_typography": {
-        "_small_font_size": 12.0,
-        "_normal_font_size": 14.0,
-        "_title_font_size": 18.0
+        "_small_font_size": 10,
+        "_normal_font_size": 12,
+        "_title_font_size": 12
     },
     "_button_style": {
         "_normal": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.68, 0.72, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.29019608, 0.2745098, 0.24313725, 1],
+            "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+            "_border_width": [1, 1, 1, 1],
+            "_corner_radius": [4, 4, 4, 4]
         },
         "_hovered": {
-            "_background": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.10, 0.42, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.89411765, 0.88235294, 0.85098039, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [4, 4, 4, 4]
         },
         "_pressed": {
-            "_background": { "_type": "kColor", "_tint": [0.80, 0.84, 0.88, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.10, 0.42, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [4, 4, 4, 4]
         },
         "_focused": {
-            "_background": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.10, 0.42, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+            "_border_width": [1, 1, 1, 1],
+            "_corner_radius": [4, 4, 4, 4]
         },
         "_disabled": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.52, 0.56, 0.60, 1.0],
-            "_border_color": [0.68, 0.72, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+            "_border_width": [1, 1, 1, 1],
+            "_corner_radius": [4, 4, 4, 4]
         },
-        "_padding": [6.0, 3.0, 6.0, 3.0],
-        "_min_size": [80.0, 20.0],
-        "_font_size": 14.0
+        "_padding": [8, 0, 8, 0],
+        "_min_size": [0, 26],
+        "_font_size": 12
     },
     "_slider_style": {
         "_normal": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_hovered": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_pressed": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_focused": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_disabled": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.52, 0.56, 0.60, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
-        "_track_background": { "_type": "kColor", "_tint": [0.80, 0.84, 0.88, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_track_fill": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_thumb": { "_type": "kColor", "_tint": [0.12, 0.14, 0.16, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_thumb_hovered": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_thumb_pressed": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_thumb_disabled": { "_type": "kColor", "_tint": [0.52, 0.56, 0.60, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
+        "_track_background": {
+            "_type": "kColor",
+            "_tint": [0.82745098, 0.81176471, 0.76862745, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_track_fill": {
+            "_type": "kColor",
+            "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_thumb": {
+            "_type": "kColor",
+            "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_thumb_hovered": {
+            "_type": "kColor",
+            "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_thumb_pressed": {
+            "_type": "kColor",
+            "_tint": [0.76078431, 0.21568627, 0.05882353, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_thumb_disabled": {
+            "_type": "kColor",
+            "_tint": [0.82745098, 0.81176471, 0.76862745, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
         "_thumb_size": [14.0, 14.0],
         "_track_thickness": 4.0,
         "_track_corner_radius": 2.0,
@@ -110,200 +206,704 @@
     },
     "_check_box_style": {
         "_normal": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_hovered": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_pressed": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_focused": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_disabled": {
-            "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.52, 0.56, 0.60, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
-        "_unchecked": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_unchecked_hovered": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_unchecked_pressed": { "_type": "kColor", "_tint": [0.80, 0.84, 0.88, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_checked": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_checked_hovered": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_checked_pressed": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_indeterminate": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_disabled_mark": { "_type": "kColor", "_tint": [0.52, 0.56, 0.60, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_mark_color": [0.12, 0.14, 0.16, 1.0],
+        "_unchecked": {
+            "_type": "kColor",
+            "_tint": [0.9686274509803922, 0.9647058823529412, 0.9490196078431372, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_unchecked_hovered": {
+            "_type": "kColor",
+            "_tint": [0.9686274509803922, 0.9647058823529412, 0.9490196078431372, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+            "_slice_margin": [0.0, 0.0, 0.0, 0.0]
+        },
+        "_unchecked_pressed": {
+            "_type": "kColor",
+            "_tint": [0.9686274509803922, 0.9647058823529412, 0.9490196078431372, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+            "_slice_margin": [0.0, 0.0, 0.0, 0.0]
+        },
+        "_checked": {
+            "_type": "kColor",
+            "_tint": [0.8392156862745098, 0.23921568627450981, 0.0784313725490196, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_checked_hovered": {
+            "_type": "kColor",
+            "_tint": [0.8392156862745098, 0.23921568627450981, 0.0784313725490196, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+            "_slice_margin": [0.0, 0.0, 0.0, 0.0]
+        },
+        "_checked_pressed": {
+            "_type": "kColor",
+            "_tint": [0.8392156862745098, 0.23921568627450981, 0.0784313725490196, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+            "_slice_margin": [0.0, 0.0, 0.0, 0.0]
+        },
+        "_indeterminate": {
+            "_type": "kColor",
+            "_tint": [0.8392156862745098, 0.23921568627450981, 0.0784313725490196, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_disabled_mark": {
+            "_type": "kColor",
+            "_tint": [0.8274509803921568, 0.8117647058823529, 0.7686274509803922, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+            "_slice_margin": [0.0, 0.0, 0.0, 0.0]
+        },
+        "_mark_color": [1.0, 1.0, 1.0, 1],
         "_box_size": [16.0, 16.0],
         "_label_spacing": 6.0,
         "_padding": [2.0, 2.0, 2.0, 2.0],
-        "_font_size": 14.0
+        "_font_size": 12
     },
     "_input_style": {
         "_normal": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.68, 0.72, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_hovered": {
-            "_background": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.68, 0.72, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_focused": {
-            "_background": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.10, 0.42, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_read_only": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.52, 0.56, 0.60, 1.0],
-            "_border_color": [0.68, 0.72, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_disabled": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.52, 0.56, 0.60, 1.0],
-            "_border_color": [0.68, 0.72, 0.76, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_invalid": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [1.0, 0.0, 0.0, 1.0],
-            "_border_width": [1.0, 1.0, 1.0, 1.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
         },
-        "_placeholder_color": [0.52, 0.56, 0.60, 1.0],
-        "_selection_color": [0.035, 0.147, 0.266, 0.35],
-        "_caret_color": [0.12, 0.14, 0.16, 1.0],
-        "_padding": [6.0, 3.0, 6.0, 3.0],
-        "_min_size": [120.0, 24.0],
-        "_font_size": 14.0,
-        "_caret_width": 1.0,
-        "_selection_corner_radius": 0.0
+        "_placeholder_color": [0.41960784, 0.40392157, 0.36862745, 1],
+        "_selection_color": [0.96470588, 0.88627451, 0.85098039, 1],
+        "_caret_color": [0.10980392, 0.10588235, 0.09411765, 1],
+        "_padding": [2, 0, 2, 0],
+        "_min_size": [0, 24],
+        "_font_size": 12,
+        "_caret_width": 1,
+        "_selection_corner_radius": 0
     },
     "_list_view_style": {
-        "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-        "_item_text_color": [0.12, 0.14, 0.16, 1.0],
-        "_item_hovered_color": [0.88, 0.91, 0.94, 0.85],
-        "_item_selected_color": [0.10, 0.42, 0.76, 0.35],
-        "_border_color": [0.68, 0.72, 0.76, 1.0],
-        "_border_width": 1.0,
-        "_corner_radius": [4.0, 4.0, 4.0, 4.0]
+        "_background": {
+            "_type": "kColor",
+            "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+            "_texture_guid": "",
+            "_uv_rect": [0, 0, 1, 1],
+            "_slice_margin": [0, 0, 0, 0]
+        },
+        "_item_text_color": [0.10980392, 0.10588235, 0.09411765, 1],
+        "_item_hovered_color": [0.9372549, 0.92941176, 0.90588235, 1],
+        "_item_selected_color": [0.96470588, 0.88627451, 0.85098039, 1],
+        "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+        "_border_width": 1,
+        "_corner_radius": [0, 0, 0, 0]
     },
-    "_element_visual_style": { "_visual": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] } },
-    "_border_style": { "_visual": { "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] } },
-    "_collapsible_view_style": { "_header": { "_background": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [3.0, 3.0, 3.0, 3.0] }, "_content": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] }, "_header_height": 24.0, "_title_font_size": 14.0, "_header_padding": [6.0, 3.0, 6.0, 3.0], "_content_padding": [0.0, 0.0, 0.0, 0.0] },
-    "_split_view_style": { "_visual": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] }, "_divider_color": [0.68, 0.72, 0.76, 1.0], "_divider_hovered_color": [0.10, 0.42, 0.76, 1.0] },
-    "_color_picker_style": { "_background_color": [0.94, 0.95, 0.96, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_handle_color": [0.12, 0.14, 0.16, 1.0], "_label_color": [0.12, 0.14, 0.16, 1.0], "_checker_light_color": [0.88, 0.91, 0.94, 1.0], "_checker_dark_color": [0.80, 0.84, 0.88, 1.0] },
+    "_element_visual_style": {
+        "_visual": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        }
+    },
+    "_border_style": {
+        "_visual": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+            "_border_width": [1, 1, 1, 1],
+            "_corner_radius": [0, 0, 0, 0]
+        }
+    },
+    "_collapsible_view_style": {
+        "_header": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_content": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_header_height": 20,
+        "_title_font_size": 10,
+        "_title_font_role": "kMonospace",
+        "_uppercase_title": true,
+        "_header_padding": [12, 0, 12, 0],
+        "_content_padding": [12, 8, 12, 10]
+    },
+    "_split_view_style": {
+        "_visual": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_divider_color": [0.82745098, 0.81176471, 0.76862745, 1],
+        "_divider_hovered_color": [0.83921569, 0.23921569, 0.07843137, 1]
+    },
+    "_color_picker_style": {
+        "_background_color": [0.96862745, 0.96470588, 0.94901961, 1],
+        "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+        "_handle_color": [0.83921569, 0.23921569, 0.07843137, 1],
+        "_label_color": [0.10980392, 0.10588235, 0.09411765, 1],
+        "_checker_light_color": [0.96862745, 0.96470588, 0.94901961, 1],
+        "_checker_dark_color": [0.82745098, 0.81176471, 0.76862745, 1]
+    },
     "_scroll_view_style": {
         "_normal": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_hovered": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_focused": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.12, 0.14, 0.16, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_disabled": {
-            "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_content_color": [0.52, 0.56, 0.60, 1.0],
-            "_border_color": [0.0, 0.0, 0.0, 0.0],
-            "_border_width": [0.0, 0.0, 0.0, 0.0],
-            "_corner_radius": [3.0, 3.0, 3.0, 3.0]
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
         },
         "_horizontal_scrollbar": {
-            "_normal": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_hovered": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_focused": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_disabled": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.52, 0.56, 0.60, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_track": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_track_hovered": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_track_disabled": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb": { "_type": "kColor", "_tint": [0.68, 0.72, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb_hovered": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb_pressed": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb_disabled": { "_type": "kColor", "_tint": [0.52, 0.56, 0.60, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button_hovered": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button_pressed": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button_disabled": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button_hovered": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button_pressed": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button_disabled": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thickness": 10.0,
-            "_min_thumb_length": 20.0,
-            "_thumb_corner_radius": 5.0,
-            "_track_corner_radius": 5.0,
+            "_normal": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_hovered": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_focused": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_disabled": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_track": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_track_hovered": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_track_disabled": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb": {
+                "_type": "kColor",
+                "_tint": [0.41960784, 0.40392157, 0.36862745, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb_hovered": {
+                "_type": "kColor",
+                "_tint": [0.29019608, 0.2745098, 0.24313725, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb_pressed": {
+                "_type": "kColor",
+                "_tint": [0.29019608, 0.2745098, 0.24313725, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb_disabled": {
+                "_type": "kColor",
+                "_tint": [0.41960784, 0.40392157, 0.36862745, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button_hovered": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button_pressed": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button_disabled": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button_hovered": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button_pressed": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button_disabled": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thickness": 8,
+            "_min_thumb_length": 20,
+            "_thumb_corner_radius": 4,
+            "_track_corner_radius": 0,
             "_button_length": 0.0,
             "_padding": [0.0, 0.0, 0.0, 0.0]
         },
         "_vertical_scrollbar": {
-            "_normal": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_hovered": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_focused": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_disabled": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.52, 0.56, 0.60, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-            "_track": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_track_hovered": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_track_disabled": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb": { "_type": "kColor", "_tint": [0.68, 0.72, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb_hovered": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb_pressed": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thumb_disabled": { "_type": "kColor", "_tint": [0.52, 0.56, 0.60, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button_hovered": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button_pressed": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_decrease_button_disabled": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button_hovered": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button_pressed": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_increase_button_disabled": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] },
-            "_thickness": 10.0,
-            "_min_thumb_length": 20.0,
-            "_thumb_corner_radius": 5.0,
-            "_track_corner_radius": 5.0,
+            "_normal": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_hovered": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_focused": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_disabled": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0, 0, 0, 0],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_border_color": [0, 0, 0, 0],
+                "_border_width": [0, 0, 0, 0],
+                "_corner_radius": [0, 0, 0, 0]
+            },
+            "_track": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_track_hovered": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_track_disabled": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb": {
+                "_type": "kColor",
+                "_tint": [0.41960784, 0.40392157, 0.36862745, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb_hovered": {
+                "_type": "kColor",
+                "_tint": [0.29019608, 0.2745098, 0.24313725, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb_pressed": {
+                "_type": "kColor",
+                "_tint": [0.29019608, 0.2745098, 0.24313725, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thumb_disabled": {
+                "_type": "kColor",
+                "_tint": [0.41960784, 0.40392157, 0.36862745, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button_hovered": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button_pressed": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_decrease_button_disabled": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button_hovered": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button_pressed": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_increase_button_disabled": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_thickness": 8,
+            "_min_thumb_length": 20,
+            "_thumb_corner_radius": 4,
+            "_track_corner_radius": 0,
             "_button_length": 0.0,
             "_padding": [0.0, 0.0, 0.0, 0.0]
         },
@@ -314,39 +914,3151 @@
         "_reserve_horizontal_scrollbar_space": false,
         "_reserve_vertical_scrollbar_space": false
     },
-    "_button_styles": { "Popup": { "_normal": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_hovered": { "_background": { "_type": "kBackdropBlur", "_tint": [0.88, 0.91, 0.94, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.10, 0.42, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_pressed": { "_background": { "_type": "kBackdropBlur", "_tint": [0.80, 0.84, 0.88, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.10, 0.42, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_focused": { "_background": { "_type": "kBackdropBlur", "_tint": [0.88, 0.91, 0.94, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.10, 0.42, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_disabled": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.5], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.52, 0.56, 0.60, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_padding": [6.0, 3.0, 6.0, 3.0], "_min_size": [80.0, 20.0], "_font_size": 14.0 } },
-    "_slider_styles": {},
-    "_check_box_styles": {},
-    "_input_styles": { "Popup": { "_normal": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_hovered": { "_background": { "_type": "kBackdropBlur", "_tint": [0.88, 0.91, 0.94, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_focused": { "_background": { "_type": "kBackdropBlur", "_tint": [0.88, 0.91, 0.94, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.10, 0.42, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_read_only": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.5], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.52, 0.56, 0.60, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_disabled": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.5], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.52, 0.56, 0.60, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_invalid": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [1.0, 0.0, 0.0, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [6.0, 6.0, 6.0, 6.0] }, "_placeholder_color": [0.52, 0.56, 0.60, 1.0], "_selection_color": [0.035, 0.147, 0.266, 0.35], "_caret_color": [0.12, 0.14, 0.16, 1.0], "_padding": [6.0, 3.0, 6.0, 3.0], "_min_size": [120.0, 24.0], "_font_size": 14.0, "_caret_width": 1.0, "_selection_corner_radius": 0.0 } },
-    "_list_view_styles": { "DropdownPopup": { "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_item_text_color": [0.12, 0.14, 0.16, 1.0], "_item_hovered_color": [0.88, 0.91, 0.94, 0.85], "_item_selected_color": [0.10, 0.42, 0.76, 0.35], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": 1.0, "_corner_radius": [10.0, 10.0, 10.0, 10.0] }, "Popup": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_item_text_color": [0.12, 0.14, 0.16, 1.0], "_item_hovered_color": [0.88, 0.91, 0.94, 0.85], "_item_selected_color": [0.10, 0.42, 0.76, 0.35], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": 1.0, "_corner_radius": [6.0, 6.0, 6.0, 6.0] } },
     "_tree_view_style": {
-        "_row_height": 22.0,
-        "_indent_width": 16.0,
-        "_expand_button_width": 16.0,
-        "_normal_color": [0.94, 0.95, 0.96, 1.0],
-        "_hover_color": [0.88, 0.91, 0.94, 1.0],
-        "_selected_color": [0.10, 0.42, 0.76, 0.40],
-        "_selected_unfocused_color": [0.68, 0.72, 0.76, 0.40],
-        "_padding": [2.0, 1.0, 2.0, 1.0],
-        "_font_size": 14.0
+        "_row_height": 26,
+        "_indent_width": 16,
+        "_expand_button_width": 16,
+        "_normal_color": [0, 0, 0, 0],
+        "_hover_color": [0.9372549, 0.92941176, 0.90588235, 1],
+        "_selected_color": [0.96470588, 0.88627451, 0.85098039, 1],
+        "_selected_unfocused_color": [0.96470588, 0.88627451, 0.85098039, 1],
+        "_padding": [12, 0, 12, 0],
+        "_font_size": 12
     },
-    "_tree_view_styles": {},
     "_table_style": {
-        "_background": { "_background": { "_type": "kColor", "_tint": [0.94, 0.95, 0.96, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [3.0, 3.0, 3.0, 3.0] },
-        "_header": { "_background": { "_type": "kColor", "_tint": [0.98, 0.98, 0.98, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [3.0, 3.0, 3.0, 3.0] },
-        "_row": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [3.0, 3.0, 3.0, 3.0] },
-        "_row_hovered": { "_background": { "_type": "kColor", "_tint": [0.88, 0.91, 0.94, 1.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [3.0, 3.0, 3.0, 3.0] },
-        "_row_selected": { "_background": { "_type": "kColor", "_tint": [0.10, 0.42, 0.76, 0.30], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [3.0, 3.0, 3.0, 3.0] },
-        "_cell": { "_background": { "_type": "kColor", "_tint": [0.0, 0.0, 0.0, 0.0], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.0, 0.0, 0.0, 0.0], "_border_width": [0.0, 0.0, 0.0, 0.0], "_corner_radius": [0.0, 0.0, 0.0, 0.0] },
-        "_row_height": 20.0,
-        "_header_height": 22.0,
+        "_background": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+            "_border_width": [1, 1, 1, 1],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_header": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+            "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+            "_border_width": [0, 0, 0, 1],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_row": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_row_hovered": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_row_selected": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_cell": {
+            "_background": {
+                "_type": "kColor",
+                "_tint": [0, 0, 0, 0],
+                "_texture_guid": "",
+                "_uv_rect": [0, 0, 1, 1],
+                "_slice_margin": [0, 0, 0, 0]
+            },
+            "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+            "_border_color": [0, 0, 0, 0],
+            "_border_width": [0, 0, 0, 0],
+            "_corner_radius": [0, 0, 0, 0]
+        },
+        "_row_height": 26,
+        "_header_height": 24,
         "_border_width": 1.0,
-        "_font_size": 14.0,
-        "_cell_padding": [4.0, 1.0, 4.0, 1.0]
+        "_column_separator_width": 1.0,
+        "_column_separator_color": [0.85098039, 0.83921569, 0.80392157, 1],
+        "_font_size": 12,
+        "_cell_padding": [8, 0, 8, 0]
     },
-    "_table_styles": {},
-    "_border_styles": { "Popup": { "_visual": { "_background": { "_type": "kBackdropBlur", "_tint": [0.94, 0.95, 0.96, 0.72], "_texture_guid": "", "_uv_rect": [0.0, 0.0, 1.0, 1.0], "_slice_margin": [0.0, 0.0, 0.0, 0.0] }, "_content_color": [0.12, 0.14, 0.16, 1.0], "_border_color": [0.68, 0.72, 0.76, 1.0], "_border_width": [1.0, 1.0, 1.0, 1.0], "_corner_radius": [10.0, 10.0, 10.0, 10.0] } } },
-    "_element_visual_styles": {},
-    "_split_view_styles": {},
-    "_color_picker_styles": {}
+    "_button_styles": [
+        {
+            "key": "Editor.AddComponent",
+            "value": {
+                "_font_role": "kEmphasis",
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.10980392,
+                            0.10588235,
+                            0.09411765,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.10980392,
+                            0.10588235,
+                            0.09411765,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.10980392,
+                            0.10588235,
+                            0.09411765,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.10980392,
+                            0.10588235,
+                            0.09411765,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_border_color": [
+                        0.83921569,
+                        0.23921569,
+                        0.07843137,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.9372549,
+                            0.92941176,
+                            0.90588235,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.41960784,
+                        0.40392157,
+                        0.36862745,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_padding": [
+                    8,
+                    0,
+                    8,
+                    0
+                ],
+                "_min_size": [
+                    0,
+                    26
+                ],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Primary",
+            "value": {
+                "_font_role": "kEmphasis",
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1.0, 1.0, 1.0, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.76078431, 0.21568627, 0.05882353, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1.0, 1.0, 1.0, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.76078431, 0.21568627, 0.05882353, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1.0, 1.0, 1.0, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1.0, 1.0, 1.0, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_padding": [8, 0, 8, 0],
+                "_min_size": [0, 26],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "WindowControl",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0, 0, 0, 0],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.29019608, 0.2745098, 0.24313725, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.89411765, 0.88235294, 0.85098039, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.96470588, 0.88627451, 0.85098039, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_padding": [0, 0, 0, 0],
+                "_min_size": [0, 22],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Popup",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.29019608, 0.2745098, 0.24313725, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_padding": [8, 0, 8, 0],
+                "_min_size": [0, 26],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Editor.IconButton",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0, 0, 0, 0],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.29019608, 0.2745098, 0.24313725, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.89411765, 0.88235294, 0.85098039, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.96470588, 0.88627451, 0.85098039, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [4, 4, 4, 4]
+                },
+                "_padding": [0, 0, 0, 0],
+                "_min_size": [22, 22],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Editor.ToolbarButton",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.29019608,
+                        0.2745098,
+                        0.24313725,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.89411765,
+                            0.88235294,
+                            0.85098039,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.29019608,
+                        0.2745098,
+                        0.24313725,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.89411765,
+                            0.88235294,
+                            0.85098039,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.29019608,
+                        0.2745098,
+                        0.24313725,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.29019608,
+                        0.2745098,
+                        0.24313725,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.9372549,
+                            0.92941176,
+                            0.90588235,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.41960784,
+                        0.40392157,
+                        0.36862745,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_padding": [
+                    8,
+                    0,
+                    8,
+                    0
+                ],
+                "_min_size": [
+                    0,
+                    26
+                ],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Editor.ToolbarBrand",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1, 1, 1, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.76078431, 0.21568627, 0.05882353, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1, 1, 1, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.76078431, 0.21568627, 0.05882353, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1, 1, 1, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.83921569, 0.23921569, 0.07843137, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [1, 1, 1, 1],
+                    "_border_color": [0.76078431, 0.21568627, 0.05882353, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.85098039, 0.83921569, 0.80392157, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0, 0, 0, 0],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [6, 6, 6, 6]
+                },
+                "_padding": [0, 0, 0, 0],
+                "_min_size": [0, 26],
+                "_font_size": 14,
+                "_font_role": "kEmphasis"
+            }
+        },
+        {
+            "key": "Editor.ToolbarButtonOutlined",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            1,
+                            1,
+                            1,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.29019608,
+                        0.2745098,
+                        0.24313725,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.94117647,
+                            0.93333333,
+                            0.90980392,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.94117647,
+                            0.93333333,
+                            0.90980392,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            1,
+                            1,
+                            1,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.29019608,
+                        0.2745098,
+                        0.24313725,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            1,
+                            1,
+                            1,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.65882353,
+                        0.64313725,
+                        0.60784314,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_padding": [
+                    8,
+                    0,
+                    8,
+                    0
+                ],
+                "_min_size": [
+                    0,
+                    26
+                ],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Editor.ToolbarProject",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            1,
+                            1,
+                            1,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.94117647,
+                            0.93333333,
+                            0.90980392,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.94117647,
+                            0.93333333,
+                            0.90980392,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            1,
+                            1,
+                            1,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            1,
+                            1,
+                            1,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.65882353,
+                        0.64313725,
+                        0.60784314,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        6,
+                        6,
+                        6,
+                        6
+                    ]
+                },
+                "_padding": [
+                    10,
+                    0,
+                    10,
+                    0
+                ],
+                "_min_size": [
+                    0,
+                    26
+                ],
+                "_font_size": 12
+            }
+        },
+        {
+            "key": "Editor.ToolbarPlay",
+            "value": {
+                "_font_role": "kEmphasis",
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.83921569,
+                            0.23921569,
+                            0.07843137,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.76078431,
+                            0.21568627,
+                            0.05882353,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.76078431,
+                            0.21568627,
+                            0.05882353,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.83921569,
+                            0.23921569,
+                            0.07843137,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        1.0,
+                        1.0,
+                        1.0,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.9372549,
+                            0.92941176,
+                            0.90588235,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.41960784,
+                        0.40392157,
+                        0.36862745,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        4,
+                        4,
+                        4,
+                        4
+                    ]
+                },
+                "_padding": [
+                    8,
+                    0,
+                    8,
+                    0
+                ],
+                "_min_size": [
+                    0,
+                    26
+                ],
+                "_font_size": 12
+            }
+        },
+        {
+          "key": "Editor.CategorySelected",
+          "value": {
+            "_normal": {
+              "_background": {
+                "_type": "kColor",
+                "_tint": [
+                  0.96470588,
+                  0.88627451,
+                  0.85098039,
+                  1
+                ],
+                "_texture_guid": "",
+                "_uv_rect": [
+                  0,
+                  0,
+                  1,
+                  1
+                ],
+                "_slice_margin": [
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "_content_color": [
+                0.10980392,
+                0.10588235,
+                0.09411765,
+                1
+              ],
+              "_border_color": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_border_width": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_corner_radius": [
+                4,
+                4,
+                4,
+                4
+              ]
+            },
+            "_hovered": {
+              "_background": {
+                "_type": "kColor",
+                "_tint": [
+                  0.96470588,
+                  0.88627451,
+                  0.85098039,
+                  1
+                ],
+                "_texture_guid": "",
+                "_uv_rect": [
+                  0,
+                  0,
+                  1,
+                  1
+                ],
+                "_slice_margin": [
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "_content_color": [
+                0.10980392,
+                0.10588235,
+                0.09411765,
+                1
+              ],
+              "_border_color": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_border_width": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_corner_radius": [
+                4,
+                4,
+                4,
+                4
+              ]
+            },
+            "_pressed": {
+              "_background": {
+                "_type": "kColor",
+                "_tint": [
+                  0.96470588,
+                  0.88627451,
+                  0.85098039,
+                  1
+                ],
+                "_texture_guid": "",
+                "_uv_rect": [
+                  0,
+                  0,
+                  1,
+                  1
+                ],
+                "_slice_margin": [
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "_content_color": [
+                0.10980392,
+                0.10588235,
+                0.09411765,
+                1
+              ],
+              "_border_color": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_border_width": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_corner_radius": [
+                4,
+                4,
+                4,
+                4
+              ]
+            },
+            "_focused": {
+              "_background": {
+                "_type": "kColor",
+                "_tint": [
+                  0.96470588,
+                  0.88627451,
+                  0.85098039,
+                  1
+                ],
+                "_texture_guid": "",
+                "_uv_rect": [
+                  0,
+                  0,
+                  1,
+                  1
+                ],
+                "_slice_margin": [
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "_content_color": [
+                0.10980392,
+                0.10588235,
+                0.09411765,
+                1
+              ],
+              "_border_color": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_border_width": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_corner_radius": [
+                4,
+                4,
+                4,
+                4
+              ]
+            },
+            "_disabled": {
+              "_background": {
+                "_type": "kColor",
+                "_tint": [
+                  0.9372549,
+                  0.92941176,
+                  0.90588235,
+                  1
+                ],
+                "_texture_guid": "",
+                "_uv_rect": [
+                  0,
+                  0,
+                  1,
+                  1
+                ],
+                "_slice_margin": [
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              },
+              "_content_color": [
+                0.41960784,
+                0.40392157,
+                0.36862745,
+                1
+              ],
+              "_border_color": [
+                0.85098039,
+                0.83921569,
+                0.80392157,
+                1
+              ],
+              "_border_width": [
+                1,
+                1,
+                1,
+                1
+              ],
+              "_corner_radius": [
+                4,
+                4,
+                4,
+                4
+              ]
+            },
+            "_padding": [
+              8,
+              0,
+              8,
+              0
+            ],
+            "_min_size": [
+              0,
+              26
+            ],
+            "_font_size": 12
+          }
+        },
+        {
+            "key": "Editor.PropertyDropdown",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.9372549,
+                            0.92941176,
+                            0.90588235,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.9372549,
+                            0.92941176,
+                            0.90588235,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.96862745,
+                            0.96470588,
+                            0.94901961,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.83921569,
+                        0.23921569,
+                        0.07843137,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.9372549,
+                            0.92941176,
+                            0.90588235,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.41960784,
+                        0.40392157,
+                        0.36862745,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_padding": [
+                    2,
+                    0,
+                    2,
+                    0
+                ],
+                "_min_size": [
+                    0,
+                    24
+                ],
+                "_font_size": 12
+            }
+        }
+    ],
+    "_slider_styles": [
+        {
+            "key": "Editor.AssetZoom",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_pressed": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.41960784,
+                        0.40392157,
+                        0.36862745,
+                        1
+                    ],
+                    "_border_color": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_track_background": {
+                    "_type": "kColor",
+                    "_tint": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_texture_guid": "",
+                    "_uv_rect": [
+                        0,
+                        0,
+                        1,
+                        1
+                    ],
+                    "_slice_margin": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_track_fill": {
+                    "_type": "kColor",
+                    "_tint": [
+                        0.83921569,
+                        0.23921569,
+                        0.07843137,
+                        1
+                    ],
+                    "_texture_guid": "",
+                    "_uv_rect": [
+                        0,
+                        0,
+                        1,
+                        1
+                    ],
+                    "_slice_margin": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_thumb": {
+                    "_type": "kColor",
+                    "_tint": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_texture_guid": "",
+                    "_uv_rect": [
+                        0,
+                        0,
+                        1,
+                        1
+                    ],
+                    "_slice_margin": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_thumb_hovered": {
+                    "_type": "kColor",
+                    "_tint": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_texture_guid": "",
+                    "_uv_rect": [
+                        0,
+                        0,
+                        1,
+                        1
+                    ],
+                    "_slice_margin": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_thumb_pressed": {
+                    "_type": "kColor",
+                    "_tint": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_texture_guid": "",
+                    "_uv_rect": [
+                        0,
+                        0,
+                        1,
+                        1
+                    ],
+                    "_slice_margin": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_thumb_disabled": {
+                    "_type": "kColor",
+                    "_tint": [
+                        0.82745098,
+                        0.81176471,
+                        0.76862745,
+                        1
+                    ],
+                    "_texture_guid": "",
+                    "_uv_rect": [
+                        0,
+                        0,
+                        1,
+                        1
+                    ],
+                    "_slice_margin": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_thumb_size": [
+                    12,
+                    12
+                ],
+                "_track_thickness": 3,
+                "_track_corner_radius": 2.0,
+                "_thumb_corner_radius": 6,
+                "_padding": [
+                    4.0,
+                    4.0,
+                    4.0,
+                    4.0
+                ],
+                "_min_size": [
+                    80.0,
+                    20.0
+                ]
+            }
+        }
+    ],
+    "_check_box_styles": [],
+    "_input_styles": [
+        {
+            "key": "Popup",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_read_only": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_invalid": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_placeholder_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                "_selection_color": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_caret_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_padding": [2, 0, 2, 0],
+                "_min_size": [0, 24],
+                "_font_size": 12,
+                "_caret_width": 1,
+                "_selection_corner_radius": 0
+            }
+        },
+        {
+            "key": "Editor.PropertyInput",
+            "value": {
+                "_normal": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0, 0, 0, 0],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_hovered": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_focused": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_read_only": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_disabled": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_invalid": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.83921569, 0.23921569, 0.07843137, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_placeholder_color": [0.41960784, 0.40392157, 0.36862745, 1],
+                "_selection_color": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_caret_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_padding": [2, 0, 2, 0],
+                "_min_size": [0, 24],
+                "_font_size": 12,
+                "_caret_width": 1,
+                "_selection_corner_radius": 0
+            }
+        }
+    ],
+    "_list_view_styles": [
+        {
+            "key": "Popup",
+            "value": {
+                "_background": {
+                    "_type": "kBackdropBlur",
+                    "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_item_text_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_item_hovered_color": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_item_selected_color": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                "_border_width": 1,
+                "_corner_radius": [6, 6, 6, 6]
+            }
+        },
+        {
+            "key": "DropdownPopup",
+            "value": {
+                "_background": {
+                    "_type": "kColor",
+                    "_tint": [0.96862745, 0.96470588, 0.94901961, 1],
+                    "_texture_guid": "",
+                    "_uv_rect": [0, 0, 1, 1],
+                    "_slice_margin": [0, 0, 0, 0]
+                },
+                "_item_text_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                "_item_hovered_color": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_item_selected_color": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                "_border_width": 1,
+                "_corner_radius": [0, 0, 0, 0]
+            }
+        }
+    ],
+    "_element_visual_styles": [],
+    "_border_styles": [
+        {
+            "key": "Editor.FolderTile",
+            "value": {
+                "_visual": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0.984313725490196,
+                            0.9450980392156862,
+                            0.8627450980392157,
+                            1
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.6588235294117647,
+                        0.40784313725490196,
+                        0.0392156862745098,
+                        1
+                    ],
+                    "_border_color": [
+                        0.9254901960784314,
+                        0.8392156862745098,
+                        0.6509803921568628,
+                        1
+                    ],
+                    "_border_width": [
+                        1,
+                        1,
+                        1,
+                        1
+                    ],
+                    "_corner_radius": [
+                        8,
+                        8,
+                        8,
+                        8
+                    ]
+                }
+            }
+        },
+        {
+            "key": "Popup",
+            "value": {
+                "_visual": {
+                    "_background": {
+                        "_type": "kBackdropBlur",
+                        "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.82745098, 0.81176471, 0.76862745, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [6, 6, 6, 6]
+                }
+            }
+        },
+        {
+            "key": "Editor.AssetTile",
+            "value": {
+                "_visual": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0.9372549, 0.92941176, 0.90588235, 1],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [1, 1, 1, 1],
+                    "_corner_radius": [8, 8, 8, 8]
+                }
+            }
+        }
+    ],
+    "_collapsible_view_styles": [
+        {
+            "key": "Editor.SectionHeader",
+            "value": {
+                "_header": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0, 0, 0, 0],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.22745098, 0.21176471, 0.18431373, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [0, 0, 0, 0],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_content": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [0, 0, 0, 0],
+                        "_texture_guid": "",
+                        "_uv_rect": [0, 0, 1, 1],
+                        "_slice_margin": [0, 0, 0, 0]
+                    },
+                    "_content_color": [0.10980392, 0.10588235, 0.09411765, 1],
+                    "_border_color": [0.85098039, 0.83921569, 0.80392157, 1],
+                    "_border_width": [0, 0, 0, 1],
+                    "_corner_radius": [0, 0, 0, 0]
+                },
+                "_header_height": 20,
+                "_title_font_size": 10,
+        "_title_font_role": "kMonospace",
+        "_uppercase_title": true,
+                "_header_padding": [4, 0, 4, 0],
+                "_content_padding": [4, 8, 4, 10]
+            }
+        },
+        {
+            "key": "Editor.ObjectMetadata",
+            "value": {
+                "_header": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.22745098,
+                        0.21176471,
+                        0.18431373,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_content": {
+                    "_background": {
+                        "_type": "kColor",
+                        "_tint": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ],
+                        "_texture_guid": "",
+                        "_uv_rect": [
+                            0,
+                            0,
+                            1,
+                            1
+                        ],
+                        "_slice_margin": [
+                            0,
+                            0,
+                            0,
+                            0
+                        ]
+                    },
+                    "_content_color": [
+                        0.10980392,
+                        0.10588235,
+                        0.09411765,
+                        1
+                    ],
+                    "_border_color": [
+                        0.85098039,
+                        0.83921569,
+                        0.80392157,
+                        1
+                    ],
+                    "_border_width": [
+                        0,
+                        0,
+                        0,
+                        1
+                    ],
+                    "_corner_radius": [
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                "_header_height": 20,
+                "_title_font_size": 10,
+                "_title_font_role": "kMonospace",
+                "_uppercase_title": true,
+                "_header_padding": [
+                    4,
+                    0,
+                    4,
+                    0
+                ],
+                "_content_padding": [
+                    4,
+                    4,
+                    4,
+                    8
+                ]
+            }
+        }
+    ],
+    "_split_view_styles": [],
+    "_color_picker_styles": [],
+    "_tree_view_styles": [
+        {
+            "key": "Editor.SecondaryTree",
+            "value": {
+                "_row_height": 26,
+                "_indent_width": 16,
+                "_expand_button_width": 16,
+                "_normal_color": [0, 0, 0, 0],
+                "_hover_color": [0.9372549, 0.92941176, 0.90588235, 1],
+                "_selected_color": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_selected_unfocused_color": [0.96470588, 0.88627451, 0.85098039, 1],
+                "_padding": [12, 0, 12, 0],
+                "_font_size": 12
+            }
+        }
+    ],
+    "_table_styles": []
 }

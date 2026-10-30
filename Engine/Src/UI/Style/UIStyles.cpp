@@ -65,6 +65,11 @@ namespace Ailu
             _font_size = s;
             _override_mask |= (u32)EUIControlVisualOverride::kFontSize;
         }
+        void UIControlVisualOverride::SetFontRole(EUIFontRole role)
+        {
+            _font_role = role;
+            _override_mask |= (u32)EUIControlVisualOverride::kFontRole;
+        }
 
         void UIControlVisualOverride::ClearOverride(EUIControlVisualOverride flag)
         {
@@ -105,6 +110,11 @@ namespace Ailu
         void UIButtonStyleOverride::SetPadding(const Padding &p)              { _padding = p;  _override_mask |= (u32)EUIButtonStyleOverride::kPadding; }
         void UIButtonStyleOverride::SetMinSize(const Vector2f &s)             { _min_size = s; _override_mask |= (u32)EUIButtonStyleOverride::kMinSize; }
         void UIButtonStyleOverride::SetFontSize(f32 s)                        { _font_size = s; _override_mask |= (u32)EUIButtonStyleOverride::kFontSize; }
+        void UIButtonStyleOverride::SetFontRole(EUIFontRole role)
+        {
+            _font_role = role;
+            _override_mask |= (u32)EUIButtonStyleOverride::kFontRole;
+        }
 
         void UIButtonStyleOverride::ClearOverride(EUIButtonStyleOverride flag) { _override_mask &= ~(u32)flag; }
         void UIButtonStyleOverride::ClearAllOverrides()                        { _override_mask = 0u; }
@@ -120,6 +130,7 @@ namespace Ailu
             if (HasOverride(EUIButtonStyleOverride::kPadding))  style._padding = _padding;
             if (HasOverride(EUIButtonStyleOverride::kMinSize))  style._min_size = _min_size;
             if (HasOverride(EUIButtonStyleOverride::kFontSize)) style._font_size = _font_size;
+            if (HasOverride(EUIButtonStyleOverride::kFontRole)) style._font_role = _font_role;
         }
 
         // ================================================================
@@ -234,6 +245,11 @@ namespace Ailu
         void UIInputStyleOverride::SetPadding(const Padding &p)              { _padding = p;           _override_mask |= (u32)EUIInputStyleOverride::kPadding; }
         void UIInputStyleOverride::SetMinSize(const Vector2f &s)             { _min_size = s;          _override_mask |= (u32)EUIInputStyleOverride::kMinSize; }
         void UIInputStyleOverride::SetFontSize(f32 s)                        { _font_size = s;         _override_mask |= (u32)EUIInputStyleOverride::kFontSize; }
+        void UIInputStyleOverride::SetFontRole(EUIFontRole role)
+        {
+            _font_role = role;
+            _override_mask |= (u32)EUIInputStyleOverride::kFontRole;
+        }
         void UIInputStyleOverride::SetCaretWidth(f32 w)                      { _caret_width = w;       _override_mask |= (u32)EUIInputStyleOverride::kCaretWidth; }
         void UIInputStyleOverride::SetSelectionCornerRadius(f32 r)           { _selection_corner_radius = r; _override_mask |= (u32)EUIInputStyleOverride::kSelectionCornerRadius; }
 
@@ -257,6 +273,7 @@ namespace Ailu
             if (HasOverride(EUIInputStyleOverride::kFontSize))              style._font_size = _font_size;
             if (HasOverride(EUIInputStyleOverride::kCaretWidth))            style._caret_width = _caret_width;
             if (HasOverride(EUIInputStyleOverride::kSelectionCornerRadius)) style._selection_corner_radius = _selection_corner_radius;
+            if (HasOverride(EUIInputStyleOverride::kFontRole)) style._font_role = _font_role;
         }
 
         // ================================================================

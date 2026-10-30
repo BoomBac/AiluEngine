@@ -15,12 +15,16 @@ namespace Ailu
 	{
 		class Widget;
         class Text;
+        class Button;
+        class Border;
+        class HorizontalBox;
 	}
 	namespace Editor
 	{
 		class RenderView;
         class CommonView;
         class EditorProgressPanel;
+        class EditorProjectButton;
 		class EditorLayer : public Layer
 		{
 		public:
@@ -46,6 +50,8 @@ namespace Ailu
             void ProcessTransformGizmo();
             void BuildEditorChrome();
             void UpdateEditorChrome(f32 dt);
+            void BuildToolRail();
+            void UpdateToolRail(f32 dt, f32 rail_height);
             void SaveAllAssets();
             void StartDeferredLightingCapture();
             // 抓取任意 render graph pass 的输入/输出。空白 pass 名回退到 DeferredLightingPass，
@@ -68,6 +74,32 @@ namespace Ailu
             Ref<UI::Widget> _main_widget = nullptr;
             Ref<UI::Widget> _toolbar_widget = nullptr;
             Ref<UI::Widget> _status_bar_widget = nullptr;
+            Ref<UI::Widget> _tool_rail_widget = nullptr;
+            UI::Border *_tool_rail_border = nullptr;
+            UI::Border *_tool_rail_top_strip = nullptr;
+            struct ToolRailEntry
+            {
+                String _type_name;
+                String _label;
+                UI::Button *_button = nullptr;
+                bool _is_active = false;
+            };
+            Vector<ToolRailEntry> _tool_rail_entries;
+            UI::HorizontalBox *_toolbar_left = nullptr;
+            UI::HorizontalBox *_toolbar_center = nullptr;
+            UI::HorizontalBox *_toolbar_right = nullptr;
+            UI::Button *_toolbar_brand_mark = nullptr;
+            UI::Button *_toolbar_menu_button = nullptr;
+            UI::Button *_toolbar_open_scene_button = nullptr;
+            UI::Button *_toolbar_save_scene_button = nullptr;
+            EditorProjectButton *_toolbar_project_button = nullptr;
+            UI::Text *_toolbar_fps = nullptr;
+            Vector<UI::Border *> _toolbar_separators;
+            u64 _toolbar_theme_revision = 0u;
+            u8 _toolbar_repaint_frames = 0u;
+            UI::Button *_play_button = nullptr;
+            UI::Button *_pause_button = nullptr;
+            UI::Button *_stop_button = nullptr;
             UI::Border *_toolbar_border = nullptr;
             UI::Border *_window_drag_area = nullptr;
             UI::Button *_maximize_button = nullptr;
@@ -81,6 +113,7 @@ namespace Ailu
             f32 _chrome_stats_refresh_elapsed = 0.25f;
             bool _has_chrome_status_snapshot = false;
             String _editor_status_message = "Ready";
+            bool _show_common_debug_window = false;
             u64 _package_player_task_id = 0u;
             u64 _package_player_status_revision = 0u;
             i32 _deferred_lighting_capture_frame_count = 1;

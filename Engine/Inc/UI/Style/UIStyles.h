@@ -7,6 +7,14 @@ namespace Ailu
 {
     namespace UI
     {
+        AENUM()
+        enum class EUIFontRole : u32
+        {
+            kBody = 0u,
+            kEmphasis = 1u,
+            kMonospace = 2u
+        };
+
         // ================================================================
         // UIControlVisual - base visual state
         // ================================================================
@@ -65,6 +73,10 @@ namespace Ailu
 
             APROPERTY()
             f32 _title_font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _title_font_role = EUIFontRole::kBody;
+            APROPERTY()
+            bool _uppercase_title = false;
 
             APROPERTY()
             Padding _header_padding = Padding(6.0f, 3.0f, 6.0f, 3.0f);
@@ -81,6 +93,8 @@ namespace Ailu
             void SetHeader(const UIControlVisual &visual) { _header = visual; _has_header = true; }
             void SetContent(const UIControlVisual &visual) { _content = visual; _has_content = true; }
             void SetHeaderHeight(f32 height) { _header_height = height; _has_header_height = true; }
+            void SetTitleFontRole(EUIFontRole role) { _title_font_role = role; _has_title_font_role = true; }
+            void SetUppercaseTitle(bool enabled) { _uppercase_title = enabled; _has_uppercase_title = true; }
             void SetTitleFontSize(f32 size) { _title_font_size = size; _has_title_font_size = true; }
             void SetHeaderPadding(const Padding &padding) { _header_padding = padding; _has_header_padding = true; }
             void SetContentPadding(const Padding &padding) { _content_padding = padding; _has_content_padding = true; }
@@ -91,6 +105,8 @@ namespace Ailu
                 _has_content = false;
                 _has_header_height = false;
                 _has_title_font_size = false;
+                _has_title_font_role = false;
+                _has_uppercase_title = false;
                 _has_header_padding = false;
                 _has_content_padding = false;
             }
@@ -103,6 +119,8 @@ namespace Ailu
                     style._content = _content;
                 if (_has_header_height)
                     style._header_height = _header_height;
+                if (_has_title_font_role) style._title_font_role = _title_font_role;
+                if (_has_uppercase_title) style._uppercase_title = _uppercase_title;
                 if (_has_title_font_size)
                     style._title_font_size = _title_font_size;
                 if (_has_header_padding)
@@ -114,6 +132,14 @@ namespace Ailu
         public:
             APROPERTY()
             bool _has_header = false;
+            APROPERTY()
+            bool _has_title_font_role = false;
+            APROPERTY()
+            bool _has_uppercase_title = false;
+            APROPERTY()
+            EUIFontRole _title_font_role = EUIFontRole::kBody;
+            APROPERTY()
+            bool _uppercase_title = false;
             APROPERTY()
             UIControlVisual _header;
             APROPERTY()
@@ -154,6 +180,7 @@ namespace Ailu
             kOpacity = 1u << 6u,
             kPadding = 1u << 7u,
             kFontSize = 1u << 8u,
+            kFontRole = 1u << 9u,
         };
 
         // ================================================================
@@ -176,6 +203,7 @@ namespace Ailu
             void SetOpacity(f32 o);
             void SetPadding(const Padding &p);
             void SetFontSize(f32 s);
+            void SetFontRole(EUIFontRole role);
 
             // Mask management.
             void ClearOverride(EUIControlVisualOverride flag);
@@ -216,6 +244,8 @@ namespace Ailu
 
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
         };
 
         // ================================================================
@@ -249,6 +279,8 @@ namespace Ailu
 
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
         };
 
         // UIButtonStyle override
@@ -264,6 +296,7 @@ namespace Ailu
             kPadding = 1u << 5u,
             kMinSize = 1u << 6u,
             kFontSize = 1u << 7u,
+            kFontRole = 1u << 8u,
         };
 
         ASTRUCT()
@@ -279,6 +312,7 @@ namespace Ailu
             void SetPadding(const Padding &p);
             void SetMinSize(const Vector2f &s);
             void SetFontSize(f32 s);
+            void SetFontRole(EUIFontRole role);
 
             void ClearOverride(EUIButtonStyleOverride flag);
             void ClearAllOverrides();
@@ -308,6 +342,8 @@ namespace Ailu
             Vector2f _min_size = Vector2f(80.0f, 20.0f);
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
         };
 
         // ================================================================
@@ -672,6 +708,8 @@ namespace Ailu
 
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
 
             APROPERTY()
             f32 _caret_width = 1.0f;
@@ -699,6 +737,7 @@ namespace Ailu
             kFontSize = 1u << 11u,
             kCaretWidth = 1u << 12u,
             kSelectionCornerRadius = 1u << 13u,
+            kFontRole = 1u << 14u,
         };
 
         ASTRUCT()
@@ -718,6 +757,7 @@ namespace Ailu
             void SetPadding(const Padding &p);
             void SetMinSize(const Vector2f &s);
             void SetFontSize(f32 s);
+            void SetFontRole(EUIFontRole role);
             void SetCaretWidth(f32 w);
             void SetSelectionCornerRadius(f32 r);
 
@@ -758,6 +798,8 @@ namespace Ailu
             Vector2f _min_size = Vector2f(120.0f, 24.0f);
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
             APROPERTY()
             f32 _caret_width = 1.0f;
             APROPERTY()

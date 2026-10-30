@@ -1,4 +1,6 @@
 #include "Widgets/AssetBrowserContent.h"
+#include "UI/UIFramework.h"
+#include "Common/EditorIconButton.h"
 
 #include "Assets/Asset.h"
 #include "Framework/Common/Path.h"
@@ -330,12 +332,21 @@ namespace Ailu
             return UI::kInvalidTreeItemId;
         }
 
+        DirectoryTreeDataSource::DirectoryTreeDataSource() : _icon_atlas(LoadEditorIconAtlas()) {}
+
         UI::TreeItemPresentation DirectoryTreeDataSource::GetPresentation(UI::TreeItemId item) const
         {
             UI::TreeItemPresentation presentation;
             if (const auto it = _nodes.find(item); it != _nodes.end())
             {
                 presentation._label = it->second._label;
+                presentation._icon = _icon_atlas.get();
+                presentation._icon_uv_rect = EditorIconUV(EEditorIcon::Folder);
+                if (auto *ui_manager = UI::UIManager::Get(); ui_manager != nullptr && ui_manager->GetTheme() != nullptr)
+                {
+                    presentation._text_color = ui_manager->GetTheme()->_colors._text_primary;
+                    presentation._icon_color = ui_manager->GetTheme()->_colors._text_disabled;
+                }
                 presentation._selectable = true;
                 presentation._drop_target = true;
             }

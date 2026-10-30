@@ -22,6 +22,8 @@ namespace Ailu
             bool _selectable = true;
             bool _draggable = false;
             bool _drop_target = false;
+            Vector4f _icon_uv_rect = {0.0f, 0.0f, 1.0f, 1.0f};
+            Color _icon_color = Colors::kWhite;
         };
 
         class AILU_API ITreeViewDataSource
@@ -82,6 +84,13 @@ namespace Ailu
             UIElement* GetRowForItem(TreeItemId item) const;
 
             void Refresh();
+            void SetShowRowNumbers(bool enabled)
+            {
+                if (_show_row_numbers == enabled) return;
+                _show_row_numbers = enabled;
+                Refresh();
+            }
+            bool ShowRowNumbers() const { return _show_row_numbers; }
 
             void SetSelectedItem(TreeItemId item, bool notify = true);
             TreeItemId GetSelectedItem() const { return _selected_item; }
@@ -175,6 +184,7 @@ namespace Ailu
             TreeExternalCanDropCallback _external_can_drop_callback;
             TreeExternalDropCallback _external_drop_callback;
             bool _expand_on_row_click = false;
+            bool _show_row_numbers = false;
             bool _is_multi_select_enabled = false;
 
             // Drag initiation tracking

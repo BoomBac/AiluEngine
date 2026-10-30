@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Editors/InputActionAssetEditor.h"
 #include "Common/Undo.h"
 #include "Dock/DockManager.h"
@@ -185,9 +186,9 @@ namespace Ailu
             toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
             AddAssetMenu(toolbar);
 
-            auto add_button = [toolbar](const String &text, f32 width)
+            auto add_button = [toolbar](const String &text, f32 width, UI::EUIIcon icon = UI::EUIIcon::None)
             {
-                auto *button = toolbar->AddChild<UI::Button>(text);
+                auto *button = toolbar->AddChild<UI::IconButton>(icon, text);
                 button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                       .Size(Vector2f(width, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 2.0f, 0.0f));
                 return button;
@@ -196,16 +197,16 @@ namespace Ailu
             auto *save_button = add_button("Save", 50.0f);
             save_button->OnMouseClick() += [this](UI::UIEvent &e) { AssetEditor::Save(); e._is_handled = true; };
 
-            toolbar->AddChild<UI::Text>("|")->GetSlotAs<UI::LinearSlot>()
+            toolbar->AddChild<UI::Icon>(UI::EUIIcon::Separator, 16.0f)->GetSlotAs<UI::LinearSlot>()
                    .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(12.0f, 0.0f));
 
-            _btn_add_map = add_button("+ Map", 58.0f);
+            _btn_add_map = add_button("Map", 58.0f, UI::EUIIcon::Plus);
             _btn_add_map->OnMouseClick() += [this](UI::UIEvent &e) { AddActionMap(); e._is_handled = true; };
-            _btn_add_action = add_button("+ Action", 72.0f);
+            _btn_add_action = add_button("Action", 72.0f, UI::EUIIcon::Plus);
             _btn_add_action->OnMouseClick() += [this](UI::UIEvent &e) { AddAction(); e._is_handled = true; };
-            _btn_add_binding = add_button("+ Binding", 78.0f);
+            _btn_add_binding = add_button("Binding", 78.0f, UI::EUIIcon::Plus);
             _btn_add_binding->OnMouseClick() += [this](UI::UIEvent &e) { AddBinding(); e._is_handled = true; };
-            _btn_add_context = add_button("+ Context", 82.0f);
+            _btn_add_context = add_button("Context", 82.0f, UI::EUIIcon::Plus);
             _btn_add_context->OnMouseClick() += [this](UI::UIEvent &e) { AddContext(); e._is_handled = true; };
             _btn_delete = add_button("Delete", 62.0f);
             _btn_delete->OnMouseClick() += [this](UI::UIEvent &e)
@@ -633,7 +634,7 @@ namespace Ailu
                     auto *text = row->AddChild<UI::Text>(map_ref ? map_ref->GetName() : String("<null>"));
                     text->_color = kTextColor;
                     text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-                    auto *remove = row->AddChild<UI::Button>("X");
+                    auto *remove = row->AddChild<UI::IconButton>(UI::EUIIcon::Close);
                     remove->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                           .Size(Vector2f(24.0f, 0.0f));
                     remove->OnMouseClick() += [this, ref_index](UI::UIEvent &e)

@@ -1,6 +1,8 @@
 #include "Widgets/OutputWindow.h"
 
 #include "Common/EditorPopup.h"
+#include "Common/EditorIconButton.h"
+#include "Common/EditorUIHelpers.h"
 #include "EditorApp.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Utils.h"
@@ -11,6 +13,9 @@
 #include "UI/Container.h"
 #include "UI/Element/UITableElement.h"
 #include "UI/Table/TableRenderer.h"
+#include "UI/UIFramework.h"
+#include "UI/Style/UITheme.h"
+#include "Widgets/StyleThemeEditor.h"
 
 #include <algorithm>
 #include <chrono>
@@ -25,8 +30,25 @@ namespace Ailu::Editor
     namespace
     {
         constexpr const char *kModuleNames[] = {"All Modules", "General", "Asset", "Shader", "RHI", "Editor"};
-        constexpr f32 kDefaultOutputSplitRatio = 0.88f;
+        constexpr f32 kDefaultOutputSplitRatio = 0.78f;
         const Color kSourceLinkColor = Color(0.35f, 0.65f, 1.0f, 1.0f);
+
+        Color OutputDisplayColor(Color color)
+        {
+            const Color surface = g_editor_ui_theme._colors._surface.ToSrgb();
+            if (surface.r * 0.2126f + surface.g * 0.7152f + surface.b * 0.0722f <= 0.58f)
+                return color;
+            Color srgb = color.ToSrgb();
+            const f32 luminance = srgb.r * 0.2126f + srgb.g * 0.7152f + srgb.b * 0.0722f;
+            if (luminance > 0.58f)
+            {
+                const f32 scale = 0.58f / luminance;
+                srgb.r *= scale;
+                srgb.g *= scale;
+                srgb.b *= scale;
+            }
+            return Color::FromSrgb(srgb);
+        }
 
         bool IsControlDown()
         {
@@ -179,6 +201,8 @@ namespace Ailu::Editor
 
         String GetCellText(i32 row, i32 column) const override
         {
+            if (_window != nullptr && _window->_compact_presentation && column == 2)
+                column = 3;
             if (_window == nullptr || row < 0 || row >= static_cast<i32>(_window->_visible_rows.size()))
                 return {};
             const auto &visible_row = _window->_visible_rows[row];
@@ -187,8 +211,19 @@ namespace Ailu::Editor
                 return {};
             switch (column)
             {
-                case 0: return FormatTime(record->_timestamp);
-                case 1: return LevelName(record->_level);
+                case 0: return _window->_compact_presentation ? FormatTime(record->_timestamp).substr(0, 8)
+                                                              : FormatTime(record->_timestamp);
+                case 1:
+                    switch (record->_level)
+                    {
+                        case ELogLevel::kInfo: return "INFO";
+                        case ELogLevel::kWarning: return "WARN";
+                        case ELogLevel::kError:
+                        case ELogLevel::kFatal: return "ERROR";
+                        case ELogLevel::kDebug: return "DEBUG";
+                        case ELogLevel::kTrace: return "TRACE";
+                        default: return "LOG";
+                    }
                 case 2: return ModuleLabel(record->_module);
                 case 3:
                 {
@@ -207,6 +242,8 @@ namespace Ailu::Editor
         {
             if (_window == nullptr || row < 0 || row >= static_cast<i32>(_window->_visible_rows.size()))
                 return false;
+            if (_window->_compact_presentation && column == 2)
+                return false;
             const auto &visible_row = _window->_visible_rows[row];
             const auto *record = _window->FindRecord(visible_row._sequence);
             if (record == nullptr)
@@ -218,9 +255,12 @@ namespace Ailu::Editor
                 if (source_label.empty())
                     return false;
                 const bool link_active = is_hovered && IsControlDown();
+                Color link_color = kSourceLinkColor;
+                if (auto *theme = UI::UIManager::Get()->GetTheme(); theme != nullptr)
+                    link_color = theme->_colors._accent;
                 UI::TableRenderer::DrawCellTextColored(renderer, _window->_table->GetStyle(), source_label, rect, matrix,
-                                                        link_active ? kSourceLinkColor : _window->_table->GetStyle()._cell._content_color,
-                                                        UI::ETableColumnAlignment::kLeft, link_active);
+                    link_active ? link_color : _window->_table->GetStyle()._cell._content_color,
+                    UI::ETableColumnAlignment::kLeft, link_active);
                 return true;
             }
             if (column != 1 && column != 2)
@@ -254,7 +294,7 @@ namespace Ailu::Editor
                 }
             }
             UI::TableRenderer::DrawCellTextColored(renderer, _window->_table->GetStyle(), GetCellText(row, column), rect, matrix,
-                                                    color, UI::ETableColumnAlignment::kCenter);
+                OutputDisplayColor(color), UI::ETableColumnAlignment::kCenter);
             return true;
         }
 
@@ -298,54 +338,48 @@ namespace Ailu::Editor
         root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
 
         auto *toolbar = root->AddChild<UI::HorizontalBox>();
+        _toolbar = toolbar;
         toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 26.0f});
         auto add_button = [toolbar](const String &text, f32 width)
         {
             auto *button = toolbar->AddChild<UI::Button>(text);
+            button->SetStyleId("Editor.ToolbarButton");
             button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
                 .Size({width, 24.0f}).Margin(UI::Padding(0.0f, 0.0f, 4.0f, 0.0f));
             return button;
         };
-        auto *clear_button = add_button("Clear History", 104.0f);
+        auto *clear_button = add_button("Clear", 42.0f);
         clear_button->OnMouseClick() += [this](UI::UIEvent &) {
             if (auto *service = EditorApp::GetEditor()->GetLogService())
                 service->ClearHistory();
         };
-        _collapse_button = add_button("Collapse: Off", 92.0f);
+        _collapse_button = add_button("Repeat", 48.0f);
         _collapse_button->OnMouseClick() += [this](UI::UIEvent &) {
             _filter._collapse_duplicates = !_filter._collapse_duplicates;
             MarkFilterDirty();
         };
-        _follow_button = add_button("Follow: On", 82.0f);
+        _follow_button = add_button("Tail", 40.0f);
         _follow_button->OnMouseClick() += [this](UI::UIEvent &) {
             _filter._follow_tail = !_filter._follow_tail;
             MarkFilterDirty();
         };
-        auto *copy_row = add_button("Copy Row", 78.0f);
+        auto *copy_row = add_button("Copy", 42.0f);
         copy_row->OnMouseClick() += [this](UI::UIEvent &) { CopySelectedRow(); };
-        auto *copy_details = add_button("Copy Details", 96.0f);
+        auto *copy_details = add_button("Details", 50.0f);
         copy_details->OnMouseClick() += [this](UI::UIEvent &) { CopySelectedDetails(); };
 
         Vector<String> module_items;
         for (const auto *module_name : kModuleNames)
             module_items.emplace_back(module_name);
-        _module_dropdown = toolbar->AddChild<UI::Dropdown>(module_items);
-        _module_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-            .Size({120.0f, 24.0f});
-        _module_dropdown->SetSelectedIndex(0, false);
-        _module_dropdown->_on_selected_changed += [this](i32 index) {
-            _filter._module_index = index - 1;
-            MarkFilterDirty();
-        };
-
         auto *levels = root->AddChild<UI::HorizontalBox>();
         levels->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 26.0f});
         const String level_names[] = {"Info", "Warning", "Error/Fatal", "Debug", "Trace"};
         for (u32 level_index = 0; level_index < 5u; ++level_index)
         {
             auto *button = levels->AddChild<UI::Button>(level_names[level_index]);
+            button->SetStyleId("Editor.ToolbarButton");
             button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-                .Size({100.0f, 24.0f}).Margin(UI::Padding(0.0f, 0.0f, 4.0f, 0.0f));
+                .Size({47.0f, 24.0f}).Margin(UI::Padding(0.0f, 0.0f, 3.0f, 0.0f));
             button->OnMouseClick() += [this, level_index](UI::UIEvent &) { SetLevelVisible(level_index); };
             _level_buttons.push_back(button);
         }
@@ -353,14 +387,54 @@ namespace Ailu::Editor
         auto *search_row = root->AddChild<UI::HorizontalBox>();
         search_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 28.0f});
         auto *search_label = search_row->AddChild<UI::Text>("Search");
+        _search_label = search_label;
         search_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
             .Size({48.0f, 0.0f});
         _search_input = search_row->AddChild<UI::InputBlock>();
+        _search_input->Name("OutputSearch");
+        _search_input->SetStyleId("Editor.PropertyInput");
+        _search_input->SetContent("");
         _search_input->SetCommitLogEnabled(false);
         _search_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+        _module_dropdown = search_row->AddChild<UI::Dropdown>(module_items);
+        _module_dropdown->SetStyleId("Editor.ToolbarButton");
+        _module_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
+            .Size({92.0f, 0.0f});
+        _module_dropdown->_on_selected_changed += [this](i32 index) {
+            _filter._module_index = index - 1;
+            MarkFilterDirty();
+        };
+        _module_dropdown->SetSelectedIndex(0, false);
         _search_input->_on_content_changed += [this](const String &content) {
             _filter._search_text = content;
             MarkFilterDirty();
+        };
+        _actions_button = search_row->AddChild<EditorIconButton>(EEditorIcon::More);
+        _actions_button->Name("OutputActions");
+        _actions_button->SetStyleId("Editor.IconButton");
+        _actions_button->GetSlotAs<UI::LinearSlot>()
+            .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({24.0f, 0.0f});
+        _actions_button->OnMouseClick() += [this](UI::UIEvent &event)
+        {
+            Vector<PopupMenuAction> actions;
+            actions.push_back({"Clear", []()
+            {
+                if (auto *service = EditorApp::GetEditor()->GetLogService()) service->ClearHistory();
+            }});
+            actions.push_back({_filter._collapse_duplicates ? "Repeat On" : "Repeat", [this]()
+            {
+                _filter._collapse_duplicates = !_filter._collapse_duplicates;
+                MarkFilterDirty();
+            }});
+            actions.push_back({_filter._follow_tail ? "Tail On" : "Tail", [this]()
+            {
+                _filter._follow_tail = !_filter._follow_tail;
+                MarkFilterDirty();
+            }});
+            actions.push_back({"Copy Row", [this]() { CopySelectedRow(); }});
+            actions.push_back({"Copy Details", [this]() { CopySelectedDetails(); }});
+            EditorPopup::ShowActionMenuAt(event._mouse_position, actions);
+            event._is_handled = true;
         };
 
         _main_split = root->AddChild<UI::SplitView>();
@@ -369,8 +443,8 @@ namespace Ailu::Editor
         _main_split->SetRatio(kDefaultOutputSplitRatio);
 
         _table = _main_split->AddChild<UI::UITableElement>();
-        const String column_names[] = {"Time", "Level", "Module", "Message", "Source"};
-        const f32 column_widths[] = {94.0f, 86.0f, 86.0f, 420.0f, 240.0f};
+        const String column_names[] = {"Time", "Level", "Mod", "Message", "Src"};
+        const f32 column_widths[] = {54.0f, 44.0f, 54.0f, 72.0f, 42.0f};
         for (u32 index = 0; index < 5u; ++index)
         {
             UI::TableColumn column;
@@ -405,6 +479,7 @@ namespace Ailu::Editor
         _details_content = _details_scroll->AddChild<UI::VerticalBox>();
         _details_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         _details_text = _details_content->AddChild<UI::Text>("Select a row to inspect details.");
+        ApplyEditorTextColor(_details_text, true);
         _details_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
             .Margin(UI::Padding(4.0f));
         _details_text->SetSelectable(true);
@@ -414,6 +489,15 @@ namespace Ailu::Editor
     void OutputWindow::Update(f32 dt)
     {
         DockWindow::Update(dt);
+        UpdatePresentation();
+        if (auto *theme = UI::UIManager::Get() != nullptr ? UI::UIManager::Get()->GetTheme() : nullptr;
+            theme != nullptr && theme->Revision() != _observed_theme_revision)
+        {
+            _observed_theme_revision = theme->Revision();
+            ApplyEditorTextColor(_details_text, true);
+            if (_table != nullptr)
+                _table->InvalidatePaint();
+        }
         static const EditorConfig *s_previous_config = nullptr;
         static EditorConfig s_previous_colors;
         const EditorConfig &config = EditorApp::GetEditor()->GetEditorConfig();
@@ -440,6 +524,53 @@ namespace Ailu::Editor
         service->DrainPending(512u, std::chrono::milliseconds(2));
         if (_filter_dirty || service->Revision() != _observed_revision)
             RefreshView();
+    }
+
+    void OutputWindow::UpdatePresentation()
+    {
+        const bool compact = Size().x < 480.0f;
+        auto *theme = UI::UIManager::Get()->GetTheme();
+        if (_presentation_initialized && compact == _compact_presentation &&
+            (theme == nullptr || theme->Revision() == _observed_theme_revision)) return;
+        _compact_presentation = compact;
+        _presentation_initialized = true;
+        _toolbar->SetVisibility(compact ? UI::EVisibility::kCollapsed : UI::EVisibility::kVisible);
+        _search_label->SetVisibility(compact ? UI::EVisibility::kCollapsed : UI::EVisibility::kVisible);
+        _actions_button->SetVisibility(compact ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+        _details_scroll->SetVisibility(compact ? UI::EVisibility::kCollapsed : UI::EVisibility::kVisible);
+        _table->ClearColumns();
+        const String names[] = {"Time", "Level", "Mod", "Message", "Src"};
+        const f32 widths[] = {compact ? 56.0f : 88.0f, 40.0f, 54.0f, 72.0f, 120.0f};
+        for (u32 index = 0; index < 5u; ++index)
+        {
+            if (compact && (index == 2u || index == 4u)) continue;
+            UI::TableColumn column;
+            column._name = names[index];
+            column._width = widths[index];
+            column._stretch = index == 3u;
+            _table->AddColumn(column);
+        }
+        auto &style = _table->GetStyleOverride();
+        style.ClearAllOverrides();
+        if (compact && theme != nullptr)
+        {
+            UI::UIControlVisual flat;
+            flat._background._type = UI::EUIBrushType::kColor;
+            flat._background._tint = theme->_colors._surface;
+            flat._content_color = theme->_colors._text_primary;
+            flat._border_width = Vector4f::kZero;
+            style.SetBackground(flat);
+            style.SetRow(flat);
+            style.SetCell(flat);
+            style.SetHeaderHeight(0.0f);
+            style.SetRowHeight(22.0f);
+            style.SetFontSize(10.0f);
+            style.SetFontRole(UI::EUIFontRole::kMonospace);
+            style.SetBorderWidth(0.0f);
+            style.SetColumnSeparatorWidth(0.0f);
+            style.SetCellPadding(UI::Padding(3.0f, 0.0f, 3.0f, 0.0f));
+        }
+        _table->InvalidateStyle();
     }
 
     void OutputWindow::MarkFilterDirty()
@@ -531,9 +662,9 @@ namespace Ailu::Editor
     void OutputWindow::RefreshToolbarLabels()
     {
         if (_collapse_button != nullptr)
-            _collapse_button->SetText(_filter._collapse_duplicates ? "Collapse: On" : "Collapse: Off", false);
+            _collapse_button->SetText(_filter._collapse_duplicates ? "Repeat On" : "Repeat", false);
         if (_follow_button != nullptr)
-            _follow_button->SetText(_filter._follow_tail ? "Follow: On" : "Follow: Off", false);
+            _follow_button->SetText(_filter._follow_tail ? "Tail On" : "Tail", false);
         if (_module_dropdown != nullptr && _module_dropdown->GetSelectedIndex() != _filter._module_index + 1)
             _module_dropdown->SetSelectedIndex(_filter._module_index + 1, false);
         u64 mutable_counts[5] = {};
@@ -551,9 +682,12 @@ namespace Ailu::Editor
             }
         }
         const bool visible[] = {_filter._show_info, _filter._show_warning, _filter._show_error, _filter._show_debug, _filter._show_trace};
-        const String names[] = {"Info", "Warning", "Error/Fatal", "Debug", "Trace"};
+        const String names[] = {"I", "W", "E", "D", "T"};
         for (u32 index = 0; index < _level_buttons.size(); ++index)
-            _level_buttons[index]->SetText(std::format("{} {} ({})", visible[index] ? "[x]" : "[ ]", names[index], mutable_counts[index]), false);
+        {
+            _level_buttons[index]->SetText(std::format("{} {}", names[index], mutable_counts[index]), false);
+            _level_buttons[index]->SetStyleId(visible[index] ? "Editor.CategorySelected" : "Editor.ToolbarButton");
+        }
     }
 
     void OutputWindow::RefreshDetails(i32 row)
@@ -562,6 +696,7 @@ namespace Ailu::Editor
         {
             _selected_sequence = 0;
             _details_text->SetText("Select a row to inspect details.", false);
+            ApplyEditorTextColor(_details_text, true);
             return;
         }
         _selected_sequence = _visible_rows[row]._sequence;

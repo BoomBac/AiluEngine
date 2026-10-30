@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Editors/SpriteAssetEditor.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -1322,8 +1323,8 @@ namespace Ailu
                 event._is_handled = true;
             };
 
-            auto* sep1 = toolbar->AddChild<UI::Text>("|");
-            sep1->_color = Color(0.4f, 0.4f, 0.4f, 1.0f);
+            auto* sep1 = toolbar->AddChild<UI::Icon>(UI::EUIIcon::Separator, 16.0f);
+            sep1->GetStyleOverride().SetContentColor(Color(0.4f, 0.4f, 0.4f, 1.0f));
             sep1->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(12.0f, 0.0f));
 
             _chk_snap = toolbar->AddChild<UI::CheckBox>(); _chk_snap->SetChecked(true);
@@ -1355,8 +1356,8 @@ namespace Ailu
             auto* bdr_l = toolbar->AddChild<UI::Text>("Border"); bdr_l->_color = Color(0.7f, 0.7f, 0.7f, 1.0f);
             bdr_l->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(38.0f, 0.0f));
 
-            auto* sep2 = toolbar->AddChild<UI::Text>("|");
-            sep2->_color = Color(0.4f, 0.4f, 0.4f, 1.0f);
+            auto* sep2 = toolbar->AddChild<UI::Icon>(UI::EUIIcon::Separator, 16.0f);
+            sep2->GetStyleOverride().SetContentColor(Color(0.4f, 0.4f, 0.4f, 1.0f));
             sep2->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(12.0f, 0.0f));
 
             _txt_zoom_label = toolbar->AddChild<UI::Text>("100%");

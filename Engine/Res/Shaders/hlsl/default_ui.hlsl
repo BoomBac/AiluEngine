@@ -64,7 +64,7 @@ float RoundedRectSDF(float2 p, float2 size, float4 corner_radius)
 float4 PSMain(PSInput input) : SV_TARGET
 {
 	float4 color = SAMPLE_TEXTURE2D_LOD(_MainTex, g_LinearClampSampler, input.uv, 0) * input.color;
-	if (any(input.corner_radius > 0.0f))
+	if (any(input.corner_radius > 0.0f) && !any(input.border_thickness > 0.0f))
 	{
 		float dist = RoundedRectSDF(input.local_uv * input.rect_size, input.rect_size, input.corner_radius);
 		float aa = max(fwidth(dist), 0.001f);
@@ -85,7 +85,8 @@ float4 PSMain(PSInput input) : SV_TARGET
 		float aa = max(fwidth(outer_dist), 0.001f);
 		float outer_alpha = 1.0f - smoothstep(-aa, aa, outer_dist);
 		float inner_alpha = 1.0f - smoothstep(-aa, aa, inner_dist);
-		color.a *= outer_alpha * (1.0f - inner_alpha);
+		// Subtract coverage so coincident edges with zero thickness cancel completely.
+		color.a *= saturate(outer_alpha - inner_alpha);
 	}
 	return color;
 }

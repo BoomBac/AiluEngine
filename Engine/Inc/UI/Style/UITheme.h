@@ -21,7 +21,7 @@ namespace Ailu
             static UITheme DefaultLight();
 
             u64 Revision() const { return _revision; }
-            void BumpRevision() { ++_revision; }
+            void BumpRevision(u64 previous_revision = 0u) { _revision = (_revision > previous_revision ? _revision : previous_revision) + 1u; }
             void PostDeserialize() override;
 
         public:

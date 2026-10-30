@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __UISTYLES_GEN_H__
 //Struct UIControlVisual begin...........................
-#define UISTYLES_GEN_H_16_GENERATED_BODY \
+#define UISTYLES_GEN_H_24_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIControlVisual_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIControlVis
 //Struct UIControlVisual end...........................
 
 //Struct UIElementVisualStyle begin...........................
-#define UISTYLES_GEN_H_37_GENERATED_BODY \
+#define UISTYLES_GEN_H_45_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIElementVisualStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIElementVis
 //Struct UIElementVisualStyle end...........................
 
 //Struct UIBorderStyle begin...........................
-#define UISTYLES_GEN_H_46_GENERATED_BODY \
+#define UISTYLES_GEN_H_54_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIBorderStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIBorderStyl
 //Struct UIBorderStyle end...........................
 
 //Struct UICollapsibleViewStyle begin...........................
-#define UISTYLES_GEN_H_55_GENERATED_BODY \
+#define UISTYLES_GEN_H_63_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UICollapsibleViewStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UICollapsibl
 //Struct UICollapsibleViewStyle end...........................
 
 //Struct UICollapsibleViewStyleOverride begin...........................
-#define UISTYLES_GEN_H_79_GENERATED_BODY \
+#define UISTYLES_GEN_H_91_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UICollapsibleViewStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UICollapsibl
 //Struct UICollapsibleViewStyleOverride end...........................
 
 //Struct UIControlVisualOverride begin...........................
-#define UISTYLES_GEN_H_165_GENERATED_BODY \
+#define UISTYLES_GEN_H_192_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIControlVisualOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -101,7 +101,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIControlVis
 //Struct UIControlVisualOverride end...........................
 
 //Struct UIButtonStyle begin...........................
-#define UISTYLES_GEN_H_227_GENERATED_BODY \
+#define UISTYLES_GEN_H_257_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIButtonStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -117,7 +117,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIButtonStyl
 //Struct UIButtonStyle end...........................
 
 //Struct UIButtonStyleOverride begin...........................
-#define UISTYLES_GEN_H_272_GENERATED_BODY \
+#define UISTYLES_GEN_H_305_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIButtonStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -133,7 +133,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIButtonStyl
 //Struct UIButtonStyleOverride end...........................
 
 //Struct UISliderStyle begin...........................
-#define UISTYLES_GEN_H_319_GENERATED_BODY \
+#define UISTYLES_GEN_H_355_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UISliderStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -149,7 +149,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UISliderStyl
 //Struct UISliderStyle end...........................
 
 //Struct UISliderStyleOverride begin...........................
-#define UISTYLES_GEN_H_400_GENERATED_BODY \
+#define UISTYLES_GEN_H_436_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UISliderStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -165,7 +165,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UISliderStyl
 //Struct UISliderStyleOverride end...........................
 
 //Struct UICheckBoxStyle begin...........................
-#define UISTYLES_GEN_H_475_GENERATED_BODY \
+#define UISTYLES_GEN_H_511_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UICheckBoxStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -181,7 +181,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UICheckBoxSt
 //Struct UICheckBoxStyle end...........................
 
 //Struct UICheckBoxStyleOverride begin...........................
-#define UISTYLES_GEN_H_560_GENERATED_BODY \
+#define UISTYLES_GEN_H_596_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UICheckBoxStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -197,7 +197,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UICheckBoxSt
 //Struct UICheckBoxStyleOverride end...........................
 
 //Struct UIInputStyle begin...........................
-#define UISTYLES_GEN_H_638_GENERATED_BODY \
+#define UISTYLES_GEN_H_674_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIInputStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -213,7 +213,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIInputStyle
 //Struct UIInputStyle end...........................
 
 //Struct UIInputStyleOverride begin...........................
-#define UISTYLES_GEN_H_707_GENERATED_BODY \
+#define UISTYLES_GEN_H_746_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIInputStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -229,7 +229,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIInputStyle
 //Struct UIInputStyleOverride end...........................
 
 //Struct UIListViewStyle begin...........................
-#define UISTYLES_GEN_H_773_GENERATED_BODY \
+#define UISTYLES_GEN_H_815_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIListViewStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -245,7 +245,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIListViewSt
 //Struct UIListViewStyle end...........................
 
 //Struct UISplitViewStyle begin...........................
-#define UISTYLES_GEN_H_800_GENERATED_BODY \
+#define UISTYLES_GEN_H_842_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UISplitViewStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -261,7 +261,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UISplitViewS
 //Struct UISplitViewStyle end...........................
 
 //Struct UIColorPickerStyle begin...........................
-#define UISTYLES_GEN_H_813_GENERATED_BODY \
+#define UISTYLES_GEN_H_855_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIColorPickerStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -277,7 +277,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIColorPicke
 //Struct UIColorPickerStyle end...........................
 
 //Struct UIScrollBarStyle begin...........................
-#define UISTYLES_GEN_H_835_GENERATED_BODY \
+#define UISTYLES_GEN_H_877_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIScrollBarStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -293,7 +293,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIScrollBarS
 //Struct UIScrollBarStyle end...........................
 
 //Struct UIScrollBarStyleOverride begin...........................
-#define UISTYLES_GEN_H_948_GENERATED_BODY \
+#define UISTYLES_GEN_H_990_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIScrollBarStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -309,7 +309,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIScrollBarS
 //Struct UIScrollBarStyleOverride end...........................
 
 //Struct UIScrollViewStyle begin...........................
-#define UISTYLES_GEN_H_1047_GENERATED_BODY \
+#define UISTYLES_GEN_H_1089_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIScrollViewStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -325,7 +325,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIScrollView
 //Struct UIScrollViewStyle end...........................
 
 //Struct UIScrollViewStyleOverride begin...........................
-#define UISTYLES_GEN_H_1108_GENERATED_BODY \
+#define UISTYLES_GEN_H_1150_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UIScrollViewStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -341,7 +341,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UIScrollView
 //Struct UIScrollViewStyleOverride end...........................
 
 //Struct UITreeViewStyle begin...........................
-#define UISTYLES_GEN_H_1168_GENERATED_BODY \
+#define UISTYLES_GEN_H_1210_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UITreeViewStyle_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -357,7 +357,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UITreeViewSt
 //Struct UITreeViewStyle end...........................
 
 //Struct UITreeViewStyleOverride begin...........................
-#define UISTYLES_GEN_H_1217_GENERATED_BODY \
+#define UISTYLES_GEN_H_1259_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UITreeViewStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -371,6 +371,15 @@ struct UITreeViewStyleOverride ;
 template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UITreeViewStyleOverride>();
 //Struct UITreeViewStyleOverride end...........................
+
+//Enum EUIFontRole begin...........................
+const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIFontRole_Type();
+namespace Ailu::UI {
+enum class EUIFontRole : u32;
+}
+template<>
+AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::UI::EUIFontRole>();
+//Enum EUIFontRole end...........................
 
 //Enum EUIControlVisualOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIControlVisualOverride_Type();

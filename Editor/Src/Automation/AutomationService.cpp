@@ -1,11 +1,24 @@
-#include "Automation/AutomationService.h"
+﻿#include "Automation/AutomationService.h"
 
 #include "Automation/AutomationReadModel.h"
+#include "Widgets/StyleThemeEditor.h"
+#include "Common/EditorStyle.h"
+#include "EditorApp.h"
+#include "UI/Style/UITheme.h"
+#include "UI/UIFramework.h"
+#include "UI/UIRenderer.h"
+#include "UI/Widget.h"
+#include "UI/Basic.h"
+#include "UI/TextRenderer.h"
+#include "Framework/Common/ResourceMgr.h"
 
 namespace Ailu
 {
     namespace Editor
     {
+#ifdef _DEBUG
+        void RegisterThemePreview(EditorAutomationRegistry &registry);
+#endif
         namespace
         {
             const char *PermissionToString(EAutomationPermission permission)
@@ -83,6 +96,123 @@ namespace Ailu
                                    return AutomationResult::Ok(AutomationValue(std::move(result)));
                                });
 
+#ifdef _DEBUG
+            AutomationMethodDesc chrome_desc;
+            chrome_desc._name = "editor.chrome";
+            chrome_desc._description = "Inspect actual arranged chrome and Dock widget geometry (Debug only).";
+            chrome_desc._permission = EAutomationPermission::kReadOnly;
+            _registry.Register("editor.chrome", std::move(chrome_desc),
+                [](EditorAutomationContext &, const AutomationObject &) -> AutomationResult
+                {
+                    AutomationArray widgets;
+                    auto rect_value = [](Vector4f rect)
+                    {
+                        return AutomationValue(AutomationArray{AutomationValue((double)rect.x), AutomationValue((double)rect.y),
+                            AutomationValue((double)rect.z), AutomationValue((double)rect.w)});
+                    };
+                    for (const auto &widget : UI::UIManager::Get()->_widgets)
+                    {
+                        if (!widget || !widget->Root() || widget->_visibility != UI::EVisibility::kVisible) continue;
+                        AutomationObject entry;
+                        entry.emplace("name", AutomationValue(widget->Name()));
+                        entry.emplace("rect", rect_value(widget->Root()->GetArrangeRect()));
+                        const auto cache_status = UI::UIRenderer::Get()->GetWidgetTextureCacheStatus(widget.get());
+                        entry.emplace("texture_cache_status", AutomationValue(cache_status == UI::EWidgetTextureCacheStatus::kHit ? "Hit" :
+                            cache_status == UI::EWidgetTextureCacheStatus::kRepaint ? "Repaint" : "Geometry"));
+                        entry.emplace("invalidation_count", AutomationValue(widget->GetInvalidationCount()));
+                        AutomationArray elements;
+                        auto visit = [&](auto &&self, UI::UIElement *element) -> void
+                        {
+                            if (!element || !element->IsVisible()) return;
+                            AutomationObject item;
+                            item.emplace("name", AutomationValue(element->Name()));
+                            item.emplace("rect", rect_value(element->GetArrangeRect()));
+                            if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
+                            if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));
+                            item.emplace("enabled", AutomationValue(element->IsInteractiveEnabled()));
+                            item.emplace("hovered", AutomationValue(element->IsHovered()));
+                            item.emplace("pressed", AutomationValue(element->IsPressed()));
+                            item.emplace("focused", AutomationValue(element->IsFocused()));
+                            elements.emplace_back(AutomationValue(std::move(item)));
+                            for (const auto &child : element->GetChildren()) self(self, child.get());
+                        };
+                        visit(visit, widget->Root());
+                        entry.emplace("elements", AutomationValue(std::move(elements)));
+                        widgets.emplace_back(AutomationValue(std::move(entry)));
+                    }
+                    AutomationObject result;
+                    result.emplace("widgets", AutomationValue(std::move(widgets)));
+                    return AutomationResult::Ok(AutomationValue(std::move(result)));
+                });
+#endif
+
+            AutomationMethodDesc theme_desc;
+            theme_desc._name = "editor.theme";
+            theme_desc._description = "Query or apply the Editor theme pair; optional snapshot saves both reflected objects.";
+            theme_desc._permission = EAutomationPermission::kExternalEffect;
+            theme_desc._input_schema.AddParam("preset", "Dark or Light preset.", EAutomationValueType::kString);
+            theme_desc._input_schema.AddParam("ui_path", "Custom UITheme file.", EAutomationValueType::kString);
+            theme_desc._input_schema.AddParam("style_path", "Custom EditorStyle file.", EAutomationValueType::kString);
+            theme_desc._input_schema.AddParam("snapshot_directory", "Absolute existing directory for theme snapshots.", EAutomationValueType::kString);
+            _registry.Register("editor.theme", std::move(theme_desc),
+                [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                {
+                    auto &config = EditorApp::GetEditor()->GetEditorConfig();
+                    bool applied = true;
+                    const auto preset = arguments.find("preset"), ui = arguments.find("ui_path"), shell = arguments.find("style_path");
+                    if (ui != arguments.end() || shell != arguments.end())
+                        applied = ApplyEditorTheme(preset != arguments.end() ? preset->second.AsString() : config._theme_preset,
+                            shell != arguments.end() ? Path(shell->second.AsString()) : GetActiveEditorStylePath(),
+                            ui != arguments.end() ? Path(ui->second.AsString()) : GetActiveUIThemePath());
+                    else if (preset != arguments.end()) applied = ApplyEditorThemePreset(preset->second.AsString());
+                    if (!applied) return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Theme rejected; active pair retained");
+                    const auto snapshot = arguments.find("snapshot_directory");
+                    if (snapshot != arguments.end())
+                    {
+                        const Path directory(snapshot->second.AsString());
+                        if (!directory.is_absolute() || !std::filesystem::is_directory(directory) ||
+                            !SaveUIThemeToFile(directory / "UITheme.json") || !SaveEditorStyleToFile(directory / "EditorStyle.json"))
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Snapshot directory must exist and be writable");
+                    }
+                    const auto *popup = g_editor_ui_theme.FindButtonStyle("Popup");
+                    const auto *font = UI::TextRenderer::GetDefaultFont();
+                    const auto *emphasis_font = UI::TextRenderer::GetFont(UI::EUIFontRole::kEmphasis);
+                    auto *monospace_font = UI::TextRenderer::GetFont(UI::EUIFontRole::kMonospace);
+                    AutomationObject state{
+                        {"preset", AutomationValue(config._theme_preset)},
+                        {"font_atlas_uri", AutomationValue(font && !font->_pages.empty() ?
+                            ResourceMgr::GetAssetUri(Path(font->_pages[0]._file)) : String{})},
+                        {"emphasis_font_atlas_uri", AutomationValue(emphasis_font && !emphasis_font->_pages.empty() ?
+                            ResourceMgr::GetAssetUri(Path(emphasis_font->_pages[0]._file)) : String{})},
+                        {"monospace_font_atlas_uri", AutomationValue(monospace_font && !monospace_font->_pages.empty() ?
+                            ResourceMgr::GetAssetUri(Path(monospace_font->_pages[0]._file)) : String{})},
+                        {"monospace_narrow_advance", AutomationValue(monospace_font ?
+                            (double)monospace_font->GetChar('1')._xadvance : 0.0)},
+                        {"monospace_wide_advance", AutomationValue(monospace_font ?
+                            (double)monospace_font->GetChar('W')._xadvance : 0.0)},
+                        {"monospace_narrow_width", AutomationValue((double)UI::TextRenderer::CalculateTextSize(
+                            "111111", 12.0f, monospace_font).x)},
+                        {"monospace_wide_width", AutomationValue((double)UI::TextRenderer::CalculateTextSize(
+                            "WWWWWW", 12.0f, monospace_font).x)},
+                        {"font_sample_width", AutomationValue((double)UI::TextRenderer::CalculateTextSize("Workspace", 12.0f).x)},
+                        {"ui_path", AutomationValue(config._theme_ui_path)},
+                        {"style_path", AutomationValue(config._theme_style_path)},
+                        {"revision", AutomationValue(g_editor_ui_theme.Revision())},
+                        {"primary", AutomationValue(g_editor_ui_theme.FindButtonStyle("Primary") != nullptr)},
+                        {"popup_button", AutomationValue(popup != nullptr)},
+                        {"popup_input", AutomationValue(g_editor_ui_theme.FindInputStyle("Popup") != nullptr)},
+                        {"popup_border", AutomationValue(g_editor_ui_theme.FindBorderStyle("Popup") != nullptr)},
+                        {"dropdown_popup", AutomationValue(g_editor_ui_theme.FindListViewStyle("DropdownPopup") != nullptr)},
+                        {"popup_blur", AutomationValue(popup && popup->_normal._background._type == UI::EUIBrushType::kBackdropBlur)},
+                        {"button_min_width", AutomationValue(g_editor_ui_theme._button_style._min_size.x)},
+                        {"toolbar_height", AutomationValue(g_editor_style._toolbar_height)}
+                    };
+                    return AutomationResult::Ok(AutomationValue(std::move(state)));
+                });
+
+#ifdef _DEBUG
+            RegisterThemePreview(_registry);
+#endif
             _is_initialized = true;
             _is_shutting_down = false;
         }

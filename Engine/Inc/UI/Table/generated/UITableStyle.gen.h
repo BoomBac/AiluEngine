@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::UI::UITableStyle
 //Struct UITableStyle end...........................
 
 //Struct UITableStyleOverride begin...........................
-#define UITABLESTYLE_GEN_H_92_GENERATED_BODY \
+#define UITABLESTYLE_GEN_H_95_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_UITableStyleOverride_Type();\
                                 static const Type* GetPrivateStaticClass();\

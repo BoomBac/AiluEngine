@@ -14,6 +14,7 @@
 namespace Ailu
 {
     class Window;
+    namespace Render { struct Font; }
     namespace UI
     {
         class Widget;
@@ -21,6 +22,7 @@ namespace Ailu
         class UIRenderer;
         class UIElement;
         class UITheme;
+        enum class EUIFontRole : u32;
         class AILU_API UIManager
         {
         public:
@@ -67,6 +69,11 @@ namespace Ailu
             bool ShouldRenderPopupBackdrop(const Widget *widget) const;
             UITheme *GetTheme() const { return _theme; }
             void SetTheme(UITheme *theme);
+            void SetDefaultFont(Ref<Render::Font> font);
+            void SetFonts(Ref<Render::Font> body, Ref<Render::Font> emphasis, Ref<Render::Font> monospace);
+            Render::Font *GetFont(EUIFontRole role) const;
+            u64 FontRevision() const { return _font_revision; }
+            Render::Font *GetDefaultFont() const { return _default_font.get(); }
             void Destroy(Ref<UIElement> element);
             void OnElementDestroying(UIElement *element);
             [[nodiscard]] std::span<const InteractionZone> GetInteractionZones() const noexcept { return _interaction_zones; };
@@ -94,6 +101,10 @@ namespace Ailu
             UILayer *_ui_layer;
             UIRenderer *_renderer;
             UITheme *_theme = nullptr;
+            Ref<Render::Font> _default_font;
+            Ref<Render::Font> _emphasis_font;
+            Ref<Render::Font> _monospace_font;
+            u64 _font_revision = 0u;
             struct PopupEntry
             {
                 Ref<Widget> _widget;

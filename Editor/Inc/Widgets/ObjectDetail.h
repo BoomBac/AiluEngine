@@ -8,6 +8,10 @@
 
 namespace Ailu
 {
+    namespace Render
+    {
+        class Texture2D;
+    }
     namespace UI
     {
         class Image;
@@ -46,6 +50,7 @@ namespace Ailu
             ComponentEditorContext BuildContext(const ComponentEditorInfo &info, UI::CollapsibleView *block);
             void ShowAddComponentPopup(UI::UIElement *anchor);
 
+            Ref<Render::Texture2D> _icon_atlas;
             UI::ScrollView *_root = nullptr;
             UI::VerticalBox *_vb = nullptr;
             UI::Text *_name_text = nullptr;
@@ -55,8 +60,10 @@ namespace Ailu
             Vector<ECS::Entity> _selected_entities;
             SceneManagement::Scene *_selected_scene = nullptr;
             u64 _scene_structure_revision = 0;
+            u64 _observed_theme_revision = 0;
             u32 _selection_subscription = 0;
             Vector<UI::Button *> _single_entity_buttons;
+            Vector<UI::Button *> _prefab_buttons;
             bool _needs_rebuild = true;
             Vector<ObjectDetailComponentEntry> _component_entries;
         };

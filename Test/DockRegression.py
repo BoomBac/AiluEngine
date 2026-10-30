@@ -1,4 +1,4 @@
-"""Run Dock control-flow regressions using production method bodies and lightweight host doubles.
+﻿"""Run Dock control-flow regressions using production method bodies and lightweight host doubles.
 
 This verifies ownership and state transitions without initializing DX12 or changing the saved layout.
 Native event delivery and GPU teardown still require Editor runtime acceptance.
@@ -62,6 +62,7 @@ struct Input {
     inline static bool down = false;
     inline static Vector2f pos{};
     static Vector2f GetGlobalMousePos() { return pos; }
+    static Vector2f GetMousePos() { return pos; }
     static bool IsKeyDown(EKey) { return down; }
 };
 #define LOG_INFO(...)
@@ -95,6 +96,9 @@ struct DockTab {
     Ref<IDockTabItem> RemoveActiveItem() {
         auto item = tabs.at(active); tabs.erase(tabs.begin()+active); active = 0; return item;
     }
+    Ref<IDockTabItem> RemoveItemAt(int index) {
+        auto item = tabs.at(index); tabs.erase(tabs.begin()+index); if (index <= active) active = 0; return item;
+    }
     bool RemoveTab(DockWindow* window) {
         std::erase_if(tabs, [window](const auto& item) { return item->PrimaryWindow() == window; });
         return tabs.empty();
@@ -117,6 +121,13 @@ struct DockNode : std::enable_shared_from_this<DockNode> {
     bool ContainsNode(DockNode* node) { return node == this; }
     void SetDockedWindowState(bool) {}
     void NormalizeTabNode() {}
+    bool IsEmpty() const { return _type==EType::kLeaf ? !_window : false; }
+    void UpdateLayout(float) {}
+    void MoveContentFrom(DockNode* other) {
+        _type=other->_type; _window=std::move(other->_window); _tab=std::move(other->_tab);
+        _left=std::move(other->_left); _right=std::move(other->_right);
+    }
+    void ResetContent() { _window.reset(); _tab.reset(); _left.reset(); _right.reset(); _type=EType::kLeaf; }
     void RemoveNode() {
         if (_parent->_left.get() == this) _parent->_left.reset();
         else _parent->_right.reset();
@@ -138,6 +149,8 @@ struct UIManager {
 namespace UI { using UIManager = ::UIManager; }
 struct DockManager {
     std::unordered_map<Window*, std::vector<Ref<DockNode>>> _float_nodes;
+    std::unordered_map<DockNode*, int> _workspace_restore_targets;
+    std::unordered_map<DockWindow*, int> _float_restore_targets;
     std::vector<DockNode*> _roots;
     std::vector<DockWindow*> _pending_remove_docks;
     std::vector<Scope<Window>> _float_windows;
@@ -168,7 +181,8 @@ struct DockManager {
         std::erase_if(_float_nodes[node->_own_window], [node](const auto& item) { return item.get()==node; });
     }
     void TryAddFloatNode(Ref<DockNode>& node) { _float_nodes[node->_own_window].push_back(node); }
-    void DetachFromTree(DockNode*) {}
+    int detach_calls=0;
+    void DetachFromTree(DockNode*);
     void RequestFocus(DockWindow* window) { _focused_window=window; ++focus_calls; }
     DockNode* FindNodeByWindow(DockWindow* window) {
         for (auto& [host,nodes] : _float_nodes)
@@ -185,6 +199,75 @@ Window* FindDockPreviewWindow(const decltype(DockManager::_float_nodes)&, Vector
 
 CHECKS = r'''
 int main() {
+    for (auto kind : {DockNode::EType::kLeaf, DockNode::EType::kTab, DockNode::EType::kSplit}) {
+        for (bool sole : {false,true}) {
+            DockManager manager;
+            auto workspace=MakeRef<DockNode>(); workspace->_type=DockNode::EType::kTab; workspace->_tab=MakeRef<DockTab>();
+            auto source=MakeRef<DockNode>(); source->_type=kind; source->_parent=workspace.get();
+            source->_window=MakeRef<DockWindow>();
+            auto item=MakeRef<DockNodeTabItem>(); item->node=source;
+            workspace->_tab->tabs.push_back(item);
+            if(!sole) workspace->_tab->tabs.push_back(MakeRef<DockWindow>());
+            workspace->_tab->active=0;
+            manager._float_nodes[source->_own_window].push_back(workspace);
+            auto* raw=source.get(); std::weak_ptr<DockNode> weak=source;
+            item.reset(); source.reset();
+            assert(!weak.expired()); // The Workspace tab is the only source owner.
+            manager._floating_preview_node=raw; manager._dock_quad_hover_node=raw;
+            manager._is_floating_whole_node=true; manager._is_any_floating=true;
+            manager.EndFloatWindow({10,20});
+            assert(!weak.expired() && raw->_parent==nullptr);
+            assert(workspace->_tab->TabCount()==(sole?0:1));
+            assert(manager._float_nodes[raw->_own_window].size()==2);
+            assert(manager._float_nodes[raw->_own_window][1].get()==raw);
+            assert(!manager._is_any_floating);
+        }
+    }
+    std::cout << "PASS real Workspace detach: sole-owned leaf/tab/split, sole/multiple tab items, EndFloatWindow to DetachFromTree\n";
+    // Removing a sole-owned split parent must not free it before DetachFromTree finishes.
+    {
+        DockManager manager;
+        auto parent=MakeRef<DockNode>(); parent->_type=DockNode::EType::kSplit;
+        parent->_left=MakeRef<DockNode>(); parent->_right=MakeRef<DockNode>();
+        parent->_left->_window=MakeRef<DockWindow>(); parent->_right->_window=MakeRef<DockWindow>();
+        parent->_left->_parent=parent.get(); parent->_right->_parent=parent.get();
+        auto* raw=parent->_left.get(); std::weak_ptr<DockNode> parent_weak=parent;
+        manager._float_nodes[parent->_own_window].push_back(parent); parent.reset();
+        manager.DetachFromTree(raw);
+        assert(parent_weak.expired() && raw->_parent==nullptr);
+        assert(manager._float_nodes[raw->_own_window].size()==2);
+    }
+    std::cout << "PASS real split detach retains parent through final use\n";
+    for (auto kind : {DockNode::EType::kLeaf, DockNode::EType::kTab, DockNode::EType::kSplit}) {
+        for (bool whole : {false,true}) {
+            DockManager manager;
+            auto source=MakeRef<DockNode>();
+            source->_type=kind;
+            source->_flags=kFullSize;
+            if (kind==DockNode::EType::kTab) {
+                source->_tab=MakeRef<DockTab>();
+                source->_tab->tabs={MakeRef<DockWindow>(),MakeRef<DockWindow>()};
+                source->_tab->active=1;
+            }
+            manager._float_nodes[source->_own_window].push_back(source);
+            manager._floating_preview_node=source.get();
+            manager._dock_quad_hover_node=source.get();
+            manager._is_floating_whole_node=whole;
+            manager._is_any_floating=true;
+            manager._is_float_on_cancel_area=true;
+            // Cancel also wins over a stale center hint, preserving tab identity/order and node ownership.
+            manager._dock_quad_hover_area=EDockArea::kCenter;
+            const auto docks=DockNode::dock_calls;
+            manager.EndFloatWindow({20,30});
+            assert(manager.detach_calls==0 && DockNode::dock_calls==docks);
+            assert(manager._float_nodes[source->_own_window].size()==1);
+            assert(manager._float_nodes[source->_own_window][0]==source);
+            assert(!manager._is_any_floating && manager._floating_preview_node==nullptr);
+            if(source->_tab) assert(source->_tab->TabCount()==2 && source->_tab->active==1);
+        }
+    }
+    std::cout << "PASS cancellation precedes leaf/tab/split detach or transfer for item and whole-node drags\n";
+
     auto* host=&Application::Get().GetWindow();
     {
         DockManager manager;
@@ -285,7 +368,8 @@ def main():
                extract(source, "bool DockManager::ActivateDock("),
                extract(source, "void DockManager::CancelFloatWindow("),
                extract(source, "void DockManager::EndFloatWindow("),
-               extract(source, "void DockManager::CloseFloatWindow(")]
+               extract(source, "void DockManager::CloseFloatWindow("),
+               extract(source, "void DockManager::DetachFromTree(")]
     update = extract(source, "void DockManager::Update(")
     drag = extract(update, "if (_is_any_floating)")
     methods.append("void DockManager::UpdateDrag() {" + drag + "}")

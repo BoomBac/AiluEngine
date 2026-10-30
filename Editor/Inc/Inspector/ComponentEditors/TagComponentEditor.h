@@ -9,6 +9,9 @@ namespace Ailu::Editor
     {
     public:
         void Build(ComponentEditorContext &context) override;
+        void BuildCompact(ComponentEditorContext &context);
+    private:
+        void BuildLayout(ComponentEditorContext &context, bool compact);
     };
 }
 #endif

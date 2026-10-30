@@ -61,6 +61,8 @@ namespace Ailu
 
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
 
             APROPERTY()
             Padding _cell_padding = Padding(4.0f, 1.0f, 4.0f, 1.0f);
@@ -84,6 +86,7 @@ namespace Ailu
             kColumnSeparatorColor = 1u << 10u,
             kFontSize = 1u << 11u,
             kCellPadding = 1u << 12u,
+            kFontRole = 1u << 13u,
         };
 
         ASTRUCT()
@@ -103,6 +106,7 @@ namespace Ailu
             void SetColumnSeparatorWidth(f32 w);
             void SetColumnSeparatorColor(Color c);
             void SetFontSize(f32 s);
+            void SetFontRole(EUIFontRole role);
             void SetCellPadding(const Padding &p);
 
             void ClearOverride(EUITableStyleOverride flag);
@@ -141,6 +145,8 @@ namespace Ailu
             Color _column_separator_color = Colors::kTransparent;
             APROPERTY()
             f32 _font_size = 14.0f;
+            APROPERTY()
+            EUIFontRole _font_role = EUIFontRole::kBody;
             APROPERTY()
             Padding _cell_padding = Padding(4.0f, 1.0f, 4.0f, 1.0f);
         };

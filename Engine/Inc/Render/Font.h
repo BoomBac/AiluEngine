@@ -112,7 +112,7 @@ namespace Ailu::Render
         }
         static Ref<Font> Create(const WString& file_path);
         //create from msdf
-        static Ref<Font> Create(const Path &bitmap_path, const Path &json_path);
+        static AILU_API Ref<Font> Create(const Path &bitmap_path, const Path &json_path);
     };
 
     struct GlyphRenderInfo

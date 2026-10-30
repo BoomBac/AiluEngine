@@ -3,6 +3,7 @@
 #define __EDITOR_STYLE_H__
 #include "Framework/Math/ALMath.hpp"
 #include "Objects/Type.h"
+#include "Framework/Core/String.h"
 #include "generated/EditorStyle.gen.h"
 namespace Ailu
 {
@@ -29,11 +30,36 @@ namespace Ailu
             Color _window_focus_border_color;// 焦点窗口边框颜色
 
             APROPERTY()
+            bool _highlight_focused_window_border = true;
+
+            APROPERTY()
+            String _ui_font_atlas;
+            APROPERTY()
+            String _ui_font_metrics;
+            APROPERTY()
+            String _ui_emphasis_font_atlas;
+            APROPERTY()
+            String _ui_emphasis_font_metrics;
+            APROPERTY()
+            String _ui_monospace_font_atlas;
+            APROPERTY()
+            String _ui_monospace_font_metrics;
+
+            APROPERTY()
             f32 _window_corner_radius = 6.0f;
 
             APROPERTY()
             f32 _dock_panel_gap = 2.0f;
 
+
+            APROPERTY()
+            f32 _window_title_height = 20.0f;
+            APROPERTY()
+            f32 _panel_tab_height = 20.0f;
+            APROPERTY()
+            f32 _workspace_tab_height = 20.0f;
+            APROPERTY()
+            f32 _title_content_overlap = 1.0f;
 
             // ----------------- Tab 栏 -----------------
             APROPERTY()
@@ -94,6 +120,10 @@ namespace Ailu
             // ----------------- 状态栏 -----------------
             APROPERTY()
             f32 _status_bar_height = 24.0f;
+
+            // 左侧 Editor 工具轨道。0 表示隐藏轨道，主 Dock 区回到窗口左边缘。
+            APROPERTY()
+            f32 _editor_rail_width = 44.0f;
 
             APROPERTY()
             Color _status_bar_bg_color;// 状态栏背景色

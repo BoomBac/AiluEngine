@@ -284,7 +284,7 @@ namespace Ailu
             return true;
         };
         _data._flags = prop._flag;
-        _reserver_area = {0.0f, 0.0f, 0.0f, 0.0f};
+        _reserver_areas.clear();
         auto hinstance = GetModuleHandle(NULL);
         LOG_INFO("Create window {}, ({},{})", prop.Title, prop.Width, prop.Height);
         // Initialize the window class.
@@ -362,7 +362,7 @@ namespace Ailu
         _is_focused = true;
         //关闭输入法
         DisableIME(_hwnd);
-        _reserver_area = {0.0f,0.0f,100.0f,20.0f};
+        _reserver_areas = {{0.0f, 0.0f, 100.0f, 20.0f}};
         //注册拖动事件，拖动文件时屏蔽输入
         const HRESULT ole_result = OleInitialize(nullptr);
         _ole_initialized = SUCCEEDED(ole_result);
@@ -545,15 +545,17 @@ namespace Ailu
 
     std::tuple<f32, f32, f32, f32> WinWindow::ReserveArea() const
     {
-        return std::tuple<f32, f32, f32, f32>(_reserver_area[0], _reserver_area[1], _reserver_area[2], _reserver_area[3]);
+        return _reserver_areas.empty() ? std::tuple<f32, f32, f32, f32>{0.0f, 0.0f, 0.0f, 0.0f} : _reserver_areas.front();
     }
 
     void WinWindow::ReserveArea(f32 x, f32 y, f32 w, f32 h)
     {
-        _reserver_area[0] = x;
-        _reserver_area[1] = y;
-        _reserver_area[2] = w;
-        _reserver_area[3] = h;
+        _reserver_areas = {{x, y, w, h}};
+    }
+
+    void WinWindow::ReserveAreas(const std::vector<std::tuple<f32, f32, f32, f32>> &areas)
+    {
+        _reserver_areas = areas;
     }
 
     void WinWindow::Shutdown()
@@ -938,10 +940,11 @@ namespace Ailu
                         return HTLEFT;
                     if (pos.x > _data.Width - border)
                         return HTRIGHT;
-                    const Vector4f drag_area = {_reserver_area[0], _reserver_area[1],
-                                                _reserver_area[2], _reserver_area[3]};
-                    if (is_point_inside(pos, drag_area))
-                        return HTCAPTION;
+                    for (const auto &[x, y, width, height] : _reserver_areas)
+                    {
+                        if (is_point_inside(pos, {x, y, width, height}))
+                            return HTCAPTION;
+                    }
                 }
             }
             break;

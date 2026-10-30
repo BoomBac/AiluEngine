@@ -35,39 +35,8 @@ namespace Ailu
                 buffer[len] = '\0';
             }
 
-            void InvalidateAllWidgetStyles()
-            {
-                UI::UIManager *ui_mgr = UI::UIManager::Get();
-                if (ui_mgr == nullptr)
-                    return;
-                ui_mgr->SetTheme(&g_editor_ui_theme);
-                for (const auto &widget: ui_mgr->_widgets)
-                {
-                    if (widget != nullptr && widget->Root() != nullptr)
-                        widget->Root()->InvalidateStyle(UI::EStyleInvalidation::kLayoutAndPaint);
-                }
-            }
-
-            void ApplyThemeChange()
-            {
-                g_editor_ui_theme.BumpRevision();
-                InvalidateAllWidgetStyles();
-            }
-
-            bool LoadThemeFromFile(const Path &path)
-            {
-                JsonArchive ar;
-                ar.Load(path);
-                if (!ar.IsLoaded())
-                    return false;
-
-                const Type *type = UI::UITheme::StaticType();
-                for (auto &prop: type->GetProperties())
-                    prop.Deserialize(&g_editor_ui_theme, ar);
-                g_editor_ui_theme.PostDeserialize();
-                InvalidateAllWidgetStyles();
-                return true;
-            }
+            void ApplyThemeChange() { ApplyUIThemeChanges(); }
+            bool LoadThemeFromFile(const Path &path) { return LoadUIThemeFromFile(path); }
 
             bool SaveThemeToFile(const Path &path)
             {
@@ -76,22 +45,10 @@ namespace Ailu
                 UI::UITheme theme_for_file = g_editor_ui_theme;
                 for (auto &prop: type->GetProperties())
                     prop.Serialize(&theme_for_file, ar);
-                ar.Save(path);
-                return std::filesystem::exists(path);
+                return ar.Save(path);
             }
 
-            bool LoadEditorStyleFromFileImpl(const Path &path)
-            {
-                JsonArchive ar;
-                ar.Load(path);
-                if (!ar.IsLoaded())
-                    return false;
-
-                const Type *type = EditorStyle::StaticType();
-                for (auto &prop: type->GetProperties())
-                    prop.Deserialize(&g_editor_style, ar);
-                return true;
-            }
+            bool LoadEditorStyleFromFileImpl(const Path &path) { return LoadEditorStyleFromFile(path); }
 
             bool SaveEditorStyleToFileImpl(const Path &path)
             {
@@ -99,8 +56,7 @@ namespace Ailu
                 const Type *type = EditorStyle::StaticType();
                 for (auto &prop: type->GetProperties())
                     prop.Serialize(&g_editor_style, ar);
-                ar.Save(path);
-                return std::filesystem::exists(path);
+                return ar.Save(path);
             }
 
             bool DrawColorField(const char *label, Color &value)
@@ -306,29 +262,14 @@ namespace Ailu
             return Path(EditorApp::GetEditorRootPath()) / L"Res/UI/EditorStyle.json";
         }
 
-        bool LoadUIThemeFromFile(const Path &path)
-        {
-            return LoadThemeFromFile(path);
-        }
-
         bool SaveUIThemeToFile(const Path &path)
         {
             return SaveThemeToFile(path);
         }
 
-        bool LoadEditorStyleFromFile(const Path &path)
-        {
-            return LoadEditorStyleFromFileImpl(path);
-        }
-
         bool SaveEditorStyleToFile(const Path &path)
         {
             return SaveEditorStyleToFileImpl(path);
-        }
-
-        void ApplyUIThemeChanges()
-        {
-            ApplyThemeChange();
         }
 
         void ShowStyleThemeEditorWindow(bool *is_show)
@@ -338,11 +279,19 @@ namespace Ailu
 
             enum class EEditMode : u32 { kUITheme, kEditorStyle };
             static EEditMode s_edit_mode = EEditMode::kUITheme;
-            static Path s_theme_path = DefaultThemePath();
-            static Path s_editor_style_path = Path(EditorApp::GetEditorRootPath()) / L"Res/UI/EditorStyle.json";
+            static Path s_theme_path = GetActiveUIThemePath();
+            static Path s_editor_style_path = GetActiveEditorStylePath();
             static char s_path_buffer[512] = {};
             static bool s_path_initialized = false;
             static String s_status;
+            static Path s_active_theme_path = GetActiveUIThemePath();
+            static Path s_active_style_path = GetActiveEditorStylePath();
+            if (s_active_theme_path != GetActiveUIThemePath() || s_active_style_path != GetActiveEditorStylePath())
+            {
+                s_active_theme_path = s_theme_path = GetActiveUIThemePath();
+                s_active_style_path = s_editor_style_path = GetActiveEditorStylePath();
+                CopyPathToBuffer(s_edit_mode == EEditMode::kUITheme ? s_theme_path : s_editor_style_path, s_path_buffer);
+            }
             if (!s_path_initialized)
             {
                 CopyPathToBuffer(s_theme_path, s_path_buffer);
@@ -355,6 +304,7 @@ namespace Ailu
                 return;
             }
 
+            ImGui::Text("Active preset: %s", EditorApp::GetEditor()->GetEditorConfig()._theme_preset.c_str());
             const char *kModeNames[] = {"UI Theme", "Editor Style"};
             if (ImGui::BeginCombo("Edit Mode", kModeNames[(u32)s_edit_mode]))
             {
@@ -436,7 +386,8 @@ namespace Ailu
                 }
                 else
                 {
-                    s_status = "applied (live)";
+                    ApplyUIThemeChanges();
+                    s_status = "applied";
                 }
             }
             if (!s_status.empty())
@@ -455,7 +406,10 @@ namespace Ailu
             else
             {
                 if (DrawProperties(EditorStyle::StaticType(), &g_editor_style))
+                {
+                    ApplyUIThemeChanges();
                     s_status = "modified";
+                }
             }
 
             ImGui::End();

@@ -32,6 +32,7 @@ namespace Ailu
         void SetPosition(i32 x, i32 y);
         std::tuple<f32, f32, f32, f32> ReserveArea() const final;
         void ReserveArea(f32 x, f32 y, f32 w, f32 h) final;
+        void ReserveAreas(const std::vector<std::tuple<f32, f32, f32, f32>> &areas) final;
 	private:
 		void Init(const WindowProps& prop);
 		void Shutdown();
@@ -52,7 +53,7 @@ namespace Ailu
         bool _is_focused;
         wchar_t _pending_high_surrogate = 0;
         bool _ole_initialized = false;
-        Array<f32, 4u> _reserver_area;
+        std::vector<std::tuple<f32, f32, f32, f32>> _reserver_areas;
 	};
 }
 

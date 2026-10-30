@@ -163,6 +163,13 @@ namespace Ailu
             _texture_cache_dirty = true;
             RequestUpdate();
         }
+        void Widget::SetTextureCacheStaticImage(Ref<Render::Texture2D> texture)
+        {
+            if (_texture_cache_static_image == texture)
+                return;
+            _texture_cache_static_image = std::move(texture);
+            _texture_cache_dirty = true;
+        }
         void Widget::SetTextureCacheImageRevision(u64 revision)
         {
             if (_has_texture_cache_image_revision && _texture_cache_image_revision == revision)

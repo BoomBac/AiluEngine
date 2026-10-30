@@ -25,6 +25,11 @@ namespace Ailu
             _override_mask |= (u32)EUITableStyleOverride::kColumnSeparatorColor;
         }
         void UITableStyleOverride::SetFontSize(f32 s) { _font_size = s; _override_mask |= (u32)EUITableStyleOverride::kFontSize; }
+        void UITableStyleOverride::SetFontRole(EUIFontRole role)
+        {
+            _font_role = role;
+            _override_mask |= (u32)EUITableStyleOverride::kFontRole;
+        }
         void UITableStyleOverride::SetCellPadding(const Padding &p) { _cell_padding = p; _override_mask |= (u32)EUITableStyleOverride::kCellPadding; }
 
         void UITableStyleOverride::ClearOverride(EUITableStyleOverride flag) { _override_mask &= ~(u32)flag; }
@@ -47,6 +52,7 @@ namespace Ailu
             if (HasOverride(EUITableStyleOverride::kColumnSeparatorColor))
                 style._column_separator_color = _column_separator_color;
             if (HasOverride(EUITableStyleOverride::kFontSize)) style._font_size = _font_size;
+            if (HasOverride(EUITableStyleOverride::kFontRole)) style._font_role = _font_role;
             if (HasOverride(EUITableStyleOverride::kCellPadding)) style._cell_padding = _cell_padding;
         }
 

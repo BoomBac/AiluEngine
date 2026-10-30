@@ -1,0 +1,121 @@
+{
+  "source": "Engine/Res/Icons/UIControls.svg",
+  "source_sha256": "f70e5f8640a2c5a49687b62d024320e9c6d5eecd93be469f3013ffd84a3888fd",
+  "width": 512,
+  "height": 128,
+  "cell_size": 64,
+  "glyph_size": 48,
+  "padding": 8,
+  "icons": [
+    {
+      "name": "ChevronDown",
+      "index": 0,
+      "rect": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "5617e37583659965b00e8f803054dbd2a75cf8447310ca8f6c57721317d5866b"
+    },
+    {
+      "name": "ChevronUp",
+      "index": 1,
+      "rect": [
+        72,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "35beaa783c96bc1fb9bcb9294658d51d2772a25e5d9856c82266f8437f32c5d2"
+    },
+    {
+      "name": "ChevronLeft",
+      "index": 2,
+      "rect": [
+        136,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "66137e21cc26cde5c2d005e3dbba120ba900bace005a2882c539ea731e5cedeb"
+    },
+    {
+      "name": "ChevronRight",
+      "index": 3,
+      "rect": [
+        200,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "5f38233a77ba0863d75aea8994cdbc325829d3dca9eed442e18467f3a327c47d"
+    },
+    {
+      "name": "Plus",
+      "index": 4,
+      "rect": [
+        264,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "3a4f6293ac8fd8dd9dd20658f7f9dfede34c6c0790278d18dfbd85b6986fee3c"
+    },
+    {
+      "name": "Close",
+      "index": 5,
+      "rect": [
+        328,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "328120c8384460dd03fe4f0bb94a274649a1068a0e3535bce9d445d3f8d9b68a"
+    },
+    {
+      "name": "First",
+      "index": 6,
+      "rect": [
+        392,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "0acd863dff2eddf019cda59acff2cc52f20290a46798dda7fc701bbf20c91b24"
+    },
+    {
+      "name": "Last",
+      "index": 7,
+      "rect": [
+        456,
+        8,
+        48,
+        48
+      ],
+      "geometry_sha256": "7a05aeae61f17ce15981b45ce76478f53fd889c25981fcd1e7c7a84609e4cbf5"
+    },
+    {
+      "name": "Error",
+      "index": 8,
+      "rect": [
+        8,
+        72,
+        48,
+        48
+      ],
+      "geometry_sha256": "5a775168ee2cf6c91156c40b342054982b698f69eb5197d646bbbba98e9367fd"
+    },
+    {
+      "name": "Separator",
+      "index": 9,
+      "rect": [
+        72,
+        72,
+        48,
+        48
+      ],
+      "geometry_sha256": "4728fee338400fb54925c40ccf22ee8ec7f73ddaced854706ac3e8e60b557823"
+    }
+  ]
+}

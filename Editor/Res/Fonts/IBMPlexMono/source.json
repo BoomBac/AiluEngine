@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/IBM/plex",
+  "commit": "71f558992315a12ca1f06a2215d57962a1992162",
+  "url": "https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Regular.ttf",
+  "generation_arguments": [
+    "Engine/Ext/msdf/msdf-atlas-gen.exe",
+    "-font",
+    "Editor\\Res\\Fonts\\IBMPlexMono\\IBMPlexMono-Regular.ttf",
+    "-charset",
+    "Engine/Ext/msdf/charset.txt",
+    "-type",
+    "msdf",
+    "-imageout",
+    "Editor\\Res\\Fonts\\IBMPlexMono\\atlas.png",
+    "-json",
+    "Editor\\Res\\Fonts\\IBMPlexMono\\atlas.json",
+    "-size",
+    "64",
+    "-pxrange",
+    "8"
+  ],
+  "files": {
+    "atlas.json": {
+      "sha256": "b49398945c6cfddb12422817abc5e0f8695333e1c1829f4e24c0388bb5e52177",
+      "bytes": 21201
+    },
+    "atlas.png": {
+      "sha256": "37015c4e427a09e0f7e2da1557c7321430c684c5a136932bb3eb70e44ddaee37",
+      "bytes": 123508
+    },
+    "IBMPlexMono-Regular.ttf": {
+      "sha256": "7c6fbddca4b700be918f5f6183d9bd4464fa427fe435f0b480d77fe2bb8c5a43",
+      "bytes": 173052
+    },
+    "LICENSE.txt": {
+      "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da",
+      "bytes": 4456
+    }
+  }
+}

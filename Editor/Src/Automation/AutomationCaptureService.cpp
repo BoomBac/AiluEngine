@@ -148,6 +148,7 @@ namespace Ailu
                         capture._output_format = EImageCaptureOutputFormat::kPng;
                         capture._output_directory = output.wstring();
                         capture._file_prefix = "window";
+                        capture._tone_map_hdr = false;
                         const auto session_id = ImageCaptureService::BeginSequence(capture);
                         if (session_id == 0u)
                             return AutomationResult::Fail(AutomationError::Make(

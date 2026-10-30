@@ -28,6 +28,7 @@ namespace Ailu
             UIElement *HitTest(Vector2f pos) override;
             void SetText(const String &text, bool trigger_event = true);
             String GetText() const;
+            EUIFontRole FontRole() const { return _resolved_style._font_role; }
             void SetTexture(Render::Texture *tex);
             Render::Texture *GetTexture() const;
 
@@ -72,6 +73,8 @@ namespace Ailu
             void CopySelectedTextToClipboard() const;
             Vector2f MeasureDesiredSize() override;
             f32 FontSize() const { return _font_size; }
+            void SetFontRole(EUIFontRole role);
+            EUIFontRole FontRole() const { return _font_role; }
             void FontSize(f32 size, bool record_dirty_reason = true);
 
             // ── Style ────────────────────────────────────────────
@@ -104,6 +107,8 @@ namespace Ailu
             Vector2f _text_size;
             Vector4f _text_visual_bounds;
             Render::TextLayoutResult _text_layout_cache;
+            EUIFontRole _font_role = EUIFontRole::kBody;
+            u64 _text_layout_font_revision = 0u;
             Render::Font *_text_layout_font = nullptr;
             f32 _text_layout_font_size = 0.0f;
             bool _is_text_layout_dirty = true;
@@ -171,6 +176,7 @@ namespace Ailu
             void SetMixed(bool mixed);
             bool IsMixed() const { return _is_mixed; }
             bool IsChecked() const { return _is_checked; }
+            void SetSwitchAppearance(bool enabled);
             UICheckBoxStyleOverride &GetStyleOverride() { return _style_override; }
 
             // ── Style ────────────────────────────────────────────
@@ -186,6 +192,7 @@ namespace Ailu
             UICheckBoxStyleOverride _style_override;
             UICheckBoxStyle _resolved_style;
             bool _is_mixed = false;
+            bool _switch_appearance = false;
             APROPERTY()
             bool _is_checked = false;
         };
@@ -248,6 +255,12 @@ namespace Ailu
             void Update(f32 dt) final;
             void SetContent(const String& content, bool trigger_event = true);
             const String &GetContent() const { return _content; }
+            void SetPlaceholder(const String &text)
+            {
+                if (_placeholder == text) return;
+                _placeholder = text;
+                InvalidatePaint();
+            }
             void SelectAllText();
             bool HasTextSelection() const { return _select_start != _select_end; }
             void CopySelectedTextToClipboard() const;
@@ -287,6 +300,7 @@ namespace Ailu
             inline static constexpr f32 kCaretHoldDuration = 0.65f;
             APROPERTY()
             String _content;
+            String _placeholder;
             u32 _cursor_pos = 0u;  // 光标位置
             bool _is_selecting;    // 是否正在选中
             u32 _select_start = 0u;// 选区开始

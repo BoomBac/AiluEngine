@@ -4,6 +4,8 @@
 
 这里不保存具体任务状态，也不描述尚未实现的目标架构。当前实现以源码为最终依据。
 
+UI 设计语言文档保存当前采纳的设计约束；其中明确区分规范与现有实现差距，不代表所有控件均已实现或验收通过。
+
 ## Architecture map
 
 | Area | Document | Primary code |
@@ -21,6 +23,7 @@
 | Reflection/codegen | `reflection-codegen.md` | `AiluHeadTool`, reflection macros, generated files |
 | Editor/runtime boundary | `editor-runtime-boundary.md` | `EditorApp`, Editor modules, Engine public APIs |
 | UI layout | `ui-layout.md` | `UIElement`, `UISlot`, UI containers, `Widget` |
+| Editor UI design language | [ui-design-system.md](ui-design-system.md) | B1 Light/Dark 设计契约、主题语义、控件规格与生成规则 |
 
 ## High-level dependency direction
 

@@ -102,6 +102,13 @@ Architecture 文档描述“现在是什么”。
 ExecPlan 描述“这次任务准备把它变成什么”，对拆分式 ExecPlan，只读取 README.md、progress.md 和当前 milestone 文件；
 除非当前阶段明确依赖，否则不要读取其他 milestone 文件。
 
+### Editor UI design contract
+
+- 新增、修改或生成 Editor UI 代码前，必须阅读并遵循 `Doc/architecture/ui-design-system.md` 和 `Doc/architecture/ui-layout.md`。
+- B1 Light / B1 Dark 共用控件几何与交互契约，颜色/状态通过对应主题及语义样式表达；不得只实现一套主题后假定另一套自动符合。
+- 优先复用现有原生控件、布局 helper、字体角色和图标图集；不以静态覆盖层、文字占位图标或假业务状态模拟完成。
+- 视觉和原生输入验证遵循 `Doc/editor-theme-visual-validation.md`；区分设计规范、当前实现能力与实际验收证据。
+
 ## 6. Generated reflection code
 
 AiluHeadTool 扫描：

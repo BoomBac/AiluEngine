@@ -171,6 +171,7 @@ bool WriteManifest(const WString &path, const ManifestSnapshot &session)
         output << "{\n"
                << "  \"state\": \"" << StateName(session._status._state) << "\",\n"
                << "  \"output_format\": \"" << OutputFormatName(session._desc._output_format) << "\",\n"
+               << "  \"tone_map_hdr\": " << (session._desc._tone_map_hdr ? "true" : "false") << ",\n"
                << "  \"frame_count\": " << session._desc._frame_count << ",\n"
                << "  \"frame_interval\": " << session._desc._frame_interval << ",\n"
                << "  \"width\": " << source._width << ",\n"
@@ -610,7 +611,7 @@ void ImageCaptureService::CompleteReadback(ImageCaptureReadbackData &&data)
     const String file_name = std::format("{}_{:04}{}", desc._file_prefix, data._capture_index, extension);
     const WString file_path = std::filesystem::path(output_directory) / file_name;
     DdsCaptureEncoder dds_encoder;
-    PngCaptureEncoder png_encoder;
+    PngCaptureEncoder png_encoder(desc._tone_map_hdr);
     ImageCaptureEncoder &encoder = want_png ? static_cast<ImageCaptureEncoder &>(png_encoder)
                                              : static_cast<ImageCaptureEncoder &>(dds_encoder);
     if (!encoder.Encode(image, file_path, error))

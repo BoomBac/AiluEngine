@@ -191,7 +191,9 @@ namespace Ailu
             {
                 _rotate_rings[i] = MakeRef<Render::Material>(shader.get(), "TransformGizmoMat");
                 _rotate_rings[i]->SetVector("_color", kNormalColors[i]);
-                _rotate_rings[i]->EnableKeyword("_CIRCLE");
+                _rotate_rings[i]->EnableKeyword("_RIBBON");
+                _rotate_back_rings[i] = MakeRef<Render::Material>(shader.get(), "TransformGizmoBackRing");
+                _rotate_back_rings[i]->EnableKeyword("_RIBBON");
             }
 
             _selection_changed_handle = Selection::on_selection_changed += [this]()
@@ -319,33 +321,6 @@ namespace Ailu
             return scl * orient * MatrixTranslation(origin + sub_axisa * size + sub_axisb * size);
         }
 
-        static Matrix4x4f MakeCircle(Vector3f axis)
-        {
-            Vector3f dir = Normalize(axis);
-            Matrix4x4f orient;
-
-            Vector3f base = Vector3f::kUp;
-            f32 dot = DotProduct(base, dir);
-
-            if (fabs(dot - 1.0f) < 1e-6f)
-            {
-                orient = BuildIdentityMatrix();
-            }
-            else if (fabs(dot + 1.0f) < 1e-6f)
-            {
-                orient = MatrixRotationX(Math::kPi);
-            }
-            else
-            {
-                Vector3f axis_rot = Normalize(CrossProduct(base, dir));
-                f32 angle = acosf(dot);
-                MatrixRotationAxis(orient, axis_rot, angle);
-            }
-            return orient;
-        }
-
-
-
         static f32 ComputeGizmoScale(const Camera &camera, Vector3f target_pos, f32 desired_pixels = 100.0f)
         {
             if (camera.Type() == Render::ECameraType::kOrthographic)
@@ -363,7 +338,7 @@ namespace Ailu
         }
 
         static Plane s_drag_plane;
-        static Plane s_rotate_plane[3];
+
 
         static Plane MakeScaleDragPlane(Render::Camera *cam, const Vector3f &origin, const Vector3f &axis_dir)
         {
@@ -475,12 +450,35 @@ namespace Ailu
             _mouse_pos = mouse_pos;
             _drag_start_mouse_pos = mouse_pos;
             _drag_origin = target->GetPosition();
+            _drag_start_pos = _drag_origin;
             _drag_axis_num = 0u;
             if (_mode == EGizmoMode::kRotate)
             {
-                _drag_start_hit = CollisionDetection::Intersect(MakeGizmoMouseRay(_cam, _mouse_pos), s_rotate_plane[_drag_axis>>1])._point;
-                _drag_start_hit = _cur_target_pos + Normalize(_drag_start_hit - _cur_target_pos) * _scaled_axis_length;
-                _drag_start_rot = target->_rotation;
+                _rotation_drag_axis = _rotation_axes[_drag_axis >> 1];
+                const Ray ray = MakeGizmoMouseRay(_cam, mouse_pos);
+                _rotation_screen_drag = std::abs(DotProduct(Normalize(ray._dir), _rotation_drag_axis)) < 0.2f;
+                _rotation_accumulated_angle = _rotation_display_angle = 0.0f;
+                _rotation_previous_mouse = mouse_pos;
+                f32 best_distance = 1e30f;
+                for (const auto &segment : _rotation_segments[_drag_axis >> 1])
+                {
+                    if (!segment._valid) continue;
+                    const Vector2f delta = segment._screen_end - segment._screen_start;
+                    const f32 length_squared = DotProduct(delta, delta);
+                    if (length_squared < kEpsilon) continue;
+                    const f32 t = std::clamp(DotProduct(mouse_pos - segment._screen_start, delta) / length_squared, 0.0f, 1.0f);
+                    const f32 distance = Magnitude(mouse_pos - (segment._screen_start + delta * t));
+                    if (distance >= best_distance) continue;
+                    best_distance = distance;
+                    _rotation_drag_tangent = Normalize(delta);
+                    _rotation_previous_direction = Normalize(segment._start + (segment._end - segment._start) * t - _drag_origin);
+                }
+                Vector3f direction;
+                if (!_rotation_screen_drag && RotationHit(mouse_pos, direction)) _rotation_previous_direction = direction;
+                else _rotation_screen_drag = true;
+                _drag_start_hit = _drag_origin + _rotation_previous_direction * _scaled_axis_length;
+                _drag_current_hit = _drag_start_hit;
+                _drag_start_rot = target->GetRotation();
             }
             else
             {
@@ -641,11 +639,7 @@ namespace Ailu
                     }
                     else 
                     {
-                        s_rotate_plane[0] = Plane(_cur_target_pos, GetAxisDirWorld(0));
-                        s_rotate_plane[1] = Plane(_cur_target_pos, GetAxisDirWorld(1));
-                        s_rotate_plane[2] = Plane(_cur_target_pos, GetAxisDirWorld(2));
-                        for (auto &m: _rotate_rings)
-                            m->SetFloat("_radius", _scaled_axis_length);
+                        UpdateRotationGeometry();
                     }
                     IsHover(_mouse_pos, _cam, &_hover_axis);
                     if (_mode == EGizmoMode::kTranslate || _mode == EGizmoMode::kScale)
@@ -660,20 +654,9 @@ namespace Ailu
                                 a._mat->SetVector("_color", kNormalColors[a._index]);
                         }
                     }
-                    else
-                    {
-                        for (u32 i = 0; i < 3; i++)
-                        {
-                            const u32 axis_mask = 1u << i;
-                            if (Is2DMode() && axis_mask != Get2DHiddenAxisMask())
-                                _rotate_rings[i]->SetVector("_color", kInactiveColor);
-                            else if (_hover_axis & axis_mask)
-                                _rotate_rings[i]->SetVector("_color", kHoverColor);
-                            else
-                                _rotate_rings[i]->SetVector("_color", kNormalColors[i]);
-                        }
-                    }
                 }
+                if (_is_dragging && _mode == EGizmoMode::kRotate)
+                    UpdateRotationGeometry();
                 // While dragging, compute and apply the transform delta.
                 if (_is_dragging && _drag_axis >= 0)
                 {
@@ -767,24 +750,67 @@ namespace Ailu
                     }
                     else//if (_mode == EGizmoMode::kRotate)
                     {
-                        Vector3f axis = GetAxisDirWorld(_drag_axis >> 1);// Example: X is (1, 0, 0).
-                        _drag_current_hit = CollisionDetection::Intersect(
-                                               MakeGizmoMouseRay(_cam, _mouse_pos),
-                                               s_rotate_plane[_drag_axis >> 1])
-                                               ._point;
-                        _drag_current_hit = _cur_target_pos + Normalize(_drag_current_hit - _cur_target_pos) * _scaled_axis_length;
-                        Vector3f v0 = Normalize(_drag_start_hit - _cur_target_pos);
-                        Vector3f v1 = Normalize(_drag_current_hit - _cur_target_pos);
-                        f32 cos_theta = std::clamp(DotProduct(v0, v1), -1.0f, 1.0f);
-                        f32 sin_theta = DotProduct(CrossProduct(v0, v1), axis);
-                        f32 angle = atan2(sin_theta, cos_theta);
+                        f32 delta_angle = 0.0f;
+                        Vector3f direction;
+                        if (_rotation_screen_drag)
+                            delta_angle = DotProduct(mouse_pos - _rotation_previous_mouse, _rotation_drag_tangent) / 150.0f;
+                        else if (RotationHit(mouse_pos, direction))
+                        {
+                            delta_angle = std::atan2(DotProduct(CrossProduct(_rotation_previous_direction, direction), _rotation_drag_axis),
+                                                    std::clamp(DotProduct(_rotation_previous_direction, direction), -1.0f, 1.0f));
+                            _rotation_previous_direction = direction;
+                        }
+                        _rotation_previous_mouse = mouse_pos;
+                        _rotation_accumulated_angle += delta_angle;
+                        _rotation_display_angle = _rotation_accumulated_angle;
                         if (IsSnapActive())
-                            angle = SnapFloat(angle * k2Angle, _rotate_snap_degrees) * k2Radius;
-                        Vector2f p = mouse_pos + Vector2f{20, 20};
-                        Render::Gizmo::DrawText(std::format("angle: {}", angle * k2Angle), p, 10u, Colors::kCyan);
-                        _drag_rot = Quaternion::AngleAxis(angle * k2Angle, axis);
+                            _rotation_display_angle = SnapFloat(_rotation_display_angle * k2Angle, _rotate_snap_degrees) * k2Radius;
+                        _drag_rot = Quaternion::AngleAxis(_rotation_display_angle * k2Angle, _rotation_drag_axis);
+                        _drag_current_hit = _drag_origin + (_drag_rot * Normalize(_drag_start_hit - _drag_origin)) * _scaled_axis_length;
                         SetTargetWorldRotation(target, _drag_start_rot * _drag_rot);
+                        Render::Gizmo::DrawText(std::format("{:.1f} deg", _rotation_display_angle * k2Angle),
+                                                mouse_pos + Vector2f{20, 20}, 10u, Colors::kCyan);
                     }
+                }
+            }
+        }
+
+        bool TransformGizmo::RotationHit(Vector2f mouse_pos, Vector3f &direction) const
+        {
+            const Ray ray = MakeGizmoMouseRay(_cam, mouse_pos);
+            const f32 denominator = DotProduct(ray._dir, _rotation_drag_axis);
+            if (std::abs(denominator) < 1e-5f) return false;
+            const f32 t = DotProduct(_drag_origin - ray._start, _rotation_drag_axis) / denominator;
+            if (t < 0.0f) return false;
+            const Vector3f offset = ray._start + ray._dir * t - _drag_origin;
+            if (Magnitude(offset) < kEpsilon) return false;
+            direction = Normalize(offset);
+            return true;
+        }
+
+        void TransformGizmo::UpdateRotationGeometry()
+        {
+            for (u32 i = 0; i < 3; ++i)
+            {
+                if (!_is_dragging) _rotation_axes[i] = GetAxisDirWorld(i);
+                const Vector3f axis = _rotation_axes[i];
+                const Vector3f reference = std::abs(axis.y) < 0.9f ? Vector3f::kUp : Vector3f::kRight;
+                const Vector3f u = Normalize(CrossProduct(reference, axis));
+                const Vector3f v = CrossProduct(axis, u);
+                for (u32 j = 0; j < kRotationSegments; ++j)
+                {
+                    auto &segment = _rotation_segments[i][j];
+                    const f32 a = (f32)j * 2.0f * Math::kPi / kRotationSegments;
+                    const f32 b = (f32)(j + 1) * 2.0f * Math::kPi / kRotationSegments;
+                    segment._start = _cur_target_pos + (u * std::cos(a) + v * std::sin(a)) * _scaled_axis_length;
+                    segment._end = _cur_target_pos + (u * std::cos(b) + v * std::sin(b)) * _scaled_axis_length;
+                    segment._valid = DotProduct(segment._start - _cam->Position(), _cam->Forward()) > _cam->Near() &&
+                                     DotProduct(segment._end - _cam->Position(), _cam->Forward()) > _cam->Near();
+                    if (!segment._valid) continue;
+                    segment._screen_start = _cam->WorldToScreen(segment._start);
+                    segment._screen_end = _cam->WorldToScreen(segment._end);
+                    const Vector3f view = Is2DMode() ? -_cam->Forward() : Normalize(_cam->Position() - _cur_target_pos);
+                    segment._front = Is2DMode() || DotProduct((segment._start + segment._end) * 0.5f - _cur_target_pos, view) >= 0.0f;
                 }
             }
         }
@@ -860,26 +886,44 @@ namespace Ailu
             }
             else//if (_mode == EGizmoMode::kRotate)
             {
-                for (auto &axis: _translate_axis)
+                UpdateRotationGeometry();
+                // Rear arcs and front arcs use the same geometry and hit tolerance.
+                for (u32 pass = 0; pass < 2; ++pass)
                 {
-                    if (Is2DMode() && axis._axis != Get2DHiddenAxisMask())
-                        continue;
-                    f32 scale_factor = _scaled_axis_length * (_hover_axis & axis._axis ? 1.2f : 1.05f) *
-                                       kGizmoPrimitiveMeshScale;
-                    //Render::Gizmo::DrawCircle(_cur_target_pos, _scaled_axis_length, 36u, _hover_axis & axis._axis ? kHoverColor : kNormalColors[axis._index],MakeCircle(axis._dir));
-                    Vector3f ring_axis = Is2DMode() ? -_cam->Forward() : axis._dir;
-                    auto rmat = Quaternion::ToMat4f(_drag_rot);
-                    rmat = MakeCircle(ring_axis) * rmat;
-                    Render::Gizmo::DrawMesh(Render::Mesh::s_plane.lock().get(),
-                                            MatrixScale(scale_factor, scale_factor, scale_factor) * rmat * MatrixTranslation(_cur_target_pos),
-                                            _rotate_rings[axis._index].get());
+                    for (u32 i = 0; i < 3; ++i)
+                    {
+                        if (Is2DMode() && (1u << i) != Get2DHiddenAxisMask()) continue;
+                        const bool active = (_is_dragging ? _drag_axis : _hover_axis) == (1u << i);
+                        Color color = active ? kHoverColor : kNormalColors[i];
+                        if (_is_dragging && !active) color.a *= 0.3f;
+                        if (pass == 0) color.a *= 0.25f;
+                        auto &material = pass == 0 ? _rotate_back_rings[i] : _rotate_rings[i];
+                        material->SetVector("_color", color);
+                        material->SetVector("_ribbon_params", Vector4f{(f32)_cam->OutputSize().x, (f32)_cam->OutputSize().y,
+                                                                     active ? 3.5f : 2.5f, 0.0f});
+                        Vector<Matrix4x4f> matrices;
+                        matrices.reserve(kRotationSegments);
+                        for (const auto &segment : _rotation_segments[i])
+                        {
+                            if (!segment._valid || segment._front != (pass == 1)) continue;
+                            Matrix4x4f matrix = BuildIdentityMatrix();
+                            const Vector3f delta = segment._end - segment._start;
+                            const Vector3f center = (segment._start + segment._end) * 0.5f;
+                            for (u32 j = 0; j < 3; ++j)
+                            {
+                                matrix[2][j] = delta[j];
+                                matrix[3][j] = center[j];
+                            }
+                            matrices.push_back(matrix);
+                        }
+                        if (!matrices.empty())
+                            Render::Gizmo::DrawMeshInstanced(Render::Mesh::s_plane.lock().get(), matrices, material.get());
+                    }
                 }
                 if (_is_dragging)
                 {
-                    Vector3f cur_hit = CollisionDetection::Intersect(MakeGizmoMouseRay(_cam, _mouse_pos), s_rotate_plane[_drag_axis >> 1])._point;
-                    cur_hit = _cur_target_pos + Normalize(cur_hit - _cur_target_pos) * _scaled_axis_length;
-                    Render::Gizmo::DrawLine(_cur_target_pos, _drag_start_hit, kDragingColor);
-                    Render::Gizmo::DrawLine(_cur_target_pos, cur_hit, kDragingColor);
+                    Render::Gizmo::DrawLine(_drag_origin, _drag_start_hit, kDragingColor);
+                    Render::Gizmo::DrawLine(_drag_origin, _drag_current_hit, kDragingColor);
                 }
             }
         }
@@ -923,21 +967,28 @@ namespace Ailu
             }
             else
             {
-                Ray r = MakeGizmoMouseRay(cam, pos);
-                const f32 radius_threshold = _scaled_axis_length * 0.1f;
-                for (u16 i = 0; i < 3; i++)
+                f32 best_distance = 7.0f;
+                f32 previous_distance = 1e30f;
+                for (u32 i = 0; i < 3; ++i)
                 {
-                    const u32 axis_mask = 1u << i;
-                    if (Is2DMode() && axis_mask != Get2DHiddenAxisMask())
-                        continue;
-                    if (auto hit_res = CollisionDetection::Intersect(r, s_rotate_plane[i]); hit_res._is_collision == true)
+                    if (Is2DMode() && (1u << i) != Get2DHiddenAxisMask()) continue;
+                    for (const auto &segment : _rotation_segments[i])
                     {
-                        if (abs(Magnitude(hit_res._point - s_rotate_plane[i]._point) - _scaled_axis_length) < radius_threshold)
-                            hover |= axis_mask;
-                        if (hover)
-                            break;
+                        if (!segment._valid) continue;
+                        const Vector2f delta = segment._screen_end - segment._screen_start;
+                        const f32 length_squared = DotProduct(delta, delta);
+                        if (length_squared < kEpsilon) continue;
+                        const f32 t = std::clamp(DotProduct(pos - segment._screen_start, delta) / length_squared, 0.0f, 1.0f);
+                        const f32 distance = Magnitude(pos - (segment._screen_start + delta * t));
+                        if (_hover_axis == (1u << i)) previous_distance = std::min(previous_distance, distance);
+                        if (distance < best_distance)
+                        {
+                            best_distance = distance;
+                            hover = 1u << i;
+                        }
                     }
                 }
+                if (previous_distance < 7.0f && previous_distance <= best_distance + 1.5f) hover = _hover_axis;
                 if (hover_axis)
                     *hover_axis = hover;
                 return hover;

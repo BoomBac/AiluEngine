@@ -163,7 +163,25 @@ namespace Ailu
             Array<TranslateAxis, 3> _translate_axis;
             Array<Scope<OBB>,3> _plane_obbs;
             Scope<OBB> _scale_center_obb;
+            static constexpr u32 kRotationSegments = 128;
+            struct RotationSegment
+            {
+                Vector3f _start, _end;
+                Vector2f _screen_start, _screen_end;
+                bool _front = true;
+                bool _valid = false;
+            };
+            void UpdateRotationGeometry();
+            bool RotationHit(Vector2f mouse_pos, Vector3f &direction) const;
+            Array<Array<RotationSegment, kRotationSegments>, 3> _rotation_segments;
+            Array<Vector3f, 3> _rotation_axes;
             Array<Ref<Render::Material>, 3> _rotate_rings;
+            Array<Ref<Render::Material>, 3> _rotate_back_rings;
+            Vector3f _rotation_drag_axis, _rotation_previous_direction;
+            Vector2f _rotation_drag_tangent, _rotation_previous_mouse;
+            f32 _rotation_accumulated_angle = 0.0f;
+            f32 _rotation_display_angle = 0.0f;
+            bool _rotation_screen_drag = false;
             Quaternion _drag_rot;//rotate模式下当前旋转，用于临时修改旋转模式下gizmo的轴方向
         };
     }// namespace Editor

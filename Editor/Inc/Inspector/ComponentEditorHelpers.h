@@ -3,19 +3,93 @@
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/ObjectAssetDropdown.h"
+#include "UI/UIFramework.h"
+#include "UI/Style/UITheme.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Array.h"
+#include <algorithm>
 
 namespace Ailu
 {
     namespace Editor
     {
         inline const Vector4f kPropLabelMargin = {2.0f, 0.0f, 2.0f, 2.0f};
-        inline const Vector4f kPropValueMargin = {10.0f, 0.0f, 2.0f, 2.0f};
-        inline const Vector4f kPropInnerMargin = {2.0f, 0.0f, 2.0f, 2.0f};
+        inline const Vector4f kPropValueMargin = {4.0f, 0.0f, 2.0f, 2.0f};
+        inline const Vector4f kPropInnerMargin = {1.0f, 0.0f, 1.0f, 2.0f};
         inline constexpr f32 kPropLabelFill = 1.0f;
-        inline constexpr f32 kPropValueFill = 3.0f;
+        inline constexpr f32 kPropValueFill = 4.5f;
+
+        inline Color EditorThemeTextColor(bool disabled = false)
+        {
+            auto *ui_manager = UI::UIManager::Get();
+            auto *theme = ui_manager != nullptr ? ui_manager->GetTheme() : nullptr;
+            if (theme == nullptr)
+                return Colors::kWhite;
+            return disabled ? theme->_colors._text_disabled : theme->_colors._text_primary;
+        }
+
+        inline void ApplyEditorInputStyle(UI::InputBlock *input)
+        {
+            if (input != nullptr)
+                input->SetStyleId("Editor.PropertyInput");
+        }
+
+        inline void ApplyEditorButtonStyle(UI::Button *button)
+        {
+            if (button != nullptr)
+                button->SetStyleId("Editor.ToolbarButton");
+        }
+
+        inline void ApplyEditorTextColor(UI::Text *text, bool disabled = false)
+        {
+            if (text != nullptr)
+                text->_color = EditorThemeTextColor(disabled);
+        }
+
+        inline f32 EditorPropertyLabelFillRate(const String &label)
+        {
+            constexpr f32 kRowWidth = 274.0f;
+            const f32 desired_width = std::clamp(static_cast<f32>(label.size()) * 5.5f + 4.0f, 52.0f, 118.0f);
+            return kPropValueFill * desired_width / (kRowWidth - desired_width);
+        }
+
+        inline void ApplyEditorPropertyStyles(UI::UIElement *element)
+        {
+            if (element == nullptr)
+                return;
+            if (auto *input = dynamic_cast<UI::InputBlock *>(element))
+                ApplyEditorInputStyle(input);
+            else if (auto *button = dynamic_cast<UI::Button *>(element))
+                ApplyEditorButtonStyle(button);
+            else if (auto *dropdown = dynamic_cast<UI::Dropdown *>(element))
+            {
+                const auto *theme = UI::UIManager::Get()->GetTheme();
+                dropdown->SetStyleId(theme && theme->FindButtonStyle("Editor.PropertyDropdown") ?
+                    "Editor.PropertyDropdown" : "Editor.ToolbarButton");
+            }
+            else if (auto *section = dynamic_cast<UI::CollapsibleView *>(element))
+                section->SetStyleId("Editor.SectionHeader");
+            else if (auto *checkbox = dynamic_cast<UI::CheckBox *>(element))
+                checkbox->SetSwitchAppearance(true);
+            else if (auto *text = dynamic_cast<UI::Text *>(element))
+                ApplyEditorTextColor(text);
+
+            if (auto *row = dynamic_cast<UI::HorizontalBox *>(element); row != nullptr && row->GetChildren().size() > 1u)
+            {
+                auto *label = row->ChildAt(0)->As<UI::Text>();
+                if (label != nullptr)
+                {
+                    label->GetSlotAs<UI::LinearSlot>().FillRate(EditorPropertyLabelFillRate(label->GetText()));
+                    const f32 value_fill = 4.5f / static_cast<f32>(row->GetChildren().size() - 1u);
+                    for (u32 index = 1u; index < row->GetChildren().size(); ++index)
+                        row->ChildAt(index)->GetSlotAs<UI::LinearSlot>().FillRate(value_fill);
+                }
+            }
+
+            for (const auto &child : element->GetChildren())
+                ApplyEditorPropertyStyles(child.get());
+        }
 
         inline String FormatColorButtonText(const Vector4f &color, bool include_alpha = false)
         {
@@ -29,9 +103,12 @@ namespace Ailu
                                                  f32 fill_rate = kPropValueFill)
         {
             auto row = parent->AddChild<UI::HorizontalBox>();
-            row->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().Margin(kPropLabelMargin)
-                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
-                    .FillRate(kPropLabelFill);
+            auto *label_text = row->AddChild<UI::Text>(label);
+            ApplyEditorTextColor(label_text, true);
+            label_text->FontSize(12.0f);
+            label_text->GetSlotAs<UI::LinearSlot>().Margin(kPropLabelMargin)
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
+                .FillRate(EditorPropertyLabelFillRate(label));
 
             auto value_box = row->AddChild<UI::HorizontalBox>();
             value_box->GetSlotAs<UI::LinearSlot>().Margin(kPropValueMargin).CrossAlignment(UI::EAlignment::kRight)
@@ -49,6 +126,8 @@ namespace Ailu
             AddPropertyRow(parent, label, &value_box);
 
             auto input = value_box->AddChild<UI::InputBlock>(initial_text);
+            ApplyEditorInputStyle(input);
+            input->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
             input->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
             if (on_value_changed)
@@ -68,6 +147,7 @@ namespace Ailu
             AddPropertyRow(parent, label, &value_box);
 
             auto input = value_box->AddChild<UI::InputBlock>(initial_text);
+            ApplyEditorInputStyle(input);
             input->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
             if (on_value_changed)
@@ -89,6 +169,8 @@ namespace Ailu
             slider->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(3.0f);
             auto input = value_box->AddChild<UI::InputBlock>(std::format("{:.2f}", value));
+            ApplyEditorInputStyle(input);
+            input->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
             input->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
             slider->_on_value_change += [input, on_value_changed](f32 v)
@@ -116,7 +198,17 @@ namespace Ailu
             const Array<String, 3> texts = {x_text, y_text, z_text};
             for (int axis = 0; axis < 3; ++axis)
             {
-                blocks[axis] = value_box->AddChild<UI::InputBlock>(texts[axis]);
+                auto *axis_box = value_box->AddChild<UI::HorizontalBox>();
+                axis_box->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
+                constexpr const char *kAxisNames[] = {"X", "Y", "Z"};
+                const Color axis_colors[] = {Colors::kRed, Colors::kGreen, Colors::kBlue};
+                auto *axis_label = axis_box->AddChild<UI::Text>(kAxisNames[axis]);
+                axis_label->GetStyleOverride().SetContentColor(axis_colors[axis]);
+                axis_label->FontSize(10.0f);
+                axis_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({10.0f, 0.0f});
+                blocks[axis] = axis_box->AddChild<UI::InputBlock>(texts[axis]);
+                ApplyEditorInputStyle(blocks[axis]);
+                blocks[axis]->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
                 blocks[axis]->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                         .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
                 if (on_axis_value_changed)
@@ -136,6 +228,7 @@ namespace Ailu
             UI::HorizontalBox *value_box = nullptr;
             AddPropertyRow(parent, label, &value_box);
             auto btn = value_box->AddChild<UI::Button>();
+            ApplyEditorButtonStyle(btn);
             btn->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight);
             btn->SetText(button_text);
             return btn;
@@ -146,6 +239,11 @@ namespace Ailu
             UI::HorizontalBox *value_box = nullptr;
             AddPropertyRow(parent, label, &value_box);
             auto dropdown = value_box->AddChild<UI::Dropdown>(items);
+            if (auto *theme = UI::UIManager::Get()->GetTheme();
+                theme != nullptr && theme->FindButtonStyle("Editor.PropertyDropdown") != nullptr)
+                dropdown->SetStyleId("Editor.PropertyDropdown");
+            else
+                dropdown->SetStyleId("Editor.ToolbarButton");
             dropdown->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
             return dropdown;
@@ -170,6 +268,7 @@ namespace Ailu
             UI::HorizontalBox *value_box = nullptr;
             AddPropertyRow(parent, label, &value_box, kPropLabelFill / kPropValueFill);
             auto checkbox = value_box->AddChild<UI::CheckBox>();
+            checkbox->SetSwitchAppearance(true);
             checkbox->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                     .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kAuto);
             checkbox->SetChecked(initial_state);

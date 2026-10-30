@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "31e9fccd-e257-5368-baee-acd045d08640",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "UIControls"
+    },
+    "_file": "UIControls.png",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": true,
+        "_generate_mipmap": false,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kNone",
+        "_compression_quality": "kFast"
+    }
+}

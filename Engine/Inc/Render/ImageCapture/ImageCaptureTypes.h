@@ -37,6 +37,8 @@ struct ImageCaptureSequenceDesc
     String _file_prefix = "capture";
     u64 _max_in_flight_bytes = 512ull * 1024ull * 1024ull;
     bool _write_manifest = true;
+    // Scene captures retain HDR tone mapping; composed LDR UI must preserve its display colors.
+    bool _tone_map_hdr = true;
 };
 
 struct ImageCaptureTextureDesc

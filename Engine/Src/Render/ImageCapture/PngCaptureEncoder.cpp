@@ -109,13 +109,12 @@ namespace
         b = expand(b10, 5u);
     }
 
-    // Reinhard 色调映射 + sRGB 编码；线性值 <= 1 时基本等价于原来的 gamma 处理，
-    // 高光不爆白，暗部也不会被压没。
-    u8 LinearToSrgbByte(f32 linear)
+    // Keep scene HDR preview mapping separate from display-referred UI capture.
+    u8 LinearToSrgbByte(f32 linear, bool tone_map_hdr)
     {
         if (!(linear > 0.0f))
             return 0u;
-        const f32 mapped = linear / (1.0f + linear);
+        const f32 mapped = tone_map_hdr ? linear / (1.0f + linear) : std::clamp(linear, 0.0f, 1.0f);
         const f32 srgb = mapped <= 0.0031308f ? mapped * 12.92f
                                                : 1.055f * std::pow(mapped, 1.0f / 2.4f) - 0.055f;
         return static_cast<u8>(std::lround(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
@@ -211,9 +210,9 @@ bool PngCaptureEncoder::Encode(const ImageCaptureCpuImage &image, const WString 
         for (u32 x = 0u; x < sub._width; ++x)
         {
             const FloatRgba value = ReadPixel(row, x, image._format);
-            dst[x * 4u + 0u] = LinearToSrgbByte(value._r);
-            dst[x * 4u + 1u] = LinearToSrgbByte(value._g);
-            dst[x * 4u + 2u] = LinearToSrgbByte(value._b);
+            dst[x * 4u + 0u] = LinearToSrgbByte(value._r, _tone_map_hdr);
+            dst[x * 4u + 1u] = LinearToSrgbByte(value._g, _tone_map_hdr);
+            dst[x * 4u + 2u] = LinearToSrgbByte(value._b, _tone_map_hdr);
             dst[x * 4u + 3u] = static_cast<u8>(std::lround(std::clamp(value._a, 0.0f, 1.0f) * 255.0f));
         }
     }

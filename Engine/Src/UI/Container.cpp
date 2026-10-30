@@ -763,7 +763,7 @@ namespace Ailu
                 const auto &s = c->MeasureDesiredSize();
                 const f32 content_width = _has_horizontal_bar ? (std::max)(viewport_size.x, s.x) : viewport_size.x;
                 const f32 content_height = _has_vertical_bar ? (std::max)(viewport_size.y, s.y) : s.y;
-                c->Arrange(0.0f, 0.0f, content_width, content_height);
+                c->Arrange(_padding._l, _padding._t, content_width, content_height);
                 c->MeasureAndArrange(dt);
             }
         }
@@ -1189,7 +1189,7 @@ namespace Ailu
             _root->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
             _text = _root->AddChild<Text>();
             _text->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
-            _button = _root->AddChild<Text>("v");
+            _button = _root->AddChild<Text>("");
             _button->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFill).Size({20.0f, 20.0f});
             _button->_horizontal_align = EAlignment::kCenter;
         }
@@ -1390,10 +1390,19 @@ namespace Ailu
             if (const UIControlVisual *visual = GetCurrentVisual())
             {
                 _text->_color = visual->_content_color;
-                _button->_color = visual->_content_color;
+
                 r.DrawVisual(_arrange_rect, _matrix, *visual, this);
             }
             _root->Render(r);
+            if (const auto *visual = GetCurrentVisual())
+            {
+                const Vector2f center{_arrange_rect.x + _arrange_rect.z - _resolved_style._padding._r - 10.0f,
+                                      _arrange_rect.y + _arrange_rect.w * 0.5f};
+                r.DrawLine(center + Vector2f{-3.0f, -1.5f}, center + Vector2f{0.0f, 1.5f},
+                           _matrix, 1.0f, visual->_content_color);
+                r.DrawLine(center + Vector2f{0.0f, 1.5f}, center + Vector2f{3.0f, -1.5f},
+                           _matrix, 1.0f, visual->_content_color);
+            }
         }
         void Dropdown::PostDeserialize()
         {
@@ -1426,6 +1435,7 @@ namespace Ailu
                 CreateContent();
             }
             _text->SetText(GetSelectedText());
+            _button->SetText("");
             _button->GetSlot()->Size({GetSlot()->_size.y, GetSlot()->_size.y});
         }
         UIElement *Dropdown::HitTest(Vector2f pos)
@@ -1455,6 +1465,7 @@ namespace Ailu
                 slot->SizePolicy(ESizePolicy::kAuto, ESizePolicy::kAuto);
             _header = AddChild<HorizontalBox>();
             _header->GetSlot()->Size({_header->GetSlot()->_size.x, s_header_height});
+            _title_text = title;
             _title = _header->AddChild<Text>(title);
             _title->OnMouseClick() += [this](UIEvent &e)
             {
@@ -1506,6 +1517,8 @@ namespace Ailu
                 SetVisualOverride(header->GetStyleOverride(), _resolved_style._header);
                 const Padding &style_padding = _resolved_style._header_padding;
                 header->SetPadding(style_padding);
+                header->InvalidateStyle();
+                header->EnsureStyleResolved();
             }
             if (auto *content = dynamic_cast<Border *>(_content))
             {
@@ -1525,6 +1538,13 @@ namespace Ailu
             {
                 _title->GetStyleOverride().SetContentColor(_resolved_style._header._content_color);
                 _title->GetStyleOverride().SetFontSize(_resolved_style._title_font_size);
+                _title->SetFontRole(_resolved_style._title_font_role);
+                String display_title = _title_text;
+                if (_resolved_style._uppercase_title)
+                    for (char &ch : display_title)
+                        if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+                _title->SetText(display_title, false);
+                _title->InvalidateStyle(EStyleInvalidation::kLayoutAndPaint);
             }
         }
 
@@ -1543,11 +1563,13 @@ namespace Ailu
         }
         void CollapsibleView::SetTitle(const String &title)
         {
+            _title_text = title;
             _title->SetText(title);
+            InvalidateStyle(EStyleInvalidation::kLayoutAndPaint);
         }
         String CollapsibleView::GetTitle() const
         {
-            return _title->GetText();
+            return _title_text;
         }
         void CollapsibleView::RenderImpl(UIRenderer &r)
         {
@@ -1559,7 +1581,11 @@ namespace Ailu
         {
             _header = _children[0].get();
             _content = _children[1].get();
-            _title = (*_header)[0]->As<UI::Text>();
+            _title = nullptr;
+            for (const auto &child : _header->GetChildren())
+                if (auto *text = dynamic_cast<UI::Text *>(child.get())) { _title = text; break; }
+            if (_title == nullptr) _title = _header->AddChild<UI::Text>(_title_text);
+            if (_title_text.empty()) _title_text = _title->GetText();
             _title->OnMouseClick() += [this](UIEvent &e)
             {
                 SetCollapsed(!_is_collapsed, false);

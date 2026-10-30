@@ -58,6 +58,12 @@ namespace Ailu
             Vector2f _controller_rot;
             APROPERTY(Category = "Scene")
             String _scene_path;
+            APROPERTY(Category = "Theme")
+            String _theme_preset = "Dark";
+            APROPERTY(Category = "Theme")
+            String _theme_style_path;
+            APROPERTY(Category = "Theme")
+            String _theme_ui_path;
             APROPERTY(Category = "Output")
             Color _output_info_color = Color(0.82f, 0.86f, 0.92f, 1.0f);
             APROPERTY(Category = "Output")
@@ -133,6 +139,7 @@ namespace Ailu
             EditorConfig &GetEditorConfig() { return _editor_config; }
             const EditorConfig &GetEditorConfig() const { return _editor_config; }
             void SaveEditorConfig();
+            void WatchEditorThemeFiles();
             bool IsBatchMode() const { return _is_batch_mode; }
             const String &InitializationErrorCode() const { return _initialization_error_code; }
             const String &InitializationErrorMessage() const { return _initialization_error_message; }
@@ -159,6 +166,7 @@ namespace Ailu
             EditorConfig _editor_config;
             Scope<FirstPersonCameraController> _camera_controller;
             FileWatchService _file_watch_service;
+            Vector<std::filesystem::path> _watched_theme_paths;
             FileChangeDispatcher _file_change_dispatcher;
             ResourceReloadService _resource_reload_service;
             Scope<EditorAutomationService> _automation_service;

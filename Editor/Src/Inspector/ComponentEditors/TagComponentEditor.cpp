@@ -9,15 +9,45 @@ namespace Ailu::Editor
 {
     void TagComponentEditor::Build(ComponentEditorContext &context)
     {
+        BuildLayout(context, false);
+    }
+
+    void TagComponentEditor::BuildCompact(ComponentEditorContext &context)
+    {
+        BuildLayout(context, true);
+    }
+
+    void TagComponentEditor::BuildLayout(ComponentEditorContext &context, bool compact)
+    {
         auto *component = context.GetComponent<ECS::TagComponent>();
         if (component == nullptr || context._content == nullptr)
             return;
 
         if (!ProjectManager::Get().HasOpenedProject())
             return;
+        auto *compact_row = compact ? context._content->AddChild<UI::HorizontalBox>() : nullptr;
+        if (compact_row != nullptr)
+            compact_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        auto add_selector = [&](const String &label, const Vector<String> &items)
+        {
+            if (compact_row == nullptr) return AddDropdownRow(context._content, label, items);
+            auto *group = compact_row->AddChild<UI::HorizontalBox>();
+            group->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
+                .Margin(UI::Padding(0.0f, 0.0f, label == "Tag" ? 8.0f : 0.0f, 0.0f));
+            auto *text = group->AddChild<UI::Text>(label);
+            ApplyEditorTextColor(text, true);
+            text->FontSize(12.0f);
+            text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto)
+                .Size({label == "Tag" ? 30.0f : 40.0f, 0.0f});
+            auto *selector = group->AddChild<UI::Dropdown>(items);
+            selector->Name("Object" + label);
+            selector->SetStyleId("Editor.PropertyInput");
+            selector->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            return selector;
+        };
         const auto &settings = ProjectManager::Get().CurrentProject().Settings();
         const Vector<String> tags = settings._tags.empty() ? Vector<String>{"Untagged"} : settings._tags;
-        auto *tag_selector = AddDropdownRow(context._content, "Tag", tags);
+        auto *tag_selector = add_selector("Tag", tags);
         i32 selected_tag = 0;
         for (u32 index = 0u; index < tags.size(); ++index)
         {
@@ -40,7 +70,7 @@ namespace Ailu::Editor
         const Vector<String> layers = settings._layers;
         if (layers.empty())
             return;
-        auto *layer_selector = AddDropdownRow(context._content, "Layer", layers);
+        auto *layer_selector = add_selector("Layer", layers);
         i32 selected_layer = 0;
         for (u32 index = 0u; index < layers.size(); ++index)
         {

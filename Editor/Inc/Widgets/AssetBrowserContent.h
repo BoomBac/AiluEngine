@@ -19,6 +19,7 @@ namespace Ailu
 
     class Asset;
     class Type;
+    namespace Render { class Texture2D; }
     namespace Editor
     {
         struct AssetBrowserRootDesc
@@ -75,6 +76,7 @@ namespace Ailu
         class DirectoryTreeDataSource final : public UI::ITreeViewDataSource
         {
         public:
+            DirectoryTreeDataSource();
             void Rebuild();
 
             Vector<UI::TreeItemId> GetRootItems() const override;
@@ -100,6 +102,7 @@ namespace Ailu
             UI::TreeItemId AddNode(const String &label, const fs::path &path, UI::TreeItemId parent, EAssetDomain domain);
             void AddDirectoryChildren(UI::TreeItemId parent, const fs::path &path, EAssetDomain domain);
 
+            Ref<Render::Texture2D> _icon_atlas;
             UI::TreeItemId _next_id = 1u;
             Vector<UI::TreeItemId> _roots;
             HashMap<UI::TreeItemId, DirectoryNode> _nodes;

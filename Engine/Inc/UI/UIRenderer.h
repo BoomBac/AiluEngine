@@ -1,4 +1,4 @@
-//
+﻿//
 // Created by 22292 on 2024/10/29.
 //
 
@@ -55,6 +55,8 @@ namespace Ailu
             Vector4f _corner_radius = Vector4f::kZero;
         };
 
+        enum class EWidgetTextureCacheStatus : u8 { kGeometry, kRepaint, kHit };
+
         struct UIWidgetDrawStats
         {
             String _widget_name;
@@ -109,6 +111,10 @@ namespace Ailu
             void DrawWindowQuad(Window *window, Vector4f rect, const UIBrush &brush, f32 depth = 0.0f);
             void DrawWindowQuad(Window *window, Vector4f rect, const UIBrush &brush, Vector4f corner_radius, f32 depth = 0.0f);
             void DrawWindowShadow(Window *window, Vector4f rect, Color color, Vector4f corner_radius);
+            // Affects subsequent window overlay draws. Restore identity before drawing other overlays.
+            void SetWindowDrawTransform(const Matrix4x4f &transform);
+            // Replay current prepared geometry into a clipped, uniformly scaled preview. Call during the overlay callback.
+            bool DrawWindowWidgetPreview(Window *window, const Widget *widget, Vector4f destination);
             void DrawWindowText(Window *window, const String &text, Vector2f pos, f32 font_size = 14u, Color color = Colors::kWhite,
                                 Vector2f scale = Vector2f::kOne, Render::Font *font = nullptr);
             void DrawVisual(Vector4f rect, Matrix4x4f matrix, const UIControlVisual &visual,
@@ -136,6 +142,8 @@ namespace Ailu
             void ResetFrameStats() { _stats = {}; }
             UIRenderStats &MutableStats() { return _stats; }
             const UIRenderStats &GetFrameStats() const { return _stats; }
+            // Read the latest Prepare result; intended for main-thread diagnostics.
+            EWidgetTextureCacheStatus GetWidgetTextureCacheStatus(const Widget *widget) const;
             const Vector<UIWidgetDrawStats> &GetWidgetDrawStats() const { return _widget_draw_stats; }
         private:
             void DrawDebugPannel();
@@ -192,6 +200,9 @@ namespace Ailu
             };
             Vector<WidgetDrawerBlocks> _widget_drawer_blocks;
             Vector<WidgetSubmitEntry> _submit_entries;
+            HashMap<Window *, u32> _window_block_indices;
+            Matrix4x4f _window_draw_transform = Matrix4x4f::Identity();
+            u32 _window_draw_group = 0u;
             DrawerBlock *_text_block;
             Array<Vector<DrawerBlock *>, Render::FrameResourceManager::kFrameResourceSlotCount> _popup_backdrop_blocks;
             u32 _popup_backdrop_block_index = 0u;

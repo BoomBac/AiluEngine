@@ -404,6 +404,31 @@ namespace Ailu::UI
         return true;
     }
     void UIManager::SetTheme(UITheme *theme) { _theme = theme; }
+    void UIManager::SetDefaultFont(Ref<Render::Font> font)
+    {
+        SetFonts(std::move(font), _emphasis_font, _monospace_font);
+    }
+    Render::Font *UIManager::GetFont(EUIFontRole role) const
+    {
+        if (role == EUIFontRole::kEmphasis && _emphasis_font) return _emphasis_font.get();
+        if (role == EUIFontRole::kMonospace && _monospace_font) return _monospace_font.get();
+        return _default_font.get();
+    }
+    void UIManager::SetFonts(Ref<Render::Font> body, Ref<Render::Font> emphasis, Ref<Render::Font> monospace)
+    {
+        if (_default_font == body && _emphasis_font == emphasis && _monospace_font == monospace) return;
+        _default_font = std::move(body);
+        _emphasis_font = std::move(emphasis);
+        _monospace_font = std::move(monospace);
+        ++_font_revision;
+        auto invalidate = [](auto &&self, UIElement *element) -> void
+        {
+            element->InvalidateStyle(EStyleInvalidation::kLayoutAndPaint);
+            for (const auto &child : element->GetChildren()) self(self, child.get());
+        };
+        for (const auto &widget : _widgets)
+            if (widget && widget->Root()) invalidate(invalidate, widget->Root());
+    }
     void UIManager::Destroy(Ref<UIElement> element)
     {
         if (element)

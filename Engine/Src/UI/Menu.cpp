@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "UI/Menu.h"
 
 #include "UI/Basic.h"
@@ -109,13 +110,11 @@ namespace Ailu::UI
 
                 if (!entry._children.empty())
                 {
-                    auto *arrow = item->AddChild<Text>(">");
+                    auto *arrow = item->AddChild<Icon>(EUIIcon::ChevronRight);
                     arrow->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFill)
                         .Size({16.0f, row_height});
-                    arrow->_horizontal_align = EAlignment::kCenter;
-                    arrow->_vertical_align = EAlignment::kCenter;
                     if (!entry._is_enabled)
-                        arrow->_color = Colors::kGray;
+                        arrow->GetStyleOverride().SetContentColor(Colors::kGray);
                 }
 
                 const bool has_children = !entry._children.empty();

@@ -1,5 +1,10 @@
 #include "Widgets/ObjectDetail.h"
 #include "Common/Selection.h"
+#include "EditorApp.h"
+#include "Widgets/StyleThemeEditor.h"
+#include "Inspector/ComponentEditors/TagComponentEditor.h"
+#include "Common/EditorIconButton.h"
+#include "Common/EditorPopup.h"
 #include "Common/Undo.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Assets/PrefabAsset.h"
@@ -22,10 +27,44 @@ namespace Ailu
     {
         namespace
         {
-            inline const UI::Padding kComponentBlockMargin = {2.0f, 4.0f, 2.0f, 4.0f};
-            inline const UI::Padding kComponentBlockPadding = {4.0f, 4.0f, 4.0f, 4.0f};
-            inline const Color kComponentBlockBg = Color(0.105f, 0.115f, 0.145f, 1.0f);
-            inline const Color kComponentBlockBorder = Color(0.22f, 0.245f, 0.30f, 1.0f);
+
+            class ComponentDisclosureButton final : public UI::Button
+            {
+            public:
+                explicit ComponentDisclosureButton(UI::CollapsibleView *block)
+                    : UI::Button(""), _block(block), _atlas(LoadEditorIconAtlas())
+                {
+                    Name("ComponentDisclosure");
+                    SetStyleId("Editor.IconButton");
+                    OnMouseClick() += [this](UI::UIEvent &event)
+                    {
+                        _block->SetCollapsed(!_block->IsCollapsed());
+                        event._is_handled = true;
+                    };
+                }
+                void Update(f32 dt) override
+                {
+                    UI::Button::Update(dt);
+                    if (_collapsed != _block->IsCollapsed())
+                    {
+                        _collapsed = _block->IsCollapsed();
+                        InvalidatePaint();
+                    }
+                }
+            private:
+                void RenderImpl(UI::UIRenderer &renderer) override
+                {
+                    const auto *visual = GetCurrentVisual();
+                    renderer.DrawVisual(_arrange_rect, _matrix, *visual, this);
+                    const Vector4f rect{_arrange_rect.x + (_arrange_rect.z - 12.0f) * 0.5f,
+                                        _arrange_rect.y + (_arrange_rect.w - 12.0f) * 0.5f, 12.0f, 12.0f};
+                    DrawEditorIcon(renderer, _atlas.get(), _block->IsCollapsed() ? EEditorIcon::ChevronRight :
+                                   EEditorIcon::ChevronDown, rect, _matrix, visual->_content_color);
+                }
+                UI::CollapsibleView *_block;
+                Ref<Render::Texture2D> _atlas;
+                bool _collapsed = false;
+            };
 
             inline String ToLower(String value)
             {
@@ -37,40 +76,29 @@ namespace Ailu
 
         UI::CollapsibleView *ObjectDetail::CreateComponentBlock(const ComponentEditorInfo &info, ECS::Entity entity, bool allow_remove)
         {
-            auto frame = _vb->AddChild<UI::Border>();
-            frame->_bg_color = kComponentBlockBg;
-            frame->_border_color = kComponentBlockBorder;
-            frame->Thickness(1.0f);
-            frame->SetPadding(kComponentBlockPadding);
-            auto &style_override = frame->GetStyleOverride();
-            style_override._corner_radius = Vector4f{6.0f};
-            style_override._override_mask |= static_cast<u32>(UI::EUIControlVisualOverride::kCornerRadius);
-            frame->GetSlotAs<UI::LinearSlot>().Margin(kComponentBlockMargin)
-                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-
-            auto block = frame->AddChild<UI::CollapsibleView>(info._display_name);
-            block->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-
-            {
-                auto &header_style = static_cast<UI::LinearBox *>(block->GetHeader())->GetStyleOverride();
-                UI::UIBrush header_bg;
-                header_bg._type = UI::EUIBrushType::kColor;
-                header_bg._tint = Color(0.055f, 0.06f, 0.075f, 1.0f);
-                header_style.SetBackground(header_bg);
-            }
+            auto block = _vb->AddChild<UI::CollapsibleView>(info._display_name);
+            block->SetStyleId("Editor.SectionHeader");
+            block->GetSlotAs<UI::LinearSlot>().Margin(UI::Padding(0.0f, 2.0f, 0.0f, 2.0f))
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
 
             if (auto *header_box = static_cast<UI::LinearBox *>(block->GetHeader()))
             {
                 if (auto *title_widget = header_box->ChildAt(0))
                     title_widget->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
 
+                auto *disclosure = header_box->AddChild<ComponentDisclosureButton>(block);
+                disclosure->GetSlotAs<UI::LinearSlot>()
+                    .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({18.0f, 24.0f});
+                header_box->MoveChild(disclosure, 0u);
+
                 if (_selected_entities.size() == 1 && info._is_enableable && info._is_enabled && info._set_enabled)
                 {
                     auto *enabled_checkbox = header_box->AddChild<UI::CheckBox>();
+                    enabled_checkbox->SetSwitchAppearance(true);
                     enabled_checkbox->SetChecked(info._is_enabled(SceneMgr::Get().ActiveScene()->GetRegister(), entity));
                     enabled_checkbox->GetSlotAs<UI::LinearSlot>()
-                            .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-                            .Size({UI::CollapsibleView::s_header_height, UI::CollapsibleView::s_header_height});
+                        .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                        .Size({30.0f, UI::CollapsibleView::s_header_height});
                     enabled_checkbox->_on_click += [&info, entity](bool checked)
                     {
                         auto *scene = SceneMgr::Get().ActiveScene();
@@ -85,28 +113,39 @@ namespace Ailu
             if (allow_remove && info._allow_remove)
             {
                 auto *header_box = static_cast<UI::LinearBox *>(block->GetHeader());
-                auto *remove_btn = header_box->AddChild<UI::Button>();
-                remove_btn->SetText("X");
+                auto *remove_btn = header_box->AddChild<EditorIconButton>(EEditorIcon::More);
+                remove_btn->Name("ComponentActions");
+                remove_btn->SetStyleId("Editor.IconButton");
                 remove_btn->GetSlotAs<UI::LinearSlot>()
-                        .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-                        .Size({UI::CollapsibleView::s_header_height, UI::CollapsibleView::s_header_height});
-
-                remove_btn->OnMouseClick() += [this, &info, frame, entity](UI::UIEvent &e)
+                    .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                    .Size({30.0f, UI::CollapsibleView::s_header_height});
+                remove_btn->OnMouseClick() += [this, &info, block, entity](UI::UIEvent &e)
                 {
-                    if (entity != ECS::kInvalidEntity)
+                    auto *scene = SceneMgr::Get().ActiveScene();
+                    const auto selection_revision = Selection::Revision();
+                    const auto structure_revision = scene->StructureRevision();
+                    Vector<PopupMenuAction> actions;
+                    actions.push_back({"Remove Component", [this, &info, block, entity, scene, selection_revision, structure_revision]()
                     {
-                        auto *scene = SceneMgr::Get().ActiveScene();
-                        if (scene != nullptr && info._remove_component)
+                        if (SceneMgr::Get().ActiveScene() != scene || Selection::Revision() != selection_revision ||
+                            scene->StructureRevision() != structure_revision)
+                            return;
+                        if (entity != ECS::kInvalidEntity)
                         {
-                            info._remove_component(scene->GetRegister(), entity);
-                            scene->MarkStructureChanged();
+                            auto *scene = SceneMgr::Get().ActiveScene();
+                            if (scene != nullptr && info._remove_component)
+                            {
+                                info._remove_component(scene->GetRegister(), entity);
+                                scene->MarkStructureChanged();
+                            }
+                            _needs_rebuild = true;
                         }
-                        _needs_rebuild = true;
-                    }
-                    else
-                    {
-                        _vb->RemoveChild(frame);
-                    }
+                        else
+                        {
+                            _vb->RemoveChild(block);
+                        }
+                    }, true});
+                    EditorPopup::ShowActionMenuAt(e._mouse_position, actions);
                     e._is_handled = true;
                 };
             }
@@ -128,6 +167,7 @@ namespace Ailu
             };
             context._component_info = &info;
             context._content = static_cast<UI::VerticalBox *>(block->GetContent()->AddChild<UI::VerticalBox>());
+            context._content->SetPadding(UI::Padding(0.0f));
             context._request_rebuild = [this]()
             {
                 _needs_rebuild = true;
@@ -135,20 +175,21 @@ namespace Ailu
             return context;
         }
 
-        ObjectDetail::ObjectDetail() : DockWindow("Object Detail")
+        ObjectDetail::ObjectDetail() : DockWindow("Object Detail"), _icon_atlas(LoadEditorIconAtlas())
         {
-            _root = _content_root->AddChild<UI::ScrollView>();
+            auto *root_layout = _content_root->AddChild<UI::VerticalBox>();
+            root_layout->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            _root = root_layout->AddChild<UI::ScrollView>();
             _root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _vb = _root->AddChild<UI::VerticalBox>();
-            _vb->SetPadding(UI::Padding(4.0f, 6.0f, 0.0f, 0.0f));
+            _vb->SetPadding(UI::Padding(8.0f, 6.0f, 8.0f, 8.0f));
             _vb->InvalidateLayout();
             auto name_row = _vb->AddChild<UI::HorizontalBox>();
-            _name_text = name_row->AddChild<UI::Text>("Name");
-            _name_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
             _entity_enabled_checkbox = name_row->AddChild<UI::CheckBox>();
+            _entity_enabled_checkbox->SetSwitchAppearance(true);
             _entity_enabled_checkbox->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-                    .Size({UI::CollapsibleView::s_header_height, UI::CollapsibleView::s_header_height});
+                    .Size({30.0f, UI::CollapsibleView::s_header_height});
             _entity_enabled_checkbox->_on_click += [this](bool checked)
             {
                 auto *scene = SceneMgr::Get().ActiveScene();
@@ -156,12 +197,16 @@ namespace Ailu
                     scene->IsValidEntity(_selected_entity))
                     scene->SetEntityEnabled(_selected_entity, checked);
             };
-            _add_component_button = name_row->AddChild<UI::Button>();
-            _add_component_button->SetText("+");
+            _name_text = name_row->AddChild<UI::Text>("Name");
+            _name_text->SetFontRole(UI::EUIFontRole::kEmphasis);
+            ApplyEditorTextColor(_name_text);
+            _name_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            _add_component_button = root_layout->AddChild<EditorIconButton>(EEditorIcon::Plus, "Add Component");
+            _add_component_button->SetStyleId("Editor.AddComponent");
             _single_entity_buttons.push_back(_add_component_button);
             _add_component_button->GetSlotAs<UI::LinearSlot>()
-                    .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
-                    .Size({UI::CollapsibleView::s_header_height, UI::CollapsibleView::s_header_height});
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({0.0f, 28.0f}).Margin(UI::Padding(12.0f, 8.0f, 12.0f, 10.0f));
             _add_component_button->OnMouseClick() += [this](UI::UIEvent &e)
             {
                 ShowAddComponentPopup(e._current_target);
@@ -169,10 +214,13 @@ namespace Ailu
             };
             auto *unpack_button = name_row->AddChild<UI::Button>();
             unpack_button->SetText("Unpack");
+            ApplyEditorButtonStyle(unpack_button);
             _single_entity_buttons.push_back(unpack_button);
+            _prefab_buttons.push_back(unpack_button);
+            unpack_button->SetVisibility(UI::EVisibility::kCollapsed);
             unpack_button->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFixed)
-                    .Size({64.0f, UI::CollapsibleView::s_header_height});
+                    .Size({52.0f, UI::CollapsibleView::s_header_height});
             unpack_button->OnMouseClick() += [this](UI::UIEvent &e)
             {
                 auto *scene = SceneMgr::Get().ActiveScene();
@@ -185,10 +233,13 @@ namespace Ailu
             {
                 auto *button = name_row->AddChild<UI::Button>();
                 button->SetText(String(text));
+                ApplyEditorButtonStyle(button);
                 _single_entity_buttons.push_back(button);
+                _prefab_buttons.push_back(button);
+                button->SetVisibility(UI::EVisibility::kCollapsed);
                 button->GetSlotAs<UI::LinearSlot>()
                         .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFixed)
-                        .Size({64.0f, UI::CollapsibleView::s_header_height});
+                        .Size({52.0f, UI::CollapsibleView::s_header_height});
                 button->OnMouseClick() += [this, action = std::forward<decltype(action)>(action)](UI::UIEvent &e)
                 {
                     auto *scene = SceneMgr::Get().ActiveScene();
@@ -216,10 +267,13 @@ namespace Ailu
             };
             auto *refresh_button = name_row->AddChild<UI::Button>();
             refresh_button->SetText("Refresh");
+            ApplyEditorButtonStyle(refresh_button);
             _single_entity_buttons.push_back(refresh_button);
+            _prefab_buttons.push_back(refresh_button);
+            refresh_button->SetVisibility(UI::EVisibility::kCollapsed);
             refresh_button->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFixed)
-                    .Size({64.0f, UI::CollapsibleView::s_header_height});
+                    .Size({52.0f, UI::CollapsibleView::s_header_height});
             refresh_button->OnMouseClick() += [this](UI::UIEvent &e)
             {
                 if (auto *scene = SceneMgr::Get().ActiveScene(); _selected_entities.size() == 1 && scene != nullptr &&
@@ -319,8 +373,7 @@ namespace Ailu
             {
                 if (entry._block != nullptr)
                 {
-                    UI::UIElement *frame = entry._block->GetParent();
-                    _vb->RemoveChild(frame != nullptr ? frame : entry._block);
+                    _vb->RemoveChild(entry._block);
                 }
             }
             _component_entries.clear();
@@ -341,7 +394,16 @@ namespace Ailu
             if (entry._custom_editor != nullptr)
             {
                 auto context = BuildContext(info, entry._block);
-                entry._custom_editor->Build(context);
+                auto *tag_editor = dynamic_cast<TagComponentEditor *>(entry._custom_editor.get());
+                if (_selected_entities.size() == 1 && tag_editor != nullptr)
+                {
+                    entry._block->GetHeader()->SetVisibility(UI::EVisibility::kCollapsed);
+                    entry._block->SetStyleId("Editor.ObjectMetadata");
+                    _vb->MoveChild(entry._block, 1u);
+                    tag_editor->BuildCompact(context);
+                }
+                else
+                    entry._custom_editor->Build(context);
             }
             else if (info._reflection_type != nullptr)
             {
@@ -362,6 +424,7 @@ namespace Ailu
                 }
             }
 
+            ApplyEditorPropertyStyles(entry._block->GetContent());
             _component_entries.emplace_back(std::move(entry));
         }
 
@@ -393,6 +456,16 @@ namespace Ailu
         void ObjectDetail::Update(f32 dt)
         {
             DockWindow::Update(dt);
+            _content_widget->SetTextureCacheStaticImage(_icon_atlas);
+            if (auto *theme = UIManager::Get() != nullptr ? UIManager::Get()->GetTheme() : nullptr;
+                theme != nullptr && theme->Revision() != _observed_theme_revision)
+            {
+                _observed_theme_revision = theme->Revision();
+                ApplyEditorTextColor(_name_text, _selected_entities.empty());
+                for (ObjectDetailComponentEntry &entry : _component_entries)
+                    if (entry._block != nullptr)
+                        ApplyEditorPropertyStyles(entry._block->GetContent());
+            }
 
             auto *scene = SceneMgr::Get().ActiveScene();
             Vector<ECS::Entity> entities;
@@ -405,6 +478,17 @@ namespace Ailu
             _entity_enabled_checkbox->SetInteractiveEnabled(single_selection);
             for (auto *button : _single_entity_buttons)
                 button->SetInteractiveEnabled(single_selection);
+            bool selected_prefab_root = false;
+            if (single_selection && scene != nullptr)
+            {
+                const Guid *selected_guid = scene->FindEntityGuid(selected);
+                if (selected_guid != nullptr)
+                    selected_prefab_root = std::any_of(scene->PrefabInstances().begin(), scene->PrefabInstances().end(),
+                        [selected_guid](const SceneManagement::PrefabInstance &instance)
+                        { return instance._root_entity == *selected_guid && !instance._prefab_asset.IsEmpty(); });
+            }
+            for (auto *button : _prefab_buttons)
+                button->SetVisibility(selected_prefab_root ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
             if (selected == ECS::kInvalidEntity)
             {
                 if (!_selected_entities.empty())

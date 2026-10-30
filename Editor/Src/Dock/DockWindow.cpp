@@ -1,6 +1,8 @@
-#include "Dock/DockWindow.h"
+﻿#include "Dock/DockWindow.h"
 #include "Common/EditorStyle.h"
+#include "Common/EditorIconButton.h"
 #include "Dock/DockManager.h"
+#include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Profiler.h"
@@ -20,6 +22,52 @@ namespace Ailu
     {
         namespace
         {
+            // A flat accent is a solid 2px rule, rather than an antialiased SDF border.
+            class DockTabHeader final : public UI::HorizontalBox
+            {
+            public:
+                bool _active = false;
+                bool _workspace = false;
+            protected:
+                void RenderImpl(UI::UIRenderer &renderer) override
+                {
+                    for (const auto &child : _children) child->Render(renderer);
+                    if (!_active) return;
+                    UI::UIBrush brush;
+                    brush._type = UI::EUIBrushType::kColor;
+                    brush._tint = g_editor_style._window_focus_border_color;
+                    Vector4f line = _arrange_rect;
+                    if (!_workspace) line.y += std::max(0.0f, line.w - 2.0f);
+                    line.w = 2.0f;
+                    renderer.DrawQuad(line, _matrix, brush);
+                }
+            };
+
+            class DockPanelHeader final : public UI::HorizontalBox
+            {
+            private:
+                void RenderImpl(UI::UIRenderer &renderer) override
+                {
+                    for (const auto &child : _children) child->Render(renderer);
+                    if (_children.empty() || g_editor_style._window_title_height < 30.0f) return;
+                    const Vector4f title_rect = _children[0]->GetArrangeRect();
+                    UI::UIBrush accent;
+                    accent._type = UI::EUIBrushType::kColor;
+                    accent._tint = g_editor_style._window_focus_border_color;
+                    renderer.DrawQuad({_arrange_rect.x + 32.0f, _arrange_rect.y + _arrange_rect.w - 2.0f, title_rect.z, 2.0f}, _matrix, accent);
+                    DrawEditorIcon(renderer, _atlas.get(), EEditorIcon::Grip,
+                                   {_arrange_rect.x + 14.0f, _arrange_rect.y + (_arrange_rect.w - 14.0f) * 0.5f, 14.0f, 14.0f},
+                                   _matrix, g_editor_style._tab_text_color);
+                }
+                Ref<Render::Texture2D> _atlas = LoadEditorIconAtlas();
+            };
+
+            Color DockFrameBorder(bool is_focused)
+            {
+                return is_focused && g_editor_style._highlight_focused_window_border
+                    ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color;
+            }
+
             Vector4f TopRadius(f32 radius)
             {
                 return Vector4f(radius, radius, 0.0f, 0.0f);
@@ -73,8 +121,8 @@ namespace Ailu
                 const Vector4f close_radius = Vector4f(0.0f, radius, 0.0f, 0.0f);
                 auto &style = button->GetStyleOverride();
                 style._normal = make_visual(Colors::kTransparent, g_editor_style._window_title_text_color, close_radius);
-                style._hovered = make_visual(Color(0.30f, 0.33f, 0.38f, 1.0f), g_editor_style._tab_active_text_color, close_radius);
-                style._pressed = make_visual(Color(0.22f, 0.24f, 0.28f, 1.0f), g_editor_style._tab_active_text_color, close_radius);
+                style._hovered = make_visual(g_editor_style._tab_hover_bg_color, g_editor_style._tab_active_text_color, close_radius);
+                style._pressed = make_visual(g_editor_style._tab_active_bg_color, g_editor_style._tab_active_text_color, close_radius);
                 style._focused = style._hovered;
                 style._disabled = make_visual(Colors::kTransparent, Color(0.45f, 0.48f, 0.54f, 1.0f), close_radius);
                 style._padding = UI::Padding(0.0f);
@@ -114,6 +162,17 @@ namespace Ailu
                 resize_dir |= 8;// 下
             return resize_dir;
         }
+        f32 DockWindow::ContentOffset(f32 title_height)
+        {
+            return std::max(0.0f, title_height - g_editor_style._title_content_overlap);
+        }
+
+        f32 DockWindow::TitleContentOffset() const
+        {
+            return (_is_title_bar_visible || !_is_expand_content_when_title_hidden)
+                ? ContentOffset(_is_title_bar_visible ? g_editor_style._window_title_height : _host_title_height) : 0.0f;
+        }
+
         DockWindow::DockWindow() : DockWindow("noname")
         {
         }
@@ -128,20 +187,31 @@ namespace Ailu
             if (enable_widget_texture_cache)
                 _title_widget->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
             auto c = MakeRef<UI::Canvas>();
-            c->GetSlot()->Size(Vector2f(size.x, kTitleBarHeight));
+            c->GetSlot()->Size(Vector2f(size.x, g_editor_style._window_title_height));
             _title_bar_root = c->AddChild<UI::Border>();
-            _title_bar_root->GetSlotAs<UI::CanvasSlot>().Size(Vector2f(size.x, kTitleBarHeight));
+            _title_bar_root->GetSlotAs<UI::CanvasSlot>().Size(Vector2f(size.x, g_editor_style._window_title_height));
             _title_bar_root->Thickness({1.0f, 1.0f, 1.0f, 0.0f});
             // The theme's generic Border style has a uniform border. Override the shared edge explicitly so
             // the title bar and content meet without an extra one-pixel border/padding gap.
             _title_bar_root->GetStyleOverride().SetBorderWidth({1.0f, 1.0f, 1.0f, 0.0f});
             ApplyDockBorderStyle(_title_bar_root, g_editor_style._window_title_bar_color, g_editor_style._window_border_color,
                                  TopRadius(g_editor_style._window_corner_radius));
-            auto hb = _title_bar_root->AddChild<UI::HorizontalBox>();
+            auto hb = _title_bar_root->AddChild<DockPanelHeader>();
             hb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            hb->OnMouseDown() += [this](UI::UIEvent &e)
+            {
+                if (e._mouse_position.x < e._current_target->GetArrangeRect().x + 32.0f) SetFocus(true);
+            };
+            hb->OnMouseMove() += [this](UI::UIEvent &e)
+            {
+                if (e._current_target->IsPressed() && e._mouse_position.x < e._current_target->GetArrangeRect().x + 32.0f)
+                    DockManager::Get().BeginFloatWindow(this);
+            };
             _title = hb->AddChild<UI::Text>();
             _title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill);
-            _title->FontSize(kTitleBarHeight * 0.7f);
+            _title->GetSlotAs<UI::LinearSlot>().Margin(UI::Padding(32.0f, 0.0f, 0.0f, 0.0f));
+            _title->FontSize(12.0f);
+            _title->SetFontRole(UI::EUIFontRole::kEmphasis);
             _title->_color = g_editor_style._window_title_text_color;
             _title->OnMouseDown() += [&](UI::UIEvent &e)
             {
@@ -157,7 +227,7 @@ namespace Ailu
             _title_drag_area->_bg_color = g_editor_style._window_title_bar_color;
             _title_drag_area->GetStyleOverride().SetBorderWidth(0.0f);
             ApplyDockBorderStyle(_title_drag_area, g_editor_style._window_title_bar_color, Colors::kTransparent, Vector4f::kZero);
-            _title_drag_area->GetSlotAs<UI::LinearSlot>().Size({300.0f, kTitleBarHeight}).SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            _title_drag_area->GetSlotAs<UI::LinearSlot>().Size({300.0f, g_editor_style._window_title_height}).SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _title_drag_area->OnMouseDown() += [&](UI::UIEvent &e)
             {
                 _is_dragging = true;
@@ -182,9 +252,29 @@ namespace Ailu
             };
             //_title_drag_area->SetVisible(false);
 
-            _btn_close = hb->AddChild<UI::Button>();
-            _btn_close->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({kTitleBarHeight, kTitleBarHeight});
-            _btn_close->SetText("x");
+            _title_actions = hb->AddChild<UI::HorizontalBox>();
+            _title_actions->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill);
+            _title_actions->SetVisibility(UI::EVisibility::kCollapsed);
+            // Header controls own their mouse gesture; it must not arm the surrounding dock drag handlers.
+            _title_actions->OnMouseDown() += [](UI::UIEvent &event) { event._is_handled = true; };
+            _title_actions->OnMouseMove() += [](UI::UIEvent &event) { event._is_handled = true; };
+
+            _btn_workspace = hb->AddChild<EditorIconButton>(EEditorIcon::Expand);
+            _btn_workspace->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                    .Size({22.0f, 22.0f})
+                    .CrossAlignment(UI::EAlignment::kCenter);
+            ConfigureDockCloseButton(_btn_workspace, g_editor_style._window_corner_radius);
+            _btn_workspace->OnMouseClick() += [this](UI::UIEvent &e)
+            {
+                e._is_handled = true;
+                auto &dock_mgr = DockManager::Get();
+                if (dock_mgr.IsWorkspaceWindow(this))
+                    dock_mgr.RestoreFromWorkspace(this);
+                else
+                    dock_mgr.OpenInWorkspace(this);
+            };
+            _btn_close = hb->AddChild<EditorIconButton>(EEditorIcon::Close);
+            _btn_close->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({22.0f, 22.0f});
             ConfigureDockCloseButton(_btn_close, g_editor_style._window_corner_radius);
             _btn_close->OnMouseClick() += [this](UI::UIEvent &e)
             {
@@ -196,7 +286,7 @@ namespace Ailu
             _content_widget = MakeRef<UI::Widget>();
             if (enable_widget_texture_cache && (title == "WorldOutline" || title == "Object Detail" || title == "Asset Browser"))
                 _content_widget->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
-            const f32 initial_content_offset_y = kTitleBarHeight - kTitleContentOverlap;
+            const f32 initial_content_offset_y = ContentOffset(g_editor_style._window_title_height);
             _content_widget->SetPosition(_position + Vector2f(0.0f, initial_content_offset_y));
             c = MakeRef<UI::Canvas>();
             c->GetSlot()->Size(Vector2f(size.x, size.y - initial_content_offset_y));
@@ -242,6 +332,12 @@ namespace Ailu
             }
         }
 
+        void DockWindow::SetHeaderActionsVisible(bool visible)
+        {
+            _title_actions->SetVisibility(visible ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+            _title_drag_area->SetVisibility(UI::EVisibility::kVisible);
+        }
+
         void DockWindow::RequestClose()
         {
             DockManager::Get().RequestRemoveDock(this);
@@ -256,23 +352,36 @@ namespace Ailu
         }
         void DockWindow::Update(f32 dt)
         {
+            const f32 title_height = g_editor_style._window_title_height;
+            const f32 content_offset = TitleContentOffset();
+            if (_layout_title_height != title_height || _layout_content_offset != content_offset)
+            {
+                _on_size_change_delegate.Invoke(_size);
+                _layout_title_height = title_height;
+                _layout_content_offset = content_offset;
+                _is_dirty = true;
+            }
             if (_is_dirty)
             {
-                const f32 content_offset_y = (_is_title_bar_visible || !_is_expand_content_when_title_hidden)
-                                                 ? kTitleBarHeight - kTitleContentOverlap
-                                                 : 0.0f;
+                const f32 content_offset_y = content_offset;
                 const f32 content_height = std::max(0.0f, _size.y - content_offset_y);
                 _title_widget->SetPosition(_position);
-                _title_widget->SetSize({_size.x, kTitleBarHeight});
-                _title_widget->Root()->GetSlot()->Size(Vector2f(_size.x, kTitleBarHeight));
-                _title_bar_root->GetSlotAs<UI::CanvasSlot>().Size(Vector2f(_size.x, kTitleBarHeight));
+                _title_widget->SetSize({_size.x, g_editor_style._window_title_height});
+                _title_widget->Root()->GetSlot()->Size(Vector2f(_size.x, g_editor_style._window_title_height));
+                _title_bar_root->GetSlotAs<UI::CanvasSlot>().Size(Vector2f(_size.x, g_editor_style._window_title_height));
                 _title_bar_root->GetChildren()[0]->GetSlot()->Size(_title_bar_root->GetSlot()->_size);
                 {
                     auto s = _title->GetSlot()->_size;
-                    s.y = kTitleBarHeight;
+                    s.y = g_editor_style._window_title_height;
                     _title->GetSlot()->Size(s);
                 }
-                _btn_close->GetSlot()->Size(Vector2f(kTitleBarHeight, kTitleBarHeight));
+                _btn_close->GetSlot()->Size(Vector2f(22.0f, 22.0f));
+                if (_btn_workspace)
+                {
+                    _btn_workspace->GetSlot()->Size(Vector2f(22.0f, 22.0f));
+                    const bool can_promote = _content_widget->Parent() == Application::Get().GetWindowPtr();
+                    _btn_workspace->SetVisible(can_promote);
+                }
                 _content_widget->SetPosition(_position + Vector2f(0.0f, content_offset_y));
                 _content_widget->SetSize({_size.x, content_height});
                 _content_widget->Root()->GetSlot()->Size(Vector2f(_size.x, content_height));
@@ -308,16 +417,16 @@ namespace Ailu
             const bool is_focused = DockManager::Get().IsFocused(this);
             title_style_changed |= SetColorIfChanged(_title_bar_root->_bg_color, g_editor_style._window_title_bar_color);
             title_style_changed |= SetColorIfChanged(_title_drag_area->_bg_color, g_editor_style._window_title_bar_color);
-            title_style_changed |= SetColorIfChanged(_title_bar_root->_border_color, is_focused ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color);
-            content_style_changed |= SetColorIfChanged(_content_root->_border_color, is_focused ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color);
+            title_style_changed |= SetColorIfChanged(_title_bar_root->_border_color, DockFrameBorder(is_focused));
+            content_style_changed |= SetColorIfChanged(_content_root->_border_color, DockFrameBorder(is_focused));
             content_style_changed |= SetColorIfChanged(_content_root->_bg_color, g_editor_style._window_bg_color);
             title_style_changed |= ApplyDockBorderStyle(_title_bar_root, g_editor_style._window_title_bar_color,
-                                                        is_focused ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color,
+                                                        DockFrameBorder(is_focused),
                                                         TopRadius(g_editor_style._window_corner_radius));
             title_style_changed |= ApplyDockBorderStyle(_title_drag_area, g_editor_style._window_title_bar_color,
                                                         Colors::kTransparent, Vector4f::kZero);
             content_style_changed |= ApplyDockBorderStyle(_content_root, g_editor_style._window_bg_color,
-                                                          is_focused ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color,
+                                                          DockFrameBorder(is_focused),
                                                           BottomRadius(g_editor_style._window_corner_radius));
             if (SetColorIfChanged(_title->_color, g_editor_style._window_title_text_color))
                 _title->InvalidatePaint();
@@ -470,9 +579,14 @@ namespace Ailu
 #pragma endregion
 
 #pragma region DockTab
+        f32 DockTab::TitleHeight() const
+        {
+            return (_flags & EDockWindowFlag::kKeepTabBar) != 0u ? g_editor_style._workspace_tab_height : g_editor_style._panel_tab_height;
+        }
+
         DockTab::DockTab()
         {
-            _size = {400.0f, DockWindow::kTitleBarHeight};
+            _size = {400.0f, TitleHeight()};
             _tab_bar = MakeRef<UI::Widget>();
             _tab_bar->SetUpdateMode(UI::EWidgetUpdateMode::kOnDemand);
             if (const char *cache_override = std::getenv("AILU_EDITOR_UI_TEXTURE_CACHE");
@@ -492,16 +606,17 @@ namespace Ailu
                                  TopRadius(g_editor_style._window_corner_radius));
             _tab_root->GetSlotAs<UI::CanvasSlot>().Size(_size);
             _tab_hb = _tab_root->AddChild<UI::HorizontalBox>();
+            _tab_hb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             {
                 auto s = _tab_hb->GetSlot()->_size;
-                s.y = DockWindow::kTitleBarHeight;
+                s.y = TitleHeight();
                 _tab_hb->GetSlot()->Size(s);
             }
             //标签区
             _tab_titles = _tab_hb->AddChild<UI::HorizontalBox>();
             {
                 auto s = _tab_titles->GetSlot()->_size;
-                s.y = DockWindow::kTitleBarHeight;
+                s.y = TitleHeight();
                 _tab_titles->GetSlot()->Size(s);
             }
             _tab_titles->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill);
@@ -511,21 +626,60 @@ namespace Ailu
             _drag_area->_bg_color = g_editor_style._window_title_bar_color;
             _drag_area->GetStyleOverride().SetBorderWidth(0.0f);
             ApplyDockBorderStyle(_drag_area, g_editor_style._window_title_bar_color, Colors::kTransparent, Vector4f::kZero);
-            _drag_area->GetSlotAs<UI::LinearSlot>().Size({300.0f, DockWindow::kTitleBarHeight})
+            _drag_area->GetSlotAs<UI::LinearSlot>().Size({300.0f, TitleHeight()})
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed);
             _drag_area->SetVisible(false);
+            _workspace_hint = _drag_area->AddChild<UI::Text>("Drag a window here to open it full-size");
+            _workspace_hint->SetFontRole(UI::EUIFontRole::kMonospace);
+            _workspace_hint->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).CrossAlignment(UI::EAlignment::kCenter);
+            _workspace_hint->FontSize(11.0f);
+            _workspace_hint->_horizontal_align = UI::EAlignment::kRight;
+            _workspace_hint->SetPadding(UI::Padding(12.0f, 0.0f, 10.0f, 0.0f));
+            _btn_reset_layout = _tab_hb->AddChild<UI::Button>("Reset Layout");
+            _btn_reset_layout->Name("WorkspaceResetLayout");
+            if (auto *theme = UI::UIManager::Get()->GetTheme();
+                theme != nullptr && theme->FindButtonStyle("Editor.ToolbarButtonOutlined") != nullptr)
+                _btn_reset_layout->SetStyleId("Editor.ToolbarButtonOutlined");
+            else
+                _btn_reset_layout->SetStyleId("Editor.ToolbarButton");
+            _btn_reset_layout->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({100.0f, 26.0f})
+                .CrossAlignment(UI::EAlignment::kCenter).Margin(UI::Padding(0.0f, 0.0f, 10.0f, 0.0f));
+            _btn_reset_layout->SetVisibility(UI::EVisibility::kCollapsed);
+            _btn_reset_layout->OnMouseClick() += [](UI::UIEvent &event)
+            {
+                event._is_handled = true;
+                DockManager::Get().RequestResetDefaultLayout();
+            };
             _drag_area->OnMouseDown() += [this](UI::UIEvent &e)
             {
                 if (auto *primary_window = ActivePrimaryWindow())
                     primary_window->SetFocus(true);
             };
             //右侧按钮
-            _btn_close = _tab_hb->AddChild<UI::Button>();
-            _btn_close->GetSlotAs<UI::LinearSlot>().Size({DockWindow::kTitleBarHeight, DockWindow::kTitleBarHeight})
+            _btn_workspace = _tab_hb->AddChild<EditorIconButton>(EEditorIcon::Expand);
+            _btn_workspace->GetSlotAs<UI::LinearSlot>().Size({22.0f, 22.0f})
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed);
-            _btn_close->SetText("x");
+            ConfigureDockCloseButton(_btn_workspace, g_editor_style._window_corner_radius);
+            _btn_workspace->GetSlotAs<UI::LinearSlot>().CrossAlignment(UI::EAlignment::kCenter);
+            _btn_workspace->OnMouseClick() += [this](UI::UIEvent &e)
+            {
+                e._is_handled = true;
+                if (auto *window = ActivePrimaryWindow())
+                {
+                    auto &dock_mgr = DockManager::Get();
+                    if (dock_mgr.IsWorkspaceWindow(window))
+                        dock_mgr.RestoreFromWorkspace(window);
+                    else
+                        dock_mgr.OpenInWorkspace(window);
+                }
+            };
+            _btn_close = _tab_hb->AddChild<EditorIconButton>(EEditorIcon::Close);
+            _btn_close->GetSlotAs<UI::LinearSlot>().Size({22.0f, 22.0f})
+                    .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed);
             ConfigureDockCloseButton(_btn_close, g_editor_style._window_corner_radius);
-            _btn_close->GetSlotAs<UI::LinearSlot>().CrossAlignment(UI::EAlignment::kRight);
+            _btn_close->GetSlotAs<UI::LinearSlot>().CrossAlignment(UI::EAlignment::kCenter);
             _btn_close->OnMouseClick() += [this](UI::UIEvent &e)
             {
                 LOG_INFO("DockTab close...");
@@ -564,17 +718,28 @@ namespace Ailu
             f32 max_width = 0.0f;
             for (const auto &tab: _tabs)
                 max_width = std::max(max_width, tab->Size().x);
-            _tab_root->GetSlotAs<UI::CanvasSlot>().Size({max_width, DockWindow::kTitleBarHeight});
+            _tab_root->GetSlotAs<UI::CanvasSlot>().Size({max_width, TitleHeight()});
+            item->SetHostTitleHeight(TitleHeight());
             item->SetRect({_position.x, _position.y, _size.x, _size.y});
             item->SetTabActive(false);
+            AddTabTitleWidget(item);
+            OnActiveTabChanged(static_cast<i32>(_tabs.size() - 1u));
+            return true;
+        }
+
+        void DockTab::AddTabTitleWidget(const Ref<IDockTabItem> &item)
+        {
             auto bg = _tab_titles->AddChild<UI::Border>();
             bg->_bg_color = g_editor_style._tab_bg_color;
             bg->_border_color = Colors::kTransparent;
             bg->GetStyleOverride().SetBorderWidth(0.0f);
             ApplyDockBorderStyle(bg, g_editor_style._tab_bg_color, Colors::kTransparent, Vector4f(4.0f, 4.0f, 0.0f, 0.0f));
-            const f32 tab_width = std::max(80.0f, UI::UIRenderer::Get()->CalculateTextSize(item->GetTitle()).x + DockWindow::kTitleBarHeight * 1.5f);
-            bg->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill).Size({tab_width, DockWindow::kTitleBarHeight});
-            auto *title = bg->AddChild<UI::Text>();
+            const f32 tab_width = std::max(80.0f, UI::UIRenderer::Get()->CalculateTextSize(item->GetTitle()).x + TitleHeight() * 1.5f);
+            bg->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill).Size({tab_width, TitleHeight()});
+            auto *header = bg->AddChild<DockTabHeader>();
+            header->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            auto *title = header->AddChild<UI::Text>();
+            title->SetFontRole(UI::EUIFontRole::kEmphasis);
             title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kFill);
             title->SetPadding(UI::Padding(5.0f, 0.0f, 5.0f, 0.0f));
             title->_color = g_editor_style._tab_text_color;
@@ -593,7 +758,7 @@ namespace Ailu
                 OnActiveTabChanged(new_index);
                 if (auto *primary_window = ActivePrimaryWindow())
                     primary_window->SetFocus(true);
-            }; 
+            };
             bg->OnMouseMove() += [&](UI::UIEvent &e)
             {
                 if (e._current_target->IsPressed())
@@ -613,7 +778,7 @@ namespace Ailu
                     hovered_bg->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
                     if (!e._current_target->GetChildren().empty())
                     {
-                        e._current_target->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_hover_text_color;
+                        e._current_target->GetChildren()[0]->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_hover_text_color;
                         e._current_target->GetChildren()[0]->InvalidatePaint();
                     }
                 }
@@ -629,13 +794,68 @@ namespace Ailu
                     normal_bg->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
                     if (!e._current_target->GetChildren().empty())
                     {
-                        e._current_target->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_text_color;
+                        e._current_target->GetChildren()[0]->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_text_color;
                         e._current_target->GetChildren()[0]->InvalidatePaint();
                     }
                 }
             };
-            OnActiveTabChanged(static_cast<i32>(_tabs.size() - 1u));
+        }
+
+        void DockTab::RebuildTabTitles()
+        {
+            const Vector<Ref<UI::UIElement>> titles = _tab_titles->GetChildren();
+            for (const auto &child : titles)
+                _tab_titles->RemoveChild(child);
+            for (const auto &item : _tabs)
+                AddTabTitleWidget(item);
+            const i32 active_index = _active_index;
+            _active_index = -1;
+            if (active_index >= 0 && active_index < static_cast<i32>(_tabs.size()))
+                OnActiveTabChanged(active_index);
+        }
+
+        bool DockTab::InsertTab(i32 index, const Ref<DockWindow> &w)
+        {
+            if (!w)
+                return false;
+            const i32 target_index = std::clamp(index, 0, static_cast<i32>(_tabs.size()));
+            if (!AddTab(w))
+                return false;
+            const i32 appended_index = static_cast<i32>(_tabs.size()) - 1;
+            if (target_index == appended_index)
+                return true;
+            Ref<IDockTabItem> item = _tabs[appended_index];
+            _tabs.erase(_tabs.begin() + appended_index);
+            _tabs.insert(_tabs.begin() + target_index, item);
+            _active_index = -1;
+            RebuildTabTitles();
+            OnActiveTabChanged(target_index);
             return true;
+        }
+
+        i32 DockTab::IndexOf(const DockWindow *w) const
+        {
+            for (i32 i = 0; i < static_cast<i32>(_tabs.size()); ++i)
+                if (_tabs[i]->ContainsWindow(const_cast<DockWindow *>(w)))
+                    return i;
+            return -1;
+        }
+
+        i32 DockTab::IndexOf(const IDockTabItem *item) const
+        {
+            for (i32 i = 0; i < static_cast<i32>(_tabs.size()); ++i)
+                if (_tabs[i].get() == item)
+                    return i;
+            return -1;
+        }
+
+        Ref<IDockTabItem> DockTab::RemoveItemAt(i32 index)
+        {
+            if (index < 0 || index >= static_cast<i32>(_tabs.size()))
+                return nullptr;
+            if (index != _active_index)
+                SetActiveIndex(index);
+            return RemoveActiveItem();
         }
 
         bool DockTab::RemoveTab(DockWindow *w)
@@ -738,7 +958,7 @@ namespace Ailu
                                      Vector4f(4.0f, 4.0f, 0.0f, 0.0f));
                 if (!prev_title_bg->GetChildren().empty())
                 {
-                    prev_title_bg->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_text_color;
+                    prev_title_bg->GetChildren()[0]->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_text_color;
                     prev_title_bg->GetChildren()[0]->InvalidatePaint();
                 }
                 prev_title_bg->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
@@ -754,7 +974,7 @@ namespace Ailu
                                  Vector4f(4.0f, 4.0f, 0.0f, 0.0f));
             if (!active_title_bg->GetChildren().empty())
             {
-                active_title_bg->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_active_text_color;
+                active_title_bg->GetChildren()[0]->GetChildren()[0]->As<UI::Text>()->_color = g_editor_style._tab_active_text_color;
                 active_title_bg->GetChildren()[0]->InvalidatePaint();
             }
             active_title_bg->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
@@ -816,6 +1036,17 @@ namespace Ailu
             return UI::UIElement::IsPointInside(pos, _drag_area->GetArrangeRect());
         }
 
+        Vector4f DockTab::DropPreviewRect(f32 desired_width) const
+        {
+            const Vector4f bar_rect = _tab_root->GetArrangeRect();
+            const Vector4f titles_rect = _tab_titles->GetArrangeRect();
+            const f32 start_x = titles_rect.x + titles_rect.z + 4.0f;
+            const f32 end_x = _btn_reset_layout->IsVisible() ? _btn_reset_layout->GetArrangeRect().x - 4.0f :
+                                 _btn_workspace->GetArrangeRect().x - 4.0f;
+            return {start_x, bar_rect.y + 3.0f, std::max(0.0f, std::min(desired_width, end_x - start_x)),
+                    std::max(0.0f, bar_rect.w - 6.0f)};
+        }
+
         bool DockTab::HoverTabBar(Vector2f pos) const
         {
             return _is_visible && _tab_root != nullptr &&
@@ -851,22 +1082,52 @@ namespace Ailu
         void DockTab::Update(f32 dt)
         {
             PROFILE_BLOCK_CPU("DockTab::Update")
+            const bool is_workspace = (_flags & EDockWindowFlag::kKeepTabBar) != 0u;
+            _btn_reset_layout->SetVisibility(is_workspace ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+            _drag_area->SetVisible(is_workspace);
+            _workspace_hint->SetVisibility(is_workspace && _size.x > 900.0f
+                ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+            if (_workspace_hint->_color != g_editor_style._tab_text_color)
+            {
+                _workspace_hint->_color = g_editor_style._tab_text_color;
+                _workspace_hint->InvalidatePaint();
+            }
             _tab_bar->SetPosition(_position);
-            _tab_bar->SetSize({_size.x, DockWindow::kTitleBarHeight});
-            _tab_root->GetSlotAs<UI::CanvasSlot>().Size({_size.x, DockWindow::kTitleBarHeight});
+            _tab_bar->SetSize({_size.x, TitleHeight()});
+            _tab_root->GetSlotAs<UI::CanvasSlot>().Size({_size.x, TitleHeight()});
             _tab_hb->GetSlot()->Size(_tab_root->GetSlot()->_size);
+            _tab_titles->GetSlot()->Size({_tab_titles->GetSlot()->_size.x, TitleHeight()});
+            _btn_close->GetSlot()->Size({22.0f, 22.0f});
+            if (_btn_workspace)
+            {
+                _btn_workspace->GetSlot()->Size({34.0f, 22.0f});
+                const bool can_promote = (_flags & EDockWindowFlag::kKeepTabBar) == 0u && !_tabs.empty() &&
+                                         std::dynamic_pointer_cast<DockWindow>(ActiveItem()) != nullptr;
+                if (_btn_workspace->IsVisible() != can_promote)
+                    _btn_workspace->SetVisible(can_promote);
+                if (can_promote)
+                {
+                    auto *active_window = ActivePrimaryWindow();
+                    const String label = active_window != nullptr && DockManager::Get().IsWorkspaceWindow(active_window)
+                                             ? "Rest" : "WS";
+                    if (_btn_workspace->GetText() != label)
+                        _btn_workspace->SetText(label, false);
+                }
+            }
+            const Color bar_background = (_flags & EDockWindowFlag::kKeepTabBar) != 0u
+                ? g_editor_style._tab_bg_color : g_editor_style._window_title_bar_color;
             bool tab_style_changed = false;
             const auto active_item = ActiveItem();
             const bool is_focused = active_item && DockManager::Get().IsTabItemFocused(active_item.get());
             const bool can_close = active_item && active_item->CanClose();
             if (_btn_close->IsVisible() != can_close)
                 _btn_close->SetVisible(can_close);
-            tab_style_changed |= SetColorIfChanged(_tab_root->_bg_color, g_editor_style._window_title_bar_color);
-            tab_style_changed |= SetColorIfChanged(_tab_root->_border_color, is_focused ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color);
-            tab_style_changed |= ApplyDockBorderStyle(_tab_root, g_editor_style._window_title_bar_color,
-                                                      is_focused ? g_editor_style._window_focus_border_color : g_editor_style._window_border_color,
+            tab_style_changed |= SetColorIfChanged(_tab_root->_bg_color, bar_background);
+            tab_style_changed |= SetColorIfChanged(_tab_root->_border_color, DockFrameBorder(is_focused));
+            tab_style_changed |= ApplyDockBorderStyle(_tab_root, bar_background,
+                                                      DockFrameBorder(is_focused),
                                                       TopRadius(g_editor_style._window_corner_radius));
-            tab_style_changed |= ApplyDockBorderStyle(_drag_area, g_editor_style._window_title_bar_color,
+            tab_style_changed |= ApplyDockBorderStyle(_drag_area, bar_background,
                                                       Colors::kTransparent, Vector4f::kZero);
             if (tab_style_changed)
             {
@@ -880,12 +1141,22 @@ namespace Ailu
             {
                 auto *tab_bg = _tab_titles->GetChildren()[i]->As<UI::Border>();
                 const bool is_active = i == _active_index;
-                const Color bg_color = is_active ? g_editor_style._tab_active_bg_color : g_editor_style._tab_bg_color;
-                if (ApplyDockBorderStyle(tab_bg, bg_color, Colors::kTransparent, Vector4f(4.0f, 4.0f, 0.0f, 0.0f)))
+                const Color bg_color = is_active ? g_editor_style._tab_active_bg_color :
+                    (tab_bg->IsHovered() ? g_editor_style._tab_hover_bg_color : g_editor_style._tab_bg_color);
+                const bool workspace = (_flags & EDockWindowFlag::kKeepTabBar) != 0u;
+                auto *header = static_cast<DockTabHeader *>(tab_bg->GetChildren()[0].get());
+                if (header->_active != is_active || header->_workspace != workspace)
+                {
+                    header->_active = is_active;
+                    header->_workspace = workspace;
+                    header->InvalidatePaint();
+                }
+                if (ApplyDockBorderStyle(tab_bg, bg_color, is_active ? g_editor_style._window_focus_border_color : Colors::kTransparent,
+                                         TopRadius(g_editor_style._window_corner_radius)))
                     tab_bg->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
                 if (!tab_bg->GetChildren().empty())
                 {
-                    auto *tab_text = tab_bg->GetChildren()[0]->As<UI::Text>();
+                    auto *tab_text = tab_bg->GetChildren()[0]->GetChildren()[0]->As<UI::Text>();
                     if (SetColorIfChanged(tab_text->_color, is_active ? g_editor_style._tab_active_text_color : g_editor_style._tab_text_color))
                         tab_text->InvalidatePaint();
                 }
@@ -893,6 +1164,7 @@ namespace Ailu
             if (active_item)
             {
                 // Nested tabs can become active without changing their outer node's cached rect.
+                active_item->SetHostTitleHeight(TitleHeight());
                 active_item->SetRect({_position.x, _position.y, _size.x, _size.y});
                 active_item->Update(dt);
             }
@@ -901,7 +1173,10 @@ namespace Ailu
         void DockTab::UpdateLayout()
         {
             if (auto active_item = ActiveItem())
+            {
+                active_item->SetHostTitleHeight(TitleHeight());
                 active_item->SetRect({_position.x, _position.y, _size.x, _size.y});
+            }
         }
 
         void DockTab::TickBackground(f32 dt)

@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Widgets/EditorPreferencesWindow.h"
 
 #include "EditorApp.h"
@@ -69,8 +70,8 @@ namespace Ailu::Editor
     EditorPreferencesWindow::EditorPreferencesWindow()
         : DockWindow("Editor Preferences", Vector2f(760.0f, 620.0f)), _property_panel(MakeScope<ReflectedPropertyPanel>())
     {
-        _theme_path = GetDefaultUIThemePath();
-        _editor_style_path = GetDefaultEditorStylePath();
+        _theme_path = GetActiveUIThemePath();
+        _editor_style_path = GetActiveEditorStylePath();
         LoadFromConfig();
         BuildUI();
     }
@@ -83,6 +84,12 @@ namespace Ailu::Editor
     void EditorPreferencesWindow::Update(f32 dt)
     {
         DockWindow::Update(dt);
+        if (_theme_path != GetActiveUIThemePath() || _editor_style_path != GetActiveEditorStylePath())
+        {
+            _theme_path = GetActiveUIThemePath();
+            _editor_style_path = GetActiveEditorStylePath();
+            RefreshToolbar();
+        }
     }
 
     void EditorPreferencesWindow::BuildUI()
@@ -108,13 +115,11 @@ namespace Ailu::Editor
         apply_button->OnMouseClick() += [this](UI::UIEvent &event) { Apply(); event._is_handled = true; };
         auto *reset_button = add_button("Reset", 72.0f);
         reset_button->OnMouseClick() += [this](UI::UIEvent &event) { ResetDefaults(); event._is_handled = true; };
-        _path_text = toolbar->AddChild<UI::Text>();
-        _path_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
-            .Margin(UI::Padding(8.0f, 0.0f, 0.0f, 0.0f));
         _status_text = toolbar->AddChild<UI::Text>("Saved");
         _status_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
-            .Size(Vector2f(150.0f, 0.0f));
-        _status_text->_horizontal_align = UI::EAlignment::kRight;
+            .Size(Vector2f(150.0f, 0.0f)).Margin(UI::Padding(8.0f, 0.0f, 0.0f, 0.0f));
+        toolbar->AddChild<UI::HorizontalBox>()->GetSlotAs<UI::LinearSlot>()
+            .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         _search_input = toolbar->AddChild<UI::InputBlock>();
         _search_input->SetCommitLogEnabled(false);
         _search_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
@@ -136,7 +141,33 @@ namespace Ailu::Editor
         _page_list->SetPadding(UI::Padding(4.0f));
 
         auto *detail_scroll = _main_split->AddChild<UI::ScrollView>();
-        _details_content = detail_scroll->AddChild<UI::VerticalBox>();
+        auto *details_root = detail_scroll->AddChild<UI::VerticalBox>();
+        details_root->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        _theme_row = details_root->AddChild<UI::HorizontalBox>();
+        _theme_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+            .Size(Vector2f(0.0f, kRowHeight));
+        _theme_row->SetPadding(UI::Padding(8.0f, 0.0f, 8.0f, 0.0f));
+        _theme_row->AddChild<UI::Text>("Theme")->GetSlotAs<UI::LinearSlot>()
+            .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(kLabelWidth, 0.0f));
+        const Vector<String> presets{"Dark", "Light"};
+        _theme_dropdown = _theme_row->AddChild<UI::Dropdown>(presets);
+        _theme_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
+            .Margin(UI::Padding(8.0f, 2.0f, 0.0f, 2.0f));
+        _theme_dropdown->_on_selected_changed += [this, presets](i32 index)
+        {
+            if (index < 0 || index >= static_cast<i32>(presets.size()))
+                return;
+            const bool loaded = ApplyEditorThemePreset(presets[index]);
+            if (loaded)
+            {
+                _theme_path = GetActiveUIThemePath();
+                _editor_style_path = GetActiveEditorStylePath();
+                RebuildDetails();
+            }
+            RefreshToolbar();
+            SetStatus(loaded ? "Theme applied" : "Theme rejected");
+        };
+        _details_content = details_root->AddChild<UI::VerticalBox>();
         _details_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         _details_content->SetPadding(UI::Padding(8.0f));
 
@@ -148,7 +179,7 @@ namespace Ailu::Editor
 
     void EditorPreferencesWindow::AddPageButton(const String &label, EPage page)
     {
-        auto *button = _page_list->AddChild<UI::Button>(label);
+        auto *button = _page_list->AddChild<UI::IconButton>(UI::EUIIcon::None, label);
         button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
             .Size(Vector2f(0.0f, 28.0f)).Margin(UI::Padding(0.0f, 0.0f, 0.0f, 2.0f));
         button->OnMouseClick() += [this, page](UI::UIEvent &event)
@@ -162,9 +193,16 @@ namespace Ailu::Editor
     void EditorPreferencesWindow::SelectPage(EPage page)
     {
         _selected_page = page;
+        const bool show_theme = page == EPage::kUITheme;
+        _theme_row->SetVisible(show_theme);
+        _theme_row->GetSlotAs<UI::LinearSlot>().Size(Vector2f(0.0f, show_theme ? kRowHeight : 0.0f));
         const String page_labels[] = {"Output", "UI Theme", "Editor Style"};
         for (u32 index = 0u; index < _page_buttons.size(); ++index)
-            _page_buttons[index]->SetText(index == static_cast<u32>(page) ? String("> ") + page_labels[index] : page_labels[index], false);
+        {
+            _page_buttons[index]->SetText(page_labels[index], false);
+            static_cast<UI::IconButton *>(_page_buttons[index])->SetIcon(index == static_cast<u32>(page)
+                ? UI::EUIIcon::ChevronRight : UI::EUIIcon::None);
+        }
         RebuildDetails();
         RefreshToolbar();
     }
@@ -202,7 +240,7 @@ namespace Ailu::Editor
         };
         args._on_property_changed = [this](const PropertyInfo &)
         {
-            if (_selected_page == EPage::kUITheme)
+            if (_selected_page != EPage::kOutput)
                 ApplyUIThemeChanges();
             _dirty = true;
             SetStatus("Modified");
@@ -231,10 +269,15 @@ namespace Ailu::Editor
 
     void EditorPreferencesWindow::RefreshToolbar()
     {
-        if (_path_text == nullptr)
+        if (_theme_dropdown == nullptr)
             return;
-        _path_text->SetText(_selected_page == EPage::kOutput ? "Editor/EditorConfig.json" :
-                            (_selected_page == EPage::kUITheme ? _theme_path.string() : _editor_style_path.string()), false);
+        const String &preset = EditorApp::GetEditor()->GetEditorConfig()._theme_preset;
+        const Vector<String> presets{"Dark", "Light"};
+        const auto selected = std::find(presets.begin(), presets.end(), preset);
+        _theme_dropdown->SetSelectedIndex(selected == presets.end() ? -1 : static_cast<i32>(selected - presets.begin()), false);
+        if (selected == presets.end())
+            _theme_dropdown->SetDisplayText(preset);
+
     }
 
     void EditorPreferencesWindow::LoadFromConfig()
@@ -309,7 +352,7 @@ namespace Ailu::Editor
     {
         if (_selected_page == EPage::kOutput)
             ApplyToConfig();
-        else if (_selected_page == EPage::kUITheme)
+        else
             ApplyUIThemeChanges();
         _dirty = false;
         SetStatus("Applied");

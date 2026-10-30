@@ -197,6 +197,7 @@ namespace Ailu
             if (_text != nullptr)
             {
                 _text->FontSize(_resolved_style._font_size, false);
+                _text->SetFontRole(_resolved_style._font_role);
                 if (const UIControlVisual *visual = GetCurrentVisual())
                     _text->_color = visual->_content_color;
             }
@@ -255,7 +256,15 @@ namespace Ailu
         void Button::RenderImpl(UIRenderer &r)
         {
             if (const UIControlVisual *visual = GetCurrentVisual())
+            {
+                // State changes invalidate paint, not style. Resolve the child first, then use this frame's state foreground.
+                if (_text != nullptr)
+                {
+                    _text->EnsureStyleResolved();
+                    _text->_color = visual->_content_color;
+                }
                 r.DrawVisual(_arrange_rect, _matrix, *visual, this);
+            }
             for (auto& c: _children)
                 c->Render(r);
         }
@@ -479,7 +488,7 @@ namespace Ailu
             const f32 local_x = mouse_position.x - aligned_pos.x;
             if (local_x <= 0.0f)
                 return line_start;
-            const f32 line_width = TextRenderer::CalculateTextSize(line_text, _font_size).x;
+            const f32 line_width = TextRenderer::CalculateTextSize(line_text, _font_size, TextRenderer::GetFont(_font_role)).x;
             if (local_x >= line_width)
                 return line_end;
             u32 low = 0u;
@@ -487,7 +496,7 @@ namespace Ailu
             while (low < high)
             {
                 const u32 middle = low + (high - low) / 2u;
-                if (TextRenderer::CalculateTextSize(line_text.substr(0u, middle), _font_size).x < local_x)
+                if (TextRenderer::CalculateTextSize(line_text.substr(0u, middle), _font_size, TextRenderer::GetFont(_font_role)).x < local_x)
                     low = middle + 1u;
                 else
                     high = middle;
@@ -516,9 +525,9 @@ namespace Ailu
                 {
                     const String line_text = _text.substr(line_start, line_end - line_start);
                     const f32 start_x = aligned_position.x + TextRenderer::CalculateTextSize(
-                        line_text.substr(0u, selected_start - line_start), _font_size).x;
+                        line_text.substr(0u, selected_start - line_start), _font_size, TextRenderer::GetFont(_font_role)).x;
                     const f32 end_x = aligned_position.x + TextRenderer::CalculateTextSize(
-                        line_text.substr(0u, selected_end - line_start), _font_size).x;
+                        line_text.substr(0u, selected_end - line_start), _font_size, TextRenderer::GetFont(_font_role)).x;
                     const f32 line_index = static_cast<f32>(std::count(_text.begin(), _text.begin() + line_start, '\n'));
                     r.DrawQuad({start_x, text_top.y + line_index * line_height, end_x - start_x, line_height}, _matrix, selection);
                 }
@@ -527,15 +536,25 @@ namespace Ailu
                 line_start = line_end + 1u;
             }
         }
+        void Text::SetFontRole(EUIFontRole role)
+        {
+            const bool has_override = _style_override.HasOverride(EUIControlVisualOverride::kFontRole);
+            if ((has_override && _style_override._font_role == role) || (!has_override && role == EUIFontRole::kBody)) return;
+            _style_override.SetFontRole(role);
+            InvalidateStyle(EStyleInvalidation::kLayoutAndPaint);
+        }
         void Text::UpdateTextLayout(bool record_dirty_reason)
         {
-            Render::Font *font = TextRenderer::GetDefaultFont();
+            Render::Font *font = TextRenderer::GetFont(_font_role);
             if (font == nullptr)
                 return;
-            if (!_is_text_layout_dirty && _text_layout_font == font && NearbyEqual(_text_layout_font_size, _font_size))
+            const u64 font_revision = TextRenderer::FontRevision();
+            if (!_is_text_layout_dirty && _text_layout_font == font && _text_layout_font_revision == font_revision &&
+                NearbyEqual(_text_layout_font_size, _font_size))
                 return;
             _text_layout_cache = TextRenderer::BuildLayout(_text, Vector2f::kZero, _font_size, font);
             _text_layout_font = font;
+            _text_layout_font_revision = font_revision;
             _text_layout_font_size = _font_size;
             _is_text_layout_dirty = false;
             Vector2f new_size = _text_layout_cache._size;
@@ -563,6 +582,9 @@ namespace Ailu
         void Text::ResolveStyle(const UIStyleContext &context)
         {
             f32 old_font_size = _font_size;
+            const auto old_font_role = _font_role;
+            _font_role = _style_override.HasOverride(EUIControlVisualOverride::kFontRole) ?
+                         _style_override._font_role : EUIFontRole::kBody;
             Color old_color = _color;
             if (context._theme)
             {
@@ -577,7 +599,7 @@ namespace Ailu
             _color = _resolved_visual._content_color;
             if (_style_override.HasOverride(EUIControlVisualOverride::kFontSize))
                 _font_size = _style_override._font_size;
-            if (!NearbyEqual(old_font_size, _font_size))
+            if (!NearbyEqual(old_font_size, _font_size) || old_font_role != _font_role)
                 MarkTextLayoutDirty(false);
             UpdateTextLayout(false);
         }
@@ -636,7 +658,8 @@ namespace Ailu
             // 绘制文字
             UpdateTextLayout(false);
             DrawTextSelection(r, aligned_pos);
-            r.DrawTextLayout(_text_layout_cache, aligned_pos, _matrix, _font_size, _color);
+            r.DrawTextLayout(_text_layout_cache, aligned_pos, _matrix, _font_size, _color, Vector2f::kOne,
+                             TextRenderer::GetFont(_font_role));
         }
 
         void Text::PostDeserialize()
@@ -867,6 +890,33 @@ namespace Ailu
 
         void CheckBox::RenderImpl(UIRenderer &r)
         {
+            if (_switch_appearance)
+            {
+                const f32 width = std::min(26.0f, _content_rect.z);
+                const f32 height = std::min(14.0f, _content_rect.w);
+                const Vector4f track = {_content_rect.x + (_content_rect.z - width) * 0.5f,
+                                       _content_rect.y + (_content_rect.w - height) * 0.5f, width, height};
+                UIControlVisual visual = *GetCurrentVisual();
+                visual._background = _is_checked ? _resolved_style._checked : _resolved_style._disabled_mark;
+                if (!IsInteractiveEnabled())
+                    visual._background = _resolved_style._disabled_mark;
+                else if (IsPressed())
+                    visual._background = _is_checked ? _resolved_style._checked_pressed : _resolved_style._disabled_mark;
+                else if (IsHovered())
+                    visual._background = _is_checked ? _resolved_style._checked_hovered : _resolved_style._disabled_mark;
+                visual._corner_radius = Vector4f(height * 0.5f);
+                visual._border_width = Vector4f::kZero;
+                r.DrawVisual(track, _matrix, visual, this);
+                const f32 diameter = std::max(0.0f, height - 4.0f);
+                const f32 thumb_x = _is_mixed ? (width - diameter) * 0.5f : (_is_checked ? width - diameter - 2.0f : 2.0f);
+                UIBrush thumb;
+                thumb._type = EUIBrushType::kColor;
+                thumb._tint = _resolved_style._mark_color;
+                r.DrawQuad({track.x + thumb_x, track.y + 2.0f, diameter, diameter}, _matrix, thumb, Vector4f(diameter * 0.5f));
+                if (IsFocused())
+                    r.DrawBorder(track, _matrix, Vector4f(1.0f), visual._corner_radius, _resolved_style._focused._border_color);
+                return;
+            }
             if (const UIControlVisual *visual = GetCurrentVisual())
                 r.DrawVisual(_arrange_rect, _matrix, *visual, this);
             const UIBrush *box_brush = &_resolved_style._unchecked;
@@ -898,12 +948,21 @@ namespace Ailu
         Vector2f CheckBox::MeasureDesiredSize()
         {
             EnsureStyleResolved();
-            Vector2f size = _resolved_style._box_size + Vector2f(_padding._l + _padding._r, _padding._t + _padding._b);
+            Vector2f size = (_switch_appearance ? Vector2f(26.0f, 14.0f) : _resolved_style._box_size) +
+                            Vector2f(_padding._l + _padding._r, _padding._t + _padding._b);
             if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
                 size.x = GetSlot()->_size.x;
             if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
                 size.y = GetSlot()->_size.y;
             return size;
+        }
+        void CheckBox::SetSwitchAppearance(bool enabled)
+        {
+            if (_switch_appearance == enabled)
+                return;
+            _switch_appearance = enabled;
+            InvalidateLayout();
+            InvalidatePaint();
         }
         void CheckBox::SetStyleId(const UIStyleId &id)
         {
@@ -1145,6 +1204,7 @@ namespace Ailu
 #pragma region InputBlock
         InputBlock::InputBlock(const String &content) : UIElement("InputBlock")
         {
+            _is_selecting = false;
             _on_focus_gained += [this]()
             {
                 FillCursorOffsetTable();
@@ -1482,6 +1542,8 @@ namespace Ailu
             if (_content == content)
                 return;
             _content = content;
+            _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
+            ClearSelection();
             _is_need_recalc_offset_table = true;
             InvalidateLayout();
             InvalidatePaint();
@@ -1572,7 +1634,10 @@ namespace Ailu
             const f32 font_height = _resolved_style._font_size;
             if (visual)
                 r.DrawVisual(_arrange_rect, _matrix, *visual, this);
-            const auto text_layout = TextRenderer::BuildLayout(_content, Vector2f::kZero, font_height);
+            const bool show_placeholder = _content.empty() && !IsFocused();
+            const auto text_layout = TextRenderer::BuildLayout(show_placeholder ? _placeholder : _content,
+                                                              Vector2f::kZero, font_height,
+                                                              TextRenderer::GetFont(_resolved_style._font_role));
             const Vector4f text_visual_bounds = TextRenderer::CalculateTextVisualBounds(text_layout);
             const f32 visual_height = text_visual_bounds.w > 0.0f ? text_visual_bounds.w : font_height;
             const f32 line_y = _content_rect.y + (_content_rect.w - visual_height) * 0.5f;
@@ -1590,7 +1655,10 @@ namespace Ailu
                 selection._tint = _resolved_style._selection_color;
                 r.DrawQuad({_content_rect.x + start_offset, caret_y, end_offset - start_offset, caret_height}, _matrix, selection);
             }
-            r.DrawTextLayout(text_layout, text_pos, _matrix, font_height, visual ? visual->_content_color : Colors::kWhite);
+            const Color text_color = show_placeholder ? _resolved_style._disabled._content_color :
+                                     (visual ? visual->_content_color : Colors::kWhite);
+            r.DrawTextLayout(text_layout, text_pos, _matrix, font_height, text_color, Vector2f::kOne,
+                             TextRenderer::GetFont(_resolved_style._font_role));
             UIBrush caret;
             caret._tint = Color(_resolved_style._caret_color.x, _resolved_style._caret_color.y, _resolved_style._caret_color.z,
                                 (f32) _cursor_visible);
@@ -1607,6 +1675,7 @@ namespace Ailu
             if (_content.empty())
             {
                 _cursor_offsets = {1.0f};
+                _cursor_pos = _select_start = _select_end = 0u;
                 _text_rect_size = {0.0f,0.0f};
                 _is_numeric = true;
                 _is_need_recalc_offset_table = false;
@@ -1625,13 +1694,15 @@ namespace Ailu
             for (u32 i = 0u; i < _content.size();)
             {
                 i = NextUtf8Boundary(_content, i);
-                Vector2f size = TextRenderer::CalculateTextSize(_content.substr(0u, i), (u16)font_height);
+                Vector2f size = TextRenderer::CalculateTextSize(_content.substr(0u, i), font_height, TextRenderer::GetFont(_resolved_style._font_role));
                 _cursor_offsets.push_back(size.x + 1.0f);
             }
             _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
-            _text_rect_size = TextRenderer::CalculateTextSize(_content, (u16) font_height);
+            _text_rect_size = TextRenderer::CalculateTextSize(_content, font_height, TextRenderer::GetFont(_resolved_style._font_role));
             _is_numeric = StringUtils::IsNumeric(_content);
-            _select_start = _select_end = _cursor_pos;
+            // A style/font metrics refresh must not discard the user's selection.
+            _select_start = ClampUtf8Boundary(_content, _select_start);
+            _select_end = ClampUtf8Boundary(_content, _select_end);
             _is_need_recalc_offset_table = false;
         }
         u32 InputBlock::IndexFromMouseX(f32 x)

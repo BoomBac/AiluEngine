@@ -1,29 +1,146 @@
 {
-    "_window_bg_color": [0.1209, 0.1209, 0.1209, 1.0],
-    "_window_title_bar_color": [0.2523, 0.2183, 0.2697, 1.0],
-    "_window_title_text_color": [0.9063, 0.9258, 0.9545, 1.0],
-    "_window_border_color": [0.5418, 0.5608, 0.5968, 1.0],
-    "_window_focus_border_color": [0.8962, 0.461, 0.8374, 1.0],
-    "_window_corner_radius": 6.0,
-    "_dock_panel_gap": 2.0,
-    "_tab_bg_color": [0.3779, 0.3898, 0.4167, 1.0],
-    "_tab_active_bg_color": [0.4167, 0.43, 0.455, 1.0],
-    "_tab_hover_bg_color": [0.461, 0.4785, 0.5116, 1.0],
-    "_tab_text_color": [0.8432, 0.865, 0.8962, 1.0],
-    "_tab_active_text_color": [0.9639, 0.9731, 0.9863, 1.0],
-    "_tab_hover_text_color": [0.9258, 0.9405, 0.9639, 1.0],
-    "_tab_border_color": [0.5418, 0.5608, 0.5968, 1.0],
-    "_splitter_color": [0.5924, 0.5924, 0.6097, 1.0],
-    "_splitter_hover_color": [0.7152, 0.7152, 0.7286, 1.0],
+    "_ui_font_atlas": "editor://Fonts/IBMPlexSans/atlas.png",
+    "_ui_font_metrics": "editor://Fonts/IBMPlexSans/atlas.json",
+    "_window_bg_color": [
+        0.09019608,
+        0.09411765,
+        0.10980392,
+        1
+    ],
+    "_window_title_bar_color": [
+        0.09019608,
+        0.09411765,
+        0.10980392,
+        1
+    ],
+    "_window_title_text_color": [
+        0.9254902,
+        0.92156863,
+        0.90196078,
+        1
+    ],
+    "_window_border_color": [
+        0.18823529,
+        0.20392157,
+        0.23921569,
+        1
+    ],
+    "_window_focus_border_color": [
+        0.13333333,
+        0.82745098,
+        0.93333333,
+        1
+    ],
+    "_highlight_focused_window_border": false,
+    "_window_corner_radius": 0,
+    "_dock_panel_gap": 0,
+    "_tab_bg_color": [
+        0.05098039,
+        0.05490196,
+        0.06666667,
+        1
+    ],
+    "_tab_active_bg_color": [
+        0.09019608,
+        0.09411765,
+        0.10980392,
+        1
+    ],
+    "_tab_hover_bg_color": [
+        0.10588235,
+        0.11372549,
+        0.1372549,
+        1
+    ],
+    "_tab_text_color": [
+        0.60392157,
+        0.62745098,
+        0.67843137,
+        1
+    ],
+    "_tab_active_text_color": [
+        0.9254902,
+        0.92156863,
+        0.90196078,
+        1
+    ],
+    "_tab_hover_text_color": [
+        0.9254902,
+        0.92156863,
+        0.90196078,
+        1
+    ],
+    "_tab_border_color": [
+        0.18823529,
+        0.20392157,
+        0.23921569,
+        1
+    ],
+    "_splitter_color": [
+        0.18823529,
+        0.20392157,
+        0.23921569,
+        1
+    ],
+    "_splitter_hover_color": [
+        0.13333333,
+        0.82745098,
+        0.93333333,
+        1
+    ],
     "_splitter_thickness": 3.0,
-    "_dock_hint_color": [0.5924, 0.7673, 0.9998, 0.3],
-    "_dock_hint_border_color": [0.5924, 0.7673, 0.9998, 0.8],
+    "_dock_hint_color": [
+        0.05490196,
+        0.21176471,
+        0.25098039,
+        0.8
+    ],
+    "_dock_hint_border_color": [
+        0.13333333,
+        0.82745098,
+        0.93333333,
+        1
+    ],
     "_dock_hint_border_thickness": 2.0,
-    "_toolbar_height": 34.0,
-    "_toolbar_bg_color": [0.0046, 0.0046, 0.0046, 1.0],
-    "_toolbar_border_color": [0.34, 0.36, 0.4, 1.0],
+    "_toolbar_height": 40,
+    "_toolbar_bg_color": [
+        0.07058824,
+        0.0745098,
+        0.09019608,
+        1
+    ],
+    "_toolbar_border_color": [
+        0.18823529,
+        0.20392157,
+        0.23921569,
+        1
+    ],
     "_status_bar_height": 24.0,
-    "_status_bar_bg_color": [0.1597, 0.1699, 0.18, 1.0],
-    "_status_bar_play_bg_color": [0.4372, 0.2387, 0.0649, 1.0],
-    "_status_bar_prefab_bg_color": [0.08, 0.30, 0.58, 1.0]
+    "_editor_rail_width": 44.0,
+    "_status_bar_bg_color": [
+        0.03921569,
+        0.04313725,
+        0.05098039,
+        1
+    ],
+    "_status_bar_play_bg_color": [
+        0.13333333,
+        0.82745098,
+        0.93333333,
+        1
+    ],
+    "_status_bar_prefab_bg_color": [
+        0.16470588,
+        0.18039216,
+        0.21568627,
+        1
+    ],
+    "_window_title_height": 32,
+    "_panel_tab_height": 32,
+    "_workspace_tab_height": 34,
+    "_title_content_overlap": 0,
+    "_ui_emphasis_font_atlas": "editor://Fonts/IBMPlexSansSemiBold/atlas.png",
+    "_ui_emphasis_font_metrics": "editor://Fonts/IBMPlexSansSemiBold/atlas.json",
+    "_ui_monospace_font_atlas": "editor://Fonts/IBMPlexMono/atlas.png",
+    "_ui_monospace_font_metrics": "editor://Fonts/IBMPlexMono/atlas.json"
 }

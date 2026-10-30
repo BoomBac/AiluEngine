@@ -19,19 +19,18 @@ namespace Ailu
                 return;
 
             // 只读展示 GUID，不提供编辑入口。
-            UI::HorizontalBox *value_box = nullptr;
-            AddPropertyRow(context._content, "GUID", &value_box);
-            value_box->AddChild<UI::Text>(comp->_guid.ToString())
-                ->GetSlotAs<UI::LinearSlot>()
-                .Margin(kPropInnerMargin)
-                .CrossAlignment(UI::EAlignment::kRight)
-                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
-                .FillRate(3.0f);
-
-            auto copy_btn = value_box->AddChild<UI::Button>("Copy");
-            copy_btn->GetSlotAs<UI::LinearSlot>()
-                .Margin(kPropInnerMargin)
-                .CrossAlignment(UI::EAlignment::kRight);
+            auto *header = context._content->AddChild<UI::HorizontalBox>();
+            auto *label = header->AddChild<UI::Text>("GUID");
+            ApplyEditorTextColor(label, true);
+            label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            auto *copy_btn = header->AddChild<UI::Button>("Copy");
+            copy_btn->Name("CopyPersistentId");
+            copy_btn->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                .Size({44.0f, 22.0f});
+            auto *value = context._content->AddChild<UI::Text>(comp->_guid.ToString());
+            value->SetFontRole(UI::EUIFontRole::kMonospace);
+            value->FontSize(10.0f);
+            value->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
             const String guid_str = comp->_guid.ToString();
             copy_btn->OnMouseClick() += [guid_str](UI::UIEvent &e)
             {

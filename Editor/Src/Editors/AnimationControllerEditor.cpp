@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Editors/AnimationControllerEditor.h"
 
 #include "Animation/Clip.h"
@@ -145,20 +146,20 @@ namespace Ailu
                     .Size(Vector2f(0.0f, kToolbarHeight));
             toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
             AddAssetMenu(toolbar);
-            auto add_button = [toolbar](const String &text, f32 width)
+            auto add_button = [toolbar](const String &text, f32 width, UI::EUIIcon icon = UI::EUIIcon::None)
             {
-                auto *button = toolbar->AddChild<UI::Button>(text);
+                auto *button = toolbar->AddChild<UI::IconButton>(icon, text);
                 button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(width, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 2.0f, 0.0f));
                 return button;
             };
             auto *save_button = add_button("Save", 50.0f);
             save_button->OnMouseClick() += [this](UI::UIEvent &e) { AssetEditor::Save(); e._is_handled = true; };
-            auto *add_parameter = add_button("+ Parameter", 90.0f);
+            auto *add_parameter = add_button("Parameter", 90.0f, UI::EUIIcon::Plus);
             add_parameter->OnMouseClick() += [this](UI::UIEvent &e) { AddParameter(); e._is_handled = true; };
-            auto *add_state = add_button("+ State", 64.0f);
+            auto *add_state = add_button("State", 64.0f, UI::EUIIcon::Plus);
             add_state->OnMouseClick() += [this](UI::UIEvent &e) { AddState(); e._is_handled = true; };
-            auto *add_transition = add_button("+ Transition", 92.0f);
+            auto *add_transition = add_button("Transition", 92.0f, UI::EUIIcon::Plus);
             add_transition->OnMouseClick() += [this](UI::UIEvent &e) { AddTransition(); e._is_handled = true; };
             _txt_status = toolbar->AddChild<UI::Text>("Saved");
             StyleText(_txt_status, kMutedTextColor);
@@ -768,7 +769,7 @@ namespace Ailu
                         RefreshTransitions();
                     }
                 };
-                auto *remove = row->AddChild<UI::Button>("X");
+                auto *remove = row->AddChild<UI::IconButton>(UI::EUIIcon::Close);
                 remove->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(24.0f, 0.0f));
                 remove->OnMouseClick() += [this, index](UI::UIEvent &event)
@@ -815,7 +816,7 @@ namespace Ailu
                     RefreshAllUI();
                     event._is_handled = true;
                 };
-                auto *remove = row->AddChild<UI::Button>("X");
+                auto *remove = row->AddChild<UI::IconButton>(UI::EUIIcon::Close);
                 remove->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(24.0f, 0.0f));
                 remove->OnMouseClick() += [this, index](UI::UIEvent &event)
@@ -912,7 +913,7 @@ namespace Ailu
                     MarkDirty();
                 }
             });
-            auto *add_condition = _transitions_root->AddChild<UI::Button>("+ Condition");
+            auto *add_condition = _transitions_root->AddChild<UI::IconButton>(UI::EUIIcon::Plus, "Condition");
             add_condition->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, kInputHeight)).Margin(Vector4f(0.0f, 5.0f, 0.0f, 2.0f));
             add_condition->OnMouseClick() += [this](UI::UIEvent &event)

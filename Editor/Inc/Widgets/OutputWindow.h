@@ -19,6 +19,7 @@ namespace Ailu
         class Text;
         class UITableElement;
         class VerticalBox;
+        class HorizontalBox;
     }
 
     namespace Editor
@@ -61,6 +62,7 @@ namespace Ailu
             };
 
             void BuildUI();
+            void UpdatePresentation();
             void MarkFilterDirty();
             void RefreshView();
             void RefreshToolbarLabels();
@@ -87,8 +89,14 @@ namespace Ailu
             UI::ScrollView *_details_scroll = nullptr;
             UI::VerticalBox *_details_content = nullptr;
             UI::Text *_details_text = nullptr;
+            UI::HorizontalBox *_toolbar = nullptr;
+            UI::Text *_search_label = nullptr;
+            UI::Button *_actions_button = nullptr;
+            bool _compact_presentation = false;
+            bool _presentation_initialized = false;
             OutputFilter _filter;
             u64 _observed_revision = 0;
+            u64 _observed_theme_revision = 0;
             u64 _selected_sequence = 0;
             bool _filter_dirty = true;
         };

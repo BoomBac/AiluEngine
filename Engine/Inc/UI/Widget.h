@@ -17,6 +17,7 @@ namespace Ailu
     namespace Render
     {
         class RenderTexture;
+        class Texture2D;
     }
     namespace UI
     {
@@ -72,6 +73,8 @@ namespace Ailu
             void SetTextureCacheMode(EWidgetTextureCacheMode mode);
             // Opt in only when the owner versions all image/preview content changes.
             void SetTextureCacheImageRevision(u64 revision);
+            // Audit one static atlas only; UploadRevision invalidates its cached pixels. Does not authorize RenderTextures.
+            void SetTextureCacheStaticImage(Ref<Render::Texture2D> texture);
             EWidgetUpdateMode UpdateMode() const { return _update_mode; }
             bool NeedsUpdate() const { return _update_mode == EWidgetUpdateMode::kEveryFrame || _is_update_dirty; }
             void RequestUpdate() { _is_update_dirty = true; }
@@ -135,6 +138,7 @@ namespace Ailu
             EWidgetUpdateMode _update_mode = EWidgetUpdateMode::kEveryFrame;
             EWidgetTextureCacheMode _texture_cache_mode = EWidgetTextureCacheMode::kGeometry;
             Ref<Render::RenderTexture> _texture_cache;
+            Ref<Render::Texture2D> _texture_cache_static_image;
             bool _texture_cache_dirty = true;
             bool _has_texture_cache_image_revision = false;
             u64 _texture_cache_image_revision = 0u;

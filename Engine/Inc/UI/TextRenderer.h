@@ -18,6 +18,7 @@ namespace Ailu
     }
     namespace UI
     {
+        enum class EUIFontRole : u32;
         using Render::Font;
         using Render::RenderTexture;
         class AILU_API TextRenderer
@@ -29,7 +30,9 @@ namespace Ailu
             static Vector4f CalculateTextVisualBounds(const String &text, f32 font_size = 14u, Font *font = nullptr, Vector2f scale = Vector2f::kOne);
             static Vector4f CalculateTextVisualBounds(const Render::TextLayoutResult &layout);
         public:
-            static Font *GetDefaultFont() { return s_default_font; };
+            static Font *GetDefaultFont();
+            static Font *GetFont(EUIFontRole role);
+            static u64 FontRevision();
             TextRenderer();
             void Initialize();
             ~TextRenderer();

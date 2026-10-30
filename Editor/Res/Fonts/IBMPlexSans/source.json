@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/IBM/plex",
+  "commit": "71f558992315a12ca1f06a2215d57962a1992162",
+  "files": {
+    "IBMPlexSans-Regular.ttf": {
+      "url": "https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf",
+      "sha256": "975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5",
+      "bytes": 200500
+    },
+    "LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/IBM/plex/71f558992315a12ca1f06a2215d57962a1992162/LICENSE.txt",
+      "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da",
+      "bytes": 4456
+    },
+    "atlas.png": {
+      "sha256": "3c97fc2390309e7d86d3adf69f2dac630f8a67487859c7d16546c04954c5703d",
+      "bytes": 125986
+    },
+    "atlas.json": {
+      "sha256": "9cb21130da22bb1c630e41c89deef50ddff142e24204a8562002bdb67232d5c7",
+      "bytes": 21028
+    }
+  },
+  "generation": {
+    "tool": "Engine/Ext/msdf/msdf-atlas-gen.exe",
+    "tool_sha256": "e790f0f50bb432bfbe0115b419168d4a8ebfa9a6b78a515a198c3115c2a19bbd",
+    "charset": "Engine/Ext/msdf/charset.txt",
+    "charset_sha256": "60e2d40e0bae5c76e7413e3a1e5d1b9a2ccf9f354d8c1d94fd9aee901f1c3afa",
+    "arguments": "-type msdf -size 64 -pxrange 8"
+  }
+}

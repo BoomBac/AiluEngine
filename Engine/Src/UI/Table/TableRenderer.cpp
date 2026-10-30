@@ -1,5 +1,7 @@
+#include "UI/Icon.h"
 #include "UI/Table/TableRenderer.h"
 #include "UI/UIRenderer.h"
+#include "UI/TextRenderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +14,7 @@ namespace Ailu
         {
             constexpr f32 kHeaderMaxLines = 2u;
 
-            Vector<String> WrapText(UIRenderer &r, const String &text, f32 max_width, u16 font_size, u32 max_lines)
+            Vector<String> WrapText(UIRenderer &r, const String &text, f32 max_width, u16 font_size, u32 max_lines, Render::Font *font)
             {
                 Vector<String> words;
                 String::size_type start = 0u;
@@ -28,10 +30,10 @@ namespace Ailu
                 Vector<String> lines;
                 String current;
                 f32 current_width = 0.0f;
-                const f32 space_width = r.CalculateTextSize(" ", font_size).x;
+                const f32 space_width = r.CalculateTextSize(" ", font_size, Vector2f::kOne, font).x;
                 for (const String &word: words)
                 {
-                    const f32 word_width = r.CalculateTextSize(word, font_size).x;
+                    const f32 word_width = r.CalculateTextSize(word, font_size, Vector2f::kOne, font).x;
                     const f32 sep_width = current.empty() ? 0.0f : space_width;
                     if (current_width + sep_width + word_width > max_width && !current.empty())
                     {
@@ -70,15 +72,16 @@ namespace Ailu
                 r.PushScissor({tl.x, tl.y, br.x - tl.x, br.y - tl.y});
 
                 const f32 font_size = style._font_size;
+                auto *font = TextRenderer::GetFont(style._font_role);
                 const u16 font_size_u16 = static_cast<u16>(font_size);
-                const f32 line_height = std::max(r.CalculateTextSize("Ag", font_size_u16).y, font_size);
+                const f32 line_height = std::max(r.CalculateTextSize("Ag", font_size_u16, Vector2f::kOne, font).y, font_size);
                 const f32 text_max_width = std::max(cell_rect.z - style._cell_padding._l - style._cell_padding._r, 1.0f);
-                const Vector<String> lines = WrapText(r, text, text_max_width, font_size_u16, max_lines);
+                const Vector<String> lines = WrapText(r, text, text_max_width, font_size_u16, max_lines, font);
                 const f32 block_height = static_cast<f32>(lines.size()) * line_height;
                 f32 ty = cell_rect.y + (cell_rect.w - block_height) * 0.5f;
                 for (const String &line: lines)
                 {
-                    const Vector2f line_size = r.CalculateTextSize(line, font_size_u16);
+                    const Vector2f line_size = r.CalculateTextSize(line, font_size_u16, Vector2f::kOne, font);
                     f32 tx = cell_rect.x + style._cell_padding._l;
                     switch (alignment)
                     {
@@ -92,7 +95,7 @@ namespace Ailu
                         default:
                             break;
                     }
-                    r.DrawText(line, {tx, ty}, matrix, font_size, color);
+                    r.DrawText(line, {tx, ty}, matrix, font_size, color, Vector2f::kOne, font);
                     if (underline)
                     {
                         const f32 underline_y = std::min(ty + line_size.y - 1.0f, cell_rect.y + cell_rect.w - style._cell_padding._b);
@@ -173,10 +176,16 @@ namespace Ailu
             for (i32 col = 0; col < col_count; ++col)
             {
                 const f32 w = widths[col];
-                String title = columns[col]._name;
-                if (col == sort_column && columns[col]._sortable)
-                    title += sort_ascending ? " ^" : " v";
-                DrawClippedText(r, style, title, {x, header_rect.y, w, header_rect.w}, matrix, style._header._content_color,
+                const bool sorted = col == sort_column && columns[col]._sortable && w >= 20.0f;
+                const f32 icon_space = sorted ? 18.0f : 0.0f;
+                if (sorted)
+                {
+                    auto atlas = LoadUIIconAtlas();
+                    DrawUIIcon(r, atlas.get(), sort_ascending ? EUIIcon::ChevronUp : EUIIcon::ChevronDown,
+                               {x + w - 16.0f, header_rect.y + (header_rect.w - 12.0f) * 0.5f, 12.0f, 12.0f},
+                               matrix, style._header._content_color);
+                }
+                DrawClippedText(r, style, columns[col]._name, {x, header_rect.y, w - icon_space, header_rect.w}, matrix, style._header._content_color,
                                 ETableColumnAlignment::kCenter, kHeaderMaxLines, false);
                 x += w;
             }

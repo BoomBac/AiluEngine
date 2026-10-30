@@ -777,3 +777,9 @@ include dock-panel UI. The pipeline owns an atomic pending session ID; ImageCapt
 session/readback lifetime and status. Capture restores render-target state before normal presentation.
 editor.activate_panel activates an already registered reflected DockWindow via DockManager; it changes
 panel focus, not scene data. Window capture transport completion does not establish text/glyph correctness.
+
+Main-window PNG capture sets `ImageCaptureSequenceDesc::_tone_map_hdr=false`: the composed UI backbuffer is already
+display-referred linear color, so encoding clamps to SDR and applies sRGB transfer without a second Reinhard mapping.
+The capture manifest records `tone_map_hdr`. Ordinary scene PNG captures keep the default `true` and their existing HDR
+preview mapping; DDS output remains native. Main-window PNGs produced before this correction are not an exact sRGB
+palette baseline. This changes exported pixels, not the live UI rendering or scene tone mapping.

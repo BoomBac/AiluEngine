@@ -514,8 +514,48 @@ namespace
             app.RenderUI();
         Require(renderer->GetFrameStats()._ui_texture_cache_resident_bytes == 0u,
                 "untracked image dependencies must fall back to Geometry");
-        widget->SetTextureCacheImageRevision(0u);
+        widget->SetTextureCacheStaticImage(texture);
         bool has_hit = false;
+        for (u32 frame = 0u; frame < 80u && !has_hit; ++frame)
+        {
+            app.RenderUI();
+            has_hit = renderer->GetFrameStats()._ui_texture_cache_hit_count == 1u;
+        }
+        Require(has_hit, "declared static atlas must reach a steady cache hit without a broad owner contract");
+        const u64 static_revision = texture->UploadRevision();
+        pixels[1] = 0u;
+        texture->SetPixelData(pixels.data(), 0u);
+        texture->ApplySync();
+        GraphicsContext::Get().WaitForGpu();
+        Require(texture->UploadRevision() > static_revision, "static atlas upload revision must advance");
+        app.RenderUI();
+        Require(renderer->GetFrameStats()._ui_texture_cache_dirty_count == 1u, "static atlas reupload must repaint cached pixels");
+        app.RenderUI();
+        Require(renderer->GetFrameStats()._ui_texture_cache_hit_count == 1u, "static atlas reupload must settle");
+        auto unknown_image = Texture2D::Create(4u, 4u, ETextureFormat::kRGBA8UNorm);
+        unknown_image->SetPixelData(pixels.data(), 0u);
+        unknown_image->ApplySync();
+        image->SetTexture(unknown_image.get());
+        app.RenderUI();
+        Require(renderer->GetFrameStats()._ui_texture_cache_resident_bytes == 0u,
+                "declaring one atlas must not authorize another image");
+        auto live_preview = RenderTexture::Create(16u, 16u, "UIUntrackedPreview", ERenderTargetFormat::kDefault);
+        auto preview_cmd = CommandBufferPool::Get("UIUntrackedPreview");
+        preview_cmd->SetRenderTarget(live_preview.get());
+        preview_cmd->ClearRenderTarget(Colors::kWhite);
+        GraphicsContext::Get().ExecuteCommandBufferSync(preview_cmd);
+        CommandBufferPool::Release(preview_cmd);
+        image->SetTexture(live_preview.get());
+        app.RenderUI();
+        Require(renderer->GetFrameStats()._ui_texture_cache_resident_bytes == 0u,
+                "static atlas declaration must not authorize a live RenderTexture");
+        image->SetTexture(texture.get());
+        widget->SetTextureCacheStaticImage(nullptr);
+        app.RenderUI();
+        Require(renderer->GetFrameStats()._ui_texture_cache_resident_bytes == 0u,
+                "removing the atlas declaration must restore image fallback");
+        widget->SetTextureCacheImageRevision(0u);
+        has_hit = false;
         for (u32 frame = 0u; frame < 80u && !has_hit; ++frame)
         {
             app.RenderUI();

@@ -1,4 +1,6 @@
 #include "Widgets/PlaceActor.h"
+#include "Common/EditorUIHelpers.h"
+#include "Common/EditorIconButton.h"
 #include "Assets/Asset.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -7,10 +9,13 @@
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"
+#include "UI/UIRenderer.h"
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
+#include "UI/UIFramework.h"
 
 #include <algorithm>
+#include <cctype>
 #include <utility>
 
 namespace Ailu
@@ -20,7 +25,7 @@ namespace Ailu
         namespace
         {
             constexpr f32 kDragThreshold = 5.0f;
-            constexpr f32 kEntryHeight = 30.0f;
+            constexpr f32 kEntryHeight = 26.0f;
 
             struct PrimitiveDefinition
             {
@@ -48,36 +53,30 @@ namespace Ailu
 
         void PlaceActor::BuildUI()
         {
-            _split_view = _content_root->AddChild<UI::SplitView>();
-            _split_view->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            _split_view->_is_horizontal = true;
-            _split_view->SetRatio(0.28f);
+            _entry_panel = _content_root->AddChild<UI::VerticalBox>();
+            _entry_panel->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            _entry_panel->SetPadding(UI::Padding(8.0f));
+            _search_input = _entry_panel->AddChild<UI::InputBlock>();
+            _search_input->Name("PlaceActorSearch");
+            _search_input->SetContent("");
+            _search_input->SetCommitLogEnabled(false);
+            _search_input->SetStyleId("Editor.PropertyInput");
+            _search_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                .Size({0.0f, 24.0f}).Margin(UI::Padding(0.0f, 0.0f, 0.0f, 6.0f));
+            _search_input->_on_content_changed += [this](String value)
+            {
+                _search_text = std::move(value);
+                RefreshEntries();
+            };
 
-            _category_box = _split_view->AddChild<UI::VerticalBox>();
-            _category_box->SetPadding(UI::Padding(5.0f));
-            _entry_scroll = _split_view->AddChild<UI::ScrollView>();
+            _entry_scroll = _entry_panel->AddChild<UI::ScrollView>();
+            _entry_scroll->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _entry_content = _entry_scroll->AddChild<UI::VerticalBox>();
             _entry_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            _entry_content->SetPadding(UI::Padding(6.0f));
+            _entry_content->SetPadding(UI::Padding(0.0f, 2.0f, 0.0f, 2.0f));
 
             BuildEntries();
             BuildCategories();
-            _category_buttons.reserve(_categories.size());
-            for (u32 category_index = 0u; category_index < _categories.size(); ++category_index)
-            {
-                auto *button = _category_box->AddChild<UI::Button>(_categories[category_index]);
-                button->GetSlotAs<UI::LinearSlot>()
-                        .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                        .Size({0.0f, 30.0f})
-                        .Margin(UI::Padding(0.0f, 1.0f, 0.0f, 1.0f));
-                button->OnMouseClick() += [this, category_index](UI::UIEvent &e)
-                {
-                    _selected_category = category_index;
-                    RefreshEntries();
-                    e._is_handled = true;
-                };
-                _category_buttons.emplace_back(button);
-            }
             ResolveEntries();
             RefreshEntries();
         }
@@ -134,37 +133,59 @@ namespace Ailu
                 return;
             _entry_content->ClearChildren();
 
-            auto *hint = _entry_content->AddChild<UI::Text>("Drag an actor into the Scene View");
-            hint->_color = Color(0.65f, 0.70f, 0.78f, 1.0f);
-            hint->FontSize(12.0f);
-            hint->GetSlotAs<UI::LinearSlot>()
-                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size({0.0f, 24.0f})
-                    .Margin(UI::Padding(2.0f, 0.0f, 2.0f, 6.0f));
-
-            if (_selected_category >= _categories.size())
-                _selected_category = 0u;
-            if (_categories.empty())
-                return;
-            auto *category = _entry_content->AddChild<UI::Text>(_categories[_selected_category]);
-            category->_color = Color(0.82f, 0.86f, 0.92f, 1.0f);
-            category->FontSize(13.0f);
-            category->GetSlotAs<UI::LinearSlot>()
-                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                    .Size({0.0f, 24.0f});
-
+            String current_category;
+            UI::HorizontalBox *entry_row = nullptr;
+            u32 column = 0u;
+            String lowered_query = _search_text;
+            std::transform(lowered_query.begin(), lowered_query.end(), lowered_query.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             bool has_entries = false;
             for (u32 i = 0u; i < _entries.size(); ++i)
             {
-                if (_entries[i]._category != _categories[_selected_category])
+                const auto &entry = _entries[i];
+                String lowered_name = entry._display_name;
+                std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (!lowered_query.empty() && lowered_name.find(lowered_query) == String::npos)
                     continue;
                 has_entries = true;
+                if (current_category != entry._category)
+                {
+                    if (column != 0u && entry_row != nullptr)
+                        entry_row->AddChild<UI::Text>(" ")->GetSlotAs<UI::LinearSlot>()
+                            .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+                    current_category = entry._category;
+                    String category_label = current_category == "Basic Geometry" ? "BASIC" : current_category == "Lighting" ? "LIGHTS" : current_category;
+                    auto *category = _entry_content->AddChild<UI::Text>(category_label);
+                    category->SetFontRole(UI::EUIFontRole::kMonospace);
+                    ApplyEditorTextColor(category, true);
+                    category->FontSize(10.0f);
+                    category->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                        .Size({0.0f, 20.0f}).Margin(UI::Padding(0.0f, 6.0f, 0.0f, 2.0f));
+                    column = 0u;
+                }
+                if (column == 0u)
+                {
+                    entry_row = _entry_content->AddChild<UI::HorizontalBox>();
+                    entry_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                        .Size({0.0f, kEntryHeight});
+                }
                 const i32 entry_index = static_cast<i32>(i);
-                auto *button = _entry_content->AddChild<UI::Button>(_entries[i]._display_name);
+                const auto icon = entry._category == "Lighting" ? EEditorIcon::Light :
+                    entry._id == "basic.cube" ? EEditorIcon::Cube : entry._id == "basic.plane" ? EEditorIcon::Plane :
+                    entry._id == "basic.cylinder" ? EEditorIcon::Cylinder : EEditorIcon::Sphere;
+                auto *button = entry_row->AddChild<EditorIconButton>(icon, entry._display_name);
+                column = (column + 1u) % 2u;
+                button->SetStyleId("Editor.ToolbarButton");
+                if (auto *label = button->ChildAt(0)->As<UI::Text>(); label != nullptr)
+                {
+                    label->_horizontal_align = UI::EAlignment::kLeft;
+                    label->GetSlotAs<UI::LinearSlot>().Margin(UI::Padding(8.0f, 0.0f, 4.0f, 0.0f));
+                }
                 button->GetSlotAs<UI::LinearSlot>()
-                        .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                        .Size({0.0f, kEntryHeight})
-                        .Margin(UI::Padding(0.0f, 1.0f, 0.0f, 1.0f));
+                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                    .Size({0.0f, kEntryHeight})
+                    .Margin(UI::Padding(0.0f, 1.0f, 0.0f, 1.0f));
                 button->OnMouseDown() += [this, entry_index](UI::UIEvent &e)
                 {
                     if (e._key_code != EKey::kLBUTTON)
@@ -191,14 +212,19 @@ namespace Ailu
                     }
                 };
             }
+            if (column != 0u && entry_row != nullptr)
+                entry_row->AddChild<UI::Text>(" ")->GetSlotAs<UI::LinearSlot>()
+                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             if (!has_entries)
             {
-                auto *empty = _entry_content->AddChild<UI::Text>("No presets in this category yet.");
-                empty->_color = Color(0.55f, 0.60f, 0.68f, 1.0f);
-                empty->FontSize(12.0f);
+                const String empty_message = lowered_query.empty() ? "No presets available."
+                                                                    : "No actors match this search.";
+                auto *empty = _entry_content->AddChild<UI::Text>(empty_message);
+                ApplyEditorTextColor(empty, true);
+                empty->FontSize(11.0f);
                 empty->GetSlotAs<UI::LinearSlot>()
-                        .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
-                        .Size({0.0f, 24.0f});
+                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
+                    .Size({0.0f, 24.0f});
             }
         }
 
@@ -244,6 +270,12 @@ namespace Ailu
         void PlaceActor::Update(f32 dt)
         {
             DockWindow::Update(dt);
+            if (auto *theme = UI::UIManager::Get() != nullptr ? UI::UIManager::Get()->GetTheme() : nullptr;
+                theme != nullptr && theme->Revision() != _observed_theme_revision && !_is_dragging)
+            {
+                _observed_theme_revision = theme->Revision();
+                RefreshEntries();
+            }
             ResolveEntries();
             if (!Input::IsKeyDown(EKey::kLBUTTON))
             {

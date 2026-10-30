@@ -1,0 +1,146 @@
+{
+    "_ui_emphasis_font_atlas": "editor://Fonts/IBMPlexSansSemiBold/atlas.png",
+    "_ui_emphasis_font_metrics": "editor://Fonts/IBMPlexSansSemiBold/atlas.json",
+    "_ui_monospace_font_atlas": "editor://Fonts/IBMPlexMono/atlas.png",
+    "_ui_monospace_font_metrics": "editor://Fonts/IBMPlexMono/atlas.json",
+    "_ui_font_atlas": "editor://Fonts/IBMPlexSans/atlas.png",
+    "_ui_font_metrics": "editor://Fonts/IBMPlexSans/atlas.json",
+    "_window_bg_color": [
+        0.96862745,
+        0.96470588,
+        0.94901961,
+        1
+    ],
+    "_window_title_bar_color": [
+        0.9372549,
+        0.92941176,
+        0.90588235,
+        1
+    ],
+    "_window_title_text_color": [
+        0.10980392,
+        0.10588235,
+        0.09411765,
+        1
+    ],
+    "_window_border_color": [
+        0.82745098,
+        0.81176471,
+        0.76862745,
+        1
+    ],
+    "_window_focus_border_color": [
+        0.83921569,
+        0.23921569,
+        0.07843137,
+        1
+    ],
+    "_highlight_focused_window_border": false,
+    "_window_corner_radius": 0,
+    "_dock_panel_gap": 0,
+    "_tab_bg_color": [
+        0.89411765,
+        0.88235294,
+        0.85098039,
+        1
+    ],
+    "_tab_active_bg_color": [
+        0.96862745,
+        0.96470588,
+        0.94901961,
+        1
+    ],
+    "_tab_hover_bg_color": [
+        0.9372549,
+        0.92941176,
+        0.90588235,
+        1
+    ],
+    "_tab_text_color": [
+        0.41960784,
+        0.40392157,
+        0.36862745,
+        1
+    ],
+    "_tab_active_text_color": [
+        0.10980392,
+        0.10588235,
+        0.09411765,
+        1
+    ],
+    "_tab_hover_text_color": [
+        0.10980392,
+        0.10588235,
+        0.09411765,
+        1
+    ],
+    "_tab_border_color": [
+        0.82745098,
+        0.81176471,
+        0.76862745,
+        1
+    ],
+    "_splitter_color": [
+        0.82745098,
+        0.81176471,
+        0.76862745,
+        1
+    ],
+    "_splitter_hover_color": [
+        0.83921569,
+        0.23921569,
+        0.07843137,
+        1
+    ],
+    "_splitter_thickness": 3.0,
+    "_dock_hint_color": [
+        0.96470588,
+        0.88627451,
+        0.85098039,
+        0.8
+    ],
+    "_dock_hint_border_color": [
+        0.83921569,
+        0.23921569,
+        0.07843137,
+        1
+    ],
+    "_dock_hint_border_thickness": 2.0,
+    "_toolbar_height": 40,
+    "_toolbar_bg_color": [
+        0.96862745,
+        0.96470588,
+        0.94901961,
+        1
+    ],
+    "_toolbar_border_color": [
+        0.82745098,
+        0.81176471,
+        0.76862745,
+        1
+    ],
+    "_status_bar_height": 24.0,
+    "_editor_rail_width": 44.0,
+    "_status_bar_bg_color": [
+        0.10980392,
+        0.10588235,
+        0.09411765,
+        1
+    ],
+    "_status_bar_play_bg_color": [
+        0.83921569,
+        0.23921569,
+        0.07843137,
+        1
+    ],
+    "_status_bar_prefab_bg_color": [
+        0.29019608,
+        0.2745098,
+        0.24313725,
+        1
+    ],
+    "_window_title_height": 32,
+    "_panel_tab_height": 32,
+    "_workspace_tab_height": 34,
+    "_title_content_overlap": 0
+}

@@ -1,3 +1,4 @@
+#include "UI/Icon.h"
 #include "Editors/AnimationClipEditor.h"
 
 #include "Assets/Asset.h"
@@ -61,18 +62,18 @@ namespace Ailu
                     .Size(Vector2f(0.0f, kToolbarHeight));
             toolbar->SetPadding(UI::Padding(4.0f, 2.0f, 4.0f, 2.0f));
             AddAssetMenu(toolbar);
-            auto add_button = [toolbar](const String &text, f32 width)
+            auto add_button = [toolbar](const String &text, f32 width, UI::EUIIcon icon = UI::EUIIcon::None)
             {
-                auto *button = toolbar->AddChild<UI::Button>(text);
+                auto *button = toolbar->AddChild<UI::IconButton>(icon, text);
                 button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(width, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 2.0f, 0.0f));
                 return button;
             };
             auto *save_button = add_button("Save", 50.0f);
             save_button->OnMouseClick() += [this](UI::UIEvent &e) { AssetEditor::Save(); e._is_handled = true; };
-            auto *add_frame = add_button("+ Frame", 68.0f);
+            auto *add_frame = add_button("Frame", 68.0f, UI::EUIIcon::Plus);
             add_frame->OnMouseClick() += [this](UI::UIEvent &e) { AddFrame(); e._is_handled = true; };
-            auto *add_event = add_button("+ Event", 66.0f);
+            auto *add_event = add_button("Event", 66.0f, UI::EUIIcon::Plus);
             add_event->OnMouseClick() += [this](UI::UIEvent &e) { AddEvent(); e._is_handled = true; };
             _txt_status = toolbar->AddChild<UI::Text>("Saved");
             StyleText(_txt_status, kMutedTextColor);
@@ -676,14 +677,14 @@ namespace Ailu
             playback_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
                     .Size(Vector2f(0.0f, 26.0f));
             playback_row->SetPadding(UI::Padding(2.0f, 1.0f, 2.0f, 1.0f));
-            auto add_playback_button = [playback_row](const String &text, f32 width)
+            auto add_playback_button = [playback_row](const String &text, f32 width, UI::EUIIcon icon = UI::EUIIcon::None)
             {
-                auto *button = playback_row->AddChild<UI::Button>(text);
+                auto *button = playback_row->AddChild<UI::IconButton>(icon, text);
                 button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(width, 0.0f)).Margin(Vector4f(1.0f, 0.0f, 1.0f, 0.0f));
                 return button;
             };
-            auto *reset_button = add_playback_button("|<", 32.0f);
+            auto *reset_button = add_playback_button("", 32.0f, UI::EUIIcon::First);
             reset_button->OnMouseClick() += [this](UI::UIEvent &event)
             {
                 _is_previewing = false;
@@ -691,7 +692,7 @@ namespace Ailu
                 RefreshPreviewControls();
                 event._is_handled = true;
             };
-            auto *step_back_button = add_playback_button("<", 28.0f);
+            auto *step_back_button = add_playback_button("", 28.0f, UI::EUIIcon::ChevronLeft);
             step_back_button->OnMouseClick() += [this](UI::UIEvent &event)
             {
                 StepPreview(-1.0f);
@@ -703,13 +704,13 @@ namespace Ailu
                 TogglePreviewPlayback();
                 event._is_handled = true;
             };
-            auto *step_forward_button = add_playback_button(">", 28.0f);
+            auto *step_forward_button = add_playback_button("", 28.0f, UI::EUIIcon::ChevronRight);
             step_forward_button->OnMouseClick() += [this](UI::UIEvent &event)
             {
                 StepPreview(1.0f);
                 event._is_handled = true;
             };
-            auto *end_button = add_playback_button(" >|", 32.0f);
+            auto *end_button = add_playback_button("", 32.0f, UI::EUIIcon::Last);
             end_button->OnMouseClick() += [this](UI::UIEvent &event)
             {
                 _is_previewing = false;
@@ -796,7 +797,7 @@ namespace Ailu
                     ShowSpritePicker(index, event._current_target);
                     event._is_handled = true;
                 };
-                auto *remove = row->AddChild<UI::Button>("X");
+                auto *remove = row->AddChild<UI::IconButton>(UI::EUIIcon::Close);
                 remove->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                         .Size(Vector2f(24.0f, 0.0f));
                 remove->OnMouseClick() += [this, index](UI::UIEvent &event)

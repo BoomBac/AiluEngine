@@ -1,9 +1,11 @@
-#include "Dock/DockManager.h"
+﻿#include "Dock/DockManager.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Common/EditorStyle.h"
 #include "EditorApp.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Input.h"
+#include "Framework/Common/Utils.h"
+#include "Framework/Common/FileManager.h"
 #include "Framework/Events/Event.h"
 #include "UI/Basic.h"
 #include "UI/DragDrop.h"
@@ -11,7 +13,12 @@
 #include "UI/UILayer.h"
 #include "UI/UIRenderer.h"
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <functional>
 #include <memory>
 #include <ranges>
 
@@ -30,6 +37,72 @@ namespace Ailu
                 brush._type = UI::EUIBrushType::kColor;
                 brush._tint = color;
                 return brush;
+            }
+
+            // Shared transient paint for tab, split and workspace targets; no layout or input mutation.
+            Vector2f PlaceDockPreview(Vector2f cursor, Vector2f size, Vector2f window_size, f32 angle)
+            {
+                constexpr f32 kCursorGap = 24.0f;
+                constexpr f32 kWindowInset = 4.0f;
+                const f32 cosine = std::abs(std::cos(angle)), sine = std::abs(std::sin(angle));
+                const Vector2f rotated_size = {size.x * cosine + size.y * sine, size.x * sine + size.y * cosine};
+                Vector2f corner = cursor + Vector2f{kCursorGap, kCursorGap};
+                if (corner.x + rotated_size.x > window_size.x - kWindowInset)
+                    corner.x = cursor.x - kCursorGap - rotated_size.x;
+                if (corner.y + rotated_size.y > window_size.y - kWindowInset)
+                    corner.y = cursor.y - kCursorGap - rotated_size.y;
+                corner.x = std::clamp(corner.x, kWindowInset, std::max(kWindowInset, window_size.x - rotated_size.x - kWindowInset));
+                corner.y = std::clamp(corner.y, kWindowInset, std::max(kWindowInset, window_size.y - rotated_size.y - kWindowInset));
+                return corner + (rotated_size - size) * 0.5f;
+            }
+
+            Vector4f DockCancelDropRect(Vector2f position, Vector2f size, f32 title_height)
+            {
+                return {position, Vector2f{std::max(0.0f, size.x), std::clamp(title_height, 0.0f, std::max(0.0f, size.y))}};
+            }
+
+            void DrawDockTargetBackdrop(Window *window, Vector4f rect)
+            {
+                // Dim only the hovered destination; draw hints afterward so their contrast is preserved in either theme.
+                constexpr f32 kTargetDimOpacity = 0.30f;
+                UI::UIRenderer::Get()->DrawWindowQuad(window, rect, ColorBrush(Color(0.0f, 0.0f, 0.0f, kTargetDimOpacity)));
+            }
+
+            void DrawDockDropTarget(Window *window, Vector4f rect, const String &label, bool dashed = true, bool fill = true)
+            {
+                if (rect.z < 4.0f || rect.w < 4.0f)
+                    return;
+                auto *renderer = UI::UIRenderer::Get();
+                const Color accent = g_editor_style._dock_hint_border_color;
+                if (fill)
+                    renderer->DrawWindowQuad(window, rect, ColorBrush(g_editor_style._dock_hint_color), Vector4f(6.0f));
+                const f32 thickness = dashed ? 1.0f : std::clamp(g_editor_style._dock_hint_border_thickness, 1.0f, 2.0f);
+                const f32 step = dashed ? 10.0f : std::max(rect.z, rect.w);
+                for (f32 offset = 0.0f; offset < rect.z; offset += step)
+                {
+                    const f32 length = std::min(dashed ? 6.0f : rect.z, rect.z - offset);
+                    renderer->DrawWindowQuad(window, {rect.x + offset, rect.y, length, thickness}, ColorBrush(accent));
+                    renderer->DrawWindowQuad(window, {rect.x + offset, rect.y + rect.w - thickness, length, thickness}, ColorBrush(accent));
+                }
+                for (f32 offset = 0.0f; offset < rect.w; offset += step)
+                {
+                    const f32 length = std::min(dashed ? 6.0f : rect.w, rect.w - offset);
+                    renderer->DrawWindowQuad(window, {rect.x, rect.y + offset, thickness, length}, ColorBrush(accent));
+                    renderer->DrawWindowQuad(window, {rect.x + rect.z - thickness, rect.y + offset, thickness, length}, ColorBrush(accent));
+                }
+                const Vector2f text_size = renderer->CalculateTextSize(label, 12);
+                if (!label.empty() && text_size.x + 24.0f <= rect.z && text_size.y + 8.0f <= rect.w)
+                {
+                    if (rect.w <= 40.0f)
+                    {
+                        renderer->DrawWindowText(window, label, rect.xy + (rect.zw - text_size) * 0.5f, 12.0f, accent);
+                        return;
+                    }
+                    const Vector2f badge_size = text_size + Vector2f{16.0f, 6.0f};
+                    const Vector2f badge_pos = rect.xy + (rect.zw - badge_size) * 0.5f;
+                    renderer->DrawWindowQuad(window, {badge_pos, badge_size}, ColorBrush(g_editor_style._window_bg_color), Vector4f(5.0f));
+                    renderer->DrawWindowText(window, label, badge_pos + Vector2f{8.0f, 3.0f}, 12.0f, accent);
+                }
             }
 
             void SaveDockLayoutState(DockWindow *window, String &out_state)
@@ -256,6 +329,7 @@ namespace Ailu
                     if (!_tab)
                         return;
                     const Vector4f rect = inset_panel_rect(_position, _size);
+                    _tab->_flags = _flags;
                     _tab->_position = rect.xy;
                     _tab->_size = rect.zw;
                     _tab->UpdateLayout();
@@ -552,6 +626,9 @@ namespace Ailu
         {
         public:
             explicit DockNodeTabItem(Ref<DockNode> node) : _node(std::move(node)) {}
+            f32 _host_title_height = 20.0f;
+            // Promoted windows live in the main Workspace tab until the user restores them.
+            bool _is_transient_workspace = false;
 
             String GetTitle() const override
             {
@@ -569,11 +646,12 @@ namespace Ailu
             {
                 return _node ? _node->_size : Vector2f::kZero;
             }
+            void SetHostTitleHeight(f32 height) override { _host_title_height = height; }
             void SetRect(Vector4f rect) override
             {
                 if (!_node)
                     return;
-                const f32 content_offset = DockWindow::kTitleBarHeight - DockWindow::kTitleContentOverlap;
+                const f32 content_offset = DockWindow::ContentOffset(_host_title_height);
                 const Vector2f position = rect.xy + Vector2f(0.0f, content_offset);
                 const Vector2f size{rect.z, std::max(0.0f, rect.w - content_offset)};
                 if (!NearbyEqual(_node->_position, position) || !NearbyEqual(_node->_size, size))
@@ -642,8 +720,14 @@ namespace Ailu
                 if (_node)
                     _node->SetOwnWindow(w);
             }
-            bool CanClose() const override { return false; }
-            void RequestClose() override {}
+            bool CanClose() const override { return _is_transient_workspace; }
+            void RequestClose() override
+            {
+                if (!_is_transient_workspace)
+                    return;
+                if (auto *window = PrimaryWindow())
+                    DockManager::Get().RestoreFromWorkspace(window);
+            }
 
             Ref<DockNode> Node() const { return _node; }
 
@@ -758,6 +842,14 @@ namespace Ailu
                 _flags &= ~EDockWindowFlag::kFullSize;
                 SetOwnWindow(owner);
                 SetDockedWindowState(true);
+                // The main Workspace bar owns a tab model of its own: wrap the promoted node so the
+                // original dock slot can be restored instead of turning it into a normal closing tab.
+                if ((target_node->_flags & EDockWindowFlag::kKeepTabBar) != 0u)
+                {
+                    DockWindow *workspace_window = _type == EType::kLeaf ? _window.get()
+                                                                         : (_type == EType::kTab && _tab ? _tab->ActivePrimaryWindow() : nullptr);
+                    return dock_mgr.AttachNodeToWorkspace(target_node, self, workspace_window, true);
+                }
 
                 bool is_added = false;
                 if (_type == EType::kLeaf && _window)
@@ -1305,6 +1397,15 @@ namespace Ailu
             }
             for (auto &[window, nodes] : _float_nodes)
                 NormalizeWindowWidgetOrder(window);
+            _pending_default_layout = _node_data_array._node_data.empty() || _roots.empty();
+            if (_node_data_array._layout_template == "b1" && !_pending_default_layout)
+            {
+                _default_layout_active = true;
+                _default_layout_user_modified = false;
+                _default_split_root_id = _node_data_array._template_root_id;
+                _default_split_center_right_id = _node_data_array._template_center_right_id;
+                _default_split_center_id = _node_data_array._template_center_id;
+            }
         }
         
         DockManager::~DockManager()
@@ -1323,6 +1424,7 @@ namespace Ailu
                 }
             }
             SyncWindowPlacementArray();
+            SyncLayoutTemplateData();
             JsonArchive ar;
             for (auto p : DockNodeDataArray::StaticType()->GetProperties())
             {
@@ -1346,6 +1448,14 @@ namespace Ailu
                 return;
             _main_dock_position = position;
             _main_dock_size = size;
+            bool built_default_now = false;
+            if (_pending_default_layout && size.x > 0.0f && size.y > 0.0f)
+            {
+                _pending_default_layout = false;
+                built_default_now = BuildDefaultLayout();
+            }
+            if (!built_default_now && _default_layout_active && !_default_layout_user_modified)
+                ApplyDefaultLayoutRatios();
             EnsureMainWorkspaceTabs();
             for (auto &n: _roots)
             {
@@ -1408,6 +1518,841 @@ namespace Ailu
             workspace_root->UpdateLayout(0.0f);
         }
 
+        DockNode *DockManager::FindMainWorkspaceNode() const
+        {
+            Window *main_window = Application::Get().GetWindowPtr();
+            for (DockNode *root : _roots)
+            {
+                if (root != nullptr && root->_is_valid && root->_own_window == main_window &&
+                    root->_type == DockNode::EType::kTab &&
+                    (root->_flags & EDockWindowFlag::kKeepTabBar) != 0u)
+                    return root;
+            }
+            return nullptr;
+        }
+
+        DockNode *DockManager::FindNodeById(u32 id) const
+        {
+            std::function<DockNode *(DockNode *)> find_node = [&](DockNode *node) -> DockNode *
+            {
+                if (node == nullptr || !node->_is_valid)
+                    return nullptr;
+                if (node->_id == id)
+                    return node;
+                if (node->_type == DockNode::EType::kSplit)
+                {
+                    if (DockNode *found = find_node(node->_left.get()))
+                        return found;
+                    return find_node(node->_right.get());
+                }
+                if (node->_type == DockNode::EType::kTab && node->_tab)
+                {
+                    for (const auto &item : *node->_tab)
+                    {
+                        if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
+                            split_item != nullptr)
+                        {
+                            if (DockNode *found = find_node(split_item->Node().get()))
+                                return found;
+                        }
+                    }
+                }
+                return nullptr;
+            };
+            for (const auto &[window, nodes] : _float_nodes)
+                for (const auto &node : nodes)
+                    if (DockNode *found = find_node(node.get()))
+                        return found;
+            return nullptr;
+        }
+
+        DockNode *DockManager::FindNodeContainingWindow(DockWindow *dock, i32 *out_tab_index) const
+        {
+            if (out_tab_index != nullptr)
+                *out_tab_index = -1;
+            std::function<DockNode *(DockNode *)> find_node = [&](DockNode *node) -> DockNode *
+            {
+                if (node == nullptr || !node->_is_valid)
+                    return nullptr;
+                if (node->_type == DockNode::EType::kLeaf)
+                    return node->_window.get() == dock ? node : nullptr;
+                if (node->_type == DockNode::EType::kSplit)
+                {
+                    if (DockNode *found = find_node(node->_left.get()))
+                        return found;
+                    return find_node(node->_right.get());
+                }
+                if (node->_type == DockNode::EType::kTab && node->_tab)
+                {
+                    i32 index = 0;
+                    for (const auto &item : *node->_tab)
+                    {
+                        if (auto window_item = std::dynamic_pointer_cast<DockWindow>(item);
+                            window_item.get() == dock)
+                        {
+                            if (out_tab_index != nullptr)
+                                *out_tab_index = index;
+                            return node;
+                        }
+                        if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
+                            split_item != nullptr)
+                        {
+                            if (DockNode *found = find_node(split_item->Node().get()))
+                                return found;
+                        }
+                        ++index;
+                    }
+                }
+                return nullptr;
+            };
+            for (const auto &[window, nodes] : _float_nodes)
+                for (const auto &node : nodes)
+                    if (DockNode *found = find_node(node.get()))
+                        return found;
+            return nullptr;
+        }
+
+        DockManager::WorkspaceRestoreTarget DockManager::ComputeRestoreTarget(DockNode *container, i32 tab_index) const
+        {
+            WorkspaceRestoreTarget target{};
+            if (container == nullptr)
+                return target;
+            if (container->_type == DockNode::EType::kTab && container->_tab != nullptr &&
+                container->_tab->TabCount() > 1)
+            {
+                target._anchor_node_id = container->_id;
+                target._area = EDockArea::kCenter;
+                target._tab_index = tab_index;
+                return target;
+            }
+
+            DockNode *parent = container->_parent;
+            if (parent == nullptr || parent->_type != DockNode::EType::kSplit)
+                return target;
+            const bool is_first = parent->_left.get() == container;
+            Ref<DockNode> sibling = is_first ? parent->_right : parent->_left;
+            if (!sibling)
+                return target;
+            // A top split can be the item wrapped by the main Workspace tab. Detaching it promotes
+            // the sibling content into that same item, so the surviving anchor is the parent id.
+            const bool parent_is_workspace_item = parent->_parent != nullptr &&
+                                                  parent->_parent->_type == DockNode::EType::kTab;
+            target._anchor_node_id = parent_is_workspace_item ? parent->_id : sibling->_id;
+            target._split_ratio = parent->_split_ratio;
+            if (parent->_is_vertical_split)
+                target._area = is_first ? EDockArea::kLeft : EDockArea::kRight;
+            else
+                target._area = is_first ? EDockArea::kTop : EDockArea::kBottom;
+            return target;
+        }
+
+        bool DockManager::AttachNodeToWorkspace(DockNode *workspace, Ref<DockNode> node, DockWindow *primary_window,
+                                                bool mark_transient)
+        {
+            if (workspace == nullptr || workspace->_type != DockNode::EType::kTab || workspace->_tab == nullptr ||
+                node == nullptr || !node->_is_valid)
+                return false;
+            for (const auto &item : *workspace->_tab)
+            {
+                if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
+                    split_item != nullptr && split_item->Node().get() == node.get())
+                    return true;
+            }
+
+            node->_parent = workspace;
+            node->_flags &= ~EDockWindowFlag::kFullSize;
+            node->_position = workspace->_position;
+            node->_size = workspace->_size;
+            node->SetDockedWindowState(true);
+            auto item = MakeRef<DockNodeTabItem>(node);
+            item->_is_transient_workspace = mark_transient;
+            if (!workspace->_tab->AddTabItem(item))
+            {
+                node->_parent = nullptr;
+                return false;
+            }
+
+            if (primary_window != nullptr)
+            {
+                auto source = _float_restore_targets.find(primary_window);
+                if (source != _float_restore_targets.end())
+                {
+                    if (source->second._anchor_node_id != UINT32_MAX)
+                        _workspace_restore_targets[node.get()] = source->second;
+                    _float_restore_targets.erase(source);
+                }
+            }
+            else
+            {
+                _workspace_restore_targets.erase(node.get());
+            }
+            // The tab owns the item rect/update now; keeping it in the float-node list would
+            // drive the same node twice per frame with the stale drag position.
+            TryRemoveFloatNode(node.get());
+            std::erase(_roots, node.get());
+            _layout_revision++;
+            return true;
+        }
+
+        bool DockManager::IsWorkspaceWindow(const DockWindow *dock) const
+        {
+            if (dock == nullptr)
+                return false;
+            DockNode *workspace = FindMainWorkspaceNode();
+            if (workspace == nullptr || workspace->_tab == nullptr)
+                return false;
+            for (const auto &item : *workspace->_tab)
+            {
+                if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
+                    split_item != nullptr)
+                {
+                    // The main Workspace item wraps the whole dock tree, so a plain ContainsWindow
+                    // would report every docked panel as promoted. Only transient items count.
+                    if (split_item->_is_transient_workspace && split_item->Node() != nullptr &&
+                        split_item->Node()->ContainsWindow(const_cast<DockWindow *>(dock)))
+                        return true;
+                }
+                else if (auto *window = item->PrimaryWindow(); window == dock)
+                    return true;
+            }
+            return false;
+        }
+
+        bool DockManager::IsMainWorkspaceActive() const
+        {
+            DockNode *workspace = FindMainWorkspaceNode();
+            if (workspace == nullptr || workspace->_tab == nullptr)
+                return false;
+            auto active_item = workspace->_tab->ActiveItem();
+            if (!active_item)
+                return false;
+            auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(active_item);
+            return split_item != nullptr && !split_item->_is_transient_workspace;
+        }
+
+        Vector<DockWorkspaceTabInfo> DockManager::GetWorkspaceTabs() const
+        {
+            Vector<DockWorkspaceTabInfo> tabs;
+            DockNode *workspace = FindMainWorkspaceNode();
+            if (workspace == nullptr || workspace->_tab == nullptr)
+                return tabs;
+            const auto active_item = workspace->_tab->ActiveItem();
+            for (const auto &item : *workspace->_tab)
+            {
+                DockWorkspaceTabInfo info;
+                info._title = item->GetTitle();
+                info._is_active = item == active_item;
+                if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item))
+                {
+                    info._is_transient = split_item->_is_transient_workspace;
+                    if (split_item->Node() != nullptr)
+                    {
+                        if (auto target = _workspace_restore_targets.find(split_item->Node().get());
+                            target != _workspace_restore_targets.end())
+                        {
+                            info._restore_anchor_node_id = target->second._anchor_node_id;
+                            info._restore_area = static_cast<i32>(target->second._area);
+                            info._restore_ratio = target->second._split_ratio;
+                        }
+                    }
+                    if (auto *primary = split_item->PrimaryWindow())
+                        info._type_name = primary->GetType()->FullName();
+                }
+                else if (auto *primary = item->PrimaryWindow())
+                {
+                    info._type_name = primary->GetType()->FullName();
+                }
+                tabs.push_back(std::move(info));
+            }
+            return tabs;
+        }
+
+        DockWindow *DockManager::FindDockWindow(StringView type_name) const
+        {
+            DockWindow *target = nullptr;
+            std::function<void(DockNode *)> find_window = [&](DockNode *node)
+            {
+                if (node == nullptr || !node->_is_valid || target != nullptr)
+                    return;
+                if (node->_type == DockNode::EType::kLeaf)
+                {
+                    if (node->_window && node->_window->GetType()->FullName() == type_name)
+                        target = node->_window.get();
+                    return;
+                }
+                if (node->_type == DockNode::EType::kSplit)
+                {
+                    find_window(node->_left.get());
+                    find_window(node->_right.get());
+                    return;
+                }
+                if (node->_tab)
+                {
+                    for (const auto &item : *node->_tab)
+                    {
+                        if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item))
+                            find_window(split_item->Node().get());
+                        if (target != nullptr)
+                            return;
+                        if (auto *window = item->PrimaryWindow(); window != nullptr &&
+                            window->GetType()->FullName() == type_name)
+                        {
+                            target = window;
+                            return;
+                        }
+                    }
+                }
+            };
+            for (const auto &[window, nodes] : _float_nodes)
+                for (const auto &node : nodes)
+                    find_window(node.get());
+            return target;
+        }
+
+        bool DockManager::IsDockActive(StringView type_name) const
+        {
+            DockWindow *target = FindDockWindow(type_name);
+            return target != nullptr && target->ContentWidget() != nullptr &&
+                   target->ContentWidget()->_visibility == UI::EVisibility::kVisible;
+        }
+
+        bool DockManager::IsDockFocused(StringView type_name) const
+        {
+            return _focused_window != nullptr && _focused_window->GetType()->FullName() == type_name;
+        }
+
+        bool DockManager::EnsureDockVisible(StringView type_name)
+        {
+            if (ActivateDock(type_name))
+                return true;
+            if (HasDock(type_name))
+                return false;
+            auto *type = Type::Find(String(type_name));
+            if (type == nullptr)
+                return false;
+            auto dock = Ref<DockWindow>(type->CreateInstance<DockWindow>());
+            if (!dock)
+                return false;
+            AddDock(dock);
+            return ActivateDock(type_name);
+        }
+
+        Ref<DockWindow> DockManager::CreateDockWindow(StringView type_name)
+        {
+            auto *type = Type::Find(String(type_name));
+            if (type == nullptr)
+            {
+                LOG_ERROR("DockManager: default layout type '{}' is not reflected", type_name);
+                return nullptr;
+            }
+            Ref<DockWindow> window(type->CreateInstance<DockWindow>());
+            if (!window)
+                return nullptr;
+            window->_on_get_focus += [this](DockWindow *dock) { RequestFocus(dock); };
+            UI::UIManager::Get()->RegisterWidget(window->TitleWidgetRef());
+            UI::UIManager::Get()->RegisterWidget(window->ContentWidgetRef());
+            return window;
+        }
+
+        bool DockManager::OpenInWorkspace(DockWindow *dock)
+        {
+            if (dock == nullptr)
+                return false;
+            DockNode *workspace = FindMainWorkspaceNode();
+            if (workspace == nullptr || workspace->_tab == nullptr)
+                return false;
+            if (IsWorkspaceWindow(dock))
+                return true;
+
+            Window *main_window = Application::Get().GetWindowPtr();
+            i32 tab_index = -1;
+            DockNode *container = FindNodeContainingWindow(dock, &tab_index);
+            if (container == nullptr || container->_own_window != main_window)
+                return false;
+
+            Ref<DockWindow> window_ref;
+            if (container->_type == DockNode::EType::kLeaf)
+                window_ref = container->_window;
+            else if (container->_tab != nullptr)
+            {
+                for (const auto &item : *container->_tab)
+                {
+                    if (auto window_item = std::dynamic_pointer_cast<DockWindow>(item);
+                        window_item.get() == dock)
+                    {
+                        window_ref = window_item;
+                        break;
+                    }
+                }
+            }
+            if (!window_ref)
+                return false;
+
+            WorkspaceRestoreTarget target = ComputeRestoreTarget(container, tab_index);
+            _float_restore_targets[dock] = target;
+
+            Ref<DockNode> item_node;
+            const bool single_cell = container->_type == DockNode::EType::kLeaf ||
+                                     (container->_type == DockNode::EType::kTab && container->_tab != nullptr &&
+                                      container->_tab->TabCount() == 1);
+            if (single_cell)
+            {
+                if (container->_type == DockNode::EType::kTab && container->_tab != nullptr)
+                {
+                    container->_tab->RemoveItemAt(container->_tab->IndexOf(dock));
+                    container->_tab.reset();
+                    container->_type = DockNode::EType::kLeaf;
+                    container->_window = window_ref;
+                }
+                item_node = container->shared_from_this();
+                DetachFromTree(item_node.get());
+            }
+            else
+            {
+                if (container->_tab == nullptr)
+                    return false;
+                const i32 index = container->_tab->IndexOf(dock);
+                if (index < 0)
+                    return false;
+                container->_tab->RemoveItemAt(index);
+                item_node = MakeRef<DockNode>(main_window);
+                item_node->_window = window_ref;
+                item_node->_position = container->_position;
+                item_node->_size = container->_size;
+                item_node->_is_valid = true;
+            }
+            return AttachNodeToWorkspace(workspace, item_node, dock, true);
+        }
+
+        bool DockManager::RestoreFromWorkspace(DockWindow *dock)
+        {
+            if (dock == nullptr)
+                return false;
+            DockNode *workspace = FindMainWorkspaceNode();
+            if (workspace == nullptr || workspace->_tab == nullptr)
+                return false;
+
+            i32 index = -1;
+            Ref<DockNodeTabItem> workspace_item;
+            DockNode *main_content = nullptr;
+            i32 cursor = 0;
+            for (const auto &item : *workspace->_tab)
+            {
+                if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item))
+                {
+                    if (!split_item->_is_transient_workspace && main_content == nullptr)
+                        main_content = split_item->Node().get();
+                    if (workspace_item == nullptr && split_item->_is_transient_workspace &&
+                        split_item->Node() != nullptr && split_item->Node()->ContainsWindow(dock))
+                    {
+                        workspace_item = split_item;
+                        index = cursor;
+                    }
+                }
+                ++cursor;
+            }
+            if (workspace_item == nullptr || index < 0)
+                return false;
+
+            Ref<DockNode> node = workspace_item->Node();
+            WorkspaceRestoreTarget target{};
+            bool has_target = false;
+            if (auto found = _workspace_restore_targets.find(node.get()); found != _workspace_restore_targets.end())
+            {
+                target = found->second;
+                has_target = true;
+            }
+            workspace->_tab->RemoveItemAt(index);
+            node->_parent = nullptr;
+            _workspace_restore_targets.erase(node.get());
+
+            Ref<DockWindow> window_ref;
+            if (node->_type == DockNode::EType::kLeaf)
+                window_ref = node->_window;
+            if (!window_ref)
+                return false;
+
+            bool restored = false;
+            DockNode *anchor = has_target ? FindNodeById(target._anchor_node_id) : nullptr;
+            if (anchor != nullptr && !anchor->ContainsNode(node.get()))
+            {
+                if (target._area == EDockArea::kCenter && anchor->_type == DockNode::EType::kTab &&
+                    anchor->_tab != nullptr)
+                {
+                    const i32 insert_index = target._tab_index < 0 ? anchor->_tab->TabCount() : target._tab_index;
+                    if (anchor->_tab->InsertTab(insert_index, window_ref))
+                    {
+                        anchor->SetDockedWindowState(true);
+                        anchor->UpdateLayout(0.0f);
+                        restored = true;
+                    }
+                }
+                else if (target._area != EDockArea::kCenter && target._area != EDockArea::kFloat)
+                {
+                    node->DockTo(anchor, target._area);
+                    if (node->_parent != nullptr)
+                    {
+                        node->_parent->_split_ratio = std::clamp(target._split_ratio, 0.05f, 0.95f);
+                        // DockTo laid the new split out with its default 0.5 ratio; re-run so the
+                        // restored split ratio is visible without waiting for a rect change.
+                        node->_parent->UpdateLayout(0.0f);
+                    }
+                    restored = true;
+                }
+            }
+            if (!restored && main_content != nullptr && main_content != node.get())
+            {
+                // Original slot is gone: fall back to a right-hand dock column instead of losing the window.
+                node->DockTo(main_content, EDockArea::kRight);
+                if (node->_parent != nullptr)
+                {
+                    node->_parent->_split_ratio = 0.78f;
+                    node->_parent->UpdateLayout(0.0f);
+                }
+                restored = node->_parent != nullptr;
+                if (restored)
+                    LOG_WARNING("DockManager: restored '{}' to the fallback right dock", window_ref->GetTitle());
+            }
+            if (restored)
+            {
+                // Switch the Workspace bar back to the item that owns the restored dock. This also
+                // refreshes the (possibly inactive) subtree layout and visibility through the tab.
+                DockNode *restored_owner = node->_parent != nullptr ? node->_parent : main_content;
+                i32 owner_index = -1;
+                i32 cursor = 0;
+                for (const auto &item : *workspace->_tab)
+                {
+                    if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
+                        split_item != nullptr && split_item->Node() != nullptr && restored_owner != nullptr &&
+                        (split_item->Node().get() == restored_owner || split_item->Node()->ContainsNode(restored_owner)))
+                    {
+                        owner_index = cursor;
+                        break;
+                    }
+                    ++cursor;
+                }
+                if (owner_index >= 0)
+                    workspace->_tab->SetActiveIndex(owner_index);
+                RequestFocus(window_ref.get());
+                _layout_revision++;
+            }
+            else
+            {
+                LOG_ERROR("DockManager: failed to restore '{}' from the workspace", window_ref->GetTitle());
+            }
+            return restored;
+        }
+
+        void DockManager::ClearLayoutTree()
+        {
+            CancelFloatWindow();
+            ReleaseMouseCapture();
+            while (!_float_windows.empty())
+            {
+                Window *window = _float_windows.back().get();
+                CloseFloatWindow(window);
+                if (!_float_windows.empty() && _float_windows.back().get() == window)
+                    break;
+            }
+
+            Vector<DockWindow *> windows;
+            std::function<void(DockNode *)> collect = [&](DockNode *node)
+            {
+                if (node == nullptr)
+                    return;
+                if (node->_type == DockNode::EType::kLeaf)
+                {
+                    if (node->_window)
+                        windows.push_back(node->_window.get());
+                    return;
+                }
+                if (node->_type == DockNode::EType::kSplit)
+                {
+                    collect(node->_left.get());
+                    collect(node->_right.get());
+                    return;
+                }
+                if (node->_tab)
+                {
+                    for (const auto &item : *node->_tab)
+                    {
+                        if (auto window_item = std::dynamic_pointer_cast<DockWindow>(item))
+                            windows.push_back(window_item.get());
+                        else if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item))
+                            collect(split_item->Node().get());
+                    }
+                }
+            };
+            for (auto &[window, nodes] : _float_nodes)
+                for (auto &node : nodes)
+                    collect(node.get());
+
+            std::sort(windows.begin(), windows.end());
+            windows.erase(std::unique(windows.begin(), windows.end()), windows.end());
+            if (auto *ui_manager = UI::UIManager::Get())
+            {
+                for (DockWindow *window : windows)
+                {
+                    ui_manager->UnRegisterWidget(window->TitleWidget());
+                    ui_manager->UnRegisterWidget(window->ContentWidget());
+                }
+            }
+
+            _float_nodes.clear();
+            _roots.clear();
+            _window_placement_map.clear();
+            _workspace_restore_targets.clear();
+            _float_restore_targets.clear();
+            _pending_remove_docks.clear();
+            _pending_close_windows.clear();
+            _focused_node = nullptr;
+            _focused_window = nullptr;
+            _node_data_array._node_data.clear();
+            _node_data_array._window_placements.clear();
+            _node_data_array._layout_template.clear();
+            _node_data_array._template_root_id = 0xFFFFFFFFu;
+            _node_data_array._template_center_right_id = 0xFFFFFFFFu;
+            _node_data_array._template_center_id = 0xFFFFFFFFu;
+            _next_serialize_node_id = DockNode::s_global_id;
+            _default_layout_active = false;
+            _default_layout_user_modified = false;
+            _default_split_root_id = 0xFFFFFFFFu;
+            _default_split_center_right_id = 0xFFFFFFFFu;
+            _default_split_center_id = 0xFFFFFFFFu;
+        }
+
+        bool DockManager::BuildDefaultLayout()
+        {
+            Window *main_window = Application::Get().GetWindowPtr();
+            if (main_window == nullptr || _main_dock_size.x <= 1.0f || _main_dock_size.y <= 1.0f)
+                return false;
+
+            auto outline = CreateDockWindow("Ailu::Editor::WorldOutline");
+            auto place_actor = CreateDockWindow("Ailu::Editor::PlaceActor");
+            auto output = CreateDockWindow("Ailu::Editor::OutputWindow");
+            auto scene_view = CreateDockWindow("Ailu::Editor::SceneView");
+            auto game_view = CreateDockWindow("Ailu::Editor::GameView");
+            auto asset_browser = CreateDockWindow("Ailu::Editor::AssetBrowser");
+            auto object_detail = CreateDockWindow("Ailu::Editor::ObjectDetail");
+            if (!outline || !place_actor || !output || !scene_view || !game_view || !asset_browser ||
+                !object_detail)
+                return false;
+            // Keep the same titles as the serialized layout so widget names and persistence ids stay stable.
+            outline->SetTitle("WorldOutline");
+            place_actor->SetTitle("Place Actor");
+            output->SetTitle("Output");
+            scene_view->SetTitle("SceneView");
+            game_view->SetTitle("GameView");
+            asset_browser->SetTitle("AssetBrowser");
+            object_detail->SetTitle("ObjectDetail");
+
+            const Vector4f area = MainDockArea();
+            const f32 width = std::max(area.z, 320.0f);
+            const f32 height = std::max(area.w, 240.0f);
+            // MainDockArea already excludes the Editor rail (EditorLayer offsets its origin).
+            const f32 available_width = width;
+            f32 left_width = std::clamp(268.0f, 180.0f, available_width * 0.36f);
+            f32 right_width = std::clamp(320.0f, 220.0f, available_width * 0.42f);
+            if (left_width + right_width + 320.0f > available_width)
+            {
+                const f32 scale = std::max(0.4f, (available_width - 320.0f) / (left_width + right_width));
+                left_width *= scale;
+                right_width *= scale;
+            }
+            const f32 center_width = available_width - left_width - right_width;
+            // The workspace tab bar is outside the split content, so the asset default height applies
+            // to the content height after that bar, not to the whole dock area.
+            const f32 content_height = std::max(1.0f, height - g_editor_style._workspace_tab_height);
+            const f32 asset_height = std::clamp(244.0f, 120.0f, std::max(120.0f, content_height * 0.5f));
+
+            auto make_leaf = [main_window](const Ref<DockWindow> &window) -> Ref<DockNode>
+            {
+                auto node = MakeRef<DockNode>(main_window);
+                node->_type = DockNode::EType::kLeaf;
+                node->_window = window;
+                node->_own_window = main_window;
+                node->_is_valid = true;
+                node->SetDockedWindowState(true);
+                return node;
+            };
+            auto make_tab = [main_window](const Ref<DockWindow> &first, const Ref<DockWindow> &second) -> Ref<DockNode>
+            {
+                auto node = MakeRef<DockNode>(main_window);
+                node->_type = DockNode::EType::kTab;
+                node->_tab = MakeRef<DockTab>();
+                node->_own_window = main_window;
+                node->_is_valid = true;
+                node->_tab->AddTab(first);
+                node->_tab->AddTab(second);
+                node->_tab->SetActiveIndex(0);
+                return node;
+            };
+            auto make_split = [main_window](Ref<DockNode> first, Ref<DockNode> second, bool vertical, f32 ratio) -> Ref<DockNode>
+            {
+                auto node = MakeRef<DockNode>(main_window);
+                node->_type = DockNode::EType::kSplit;
+                node->_is_vertical_split = vertical;
+                node->_split_ratio = ratio;
+                node->_own_window = main_window;
+                node->_left = std::move(first);
+                node->_right = std::move(second);
+                node->_left->_parent = node.get();
+                node->_right->_parent = node.get();
+                return node;
+            };
+
+            auto scene_tabs = make_tab(scene_view, game_view);
+            auto asset_node = make_leaf(asset_browser);
+            auto center_column = make_split(scene_tabs, asset_node, false,
+                                            (content_height - asset_height) / content_height);
+            auto detail_node = make_leaf(object_detail);
+            auto center_right = make_split(center_column, detail_node, true,
+                                           center_width / std::max(1.0f, center_width + right_width));
+
+            auto outline_node = make_leaf(outline);
+            auto place_node = make_leaf(place_actor);
+            auto output_node = make_leaf(output);
+            auto place_output = make_split(place_node, output_node, false, 0.55f);
+            auto left_column = make_split(outline_node, place_output, false, 0.29f);
+
+            auto root = make_split(left_column, center_right, true, left_width / available_width);
+            root->_flags = EDockWindowFlag::kFullSize;
+            root->_position = area.xy;
+            root->_size = area.zw;
+            root->SetDockedWindowState(true);
+            TryAddFloatNode(root);
+            _roots.push_back(root.get());
+            root->UpdateLayout(0.0f);
+            _default_layout_active = true;
+            _default_layout_user_modified = false;
+            _default_split_root_id = root->_id;
+            _default_split_center_right_id = center_right->_id;
+            _default_split_center_id = center_column->_id;
+            _layout_revision++;
+            LOG_INFO("DockManager: built B-1 default layout at {}x{} (left {} right {} asset {})", width, height,
+                     left_width, right_width, asset_height);
+            return true;
+        }
+
+        void DockManager::ApplyDefaultLayoutRatios()
+        {
+            if (!_default_layout_active || _default_layout_user_modified)
+                return;
+            DockNode *root = FindNodeById(_default_split_root_id);
+            DockNode *center_right = FindNodeById(_default_split_center_right_id);
+            DockNode *center_column = FindNodeById(_default_split_center_id);
+            if (root == nullptr || center_right == nullptr || center_column == nullptr)
+            {
+                _default_layout_active = false;
+                return;
+            }
+            const f32 available_width = std::max(1.0f, _main_dock_size.x);
+            const f32 content_height = std::max(1.0f, _main_dock_size.y - g_editor_style._workspace_tab_height);
+            f32 left_width = std::clamp(268.0f, 180.0f, available_width * 0.36f);
+            f32 right_width = std::clamp(320.0f, 220.0f, available_width * 0.42f);
+            if (left_width + right_width + 320.0f > available_width)
+            {
+                const f32 scale = std::max(0.4f, (available_width - 320.0f) / (left_width + right_width));
+                left_width *= scale;
+                right_width *= scale;
+            }
+            const f32 center_width = available_width - left_width - right_width;
+            const f32 asset_height = std::clamp(244.0f, 120.0f, std::max(120.0f, content_height * 0.5f));
+            root->_split_ratio = left_width / available_width;
+            center_right->_split_ratio = center_width / std::max(1.0f, center_width + right_width);
+            center_column->_split_ratio = (content_height - asset_height) / content_height;
+            root->UpdateLayout(0.0f);
+        }
+
+        bool DockManager::SaveLayoutBackup(const WString &path)
+        {
+            _node_data_array._node_data.clear();
+            _next_serialize_node_id = DockNode::s_global_id;
+            for (auto &[window, nodes] : _float_nodes)
+            {
+                for (auto &node : nodes)
+                {
+                    if (node && node->_is_valid)
+                        WriteNodeData(node.get());
+                }
+            }
+            SyncWindowPlacementArray();
+            SyncLayoutTemplateData();
+            JsonArchive ar;
+            for (auto property : DockNodeDataArray::StaticType()->GetProperties())
+                property.Serialize(&_node_data_array, ar);
+            return ar.Save(path);
+        }
+
+        void DockManager::SyncLayoutTemplateData()
+        {
+            const bool keep_template = _default_layout_active && !_default_layout_user_modified &&
+                                       _default_split_root_id != 0xFFFFFFFFu;
+            _node_data_array._layout_template = keep_template ? String("b1") : String();
+            _node_data_array._template_root_id = keep_template ? _default_split_root_id : 0xFFFFFFFFu;
+            _node_data_array._template_center_right_id = keep_template ? _default_split_center_right_id : 0xFFFFFFFFu;
+            _node_data_array._template_center_id = keep_template ? _default_split_center_id : 0xFFFFFFFFu;
+        }
+
+        bool DockManager::RequestResetDefaultLayout()
+        {
+            if (_main_dock_size.x <= 1.0f || _main_dock_size.y <= 1.0f)
+                return false;
+            _is_layout_reset_pending = true;
+            return true;
+        }
+
+        void DockManager::ApplyLayoutReset()
+        {
+            if (!_is_layout_reset_pending)
+                return;
+            _is_layout_reset_pending = false;
+            if (EditorApp::GetEditor() != nullptr && EditorApp::GetEditor()->IsBatchMode())
+                return;
+            ResetDefaultLayout();
+        }
+
+        bool DockManager::ResetDefaultLayout(String *out_backup_path)
+        {
+            if (_main_dock_size.x <= 1.0f || _main_dock_size.y <= 1.0f)
+                return false;
+            std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+            std::tm local_time{};
+            localtime_s(&local_time, &now);
+            wchar_t suffix[64]{};
+            swprintf_s(suffix, L".backup-%04d%02d%02d-%02d%02d%02d.json", local_time.tm_year + 1900,
+                       local_time.tm_mon + 1, local_time.tm_mday, local_time.tm_hour, local_time.tm_min,
+                       local_time.tm_sec);
+            WString backup_path = _dock_layout_path;
+            const size_t dot = backup_path.find_last_of(L'.');
+            const size_t slash = backup_path.find_last_of(L"/\\");
+            if (dot != WString::npos && (slash == WString::npos || dot > slash))
+                backup_path = backup_path.substr(0, dot);
+            backup_path += suffix;
+            const WString backup_stem = backup_path.substr(0, backup_path.size() - 5u);
+            for (u32 index = 1u; FileManager::Exist(Path(backup_path)); ++index)
+                backup_path = std::format(L"{}-{}.json", backup_stem, index);
+            if (!SaveLayoutBackup(backup_path))
+            {
+                LOG_ERROR("DockManager: failed to write layout backup {}", ToChar(backup_path));
+                return false;
+            }
+            _last_layout_backup_path = ToChar(backup_path);
+            Render::GraphicsContext::Get().WaitForGpu();
+            ClearLayoutTree();
+            if (!BuildDefaultLayout())
+            {
+                LOG_ERROR("DockManager: failed to build the default layout after reset");
+                return false;
+            }
+            EnsureMainWorkspaceTabs();
+            _layout_revision++;
+            if (out_backup_path != nullptr)
+                *out_backup_path = ToChar(backup_path);
+            LOG_INFO("DockManager: reset layout; previous layout backed up to {}", ToChar(backup_path));
+            return true;
+        }
+
         void DockManager::AddDock(Ref<DockWindow> dock)
         {
             UI::UIManager::Get()->RegisterWidget(dock->TitleWidgetRef());
@@ -1460,6 +2405,27 @@ namespace Ailu
             CancelFloatWindow();
             ReleaseMouseCapture();
             SaveWindowPlacement(dock, node);
+            _workspace_restore_targets.erase(node);
+            _float_restore_targets.erase(dock);
+            auto detach_from_tab_parent = [&](DockNode *target) -> bool
+            {
+                DockNode *parent = target->_parent;
+                if (parent == nullptr || parent->_type != DockNode::EType::kTab || parent->_tab == nullptr)
+                    return false;
+                i32 index = 0;
+                for (const auto &item : *parent->_tab)
+                {
+                    if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
+                        split_item != nullptr && split_item->Node().get() == target)
+                    {
+                        parent->_tab->RemoveItemAt(index);
+                        target->_parent = nullptr;
+                        return true;
+                    }
+                    ++index;
+                }
+                return false;
+            };
             Window *own_window = node->_own_window;
             UI::UIManager::Get()->UnRegisterWidget(dock->TitleWidget());
             UI::UIManager::Get()->UnRegisterWidget(dock->ContentWidget());
@@ -1472,12 +2438,15 @@ namespace Ailu
             if (node->_type == DockNode::EType::kLeaf)
             {
                 node->_window.reset();
-                if (node->_parent)
-                    node->RemoveNode();
-                else
+                if (!detach_from_tab_parent(node))
                 {
-                    TryRemoveFloatNode(node);
-                    std::erase_if(_roots, [node](DockNode *root) -> bool { return root == node; });
+                    if (node->_parent)
+                        node->RemoveNode();
+                    else
+                    {
+                        TryRemoveFloatNode(node);
+                        std::erase_if(_roots, [node](DockNode *root) -> bool { return root == node; });
+                    }
                 }
                 MarkDeleteNode(node);
             }
@@ -1486,12 +2455,15 @@ namespace Ailu
                 if (node->_tab->RemoveTab(dock))
                 {
                     node->_tab.reset();
-                    if (node->_parent)
-                        node->RemoveNode();
-                    else
+                    if (!detach_from_tab_parent(node))
                     {
-                        TryRemoveFloatNode(node);
-                        std::erase_if(_roots, [node](DockNode *root) -> bool { return root == node; });
+                        if (node->_parent)
+                            node->RemoveNode();
+                        else
+                        {
+                            TryRemoveFloatNode(node);
+                            std::erase_if(_roots, [node](DockNode *root) -> bool { return root == node; });
+                        }
                     }
                     MarkDeleteNode(node);
                 }
@@ -1518,16 +2490,18 @@ namespace Ailu
                     i32 index = 0;
                     for (const auto &item : *node->_tab)
                     {
-                        if (auto *window = item->PrimaryWindow(); window != nullptr && window->GetType()->FullName() == type_name)
-                        {
-                            node->_tab->SetActiveIndex(index);
-                            target_window = window;
-                            return true;
-                        }
+                        // Prefer a real window deep in the tree over the outer item's primary
+                        // window, otherwise activating a panel would only select the Workspace tab.
                         if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item);
                             split_item && find_window(split_item->Node().get()))
                         {
                             node->_tab->SetActiveIndex(index);
+                            return true;
+                        }
+                        if (auto *window = item->PrimaryWindow(); window != nullptr && window->GetType()->FullName() == type_name)
+                        {
+                            node->_tab->SetActiveIndex(index);
+                            target_window = window;
                             return true;
                         }
                         ++index;
@@ -1597,6 +2571,7 @@ namespace Ailu
         void DockManager::Update(f32 dt)
         {
             PROFILE_BLOCK_CPU("DockManager::Update")
+            ApplyLayoutReset();
             Vector<Window *> pending_close_windows = std::move(_pending_close_windows);
             _pending_close_windows.clear();
             for (Window *window : pending_close_windows)
@@ -1732,6 +2707,14 @@ namespace Ailu
             _is_any_floating = true;
             _is_floating_whole_node = false;
             _is_float_on_cancel_area = false;
+            if (!IsWorkspaceWindow(w))
+            {
+                i32 source_tab_index = -1;
+                DockNode *container = FindNodeContainingWindow(w, &source_tab_index);
+                WorkspaceRestoreTarget target = ComputeRestoreTarget(container, source_tab_index);
+                if (target._anchor_node_id != UINT32_MAX)
+                    _float_restore_targets[w] = target;
+            }
             // A title drag belongs to the node that owns the hit title bar. Do not promote a leaf to an
             // ancestor split here: that makes dragging the empty part of one dock title move every sibling.
             _floating_preview_node = source_node;
@@ -1807,6 +2790,12 @@ namespace Ailu
                 CleanupWindowIfEmpty(source_window);
                 LOG_INFO("DockManager::EndFloatWindow: at pos: {}", drop_pos.ToString());
             };
+            // Cancellation must win before any detach, tab extraction or whole-node transfer.
+            if (_is_float_on_cancel_area)
+            {
+                finish_float();
+                return;
+            }
             const bool is_hover_self = _dock_quad_hover_node != nullptr &&
                                        _floating_preview_node->ContainsNode(_dock_quad_hover_node);
             // A release outside the docking hints must leave the source tree intact.
@@ -2034,13 +3023,108 @@ namespace Ailu
             if (!_is_any_floating || !_can_draw_float_preview || _floating_preview_node == nullptr)
                 return;
             const Vector2f global_pos = Input::GetGlobalMousePos();
+            auto *renderer = UI::UIRenderer::Get();
+            const Vector4f source_rect = {_floating_preview_node->_position, _floating_preview_node->_size};
+            Color veil = g_editor_style._window_bg_color;
+            veil.a = 0.72f;
+            renderer->DrawWindowQuad(_floating_preview_node->_own_window, source_rect, ColorBrush(veil));
+            DrawDockDropTarget(_floating_preview_node->_own_window, source_rect, "", true, false);
             OnWindowFloat(true);
+            const f32 cancel_height = _floating_preview_node->_tab ? _floating_preview_node->_tab->TitleHeight() :
+                                      std::max(32.0f, g_editor_style._window_title_height);
+            const Vector4f cancel_rect = DockCancelDropRect(source_rect.xy, source_rect.zw, cancel_height);
+            const String cancel_label = cancel_rect.z < 150.0f ? "Cancel" :
+                                        _is_float_on_cancel_area ? "Release to cancel" : "Drop here to cancel";
+            DrawDockDropTarget(_floating_preview_node->_own_window, cancel_rect, cancel_label);
             Window *preview_window = _dock_preview_window ? _dock_preview_window : FindDockPreviewWindow(_float_nodes, global_pos);
             if (!preview_window && _floating_preview_node)
                 preview_window = _floating_preview_node->_own_window;
             const Vector2f pos = GlobalToWindowPos(preview_window, global_pos);
-            UI::UIRenderer::Get()->DrawWindowQuad(preview_window, {pos - Vector2f{100.0f, 70.0f}, Vector2f{200.0f, 140.0f}},
-                                                  ColorBrush(g_editor_style._dock_hint_color));
+            String title = _floating_preview_window ? _floating_preview_window->GetTitle() : "Dock group";
+            const Vector2f card_size = {std::clamp(static_cast<f32>(preview_window->GetWidth()) - 32.0f, 80.0f, 340.0f),
+                                       std::clamp(static_cast<f32>(preview_window->GetHeight()) - 48.0f, 80.0f, 140.0f)};
+            const f32 max_title_width = card_size.x - 24.0f;
+            if (renderer->CalculateTextSize(title, 12).x > max_title_width)
+            {
+                // Window titles can be UTF-8; remove complete code points before appending the ellipsis.
+                do
+                {
+                    auto end = title.size() - 1;
+                    while (end > 0 && (static_cast<unsigned char>(title[end]) & 0xc0) == 0x80)
+                        --end;
+                    title.resize(end);
+                } while (!title.empty() && renderer->CalculateTextSize(title + "...", 12).x > max_title_width);
+                title += "...";
+            }
+            constexpr f32 kPreviewTilt = -0.0436332313f; // -2.5 degrees, matching the B-2 reference.
+            const Vector2f card_pos = PlaceDockPreview(pos, card_size,
+                {static_cast<f32>(preview_window->GetWidth()), static_cast<f32>(preview_window->GetHeight())}, kPreviewTilt);
+            const Vector2f pivot = card_pos + card_size * 0.5f;
+            const Matrix4x4f card_transform = MatrixTranslation(-pivot.x, -pivot.y, 0.0f) * MatrixRotationZ(kPreviewTilt) *
+                                             MatrixTranslation(pivot.x, pivot.y, 0.0f);
+            renderer->SetWindowDrawTransform(card_transform);
+            renderer->DrawWindowShadow(preview_window, {card_pos - Vector2f{8.0f, 4.0f}, card_size + Vector2f{16.0f, 16.0f}},
+                                       Color(0.0f, 0.0f, 0.0f, 0.20f), Vector4f(10.0f));
+            renderer->DrawWindowQuad(preview_window, {card_pos, card_size}, ColorBrush(g_editor_style._window_bg_color), Vector4f(10.0f));
+            DrawDockDropTarget(preview_window, {card_pos, card_size}, "", false, false);
+            renderer->DrawWindowQuad(preview_window, {card_pos.x + 1.0f, card_pos.y + 31.0f, card_size.x - 2.0f, 1.0f},
+                                     ColorBrush(g_editor_style._window_border_color));
+            renderer->DrawWindowQuad(preview_window, {card_pos.x + 12.0f, card_pos.y + 30.0f,
+                renderer->CalculateTextSize(title, 12).x, 2.0f}, ColorBrush(g_editor_style._dock_hint_border_color));
+            const Vector4f content_rect = {card_pos + Vector2f{10.0f, 40.0f}, card_size - Vector2f{20.0f, 50.0f}};
+            if (!_is_floating_whole_node && _floating_preview_window != nullptr)
+                renderer->DrawWindowWidgetPreview(preview_window, _floating_preview_window->ContentWidget(), content_rect);
+            else if (source_rect.z > 0.0f && source_rect.w > 0.0f)
+            {
+                const f32 scale = std::min(content_rect.z / source_rect.z, content_rect.w / source_rect.w);
+                const Vector2f offset = content_rect.xy + (content_rect.zw - source_rect.zw * scale) * 0.5f;
+                auto paint_widget = [&](UI::Widget *widget)
+                {
+                    if (widget == nullptr || widget->_visibility != UI::EVisibility::kVisible || widget->Root() == nullptr)
+                        return;
+                    const Vector4f rect = widget->Root()->GetArrangeRect();
+                    renderer->DrawWindowWidgetPreview(preview_window, widget,
+                        {offset + (rect.xy - source_rect.xy) * scale, widget->GetSize() * scale});
+                };
+                std::function<void(DockNode *)> paint_node = [&](DockNode *node)
+                {
+                    if (node == nullptr)
+                        return;
+                    if (node->_type == DockNode::EType::kSplit)
+                    {
+                        paint_node(node->_left.get());
+                        paint_node(node->_right.get());
+                    }
+                    else if (node->_type == DockNode::EType::kTab && node->_tab)
+                    {
+                        paint_widget(node->_tab->TitleWidget());
+                        if (auto item = std::dynamic_pointer_cast<DockNodeTabItem>(node->_tab->ActiveItem()))
+                            paint_node(item->Node().get());
+                        else if (auto *window = node->_tab->ActivePrimaryWindow())
+                            paint_widget(window->ContentWidget());
+                    }
+                    else if (node->_window)
+                    {
+                        paint_widget(node->_window->TitleWidget());
+                        paint_widget(node->_window->ContentWidget());
+                    }
+                };
+                paint_node(_floating_preview_node);
+            }
+            renderer->DrawWindowText(preview_window, title, card_pos + Vector2f{12.0f, 10.0f}, 12.0f,
+                                     g_editor_style._window_title_text_color);
+            renderer->SetWindowDrawTransform(Matrix4x4f::Identity());
+            const String hint = _is_float_on_cancel_area ? "Release to cancel" :
+                                _dock_quad_hover_area == EDockArea::kFloat ? "Release to detach" : "Release to dock";
+            if (_dock_quad_hover_area == EDockArea::kFloat)
+            {
+                const Vector2f hint_size = renderer->CalculateTextSize(hint, 11);
+                const Vector2f hint_pos = card_pos + Vector2f{0.0f, card_size.y + 6.0f};
+                renderer->DrawWindowQuad(preview_window, {hint_pos, hint_size + Vector2f{16.0f, 8.0f}},
+                                         ColorBrush(g_editor_style._window_bg_color), Vector4f(5.0f));
+                renderer->DrawWindowText(preview_window, hint, hint_pos + Vector2f{8.0f, 4.0f}, 11.0f,
+                                         g_editor_style._dock_hint_border_color);
+            }
         }
 
         void DockManager::OnWindowFloat(bool draw_preview)
@@ -2091,6 +3175,8 @@ namespace Ailu
                     start_pos = main_area.xy;
                     size = main_area.zw;
                     _dock_preview_window = main_window;
+                    if (draw_preview)
+                        DrawDockTargetBackdrop(main_window, {start_pos, size});
                     DrawPreviewDockArea(main_window, GlobalToWindowPos(main_window, pos), size, start_pos, draw_preview);
                 }
             }
@@ -2101,16 +3187,20 @@ namespace Ailu
                 if (_dock_quad_hover_node == _floating_preview_node)
                 {
                     const bool is_docked = IsDockedNode(_floating_preview_node);
-                    _is_float_on_cancel_area = !is_docked;
+                    const f32 cancel_height = _floating_preview_node->_tab ? _floating_preview_node->_tab->TitleHeight() :
+                                              std::max(32.0f, g_editor_style._window_title_height);
+                    const Vector4f cancel_rect = DockCancelDropRect(start_pos, size, cancel_height);
+                    _is_float_on_cancel_area = !is_docked || UI::UIElement::IsPointInside(local_pos, cancel_rect);
                     if (draw_preview && is_docked)
                     {
-                        UI::UIRenderer *renderer = UI::UIRenderer::Get();
-                        const Vector2f center = start_pos + size * 0.5f;
-                        const Vector2f text_size = renderer->CalculateTextSize("Drop to detach");
-                        renderer->DrawWindowText(target_window, "Drop to detach", center - text_size * 0.5f);
+                        const Vector4f detach_rect = {start_pos + Vector2f{0.0f, cancel_rect.w},
+                                                      Vector2f{size.x, std::max(0.0f, size.y - cancel_rect.w)}};
+                        DrawDockDropTarget(target_window, detach_rect, "Release to detach");
                     }
                     return;
                 }
+                if (draw_preview)
+                    DrawDockTargetBackdrop(target_window, {start_pos, size});
                 if (_dock_quad_hover_node->_type == DockNode::EType::kTab &&
                     _dock_quad_hover_node->_tab->HoverTabBar(local_pos))
                 {
@@ -2118,9 +3208,33 @@ namespace Ailu
                     _is_float_on_cancel_area = _dock_quad_hover_node == _floating_preview_node;
                     if (draw_preview)
                     {
-                        const Vector4f preview_rect = {_dock_quad_hover_node->_position, _dock_quad_hover_node->_size};
-                        const UI::UIBrush preview_brush = ColorBrush(g_editor_style._dock_hint_color);
-                        UI::UIRenderer::Get()->DrawWindowQuad(target_window, preview_rect, preview_brush);
+                        const Vector4f bar_rect = {start_pos, Vector2f{size.x, _dock_quad_hover_node->_tab->TitleHeight()}};
+                        auto *renderer = UI::UIRenderer::Get();
+                        Color bar_tint = g_editor_style._dock_hint_color;
+                        bar_tint.a *= 0.25f;
+                        renderer->DrawWindowQuad(target_window, bar_rect, ColorBrush(bar_tint));
+                        renderer->DrawWindowQuad(target_window, {bar_rect.x, bar_rect.y + bar_rect.w - 2.0f, bar_rect.z, 2.0f},
+                                                 ColorBrush(g_editor_style._dock_hint_border_color));
+                        const String title = _floating_preview_window ? _floating_preview_window->GetTitle() : "Dock group";
+                        const Vector4f ghost_rect = _dock_quad_hover_node->_tab->DropPreviewRect(
+                            UI::UIRenderer::Get()->CalculateTextSize(title, 12).x + 24.0f);
+                        // Clear the old idle hint only in the arranged free space; tab titles and actions retain their paint.
+                        const Vector4f free_rect = _dock_quad_hover_node->_tab->DropPreviewRect(size.x);
+                        renderer->DrawWindowQuad(target_window, free_rect, ColorBrush(g_editor_style._window_bg_color));
+                        renderer->DrawWindowQuad(target_window, free_rect, ColorBrush(bar_tint));
+                        DrawDockDropTarget(target_window, ghost_rect, title);
+                        String hint = "Release to open the window in a new tab";
+                        Vector2f hint_size = renderer->CalculateTextSize(hint, 11);
+                        const f32 hint_space = free_rect.z - ghost_rect.z - 16.0f;
+                        if (hint_size.x > hint_space)
+                        {
+                            hint = "Release to add tab";
+                            hint_size = renderer->CalculateTextSize(hint, 11);
+                        }
+                        if (hint_size.x <= hint_space)
+                            renderer->DrawWindowText(target_window, hint,
+                                {free_rect.x + free_rect.z - hint_size.x - 8.0f, free_rect.y + (free_rect.w - hint_size.y) * 0.5f},
+                                11.0f, g_editor_style._dock_hint_border_color);
                     }
                     return;
                 }
@@ -2143,11 +3257,12 @@ namespace Ailu
                 center += start_pos;
                 Vector4f rect = {center - size * 0.5f, size};
                 bool is_hover = UI::UIElement::IsPointInside(pos, rect);
-                Color c = is_hover
-                                  ? _dock_quad_hover_color
-                                  : _dock_quad_normal_color;
-                if (draw_preview)
-                    r->DrawWindowQuad(window, rect, ColorBrush(c));
+                if (draw_preview && !is_hover)
+                {
+                    Color idle_color = g_editor_style._dock_hint_color;
+                    idle_color.a *= 0.35f;
+                    r->DrawWindowQuad(window, rect, ColorBrush(idle_color), Vector4f(6.0f));
+                }
                 is_area_changed |= is_hover;
                 return is_hover;
             };
@@ -2158,8 +3273,31 @@ namespace Ailu
                 Vector2f center = w_size * 0.5f;
                 _dock_quad_hover_area = drawDockRect(center, size, is_area_changed) ? EDockArea::kCenter : _dock_quad_hover_area;
             }
+            auto draw_selected_target = [&]()
+            {
+                if (!draw_preview || _dock_quad_hover_area == EDockArea::kFloat)
+                    return;
+                Vector4f rect = {start_pos, w_size};
+                String label = "Release to open the window in a new tab";
+                switch (_dock_quad_hover_area)
+                {
+                case EDockArea::kLeft: rect.z *= 0.5f; label = "Release to dock left"; break;
+                case EDockArea::kRight: rect.x += rect.z * 0.5f; rect.z *= 0.5f; label = "Release to dock right"; break;
+                case EDockArea::kTop: rect.w *= 0.5f; label = "Release to dock above"; break;
+                case EDockArea::kBottom: rect.y += rect.w * 0.5f; rect.w *= 0.5f; label = "Release to dock below"; break;
+                default: break;
+                }
+                rect.x += 3.0f;
+                rect.y += 3.0f;
+                rect.z = std::max(0.0f, rect.z - 6.0f);
+                rect.w = std::max(0.0f, rect.w - 6.0f);
+                DrawDockDropTarget(window, rect, label);
+            };
             if (_dock_quad_hover_node && _dock_quad_hover_node->_type == DockNode::EType::kTab)
+            {
+                draw_selected_target();
                 return;
+            }
             // --- Top ---
             {
                 Vector2f size = {w_size.x * s_main_axis_scale, w_size.y * s_cross_axis_scale};
@@ -2189,6 +3327,7 @@ namespace Ailu
             }
             if (!is_area_changed)
                 _dock_quad_hover_area = EDockArea::kFloat;
+            draw_selected_target();
         }
 
         void DockManager::UpdateDockNode(DockNode *node)
@@ -2221,6 +3360,7 @@ namespace Ailu
             _can_draw_float_preview = false;
             _is_floating_whole_node = false;
             _is_float_node_external_window = false;
+            _float_restore_targets.clear();
         }
 
         static void FindHoverSplitNodes(Ref<DockNode> node, Vector2f pos, DockNode **vertical_out, DockNode **horizontal_out);
@@ -2490,7 +3630,7 @@ namespace Ailu
                     if (Input::IsKeyDown(EKey::kLBUTTON))
                     {
                         const Vector2f pos = Input::GetMousePos(_adj_split_node->_own_window);
-                        auto adjust_split = [pos](DockNode *split_node)
+                        auto adjust_split = [this, pos](DockNode *split_node)
                         {
                             if (split_node == nullptr)
                                 return;
@@ -2501,6 +3641,11 @@ namespace Ailu
                                 return;
                             const f32 axis_pos = split_node->_is_vertical_split ? pos.x - node_pos.x : pos.y - node_pos.y;
                             split_node->AdjustSplitRatio(axis_pos / axis_size);
+                            if (_default_layout_active &&
+                                (split_node->_id == _default_split_root_id ||
+                                 split_node->_id == _default_split_center_right_id ||
+                                 split_node->_id == _default_split_center_id))
+                                _default_layout_user_modified = true;
                         };
                         adjust_split(_adj_split_node);
                         adjust_split(_adj_split_node_cross);
@@ -2619,7 +3764,40 @@ namespace Ailu
         }
         void DockManager::DetachFromTree(DockNode *n)
         {
-            auto parent = n->_parent;
+            if (n == nullptr)
+                return;
+            // Tree edits can release the last owner of either node while this function still uses it.
+            Ref<DockNode> node_ref = n->shared_from_this();
+            Ref<DockNode> parent_ref = n->_parent ? n->_parent->shared_from_this() : nullptr;
+            auto parent = parent_ref.get();
+            if (parent != nullptr && parent->_type == DockNode::EType::kTab)
+            {
+                if (parent->_tab == nullptr)
+                    return;
+                i32 item_index = 0;
+                for (const auto &item : *parent->_tab)
+                {
+                    if (auto node_item = std::dynamic_pointer_cast<DockNodeTabItem>(item); node_item && node_item->Node().get() == n)
+                        break;
+                    ++item_index;
+                }
+                if (item_index == parent->_tab->TabCount())
+                {
+                    LOG_ERROR("DockManager::DetachFromTree: source node is not owned by its tab parent");
+                    return;
+                }
+                // Keep the node alive across RemoveItemAt/normalization, including a sole Workspace item.
+                Ref<IDockTabItem> removed_item = parent->_tab->RemoveItemAt(item_index);
+                parent->NormalizeTabNode();
+                n->_parent = nullptr;
+                n->_flags &= ~EDockWindowFlag::kFullSize;
+                n->SetDockedWindowState(false);
+                TryAddFloatNode(node_ref);
+                n->_position = GlobalToWindowPos(n->_own_window, Input::GetGlobalMousePos());
+                n->UpdateLayout(0.0f);
+                parent->UpdateLayout(0.0f);
+                return;
+            }
             if (parent == nullptr)//悬浮节点，标记移除即可
             {
                 if (auto it = std::find_if(_roots.begin(), _roots.end(), [=](DockNode* item){return item == n;}); it != _roots.end())
@@ -2652,6 +3830,25 @@ namespace Ailu
                         cur_ref->_flags &= ~EDockWindowFlag::kFullSize;
                         cur_ref->SetDockedWindowState(false);
                         TryAddFloatNode(cur_ref);
+                        if (auto grand_parent = parent->_parent;
+                            grand_parent != nullptr && grand_parent->_type == DockNode::EType::kTab)
+                        {
+                            // parent is a Workspace (or other tab) item. Keep the item node in the
+                            // tab and move the sibling content into it, otherwise the sibling would
+                            // be orphaned because a tab has no left/right slots.
+                            Ref<DockNode> promoted = sibling;
+                            const Vector2f item_position = parent->_position;
+                            const Vector2f item_size = parent->_size;
+                            parent->MoveContentFrom(promoted.get());
+                            parent->_position = item_position;
+                            parent->_size = item_size;
+                            parent->SetDockedWindowState(true);
+                            parent->UpdateLayout(0.0f);
+                            promoted->ResetContent();
+                            cur_ref->_position = mouse_pos;
+                            cur_ref->UpdateLayout(0.0f);
+                            return;
+                        }
                         if (auto grand_parent = parent->_parent)
                         {
                             if (grand_parent->_left.get() == parent)

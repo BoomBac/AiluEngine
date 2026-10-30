@@ -1,4 +1,4 @@
-#ifndef __DOCK_WINDOW_H__
+﻿#ifndef __DOCK_WINDOW_H__
 #define __DOCK_WINDOW_H__
 #include "UI/Widget.h"
 #include "Objects/Object.h"
@@ -43,6 +43,7 @@ namespace Ailu
             virtual String GetTitle() const = 0;
             virtual Vector2f Position() const = 0;
             virtual Vector2f Size() const = 0;
+            virtual void SetHostTitleHeight(f32 height) = 0;
             virtual void SetRect(Vector4f rect) = 0;
             virtual void Update(f32 dt) = 0;
             virtual void TickBackground(f32 dt) { (void) dt; }
@@ -69,8 +70,6 @@ namespace Ailu
             DECLARE_DELEGATE(on_get_focus, DockWindow*);
             DECLARE_DELEGATE(on_lost_focus, DockWindow*);
         public:
-            inline static const f32 kTitleBarHeight = 20.0f;
-            inline static const f32 kTitleContentOverlap = 1.0f;// 消除独立标题/内容 Widget 共享边缘的绘制接缝
             inline static const f32 kBorderThickness = 5.0f;// 边缘可拖拽区域
             inline static const Vector2f kMinSize = {100.0f, 100.0f};// 最小窗口大小
             u32 _resize_dir = 0;// 1:left, 2:right, 4:top, 8:bottom
@@ -79,6 +78,9 @@ namespace Ailu
             DockWindow();
             DockWindow(const String &title, Vector2f size = {640.0f,360.0f});
             virtual ~DockWindow();
+            static f32 ContentOffset(f32 title_height);
+            f32 TitleContentOffset() const;
+            void SetHostTitleHeight(f32 height) override { if (_host_title_height != height) { _host_title_height = height; _is_dirty = true; } }
             void SetRect(Vector4f rect);
             virtual void Update(f32 dt);
             void TickBackground(f32 dt) override { (void) dt; }
@@ -107,6 +109,7 @@ namespace Ailu
             Ref<Widget> ContentWidgetRef() const { return _content_widget; };
             Ref<Widget> TitleWidgetRef() const { return _title_widget; };
             UI::Button *GetCloseButton() { return _btn_close; }
+            UI::Button *GetWorkspaceButton() { return _btn_workspace; }
             Vector2f Position() const override { return _position; };
             Vector2f Size() const override { return _size; };
             void SetSize(Vector2f size);
@@ -139,8 +142,11 @@ namespace Ailu
             bool _is_resizing;
             UI::Text *_title;
             UI::Button *_btn_close;
+            UI::Button *_btn_workspace;
             UI::Border * _title_bar_root;
             UI::Border *_title_drag_area;
+            UI::HorizontalBox *_title_actions = nullptr;
+            void SetHeaderActionsVisible(bool visible);
             UI::Border * _content_root;
             Vector2f _drag_start_pos;
             Vector2f _drag_start_mouse_pos;
@@ -149,6 +155,9 @@ namespace Ailu
             Vector2f _standalone_position;
             Vector2f _standalone_size;
             bool _has_standalone_rect = false;
+            f32 _host_title_height = 20.0f;
+            f32 _layout_title_height = -1.0f;
+            f32 _layout_content_offset = -1.0f;
             bool _is_dirty = true;
             bool _is_title_bar_visible = true;
             bool _is_expand_content_when_title_hidden = false;
@@ -158,6 +167,7 @@ namespace Ailu
         class DockTab
         {
         public:
+            f32 TitleHeight() const;
             DockTab();
             ~DockTab();
             bool AddTab(const Ref<DockWindow> &w);
@@ -169,6 +179,12 @@ namespace Ailu
             /// <returns></returns>
             bool RemoveTab(DockWindow *w);
             Ref<IDockTabItem> RemoveActiveItem();
+            // Removes one item by index, activating it first so the remaining tab keeps a valid active item.
+            Ref<IDockTabItem> RemoveItemAt(i32 index);
+            // Inserts a window item at the requested tab order and makes it active.
+            bool InsertTab(i32 index, const Ref<DockWindow> &w);
+            i32 IndexOf(const DockWindow *w) const;
+            i32 IndexOf(const IDockTabItem *item) const;
             void Update(f32 dt);
             void UpdateLayout();
             void TickBackground(f32 dt);
@@ -181,6 +197,7 @@ namespace Ailu
             u32 HoverEdge(Vector2f pos) const;
             bool HoverDragArea(Vector2f pos) const;
             bool HoverTabBar(Vector2f pos) const;
+            Vector4f DropPreviewRect(f32 desired_width) const;
             bool IsHover(Vector2f pos) const;
             Ref<IDockTabItem> ActiveItem() const;
             DockWindow *ActivePrimaryWindow() const;
@@ -200,6 +217,8 @@ namespace Ailu
         private:
             bool IsActiveTab(UI::UIElement *e) const;
             void OnActiveTabChanged(i32 new_index);
+            void AddTabTitleWidget(const Ref<IDockTabItem> &item);
+            void RebuildTabTitles();
         private:
             Vector<Ref<IDockTabItem>> _tabs;
             int _active_index = -1;
@@ -208,7 +227,10 @@ namespace Ailu
             UI::HorizontalBox *_tab_hb;
             UI::HorizontalBox *_tab_titles;
             UI::Button *_btn_close;
+            UI::Button *_btn_workspace;
             UI::Border *_drag_area;
+            UI::Text *_workspace_hint = nullptr;
+            UI::Button *_btn_reset_layout = nullptr;
             bool _is_focused;
             bool _is_visible = true;
             i32 _content_focus_handle = -1;//保存当前活跃window content foucs 代理句柄，用于点击窗口内容区使标签栏也获得焦点

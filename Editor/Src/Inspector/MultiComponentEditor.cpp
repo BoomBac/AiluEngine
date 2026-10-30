@@ -322,6 +322,8 @@ namespace Ailu::Editor
             auto *input = value_box->AddChild<UI::InputBlock>();
             binding._input = input;
             input->SetIntegerMode(std::holds_alternative<i64>(value));
+            if (std::holds_alternative<i64>(value) || std::holds_alternative<double>(value))
+                input->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
             input->_on_content_changed += [write, type = value.index()](String content)
             {
                 if (type == InspectorValue(i64{}).index())

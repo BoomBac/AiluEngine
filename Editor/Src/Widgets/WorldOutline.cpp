@@ -1,5 +1,7 @@
+#include "UI/Icon.h"
 #include "Widgets/WorldOutline.h"
 #include "Common/Selection.h"
+#include "Common/EditorIconButton.h"
 #include "Common/Undo.h"
 #include "Common/EditorPopup.h"
 #include "Common/CameraControllers.h"
@@ -16,6 +18,7 @@
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/UIFramework.h"
+#include "UI/Style/UITheme.h"
 #include "Ext/imgui/imgui.h"
 #include <cctype>
 
@@ -159,12 +162,23 @@ namespace Ailu
                 {
                     auto* tag = _scene->GetRegister().GetComponent<ECS::TagComponent>(entity);
                     result._label = tag && !tag->_name.empty() ? tag->_name : "<Unnamed>";
+                    result._icon = _icon_atlas.get();
+                    const auto icon = _scene->GetRegister().GetComponent<ECS::LightComponent>(entity) != nullptr
+                        ? EEditorIcon::Light : EEditorIcon::Cube;
+                    result._icon_uv_rect = EditorIconUV(icon);
                     result._draggable = true;
                     result._drop_target = true;
-                    if (!_scene->IsEntityEnabled(entity))
-                        result._text_color = Color(0.42f, 0.45f, 0.52f, 1.0f);
-                    if (tag != nullptr && !tag->_prefab_entity.IsEmpty())
-                        result._text_color = Color(0.35f, 0.65f, 1.0f, 1.0f);
+                    auto *ui_manager = UIManager::Get();
+                    auto *theme = ui_manager != nullptr ? ui_manager->GetTheme() : nullptr;
+                    if (theme != nullptr)
+                    {
+                        result._text_color = theme->_colors._text_primary;
+                        result._icon_color = theme->_colors._text_disabled;
+                        if (!_scene->IsEntityEnabled(entity))
+                            result._text_color = theme->_colors._text_disabled;
+                        if (tag != nullptr && !tag->_prefab_entity.IsEmpty())
+                            result._text_color = theme->_colors._accent;
+                    }
                 }
                 else
                 {
@@ -254,6 +268,7 @@ namespace Ailu
                 }
             }
 
+            Ref<Render::Texture2D> _icon_atlas = LoadEditorIconAtlas();
             Scene* _scene = nullptr;
             String _search_query;
             std::unordered_set<TreeItemId> _search_matches;
@@ -300,7 +315,8 @@ namespace Ailu
             auto* toolbar = vb->AddChild<HorizontalBox>();
             toolbar->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFixed).Size(Vector2f(0.0f, 28.0f));
 
-            _back_button = toolbar->AddChild<Button>("<");
+            _back_button = toolbar->AddChild<UI::IconButton>(UI::EUIIcon::ChevronLeft);
+            _back_button->SetStyleId("Editor.IconButton");
             _back_button->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed).Size(Vector2f(24.0f, 22.0f))
                     .Margin(Padding(2.0f, 0.0f, 0.0f, 0.0f));
             _back_button->OnMouseClick() += [this](UIEvent& e)
@@ -312,10 +328,15 @@ namespace Ailu
 
             _scene_title = toolbar->AddChild<Text>("No Scene");
             _scene_title->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
-            _scene_title->_color = Colors::kGray;
+            _scene_title->_color = UIManager::Get()->GetTheme()->_colors._text_primary;
             _scene_title->GetSlotAs<LinearSlot>().Margin(Padding(4.0f, 0.0f, 0.0f, 0.0f));
 
-            _add_button = toolbar->AddChild<Button>("+");
+            _add_button = toolbar->AddChild<EditorIconButton>(EEditorIcon::Plus);
+            if (auto *theme = UIManager::Get()->GetTheme();
+                theme != nullptr && theme->FindButtonStyle("Editor.ToolbarButtonOutlined") != nullptr)
+                _add_button->SetStyleId("Editor.ToolbarButtonOutlined");
+            else
+                _add_button->SetStyleId("Editor.IconButton");
             _add_button->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFixed).Size(Vector2f(24.0f, 22.0f))
                     .Margin(Padding(2.0f, 0.0f, 4.0f, 0.0f));
             _add_button->OnMouseClick() += [this](UIEvent& e)
@@ -331,13 +352,20 @@ namespace Ailu
             auto *search_row = vb->AddChild<HorizontalBox>();
             search_row->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 24.0f));
-            auto *search_label = search_row->AddChild<Text>("Search");
+            auto *search_label = search_row->AddChild<EditorIconButton>(EEditorIcon::Search);
+            search_label->SetStyleId("Editor.IconButton");
             search_label->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFill)
-                .Size(Vector2f(48.0f, 0.0f)).Margin(Padding(4.0f, 0.0f, 2.0f, 0.0f));
-            search_label->_vertical_align = EAlignment::kCenter;
+                .Size(Vector2f(24.0f, 0.0f)).Margin(Padding(8.0f, 0.0f, 0.0f, 0.0f));
             _search_input = search_row->AddChild<InputBlock>();
             _search_input->Name("WorldOutlineSearch");
+            search_label->OnMouseClick() += [this](UIEvent &event)
+            {
+                _search_input->RequestFocus();
+                event._is_handled = true;
+            };
             _search_input->SetContent("");
+            _search_input->SetPlaceholder("Search");
+            _search_input->SetStyleId("Editor.PropertyInput");
             _search_input->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFixed)
                 .Size(Vector2f(0.0f, 22.0f)).Margin(Padding(2.0f, 0.0f, 2.0f, 0.0f));
             _search_input->_on_content_changed += [this](String value)
@@ -390,11 +418,19 @@ namespace Ailu
                 }
             };
 
+            auto *column_header = vb->AddChild<Text>("#    NAME");
+            column_header->Name("OutlineColumnHeader");
+            column_header->FontSize(10.0f);
+            column_header->SetFontRole(UI::EUIFontRole::kMonospace);
+            column_header->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFixed)
+                .Size({0.0f, 20.0f}).Margin(Padding(12.0f, 3.0f, 0.0f, 2.0f));
             // TreeView
             _tree_view = vb->AddChild<TreeView>();
             _tree_view->Name("WorldOutlineTree");
+            _tree_view->SetStyleId("Editor.SecondaryTree");
             _tree_view->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
             _tree_view->SetMultiSelectEnabled(true);
+            _tree_view->SetShowRowNumbers(true);
         }
 
         void WorldOutline::BindTreeEvents()
@@ -480,6 +516,12 @@ namespace Ailu
         void WorldOutline::Update(f32 dt)
         {
             DockWindow::Update(dt);
+            if (auto *theme = UIManager::Get() != nullptr ? UIManager::Get()->GetTheme() : nullptr;
+                theme != nullptr && theme->Revision() != _observed_theme_revision)
+            {
+                _observed_theme_revision = theme->Revision();
+                _tree_view->Refresh();
+            }
             if (IsFocus() && Input::IsKeyJustPressed(EKey::kF2))
             {
                 auto item = _tree_view->GetSelectedItem();
@@ -763,13 +805,15 @@ namespace Ailu
             if (scene == nullptr)
             {
                 _scene_title->SetText("No Scene");
+                _scene_title->_color = UIManager::Get()->GetTheme()->_colors._text_disabled;
                 return;
             }
 
             String title = scene->Name();
             if (is_temporary_prefab && SceneMgr::Get().HasTemporarySceneEdits())
                 title.push_back('*');
-            _scene_title->SetText(title);
+            _scene_title->SetText(std::format("{}  {} objects", title, scene->EntityNum()));
+            _scene_title->_color = UIManager::Get()->GetTheme()->_colors._text_primary;
         }
 
         void WorldOutline::ExitTemporaryPrefabScene()

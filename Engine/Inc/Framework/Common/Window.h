@@ -5,6 +5,7 @@
 #include <string>
 #include <tuple>
 #include <functional>
+#include <vector>
 
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
@@ -62,6 +63,7 @@ namespace Ailu
 		// 用于无边框窗口自绘标题栏：指定可拖动窗口的客户区矩形，按钮等交互区域应排除在外。
         virtual std::tuple<f32, f32, f32, f32> ReserveArea() const = 0;
         virtual void ReserveArea(f32 x, f32 y, f32 w, f32 h) = 0;
+        virtual void ReserveAreas(const std::vector<std::tuple<f32, f32, f32, f32>> &areas) = 0;
 	};
 
 	class AILU_API WindowFactory

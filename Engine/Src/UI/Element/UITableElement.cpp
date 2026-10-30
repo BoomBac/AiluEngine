@@ -290,7 +290,7 @@ namespace Ailu
                 return position;
 
             const f32 font_size = _resolved_table_style._font_size;
-            const f32 text_width = TextRenderer::CalculateTextSize(text, font_size).x;
+            const f32 text_width = TextRenderer::CalculateTextSize(text, font_size, TextRenderer::GetFont(_resolved_table_style._font_role)).x;
             f32 text_x = cell_rect.x + _resolved_table_style._cell_padding._l;
             switch (_columns[position._column]._alignment)
             {
@@ -317,7 +317,7 @@ namespace Ailu
             while (low < high)
             {
                 const u32 middle = low + (high - low) / 2u;
-                const f32 middle_width = TextRenderer::CalculateTextSize(text.substr(0u, middle), font_size).x;
+                const f32 middle_width = TextRenderer::CalculateTextSize(text.substr(0u, middle), font_size, TextRenderer::GetFont(_resolved_table_style._font_role)).x;
                 if (middle_width < local_x)
                     low = middle + 1u;
                 else
@@ -411,7 +411,7 @@ namespace Ailu
             if (final_offset <= first_offset)
                 return;
             const f32 font_size = _resolved_table_style._font_size;
-            const f32 text_width = TextRenderer::CalculateTextSize(text, font_size).x;
+            const f32 text_width = TextRenderer::CalculateTextSize(text, font_size, TextRenderer::GetFont(_resolved_table_style._font_role)).x;
             f32 text_x = cell_rect.x + _resolved_table_style._cell_padding._l;
             switch (_columns[column]._alignment)
             {
@@ -425,8 +425,8 @@ namespace Ailu
                 default:
                     break;
             }
-            const f32 start_x = text_x + TextRenderer::CalculateTextSize(text.substr(0u, first_offset), font_size).x;
-            const f32 end_x = text_x + TextRenderer::CalculateTextSize(text.substr(0u, final_offset), font_size).x;
+            const f32 start_x = text_x + TextRenderer::CalculateTextSize(text.substr(0u, first_offset), font_size, TextRenderer::GetFont(_resolved_table_style._font_role)).x;
+            const f32 end_x = text_x + TextRenderer::CalculateTextSize(text.substr(0u, final_offset), font_size, TextRenderer::GetFont(_resolved_table_style._font_role)).x;
             UIBrush selection;
             selection._tint = _resolved_table_style._row_selected._background._tint;
             selection._tint.a = std::max(selection._tint.a, 0.55f);

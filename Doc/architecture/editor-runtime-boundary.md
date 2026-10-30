@@ -127,6 +127,39 @@ Editor detects / coordinates
 
 ## Editor rendering
 
+### Editor theme application
+
+`EditorConfig` stores the active preset ID and the EditorStyle/UITheme file paths. Old configurations without these fields
+retain the Dark default. `Widgets/EditorTheme.cpp` coordinates startup, Preferences, Style Theme Editor and file reloads:
+it reads both files into temporary objects, overlays missing fields on the preset defaults, validates them, and then publishes
+to the existing `g_editor_style` and `g_editor_ui_theme`. JSON colors pass through the existing sRGB serializer. Object and
+key/value-array named-style maps are accepted locally without changing Engine serialization.
+
+The canonical `Dark` and `Light` presets now use the B1 design. Dark pairs `EditorStyle.json` with `UITheme_Dark.json`;
+Light pairs `EditorStyle_Light.json` with `UITheme_Light.json`. Preferences exposes only these two choices; a missing theme
+configuration starts with Dark. Configurations and automation callers must use Light/Dark and the canonical stock paths
+directly; there is no historical preset-name or stock-path migration. Explicit custom file paths are loaded as supplied.
+Named styles `Editor.IconButton`, `Editor.ToolbarButton`, `Editor.PropertyInput`, `Editor.SectionHeader`,
+`Editor.SecondaryTree` and `Editor.AssetTile` provide reusable compact variants without new global color fields. Custom paths are tracked by
+EditorApp's file watcher. Reload compares canonical case-insensitive full paths against the active pair. File watching retains
+the existing focus-regain polling behavior. A rejected file retains both active objects and their paths.
+
+Theme publication invalidates layout and paint on every registered Widget descendant, including hidden/floating content,
+without changing OnDemand or texture-cache modes. EditorLayer and Dock controls synchronize their shell colors through their
+normal update paths; the toolbar applies its shell background through explicit style overrides.
+EditorStyle separately controls window-title, ordinary-panel-tab and Workspace-tab heights. Missing JSON fields retain
+20px titles/tabs and the legacy 1px overlap; B1 uses 32/32/34px with zero overlap, a 40px toolbar and 24px status bar.
+DockTab derives Workspace semantics from its host's `kKeepTabBar` flag and forwards its height to IDockTabItem.
+DockWindow and DockNodeTabItem share ContentOffset; RenderView/SceneView/AssetBrowser use TitleContentOffset instead
+of a fixed title constant. Geometry changes notify existing size listeners even when the outer window size is unchanged.
+The toolbar uses three Canvas groups with the playback group centered on the full window. Existing Open/Pause actions
+are placeholders and their toolbar controls are disabled; Play/Stop/Save retain their existing callbacks.
+Debug read-only `editor.chrome` reports actual arranged Widget/element rectangles for capture validation.
+
+Debug automation `editor.theme_preview` opens a transient popup of real UI controls for state/pixel validation. UIManager
+owns the popup and its temporary data source; it adds no persistent Dock window. Programmatic fixture states are not
+evidence of native mouse/keyboard interaction acceptance.
+
 ### Optional ImGui build capability
 
 `AILU_WITH_IMGUI` controls Engine's ImGui implementation and backends at compile time. Editor builds require it;
@@ -301,3 +334,11 @@ disconnect, overflow, replacement Begin or unload. LiveLinkSession exposes the l
 successful completion. Begin yields the current Tick; subsequent batches yield after approximately 4ms between commands.
 Individual synchronous Apply calls remain non-interruptible. Incremental updates do not create progress cards. The transport
 and Blender add-on protocol remain unchanged; this task is not a percentage of Blender bake or network byte completion.
+
+
+Editor native icon controls sample `editor://Icons/B1Controls.alasset`, an offline raster atlas extracted from the B1
+reference SVGs by `Tools/BuildEditorIconAtlas.py`. ResourceMgr caches the texture and controls/data sources retain shared
+references for their own lifetimes; there is no static owning texture. Generated semantic indices and UV geometry are in
+`Common/EditorIconAtlasData.h`. Runtime rendering uses UIRenderer image UVs and state tint, with no SVG/browser dependency.
+Scene/asset thumbnails keep their actual preview textures. Tree item presentations may supply a transient icon UV and tint;
+their defaults preserve the previous full-texture white-tint behavior.
