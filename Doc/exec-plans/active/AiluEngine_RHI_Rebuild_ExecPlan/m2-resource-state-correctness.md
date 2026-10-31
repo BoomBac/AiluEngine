@@ -2,7 +2,7 @@
 
 # M2 — Resource State & Barrier Correctness
 
-**Status:** IN_PROGRESS　**Prerequisite:** M1 PASSED　**Exit gate:** 跨 CommandList 与 Subresource 资源状态正确，Barriers 和真实进入态一致。
+**Status:** PASSED（功能通过；性能按用户决定接受延期，D031）　**Prerequisite:** M1 PASSED　**Exit gate:** 跨 CommandList 与 Subresource 资源状态正确，Barriers 和真实进入态一致。
 
 ## Purpose
 
@@ -215,16 +215,16 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 - [x] 每个 ST 用例有期望 Barrier 列表/状态追踪断言，并通过；旧反例不再生成错误 `StateBefore`。
 - [x] Debug Layer + GBV 无新增 GPU Resource State 错误；之前可复现的相关错误消失。
 - [x] 不改变 Native `D3DResource` 独立 State ID 原则，不破坏 Backbuffer Resize / RenderGraph Import。
-- [ ] Barrier 数量与 M0 基线对比，增加的 Barrier 已解释为正确性需要；无明显 GPU 长尾回归而不调查。
-- [x] 独立实现 commit `5d5353ab` / 测试证据已记录于 `progress.md`；性能项未通过，禁止进入M3。
+- [x] Barrier数量对照与必要增量解释完成，Resize尾部已作关联调查但根因未关闭；性能12项FAIL及尾部/环境问题按D031接受延期，保留原实测与后续调查。
+- [x] 独立实现 commit `5d5353ab` / 测试证据已记录于 `progress.md`；用户按D031完成阶段验收，性能比较仍FAIL，本轮不进入M3。
 
 ## Decision Log / Surprises / Validation / Progress / Known Follow-ups / Outcomes / Resume Protocol
 
 - Decision: 先严格 Transition 还是采用入口态注入优化，需在通过 ST01-ST08 及 profiling 后确定并记录。
 - Surprise: `Common/Present` 与 implicit promotion/decay 必须在真实 DX12 Device 测试，不得仅逻辑模拟。
 - Validation: ST01-ST08 + RenderGraph smoke + Debug Layer/GBV。
-- Progress: IN_PROGRESS；T2.1–T2.3、完整Debug、独立提交5d5353ab与16轮运行/图像完成；T2.4冻结比较12项FAIL，Next: 性能/Resize尾部及环境可比性。
-- Follow-up: Enhanced Barriers 单独立项。Outcomes: 功能实现与验证通过，性能未验收；不进入M3。Resume: README + progress + 本文件。
+- Progress: PASSED（D031）；功能/Debug/GBV/运行图像与恢复完成，用户接受剩余性能延期；冻结比较12项FAIL、Resize尾部与可比性问题保留，不开始M3。
+- Follow-up: 性能优化与Resize尾部调查保留；Enhanced Barriers单独立项。Outcomes: M2按D031验收关闭，原性能实测仍FAIL。Resume: README + progress；本轮不进入M3。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 
@@ -260,6 +260,10 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 - `--case RG-IMPORT` 沿现有3-pass数值 fixture，用真实外部 Texture 的 Import→Write→Read→Export，输出仍交给独立 DDS oracle。
 - RED/GREEN 构建、运行和失败保留统一见 progress.md 与 F 盘 M2 专属目录，不将 capture transport 视为数值或实际视觉验收。
 
-### T2.4 最终检查点（2026-11-01）
+### T2.4 原实测检查点（2026-11-01，D031前）
 
 实现5d5353ab，完整Debug、22项状态检查/GBV、六组回归、36帧RG数值、16轮运行/黄金图、8轮Editor前台、9文件恢复均通过。典型四场景Barrier计数相对M0/M1不变，严格首用反例各增加一条必要boundary。原冻结比较仍为12项FAIL（2 descriptor CPU + 10内存）；Resize尾部及Unity环境限制未解决。**M2保持IN_PROGRESS**，详细数字、失败和恢复入口均在progress.md；不推进M3，不自动沿用M1性能例外。
+
+### 用户验收关闭（D031，2026-11-01）
+
+用户明确同意性能问题留待后续优化，M2标记通过，并要求保留实测失败/遗留问题、先不进入M3。**M2 PASSED**：功能与运行证据有效，原12项性能FAIL、原阈值、Resize尾部及Unity环境限制完整保留至progress.md的Known Follow-ups，不宣称已优化或实测性能通过。上述D031前的IN_PROGRESS是历史检查点，不再是当前阶段状态。本次仅更新验收文档，不改源码、不重复构建/GPU测试、不改F盘原始证据，M3仍TODO。
