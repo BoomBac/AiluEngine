@@ -5,16 +5,16 @@
 ## Current Milestone
 
 - Milestone：`M1 — Descriptor Lifetime Safety — IN_PROGRESS`。M0 已验收关闭；M2–M15 不执行。
-- Current Subtask：M1 功能代码与缓存性能修正已实现。最终 direct 版本四项 GBV、50k 独立 oracle、完整 Debug 均通过；profiler 已恢复 OFF，恢复后的完整 Debug/显式 targets、模型及三个 CPU 池用例通过，9 个保护文件当前哈希等于精确备份。性能与最终前台验收尚未过：direct Compute 三轮中位数 0.05795ms>0.0513；最新 Editor 程序退出0且 native golden匹配M0，但其他前台3D应用占焦点，Foreground/Screenshot=false。停止当前环境下的性能/前台重试，保留 IN_PROGRESS，不进入 M2。
+- Current Subtask：当前 `e7daecd3` 的四组性能复测完成，正式矩阵 `performance-retest-2155/formal-stable` 共16轮运行/图像分析全部 PASS，8轮 Editor 前台/截图通过；冻结性能比较 FAIL。descriptor CPU：Empty 0.12920>0.08825、3D 0.14020>0.09000，Compute 0.05115≤0.05130、Resize 0.05235≤0.05320ms；四组总 CPU/GPU queue 和两场景真实 CPU profiler 均在原界内。另有9项进程内存门禁失败，详见本次 Validation。同机 M0 Compute 3轮也复现 RSS 漂移，但 M1 private commit 比本次 M0 中位数多约73.16MiB，不能全部归于环境。profiler 保持 ON，9个文件恢复通过，无遗留测试进程。本轮只复测及更新配置/文档，未改RHI实现，未进入M2。
 - Implementation Commit/Branch：当前优化检查点 `e7daecd3` / `master`（M1仍未验收）；共享 cache/bindless/producer/ImGui 功能检查点 `1253e555`（性能未通过）；Ring 初版 `d872917e` / `master`；M1 起点 `cbc0d7ed`，初始主工作树干净；M0 实现 `9b614a91`。
-- Status：`IN_PROGRESS`，禁止开始 M2。当前缓存不再放大 Compute copy/hit（3/126）且 wrap=0；实际性能因果仍需无并行3D负载的固定环境复测，不能据当前失败样本归因或放宽门禁。默认 profiler OFF 已恢复。Release 按 D007 不执行；默认 OFF 的 GPU/PageGrowth/Resize 复测和完整最终版本四组正式性能仍待可用前台/GPU。
+- Status：`IN_PROGRESS`，禁止开始 M2。性能复测已完成，最终前台与图像证据已补齐；剩余是 Editor descriptor CPU 和内存门禁的定位/修正。copy/hit 为 Empty 57/75、3D 61/110、Compute/Resize 3/126，wrap及正常压力overflow均为0。profiler 按 D025 保持 ON；Release 按 D007 不执行，不再为恢复 OFF 重建/复测；冻结门限不变。
 
 ## Progress
 
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
-| M1 Descriptor lifetime | IN_PROGRESS | 功能/模型/核心GBV通过；默认OFF与9文件恢复通过；性能、最终前台及OFF GPU复测未关闭 | `d872917e`、`1253e555`、`e7daecd3` |
+| M1 Descriptor lifetime | IN_PROGRESS | 功能/模型/核心GBV通过；本次16轮运行/图像及8轮前台通过；profiler保持ON、9文件恢复；Editor descriptor CPU/内存门禁未过 | `d872917e`、`1253e555`、`e7daecd3` |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
@@ -61,6 +61,8 @@
 
 | ID | 日期 | 决策 | 原因 |
 |---|---|---|---|
+| D025 | 2026-10-31 | 用户要求复测性能且 profiler 保持开启；Debug preset 显式 ON，采样后不再切 OFF 重建 | 取代 D012 的恢复 OFF 要求及 D024 的临时收尾配置；每组运行时关闭统计对照保留，冻结阈值和阶段门禁不变 |
+| D026 | 2026-10-31 | 本次 Editor 复测在任务专属 F 盘目录复用固定 executable 路径，逐轮复制独立项目并重置同一 shader seed；仅修改任务产物中的 runner | 每轮新 executable 路径触发 editor.exe 防火墙询问并挡住前台。已核实并点击取消，不授予网络权限；原第三轮失败与中断期间异常退出单独保留，不计有效样本。前两轮通过证据原样复用 |
 | D015 | 2026-10-31 | M1 采用 CommandList-local cache 和 allocation-front owner retirement；pending front 可保守阻塞后方已完成空间 | 分配与提交顺序可以相反；显式 CapacityExceeded 比覆盖或隐式 Heap 切换安全 |
 | D016 | 2026-10-31 | 主 UI 提前取 GPU handle 以显式 UI recording owner 保护，录制时交给主 CommandList；不引入线程局部 current-command | ImGui secondary SwapBuffers 在返回前等待自己的 Fence，主 reservation 保持至该调用结束及主队列完成；不修改第三方 backend |
 | D017 | 2026-10-31 | bindless 更新采用新槽，旧槽保守覆盖释放时所有现存 recording owners 和已提交 Fence；槽持有 native resource 而非上层资源 Ref | Shader 间接索引无法逐 draw 精确枚举；避免全堆扫描和上层资源循环引用 |
@@ -235,11 +237,36 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 - 正式首轮 `perf-empty-01`：程序退出 0、240 帧含 120 样本、原生黄金图与 M0 一致，但 ForegroundVerified/Screenshot=false，分析 FAIL，不能计入正式验收。前台 HWND 3548786 为本次 rhivalidation.exe 的 Windows 防火墙询问（foreground-blocker.png）；已点击取消，不授予网络访问权限、不修改防火墙规则，firewall-cancel.json 记录。UIAutomation 无法枚举该 Shell dialog 子项，未保留通用自动关闭代码。新正式矩阵保留在 formal-v2，原失败目录不移动、不覆盖。
 
 
+### M1 本次性能复测（profiler 保持 ON）
+
+- 证据根目录：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\performance-retest-2155\`。实现仍为 `e7daecd3`；`source-runtime/binary-manifest.json` 保存本次二进制哈希。没有修改 RHI/Editor 生产代码。
+- 构建：`cmake --preset debug`、`cmake --build --preset build-debug`、同 preset 的 `--target RhiValidation DescriptorLifetimeModelSmoke` 均退出0，见 `configure-profiler-on.log`、`build-debug.log`、`build-targets.log`。Debug preset 与最终 CMakeCache 均 ON；不再恢复 OFF。
+- CPU 模型：`source-runtime/DescriptorLifetimeModelSmoke.exe` 退出0；50000步、12344 allocations、4480次受控耗尽，独立bitmap oracle与确定性用例通过，见 `descriptor-model.log`。这些受控耗尽不等同于正常性能采样发生overflow。
+- 正式重放：`pwsh -NoProfile -File <证据根>/run-formal-stable.ps1`；任务专属 `RunRhiEditorStablePath.ps1` 仅固定隔离 executable 路径并在每轮移存旧 cache、复制同一初始 seed。Empty/3D 各120预热+120样本，Compute/Resize 各30预热+120样本、seed17、65pass；每组3轮统计开启+1轮运行时关闭，共16轮，串行运行且无构建重叠。最初两轮有效 Empty 原样复用，协议见 `formal-stable/replay-protocol.json`。
+- `formal-stable/formal-performance-suite.json`、`retest-summary.json`：16轮程序退出0、逐轮分析PASS；8轮Editor前台/第61预热帧截图通过。四组native golden逐字节匹配M0；D3D12错误/ASSERT检查、PSO预热检查、逐轮workspace恢复均通过。人工对照本次Empty/3D与M0桌面图，SceneView、立方体/材质/网格一致；不据此宣称全部Editor交互或普通异步FPS已验收。
+
+下表使用原冻结 scope，时间为ms；“三轮中位数”指各轮p50的中位数。GPU queue包含idle，不是GPU busy，CPU各scope不能相加。
+
+| 场景 | CPU frame | GPU queue | descriptor CPU | 原descriptor上界 | descriptor判定 |
+|---|---:|---:|---:|---:|---|
+| Empty | 16.74850 | 17.053648 | 0.12920 | 0.08825 | FAIL |
+| 3D | 18.19870 | 18.535872 | 0.14020 | 0.09000 | FAIL |
+| Compute 65pass | 22.44695 | 22.639008 | 0.05115 | 0.05130 | PASS，余量小 |
+| Resize 65pass | 33.41830 | 33.799184 | 0.05235 | 0.05320 | PASS |
+
+- 四组总CPU/GPU queue均通过原界；实际 `Application::Render` CPU profiler 的 Empty/3D 中位数为3.30780/3.84895ms，低于3.57590/4.00845ms原界。copy/hit 为57/75、61/110、3/126、3/126，wrap=0；不能把descriptor局部成本超界解释成复制次数膨胀。
+- 统计开启轮次含预热的全局高水位：ring_peak=61、ring_used/reservations_active=13、recording_owners=1、srv/uav_pending各12、bindless_pending_peak=24，ring_overflow=0。累计submitted/retired/canceled及逐轮高水位完整保存在 `retest-summary.json`，不是仅凭当前占用证明无泄漏。
+- 冻结比较：`Test/CompareRhiPerformance.py <M0 remaining/performance-summary.json> <证据根>/formal-stable` 退出1。`formal-stable/performance-comparison.json/.csv` 保留全部11项FAIL：上述2项descriptor CPU，Empty进程peak RSS、3D RSS/peak、Compute及Resize的RSS/peak/private commit共9项内存。没有修改冻结数值或改用当前环境重新定界。
+- 同机M0诊断：从保存的M0 runtime复制原二进制到 `m0-control-runtime`，其Engine SHA256与冻结M0 run-summary一致；`same-host-m0-compute-01/02/03` 在相同30/120/seed17/65pass配置下全部退出0且图像分析PASS。M0 RSS三轮max中位数6573473792B，已超原3392315392B，peak中位数7629844480B亦超原4508229632B；M1对应6310629376/7354261504B，并非当前RSS差异均来自M1。M0 private max中位数1009934336B，M1为1086644224B，多76709888B（73.15625MiB）；该差异仍需定位，不能全部归因于驱动缓存，也不能仅凭三轮快照认定泄漏。详见 `same-host-m0-comparison.json`。这是顺序诊断对照，不是重置基线或随机化A/B试验。
+- 失败保留：初始 `perf-empty-03` 被已核实的editor.exe防火墙询问挡住，已点击取消，不授权网络访问；证据为 `security-dialog.png`、`firewall-cancel.json`。随后中断期间的第三轮异常退出 `-805306369`（0xCFFFFFFF，原因未证实）保留在 `formal-stable/failed-perf-empty-03-exit-cfffffff`；两轮均不计正式有效样本，后续补测正常退出。
+- 环境范围：前置/中途GPU抽查约2–5%，此前League游戏未运行，正式Editor各轮前台/截图通过；但最终前台已切为Unity，3个Unity进程自11:51/11:55即存在，早于本轮采样。没有逐帧记录其GPU占用，不能声称完全隔离了其他3D应用，也不能将同机M0顺序对照的差值全部归因于M1。最终23:07后GPU抽查为25%，并非正式样本；不操作用户Unity、不为凑过线继续重跑。进程记录见 `final-runtime-state.json`、`environment-limitations.json`。
+- 最终恢复：`final-restoration-check.json` 的9文件哈希全部等于测试前精确快照；`final-profiler-state.txt` 为ON；Editor/RhiValidation无遗留进程。未新跑Release、未进入M2。本次没有RHI实现改动，因此没有重复此前已通过的四项GBV；不能把本次性能测试当作新增GBV覆盖。
+
 ## Blockers
 
-- M1 性能/前台验收仍未关闭：当前 direct Compute 三轮中位数超过冻结上界，且存在并行3D负载；最新Editor未取得前台，不能作性能/桌面视觉验收。不得把运行和 native golden 通过提升为整个阶段 PASSED。
-- 当前环境下未修改M0的RSS也超过旧界，驱动缓存映射证据已留存。必须先建立可比环境/解释基线漂移；保留旧阈值与FAIL，不静默刷新、不清理全局驱动缓存。
-- 当前默认OFF已恢复且编译/CPU通过；OFF GPU/PageGrowth/Resize和当前实现完整四组正式性能，等待前台/GPU可用时复测。已有ON核心GPU四项通过。M2不执行。
+- M1正式性能比较仍FAIL：本次无此前游戏负载且8轮Editor前台通过，Empty/3D的descriptor CPU仍超原界；四组总CPU/GPU、两场景Application::Render、Compute/Resize descriptor CPU通过，不据部分PASS宣称整个阶段PASSED。
+- 进程内存共9项超原界。同机原M0 Compute也复现RSS/peak漂移，但M1 private commit比同机M0中位数多73.16MiB，尚未解释。保留原界与FAIL，不清理全局驱动缓存、不把全部差异归因于环境或直接判为泄漏。
+- 完整正式16轮/最终前台已补齐，不再列为待运行。profiler按用户要求保持ON，恢复OFF及OFF GPU重建不再是门禁；9文件恢复通过。M2不执行。
 
 - 原始源码 Release 基线未采集；按 D007 不再构成 M0 阻塞。修改后 Release 构建已通过，但不能冒充原始基线。
 - M0 无剩余实现、验证或提交阻塞。
@@ -248,11 +275,12 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. **先核对环境，不直接重跑性能。** 确认前台/GPU不再被其他3D应用占用；不关闭或操纵其他应用。必要时用保存的M0二进制同环境对照，解释原RSS门禁漂移，保留冻结原值，不自动改门禁。
-2. 当前默认 **profiler OFF**。默认GPU重放使用 `restored-runtime/RhiValidation.exe`；用新的F目录完成DESC-RING/必要的PageGrowth、Resize或池回归。ON运行时 `direct-runtime` 带匹配symbols，可重放性能/Editor，不覆盖这两个目录；普通工作区不必为重放先重建ON。
-3. 当前实现的完整四组正式性能/最终前台视觉仍未通过。固定场景、相机、1280x720窗口、warmup/samples与M0一致；按3轮+关闭统计控制比较，`Test/CompareRhiPerformance.py <M0 remaining/performance-summary.json> <candidate root>`。formal-v2属于1253e555旧检查点，不用来关闭当前优化的验收。
-4. 本轮源码检查点 `e7daecd3` 与结果在本文件、m1和git记录；所有失败/RED/模型、CLI、前台、运行时均保留。只有所有Acceptance Criteria真正关闭才能标M1 PASSED；本次未进入M2。
-5. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\`。最后默认状态与9个文件当前哈希分别见 final-profiler-state.txt、final-restoration-check.json。
+1. 当前复测已完成，先读取 `performance-retest-2155/retest-summary.json` 与 `formal-stable/performance-comparison.json`；不因旧的前台/默认OFF待办直接重跑全部测试。
+2. 定位Empty/3D descriptor CPU残余成本，结合实际调用和scope分析；copy/hit与wrap已恢复，不能再仅靠减少copy次数推断成本，也不能削弱recording owner/Fence安全协议或放宽冻结门限。
+3. 定位Compute private commit相对同机M0多73.16MiB的来源，区分固定元数据/缓存、原生资源保留和随轮次增长；当前3轮快照不是泄漏判据。RSS/peak已有同机M0漂移证据，仍保留原FAIL和原阈值。
+4. Debug preset与缓存保持 **profiler ON**，不切OFF。当前可复用 `performance-retest-2155/source-runtime`；Editor重放可沿用任务专属固定路径runner，逐轮恢复同一cache seed，输出使用新F目录，不覆盖已保存证据。
+5. 只有实现发生变化或新的定位结果需要验证时，执行适用的最小模型/GBV、build-debug，再重测受影响性能；最终所有Acceptance Criteria通过后才能标M1 PASSED。源码检查点仍 `e7daecd3`，M2未开始。
+6. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\performance-retest-2155\`。最终ON和9文件哈希见本目录 `final-profiler-state.txt`、`final-restoration-check.json`；同机M0诊断在 `same-host-m0-comparison.json`。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -271,8 +299,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
-M1 的动态Descriptor/Bindless生命周期协议、准备期owner、legacy ImGui版本保活、异常取消和共享缓存性能修正已实现；独立模型、核心GBV/真实Shader读回、压力和ON/OFF Debug构建有通过证据。默认profiler OFF、9个文件精确恢复、CPU回归已完成。
-性能/最终前台门禁仍未通过，当前样本有环境干扰，且旧RSS阈值在M0同环境重放也失败。OFF GPU与当前代码的完整四组正式性能待可比环境复测；不放宽冻结阈值，不把部分PASS宣称阶段完成。**M1保持IN_PROGRESS，M2未开始。**
+M1生命周期实现检查点仍为 `e7daecd3`。本次profiler ON的完整Debug与50k模型通过，四组共16轮运行/图像分析全部PASS，8轮Editor前台与实际Empty/3D画面对照通过，9文件精确恢复，无遗留测试进程；profiler按用户要求保持ON，不再来回切换重编译。
+冻结性能比较仍FAIL：Editor两场景descriptor CPU和9项进程内存指标未过，Compute/Resize descriptor CPU与四组总CPU/GPU queue通过。同机原M0也复现RSS漂移，但M1额外73.16MiB private commit仍需定位；不更新原门限、不把当前结果称为普通异步性能提升或全引擎无泄漏。**M1保持IN_PROGRESS，M2未开始。**
 
 ### M0 已关闭阶段的历史结果
 

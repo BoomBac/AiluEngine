@@ -42,6 +42,7 @@
       "displayName": "Ailu Debug",
       "inherits": "windows-base",
       "cacheVariables": {
+        "AILU_ENABLE_ENGINE_PROFILER": "ON",
         "AILU_BUILD_PLAYER": "ON"
       }
     },

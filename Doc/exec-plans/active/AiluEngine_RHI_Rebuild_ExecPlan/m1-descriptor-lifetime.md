@@ -232,7 +232,7 @@ Free -> Active -> RetirePending -> Free
 - Validation: M0 Descriptor 压测全矩阵 + Editor 测试 + Debug Layer。
 - Progress: IN_PROGRESS；当前子任务、失败记录与下一步在 progress.md 维护。
 - Known follow-ups: 多 Heap 分块/全局 Descriptor residency 属于后续优化。
-- Outcomes: Ring/共享cache/bindless/producer/ImGui与核心模型/GBV已实现验证，默认OFF恢复；最终性能与前台门禁未过，保持IN_PROGRESS。Resume: README + progress + 本文件。
+- Outcomes: Ring/共享cache/bindless/producer/ImGui与核心模型/GBV已实现验证；本次完整16轮运行/图像、8轮Editor前台通过，profiler按用户要求保持ON（D025），9文件恢复通过。Editor descriptor CPU与内存性能门禁未过，保持IN_PROGRESS，不进入M2；详见progress本次复测与同机M0对照。Resume: README + progress + 本文件。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 

@@ -44,6 +44,7 @@
 11. **测试与阻塞**：单元→DX12 debug layer→GPU Validation/PIX（适用时）→典型场景→长时压力→性能差分。没有证据不可标记完成。
 12. **交付可恢复**：每次进度更新当前子任务、具体文件、命令、结果、Commit、Known Follow-ups；单个阶段失败，留在该阶段修复。
 13. **构建验证**：按仓库规则使用 `cmake --build --preset build-debug`。后续修改不要求 Release 构建或 Release 测试，Release 结果不作为阶段验收门禁；仍须完成当前 Milestone 规定的适用测试和运行回归。
+14. **Profiler 配置**：按用户 2026-10-31 最新要求，Debug preset 保持 `AILU_ENABLE_ENGINE_PROFILER=ON`，不再在采样后切 OFF 重编译；取代 D012 的恢复 OFF 要求。每组统计关闭对照仍通过运行时 `-NoStatistics` 执行，不切换编译配置。
 
 ## Baseline（规划时静态源码审查，非当前执行状态）
 
