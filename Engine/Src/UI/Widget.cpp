@@ -119,6 +119,7 @@ namespace Ailu
 
         void Widget::PreUpdate(f32 dt)
         {
+            EnsureContentScale();
             if (_root)
                 _root->PreUpdate(dt);
         }
@@ -214,6 +215,21 @@ namespace Ailu
         Vector2f Widget::GetSize() const
         {
             return _size;
+        }
+        f32 Widget::ContentScale() const
+        {
+            return _parent != nullptr ? _parent->GetContentScale() : 1.0f;
+        }
+        void Widget::EnsureContentScale()
+        {
+            const f32 scale = ContentScale();
+            if (NearbyEqual(scale, _applied_content_scale))
+                return;
+            _applied_content_scale = scale;
+            // Layout units stay logical; text layout/caret caches must rebuild at the new physical em size.
+            InvalidatePaint(EUIInvalidationReason::kLayout | EUIInvalidationReason::kPaint, _root.get());
+            if (_root)
+                _root->InvalidateLayout();
         }
         void Widget::SetSize(Vector2f size)
         {

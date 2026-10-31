@@ -236,3 +236,14 @@ shutdown releases GPU/swapchain state before the owned window reaches WinWindow:
 WM_DESTROY remains the actual destruction notification/fallback. Application's event-handling gate suppresses repeated
 close notifications during teardown. Secondary windows retain the default WM_CLOSE behavior. Destroying the main HWND
 before GPU drain can stall queue completion when the PIX GPU Capturer is loaded.
+
+## Native window move/size frames
+
+WinWindow starts a per-window 16 ms Win32 timer inside WM_ENTERSIZEMOVE and removes it on
+WM_EXITSIZEMOVE or destruction. WM_TIMER emits WindowModalTickEvent through the existing platform event path
+(including floating Dock hosts). Application consumes it before layer dispatch and runs LogicLoop plus the
+main-thread dispatcher without pumping window messages. Frame and modal callback guards reject reentry;
+paused, exiting, batch, and separate-logic-thread modes do not execute modal frames. Simulation time keeps
+advancing while moving or resizing. Resize continues through the existing swapchain synchronization path.
+WM_PAINT validates the native update region with BeginPaint/EndPaint; DX12 owns content presentation.
+Returning without validating that region causes repeated WM_PAINT messages to starve the lower-priority WM_TIMER.

@@ -406,8 +406,12 @@ namespace Ailu::Render
         return result;
     }
     */
-    TextLayoutResult LayoutText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Vector2f padding, Font *font)
+    TextLayoutResult LayoutText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Vector2f padding,
+                                Font *font, f32 pixel_ratio)
     {
+        if (font && font->_raster_face)
+            return LayoutRasterText(text, pos, font_size, scale, font->_raster_face,
+                                    font->_raster_hinting, pixel_ratio);
         if (text.empty())
             return {};
 

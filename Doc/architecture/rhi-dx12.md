@@ -359,3 +359,11 @@ the content used. Canonical collision validation, Pending/Failed state, explicit
 remain shared across aliases. Content-identical snapshots may share an entry; context revision tracking follows
 the currently captured snapshot rather than the canonical entry's original request. Aliases live until manager
 destruction, matching the canonical cache lifetime; shutdown rejects new runtime lookups and registrations.
+
+
+## Native window backbuffer discovery
+
+UnregisterWindow removes its backbuffer from RenderTexture discovery before retiring the swapchain GPU resource.
+Resource destruction remains deferred to the registry fence. Deferred swapchain destruction conditionally removes only
+its own discovery entry: a new host may already have reused the old Window address. This keeps UI window snapshots
+from recording clears for retired targets and prevents an old destructor from removing a replacement host's backbuffer.

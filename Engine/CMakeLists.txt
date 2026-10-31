@@ -1,6 +1,7 @@
 # https://blog.csdn.net/weixin_43717839/article/details/128032486
 cmake_minimum_required(VERSION 4.1)
 project (AiluEngine)
+include("${CMAKE_SOURCE_DIR}/Scripts/cmake/FreeType.cmake")
 option(AILU_ENABLE_LUA_SCRIPTING "Enable Lua + sol2 scripting support" OFF)
 option(AILU_WITH_STREAMLINE "Enable NVIDIA Streamline support on the DX12 backend" OFF)
 set(AILU_STREAMLINE_SDK_ROOT "${AILU_EXT_PACKAGES_DIR}/streamline-sdk-2.14.1" CACHE PATH "Streamline SDK root directory (v2.14.1 or newer)")
@@ -352,7 +353,21 @@ d2d1.lib;dwrite.lib;d3d11.lib;
 imm32.lib;dwmapi.lib;
         ${AILU_EXT_PACKAGES_DIR}/dxc/lib/x64/dxcompiler.lib;d3dcompiler.lib;dxguid.lib;
         ${AILU_FBXSDK_LINK_LIB}) # ;msvcrtd.lib
-target_link_libraries(Engine PRIVATE box2d::box2d DirectXTex)
+target_link_libraries(Engine PRIVATE box2d::box2d DirectXTex freetype)
+# Engine is statically linked with FreeType; carry its notice alongside each staged application.
+set(AILU_FONT_LICENSE_DESTINATIONS
+    "${AiluBuildPath}/out/editor/bin/x64/$<LOWER_CASE:$<CONFIG>>/Licenses/FreeType"
+    "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>/Licenses/FreeType")
+if(AILU_BUILD_PLAYER)
+    list(APPEND AILU_FONT_LICENSE_DESTINATIONS
+        "${AILU_PLAYER_ARTIFACT_ROOT}/out/player/bin/x64/$<LOWER_CASE:$<CONFIG>>/Licenses/FreeType")
+endif()
+foreach(license_destination IN LISTS AILU_FONT_LICENSE_DESTINATIONS)
+    add_custom_command(TARGET Engine POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${ENGINE_ROOT_PATH}/Res/Licenses/FreeType" "${license_destination}"
+        VERBATIM)
+endforeach()
 if (AILU_LUA_SCRIPTING_ENABLED)
         if (AILU_LUA_LIBRARY)
                 target_link_libraries(Engine PUBLIC ${AILU_LUA_LIBRARY})

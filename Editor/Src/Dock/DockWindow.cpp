@@ -104,36 +104,6 @@ namespace Ailu
                 return true;
             }
 
-            void ConfigureDockCloseButton(UI::Button *button, f32 radius)
-            {
-                auto make_visual = [](Color bg, Color text, Vector4f corner_radius) -> UI::UIControlVisual
-                {
-                    UI::UIControlVisual visual;
-                    visual._background._type = UI::EUIBrushType::kColor;
-                    visual._background._tint = bg;
-                    visual._content_color = text;
-                    visual._border_color = Colors::kTransparent;
-                    visual._border_width = Vector4f::kZero;
-                    visual._corner_radius = corner_radius;
-                    return visual;
-                };
-
-                const Vector4f close_radius = Vector4f(0.0f, radius, 0.0f, 0.0f);
-                auto &style = button->GetStyleOverride();
-                style._normal = make_visual(Colors::kTransparent, g_editor_style._window_title_text_color, close_radius);
-                style._hovered = make_visual(g_editor_style._tab_hover_bg_color, g_editor_style._tab_active_text_color, close_radius);
-                style._pressed = make_visual(g_editor_style._tab_active_bg_color, g_editor_style._tab_active_text_color, close_radius);
-                style._focused = style._hovered;
-                style._disabled = make_visual(Colors::kTransparent, Color(0.45f, 0.48f, 0.54f, 1.0f), close_radius);
-                style._padding = UI::Padding(0.0f);
-                style._override_mask |= (u32) UI::EUIButtonStyleOverride::kNormal |
-                                        (u32) UI::EUIButtonStyleOverride::kHovered |
-                                        (u32) UI::EUIButtonStyleOverride::kPressed |
-                                        (u32) UI::EUIButtonStyleOverride::kFocused |
-                                        (u32) UI::EUIButtonStyleOverride::kDisabled |
-                                        (u32) UI::EUIButtonStyleOverride::kPadding;
-            }
-
             bool SetColorIfChanged(Color &dst, const Color &src)
             {
                 if (NearbyEqual(dst, src))
@@ -263,7 +233,7 @@ namespace Ailu
             _btn_workspace->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
                     .Size({22.0f, 22.0f})
                     .CrossAlignment(UI::EAlignment::kCenter);
-            ConfigureDockCloseButton(_btn_workspace, g_editor_style._window_corner_radius);
+            _btn_workspace->SetStyleId("Editor.IconButton");
             _btn_workspace->OnMouseClick() += [this](UI::UIEvent &e)
             {
                 e._is_handled = true;
@@ -275,7 +245,7 @@ namespace Ailu
             };
             _btn_close = hb->AddChild<EditorIconButton>(EEditorIcon::Close);
             _btn_close->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({22.0f, 22.0f});
-            ConfigureDockCloseButton(_btn_close, g_editor_style._window_corner_radius);
+            _btn_close->SetStyleId("Editor.IconButton");
             _btn_close->OnMouseClick() += [this](UI::UIEvent &e)
             {
                 LOG_INFO("DockWindow({}) close...", _title->GetText());
@@ -432,7 +402,6 @@ namespace Ailu
                 _title->InvalidatePaint();
             if (title_style_changed)
             {
-                ConfigureDockCloseButton(_btn_close, g_editor_style._window_corner_radius);
                 _title_bar_root->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
                 _title_drag_area->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
             }
@@ -661,7 +630,7 @@ namespace Ailu
             _btn_workspace = _tab_hb->AddChild<EditorIconButton>(EEditorIcon::Expand);
             _btn_workspace->GetSlotAs<UI::LinearSlot>().Size({22.0f, 22.0f})
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed);
-            ConfigureDockCloseButton(_btn_workspace, g_editor_style._window_corner_radius);
+            _btn_workspace->SetStyleId("Editor.IconButton");
             _btn_workspace->GetSlotAs<UI::LinearSlot>().CrossAlignment(UI::EAlignment::kCenter);
             _btn_workspace->OnMouseClick() += [this](UI::UIEvent &e)
             {
@@ -678,7 +647,7 @@ namespace Ailu
             _btn_close = _tab_hb->AddChild<EditorIconButton>(EEditorIcon::Close);
             _btn_close->GetSlotAs<UI::LinearSlot>().Size({22.0f, 22.0f})
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed);
-            ConfigureDockCloseButton(_btn_close, g_editor_style._window_corner_radius);
+            _btn_close->SetStyleId("Editor.IconButton");
             _btn_close->GetSlotAs<UI::LinearSlot>().CrossAlignment(UI::EAlignment::kCenter);
             _btn_close->OnMouseClick() += [this](UI::UIEvent &e)
             {
@@ -1029,6 +998,11 @@ namespace Ailu
             return DockWindow::HoverEdge(_position, _size, pos);
         }
 
+        Vector4f DockTab::DragArea() const
+        {
+            return _drag_area->GetArrangeRect();
+        }
+
         bool DockTab::HoverDragArea(Vector2f pos) const
         {
             if (!_is_visible || _tabs.empty() || _drag_area == nullptr)
@@ -1131,7 +1105,6 @@ namespace Ailu
                                                       Colors::kTransparent, Vector4f::kZero);
             if (tab_style_changed)
             {
-                ConfigureDockCloseButton(_btn_close, g_editor_style._window_corner_radius);
                 _tab_root->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
                 _drag_area->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
             }

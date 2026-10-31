@@ -1,3 +1,5 @@
+> **新计划集成说明（2026-10-31）：** 本文件源自 2026-10-19 版本原计划，保留其详细步骤和测试编号。按根目录 `README.md` 的新顺序执行；本阶段禁止提前引入新公共类型。
+
 # M1 — Descriptor Lifetime Safety (Dynamic Ring + Bindless)
 
 **Status:** TODO　**Prerequisite:** M0 PASSED　**Exit gate:** 全面消除 Descriptor 使用期间提前覆盖或复用的可能性，并有小容量压力测试证明。
@@ -226,3 +228,12 @@ Free -> Active -> RetirePending -> Free
 - Progress: TODO；Next: 先做 Step 1 调用链清单。
 - Known follow-ups: 多 Heap 分块/全局 Descriptor residency 属于后续优化。
 - Outcomes: 未实施。Resume: README + progress + 本文件。
+
+## Milestones / Current Milestone（2026-10-31 综合方案追加）
+
+整个大型重构严格串行 M0–M15；当前只允许执行 **M1**，必须已有前置阶段 PASSED 证据（M0 为初始阶段）。本阶段验收通过后才允许更新 `progress.md` 进入 M2。
+
+## Surprises & Discoveries（2026-10-31 综合方案追加）
+
+实施时记录实际发现。旧计划是按当时的源码快照编写的；实现时必须重新核对 2026-10-31 最新上传源码中的名称、行为和测试环境，不能假定旧代码完全一致。
+

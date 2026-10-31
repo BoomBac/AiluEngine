@@ -111,6 +111,7 @@ namespace Ailu
             u64 _text_layout_font_revision = 0u;
             Render::Font *_text_layout_font = nullptr;
             f32 _text_layout_font_size = 0.0f;
+            f32 _text_layout_pixel_ratio = 1.0f;
             bool _is_text_layout_dirty = true;
             bool _is_selectable = false;
             bool _is_selecting = false;
@@ -267,6 +268,12 @@ namespace Ailu
             void PasteFromClipboard();
             void SetCursorToEnd();
             void SetCommitLogEnabled(bool enabled) { _log_committed_edits = enabled; }
+            u32 CursorPosition() const { return _cursor_pos; }
+            u32 SelectionStart() const { return _select_start; }
+            u32 SelectionEnd() const { return _select_end; }
+            Vector2f TextRectSize() const { return _text_rect_size; }
+            // Local content-space hit test used by native input and acceptance probes.
+            u32 IndexFromMouseX(f32 x);
             void SetIntegerMode(bool enabled = true)
             {
                 _is_integer_mode = enabled;
@@ -289,7 +296,6 @@ namespace Ailu
             void OnPropertyChanged(const PropertyInfo& prop) override;
             void RenderImpl(UIRenderer &r) final;
             void FillCursorOffsetTable();
-            u32 IndexFromMouseX(f32 x);
             void InsertText(const String &text);
             void ClearSelection(){_select_start = _select_end = _cursor_pos;}
             void KeepCursorVisible();
@@ -319,6 +325,7 @@ namespace Ailu
             f32 _blink_interval = 0.5f; // 闪烁周期
             Vector<f32> _cursor_offsets;
             Vector2f _text_rect_size;
+            f32 _cursor_pixel_ratio = 1.0f;
             bool _is_editing = false;
             bool _is_need_recalc_offset_table = true;
             UIStyleId _style_id;

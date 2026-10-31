@@ -64,6 +64,16 @@ namespace Ailu
         virtual std::tuple<f32, f32, f32, f32> ReserveArea() const = 0;
         virtual void ReserveArea(f32 x, f32 y, f32 w, f32 h) = 0;
         virtual void ReserveAreas(const std::vector<std::tuple<f32, f32, f32, f32>> &areas) = 0;
+        // Effective host pixels per logical UI unit. 1.0 keeps the legacy 96-DPI contract.
+        virtual f32 GetContentScale() const
+        {
+            return _content_scale_override > 0.0f ? _content_scale_override : QueryContentScale();
+        }
+        void SetContentScaleOverride(f32 scale) { _content_scale_override = scale; }
+	protected:
+		virtual f32 QueryContentScale() const { return 1.0f; }
+	private:
+		f32 _content_scale_override = 0.0f;
 	};
 
 	class AILU_API WindowFactory

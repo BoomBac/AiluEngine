@@ -135,7 +135,9 @@ namespace Ailu
                            Color color = Colors::kWhite, f32 depth = 0.0f);
             void PushScissor(Vector4f scissor);
             void PopScissor();
-            Vector2f CalculateTextSize(const String &text, u16 font_size = 14u, Vector2f scale = Vector2f::kOne, Render::Font *font = nullptr);
+            Vector2f CalculateTextSize(const String &text, u16 font_size = 14u, Vector2f scale = Vector2f::kOne,
+                                       Render::Font *font = nullptr);
+            f32 CurrentContentScale() const { return _current_content_scale; }
             //统一走这个接口方便设置裁切矩形
             void AppendNode(DrawerBlock *block, u32 vert_num, u32 index_num, Render::Material *mat, Render::Texture *tex = nullptr,
                             f32 msdf_px_range = 0.0f, bool is_backdrop_blur = false);
@@ -146,6 +148,7 @@ namespace Ailu
             EWidgetTextureCacheStatus GetWidgetTextureCacheStatus(const Widget *widget) const;
             const Vector<UIWidgetDrawStats> &GetWidgetDrawStats() const { return _widget_draw_stats; }
         private:
+            void SetCurrentContentScale(f32 scale);
             void DrawDebugPannel();
             Vector<struct DrawerBlock *> &FrameBlocks() {return _drawer_blocks[_frame_index];};
             struct WidgetDrawerBlocks;
@@ -180,6 +183,7 @@ namespace Ailu
         private:
             inline static const Matrix4x4f kIdentityMatrix = Matrix4x4f::Identity();
             u16 _frame_index = 0u;
+            f32 _current_content_scale = 1.0f;
             Ref<ConstantBuffer> _obj_cb;
             Scope<TextRenderer> _text_renderer;
             Array<Vector<DrawerBlock *>, Render::FrameResourceManager::kFrameResourceSlotCount> _drawer_blocks;

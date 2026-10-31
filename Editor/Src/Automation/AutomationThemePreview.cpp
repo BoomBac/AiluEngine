@@ -43,9 +43,12 @@ namespace Ailu::Editor
         }
     }
 
+    void RegisterFontPreview(EditorAutomationRegistry &registry);
+
     // Transient, opt-in automation fixture. UIManager owns the popup and its data lifetime; no Dock/business state is persisted.
     void RegisterThemePreview(EditorAutomationRegistry &registry)
     {
+        RegisterFontPreview(registry);
         AutomationMethodDesc desc;
         desc._name = "editor.theme_preview";
         desc._description = "Open/close a temporary native control fixture for theme pixel validation (Debug only).";

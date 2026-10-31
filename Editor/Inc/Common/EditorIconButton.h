@@ -1,5 +1,6 @@
 #pragma once
 #include "UI/Basic.h"
+#include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
 #include "UI/TextRenderer.h"
 #include "Render/Texture.h"
@@ -59,7 +60,9 @@ namespace Ailu::Editor
         void RenderToolbarFocusRing(UI::UIRenderer &renderer)
         {
             const auto *theme = GetTheme();
-            if (!_toolbar_focus_ring || !IsFocused() || !IsInteractiveEnabled() || !theme ||
+            const auto *ui_manager = UI::UIManager::Get();
+            if (!_toolbar_focus_ring || !IsFocused() || !ui_manager || !ui_manager->IsFocusVisible() ||
+                !IsInteractiveEnabled() || !theme ||
                 !theme->FindButtonStyle("Editor.ToolbarProject")) return;
             auto outline = *GetVisual(UI::EUIVisualState::kNormal);
             outline._background._tint = Colors::kTransparent;

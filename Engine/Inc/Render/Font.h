@@ -10,6 +10,7 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Math/ALMath.hpp"
+#include "Render/FontRasterCache.h"
 namespace Ailu::Render
 {
     class Texture;
@@ -44,6 +45,8 @@ namespace Ailu::Render
             WString _file;
             Ref<Texture> _texture;
         };
+        Ref<FontRasterFace> _raster_face;
+        EFontHinting _raster_hinting = EFontHinting::kAutoLight;
         WString _name;
         WString _file_path;
         u16 _size; //font size
@@ -123,16 +126,25 @@ namespace Ailu::Render
         Vector2f _uv;     // u,v起点
         Vector2f _uv_size;// u,v宽高
         u32 _page;
+        u64 _atlas_revision = 0u;
         f32 _xadvance;// 光标前进量
     };
 
     struct TextLayoutResult
     {
         Vector<GlyphRenderInfo> _glyphs;
+        // Dynamic layouts retain the exact size/atlas owner through theme or family replacement.
+        Ref<FontRasterSize> _raster_size;
+        Vector<Vector2f> _caret_positions;
+        f32 _raster_pixel_ratio = 1.0f;
         Vector2f _size = Vector2f::kZero;
     };
 
-    TextLayoutResult LayoutText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Vector2f padding, Font *font);
+    AILU_API TextLayoutResult LayoutRasterText(const String &text, Vector2f pos, f32 font_size, Vector2f scale,
+                                             const Ref<FontRasterFace> &face, EFontHinting hinting,
+                                             f32 pixel_ratio = 1.0f);
+    TextLayoutResult LayoutText(const String &text, Vector2f pos, f32 font_size, Vector2f scale, Vector2f padding,
+                                Font *font, f32 pixel_ratio = 1.0f);
 
 }// namespace Ailu
 

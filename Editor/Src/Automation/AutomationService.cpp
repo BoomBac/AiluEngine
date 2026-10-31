@@ -9,8 +9,11 @@
 #include "UI/UIRenderer.h"
 #include "UI/Widget.h"
 #include "UI/Basic.h"
+#include "UI/Container.h"
 #include "UI/TextRenderer.h"
+#include "Framework/Common/Application.h"
 #include "Framework/Common/ResourceMgr.h"
+#include <cmath>
 
 namespace Ailu
 {
@@ -115,6 +118,9 @@ namespace Ailu
                         if (!widget || !widget->Root() || widget->_visibility != UI::EVisibility::kVisible) continue;
                         AutomationObject entry;
                         entry.emplace("name", AutomationValue(widget->Name()));
+                        if (const auto *host = widget->Parent())
+                            entry.emplace("native_handle", AutomationValue(std::to_string(
+                                reinterpret_cast<u64>(host->GetNativeWindowPtr()))));
                         entry.emplace("rect", rect_value(widget->Root()->GetArrangeRect()));
                         const auto cache_status = UI::UIRenderer::Get()->GetWidgetTextureCacheStatus(widget.get());
                         entry.emplace("texture_cache_status", AutomationValue(cache_status == UI::EWidgetTextureCacheStatus::kHit ? "Hit" :
@@ -129,6 +135,11 @@ namespace Ailu
                             item.emplace("rect", rect_value(element->GetArrangeRect()));
                             if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
                             if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));
+                            if (auto *split = dynamic_cast<UI::SplitView *>(element))
+                            {
+                                item.emplace("split_ratio", AutomationValue(split->GetRatio()));
+                                item.emplace("split_horizontal", AutomationValue(split->_is_horizontal));
+                            }
                             item.emplace("enabled", AutomationValue(element->IsInteractiveEnabled()));
                             item.emplace("hovered", AutomationValue(element->IsHovered()));
                             item.emplace("pressed", AutomationValue(element->IsPressed()));
@@ -142,9 +153,55 @@ namespace Ailu
                     }
                     AutomationObject result;
                     result.emplace("widgets", AutomationValue(std::move(widgets)));
+                    AutomationArray dock_nodes;
+                    auto &dock_manager = DockManager::Get();
+                    for (const auto &node : dock_manager.GetDebugNodes())
+                    {
+                        AutomationArray tabs;
+                        for (const auto &title : node._tabs)
+                            tabs.emplace_back(AutomationValue(title));
+                        dock_nodes.emplace_back(AutomationValue(AutomationObject{
+                            {"id", AutomationValue(node._id)}, {"parent_id", AutomationValue(node._parent_id)},
+                            {"type", AutomationValue(node._type)}, {"native_handle", AutomationValue(std::to_string(node._native_handle))},
+                            {"rect", rect_value(node._rect)}, {"drag_rect", rect_value(node._drag_rect)},
+                            {"split_ratio", AutomationValue(node._split_ratio)},
+                            {"vertical", AutomationValue(node._is_vertical_split)}, {"title", AutomationValue(node._title)},
+                            {"tabs", AutomationValue(std::move(tabs))}}));
+                    }
+                    result.emplace("dock_nodes", AutomationValue(std::move(dock_nodes)));
+                    result.emplace("dock_drag_active", AutomationValue(dock_manager.IsDockDragActive()));
                     return AutomationResult::Ok(AutomationValue(std::move(result)));
                 });
 #endif
+
+            AutomationMethodDesc content_scale_desc;
+            content_scale_desc._name = "editor.content_scale";
+            content_scale_desc._description =
+                "Query or override the main window's effective pixels per logical UI unit (Debug acceptance).";
+            content_scale_desc._permission = EAutomationPermission::kExternalEffect;
+            content_scale_desc._input_schema.AddParam("scale",
+                                                      "Positive override; omit to query the current host scale.",
+                                                      EAutomationValueType::kFloat);
+            _registry.Register("editor.content_scale", std::move(content_scale_desc),
+                [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                {
+                    auto &window = Application::Get().GetWindow();
+                    const auto scale_it = arguments.find("scale");
+                    if (scale_it != arguments.end())
+                    {
+                        const f64 scale = scale_it->second.AsFloat(0.0);
+                        if (!std::isfinite(scale) || scale < 0.5 || scale > 3.0)
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "scale must be within [0.5, 3.0]");
+                        window.SetContentScaleOverride(static_cast<f32>(scale));
+                    }
+                    const auto [client_width, client_height] = window.GetClientSize();
+                    AutomationObject result{
+                        {"scale", AutomationValue(window.GetContentScale())},
+                        {"client_width", AutomationValue(static_cast<u32>(client_width))},
+                        {"client_height", AutomationValue(static_cast<u32>(client_height))}};
+                    return AutomationResult::Ok(AutomationValue(std::move(result)));
+                });
 
             AutomationMethodDesc theme_desc;
             theme_desc._name = "editor.theme";
@@ -180,6 +237,12 @@ namespace Ailu
                     auto *monospace_font = UI::TextRenderer::GetFont(UI::EUIFontRole::kMonospace);
                     AutomationObject state{
                         {"preset", AutomationValue(config._theme_preset)},
+                        {"font_mode", AutomationValue(g_editor_style._ui_font_mode)},
+                        {"font_hinting", AutomationValue(g_editor_style._ui_font_hinting)},
+                        {"font_ttf_uri", AutomationValue(g_editor_style._ui_font_ttf)},
+                        {"emphasis_font_ttf_uri", AutomationValue(g_editor_style._ui_emphasis_font_ttf)},
+                        {"monospace_font_ttf_uri", AutomationValue(g_editor_style._ui_monospace_font_ttf)},
+                        {"dynamic_fonts", AutomationValue(font != nullptr && font->_raster_face != nullptr)},
                         {"font_atlas_uri", AutomationValue(font && !font->_pages.empty() ?
                             ResourceMgr::GetAssetUri(Path(font->_pages[0]._file)) : String{})},
                         {"emphasis_font_atlas_uri", AutomationValue(emphasis_font && !emphasis_font->_pages.empty() ?

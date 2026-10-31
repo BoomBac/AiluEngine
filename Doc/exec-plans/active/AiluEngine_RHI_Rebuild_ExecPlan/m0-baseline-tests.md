@@ -1,3 +1,5 @@
+> **新计划集成说明（2026-10-31）：** 本文件源自 2026-10-19 版本原计划，保留其详细步骤和测试编号。按根目录 `README.md` 的新顺序执行；本阶段禁止提前引入新公共类型。
+
 # M0 — Baseline, Test Harness & Invariants
 
 **Status:** TODO　**Prerequisite:** none　**Exit gate:** 完整构建 + 基线记录 + 后续 Milestone 所需的最小测试入口。
@@ -215,3 +217,16 @@ fence_cpu_submitted, fence_gpu_completed, gpu_frame_time_ms
 - Follow-ups: 更复杂的全自动后台 Editor 验证属于另一个执行计划，非此 Milestone 阻塞条件。
 - Outcomes: 尚未实施。
 - Resume: 只读根 README、`progress.md`、本文件；更新证据和下一步。
+
+
+## 2026-10-31 大重构补充：P0 ResourcePool Key Correctness Gate
+
+- 参照 `Engine/Inc/Render/Buffer.h` 的 `Math::ALHash::Hasher<Render::BufferDesc>`：当前 `CombineHashes(h, ...)` 返回值未写回，导致哈希结果恒为 0；且键遗漏 `_target`。写一个失败先行的复现测试。
+- `Engine/Inc/Render/ResourcePool.h` 的 `THashableResourcePool` 只按 hash 遍历，不比较原始 key。将规范化 Key 及等值比较加入缓存条目；哈希碰撞必须二次核验，不可仅修正 Hash。
+- 测试：不同 size / target / flags 的 Buffer、不同尺寸/format/usage 的 Texture、强制常量 Hash 的池，对连续借出、归还、重复访问验证匹配与所有权；GPU 未完成 Fence 时不能复用。
+- 输出可复现失败样例、修复 Commit、通过日志。无此 Gate，不进入 M1。
+
+## Milestones / Current Milestone（2026-10-31 综合方案追加）
+
+整个大型重构严格串行 M0–M15；当前只允许执行 **M0**，必须已有前置阶段 PASSED 证据（M0 为初始阶段）。本阶段验收通过后才允许更新 `progress.md` 进入 M1。
+

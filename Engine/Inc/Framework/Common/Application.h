@@ -246,6 +246,9 @@ namespace Ailu
         virtual void OnEvent(Event &e);
 
         void LogicLoop();
+        void TickModalFrame();
+        bool _is_executing_frame = false;
+        bool _is_executing_modal_frame = false;
         void BeginFrame();
         void UpdateInputAndEvents(f32 delta_time);
         void UpdateResources(f32 delta_time);

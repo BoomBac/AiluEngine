@@ -35,6 +35,16 @@ namespace Ailu
             APROPERTY()
             String _ui_font_atlas;
             APROPERTY()
+            String _ui_font_mode = "atlas";
+            APROPERTY()
+            String _ui_font_hinting = "auto_light";
+            APROPERTY()
+            String _ui_font_ttf;
+            APROPERTY()
+            String _ui_emphasis_font_ttf;
+            APROPERTY()
+            String _ui_monospace_font_ttf;
+            APROPERTY()
             String _ui_font_metrics;
             APROPERTY()
             String _ui_emphasis_font_atlas;

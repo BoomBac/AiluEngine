@@ -422,6 +422,9 @@ namespace Ailu::RHI::DX12
                     PROFILE_BLOCK_CPU("GpuCommandWorker_WaitForMain");
                     Application::Get().WaitForMain();
                 }
+                // Stop wakes WaitForMain only to join the worker, not to begin another resource-sync/frame.
+                if (_is_stop.load())
+                    break;
                 GpuResourceRegistry::Get().Sync(_ctx->GetFenceValueGPU());
                 // 帧边界取走本帧 Resolve 计数快照：与渲染无重叠，自动化读数稳定。
                 Render::GpuResourceRegistry::TakeResolveStats();
@@ -1865,6 +1868,10 @@ namespace Ailu::RHI::DX12
     void D3DContext::UnRegisterWindow(Window *window)
     {
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
+        for (const auto &ctx : _render_windows)
+            if (ctx->_window == window)
+                RenderTexture::UnregisterWindowBackBuffer(window, ctx->_swapchain.get());
+        // Remove discovery before retiring the resource; its deferred destructor may run several frames later.
         std::erase_if(_render_windows, [&](Scope<RenderWindowCtx> &ctx) -> bool { return ctx->_window == window; });
     }
 
@@ -2519,7 +2526,10 @@ namespace Ailu::RHI::DX12
                 {
                     auto *color_target = static_cast<RenderTexture *>(GpuResourceRegistry::Get().Resolve(set_cmd->_color_target[i]));
                     if (color_target == nullptr)
+                    {
+                        d3dcmd->_color_count = 0u;
                         return;
+                    }
                     target_width = std::min<u32>(target_width, color_target->Width());
                     target_height = std::min<u32>(target_height, color_target->Height());
                 }

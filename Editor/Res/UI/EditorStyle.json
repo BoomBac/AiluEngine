@@ -1,4 +1,9 @@
 {
+    "_ui_font_mode": "dynamic_hinted",
+    "_ui_font_hinting": "auto_light",
+    "_ui_font_ttf": "editor://Fonts/IBMPlexSans/IBMPlexSans-Regular.ttf",
+    "_ui_emphasis_font_ttf": "editor://Fonts/IBMPlexSansSemiBold/IBMPlexSans-SemiBold.ttf",
+    "_ui_monospace_font_ttf": "editor://Fonts/IBMPlexMono/IBMPlexMono-Regular.ttf",
     "_ui_font_atlas": "editor://Fonts/IBMPlexSans/atlas.png",
     "_ui_font_metrics": "editor://Fonts/IBMPlexSans/atlas.json",
     "_window_bg_color": [

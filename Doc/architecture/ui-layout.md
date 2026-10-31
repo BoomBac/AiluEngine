@@ -1,4 +1,4 @@
-﻿# UI layout
+# UI layout
 
 Editor UI 的配色、密度、字体/图标、控件状态与代码生成约束见 [UI design system](ui-design-system.md)。
 本文描述布局、ownership 与当前实现行为；设计规范不替代这些边界。
@@ -52,6 +52,31 @@ state changes invalidate paint, so their text colors do not depend on a separate
 InputBlock font/theme metrics recalculation preserves cursor and selection positions, clamped to valid UTF-8 boundaries.
 Replacing the content clears selection as before; empty content resets cursor/selection to zero. Initial mouse-selection state
 is false. Theme changes therefore update input metrics without discarding an active selection.
+
+## Dynamic hinted fonts
+
+`UI::UIManager` owns the runtime `Render::FontRasterCache` and `UI::FontAtlasCache`. A theme font may carry a
+`FontRasterFace` plus `EFontHinting`; `LayoutRasterText` selects a `FontRasterSize` from logical size times the
+owning window's content scale, retains 26.6 physical metrics, and divides metrics back into logical UI units.
+Glyph keys are FreeType glyph indices. Pages are 512² linear RGBA8 with white RGB and coverage alpha, appended
+without reordering; existing glyph page/UV/revision stays fixed. `FontAtlasCache` publishes one immutable
+`Texture2D` per dirty page revision at the UI update point. Draw blocks retain the texture versions they bind;
+old versions retire through the GPU resource registry after the submit fence. A layout whose required page
+revision is not published is skipped and repainted after publication, so no live atlas is edited in place.
+Failing glyph rasterization increments a diagnostic counter and leaves a question-mark fallback rather than
+permanently caching a missing glyph.
+
+`EditorStyle` selects `_ui_font_mode` (`atlas` or `dynamic_hinted`), `_ui_font_hinting` (`native` or
+`auto_light`) and per-role TTF fields. The three roles load transactionally; a failed TTF or metrics load
+retains the active theme and font references. The old atlas/MSDF path remains available.
+
+`Window::GetContentScale()` is the host-pixel-per-logical-unit contract. `WinWindow` derives it from
+`GetDpiForWindow`; the Debug automation method `editor.content_scale` can override it for controlled tests.
+`Text`, `InputBlock` and `UITableElement` use the owning widget's scale for measurement, paint and caret/hit
+tests, and a scale change invalidates layout/paint and selects new size instances. The current process is not
+per-monitor DPI aware and Editor control geometry is not rescaled; 1.25/1.5 controlled runs validate text
+instances, logical metrics and hit consistency only. Real per-monitor DPI and `WM_DPICHANGED` remain follow-up
+work until the window/cache coordinate spaces are migrated together.
 
 ## Validation boundary
 
@@ -201,3 +226,19 @@ Dock detach accepts direct Tab-owned DockNodeTabItems as well as Split children 
 matching item index through DockTab::RemoveItemAt and normalizes the remaining container before publishing the
 detached node as floating. DetachFromTree retains strong references to the source and its parent for the entire
 operation, since removing a tab item or floating root may release the last previous owner.
+
+
+## Dock gestures and native hosts
+
+Dock title/grip and individual Tab handlers initiate docking. Generic client MouseMoved events do not establish
+Dock intent: content SplitView, table columns, selections and scrollbars retain their own drag gestures.
+Native title whitespace and outer edges belong to Win32 move/resize; only title whitespace is reserved as HTCAPTION.
+Dock transfer drains the previous render frame before changing widget hosts or cache resources. Empty native hosts
+are reclaimed through the main-thread dispatcher after submission, with render/GPU work drained before swapchain removal.
+A center merge can consume its source node; focus must be resolved from the surviving DockWindow after tree normalization.
+
+
+Toolbar focus outlines use UIManager::IsFocusVisible in addition to actual element focus. UILayer switches the
+focus indication off on mouse button press and on on keyboard press; mouse movement alone does not hide keyboard
+focus. Changing this indication invalidates the focused element's paint without changing focus/capture or layout.
+This records input modality; it does not add Tab traversal or keyboard activation to controls that do not implement them.

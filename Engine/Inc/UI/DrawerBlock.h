@@ -37,6 +37,7 @@ namespace Ailu
                 _cur_vert_num = 0u;
                 _cur_index_num = 0u;
                 _nodes.clear();
+                _retained_textures.clear();
                 _gpu_dirty = true;
             }
 
@@ -45,6 +46,13 @@ namespace Ailu
             bool IsGpuDirty() const { return _gpu_dirty; }
             bool IsReady() { return _vbuf != nullptr && _ibuf != nullptr && _vbuf->IsReady() && _ibuf->IsReady(); }
             void CopyBuildDataFrom(const DrawerBlock &other);
+            void RetainTexture(const Ref<Render::Texture> &texture)
+            {
+                if (!texture) return;
+                for (const auto &existing : _retained_textures)
+                    if (existing == texture) return;
+                _retained_textures.push_back(texture);
+            }
             u64 SubmitVertexData();
 
         private:
@@ -101,6 +109,8 @@ namespace Ailu
                 bool _is_backdrop_blur;
             };
             Vector<DrawNode> _nodes;
+            // Immutable font texture versions follow cached geometry and fence-protected frame blocks.
+            Vector<Ref<Render::Texture>> _retained_textures;
         private:
             inline static u32 s_id_gen = 0u;
             u32 _cur_vert_num = 0u;

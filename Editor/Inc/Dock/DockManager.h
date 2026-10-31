@@ -1,4 +1,4 @@
-#ifndef __DOCK_MGR_H__
+﻿#ifndef __DOCK_MGR_H__
 #define __DOCK_MGR_H__
 #include "DockWindow.h"
 #include "generated/DockManager.gen.h"
@@ -110,6 +110,22 @@ namespace Ailu
         };
 
         
+#ifdef _DEBUG
+        struct DockDebugNodeInfo
+        {
+            u32 _id = 0;
+            u32 _parent_id = UINT32_MAX;
+            u32 _type = 0;
+            u64 _native_handle = 0;
+            Vector4f _rect;
+            Vector4f _drag_rect;
+            f32 _split_ratio = 0.0f;
+            bool _is_vertical_split = false;
+            String _title;
+            Vector<String> _tabs;
+        };
+#endif
+
         struct DockNode;
         class DockManager
         {
@@ -117,6 +133,7 @@ namespace Ailu
             static void Init();
             static void Shutdown();
             static DockManager &Get();
+            static bool IsInitialized();
             using NodeTravelFunc = bool(DockNode *);
             friend struct DockNode;
             friend class DockWindow;
@@ -154,6 +171,10 @@ namespace Ailu
             bool IsWorkspaceWindow(const DockWindow *dock) const;
             bool IsMainWorkspaceActive() const;
             Vector<DockWorkspaceTabInfo> GetWorkspaceTabs() const;
+#ifdef _DEBUG
+            Vector<DockDebugNodeInfo> GetDebugNodes() const;
+            bool IsDockDragActive() const { return _is_any_floating; }
+#endif
             u32 LayoutRevision() const { return _layout_revision; }
             bool IsLayoutResetPending() const { return _is_layout_reset_pending; }
             bool IsDefaultLayoutTemplateActive() const { return _default_layout_active; }
@@ -186,6 +207,7 @@ namespace Ailu
             void TryRemoveFloatNode(DockNode* n);
             void UntrackFloatNode(DockNode *n);
             void DetachFromTree(DockNode* n);
+            void RequestCleanupWindowIfEmpty(Window *window);
             void CleanupWindowIfEmpty(Window *window);
             void WindowEventHandler(Event &e);
             //将docknode 保存为docknodedata用于序列化

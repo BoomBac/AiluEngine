@@ -25,9 +25,16 @@ namespace Ailu
         {
         public:
             inline static u16 kMaxCharacters = 1024u;
-            static Render::TextLayoutResult BuildLayout(const String &text, Vector2f pos, f32 font_size = 14u, Font *font = nullptr, Vector2f scale = Vector2f::kOne);
-            static Vector2f CalculateTextSize(const String &text, f32 font_size = 14u, Font *font = nullptr, Vector2f scale = Vector2f::kOne);
-            static Vector4f CalculateTextVisualBounds(const String &text, f32 font_size = 14u, Font *font = nullptr, Vector2f scale = Vector2f::kOne);
+            static Render::TextLayoutResult BuildLayout(const String &text, Vector2f pos, f32 font_size = 14u,
+                                                        Font *font = nullptr, Vector2f scale = Vector2f::kOne,
+                                                        f32 pixel_ratio = -1.0f);
+            static Vector2f CalculateTextSize(const String &text, f32 font_size = 14u, Font *font = nullptr,
+                                              Vector2f scale = Vector2f::kOne, f32 pixel_ratio = -1.0f);
+            static Vector4f CalculateTextVisualBounds(const String &text, f32 font_size = 14u, Font *font = nullptr,
+                                                      Vector2f scale = Vector2f::kOne, f32 pixel_ratio = -1.0f);
+            // Scoped host scale for direct-draw calls that have no owning widget argument.
+            static void SetCurrentPixelRatio(f32 ratio) { s_current_pixel_ratio = ratio > 0.0f ? ratio : 1.0f; }
+            static f32 CurrentPixelRatio() { return s_current_pixel_ratio; }
             static Vector4f CalculateTextVisualBounds(const Render::TextLayoutResult &layout);
         public:
             static Font *GetDefaultFont();
@@ -58,6 +65,7 @@ namespace Ailu
             void AppendTextLayout(const Render::TextLayoutResult &layout, Vector2f pos, Matrix4x4f matrix, Color color, Font *font, DrawerBlock *block);
         private:
             inline static Font* s_default_font;
+            inline static f32 s_current_pixel_ratio = 1.0f;
             Ref<Render::Material> _bitmap_mat,_msdf_mat;
             DrawerBlock *_default_block = nullptr;
         };

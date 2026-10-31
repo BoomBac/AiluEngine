@@ -1,3 +1,5 @@
+> **新计划集成说明（2026-10-31）：** 本文件源自 2026-10-19 版本原计划，保留其详细步骤和测试编号。按根目录 `README.md` 的新顺序执行；本阶段禁止提前引入新公共类型。
+
 # M4 — Command Packet Type Safety & Submission Ownership
 
 **Status:** TODO　**Prerequisite:** M3 PASSED　**Exit gate:** GfxCommand 构造/Reset/销毁有严格类型安全，Frontend → Recorder → Queue 的所有权可证明。
@@ -223,3 +225,12 @@ Frontend Thread: CommandBuffer::Impl 录制并拥有 GfxCommand*
 - Validation: CMD01-CMD06 / DX12 smoke / Leak checks。
 - Progress: TODO；Next: 建命令类型与手动析构分支映射表。
 - Follow-ups: 不强制迁移到 `std::variant`。Outcomes: 未实施。Resume: README + progress + 本文件。
+
+## Milestones / Current Milestone（2026-10-31 综合方案追加）
+
+整个大型重构严格串行 M0–M15；当前只允许执行 **M4**，必须已有前置阶段 PASSED 证据（M0 为初始阶段）。本阶段验收通过后才允许更新 `progress.md` 进入 M5。
+
+## Surprises & Discoveries（2026-10-31 综合方案追加）
+
+实施时记录实际发现。旧计划是按当时的源码快照编写的；实现时必须重新核对 2026-10-31 最新上传源码中的名称、行为和测试环境，不能假定旧代码完全一致。
+

@@ -1,3 +1,5 @@
+> **新计划集成说明（2026-10-31）：** 本文件源自 2026-10-19 版本原计划，保留其详细步骤和测试编号。按根目录 `README.md` 的新顺序执行；本阶段禁止提前引入新公共类型。
+
 # M3 — Queue State Lifetime & Submission Cost
 
 **Status:** TODO　**Prerequisite:** M2 PASSED　**Exit gate:** Queue State 生命周期有界，提交路径不再按历史资源总数无条件复制完整 State Map。
@@ -226,3 +228,12 @@ planned_states.CommitTo(_queue_state_tracker); // 仅触及到的 ID
 - Progress: TODO；Next: 首先采集 StateMap 随 churn 的增长曲线。
 - Follow-ups: StateId 32-bit wrap、真正多队列状态交接单独立项。
 - Outcomes: 未实施。Resume: README + progress + 本文件。
+
+## Milestones / Current Milestone（2026-10-31 综合方案追加）
+
+整个大型重构严格串行 M0–M15；当前只允许执行 **M3**，必须已有前置阶段 PASSED 证据（M0 为初始阶段）。本阶段验收通过后才允许更新 `progress.md` 进入 M4。
+
+## Surprises & Discoveries（2026-10-31 综合方案追加）
+
+实施时记录实际发现。旧计划是按当时的源码快照编写的；实现时必须重新核对 2026-10-31 最新上传源码中的名称、行为和测试环境，不能假定旧代码完全一致。
+

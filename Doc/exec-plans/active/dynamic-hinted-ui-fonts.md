@@ -92,8 +92,10 @@
 
 ## Current milestone
 
-M1 — ownership、坐标单位、字形缓存与上传合约确认。状态：NOT STARTED。
-本次仅编写计划，不授权性地推定实现、构建或运行时验收已经完成。
+M4 — Per-window DPI and final acceptance。状态：IN PROGRESS（部分完成）。
+M3 已完成 GPU 上传、缓存合成、B1 动态字体和 100% 原生窗口 capture/视觉检查。M4 已接入
+per-window content-scale 合约并完成 1.25/1.5 受控比例缓存/布局/命中验证；真实 125%/150%
+显示器、跨屏以及完整 UI 几何缩放尚未验收。
 
 ## Milestones
 
@@ -147,14 +149,60 @@ M1 — ownership、坐标单位、字形缓存与上传合约确认。状态：N
 ## Progress
 
 - [x] 2026-10-30：编写计划，登记源码入口和已有离线证据。
-- [ ] M1：依赖、ownership、线程/坐标/缓存合约与最小验证。
-- [ ] M2：动态图集和 100% 文本布局。
-- [ ] M3：GPU 上传、UI 缓存、B1 集成与 100% 视觉验收。
-- [ ] M4：逐窗口 DPI、最终回归和 architecture 更新。
+- [x] M1：依赖、ownership、线程/坐标/缓存合约与最小验证。
+- [x] M2：动态图集和 100% 文本布局（CPU/cache/layout，不含 GPU）。
+- [x] M3：GPU 上传、UI 缓存、B1 集成与 100% 视觉验收。
+- [ ] M4：逐窗口 DPI、最终回归和 architecture 更新（content-scale 合约与受控比例已完成；真实 DPI/几何缩放待完成）。
 
 每个 milestone 完成实现、对应验证、计划更新和 git diff 检查后，才进入下一阶段。
 
 ## Decision Log
+
+- 2026-10-30 M4：当前 Editor/Player 没有 manifest/API DPI awareness，`GetDpiForWindow` 在现有
+  DPI-unaware 进程仍是 96；直接启用 per-monitor awareness 会让全部 UI 布局留在旧物理坐标。
+  因此先增加 `Window::GetContentScale()`（WinWindow 查询 `GetDpiForWindow`，Debug 可通过
+  `editor.content_scale` 覆盖），Widget 从所属窗口取值，`Text`/`InputBlock`/`UITableElement`
+  的测量、绘制、caret 和 hit test 使用同一个 ratio；ratio 变化使 layout/paint 失效并重选字号实例。
+- 2026-10-30 M4：不启用进程 DPI awareness、不引入第二次全局缩放。完整 UI 几何缩放需要把
+  EditorLayer/DockManager/Widget cache 的窗口与缓存坐标统一改成逻辑单位，超出本次字体任务的
+  安全范围；完成前 125%/150% 只做受控 ratio 验证，不宣称真实 DPI 视觉通过。
+- 2026-10-30 M3：`FontAtlasCache` 按页发布不可变 `Texture2D`，不在已发布纹理上重复 `SetPixelData`。
+  UI `Update` 的固定同步点提交脏页；新纹理可见前 `Resolve` 返回空并由绘制缓存跳过，发布后统一
+  `InvalidatePaint` 重绘。`DrawerBlock`/frame block 强引用实际绑定纹理，旧版本沿 GPU resource
+  registry 的 fence 退役。缓存键增加 size 实例身份保护，避免回收地址继承旧页 revision。
+- 2026-10-30 M3：当前 `EditorStyle_Light/B1Light` 与 `EditorStyle/B1Dark` 是同一套 B1 资源的不同副本；
+  四个文件均显式写入 `dynamic_hinted` + AutoLight + 三个 TTF。自定义/旧主题仍可用 `_ui_font_mode="atlas"`
+  保留 atlas/MSDF，比较 capture 即通过临时 atlas style 完成。主题三角色全部成功后才提交字体引用。
+- 2026-10-30 M3：验收 fixture 增加透明/不透明模式与输入命中、选区、光标统计；`InputBlock` 在首次
+  arrange 前不计算 cursor offset，保留待重算标记，避免启动时误报 content rect 过小。
+- 2026-10-30 M3：原生窗口 1600x1000、DPI 96 下 10 个字号实例/10 页初始占 10 MiB CPU + 10 MiB
+  published，25 次 1 MiB 上传；稳定帧不重复上传。增量 ASCII 增加 365 glyph/6 次上传，128px
+  stress 增至 13 页/34 次上传且无 raster failure。以上是本次窗口/路径的测量，不是通用性能结论。
+- 2026-10-30 M3：同字体、同 10.5px、同颜色的 capture 中，hinted 行 ROI 的深色像素 174 vs MSDF 144，
+  平均 ink 亮度 140.6 vs 152.7，最低亮度 37.1 vs 56.1；8x 最近邻图显示笔画更实。该统计只说明
+  本次 10.5px 输出，不替代其他字号/DPI 验收。
+- 2026-10-30 M2：默认 AutoLight（显式 FORCE_AUTOHINT + TARGET_LIGHT），Native 保留可选。
+  `hinting-comparison-2x.png` 为同一 Plex Sans 10.5px 实际 CPU atlas 输出；两者均可读，AutoLight
+  保留纵向 hinting 与较接近原轮廓的横向形状。按 FreeType lsb/rsb delta 计算 advance，不额外逐 glyph 取整。
+  该选择待 M3 引擎输出审查，不以 CPU 图证明 GPU 视觉验收。
+- 2026-10-30 M2：512² RGBA8 白色 RGB + coverage alpha、1px 边缘留白、append-only shelf packing，
+  上限 8 pages/size、4096 glyphs/size、128MiB CPU atlas/library。超限明确抛错，不覆盖旧页，不缓存失败 glyph。
+- 2026-10-30 M2：layout 强引用 FontRasterSize，glyph 保存固定 page/UV 和最小 page revision。
+  Text/input 的动态 caret、selection、hit-test 读取完整布局的 caret positions；glyph append 不递增 family revision。
+  支持基本 UTF-8 decode/缺字问号替代，但仍不提供 shaping/bidi/fallback chain；验收合约先限 ASCII。
+
+- 2026-10-30 M1：UIManager 持有 FontRasterCache；face/size 强引用源字节与 FreeType library，字号实例独占 native face。
+  创建、使用、销毁限 UI owner thread；跨线程调用在 native 调用前拒绝，销毁有 Debug affinity assert。
+- 2026-10-30 M1：FreeType 2.13.3 静态链接到 Engine，archive SHA256 固定；不新增运行时 DLL。
+  原始 FTL/license/notice 随 Engine resource、Editor/Test/Player staging 部署，并纳入严格包支持文件清单。
+- 2026-10-30 M1：face key = canonical path + 显式 source revision；size key = face + em pixels 26.6 + hinting。
+  逻辑字号乘 host effective pixel ratio 一次，FreeType 使用 72dpi；logical metrics 为 physical metrics / ratio。
+  上限：64 faces、32 sizes/face、32MiB/source；异常在 publish 前抛出，旧引用保留。
+- 2026-10-30 M1：首版使用 phase=0 的物理像素对齐，基线和 bitmap origin 对齐，保留 pen/kerning 精度；
+  不把 bitmap 的双线性平移当 phase rasterization。任意变换场景仍允许显式选择 MSDF，不自动按字号切换。
+- 2026-10-30 M1：SetPixelData 只写 CPU，DX12 UploadImpl 每次创建资源和 descriptor，禁止直接重复更新 live atlas。
+  M3 采用不可变纹理版本发布并沿已有 resource registry / submit fence 退役；需进一步验证 draw cache 的强引用。
+  glyph metrics、CPU page revision、GPU-ready upload revision 独立，新增 glyph 不改变 font-family revision。
 
 - 2026-10-30：采用 FreeType hinted 灰度动态图集；DirectWrite/LCD 不在范围内。
 - 2026-10-30：保留 MSDF/旧 bitmap；由显式字体配置选择，不根据一个固定字号阈值隐式切换布局后端。
@@ -170,6 +218,71 @@ M1 — ownership、坐标单位、字形缓存与上传合约确认。状态：N
 - 本计划建立时未验证运行时 atlas 更新的 barrier/fence 语义；这是 M1/M3 的必查项。
 
 ## Validation
+
+### M4 当前证据（受控比例，非真实 DPI 验收）
+
+- `probe-11/`：同一 1600x1000、DPI 96 原生窗口上通过 `editor.content_scale` 依次覆盖
+  1.0 / 1.25 / 1.5 / 1.0，验收脚本共 34 项检查通过；进程正常退出，配置恢复。
+- 1.25：size 实例 11→21、页 13→23、glyph 724→957，输入逻辑宽度 144.23→145.10，
+  hit index 仍为 11；1.5：size 30、页 32、glyph 1178，宽度 144.34；均无 raster failure，
+  `pending_bytes=0`。1.0 恢复后宽度回到 144.23、hit 11；恢复 capture 文本 ROI 与 100% 一致。
+- `scale_125` / `scale_150` / `scale_restored` capture 已生成；恢复 capture 与 100% hinted
+  capture 的文本 ROI 逐像素一致（0/24840），输入仅 10 个光标闪烁像素不同。受控 ratio
+  证明字号实例、layout、caret、hit 和 cache 失效使用同一比例，不证明 Editor 控件几何已缩放。
+- `smoke-m4.log` / `smoke-final.log`：FontRasterCacheSmoke 增加 1.25/1.5 ratio 的物理 em、逻辑宽度、
+  caret 单调性检查，exit 0；`build-final.log` 对应完整 `build-debug` exit 0。
+- `Doc/architecture/ui-layout.md` 已记录 FontRasterCache/FontAtlasCache ownership、不可变页发布、
+  atlas 回退和 `Window::GetContentScale()` 合约，并明确当前不启用 per-monitor awareness。
+- 未完成：真实 125%/150% 显示器/跨屏/恢复、完整 UI 几何缩放、`WM_DPICHANGED` 响应；
+  这些仍是 M4 的阻塞项，不能据此把计划移至 completed。
+
+### M3 证据
+
+目录：`F:/AiluEngine/TestArtifacts/DynamicHintedUIFont_20261030_01/`。
+
+- `probe-11/`：Debug Editor 1600x1000、窗口 DPI 96、自动化 session、driver exit 0、正常关闭
+  （`forced_shutdown=false`），`restoration.json` 全部恢复。`EditorDynamicFontAcceptance.py` 的
+  M3 路径 25 项检查通过：B1 动态字体、增量 glyph、跨页、稳定帧、主题往返、隐藏/恢复、
+  透明浮层、输入选择/命中、非法 TTF 回滚、atlas/MSDF 切换；随后 M4 受控比例检查使总数达到 34。
+- `probe-11/run/result.json`：初始 10 个 size、10 页、10 MiB CPU/published、25 次 25 MiB 上传；
+  间隔采样 upload_count/bytes 不变。增量 ASCII 后 630 glyph、30 次上传；128px stress 后 13 页、
+  724 glyph、34 次上传、0 raster failure。稳定页无重复上传。
+- `probe-11/run/b1_light_dynamic`、`stress_128px`、`b1_light_roundtrip`、`hidden_restored`、
+  `transparent_overlay`、`msdf_10_5`、`hinted_10_5`：capture transport completed 且已实际查看。
+  Light→Dark→Light 后 fixture 文本/输入 ROI 与初始 capture 逐像素一致（`text` 0/24840，
+  `input` 0/11200）；隐藏再显示 `text` 0/24840，`input` 仅 10 个光标闪烁像素不同。
+- `probe-11/run/font-compare-8x.png` 与 `font-analysis.json`：MSDF/hinted 同字号 ROI 对照；
+  10.5px hinted 深色像素 174 vs MSDF 144，平均 ink 140.6 vs 152.7，最低亮度 37.1 vs 56.1，
+  视觉上笔画更稳定；该统计只适用于本次 10.5px 输出。
+- `Test/FontRasterCacheSmoke.cpp` 专项 CPU smoke 重新运行 exit 0；完整 `build-debug` exit 0。
+- 未声称 125%/150%、真实跨屏、全 Unicode shaping 或性能提升通过；这些仍属于 M4/后续范围。
+
+### M2 证据
+
+同一任务证据目录：
+
+- `build-m2-smoke-final.log` / `smoke-m2-complete.log`：exit 0。强制 64² 多页后旧 UV 稳定，100 次命中
+  无重复 raster/dirty revision，白色 RGB/coverage/padding 有效；32² 页/共享内存/字形预算明确失败。
+- 测量/最终 caret 相等；空串/空白/缺字/多行、phase 0/.25/.5/.75 的物理 origin snap、family/service
+  替换后的 layout 强引用全部通过。旧 bitmap/MSDF 分支保留；InputBlock/可选 Text 使用动态 caret 数据。
+- `build-m2-verified.log`、`build-m2-complete.log`：完整 Debug 构建 exit 0；git diff/120 列检查通过。
+- `native.pgm` / `auto-light.pgm` / `hinting-comparison-2x.png`：CPU 输出对照已查看。
+- M2 不声明 GPU upload、透明缓存、Editor 视觉/原生输入或 DPI 验收通过；进入 M3。
+
+### M1 当前证据
+
+目录：`F:/AiluEngine/TestArtifacts/DynamicHintedUIFont_20261030_01/`。
+
+- 固定源 archive 下载/hash、FreeType 静态库构建通过。
+- `build-m1-smoke.log` / `smoke-m1.log`：FontRasterCacheSmoke 构建/运行 exit 0。
+  三角色 x Native/AutoLight、672/64 em、有效 metrics/space、缓存命中、失败回滚、source revision、
+  错线程拒绝、size budget、20 轮析构及 service 析构后 retained references 均通过。
+- `build-m1-final.log`：UIManager/许可接入后的完整 Debug 构建 exit 0。
+- `build-m1-player.log`：Player 独立构建 exit 0；Editor/Test/Player 运行目录均包含 FreeType 原始许可与 notice。
+  未新增 DLL；静态依赖在 Engine 与 standalone CPU smoke 中链接。`smoke-m1-final.log` exit 0。
+- M1 diff 检查通过（未格式化无关代码）。M1 gate 完成，进入 M2。
+- CPU smoke 不等同于 GPU、Editor 视觉、输入或 DPI 验收。详细 trace 见
+  [M1 evidence](dynamic-hinted-ui-fonts-m1-evidence.md)。
 
 ### Evidence rules
 
@@ -198,4 +311,8 @@ M1 — ownership、坐标单位、字形缓存与上传合约确认。状态：N
 
 ## Outcomes
 
-仅计划文档已建立。尚未实现运行时 FreeType、修改字体路径、执行构建或完成引擎内视觉/DPI 验收。
+M1 已完成：固定版 FreeType、CPU face/size 服务、UIManager owner、专项测试与 Debug/Player 链接验证。
+M2 CPU 动态 atlas/layout 已实现并验证。
+M3 已完成：不可变版本页上传、UI 缓存重绘、B1/旧 atlas 双路径、透明浮层与输入命中，以及
+100% 原生窗口 capture/视觉检查。M4 已接入 per-window content-scale 合约和受控 1.25/1.5
+字号/cache/layout/hit 验证；真实 125%/150% 显示器、跨屏和完整 UI 几何缩放尚未完成，计划保持 active。

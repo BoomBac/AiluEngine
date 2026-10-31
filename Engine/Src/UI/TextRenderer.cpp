@@ -4,6 +4,7 @@
 #include "UI/TextRenderer.h"
 #include "UI/UIRenderer.h"
 #include "UI/UIFramework.h"
+#include "UI/FontAtlasCache.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Gizmo.h"
 #include "Render/Material.h"
@@ -11,6 +12,7 @@
 #include <Framework/Common/ResourceMgr.h>
 #include <Framework/Common/Allocator.hpp>
 #include <limits>
+#include <map>
 
 namespace Ailu
 {
@@ -98,6 +100,15 @@ namespace Ailu
             for (auto &g: layout._glyphs)
             {
                 if (!block->CanAppend(4, 6)) break;
+                Ref<Render::Texture> atlas;
+                if (layout._raster_size)
+                {
+                    auto manager = UIManager::Get();
+                    if (!manager) continue;
+                    atlas = manager->FontAtlases().Resolve(layout._raster_size, g._page, g._atlas_revision);
+                    if (!atlas) continue;
+                    block->RetainTexture(atlas);
+                }
                 Vector4f pos_rect = {g._pos.x + pos.x, g._pos.y + pos.y, g._size.x, g._size.y};
                 Vector4f uv_rect = {g._uv.x, g._uv.y, g._uv_size.x, g._uv_size.y};
                 u32 v_base = block->CurrentVertNum();
@@ -121,6 +132,19 @@ namespace Ailu
                 TransformCoord(block->_pos_buf[v_base + 1], matrix);
                 TransformCoord(block->_pos_buf[v_base + 2], matrix);
                 TransformCoord(block->_pos_buf[v_base + 3], matrix);
+                if (layout._raster_size)
+                {
+                    const auto right = block->_pos_buf[v_base + 1] - block->_pos_buf[v_base];
+                    const auto down = block->_pos_buf[v_base + 2] - block->_pos_buf[v_base];
+                    if (std::abs(right.y) < 0.0001f && std::abs(down.x) < 0.0001f)
+                    {
+                        const f32 ratio = layout._raster_pixel_ratio;
+                        const auto origin = block->_pos_buf[v_base];
+                        const Vector3f delta{std::round(origin.x * ratio) / ratio - origin.x,
+                                             std::round(origin.y * ratio) / ratio - origin.y, 0.0f};
+                        for (u32 vertex = 0; vertex < 4; ++vertex) block->_pos_buf[v_base + vertex] += delta;
+                    }
+                }
                 block->_color_buf[v_base] = color;
                 block->_color_buf[v_base + 1] = color;
                 block->_color_buf[v_base + 2] = color;
@@ -148,7 +172,7 @@ namespace Ailu
                                               4u,
                                               6u,
                                               font->_is_msdf ? _msdf_mat.get() : _bitmap_mat.get(),
-                                              font->_pages[g._page]._texture.get(),
+                                              atlas ? atlas.get() : font->_pages[g._page]._texture.get(),
                                               font->_is_msdf ? font->_msdf_distance_range : 0.0f);
             }
         }
@@ -207,31 +231,49 @@ namespace Ailu
             }
             _default_block->ResetBuildData();
         }
-        Render::TextLayoutResult TextRenderer::BuildLayout(const String &text, Vector2f pos, f32 font_size, Font *font, Vector2f scale)
+        Render::TextLayoutResult TextRenderer::BuildLayout(const String &text, Vector2f pos, f32 font_size, Font *font,
+                                                           Vector2f scale, f32 pixel_ratio)
         {
             if (text.empty())
                 return {};
 
             font = font ? font : GetDefaultFont();
+            if (pixel_ratio <= 0.0f)
+                pixel_ratio = s_current_pixel_ratio;
             if (auto renderer = UIRenderer::Get(); renderer != nullptr)
                 ++renderer->MutableStats()._ui_text_layout_count;
-            return LayoutText(text, pos, font_size, scale, Vector2f::kZero, font);
+            auto layout = LayoutText(text, pos, font_size, scale, Vector2f::kZero, font, pixel_ratio);
+            if (layout._raster_size)
+            {
+                static std::map<const Render::FontRasterSize *, u32> s_reported_failures;
+                const u32 failures = layout._raster_size->FailedGlyphCount();
+                auto &reported = s_reported_failures[layout._raster_size.get()];
+                if (failures != reported)
+                {
+                    reported = failures;
+                    LOG_ERROR("Dynamic font atlas skipped glyphs after {} rasterization failure(s); text remains partially drawn",
+                              failures);
+                }
+            }
+            return layout;
         }
 
-        Vector2f TextRenderer::CalculateTextSize(const String &text, f32 font_size, Font *font, Vector2f scale)
+        Vector2f TextRenderer::CalculateTextSize(const String &text, f32 font_size, Font *font, Vector2f scale,
+                                                 f32 pixel_ratio)
         {
             if (text.empty())
                 return Vector2f::kZero;
 
-            return BuildLayout(text, Vector2f::kZero, font_size, font, scale)._size;
+            return BuildLayout(text, Vector2f::kZero, font_size, font, scale, pixel_ratio)._size;
         }
 
-        Vector4f TextRenderer::CalculateTextVisualBounds(const String &text, f32 font_size, Font *font, Vector2f scale)
+        Vector4f TextRenderer::CalculateTextVisualBounds(const String &text, f32 font_size, Font *font,
+                                                        Vector2f scale, f32 pixel_ratio)
         {
             if (text.empty())
                 return Vector4f::kZero;
 
-            const auto layout = BuildLayout(text, Vector2f::kZero, font_size, font, scale);
+            const auto layout = BuildLayout(text, Vector2f::kZero, font_size, font, scale, pixel_ratio);
             return CalculateTextVisualBounds(layout);
         }
 

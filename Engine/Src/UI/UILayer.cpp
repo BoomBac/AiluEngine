@@ -67,6 +67,10 @@ namespace Ailu
                 return;
             static UIManager *s_mgr = UIManager::Get();
             Widget *cur_hover_widget = nullptr;
+            if (e.GetEventType() == EEventType::kMouseButtonPressed)
+                s_mgr->SetFocusVisible(false);
+            else if (e.GetEventType() == EEventType::kKeyPressed)
+                s_mgr->SetFocusVisible(true);
             UI::UIEvent ue;
             ue._type = EventToUIEvent(e);
             ue._mouse_position = GetEventMousePosition(e);

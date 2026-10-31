@@ -196,6 +196,7 @@ namespace Ailu
             /// <returns>combine of EHoverEdgeDir</returns>
             u32 HoverEdge(Vector2f pos) const;
             bool HoverDragArea(Vector2f pos) const;
+            Vector4f DragArea() const;
             bool HoverTabBar(Vector2f pos) const;
             Vector4f DropPreviewRect(f32 desired_width) const;
             bool IsHover(Vector2f pos) const;

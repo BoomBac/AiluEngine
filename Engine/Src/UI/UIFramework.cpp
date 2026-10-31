@@ -9,6 +9,8 @@
 #include "UI/Basic.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Render/FontRasterCache.h"
+#include "UI/FontAtlasCache.h"
 
 namespace Ailu::UI
 {
@@ -30,6 +32,8 @@ namespace Ailu::UI
 
     UIManager::UIManager()
     {
+        _font_raster_cache = MakeScope<Render::FontRasterCache>();
+        _font_atlas_cache = MakeScope<FontAtlasCache>();
         UIRenderer::Init();
         _ui_layer = AL_NEW_TAG(EMemoryTag::kUi, UILayer);
         Application::Get().PushLayer(_ui_layer);
@@ -48,6 +52,9 @@ namespace Ailu::UI
 
     void UIManager::Update(f32 dt)
     {
+        if (_font_atlas_cache->Tick())
+            for (const auto &widget : _widgets)
+                if (widget) widget->InvalidatePaint(EUIInvalidationReason::kPaint);
         for (auto &widget: _pending_popup_destroy)
         {
             if (widget)
@@ -153,6 +160,15 @@ namespace Ailu::UI
         }
         for (u64 i = 0; i < _widgets.size(); i++)
             _widgets[i]->_sort_order = (u32) i;
+    }
+
+    void UIManager::SetFocusVisible(bool visible)
+    {
+        if (_is_focus_visible == visible)
+            return;
+        _is_focus_visible = visible;
+        if (_focus_target)
+            _focus_target->InvalidatePaint();
     }
 
     void UIManager::SetFocus(UIElement *element)

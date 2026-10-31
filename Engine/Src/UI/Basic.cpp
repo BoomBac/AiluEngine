@@ -3,6 +3,7 @@
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
 #include "UI/TextRenderer.h"
+#include "UI/Widget.h"
 #include "UI/Menu.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -488,7 +489,14 @@ namespace Ailu
             const f32 local_x = mouse_position.x - aligned_pos.x;
             if (local_x <= 0.0f)
                 return line_start;
-            const f32 line_width = TextRenderer::CalculateTextSize(line_text, _font_size, TextRenderer::GetFont(_font_role)).x;
+            const auto caret_x = [&](u32 byte_index) {
+                return _text_layout_cache._raster_size ?
+                    _text_layout_cache._caret_positions[line_start + byte_index].x :
+                    TextRenderer::CalculateTextSize(line_text.substr(0u, byte_index), _font_size,
+                                                   TextRenderer::GetFont(_font_role), Vector2f::kOne,
+                                                   _text_layout_pixel_ratio).x;
+            };
+            const f32 line_width = caret_x(static_cast<u32>(line_text.size()));
             if (local_x >= line_width)
                 return line_end;
             u32 low = 0u;
@@ -496,7 +504,7 @@ namespace Ailu
             while (low < high)
             {
                 const u32 middle = low + (high - low) / 2u;
-                if (TextRenderer::CalculateTextSize(line_text.substr(0u, middle), _font_size, TextRenderer::GetFont(_font_role)).x < local_x)
+                if (caret_x(middle) < local_x)
                     low = middle + 1u;
                 else
                     high = middle;
@@ -524,10 +532,14 @@ namespace Ailu
                 if (selected_end > selected_start)
                 {
                     const String line_text = _text.substr(line_start, line_end - line_start);
-                    const f32 start_x = aligned_position.x + TextRenderer::CalculateTextSize(
-                        line_text.substr(0u, selected_start - line_start), _font_size, TextRenderer::GetFont(_font_role)).x;
-                    const f32 end_x = aligned_position.x + TextRenderer::CalculateTextSize(
-                        line_text.substr(0u, selected_end - line_start), _font_size, TextRenderer::GetFont(_font_role)).x;
+                    const auto caret_x = [&](u32 byte_index) {
+                        return _text_layout_cache._raster_size ? _text_layout_cache._caret_positions[byte_index].x :
+                            TextRenderer::CalculateTextSize(line_text.substr(0u, byte_index - line_start), _font_size,
+                                                           TextRenderer::GetFont(_font_role), Vector2f::kOne,
+                                                           _text_layout_pixel_ratio).x;
+                    };
+                    const f32 start_x = aligned_position.x + caret_x(selected_start);
+                    const f32 end_x = aligned_position.x + caret_x(selected_end);
                     const f32 line_index = static_cast<f32>(std::count(_text.begin(), _text.begin() + line_start, '\n'));
                     r.DrawQuad({start_x, text_top.y + line_index * line_height, end_x - start_x, line_height}, _matrix, selection);
                 }
@@ -549,20 +561,26 @@ namespace Ailu
             if (font == nullptr)
                 return;
             const u64 font_revision = TextRenderer::FontRevision();
+            const f32 pixel_ratio = GetOwningWidget() != nullptr ? GetOwningWidget()->ContentScale() : 1.0f;
             if (!_is_text_layout_dirty && _text_layout_font == font && _text_layout_font_revision == font_revision &&
-                NearbyEqual(_text_layout_font_size, _font_size))
+                NearbyEqual(_text_layout_font_size, _font_size) && NearbyEqual(_text_layout_pixel_ratio, pixel_ratio))
                 return;
-            _text_layout_cache = TextRenderer::BuildLayout(_text, Vector2f::kZero, _font_size, font);
+            const bool ratio_changed = !NearbyEqual(_text_layout_pixel_ratio, pixel_ratio);
+            _text_layout_cache = TextRenderer::BuildLayout(_text, Vector2f::kZero, _font_size, font,
+                                                           Vector2f::kOne, pixel_ratio);
             _text_layout_font = font;
             _text_layout_font_revision = font_revision;
             _text_layout_font_size = _font_size;
+            _text_layout_pixel_ratio = pixel_ratio;
             _is_text_layout_dirty = false;
+            if (ratio_changed)
+                InvalidatePaint();
             Vector2f new_size = _text_layout_cache._size;
             _text_visual_bounds = TextRenderer::CalculateTextVisualBounds(_text_layout_cache);
             new_size.x += _padding._l + _padding._r;
             new_size.y += _padding._t + _padding._b;
             Vector2f dv = Abs(new_size - _text_size);
-            f32 tolerance = std::max(1.0f, (f32)_font_size * 0.1f);
+            const f32 tolerance = font->_raster_face ? 0.01f : std::max(1.0f, _font_size * 0.1f);
             if (dv.x > tolerance || dv.y > tolerance)
             {
                 _text_size = new_size;
@@ -1498,6 +1516,9 @@ namespace Ailu
         void InputBlock::Update(f32 dt)
         {
             UIElement::Update(dt);
+            const f32 pixel_ratio = GetOwningWidget() != nullptr ? GetOwningWidget()->ContentScale() : 1.0f;
+            if (!NearbyEqual(pixel_ratio, _cursor_pixel_ratio))
+                _is_need_recalc_offset_table = true;
             if (_is_need_recalc_offset_table)
             {
                 FillCursorOffsetTable();
@@ -1637,7 +1658,10 @@ namespace Ailu
             const bool show_placeholder = _content.empty() && !IsFocused();
             const auto text_layout = TextRenderer::BuildLayout(show_placeholder ? _placeholder : _content,
                                                               Vector2f::kZero, font_height,
-                                                              TextRenderer::GetFont(_resolved_style._font_role));
+                                                              TextRenderer::GetFont(_resolved_style._font_role),
+                                                              Vector2f::kOne,
+                                                              GetOwningWidget() != nullptr ?
+                                                                  GetOwningWidget()->ContentScale() : 1.0f);
             const Vector4f text_visual_bounds = TextRenderer::CalculateTextVisualBounds(text_layout);
             const f32 visual_height = text_visual_bounds.w > 0.0f ? text_visual_bounds.w : font_height;
             const f32 line_y = _content_rect.y + (_content_rect.w - visual_height) * 0.5f;
@@ -1683,22 +1707,29 @@ namespace Ailu
             }
             if (_content_rect.w <= 4.0)
             {
-                LOG_ERROR("InputBlock({}) content rect is too small to calculate cursor offsets",_name);
+                // Focus or SelectAll may run before the first arrange; keep the request pending.
+                LOG_DEBUG("InputBlock({}) waits for a laid-out content rect before cursor offsets", _name);
                 return;
             }
             _cursor_offsets.clear();
             _cursor_offsets.reserve(_content.size() + 1);
             _cursor_offsets.push_back(1.0f);
             EnsureStyleResolved();
-            f32 font_height = _resolved_style._font_size;
+            const f32 font_height = _resolved_style._font_size;
+            auto font = TextRenderer::GetFont(_resolved_style._font_role);
+            _cursor_pixel_ratio = GetOwningWidget() != nullptr ? GetOwningWidget()->ContentScale() : 1.0f;
+            const auto layout = TextRenderer::BuildLayout(_content, Vector2f::kZero, font_height, font,
+                                                          Vector2f::kOne, _cursor_pixel_ratio);
             for (u32 i = 0u; i < _content.size();)
             {
                 i = NextUtf8Boundary(_content, i);
-                Vector2f size = TextRenderer::CalculateTextSize(_content.substr(0u, i), font_height, TextRenderer::GetFont(_resolved_style._font_role));
-                _cursor_offsets.push_back(size.x + 1.0f);
+                const f32 offset = layout._raster_size ? layout._caret_positions[i].x :
+                    TextRenderer::CalculateTextSize(_content.substr(0u, i), font_height, font,
+                                                    Vector2f::kOne, _cursor_pixel_ratio).x;
+                _cursor_offsets.push_back(offset + 1.0f);
             }
             _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
-            _text_rect_size = TextRenderer::CalculateTextSize(_content, font_height, TextRenderer::GetFont(_resolved_style._font_role));
+            _text_rect_size = layout._size;
             _is_numeric = StringUtils::IsNumeric(_content);
             // A style/font metrics refresh must not discard the user's selection.
             _select_start = ClampUtf8Boundary(_content, _select_start);

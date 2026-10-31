@@ -97,6 +97,8 @@ namespace Ailu
             Vector2f GetSize() const;
             void SetSize(Vector2f size);
             void SetPosition(Vector2f position);
+            // Host pixels per logical UI unit for this window; text caches must key on it.
+            f32 ContentScale() const;
             auto begin() { return _root->begin(); }
             auto end() { return _root->end(); }
             UIElement *Root() { return _root.get(); }
@@ -116,6 +118,7 @@ namespace Ailu
             APROPERTY()
             EVisibility _visibility = EVisibility::kVisible;
         private:
+            void EnsureContentScale();
             bool DispatchEvent(UIEvent& e);
             AL_FORCE_INLINE void ResetClickState()
             {
@@ -149,6 +152,7 @@ namespace Ailu
             u64 _invalidation_count = 0u;
             Array<bool, Render::FrameResourceManager::kFrameResourceSlotCount> _is_paint_cache_frame_valid = {};
             Vector<UIElement*> _prev_hover_path;
+            f32 _applied_content_scale = 1.0f;
             bool _is_popup = false;
             // 双击检测状态
             std::chrono::steady_clock::time_point _last_click_time{};

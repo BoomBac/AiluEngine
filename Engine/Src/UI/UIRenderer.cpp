@@ -226,6 +226,7 @@ namespace Ailu
             Vector<Widget *> widgets_to_update;
             updated_widgets.reserve(visible_widgets.size());
             widgets_to_update.reserve(visible_widgets.size());
+            SetCurrentContentScale(1.0f);
             for (auto *canvas: visible_widgets)
             {
                 updated_widgets.push_back(canvas);
@@ -243,8 +244,10 @@ namespace Ailu
             for (auto *canvas: widgets_to_update)
             {
                 PROFILE_BLOCK_CPU("UIRenderer::WidgetUpdate")
+                SetCurrentContentScale(canvas->ContentScale());
                 canvas->Update(dt);
             }
+            SetCurrentContentScale(1.0f);
             UI::UIManager::Get()->EnsurePopupWidgetsOnTop();
             visible_widgets.clear();
             visible_widgets.reserve(widgets.size());
@@ -261,6 +264,8 @@ namespace Ailu
                 if (std::find(updated_widgets.begin(), updated_widgets.end(), canvas) != updated_widgets.end())
                     continue;
                 updated_widgets.push_back(canvas);
+                // A host scale change must wake on-demand widgets and rebuild text caches at the new em size.
+                canvas->EnsureContentScale();
                 if (!is_debug_paint_dirty_visible && !canvas->NeedsUpdate())
                 {
                     ++_stats._ui_widget_update_skipped_count;
@@ -270,6 +275,7 @@ namespace Ailu
                     canvas->Root()->ClearDebugPaintDirtyRecursive();
                 canvas->_is_update_dirty = false;
                 ++_stats._ui_widget_update_executed_count;
+                SetCurrentContentScale(canvas->ContentScale());
                 canvas->PreUpdate(dt);
                 canvas->Update(dt);
             }
@@ -298,8 +304,10 @@ namespace Ailu
                     }
                     _cur_widget_block = cpu_blocks.empty() ? nullptr : cpu_blocks[0u];
                     _cache_build_pending_resource = false;
+                    SetCurrentContentScale(canvas->ContentScale());
                     const auto paint_build_start = UIClock::now();
                     canvas->Render(*this);
+                    SetCurrentContentScale(1.0f);
                     _stats._ui_paint_build_time += ElapsedMs(paint_build_start);
                     while (!cpu_blocks.empty() && (cpu_blocks.back() == nullptr || cpu_blocks.back()->_nodes.empty()))
                     {
@@ -743,6 +751,7 @@ namespace Ailu
                     auto *block = GetAvailableWindowBlock(window, node._vert_num, node._index_num);
                     if (block == nullptr || !block->CanAppend(node._vert_num, node._index_num))
                         continue;
+                    for (const auto &texture : source->_retained_textures) block->RetainTexture(texture);
                     const u32 vertex_offset = block->CurrentVertNum();
                     const u32 index_offset = block->CurrentIndexNum();
                     for (u32 index = 0u; index < node._vert_num; ++index)
@@ -1102,9 +1111,15 @@ namespace Ailu
             _scissor_stack.erase(_scissor_stack.end()-1);
         }
 
+        void UIRenderer::SetCurrentContentScale(f32 scale)
+        {
+            _current_content_scale = scale;
+            TextRenderer::SetCurrentPixelRatio(scale);
+        }
+
         Vector2f UIRenderer::CalculateTextSize(const String &text,u16 font_size, Vector2f scale, Render::Font *font)
         {
-            return _text_renderer->CalculateTextSize(text, font_size, font, scale);
+            return _text_renderer->CalculateTextSize(text, font_size, font, scale, _current_content_scale);
         }
 
         void UIRenderer::AppendNode(DrawerBlock *block, u32 vert_num, u32 index_num, Render::Material *mat, Render::Texture *tex,

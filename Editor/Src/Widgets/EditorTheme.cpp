@@ -161,8 +161,31 @@ namespace Ailu::Editor
                 LOG_ERROR("Editor theme '{}' rejected; current theme retained ({}, {})", preset_id, style_path.string(), ui_path.string());
                 return false;
             }
-            auto load_font = [](const String &atlas_uri, const String &metrics_uri) -> Ref<Render::Font>
+            if (style._ui_font_mode != "atlas" && style._ui_font_mode != "dynamic_hinted")
+                throw std::runtime_error("Unknown UI font mode");
+            const bool dynamic = style._ui_font_mode == "dynamic_hinted";
+            if (dynamic && style._ui_font_hinting != "native" && style._ui_font_hinting != "auto_light")
+                throw std::runtime_error("Unknown UI font hinting mode");
+            auto load_font = [&](const String &atlas_uri, const String &metrics_uri,
+                                 const String &ttf_uri) -> Ref<Render::Font>
             {
+                if (dynamic)
+                {
+                    auto *manager = UI::UIManager::Get();
+                    Path path;
+                    if (!manager || ttf_uri.empty() || !ResourceMgr::TryResolveAssetUri(ttf_uri, path))
+                        throw std::runtime_error("Invalid dynamic UI font resource URI");
+                    auto font = MakeRef<Render::Font>();
+                    const auto revision = static_cast<u64>(std::filesystem::last_write_time(path).time_since_epoch().count());
+                    font->_raster_face = manager->RasterFonts().LoadFace(path, revision);
+                    font->_raster_hinting = style._ui_font_hinting == "native" ?
+                        Render::EFontHinting::kNative : Render::EFontHinting::kAutoLight;
+                    // Validate metrics/rasterization for every role before committing any theme or font reference.
+                    for (f32 size : {10.5f, 12.0f, 14.0f})
+                        Render::LayoutRasterText("Ag 0123", {}, size, Vector2f::kOne,
+                                                 font->_raster_face, font->_raster_hinting);
+                    return font;
+                }
                 if (atlas_uri.empty() && metrics_uri.empty()) return {};
                 Path atlas_path, metrics_path;
                 if (!ResourceMgr::TryResolveAssetUri(atlas_uri, atlas_path) ||
@@ -189,9 +212,11 @@ namespace Ailu::Editor
                 }
                 return font;
             };
-            auto font = load_font(style._ui_font_atlas, style._ui_font_metrics);
-            auto emphasis_font = load_font(style._ui_emphasis_font_atlas, style._ui_emphasis_font_metrics);
-            auto monospace_font = load_font(style._ui_monospace_font_atlas, style._ui_monospace_font_metrics);
+            auto font = load_font(style._ui_font_atlas, style._ui_font_metrics, style._ui_font_ttf);
+            auto emphasis_font = load_font(style._ui_emphasis_font_atlas, style._ui_emphasis_font_metrics,
+                                           style._ui_emphasis_font_ttf);
+            auto monospace_font = load_font(style._ui_monospace_font_atlas, style._ui_monospace_font_metrics,
+                                            style._ui_monospace_font_ttf);
             const auto normalized_style = NormalizeThemePath(resolved_style).string();
             const auto normalized_ui = NormalizeThemePath(ui_path).string();
             theme.BumpRevision(g_editor_ui_theme.Revision());

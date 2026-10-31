@@ -826,6 +826,11 @@ namespace Ailu
             }
             const bool is_docked = _parent != nullptr || (_flags & EDockWindowFlag::kFullSize) != 0u;
             SetDockedWindowState(is_docked);
+            // Converting a tab host into a leaf/subtree changes which layout path owns the
+            // remaining item. Re-run the layout here instead of waiting for an outer rect change:
+            // the enclosing Workspace tab can keep the same rect, so its SetRect early-out would
+            // otherwise leave the surviving window on the old tab geometry/paint cache.
+            UpdateLayout(0.0f);
         }
 
         void DockNode::DockTo(DockNode *other, EDockArea area)
@@ -942,6 +947,8 @@ namespace Ailu
                         other->_tab = MakeRef<DockTab>();
                         other->_window = nullptr;
                         other->_tab->AddTab(other_window);
+                        // A newly constructed tab bar defaults to the main window; bind the native target host.
+                        other->SetOwnWindow(owner);
                         append_to_tab(other, other->_tab.get(), owner);
                         other->SetDockedWindowState(true);
                         other->UpdateLayout(0.0f);
@@ -1077,37 +1084,10 @@ namespace Ailu
 
             // 限制 ratio 避免越界
             _split_ratio = std::clamp(ratio, 0.05f, 0.95f);
-
-            Vector2f left_size = _size;
-            Vector2f right_size = _size;
-            Vector2f left_pos = _position;
-            Vector2f right_pos = _position;
-
-            if (_is_vertical_split)
-            {
-                left_size.x = _size.x * _split_ratio;
-                right_size.x = _size.x - left_size.x;
-
-                right_pos.x += left_size.x;
-            }
-            else
-            {
-                left_size.y = _size.y * _split_ratio;
-                right_size.y = _size.y - left_size.y;
-
-                right_pos.y += left_size.y;
-            }
-
-            if (_left)
-            {
-                _left->_position = left_pos;
-                _left->_size = left_size;
-            }
-            if (_right)
-            {
-                _right->_position = right_pos;
-                _right->_size = right_size;
-            }
+            // A split can be the active item of a Workspace tab. That tab only re-runs the subtree
+            // layout when its own rect changes, so apply the new ratio here; otherwise the drag is
+            // invisible until the next window resize/restart even though the serialized tree changed.
+            UpdateLayout(0.0f);
         }
 
         static void UpdateResizeMouseCursor(u32 resize_dir)
@@ -1213,8 +1193,15 @@ namespace Ailu
         {
             if (UI::UIRenderer::Get() != nullptr)
                 UI::UIRenderer::Get()->SetOverlayDrawCallback(nullptr);
-            AL_DELETE(g_pDockMgr);
+            DockManager *dock_manager = g_pDockMgr;
+            g_pDockMgr = nullptr;
+            AL_DELETE(dock_manager);
         }
+        bool DockManager::IsInitialized()
+        {
+            return g_pDockMgr != nullptr;
+        }
+
         DockManager &DockManager::Get()
         {
             return *g_pDockMgr;
@@ -1431,6 +1418,12 @@ namespace Ailu
                 p.Serialize(&_node_data_array, ar);
             }
             ar.Save(_dock_layout_path);
+            // Native destruction emits focus/close messages synchronously. Stop callbacks before
+            // member teardown, and release render contexts while their Window pointers are still valid.
+            for (const auto &window : _float_windows)
+                window->SetEventHandler([](Event &) {});
+            for (const auto &window : _float_windows)
+                Render::GraphicsContext::Get().UnRegisterWindow(window.get());
         }
 
         Vector4f DockManager::MainDockArea() const
@@ -2470,7 +2463,7 @@ namespace Ailu
             }
 
             _focused_node = _focused_window ? FindNodeByWindow(_focused_window) : nullptr;
-            CleanupWindowIfEmpty(own_window);
+            RequestCleanupWindowIfEmpty(own_window);
         }
 
         bool DockManager::ActivateDock(StringView type_name)
@@ -2575,7 +2568,11 @@ namespace Ailu
             Vector<Window *> pending_close_windows = std::move(_pending_close_windows);
             _pending_close_windows.clear();
             for (Window *window : pending_close_windows)
-                CloseFloatWindow(window);
+                Application::Get()._dispatcher.Enqueue([this, window]()
+                {
+                    if (IsInitialized() && &Get() == this)
+                        CloseFloatWindow(window);
+                });
             if (!_pending_remove_docks.empty())
             {
                 Vector<DockWindow *> pending_remove_docks = std::move(_pending_remove_docks);
@@ -2639,15 +2636,40 @@ namespace Ailu
             for (auto &it: _float_nodes)
             {
                 auto &[window, nodes] = it;
+                // Native hosts own outer movement/resizing; reserve only title whitespace so tabs,
+                // dock grips and title actions retain client input for docking and button interaction.
+                std::vector<std::tuple<f32, f32, f32, f32>> drag_areas;
+                std::function<void(DockNode *)> collect_drag_areas = [&](DockNode *node)
+                {
+                    if (!node || !node->_is_valid)
+                        return;
+                    if (node->_type == DockNode::EType::kSplit)
+                    {
+                        collect_drag_areas(node->_left.get());
+                        collect_drag_areas(node->_right.get());
+                        return;
+                    }
+                    Vector4f rect = Vector4f::kZero;
+                    if (node->_type == DockNode::EType::kTab && node->_tab)
+                        rect = node->_tab->DragArea();
+                    else if (node->_window && (node->_window->_flags & EDockWindowFlag::kNoTitleBar) == 0u)
+                        rect = node->_window->DragArea();
+                    if (rect.z > 0.0f && rect.w > 0.0f)
+                        drag_areas.emplace_back(rect.x, rect.y, rect.z, rect.w);
+                };
                 for (auto &node: nodes)
                 {
                     node->UpdateLayout(dt);
                     node->Update(dt);
                     node->TickBackground(dt);
+                    if (window != Application::Get().GetWindowPtr())
+                        collect_drag_areas(node.get());
                     DrawTreeNode(node.get(), 0u, row);
                     //UI::UIRenderer::Get()->DrawText(node->_window->GetTitle(), Vector2f(500.0f, offset_y), 16u, Vector2f::kOne, Colors::kWhite);
                     offset_y += 20.0f;
                 }
+                if (window != Application::Get().GetWindowPtr())
+                    window->ReserveAreas(drag_areas);
             }
         }
 
@@ -2751,7 +2773,15 @@ namespace Ailu
                 CancelFloatWindow();
                 return;
             }
-            Window *source_window = _floating_preview_node->_own_window;
+            // Layout/host changes can retire UI cache textures referenced by the previous render frame.
+            // Drain before mutating widgets, not only later when the empty native host is destroyed.
+            auto &app = Application::Get();
+            const bool restore_render_thread = app._is_multi_thread_rendering.load();
+            app.SetMultiThreadRendering(false);
+            Render::GraphicsContext::Get().WaitForGpu();
+            // DockTo can consume the source node when merging its window into another tab.
+            Ref<DockNode> preview_ref = _floating_preview_node->shared_from_this();
+            Window *source_window = preview_ref->_own_window;
             auto make_node_from_tab_item = [&](const Ref<IDockTabItem> &tab_item) -> Ref<DockNode>
             {
                 if (!tab_item)
@@ -2787,7 +2817,11 @@ namespace Ailu
             auto finish_float = [&]()
             {
                 CancelFloatWindow();
-                CleanupWindowIfEmpty(source_window);
+                // Source normalization/center merging can replace or release the focused node.
+                _focused_node = _focused_window ? FindNodeByWindow(_focused_window) : nullptr;
+                RequestCleanupWindowIfEmpty(source_window);
+                if (restore_render_thread)
+                    app.SetMultiThreadRendering(true);
                 LOG_INFO("DockManager::EndFloatWindow: at pos: {}", drop_pos.ToString());
             };
             // Cancellation must win before any detach, tab extraction or whole-node transfer.
@@ -2798,7 +2832,48 @@ namespace Ailu
             }
             const bool is_hover_self = _dock_quad_hover_node != nullptr &&
                                        _floating_preview_node->ContainsNode(_dock_quad_hover_node);
-            // A release outside the docking hints must leave the source tree intact.
+            // Only releases outside every Editor host create a native window. Empty client areas still cancel.
+            const Vector2f global_pos = Input::GetGlobalMousePos();
+            if (_dock_quad_hover_area == EDockArea::kFloat && FindDockPreviewWindow(_float_nodes, global_pos) == nullptr)
+            {
+                // Tab normalization and tree edits may release the source's last owner.
+                Ref<DockNode> source_ref = _floating_preview_node->shared_from_this();
+                Ref<DockNode> detached_node = source_ref;
+                if (!_is_floating_whole_node && source_ref->_type == DockNode::EType::kTab)
+                {
+                    bool is_tab_empty = false;
+                    detached_node = detach_active_tab(source_ref.get(), is_tab_empty);
+                    if (is_tab_empty)
+                    {
+                        DetachFromTree(source_ref.get());
+                        UntrackFloatNode(source_ref.get());
+                        MarkDeleteNode(source_ref.get());
+                    }
+                }
+                else
+                {
+                    DetachFromTree(source_ref.get());
+                }
+                if (detached_node)
+                {
+                    const u16 width = static_cast<u16>(std::clamp(detached_node->_size.x, 1.0f, 65535.0f));
+                    const u16 height = static_cast<u16>(std::clamp(detached_node->_size.y, 1.0f, 65535.0f));
+                    Window *new_window = CreateNewWindow("DockWindow", width, height);
+                    new_window->SetPosition(static_cast<i32>(global_pos.x), static_cast<i32>(global_pos.y));
+                    UntrackFloatNode(detached_node.get());
+                    detached_node->SetOwnWindow(new_window);
+                    detached_node->_position = Vector2f::kZero;
+                    detached_node->_size = {static_cast<f32>(width), static_cast<f32>(height)};
+                    detached_node->_flags |= EDockWindowFlag::kFullSize;
+                    detached_node->SetDockedWindowState(true);
+                    TryAddFloatNode(detached_node);
+                    _roots.push_back(detached_node.get());
+                    detached_node->UpdateLayout(0.0f);
+                }
+                finish_float();
+                return;
+            }
+            // A release inside a host but outside the docking hints leaves the source tree intact.
             if (_dock_quad_hover_area == EDockArea::kFloat && !is_hover_self)
             {
                 finish_float();
@@ -3723,6 +3798,17 @@ namespace Ailu
                                                { return n == e.get(); });
             }
         }
+        void DockManager::RequestCleanupWindowIfEmpty(Window *window)
+        {
+            // NewFrame may already have queued clears for this host. The dispatcher runs after
+            // submission; CleanupWindowIfEmpty can then drain rendering before releasing the swapchain.
+            Application::Get()._dispatcher.Enqueue([this, window]()
+            {
+                if (IsInitialized() && &Get() == this)
+                    CleanupWindowIfEmpty(window);
+            });
+        }
+
         void DockManager::CleanupWindowIfEmpty(Window *window)
         {
             if (window == nullptr || window == Application::Get().GetWindowPtr())
@@ -3970,10 +4056,54 @@ namespace Ailu
             CleanupWindowIfEmpty(window);
         }
 
+#ifdef _DEBUG
+        Vector<DockDebugNodeInfo> DockManager::GetDebugNodes() const
+        {
+            Vector<DockDebugNodeInfo> result;
+            auto visit = [&](auto &&self, DockNode *node) -> void
+            {
+                if (!node || !node->_is_valid)
+                    return;
+                DockDebugNodeInfo info;
+                info._id = node->_id;
+                info._parent_id = node->_parent ? node->_parent->_id : UINT32_MAX;
+                info._type = static_cast<u32>(node->_type);
+                info._native_handle = reinterpret_cast<u64>(node->_own_window->GetNativeWindowPtr());
+                info._rect = {node->_position, node->_size};
+                info._drag_rect = Vector4f::kZero;
+                info._split_ratio = node->_split_ratio;
+                info._is_vertical_split = node->_is_vertical_split;
+                if (node->_window)
+                {
+                    info._title = node->_window->GetTitle();
+                    info._drag_rect = node->_window->DragArea();
+                }
+                else if (node->_tab)
+                {
+                    info._drag_rect = node->_tab->DragArea();
+                    for (const auto &item : *node->_tab)
+                        info._tabs.push_back(item->GetTitle());
+                }
+                result.push_back(std::move(info));
+                self(self, node->_left.get());
+                self(self, node->_right.get());
+                if (node->_tab)
+                    for (const auto &item : *node->_tab)
+                        if (auto split_item = std::dynamic_pointer_cast<DockNodeTabItem>(item))
+                            self(self, split_item->Node().get());
+            };
+            for (const auto &[window, nodes] : _float_nodes)
+                for (const auto &node : nodes)
+                    visit(visit, node.get());
+            return result;
+        }
+#endif
+
         void DockManager::WindowEventHandler(Event &e)
         {
             Application::Get().UpdatePlatformEventState(e);
-            static Vector2f s_pre_mouse_down_pos = Input::GetGlobalMousePos();
+            if (e.GetEventType() == EEventType::kWindowModalTick)
+                return;
             if (e.GetEventType() == EEventType::kWindowClose)
             {
                 auto close_event = dynamic_cast<WindowCloseEvent *>(&e);
@@ -4000,42 +4130,15 @@ namespace Ailu
                 }
                 for (auto &n: _roots)
                 {
+                    if (n->_own_window->GetNativeWindowPtr() != resize_event->_handle)
+                        continue;
                     const Vector4f area = n->_own_window == &Application::Get().GetWindow() ? MainDockArea() : Vector4f{Vector2f::kZero, Vector2f{(f32) n->_own_window->GetWidth(), (f32) n->_own_window->GetHeight()}};
                     n->_position = area.xy;
                     n->_size = area.zw;
                 }
             }
-            else if (e.GetEventType() == EEventType::kMouseButtonPressed)
-            {
-                s_pre_mouse_down_pos = Input::GetGlobalMousePos();
-            }
-            else if (e.GetEventType() == EEventType::kMouseMoved && !HasMouseCapture())
-            {
-                if (Distance(Input::GetGlobalMousePos(), s_pre_mouse_down_pos) > 20.0f)
-                {
-                    Window *main_window = &Application::Get().GetWindow();
-                    auto [mw_x, mw_y] = main_window->GetClientPosition();
-                    auto [mw_w, mw_h] = main_window->GetWindowSize();
-                    for (auto &n: _float_nodes[e._window])
-                    {
-                        if (!n || !n->_is_valid)
-                            continue;
-                        if (n->_own_window != main_window && n->_own_window == Application::FocusedWindow())
-                        {
-                            if (Input::IsKeyDown(EKey::kLBUTTON))
-                            {
-                                auto [x, y] = n->_own_window->GetClientPosition();
-                                if (x >= mw_x && x <= mw_x + mw_w && y >= mw_y && y <= mw_y + mw_h)
-                                {
-                                    BeginFloatNode(n.get());
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            else {}
+            // Docking starts only from explicit Dock title/grip/Tab handlers. A client drag can
+            // belong to a table column, content split, selection or scrollbar; OS title drags move the host.
             OnEvent(e);
             static UI::UILayer *layer = nullptr;
             if (layer == nullptr)

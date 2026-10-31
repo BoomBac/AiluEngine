@@ -1,0 +1,4 @@
+This software uses FreeType 2.13.3 under the FreeType License.
+Portions of this software are copyright (c) The FreeType Project (www.freetype.org). All rights reserved.
+Source: https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz
+SHA256: 0550350666d427c74daeb85d5ac7bb353acba5f76956395995311a9c6f063289

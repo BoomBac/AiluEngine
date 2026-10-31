@@ -1,4 +1,4 @@
-#include "Platform/WinWindow.h"
+﻿#include "Platform/WinWindow.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Events/KeyEvent.h"
 #include "Framework/Events/MouseEvent.h"
@@ -428,6 +428,14 @@ namespace Ailu
     {
         return _data.Height;
     }
+    f32 WinWindow::QueryContentScale() const
+    {
+        if (_hwnd == nullptr)
+            return 1.0f;
+        // A DPI-unaware process still reports 96 here; only an aware host asks for physical text pixels.
+        const UINT dpi = GetDpiForWindow(_hwnd);
+        return dpi != 0u ? static_cast<f32>(dpi) / 96.0f : 1.0f;
+    }
     void WinWindow::SetWindowSize(u16 w, u16 h)
     {
         SetWindowPos(_hwnd, nullptr, 0, 0, w, h,
@@ -563,6 +571,11 @@ namespace Ailu
         if (_hwnd != nullptr)
         {
             HWND hwnd = _hwnd;
+            if (_modal_timer != 0)
+            {
+                KillTimer(hwnd, _modal_timer);
+                _modal_timer = 0;
+            }
             DestroyWindow(hwnd);
             // WM_DESTROY normally clears the handle and revokes DragDrop. Keep a
             // fallback for a failed or externally destroyed HWND.
@@ -727,8 +740,12 @@ namespace Ailu
                 return 0;
             case WM_PAINT:
             {
-            }
+                // DX12 presents independently. Validate native damage so WM_PAINT cannot starve WM_TIMER.
+                PAINTSTRUCT paint{};
+                BeginPaint(hWnd, &paint);
+                EndPaint(hWnd, &paint);
                 return 0;
+            }
             case WM_CLOSE:
             {
                 auto *application = Application::Instance();
@@ -743,6 +760,11 @@ namespace Ailu
             case WM_DESTROY:
             {
                 const HWND destroyed_hwnd = _hwnd != nullptr ? _hwnd : hWnd;
+                if (_modal_timer != 0)
+                {
+                    KillTimer(destroyed_hwnd, _modal_timer);
+                    _modal_timer = 0;
+                }
                 RevokeDragDrop(destroyed_hwnd);
                 _hwnd = nullptr;
                 WindowCloseEvent e(destroyed_hwnd);
@@ -862,8 +884,27 @@ namespace Ailu
                 _data.Handler(e);
             }
                 return 0;
+            case WM_TIMER:
+            {
+                if (_modal_timer != 0 && wParam == _modal_timer)
+                {
+                    WindowModalTickEvent e;
+                    e._window = this;
+                    _data.Handler(e);
+                    return 0;
+                }
+                break;
+            }
             case WM_ENTERSIZEMOVE:
             {
+                // This timer is dispatched by the native modal loop even while DispatchMessage is blocked.
+                if (_modal_timer == 0)
+                {
+                    constexpr UINT_PTR kModalFrameTimer = 0xA11u;
+                    _modal_timer = SetTimer(hWnd, kModalFrameTimer, 16, nullptr);
+                    if (_modal_timer == 0)
+                        LOG_WARNING("WinWindow: modal frame timer creation failed: {}", GetLastError());
+                }
                 WindowMovedEvent e(true);
                 e._window = this;
                 _data.Handler(e);
@@ -871,6 +912,11 @@ namespace Ailu
                 return 0;
             case WM_EXITSIZEMOVE:
             {
+                if (_modal_timer != 0)
+                {
+                    KillTimer(hWnd, _modal_timer);
+                    _modal_timer = 0;
+                }
                 WindowMovedEvent e(false);
                 e._window = this;
                 _data.Handler(e);
@@ -918,8 +964,11 @@ namespace Ailu
                 };
                 if (_data._flags & EWindowFlags::kWindow_NoTitleBar)
                 {
-                    Vector2f pos = Input::GetMousePosAccurate(this);
-                    f32 border = 4.0f;
+                    // Hit testing must use the queried screen point, including signed multi-monitor coordinates.
+                    POINT hit_point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+                    ScreenToClient(hWnd, &hit_point);
+                    const Vector2f pos{static_cast<f32>(hit_point.x), static_cast<f32>(hit_point.y)};
+                    const f32 border = 4.0f;
                     if (pos.y < border)
                     {
                         if (pos.x < border)

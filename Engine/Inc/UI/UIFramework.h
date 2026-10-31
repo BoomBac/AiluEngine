@@ -14,7 +14,7 @@
 namespace Ailu
 {
     class Window;
-    namespace Render { struct Font; }
+    namespace Render { struct Font; class FontRasterCache; }
     namespace UI
     {
         class Widget;
@@ -22,6 +22,7 @@ namespace Ailu
         class UIRenderer;
         class UIElement;
         class UITheme;
+        class FontAtlasCache;
         enum class EUIFontRole : u32;
         class AILU_API UIManager
         {
@@ -44,6 +45,8 @@ namespace Ailu
             void SetFocus(UIElement *element);
             void ClearFocus(UIElement *element = nullptr);
             UIElement *GetFocusedElement() const { return _focus_target; }
+            bool IsFocusVisible() const { return _is_focus_visible; }
+            void SetFocusVisible(bool visible);
             void SetDebugHighlightTarget(UIElement *element) { _debug_highlight_target = element; }
             UIElement *GetDebugHighlightTarget() const { return _debug_highlight_target; }
             void SetDebugReflectorVisible(bool visible) { _is_debug_reflector_visible = visible; }
@@ -74,6 +77,8 @@ namespace Ailu
             Render::Font *GetFont(EUIFontRole role) const;
             u64 FontRevision() const { return _font_revision; }
             Render::Font *GetDefaultFont() const { return _default_font.get(); }
+            Render::FontRasterCache &RasterFonts() const { return *_font_raster_cache; }
+            FontAtlasCache &FontAtlases() const { return *_font_atlas_cache; }
             void Destroy(Ref<UIElement> element);
             void OnElementDestroying(UIElement *element);
             [[nodiscard]] std::span<const InteractionZone> GetInteractionZones() const noexcept { return _interaction_zones; };
@@ -93,6 +98,7 @@ namespace Ailu
             Vector<Ref<Widget>> _widgets;
 
         private:
+            bool _is_focus_visible = false;
             void ApplyFocusChange(UIElement *old_f, UIElement *new_f);
             bool IsElementInWidget(UIElement *element, Widget *widget) const;
             void CleanupWidgetState(Widget *widget);
@@ -101,6 +107,8 @@ namespace Ailu
             UILayer *_ui_layer;
             UIRenderer *_renderer;
             UITheme *_theme = nullptr;
+            Scope<Render::FontRasterCache> _font_raster_cache;
+            Scope<FontAtlasCache> _font_atlas_cache;
             Ref<Render::Font> _default_font;
             Ref<Render::Font> _emphasis_font;
             Ref<Render::Font> _monospace_font;

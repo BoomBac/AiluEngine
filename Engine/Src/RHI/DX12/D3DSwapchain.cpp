@@ -83,7 +83,7 @@ namespace Ailu::RHI::DX12
 
     D3DSwapchainTexture::~D3DSwapchainTexture()
     {
-        UnregisterWindowBackBuffer(_window);
+        UnregisterWindowBackBuffer(_window, this);
         for (u16 i = 0; i < _buffer_num; i++) _back_buffers[i].Reset();
         _native_swapchain.Reset();
         _swapchain.Reset();

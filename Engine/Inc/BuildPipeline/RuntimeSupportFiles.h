@@ -5,6 +5,7 @@ namespace Ailu::Build
     // ResourceMgr and default render features load these independently of the project asset graph.
     inline constexpr const char *kRuntimeInitializationFiles[] = {
         "Fonts/msdf/Open_Sans/atlas.png", "Fonts/msdf/Open_Sans/atlas.json",
+        "Licenses/FreeType/FTL.TXT", "Licenses/FreeType/LICENSE.TXT", "Licenses/FreeType/NOTICE.txt",
         "Materials/StandardPBR.alasset",
         "Textures/ltc_1.dds", "Textures/ltc_2.dds", "Textures/rgba-noise-medium.png",
         "Textures/blue_noise.alasset", "Textures/blue_noise.jpg",

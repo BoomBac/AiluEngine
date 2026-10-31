@@ -113,12 +113,25 @@ namespace Ailu
         }
 
         if (enabled)
+        {
+            // A stop notification/completion belongs to the old worker, never to the restarted one.
+            {
+                std::lock_guard lock(_mutex);
+                _main_finished = false;
+                _render_finished = false;
+            }
             g_pGfxContext->SetMultiThreadRendering(true);
+        }
 
         _is_multi_thread_rendering.store(enabled);
 
         if (!enabled)
+        {
             g_pGfxContext->SetMultiThreadRendering(false);
+            std::lock_guard lock(_mutex);
+            _main_finished = false;
+            _render_finished = false;
+        }
 
         if (pipeline)
             pipeline->SetRenderThreadFramePending(false);
@@ -567,14 +580,7 @@ namespace Ailu
     {
         if (e._window != _p_window.get())
             return true;
-        if (e.IsBegin())
-        {
-            TimeMgr::Get().Pause();
-        }
-        else
-        {
-            TimeMgr::Get().Resume();
-        }
+        // Native move/size now drives frames; keep simulation time advancing.
         return true;
     }
     bool Application::OnDragFile(DragFileEvent &e)
@@ -621,6 +627,12 @@ namespace Ailu
             break;
         }
 
+        if (e.GetEventType() == EEventType::kWindowModalTick)
+        {
+            TickModalFrame();
+            e.SetHandled();
+            return;
+        }
         EventDispather dispather(e);
         dispather.Dispatch<WindowCloseEvent>(BIND_EVENT_HANDLER(OnWindowClose));
         dispather.Dispatch<WindowFocusEvent>(BIND_EVENT_HANDLER(OnGetFocus));
@@ -637,6 +649,8 @@ namespace Ailu
         if (!_is_handling_event.load())
             return;
         UpdatePlatformEventState(e);
+        if (e.GetEventType() == EEventType::kWindowModalTick)
+            return;
 #if defined(SEPARATE_LOGIC_THREAD)
         EventDispather dispather(e);
         dispather.Dispatch<MouseButtonReleasedEvent>(BIND_EVENT_HANDLER(OnMouseUp));
@@ -717,8 +731,35 @@ namespace Ailu
         return true;
     }
 
+    void Application::TickModalFrame()
+    {
+#if !defined(SEPARATE_LOGIC_THREAD)
+        if (!IsMainThread() || !_is_handling_event.load() || _is_batch_mode ||
+            State() != EApplicationState::EApplicationState_Running || _is_executing_frame ||
+            _is_executing_modal_frame)
+            return;
+        _is_executing_modal_frame = true;
+        struct ModalFrameGuard
+        {
+            bool &_active;
+            ~ModalFrameGuard() { _active = false; }
+        } guard{_is_executing_modal_frame};
+        InputRouteState::Get().BeginFrame();
+        LogicLoop();
+        _dispatcher.PumpTasks();
+#endif
+    }
+
     void Application::LogicLoop()
     {
+        if (_is_executing_frame || State() == EApplicationState::EApplicationState_Exit)
+            return;
+        _is_executing_frame = true;
+        struct FrameGuard
+        {
+            bool &_active;
+            ~FrameGuard() { _active = false; }
+        } guard{_is_executing_frame};
 #if defined(TRACY_ENABLE)
         ZoneScopedN("Application::LogicLoop");
 #endif

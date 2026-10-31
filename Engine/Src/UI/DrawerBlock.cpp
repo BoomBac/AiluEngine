@@ -49,6 +49,7 @@ namespace Ailu
             _cur_vert_num = other._cur_vert_num;
             _cur_index_num = other._cur_index_num;
             _nodes = other._nodes;
+            _retained_textures = other._retained_textures;
             if (_cur_vert_num > 0u)
             {
                 memcpy(_pos_buf.data(), other._pos_buf.data(), _cur_vert_num * sizeof(Vector3f));
@@ -93,6 +94,7 @@ namespace Ailu
             _ibuf = std::move(other._ibuf);
             _obj_cb = std::move(other._obj_cb);
             _mat = std::move(other._mat);
+            _retained_textures = std::move(other._retained_textures);
         }
         DrawerBlock &DrawerBlock::operator=(DrawerBlock &&other) noexcept
         {
@@ -100,6 +102,7 @@ namespace Ailu
             _ibuf = std::move(other._ibuf);
             _obj_cb = std::move(other._obj_cb);
             _mat = std::move(other._mat);
+            _retained_textures = std::move(other._retained_textures);
             return *this;
         }
     }

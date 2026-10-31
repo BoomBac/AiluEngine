@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #pragma warning(disable : 4251)
 #pragma warning(disable : 4275)//dll interface warning
 #ifndef __TEXTURE_H__
@@ -841,10 +841,13 @@ namespace Ailu
                 std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
                 s_window_backbuffers[reinterpret_cast<u64>(w)] = rt;
             }
-            static void UnregisterWindowBackBuffer(Window *w)
+            static void UnregisterWindowBackBuffer(Window *w, RenderTexture *expected = nullptr)
             {
                 std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
-                s_window_backbuffers.erase(reinterpret_cast<u64>(w));
+                const auto it = s_window_backbuffers.find(reinterpret_cast<u64>(w));
+                // A retired swapchain can be destroyed after a new native host reuses the Window address.
+                if (it != s_window_backbuffers.end() && (expected == nullptr || it->second == expected))
+                    s_window_backbuffers.erase(it);
             }
             static u64 TotalGPUMemerySize() { return s_render_texture_gpu_mem_usage; }
             static RTHandle GetTempRT(u16 width, u16 height, String name = std::format("TempBuffer_{}", s_temp_rt_count++), ERenderTargetFormat format = ERenderTargetFormat::kDefault, bool mipmap_chain = false, bool linear = false, bool random_access = false);

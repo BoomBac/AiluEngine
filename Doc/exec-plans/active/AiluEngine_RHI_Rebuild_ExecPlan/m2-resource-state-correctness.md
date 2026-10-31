@@ -1,3 +1,5 @@
+> **新计划集成说明（2026-10-31）：** 本文件源自 2026-10-19 版本原计划，保留其详细步骤和测试编号。按根目录 `README.md` 的新顺序执行；本阶段禁止提前引入新公共类型。
+
 # M2 — Resource State & Barrier Correctness
 
 **Status:** TODO　**Prerequisite:** M1 PASSED　**Exit gate:** 跨 CommandList 与 Subresource 资源状态正确，Barriers 和真实进入态一致。
@@ -223,3 +225,12 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 - Validation: ST01-ST08 + RenderGraph smoke + Debug Layer/GBV。
 - Progress: TODO；Next: 先实现 ST01 / ST02 反例并保存状态序列。
 - Follow-up: Enhanced Barriers 单独立项。Outcomes: 未实施。Resume: README + progress + 本文件。
+
+## Milestones / Current Milestone（2026-10-31 综合方案追加）
+
+整个大型重构严格串行 M0–M15；当前只允许执行 **M2**，必须已有前置阶段 PASSED 证据（M0 为初始阶段）。本阶段验收通过后才允许更新 `progress.md` 进入 M3。
+
+## Surprises & Discoveries（2026-10-31 综合方案追加）
+
+实施时记录实际发现。旧计划是按当时的源码快照编写的；实现时必须重新核对 2026-10-31 最新上传源码中的名称、行为和测试环境，不能假定旧代码完全一致。
+

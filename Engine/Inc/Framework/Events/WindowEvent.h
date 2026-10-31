@@ -62,6 +62,14 @@ namespace Ailu
         void *_handle;
 	};
 
+    // Requests a frame while the OS owns the native move/size message loop.
+    class AILU_API WindowModalTickEvent : public Event
+    {
+    public:
+        EVENT_CLASS_TYPE(kWindowModalTick)
+        EVENT_CLASS_CATEGORY(kEventCategoryApplication)
+    };
+
 	class AILU_API WindowMovedEvent : public Event
 	{
 	public:

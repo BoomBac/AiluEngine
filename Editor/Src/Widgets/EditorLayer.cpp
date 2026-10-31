@@ -1,4 +1,4 @@
-#include "Widgets/EditorLayer.h"
+﻿#include "Widgets/EditorLayer.h"
 #include <cstdlib>
 #include "Widgets/EditorProgressPanel.h"
 #include "Framework/Common/Allocator.hpp"
@@ -1425,6 +1425,7 @@ namespace Ailu
             DockManager::Init();
 
             _main_widget = MakeRef<UI::Widget>();
+            _main_widget->SetParent(&Application::Get().GetWindow());
 
             auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
             JsonArchive ar;
@@ -1442,6 +1443,7 @@ namespace Ailu
                     UI::UIManager::Get()->UnRegisterWidget(_main_widget.get());
                     _main_widget.reset();
                     _main_widget = MakeRef<UI::Widget>();
+                    _main_widget->SetParent(&Application::Get().GetWindow());
                     _main_widget->BindOutput(RenderTexture::s_backbuffer, nullptr);
                     ar >> *_main_widget;
                     UI::UIManager::Get()->RegisterWidget(_main_widget);
@@ -1675,6 +1677,9 @@ namespace Ailu
         static CCDSolver fabrik_solver;
         void EditorLayer::OnEvent(Event &e)
         {
+            // Restoring/destroying native hosts reenters the main WndProc during Dock lifetime transitions.
+            if (!DockManager::IsInitialized())
+                return;
             DockManager::Get().OnEvent(e);
             if (e.GetEventType() == EEventType::kKeyPressed)
             {
@@ -1860,6 +1865,7 @@ namespace Ailu
         void EditorLayer::BuildEditorChrome()
         {
             _toolbar_widget = MakeRef<UI::Widget>();
+            _toolbar_widget->SetParent(&Application::Get().GetWindow());
             _toolbar_widget->SetUpdateMode(UI::EWidgetUpdateMode::kOnDemand);
             _toolbar_widget->Name("EditorToolbar");
 
@@ -2146,6 +2152,7 @@ namespace Ailu
             UI::UIManager::Get()->RegisterWidget(_toolbar_widget);
 
             _status_bar_widget = MakeRef<UI::Widget>();
+            _status_bar_widget->SetParent(&Application::Get().GetWindow());
             if (const char *cache_override = std::getenv("AILU_EDITOR_UI_TEXTURE_CACHE");
                 cache_override != nullptr ? (cache_override[0] == '2' && cache_override[1] == '\0')
                                           : g_engine_config._enable_editor_widget_texture_cache)
@@ -2190,6 +2197,7 @@ namespace Ailu
         void EditorLayer::BuildToolRail()
         {
             _tool_rail_widget = MakeRef<UI::Widget>();
+            _tool_rail_widget->SetParent(&Application::Get().GetWindow());
             _tool_rail_widget->SetUpdateMode(UI::EWidgetUpdateMode::kOnDemand);
             if (const char *cache_override = std::getenv("AILU_EDITOR_UI_TEXTURE_CACHE");
                 cache_override != nullptr ? (cache_override[0] == '2' && cache_override[1] == '\0')

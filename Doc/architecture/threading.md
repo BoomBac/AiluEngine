@@ -219,3 +219,11 @@ stop accepting work
 - repeated enter/exit play mode（若相关）。
 
 只验证“正常运行 1 帧”不足以证明线程生命周期正确。
+
+
+## Render worker pause/restart
+
+Application clears the main/render completion flags when starting a new render worker and after joining a stopped one.
+The worker checks its stop flag immediately after WaitForMain: the notification used to stop/join it must not execute
+GpuResourceRegistry::Sync or signal completion for a nonexistent frame. Otherwise restarting during native Dock host
+changes can let the main and render threads both enter resource retirement, violating the registry frame-boundary contract.

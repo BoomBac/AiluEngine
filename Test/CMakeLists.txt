@@ -1,4 +1,17 @@
 project (Test)
+# CPU-only font lifecycle coverage uses exactly the production raster service implementation.
+add_executable(FontRasterCacheSmoke FontRasterCacheSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FontRasterCache.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FontRasterLayout.cpp")
+target_include_directories(FontRasterCacheSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(FontRasterCacheSmoke PRIVATE AILU_BUILD_DLL)
+target_link_libraries(FontRasterCacheSmoke PRIVATE freetype Ailu::Math)
+set_target_properties(FontRasterCacheSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(FontRasterCacheSmoke PRIVATE /utf-8)
+endif()
+
 set(TEST_ROOT_PATH ${CMAKE_SOURCE_DIR}/Test)
 set(ENGINE_ROOT_PATH ${CMAKE_SOURCE_DIR}/Engine)
 set(EDITOR_ROOT_PATH ${CMAKE_SOURCE_DIR}/Editor)
