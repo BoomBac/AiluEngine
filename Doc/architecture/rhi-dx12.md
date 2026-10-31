@@ -280,7 +280,7 @@ Queue prelude transitions use exact equality against a command list's first requ
 access-compatible does not change the native state to that first requirement. Local compatible reads keep their
 existing wider state, so subsequent local transitions and committed final states agree with emitted barriers.
 `D3DContext` resolves lists in submission order under the submit mutex; planned states and committed states use
-the same per-native `ResourceStateId` and per-subresource protocol. History retirement remains separate work.
+the same per-native `ResourceStateId` and per-subresource protocol. Queue maps currently retain historical IDs.
 
 Barrier batching preserves UAV and aliasing boundaries. Global UAV barriers enter the same ordered cache as
 resource-specific barriers; transition merging never scans across either kind or overlapping whole/partial

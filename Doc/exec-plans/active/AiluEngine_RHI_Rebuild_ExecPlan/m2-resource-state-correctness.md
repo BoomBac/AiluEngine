@@ -216,15 +216,15 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 - [x] Debug Layer + GBV 无新增 GPU Resource State 错误；之前可复现的相关错误消失。
 - [x] 不改变 Native `D3DResource` 独立 State ID 原则，不破坏 Backbuffer Resize / RenderGraph Import。
 - [ ] Barrier 数量与 M0 基线对比，增加的 Barrier 已解释为正确性需要；无明显 GPU 长尾回归而不调查。
-- [ ] 独立 commit / 测试证据记录于 `progress.md`，方可进入 M3。
+- [x] 独立实现 commit `5d5353ab` / 测试证据已记录于 `progress.md`；性能项未通过，禁止进入M3。
 
 ## Decision Log / Surprises / Validation / Progress / Known Follow-ups / Outcomes / Resume Protocol
 
 - Decision: 先严格 Transition 还是采用入口态注入优化，需在通过 ST01-ST08 及 profiling 后确定并记录。
 - Surprise: `Common/Present` 与 implicit promotion/decay 必须在真实 DX12 Device 测试，不得仅逻辑模拟。
 - Validation: ST01-ST08 + RenderGraph smoke + Debug Layer/GBV。
-- Progress: IN_PROGRESS；T2.1–T2.3实现与22项检查/六组GBV回归通过；Next: T2.4正式性能及独立提交。
-- Follow-up: Enhanced Barriers 单独立项。Outcomes: 未实施。Resume: README + progress + 本文件。
+- Progress: IN_PROGRESS；T2.1–T2.3、完整Debug、独立提交5d5353ab与16轮运行/图像完成；T2.4冻结比较12项FAIL，Next: 性能/Resize尾部及环境可比性。
+- Follow-up: Enhanced Barriers 单独立项。Outcomes: 功能实现与验证通过，性能未验收；不进入M3。Resume: README + progress + 本文件。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 
@@ -259,3 +259,7 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 - `RhiValidation --case STATE-CORRECTNESS` + `Test/AnalyzeRhiStateCorrectness.py`：逐条 native Barrier/StateBefore、Queue Commit、ST01–ST10；真实依赖 UAV Dispatch+64 word readback、mip/array、Counter、Resize、合/拆提交。
 - `--case RG-IMPORT` 沿现有3-pass数值 fixture，用真实外部 Texture 的 Import→Write→Read→Export，输出仍交给独立 DDS oracle。
 - RED/GREEN 构建、运行和失败保留统一见 progress.md 与 F 盘 M2 专属目录，不将 capture transport 视为数值或实际视觉验收。
+
+### T2.4 最终检查点（2026-11-01）
+
+实现5d5353ab，完整Debug、22项状态检查/GBV、六组回归、36帧RG数值、16轮运行/黄金图、8轮Editor前台、9文件恢复均通过。典型四场景Barrier计数相对M0/M1不变，严格首用反例各增加一条必要boundary。原冻结比较仍为12项FAIL（2 descriptor CPU + 10内存）；Resize尾部及Unity环境限制未解决。**M2保持IN_PROGRESS**，详细数字、失败和恢复入口均在progress.md；不推进M3，不自动沿用M1性能例外。
