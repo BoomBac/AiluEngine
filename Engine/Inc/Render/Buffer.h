@@ -138,6 +138,12 @@ namespace Ailu
                 _is_create_uav = true;
             }
         };
+        inline bool operator==(const BufferDesc &lhs, const BufferDesc &rhs)
+        {
+            return lhs._size == rhs._size && lhs._element_num == rhs._element_num &&
+                   lhs._element_size == rhs._element_size && lhs._flags == rhs._flags &&
+                   lhs._format == rhs._format && lhs._target == rhs._target;
+        }
         class AILU_API GPUBuffer : public GpuResource
         {
         public:
@@ -330,12 +336,12 @@ namespace Ailu
             u64 operator()(const Render::BufferDesc &desc) const
             {
                 u64 h = 0;
-                CombineHashes(h, std::hash<u32>()(desc._element_num));
-                CombineHashes(h, std::hash<u32>()(desc._size));
-                CombineHashes(h, std::hash<u32>()(desc._element_num));
-                CombineHashes(h, std::hash<u32>()(desc._element_size));
-                CombineHashes(h, std::hash<u32>()(static_cast<u32>(desc._format)));
-                CombineHashes(h, std::hash<u32>()(desc._flags));
+                h = CombineHashes(h, std::hash<u32>()(desc._size));
+                h = CombineHashes(h, std::hash<u32>()(desc._element_num));
+                h = CombineHashes(h, std::hash<u32>()(desc._element_size));
+                h = CombineHashes(h, std::hash<u32>()(desc._flags));
+                h = CombineHashes(h, std::hash<u32>()(static_cast<u32>(desc._format)));
+                h = CombineHashes(h, std::hash<u32>()(static_cast<u32>(desc._target)));
                 return h;
             }
         };

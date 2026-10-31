@@ -1,19 +1,19 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **状态**：PLANNED（仅方案，尚未实施） · **源码基线**：2026-10-31 上传快照 · **当前阶段**：M0
+> **状态**：IN_PROGRESS（M0 未验收） · **实际源码基线**：`8e4bdc4e491fbab6b566046e80509ee733279370` · **当前阶段**：M0
 
 ## Current Milestone
 
 - Milestone：`M0 — Baseline + P0 Pool Correctness`。
-- Current Subtask：`T0.1`，先在实际仓库验证构建、测试及变更基线；随后复现 `Hasher<BufferDesc>`/Pool 问题。
-- Current HEAD/Branch：未取得实时工作树，执行者填写。
-- Status：`TODO`。无 Windows DX12 环境时编译/运行状态设为 `BLOCKED`。
+- Current Subtask：实现与全部验证已完成，待本地提交后关闭 M0。最终风险矩阵 33 次 + 恢复 OFF 后 4 次 GBV 回归均符合预期；四组各 3 轮与关闭统计对照共 16 次汇总 PASS，原生黄金捕获一致，性能阈值已冻结。默认 profiler OFF 已恢复，完整 build-debug 与最小 CPU/GPU 回归通过。
+- Current HEAD/Branch：`8e4bdc4e491fbab6b566046e80509ee733279370` / `master`；开始时除受限 submodule 元数据外，`--ignore-submodules=all` 状态为空。当前改动未提交。
+- Status：`IN_PROGRESS`（仅待提交证据闭环）。最终风险 37 次共 17 PASS、6 BASELINE、14 EXPECTED_FAIL，D3D12 Error/Corruption=0；16 次正式性能均 PASS。历史 Release 结果保留，不作为后续门禁。未开始 M1。
 
 ## Progress
 
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
-| M0 Baseline + Hash/Pool | TODO | `BASE-*`、常量碰撞测试 | — |
+| M0 Baseline + Hash/Pool | IN_PROGRESS | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标；待提交闭环 | 待提交 |
 | M1 Descriptor lifetime | TODO | `DESC-*` | — |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
@@ -32,12 +32,22 @@
 
 ## Current Milestone Checklist
 
-- [ ] 确认 HEAD、Windows SDK、DXC、编译配置和启动命令。
-- [ ] 选取 DX12 Validation、RenderGraph/Compute/Editor Golden Scene，采集基线。
-- [ ] 对 `BufferDesc` Hash 失败先行测试。
-- [ ] 对资源池强制 Hash 冲突补二次 Key Equality。
-- [ ] Buffer/Texture 不同资源规格池复用验证。
-- [ ] 编译+运行+最小测试证据完整，方可设置 M0 PASSED。
+- [x] 确认 HEAD、Windows SDK、DXC、编译配置和独立 fixture 启动命令。
+- [x] 选定 Raster/PostProcess、RG/UAV、动态 Resize/Churn 三类独立 fixture，并采集首轮基线；不等同于 Editor 交互视觉验收或性能基线。
+- [x] 对 `BufferDesc` Hash 失败先行测试；`red-buffer-hash.log` 为退出 1。
+- [x] 对资源池强制 Hash 冲突补二次 Key Equality；Buffer/Texture 的强制碰撞 RED→GREEN。
+- [x] Buffer/Texture 不同资源规格的 CPU Key/碰撞回归，以及真实 GPU frame slot Fence 前后复用验证；不包含未来 M8 的全部 View/Usage 矩阵。
+- [x] 编译+运行+最小测试证据完整；默认配置恢复通过。
+- [ ] M0 代码/日志提交闭环后设置 PASSED；不开始 M1。
+
+### 早期独立 fixture 的 API 依赖 / 测试基线（历史，BASE 扩展见 M0-G 与最终 Validation）
+
+- 启动：`Application::Initialize` + `kHiddenCompat`；显式关闭音频和多线程录制；引擎资源与 `ShaderInterop.h` 复制到每次 F 盘独立项目，所有写入留在该目录。
+- RG/Compute：`RenderGraph::{CreateResource,AddPass,Compile,Execute,EndFrame}`、`RenderGraphBuilder::{Read,Write}`、`ComputeShader` 与 `CommandBuffer::Dispatch`；使用真实 transient texture，三 Pass 为 Fill UAV → Consume SRV/UAV → CopySrc capture。
+- 生命周期：`FrameResourceManager::{NewFrame,AllocBuffer,AllocTexture,FreeBuffer,FreeTexture}`；补现有类的 DLL 导出，沿用原 owner/frame slot/Fence 机制，不另建池或修改 Barrier/Descriptor 策略。
+- GPU 在途：仅 Debug 的 `D3DContext::GetValidationQueue` 供独占 fixture 插入未完成 Fence wait；正常命令仍走 `GraphicsContext`。记录实际 submitted/completed 值；10 秒看门狗只负责异常解锁，不作正确性判据。
+- Resize/Readback：`ResizeSwapChain` → 帧边界 `ApplyPendingSwapChainResizes` → 核对原生 backbuffer 尺寸；`ImageCaptureService` 逐帧 DDS + 独立 Python 全像素 oracle。
+- 运行入口：`Test/RunRhiValidation.ps1`，参数 `-Executable ... -OutputDirectory <fresh F: dir> -Case RG-UAV|RESIZE-CHURN|FRAME-POOL -Seed 17 -Iterations N [-EnableGBV]`；后接 `python Test/AnalyzeRhiValidation.py <output>`。当前只覆盖单线程录制，不据此宣称异步/多 List/Descriptor 在途验收完成。
 
 ## Decision Log
 
@@ -46,34 +56,143 @@
 | D001 | 2026-10-31 | 按 16 个顺序 Milestone 拆分，旧 M0–M4 安全前置 | 大规模修改下仍需阶段可回归 |
 | D002 | 2026-10-31 | 公共 `Ailu::RHI` 类型平台无关，DX12 映射在后端 | 防止新接口重演 DX12 倾向 |
 | D003 | 2026-10-31 | 当前只是静态检查，不声称测试通过 | 缺少执行环境证据 |
+| D004 | 2026-10-31 | M0 池键存原始 Desc 并逐字段比较；Hash 只选桶 | 当前创建链直接传 Desc，保守地拒绝不同规格复用，避免本阶段引入新规范化 API |
+| D005 | 2026-10-31 | FrameResourceManager 归还推迟到所属 frame slot 的 Fence 等待后 | `NewFrame` 原先在上一帧 GPU 完成前即把 pending free 标为可用；按帧龄强制可用同样不安全 |
+| D006 | 2026-10-31 | M0 明确要求的 Release 构建作为阶段专项验证执行 | 仓库默认构建仍使用 `build-debug`，不运行 `build-develop` |
+| D007 | 2026-10-31 | 用户明确取消后续修改的 Release 验证门禁 | Release 构建耗时过长；后续只要求 Debug 构建与当前阶段适用测试，已有 Release 结果保留为历史证据 |
+| D008 | 2026-10-31 | T0.1 使用最小独立 RG/UAV/Resize fixture；T0.2 追加真实 Fence gate 的池复用用例 | 避免把 TAA UI 模式切换、OIDN shutdown 缺陷混入 RHI 基线；保留原失败，不修改其生产策略 |
+| D009 | 2026-10-31 | fixture 同步复制匹配的 `dxcompiler.dll` / `dxil.dll`，资源副本保留 ShaderInterop 相对 include 结构 | 首轮独立运行发现输出目录混用了 DXC 1.7 与 DXIL 1.8；配套 DLL 是可重放 GPU fixture 的运行依赖 |
+| D010 | 2026-10-31 | 在现有 Context/CommandBuffer/Descriptor allocator 添加默认关闭的 Debug 聚合统计和只观察 Barrier 的测试开关；不改分配/状态策略 | M0 需区分真实 submit CPU、状态表、Barrier 与 capture 墙钟；小 Ring 容量仅注入独占测试 allocator |
+| D011 | 2026-10-31 | `GetThreadName(id)` 使用已有 `s_thread_name_mutex`，与 SetThreadName 的锁一致 | `BASE-07` 在初始化日志路径实测崩溃，读路径可插入 unordered_map 却未持锁；是完成稳定基线的直接阻塞，未扩展修改其他 Utils 行为 |
+| D012 | 2026-10-31 | 性能采样临时 `cmake --preset debug -DAILU_ENABLE_ENGINE_PROFILER=ON`，仍仅用 build-debug 构建 | 真实 Editor 的 `--profile-capture` 在 profiler OFF 时拒绝启动；原值 OFF 存于 `remaining/original-profiler-config.txt`。采样二进制需单独保留，完成后必须恢复 OFF 并重新做普通 Debug 验证 |
+| D013 | 2026-10-31 | 用三轮实测 `max+(max-min)` 冻结各工作负载阈值；统计关闭对照验证原生图像，不宣称零开销 | Compute/Resize 噪声明显，不能凭空采用固定百分比；固定 Debug/串行/timestamp probe 配置后才能比较 |
+| D014 | 2026-10-31 | Descriptor 事件记录完整堆区间和 A/B 录制归属；旧 finding/oracle 与新日志同时保留 | 防止把原始 GPU handle 当 heap index；最后两个恢复 OFF 的 GBV 用例已检查新事件格式 |
 
 ## Surprises & Discoveries
 
 - `Render/AlgFormat.h` 包含 DXGI 并定义转换；DX12 后端之外不得继承此布局。
 - `SamplerDesc` 在 `Texture.h` 而非独立类型文件；Material、DescriptorManager、反射文件受影响。
 - `Render::ETextureUsage` 已被 Material 使用，`RHI::ETextureUsage` 应有独立语义，不可全局文本替换。
+- `RenderGraph::CreateResource` 也仅靠 Hash 判断同名 Desc 是否变化；已改成字段比较。`Texture.gen.h` 的行号宏因正常 AiluHeadTool 构建自动更新，未手工编辑生成文件。
+- `FrameResourceManager::FrameCleanup` 原先按帧龄将活跃条目直接标为可用；移除这条绕开 lease/Fence 的路径。后续 FRAME-POOL 已完成真实 GPU 在途验证。
+- 仓库 CMake 根目录没有 `enable_testing()`，`ctest --test-dir F:\AiluEngine\build\debug -C Debug -R RhiResourcePool` 返回 `No tests were found`；当前回归通过直接执行测试程序取得，不能报告为 CTest 通过。
+- 默认 `git status`/`git diff --check` 会因 `.git/modules/Engine/Ext/DirectXTex` 读取受限失败；使用 `--ignore-submodules=all` 核对主工作树，未修改 submodule。
+- 本机 Windows 10.0.26220.9757、RTX 5070/驱动 617.42、Visual Studio 18 2026、CMake 4.3.2、已安装 SDK 10.0.26100.0、仓库 DXC 1.7.2308.7；尚未确认 Debug Layer/GBV 运行能力。
+- Release 测试程序最初缺少 Engine/FBX SDK/DXC 运行 DLL，退出 `-1073741515`；按现有 Test smoke 的 CMake 复制模式补齐后，直接运行通过。错误日志保留。
+- `DescriptorPageGrowthSmoke.exe` 最初是 2026-10-25 旧产物，入口点不匹配退出 `-1073741511`；重建目标后，在独立项目副本运行两次，分别启用 Debug Layer 和可选 GBV，均退出 0。GBV 仅证明可启用，此用例没有 shader 工作负载，不能代替后续资源/Barrier 的 GBV 验收。七个可能触及的仓库文件恢复哈希均通过。
+- `ToneMappingSmoke` 自建隔离项目并把捕获写入 F 盘：本次 40 个主 DDS 捕获与两个 pre-exposure 捕获传输完成，`AnalyzeToneMappingSmoke.py` 对 40 个主捕获数值分析通过；未做 Editor 交互或三次重复性能测量。
+- `TaaGpuAcceptance --rg` 在第一帧触发 ImGui `Platform_CreateWindow` handler 断言，进程手动终止；`OidnGpuRenderGraphSmoke` 初始化后以 `-1073741819` 退出。两者均未提供 RG 基线；不能推断是本次 P0 修改导致。隔离项目与失败日志已保留，受保护工作树文件哈希未变。
+- TAA 的源码调用链已确认：旧运行 config `isMultiThreadRender=true` → `ImGUILayer` 构造未启用 Viewports，Win32 初始化未装平台窗口 callbacks → 测试初始化后切为单线程 → `ApplyViewportConfig` 启用 Viewports，首次 `NewFrame` 断言。它不构成新独立 fixture 的启动依赖；未在本次扩大修改 UI。
+- OIDN `crash.log` 实际落在 `Application::Finalize` → `D3DContext`/`GpuCommandWorker` 析构 → `CommandGroup::~CommandGroup` → 已 shutdown 的 `CommandPool::DeAlloc`；不是日志中笼统的“初始化后某处崩溃”。新 fixture 在 owner 仍有效时显式 `EndFrame` 排空并等待 GPU；生产 shutdown 缺口留为 M4 验证输入。
+- 首次 `RhiValidation` 链接缺 `FrameResourceManager` 导出；补现有类 `AILU_API` 后通过。frame pool fixture 对最终 `D3DContext` 类型直接调用会发生未导出符号链接错误，已改用现有 `GraphicsContext` 虚接口；仅 Device/测试 Queue 使用 backend 内联 accessor。
+- `rg-fixture/rg-uav-01` 因 DXC/DXIL 不匹配和资源副本缺 ShaderInterop include 失败，退出 1 且错误信息保留；修正 fixture 依赖后重跑通过。首版分析脚本仅接受 DX10 DDS 头，但 DirectXTex 实际输出 legacy `D3DFMT_A32B32G32R32F=116` 的 128 字节头；核对编码器并补合法头解析后，全像素分析通过，原失败分析另存保留。
+- `observations.csv` 的 `frame_wall_ms` 包含 Fence wait、capture 和首帧 PSO 准备开销，只是 fixture 墙钟记录，不能作为 submit CPU / GPU frame time / 常规帧率基准。旧试跑中的 `cpu_ms` 列同样是该墙钟值，不用于性能结论。
+- `BASE-02/03` 的首版 observer list 未关闭即归还池，触发 allocator Reset 错误；`base-02-01` / `base-03-01` 失败日志保留。已在 fixture 归还未提交 list 前调用测试 Close 入口；修正后子资源 oracle 与 GPU 提交通过，GenericRead 仅保留可说明的队列缩窄失败。
+- `BASE-03` 独立物理状态 oracle：兼容 PixelSRV 首用没有物理 Barrier，queue Commit 却从 GenericRead(2755) 缩为 PixelSRV(128)，下一 List 发出 before=128 而 oracle=2755；同 List GenericRead→PixelSRV→UAV 的对照通过。此项是逻辑 oracle，未将其当作 GPU implicit promotion/decay 验收。
+- `BASE-04` 小 Ring 容量 4，在 A 已提交但 Fence 被 gate 阻塞、B 已结束录制未提交时发生旧槽覆盖；`BASE-05` 同条件释放 SRV/UAV 后立即取得相同槽。两项 GPU 读回均从 seed=17 的预期值变成替换数据 117；退出 3，D3D12 Error/Corruption=0，作为 M1 的 EXPECTED_FAIL，不修分配算法。
+- `BASE-07` 首轮在初始化 `GetThreadName` 路径访问冲突；补既有锁后，8 线程/160000 次名称查询为 0 失败，固定触及 1/4 个资源的 1k/10k 状态历史基线完成。当前样本显示 10k 历史下 submit/resolve 明显增加，作为 M3 全表复制的测量输入，M0 不优化该算法。
+- Compute 性能采样器首轮 2 warmup + 3 sample 通过，CPU/GPU timestamp、实际提交/Barrier/Descriptor/内存已落盘；首帧 PSO 准备约 9.7 秒，必须丢弃预热。该试跑不计正式三轮性能门禁。
+- 场景生成器最初以带渲染回调的 Scene 构造路径添加网格，因没有 RenderPipeline owner 而崩溃；改用现有 `Scene(name, false)` CPU 数据构造路径，`scene-fixture-02` 成功保存空场景和 9 cube + 1 light 的 3D 场景。未修改 Scene 生产实现。
+- `editor-empty-smoke-01` 在启动前因 Debug 缓存 `AILU_ENABLE_ENGINE_PROFILER=OFF` 被现有 CLI 拒绝，退出 1；这不是 GPU 启动失败。后续临时 ON 的性能采样已完成，最后已恢复 OFF 并重建验证。
+- `editor-empty-smoke-02` / `perf-empty-01` 虽采样完成，但没有前台/截图证据，均不计正式性能。Win32 枚举窗口并将调用线程临时 attach 到前台线程后，后续各轮激活、预热期截图均通过；finally 会 detach 并恢复先前焦点。
+- Editor 实际仍写回仓库 `Editor/dock_layout.json`，隔离运行时中的同名副本不能改变这个旧路径。8 次正式 Editor 运行均由 finally 用原始备份按哈希恢复；其他 7 个保护文件未变。首次汇总误把“发生过临时变更”视为“未恢复”，失败结果保存在 `performance-summary-failed-workspace-check.json`；修正为验证最终恢复，并在汇总 `restored_mutations` 中保留这 8 次事件。
+- 最终 Descriptor 事件 CSV 改为显式 `owner/[begin,end)/epoch/submitted/completed`，避免早期列名将 GPU handle 与 heap index 混用。恢复 OFF 后 BASE-04/05 的 GBV 轮已验证新日志；旧 33 次 finding.json 和原始事件记录保留，行为 oracle 未改变。
 
 ## Validation
 
 | 日期/阶段 | 命令/机器 | 结果 | Log/截图/CSV | 判定 |
 |---|---|---|---|---|
-| 未执行 | 未运行 | — | — | PENDING |
+| 2026-10-31 / M0 原始基线 | `cmake --build --preset build-debug`，Windows 10.0.26220.9757，RTX 5070/617.42 | 退出 0；Engine/Editor/FontRasterCacheSmoke 链接 | `F:\AiluEngine\TestArtifacts\RHI_Rebuild\M0\2026-10-31\baseline-debug-build.log` | 编译通过，非 GPU 验收 |
+| 2026-10-31 / P0 RED | `RhiResourcePoolSmoke.exe buffer-hash|buffer-pool|texture-pool`（逐项执行） | 三项均退出 1，分别复现恒零 Hash 与 Buffer/Texture 常量碰撞错配 | 同目录 `red-*.log` | 失败先行成立 |
+| 2026-10-31 / P0 GREEN | `cmake --build --preset build-debug`；逐项执行上述测试及 `invalid-case` | 编译退出 0；三项退出 0；未知 case 退出 1 | 同目录 `final-debug-build-retry.log`、`final-*.log` | CPU/编译通过，Fence 仅源码检查 |
+| 2026-10-31 / CTest 探测 | `ctest --test-dir F:\AiluEngine\build\debug -C Debug -R RhiResourcePool` | `No tests were found` | 命令输出 | 不计为测试通过 |
+| 2026-10-31 / 修改后 Release | `cmake --build --preset build-release`；逐项执行 `RhiResourcePoolSmoke.exe` | 构建退出 0；三个正常 case 退出 0；未知 case 退出 1 | 同目录 `release-build-final-formatted.log`、`formatted-release-*.log`、`baseline-build.md` | 已有历史证据；后续不再要求 Release |
+| 2026-10-31 / 最终 Debug | `cmake --build --preset build-debug`；逐项执行 `RhiResourcePoolSmoke.exe` | 构建退出 0；三个正常 case 退出 0；未知 case 退出 1 | 同目录 `debug-build-final-formatted.log`、`formatted-final-*.log` | Debug 编译/CPU 回归通过 |
+| 2026-10-31 / DX12 Debug Layer | `cmake --build --preset build-debug --target DescriptorPageGrowthSmoke`；`run-descriptor-baseline.ps1 -OutputDirectory ...\descriptor-page-smoke-retry` | 退出 0；两轮各 16369 descriptor，`failed=0`、D3D12 Error/Corruption=0 | 同目录 `descriptor-smoke-build.log`、`descriptor-page-smoke-retry/` | GPU smoke 通过；仅分页增长 |
+| 2026-10-31 / GBV 可用性 | `run-descriptor-baseline.ps1 -OutputDirectory ...\descriptor-page-gbv -EnableGBV` | 退出 0；`ID3D12Debug1` 成功并在 Device 前启用 GBV；两轮分页增长通过，D3D12 Error/Corruption=0 | 同目录 `descriptor-gbv-build.log`、`descriptor-page-gbv/` | GBV 开关/环境通过；无 shader 工作负载 |
+| 2026-10-31 / Raster+PostProcess 单次基线 | `cmake --build --preset build-debug --target ToneMappingSmoke`；`ToneMappingSmoke.exe <fresh F: output>`；`python Test/AnalyzeToneMappingSmoke.py <output>` | 构建/程序/分析均退出 0；40 个主捕获通过，最大误差 0.0150，浮点最大误差 0.00000605；Debug Layer 无错误 | 同目录 `tone-mapping-build.log`、`tone-mapping-01/`，含 `numeric_analysis.json` | 捕获+数值通过；未做三次重复/Editor 视觉验收 |
+| 2026-10-31 / RG 候选失败 1 | `cmake --build --preset build-debug --target TaaGpuAcceptance`；`run-taa-baseline.ps1 -OutputDirectory ...\taa-rg-01 -Mode --rg` | 第一帧 ImGui `Platform_CreateWindow` 断言；手动终止，退出 -1；未采集有效图像 | 同目录 `taa-gpu-build.log`、`taa-rg-01/` | FAIL，测试入口/初始化待查；7 个保护文件恢复通过 |
+| 2026-10-31 / RG 候选失败 2 | `cmake --build --preset build-debug --target OidnGpuRenderGraphSmoke`；`OidnGpuRenderGraphSmoke.exe <fresh F: output>` | 初始化后访问冲突，退出 `-1073741819`，无有效帧结果 | 同目录 `oidn-rg-build.log`、`oidn-rg-01/` | FAIL，未归因于本次修改；5 个保护文件未变 |
+| 2026-10-31 / 独立 RG/UAV 首轮 | `RhiValidation --case RG-UAV --seed 17 --iterations 12 --output <fresh>`；`AnalyzeRhiValidation.py` | 12 帧，每帧 3 Pass，Fence 单调且完成；全 RGBA 像素最大误差 0；D3D12 Error/Corruption=0 | 同目录 `rg-fixture/rg-uav-02/` | GPU+capture+数值通过；非 Editor 视觉/性能验收 |
+| 2026-10-31 / 独立 Resize/Churn 首轮 | 同入口 `--case RESIZE-CHURN --iterations 12`；分析脚本 | 12 次 backbuffer/RT 尺寸切换，63×33 / 127×65；12 帧全像素误差 0；D3D12 Error/Corruption=0 | 同目录 `rg-fixture/resize-churn-01/` | 同步排空后的真实 Resize 通过；不覆盖跨 Resize 的未完成 readback |
+| 2026-10-31 / frame pool Fence 首轮 | 同入口 `--case FRAME-POOL --iterations 6` | 6 轮 blocked completed=87/93/99/105/111/117，小于 submitted=88/94/100/106/112/118；Buffer/Texture 未提前复用，完成后精确复用；64 个 u32 数据均正确，D3D12 Error/Corruption=0 | 同目录 `rg-fixture/frame-pool-01/pool-observations.csv`、`result.json` | P0 frame slot Fence GPU 通过；不等于 Descriptor Ring/Bindless 验收 |
+| 2026-10-31 / 当前完整 Debug | `cmake --build --preset build-debug`；`cmake --build --preset build-debug --target RhiValidation` | 均退出 0，Engine/Editor/Blender 插件/既有默认 smoke 与新增 fixture 编译链接完成；该默认构建日志未包含 Player target | 同目录 `rg-fixture/full-debug-build.log`、`final-fixture-build.log` | Debug 构建通过；未执行 Release |
+| 2026-10-31 / 最终三轮普通重复 | `RunRhiValidation.ps1`；每轮各运行 `RG-UAV` 12 帧、`RESIZE-CHURN` 12 帧、`FRAME-POOL` 6 轮，seed=17；每次独立进程/项目 | 9 次 runtime/analysis 均退出 0；72 帧全像素误差 0；18 轮在途 Fence/Buffer 数据断言通过；D3D12 Error/Corruption=0 | 同目录 `rg-fixture/final-*-01..03/`、`suite-results.json` | 正确性重复通过；非 T0.4 性能样本 |
+| 2026-10-31 / GBV shader/Resize/Fence | 上述三种 fixture 分别加 `-EnableGBV`，参数与普通运行一致 | 3 次 runtime/analysis 均退出 0；24 帧全像素误差 0；6 轮在途复用通过；Device 创建前启用 GBV，D3D12 Error/Corruption=0 | 同目录 `rg-fixture/final-*-gbv/` | GPU shader/Resize/pool GBV 通过；不覆盖 Descriptor Ring/Bindless 用例 |
+| 2026-10-31 / CLI 与 P0 CPU 复验 | `RhiValidation --help`、未知 case、0 iterations；`RhiResourcePoolSmoke` 四个 case | help=0，未知/0 iterations=2；三个 CPU case=0，invalid-case=1 | 同目录 `rg-fixture/cli-and-cpu-results.json`、`cli-*.log`、`cpu-*.log` | 退出码契约通过 |
+| 2026-10-31 / 汇总与保护 | 对上述 12 次运行重跑最终分析器，核对 exe/DLL SHA256、8 个受保护文件/次 | 同一 exe/DLL；96 帧，24 轮 pool；96/96 个文件哈希未变；M0 仍 IN_PROGRESS | 同目录 `rg-fixture/summary.json`、`source-and-environment.json`、各运行 `workspace-integrity.json` | 工作树保护通过；未测性能以 `metrics-unavailable.json` 的 null+原因明确记录 |
+| 2026-10-31 / BASE-01 | `RunRhiValidation.ps1 -Case BASE-01 -Iterations 6` | 6 轮 × 合并/分开两模式、64 u32 GPU payload 均正确；Fence 单调；D3D12 Error/Corruption=0 | 同目录 `remaining/base-01-01/submission.csv` | 首轮 PASS |
+| 2026-10-31 / BASE-02/03 | 同入口 `-Case BASE-02|BASE-03 -Iterations 1`，分别运行 | 2 mip × 2 array 的独立 Barrier replay/queue commit 与真实 GPU 状态测试 PASS；跨 List GenericRead 缩窄为 EXPECTED_FAIL/退出 3；D3D12 Error/Corruption=0 | 同目录 `remaining/base-02-02/`、`base-03-02/barriers.csv` | 首轮 PASS / EXPECTED_FAIL |
+| 2026-10-31 / BASE-04/05 | 同入口 `-Case BASE-04|BASE-05 -Iterations 1`，seed=17 | 旧 Descriptor GPU 在途时发生覆盖/索引复用，GPU 读替换值 117；均退出 3 | 同目录 `remaining/base-04-01/`、`base-05-01/descriptor-events.csv` | 首轮 EXPECTED_FAIL，后续需重复/GBV |
+| 2026-10-31 / BASE-06 | 同入口 `-Case BASE-06 -Iterations 10000` | 1000/10000 真资源 create/submit/release，最多 16 活跃；队列状态条目最终 10002，D3D12 Error/Corruption=0 | 同目录 `remaining/base-06-02/churn.csv` | BASELINE/退出 0；不要求此阶段有界 |
+| 2026-10-31 / BASE-07 + 启动并发回归 | 同入口 `-Case BASE-07 -Iterations 10000` | 8 线程查询 160000 次，失败 0；1k/10k 历史、触及 1/4 个资源，各去掉 10 轮预热后 100 submit 样本；D3D12 Error/Corruption=0 | 同目录 `remaining/base-07-03/`，含 `thread-name-lookup.json`、`submit-samples.csv` | BASELINE/退出 0；此前启动崩溃保留在 `base-07-02` |
+| 2026-10-31 / BASE-08 | 同入口 `-Case BASE-08 -Iterations 12` | Resize 请求时 readback Fence 尚未完成；真实 backbuffer resize 后逐像素验证旧 HDR 内容；12 轮通过，D3D12 Error/Corruption=0 | 同目录 `remaining/base-08-02/async-resize.csv` | 首轮 PASS |
+| 2026-10-31 / 最终风险矩阵 | `remaining/run-final-risk.ps1`，详见每轮 `command.txt` | 33 次：15 PASS、6 BASELINE、12 EXPECTED_FAIL；全部分析与预期退出码一致，D3D12 Error/Corruption=0；保护哈希一致 | `remaining/final-risk-suite.json`、`.log`、`final-base-*`、`final-*-gbv` | 风险工具与适用 GBV 通过 |
+| 2026-10-31 / 真实 3D Editor 三轮 | `Test/RunRhiEditorBaseline.ps1`，120 warmup + 120 sample，1280×720 窗口/704×384 SceneView | 三轮前台/截图/样本/原生数值检查通过；9 Cube 可见，黄金图像 SHA256 一致；CPU 帧 p50 17.85–18.30ms，GPU 队列 p50 18.20–18.59ms | `remaining/perf-3d-01..03/`，包括 `editor-presented.png`、`profile.rhi-golden`、CSV/analysis | 三轮测量通过，非普通异步 FPS/GPU busy 结论 |
+| 2026-10-31 / 四组正式性能 + 关闭统计 | `remaining/run-final-performance.ps1`，另补同缓存种子的 `perf-empty-05`；各轮 `command.txt` | 4×(3 ON + 1 OFF)=16 次，1920 个有效样本；黄金图像分组一致，Compute 全像素误差 0；PSO 在采样期无新完成/失败；全部布局/配置最终恢复 | `remaining/performance-summary.json` / `.csv`、`final-performance-suite.json` | PASS；阈值与限制见下节 |
+| 2026-10-31 / 恢复默认配置及完整构建 | `cmake --preset debug -DAILU_ENABLE_ENGINE_PROFILER=OFF`，`cmake --build --preset build-debug`，再 `--target RhiValidation` | 全部退出 0；CMakeCache=OFF，Engine.vcxproj 的 Debug define=0 | `remaining/restore-profiler-off-config.log`、`final-debug-profiler-off.log`、`final-rhi-profiler-off-build.log` | 默认构建恢复通过 |
+| 2026-10-31 / 恢复后最小回归 | CPU Buffer Hash/Buffer pool/Texture pool + unknown；RhiValidation BASE-04/05、FRAME-POOL、RG-UAV，均 GBV | CPU 0/0/0/1；GPU 3/3/0/0 与分析一致；新区间/归属日志、4 轮池 Fence、4 帧 RG 全像素误差 0；D3D12 Error/Corruption=0 | `remaining/restored-off-{cpu,gpu}-results.json`、`restored-off-*`、`final-verification.json` | 全部符合预期 |
+
+## T0.4 冻结性能基线
+
+原始数据与精确阈值：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M0\2026-10-31\remaining\performance-summary.json` / `.csv`。
+每组 3 次统计开启 + 1 次关闭对照，每次 120 个有效样本。Editor 预热 120 帧；Compute/Resize 预热 30 帧。正式空场景为
+`perf-empty-03/04/05`，早先 `perf-empty-02` 作为已验证控制轮保留。正式 Editor 从同一已保存 Shader 缓存种子开始，仍有独立目录导致的冷准备；
+预热阶段不计 CPU/GPU 帧时间。全部场景各自的 4 个原生黄金捕获散列一致；Compute 两组另有独立 CPU 全像素 oracle，误差为 0。
+
+下表为三次运行各自 p50 的中位数。GPU 为队列经过时间，含 idle/Present，不是 busy sum；CPU scope 可嵌套，不能相加。
+
+| 场景 | CPU 帧 ms | GPU 队列 ms | Native 录制 ms | submit CPU ms | Ring copy/cache CPU ms | RAM 进程峰值 GiB | GPU usage 峰值 MiB | 状态条目中位数 | 每帧 copy/hit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 空 Editor | 16.2393 | 16.5226 | 3.2328 | 4.3152 | 0.0784 | 5.8005 | 794.2617 | 190 | 57 / 75 |
+| 9 Cube + light Raster/Post | 18.0660 | 18.3606 | 3.9294 | 4.4887 | 0.0864 | 5.6992 | 802.2695 | 205 | 61 / 110 |
+| 65-pass Compute/RG | 21.6501 | 21.9085 | 3.4592 | 7.5771 | 0.0400 | 4.0587 | 49.5820 | 57 | 3 / 126 |
+| 65-pass Resize/Churn | 35.3523 | 35.7005 | 3.7081 | 14.7403 | 0.0453 | 4.2164 | 51.3320 | 240 | 3 / 126 |
+
+RAM 为包含初始化的进程峰值，每轮取最大值再取三轮中位数；GPU usage 同样使用每轮采样最大值。Ring CPU 仅覆盖持锁内
+GetOrCopy 分配/拷贝/cache 路径，不包含锁等待。状态条目是已跟踪状态表，不是活跃 GPU 资源数。
+串行主线程 `Application::Render` 的三轮 p50：空场景 3.2466/3.4113/3.4093ms，3D 为 3.8792/3.8806/3.9438ms；实际 RG pass 数 21–22。
+独立 Compute 两组每帧 dispatch=65，UAV barrier=64。采样期间各轮 PSO completed 累计值均不再增长、失败=0；lookup/hit/miss、native library
+hit/miss、状态峰值、SRV/UAV 活跃数、内存 budget、Fence、p95/max 都在原 CSV 与汇总中，不用 capture 墙钟替代。
+
+冻结规则：后续相同配置/工作负载的三次 run p50 中位数，不得超过本次三次 run p50 的 `max + (max-min)`；超限需定位，不能自动放行。
+CPU/GPU 队列上界依次为：空场景 17.39625/17.818368ms；3D 18.74125/18.979888ms；Compute 28.27210/28.386256ms；
+Resize 43.33035/43.891216ms。内存与计数的具体 scope/上界见 JSON/CSV。Compute/Resize 噪声较大，保留实测极差，不凭空采用固定百分比。
+关闭统计的耗时差仅作为控制观察，不作统计显著性或“零开销”声明。这些是带 timestamp submit/每帧 Fence wait 的 Debug 串行基线，不是普通 Editor FPS。
+
+`BASE-07` 三轮固定 touched=1 的 submit p50：1k 历史为 0.4171/0.4079/0.5096ms，10k 为 4.5089/4.1983/4.1296ms；
+touched=4 与 resolve/p95 的完整记录在 `remaining/state-submit-summary.csv`。最多 16 活跃资源下，BASE-06 最终状态条目 10002，
+BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，不是已解决的增长问题。
 
 ## Blockers
 
-- 尚未在用户 Windows 开发机执行源代码编译、D3D12 Debug Layer 或 GPU 压测。
+- 原始源码 Release 基线未采集；按 D007 不再构成 M0 阻塞。修改后 Release 构建已通过，但不能冒充原始基线。
+- 当前无实现或验证阻塞；唯一待办为本地提交并记录修复 SHA 后将 M0 设为 PASSED。
+- TAA/OIDN 旧候选仍为 FAIL；T0.1 已有独立 RG/UAV/Resize 替代入口，不再因这两个入口无法启动而阻塞。其独立问题需保留回归输入，不能改写历史失败为通过。
+- `BASE-08` 的跨 Resize 未完成 readback 已由真实 gate/Fence 用例覆盖，最终四轮各 12 次通过；不再以旧同步 Resize fixture 代替该项。
 
 ## Next Step
 
-读取 `m0-baseline-tests.md`，落实 P0 补充 Gate。**不要提前启动 M5**。
+1. 检查最终 diff、源码/二进制/配置证据并提交 M0；记录实现提交后关闭 M0，M1 保持 TODO。不要重复运行已经通过的整套矩阵。
+2. 重放依据：`remaining/{final-risk-suite,restored-off-gpu-results,performance-summary,environment}.json` 与每轮 `command.txt`。三个运行时目录不可互相覆盖：风险 `profile-runtime`，正式性能 `performance-runtime`，恢复验证 `restored-off-runtime`。性能启用 profiler ON，仅默认工作区恢复为 OFF。
+3. 下次明确开始 M1 时再读取其 milestone 文件；输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
 ## Known Follow-ups
 
 - Vulkan 后端、完全通用的内存绑定/别名、Enhanced Barrier 优化目前都不阻塞本轮。
+- M1：BASE-04 Ring 回绕覆盖 submitted A 与 recording-owned B；BASE-05 SRV/UAV 槽过早复用，GPU 读取替换值 117，并错误写入替换 UAV。要求后续无覆盖/提前复用且读回原值 17；不能仅以 Debug Layer 无错误验收。
+- M2：BASE-03 GenericRead(2755) 兼容请求 PixelSRV(128) 后 Commit 缩窄，下一 List Barrier 前态错误；后续必须消除两处独立 oracle 不匹配。
+- M3：BASE-06/07 的历史状态条目增长与全表复制耗时；以固定 active/touched、真实 Fence 与 CPU submit 样本比较，不以 capture 墙钟判断。
+- TAA 旧入口的 ImGui 多线程→单线程模式切换 callback 初始化问题；OIDN shutdown 在 CommandPool 已销毁后仍析构残留 CommandGroup 的问题（M4 输入）。本次保留失败证据，未修改其生产策略。
+- Editor 关闭时仍有 `Type.cpp` / `Material.cpp` 的 Allocator PrintLeaks 警告；原 ToneMapping 基线也有 Type 警告。相关反射/资产 owner 未在本次修改，不据本阶段的池/Fence 回归宣称全引擎无泄漏；原日志保留供资产/反射生命周期专项定位。
 
 ## Outcomes
 
-尚无完成记录。运行后的每阶段填写具体构建结果、测试失败与修复、性能变化、代码减少量、未解决事项。
+M0 实现和验证齐备，待提交闭环。P0 Hash/Key Equality/帧槽 Fence 已修复；状态、Descriptor、Resize、Churn、GPU 数据与实际线程入口均有可重放证据。
+最终 37 次风险/恢复验证均取得预期结果，另有 16 次正式性能通过与基于真实噪声的冻结阈值；原始失败和早期 12 次 RG/池验证仍保留。
+新增统计默认关闭，未修 Descriptor/Barrier/全表复制的后续算法。三个候选缺陷按 EXPECTED_FAIL 保留给 M1/M2；M3 状态增长为测量基线。
+默认 profiler OFF 与完整 Debug/最小回归已恢复，工作树配置/布局最终哈希保持原状。长期稳定的池生命周期与 Debug probe 说明已同步到 architecture。
+不把这些受控 Debug 数据声明为生产性能提升、异步性能或全引擎无泄漏结论。尚未提交，未开始 M1。
 
 ## Resume Protocol
 

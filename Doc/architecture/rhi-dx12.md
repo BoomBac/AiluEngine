@@ -1,5 +1,20 @@
 # RHI and DirectX 12 Architecture
 
+## Debug validation probes
+
+`D3DContext` and `GPUVisibleDescriptorAllocator` expose opt-in Debug aggregate statistics, disabled by default.
+Context snapshots use the existing submission mutex; descriptor snapshots use the existing main-heap mutex.
+Command buffers count emitted native barriers only when statistics were enabled at recording reset. Explicit test
+barrier capture is separate and disabled by default. Neither observer changes state resolution or descriptor retirement.
+The Debug ring-capacity override requires an exclusive, idle test allocator; normal capacity remains unchanged.
+
+`D3DValidationFrame` is a caller-owned tooling probe for serialized recording. It uses native timestamp queries and
+completed fences, reports CPU frame time separately from submit/resolve time, and samples process memory and DXGI
+local-memory usage/budget. GPU timestamps measure queue elapsed time, including idle gaps; they are not GPU busy time.
+The probe adds timestamp submissions and a per-frame readback wait, so these are controlled Debug baselines rather
+than ordinary asynchronous Editor FPS measurements. Golden captures run after measured frames. Statistics-off mode
+leaves unavailable aggregate fields empty. The probe must be destroyed before the context and descriptor allocator.
+
 ## PSO canonical description
 
 `Render/PsoKey.h` provides an owned, CPU-only `GraphicsPsoKeyDesc`, fixed little-endian serialization and

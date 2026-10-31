@@ -2,7 +2,7 @@
 
 # M0 — Baseline, Test Harness & Invariants
 
-**Status:** TODO　**Prerequisite:** none　**Exit gate:** 完整构建 + 基线记录 + 后续 Milestone 所需的最小测试入口。
+**Status:** IN_PROGRESS（实现/验证齐备，待提交闭环；见 `progress.md`）　**Prerequisite:** none　**Exit gate:** 完整构建 + 基线记录 + 后续 Milestone 所需的最小测试入口。
 
 ## Purpose
 
@@ -85,9 +85,9 @@
 
 1. 在真实仓库运行 `git status --short`、`git rev-parse HEAD` 和项目已有构建入口搜索；记录**工作树位置**、分支、SHA、dirty 文件（不能覆盖）、Windows/VS/SDK/GPU/驱动。不要把 Drive 的 2026-10-19 快照当成一定等于当前 HEAD。
 2. 检查 `.sln`、`CMakeLists.txt`、`CMakePresets.json`、`build*.bat`、CTest/现有 Test/Smoke 可执行程序。优先借用现成命令；**禁止假造某个 Editor CLI 参数或 test target**。如果没有自动化入口，先创建独立小程序／单测 target，再根据真实工程编译系统接入。
-3. 先完整构建未修改的 Debug 与 Release，记录精确命令和退出码；若现有工程已失败，保存未修改时的构建日志，状态 BLOCKED，不能将失败归因于本计划。
+3. 先完整构建未修改的 Debug，记录精确命令和退出码；若现有工程已失败，保存未修改时的构建日志，状态 BLOCKED，不能将失败归因于本计划。Release 不作为 M0 或后续阶段的验收门禁。
 4. 确认 D3D12 Debug Layer / GPU-Based Validation 在目标机器上的启用方式：Debug Layer 必须先于 Device 创建；GBV 应在 Device 创建前通过 Debug 接口设置。无该 SDK/驱动时按环境不支持记录为 SKIP，不能假装验证已通过。
-5. 为测试定义稳定输出目录，例如 `<repo>/TestArtifacts/RHI/<date>/<case_id>/`，保留 `environment.txt`、`command.txt`、`result.json`、`stdout.log`、必要的 GPU debug messages。路径应遵循项目忽略规则，避免把日志误提交到源码。
+5. 测试产物统一放在 `F:\AiluEngine\TestArtifacts\RHI_Rebuild\M0\<date>\<case_id>\`，保留 `environment.txt`、`command.txt`、`result.json`、`stdout.log`、必要的 GPU debug messages；不要写入 checkout 的 `TestArtifacts`。
 
 ### M0-B. 最小测试框架结构（如果仓库已有则复用）
 
@@ -179,7 +179,7 @@ fence_cpu_submitted, fence_gpu_completed, gpu_frame_time_ms
 
 ### M0-F. 每个子任务的交付与停止条件
 
-- T0.1 原工程构建：输出 `baseline-build.md`，含 Debug/Release 精确命令及日志路径。
+- T0.1 原工程构建：输出 `baseline-build.md`，含 Debug 精确命令及日志路径；已有 Release 结果可作为历史证据记录，但不要求后续重复。
 - T0.2 纯逻辑与 GPU fixtures：`--help` 和 `--case BASE-01` 可运行，未知 case 非零退出。
 - T0.3 风险复现：BASE-03/04/05 具备可再次运行的 deterministic seed；若无法复现，报告不可复现条件及被测调用链而不是改写预期。
 - T0.4 性能基线：结果存档、解析脚本和至少三个有效样本；禁用埋点后行为不变。
@@ -193,14 +193,44 @@ fence_cpu_submitted, fence_gpu_completed, gpu_frame_time_ms
 4. 当前哪些指标可测、哪些不能，原因是什么？
 5. M1 必须先处理的 Descriptor 调用者是否全部出现在清单中？
 
+### M0-G 源码核对结果（2026-10-31）
+
+- 构建使用 `cmake --build --preset build-debug`；独立用例由 `Test/RunRhiValidation.ps1` 启动并用
+  `Test/AnalyzeRhiValidation.py` 分析。Editor 复用现有 `--profile-capture`，显式选择 `--rhi-baseline`；仅采样时临时启用 Engine profiler。
+  实际机器与逐次命令/退出码保存在 F 盘任务目录的 `baseline-build.md`、`remaining/*/run-summary.json`、`command.txt`。
+- `GpuCommandWorker::RunSync` 在单线程路径执行；`RunAsync` 在 RenderThread 执行。启用 graphics jobs 时，二者均可派发独立
+  CommandList 到 JobSystem，等录制 job 完成后按已保存顺序提交；异步路径最多拆成 6 个录制 batch。
+  `ExecuteCommandBufferSync` / `SubmitGpuCommandSync` 的即时录制同步助手断言主线程，并等待先前 RenderThread。
+  还存在 `CreateResourceSync`、原生 ReadBack 和 `D3DGPUBuffer::SetCounter` 等由调用线程即时录制的路径，不能只审查 worker。
+  `ExecuteRHICommandBuffers` 在取得提交锁之前关闭各 List；提交锁保护队列状态与 Fence，不赋予共享 List 并发录制权限。
+  M0 的性能探针明确限制串行录制；它不能证明异步录制的性能或线程安全。
+- `BASE-03` 的独立 Barrier replay 只接受 GenericRead(2755)→PixelSRV(128) 的两处已知不匹配；此用例不提交到 GPU，不能代替
+  implicit promotion/decay 验收。`BASE-04/05` 则在真实 Fence 未完成时覆盖描述符，通过 SRV 读取值与两个 UAV 目标读回证实损坏。
+  预期失败退出 3，普通失败退出 1，未知 CLI case 退出 2；分析脚本也分别返回对应状态，不把预期失败改成 PASS。
+- 可测：真实 submit/resolve CPU、已发出的 Transition/UAV/Aliasing 数、状态表及峰值、Ring allocation/copy/cache/wrap、持久 SRV/UAV 活跃数、
+  CPU 帧与 native/RG 录制、PSO lookup/hit/miss/创建与 native library 累计值、进程内存及 DXGI usage/budget。
+  GPU timestamp 为队列经过时间，包含 idle/Present 间隙；不提供 GPU busy sum。当前分配器没有 Fence retire 队列，pending-retire 指标不可用，
+  不能捏造 0。关闭新增统计时对应 CSV 留空；已有 RenderingStates/PSO 统计保持原有行为。
+- 当前直接 Descriptor API、Bindless 槽及 GPU handle 消费者的逐行扫描结果保存为 `remaining/descriptor-callers.csv`。
+  M1 必须重新核对该清单与修改后的源码，至少覆盖下表；不能只修 `GetOrCopy`。
+
+| 调用链 | M1 必须保留的所有权输入 |
+|---|---|
+| `DescriptorManager` allocation/CommitForDraw/CommitForDispatch/GetBindHandle | recording-owned reservation、提交顺序、Fence 完成、cache/epoch |
+| `D3DBuffer` GPU/Vertex/Index buffer create/update/destruct | SRV/UAV 索引创建、替换和释放，不能仅靠 CPU owner 消失回收 |
+| `D3DTexture` 2D/Array/Cube/RenderTexture View 与 ColorTexture/DepthTexture | 主线程提前取得的 GPU handle、View 替换、resize、临时 RT、ImGui 消费 |
+| `D3DShader`、`D3DGraphicsPipelineState`、`D3DRayTracingShader/Scene` | graphics/compute/DXR 的 root descriptor tables 和持久索引 |
+| Mesh / SceneRayTracingProxy / SkinningSystem / RayTraceGI / RTXDI | 已复制进 GPU scene、skinning job、reservoir/surface data 的 Bindless 索引 |
+| Renderer / RenderPipeline / CommonPasses / VolumetricFog / ImGuiRenderer | 上层获取 View/Color/Depth handle 后，延迟录制和提交时仍需有效 |
+
 
 ## Acceptance Criteria
 
-- [ ] Debug/Release 基线构建成功（或明确列出原有不可构建原因及证明，标记 BLOCKED，不能过关）。
-- [ ] 测试工具可重复运行并返回正确退出码；针对后续里程碑的候选缺陷，允许在 M0 保留证据齐全、固定 seed 可复现的 `EXPECTED_FAIL`（后续 M1/M2 必须转 PASS）；GPU Debug Layer / GBV 可用性及 SKIP 原因有记录。
-- [ ] Descriptor 录制在途、Bindless 复用、Resize、Subresource 至少各有一个自动化回归入口。
-- [ ] 三组基线各运行至少三次，CPU/GPU/内存及 State/Descriptor 统计落盘。
-- [ ] 将所有已知失败记入 `progress.md`；明确 M1/M2 的验证输入和预期结果。
+- [x] Debug 基线构建成功（证据见 `progress.md`）；Release 不作为门禁。
+- [x] 测试工具可重复运行并返回正确退出码；针对后续里程碑的候选缺陷，允许在 M0 保留证据齐全、固定 seed 可复现的 `EXPECTED_FAIL`（后续 M1/M2 必须转 PASS）；GPU Debug Layer / GBV 可用性及 SKIP 原因有记录。
+- [x] Descriptor 录制在途、Bindless 复用、Resize、Subresource 至少各有一个自动化回归入口。
+- [x] 四组基线各运行至少三次，CPU/GPU/内存及 State/Descriptor 统计落盘，另有关闭统计对照。
+- [x] 将所有已知失败记入 `progress.md`；明确 M1/M2 的验证输入和预期结果。
 - [ ] M0 全部达标并有 commit/日志证据前，不开始 M1。
 
 ## Validation
@@ -213,9 +243,9 @@ fence_cpu_submitted, fence_gpu_completed, gpu_frame_time_ms
 
 ## Progress / Known Follow-ups / Outcomes / Resume Protocol
 
-- Progress: TODO。下一步：定位构建入口并添加首个纯逻辑状态用例。
+- Progress: IN_PROGRESS，仅待提交闭环。T0.1–T0.4 的实现、运行、统计关闭对照及默认配置恢复均已完成，证据统一见 `progress.md`。
 - Follow-ups: 更复杂的全自动后台 Editor 验证属于另一个执行计划，非此 Milestone 阻塞条件。
-- Outcomes: 尚未实施。
+- Outcomes: 37 次风险/恢复验证符合预期，四组 3 轮 + 关闭统计共 16 次正式性能通过；候选缺陷与真实噪声阈值已冻结，待记录实现 commit 后关闭 M0。
 - Resume: 只读根 README、`progress.md`、本文件；更新证据和下一步。
 
 

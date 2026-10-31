@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-10-31 · v1 规划稿 · **状态**：未实施、未运行 Windows/DX12 验收  
+> **版本**：2026-10-31 · v1 · **状态**：实施中，M0 实现/验证齐备，待提交验收闭环；见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -43,8 +43,9 @@
 10. **DX12 实用性**：不设计无法映射的“理想化”语义；类型无法精确映射时 fail-fast 或显式 Capability 缺失，避免静默采用相近设置。
 11. **测试与阻塞**：单元→DX12 debug layer→GPU Validation/PIX（适用时）→典型场景→长时压力→性能差分。没有证据不可标记完成。
 12. **交付可恢复**：每次进度更新当前子任务、具体文件、命令、结果、Commit、Known Follow-ups；单个阶段失败，留在该阶段修复。
+13. **构建验证**：按仓库规则使用 `cmake --build --preset build-debug`。后续修改不要求 Release 构建或 Release 测试，Release 结果不作为阶段验收门禁；仍须完成当前 Milestone 规定的适用测试和运行回归。
 
-## Baseline（静态源码审查，尚未编译）
+## Baseline（规划时静态源码审查，非当前执行状态）
 
 | 源码位置 | 实际观察与风险 | 目标阶段 |
 |---|---|---|
@@ -109,7 +110,7 @@
 
 ## Current Milestone
 
-`M0`。必须先跑原 M0 测试并解决 P0 Hash/Pool 风险。其余阶段 `TODO`。
+`M0`。实现、基线与 P0 修复验证已完成，待本地提交闭环；M1–M15 仍为 `TODO`，本次不开始 M1。
 
 ## Progress
 
@@ -141,7 +142,7 @@
 
 ## Outcomes
 
-目前仅完成**计划与静态源码审查**；未对用户仓库修改代码、未 Windows 构建、未执行 GPU 测试。真实 Outcomes 由执行者在 M15 验收后填写。
+分阶段实际实现与验证结果统一维护在 `progress.md`，不在本入口重复运行明细。M15 最终交付尚未完成。
 
 ## Resume Protocol
 

@@ -80,11 +80,13 @@ namespace Ailu::Render
     /// <typeparam name="Key"></typeparam>
     /// <typeparam name="T"></typeparam>
     /// <typeparam name="Hasher">Ailu::Math::ALHash::Hasher<Key>></typeparam>
-    template<typename Key, typename T, typename Hasher = Ailu::Math::ALHash::Hasher<Key>>
+    template<typename Key, typename T, typename Hasher = Ailu::Math::ALHash::Hasher<Key>,
+             typename KeyEqual = std::equal_to<Key>>
     class THashableResourcePool
     {
         struct ResourceHandle
         {
+            Key _key{};
             Ref<T> _res = nullptr;
             bool _is_available = false;
             u64 _last_access_frame_count = 0;
@@ -109,6 +111,7 @@ namespace Ailu::Render
         {
             const u64 hash = _static_hasher(key);
             ResourceHandle new_handle;
+            new_handle._key = key;
             new_handle._is_available = false;
             new_handle._res = res;
             new_handle._last_access_frame_count = FrameHelper::GetFrameCout();
@@ -131,7 +134,7 @@ namespace Ailu::Render
             {
                 // An unavailable entry is still owned by an active graph/lease.  It must never be
                 // reused based on its age: the CPU frame count says nothing about GPU completion.
-                if (!it->second._is_available || it->second._res == nullptr)
+                if (!it->second._is_available || it->second._res == nullptr || !_key_equal(it->second._key, key))
                     continue;
                 it->second._is_available = false;
                 it->second._last_access_frame_count = cur_frame;
@@ -195,6 +198,7 @@ namespace Ailu::Render
         using ResPool = std::unordered_multimap<u64, ResourceHandle>;
         ResPool _pool;
         Hasher _static_hasher;
+        KeyEqual _key_equal;
     };
 
 }// namespace Ailu::Render::RDG

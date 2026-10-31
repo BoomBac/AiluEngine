@@ -1,4 +1,23 @@
 project (Test)
+add_executable(RhiResourcePoolSmoke RhiResourcePoolSmoke.cpp)
+target_include_directories(RhiResourcePoolSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_link_libraries(RhiResourcePoolSmoke PRIVATE Engine)
+set_target_properties(RhiResourcePoolSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET RhiResourcePoolSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RhiResourcePoolSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:RhiResourcePoolSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:RhiResourcePoolSmoke>"
+    VERBATIM)
+if(MSVC)
+    target_compile_options(RhiResourcePoolSmoke PRIVATE /utf-8)
+endif()
+add_test(NAME RhiResourcePoolBufferHash COMMAND RhiResourcePoolSmoke buffer-hash)
+add_test(NAME RhiResourcePoolBufferPool COMMAND RhiResourcePoolSmoke buffer-pool)
+add_test(NAME RhiResourcePoolTexturePool COMMAND RhiResourcePoolSmoke texture-pool)
 # CPU-only font lifecycle coverage uses exactly the production raster service implementation.
 add_executable(FontRasterCacheSmoke FontRasterCacheSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FontRasterCache.cpp"
@@ -534,6 +553,29 @@ add_custom_command(TARGET ToneMappingSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:ToneMappingSmoke>"
     VERBATIM)
 
+add_executable(RhiValidation RhiValidation.cpp
+    ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DResourceStateTracker.cpp
+    ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
+    ${ENGINE_ROOT_PATH}/Src/RHI/DX12/DescriptorManager.cpp)
+ailu_configure_test_target(RhiValidation)
+target_link_libraries(RhiValidation PRIVATE d3d12 d3dcompiler dxgi psapi)
+set_target_properties(RhiValidation PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET RhiValidation POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/RhiValidation.hlsl" "${CMAKE_CURRENT_SOURCE_DIR}/RhiDescriptorBaseline.hlsl" "$<TARGET_FILE_DIR:RhiValidation>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RhiValidation>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:RhiValidation>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:RhiValidation>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:RhiValidation>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:RhiValidation>"
+    VERBATIM)
+
 add_executable(PlayerBootstrapSmoke PlayerBootstrapSmoke.cpp)
 ailu_configure_test_target(PlayerBootstrapSmoke)
 add_custom_command(TARGET PlayerBootstrapSmoke POST_BUILD
@@ -648,6 +690,7 @@ set(AILU_TEST_TARGETS
     PsoRuntimeLifecycleSmoke
     ObjectBoxBumpSmoke
     ToneMappingSmoke
+    RhiValidation
     Test
     OidnGpuInteropSpike
     CameraTemporalHistorySmoke

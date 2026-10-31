@@ -215,6 +215,13 @@ namespace Ailu::Render
         auto &gfx = GraphicsContext::Get();
         if (_has_active_slot)
         {
+            auto &retired_textures = _retired_texture_frees[_active_slot];
+            retired_textures.insert(retired_textures.end(), _pending_texture_frees.begin(),
+                                    _pending_texture_frees.end());
+            _pending_texture_frees.clear();
+            auto &retired_buffers = _retired_buffer_frees[_active_slot];
+            retired_buffers.insert(retired_buffers.end(), _pending_buffer_frees.begin(), _pending_buffer_frees.end());
+            _pending_buffer_frees.clear();
             // 槽位fence必须记录该槽位“最后一次使用”之后提交的fence：上一帧的所有命令在上一帧
             // 结束时已提交完毕，此刻取到的值才能覆盖该槽位上传缓冲区里被引用的内容。
             // 若在这里提前记录帧起始值，等待会落在已经穿越的fence上，槽位复用可能发生在
@@ -237,12 +244,12 @@ namespace Ailu::Render
             gfx.WaitForFence(slot_fence);
         }
 
-        for (const auto &handle: _pending_texture_frees)
+        for (const auto &handle: _retired_texture_frees[_active_slot])
             _texture_pool.Release(handle);
-        _pending_texture_frees.clear();
-        for (const auto &handle: _pending_buffer_frees)
+        _retired_texture_frees[_active_slot].clear();
+        for (const auto &handle: _retired_buffer_frees[_active_slot])
             _buffer_pool.Release(handle);
-        _pending_buffer_frees.clear();
+        _retired_buffer_frees[_active_slot].clear();
 
         const u64 cur_frame = gfx.GetFrameCount();
         _active_allocator = _frame_allocators[_active_slot].get();
@@ -279,40 +286,6 @@ namespace Ailu::Render
     void FrameResourceManager::FrameCleanup()
     {
         const u64 cur_frame = GraphicsContext::Get().GetFrameCount();
-        u32 released_count = 0;
-        if (cur_frame % 120 == 0u)
-        {
-            for (auto &it: _texture_pool)
-            {
-                auto &[hash, handle] = it;
-                if (handle._last_access_frame_count)
-                {
-                    if (cur_frame - handle._last_access_frame_count > kMaxResourceStaleFrame)
-                    {
-                        if (handle._res != nullptr)
-                        {
-                            handle._is_available = true;
-                            ++released_count;
-                        }
-                    }
-                }
-            }
-            for (auto &it: _buffer_pool)
-            {
-                auto &[hash, handle] = it;
-                if (handle._last_access_frame_count)
-                {
-                    if (cur_frame - handle._last_access_frame_count > kMaxResourceStaleFrame)
-                    {
-                        if (handle._res != nullptr)
-                        {
-                            handle._is_available = true;
-                            ++released_count;
-                        }
-                    }
-                }
-            }
-        }
         if (cur_frame % 1000 == 0)
         {
             CleanupStaleResources();

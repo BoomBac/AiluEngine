@@ -237,7 +237,6 @@ namespace Ailu
         RGHandle RenderGraph::CreateResource(const TextureDesc &desc, const String &name)
         {
             std::lock_guard lock(_mutex);
-            const static auto s_hasher = Math::ALHash::Hasher<TextureDesc>();
             ResourceNode node(desc,name);
             node._extern_raw_res = nullptr;
             node._pool_buffer_handle._key_hash = 0u;
@@ -245,7 +244,7 @@ namespace Ailu
             if (auto it = _transient_tex_handles.find(name); it != _transient_tex_handles.end())
             {
                 auto &existing = _transient_resources[it->second._id];
-                if (s_hasher(desc) != s_hasher(existing._tex_desc))
+                if (!(desc == existing._tex_desc))
                 {
                     LOG_WARNING("RenderGraph::CreateResource: same name {} but different texture desc,replace the old one", name);
                     ReleaseTransientResource(existing);
@@ -267,7 +266,6 @@ namespace Ailu
         RGHandle RenderGraph::CreateResource(const BufferDesc &desc, const String &name)
         {
             std::lock_guard lock(_mutex);
-            const static auto s_hasher = Math::ALHash::Hasher<BufferDesc>();
             ResourceNode node(desc, name);
             node._extern_raw_res = nullptr;
             node._pool_buffer_handle._key_hash = 0u;
@@ -275,7 +273,7 @@ namespace Ailu
             if (auto it = _transient_buffer_handles.find(name); it != _transient_buffer_handles.end())
             {
                 auto &existing = _transient_resources[it->second._id];
-                if (s_hasher(desc) != s_hasher(existing._buffer_desc))
+                if (!(desc == existing._buffer_desc))
                 {
                     LOG_WARNING("RenderGraph::CreateResource: same name {} but different texture desc,replace the old one", name);
                     ReleaseTransientResource(existing);

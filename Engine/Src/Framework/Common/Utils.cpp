@@ -21,6 +21,7 @@ namespace Ailu
     }
     const String& GetThreadName(std::thread::id id)
     {
+        std::lock_guard<std::mutex> lock(s_thread_name_mutex);
         auto it = s_thread_names.find(id);
         if (it == s_thread_names.end())
         {

@@ -562,6 +562,14 @@ namespace Ailu
                 _fixed_size = true;
              }
         };
+        inline bool operator==(const TextureDesc &lhs, const TextureDesc &rhs)
+        {
+            return lhs._width == rhs._width && lhs._height == rhs._height && lhs._depth == rhs._depth &&
+                   lhs._format == rhs._format && lhs._dimension == rhs._dimension && lhs._mip_num == rhs._mip_num &&
+                   lhs._array_size == rhs._array_size && lhs._flags == rhs._flags && lhs._load == rhs._load &&
+                   lhs._store == rhs._store && lhs._clear_color == rhs._clear_color &&
+                   lhs._clear_depth == rhs._clear_depth;
+        }
 
         //------------
         class CommandBuffer; struct TextureSubresourceData;
@@ -1007,8 +1015,8 @@ namespace Ailu
             u64 operator()(const Ailu::Render::TextureDesc &desc) const
             {
                 u64 h = 0;
-                h = CombineHashes(h, std::hash<u16>()(desc._width));
-                h = CombineHashes(h, std::hash<u16>()(desc._height));
+                h = CombineHashes(h, std::hash<u32>()(desc._width));
+                h = CombineHashes(h, std::hash<u32>()(desc._height));
                 h = CombineHashes(h, std::hash<u16>()(desc._depth));
                 h = CombineHashes(h, std::hash<u16>()(desc._mip_num));
                 h = CombineHashes(h, std::hash<u16>()(desc._array_size));

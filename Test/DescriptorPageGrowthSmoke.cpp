@@ -4,6 +4,7 @@
 #include "RHI/DX12/DescriptorManager.h"
 #include <d3d12sdklayers.h>
 #include <atomic>
+#include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -78,7 +79,8 @@ static bool ExercisePageGrowth(ID3D12Device *device, std::ostream &report)
 
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc != 4)
+    const bool enable_gbv = argc == 5 && std::wcscmp(argv[4], L"--gbv") == 0;
+    if (argc != 4 && !enable_gbv)
         return 2;
     pow2::Assert::SetLoggingHandler();
     LogMgr::Init();
@@ -87,6 +89,13 @@ int wmain(int argc, wchar_t **argv)
     if (FAILED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
         return 3;
     debug->EnableDebugLayer();
+    if (enable_gbv)
+    {
+        ComPtr<ID3D12Debug1> debug1;
+        if (FAILED(debug.As(&debug1)))
+            return 4;
+        debug1->SetEnableGPUBasedValidation(true);
+    }
     Application app;
     ApplicationInitContext init;
     init._project_file_path = argv[1];

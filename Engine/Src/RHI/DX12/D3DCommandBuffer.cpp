@@ -54,6 +54,12 @@ namespace Ailu::RHI::DX12
         _is_executed = false;
         _barrier_cache.clear();
         _is_batching_barriers = false;
+#if defined(_DEBUG)
+        _capture_validation_barriers = false;
+        _validation_barriers.clear();
+        _validation_statistics_enabled = static_cast<D3DContext &>(GraphicsContext::Get()).ValidationStatisticsEnabled();
+        _validation_barrier_counts = {};
+#endif
 #if AILU_ENABLE_FRAME_DEBUGGER
         SetCaptureWriter(nullptr);
 #endif
@@ -129,7 +135,13 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::UavBarrier()
     {
+#if defined(_DEBUG)
+        if (_validation_statistics_enabled) ++_validation_barrier_counts[1];
+#endif
         const auto barrier = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);
+#if defined(_DEBUG)
+        if (_capture_validation_barriers) _validation_barriers.push_back(barrier);
+#endif
         _p_cmd->ResourceBarrier(1u, &barrier);
     }
 
@@ -192,6 +204,14 @@ namespace Ailu::RHI::DX12
             return;
 
         // Surviving entries keep their recording order; D3D12 executes the array in order.
+#if defined(_DEBUG)
+        if (_capture_validation_barriers)
+            _validation_barriers.insert(_validation_barriers.end(), _barrier_cache.begin(), _barrier_cache.end());
+        if (_validation_statistics_enabled)
+            for (const auto &barrier : _barrier_cache)
+                ++_validation_barrier_counts[barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION ? 0u :
+                                            barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ? 1u : 2u];
+#endif
         _p_cmd->ResourceBarrier(static_cast<UINT>(_barrier_cache.size()), _barrier_cache.data());
         _barrier_cache.clear();
     }

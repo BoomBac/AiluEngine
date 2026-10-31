@@ -7,6 +7,11 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "UI/UIRenderer.h"
+#if defined(_DEBUG)
+#include "RHI/DX12/D3DValidationFrame.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
+#include "Render/RenderPipeline.h"
+#endif
 
 #include <shellapi.h>
 #include <algorithm>
@@ -39,6 +44,48 @@ namespace
         u32 _sample_frames = 0;
         WString _output_path;
     };
+
+#if defined(_DEBUG)
+    bool CaptureRhiProfileScene(const std::filesystem::path &profile_path)
+    {
+        // SceneView::Update displays exactly this target. Capture after CPU/GPU metrics have stopped.
+        auto *pipeline = Render::RenderPipeline::Instance();
+        auto *target = pipeline != nullptr ? pipeline->GetTarget(0u) : nullptr;
+        if (target == nullptr) return false;
+        auto output = profile_path;
+        output.replace_extension(L".rhi-golden");
+        auto commands = Render::CommandBufferPool::Get("RHI baseline scene capture");
+        Vector<Render::ImageCaptureSessionId> sessions;
+        for (const bool png : {false, true})
+        {
+            Render::ImageCaptureSequenceDesc sequence;
+            sequence._output_directory = (output / (png ? "png" : "native")).wstring();
+            sequence._output_format = png ? Render::EImageCaptureOutputFormat::kPng : Render::EImageCaptureOutputFormat::kDdsNative;
+            sessions.push_back(Render::ImageCaptureService::CaptureOnce(*commands, target, {}, sequence));
+        }
+        Render::GraphicsContext::Get().ExecuteCommandBufferSync(commands);
+        Render::GraphicsContext::Get().WaitForGpu();
+        Render::CommandBufferPool::Release(commands);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;)
+        {
+            Render::ImageCaptureService::Tick();
+            bool complete = true;
+            for (const auto session : sessions)
+            {
+                const auto status = Render::ImageCaptureService::GetStatus(session);
+                if (status._state == Render::EImageCaptureState::kFailed) return false;
+                complete &= status._state == Render::EImageCaptureState::kCompleted;
+            }
+            if (complete) break;
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::yield();
+        }
+        std::ofstream(output / "source.json") << "{\"source\":\"SceneView RenderPipeline.GetTarget(0)\",\"texture_id\":" << target->ID()
+            << ",\"width\":" << target->Width() << ",\"height\":" << target->Height() << ",\"capture_outside_samples\":true}\n";
+        return true;
+    }
+#endif
 
     void LogEditorStartupError(const std::wstring &message,
                                const std::source_location &location = std::source_location::current())
@@ -297,6 +344,7 @@ int WINAPI WinMain(
     bool expect_smoke_autoload = false;
     u32 exit_after_frames = 0;
     std::optional<ProfileCaptureOptions> profile_capture;
+    bool rhi_baseline = false, rhi_statistics = true;
     bool is_batch = false;
     bool list_tests = false;
     bool run_tests = false;
@@ -315,6 +363,8 @@ int WINAPI WinMain(
         for (size_t argument_index = 2; argument_index < context._arguments.size(); ++argument_index)
         {
             const auto& argument = context._arguments[argument_index];
+            if (argument == L"--rhi-baseline") { rhi_baseline = true; continue; }
+            if (argument == L"--rhi-statistics-off") { rhi_statistics = false; continue; }
             if (argument == L"--batch")
             {
                 is_batch = true;
@@ -440,6 +490,8 @@ int WINAPI WinMain(
         }
         if (profile_capture && exit_after_frames != 0)
             throw std::invalid_argument("profile-capture cannot be combined with exit-after-frames");
+        if (rhi_baseline && !profile_capture)
+            throw std::invalid_argument("rhi-baseline requires profile-capture");
         if (list_tests && run_tests)
             throw std::invalid_argument("list-tests cannot be combined with run-tests");
         if ((list_tests || run_tests) && !is_batch)
@@ -540,6 +592,39 @@ int WINAPI WinMain(
     }
     Delegate<>::Handle exit_handle = Delegate<>::kInvalidHandle;
     Delegate<>::Handle profile_capture_handle = Delegate<>::kInvalidHandle;
+    Delegate<>::Handle rhi_begin_handle = Delegate<>::kInvalidHandle, rhi_end_handle = Delegate<>::kInvalidHandle;
+#if defined(_DEBUG)
+    Scope<RHI::DX12::D3DValidationFrame> rhi_capture;
+    u32 rhi_frame_index = 0u;
+    bool rhi_frame_open = false;
+    if (rhi_baseline)
+    {
+        if (app._is_multi_thread_rendering.load())
+        {
+            LogEditorStartupError(L"RHI baseline requires isMultiThreadRender=false in the isolated runtime config.");
+            app.Finalize();
+            return 1;
+        }
+        auto rhi_path = std::filesystem::path(profile_capture->_output_path);
+        rhi_path.replace_extension(L".rhi.csv");
+        rhi_capture = MakeScope<RHI::DX12::D3DValidationFrame>(rhi_path, rhi_statistics);
+        rhi_begin_handle = app._before_update.Subscribe([&]
+        {
+            if (rhi_frame_index < profile_capture->_warmup_frames + profile_capture->_sample_frames)
+            {
+                rhi_capture->Begin(rhi_frame_index, rhi_frame_index < profile_capture->_warmup_frames);
+                rhi_frame_open = true;
+            }
+        });
+        rhi_end_handle = app._after_update.Subscribe([&]
+        {
+            if (rhi_frame_open) { rhi_capture->End(); rhi_frame_open = false; }
+            ++rhi_frame_index;
+        });
+    }
+#else
+    if (rhi_baseline) { LogEditorStartupError(L"RHI baseline requires a Debug build."); app.Finalize(); return 1; }
+#endif
     u32 observed_frames = 0;
     bool profile_capture_passed = !profile_capture.has_value();
     if (exit_after_frames != 0)
@@ -600,6 +685,14 @@ int WINAPI WinMain(
                                      WriteUIRenderStatsCsv(profile_capture->_output_path, ui_stats) &&
                                      widget_draw_stats.size() == profile_capture->_sample_frames &&
                                      WriteUIWidgetDrawStatsCsv(profile_capture->_output_path, widget_draw_stats);
+#if defined(_DEBUG)
+            if (rhi_baseline)
+            {
+                const bool rhi_passed = CaptureRhiProfileScene(std::filesystem::path(profile_capture->_output_path)) && rhi_capture->ErrorCount() == 0u;
+                if (!rhi_passed) LogEditorStartupError(L"RHI baseline scene capture or D3D12 validation failed.");
+                profile_capture_passed &= rhi_passed;
+            }
+#endif
             LOG_INFO("[Profiler] Capture completed: requested_frames={} stored_frames={} result={}",
                      profile_capture->_sample_frames, frames.size(), profile_capture_passed ? "PASS" : "FAIL");
             if (!profile_capture_passed)
@@ -611,6 +704,11 @@ int WINAPI WinMain(
     app.Tick(16.6f);
     app._before_update.Unsubscribe(exit_handle);
     app._after_update.Unsubscribe(profile_capture_handle);
+    app._before_update.Unsubscribe(rhi_begin_handle);
+    app._after_update.Unsubscribe(rhi_end_handle);
+#if defined(_DEBUG)
+    rhi_capture.reset();
+#endif
     int batch_exit_code = 0;
     if (batch_runner)
     {

@@ -80,7 +80,7 @@ namespace Ailu
     private:
         ECommandBufferType _cmd_type;
     };
-    class RHICommandBufferPool
+    class AILU_API RHICommandBufferPool
     {
     public:
         static void Init();

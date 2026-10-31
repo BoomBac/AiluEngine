@@ -267,6 +267,40 @@ namespace Ailu::RHI::DX12
 		D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation& alloc);
 		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE> GetBindHandle(const GPUVisibleDescriptorAllocation& alloc);
 		ID3D12DescriptorHeap* GetBindHeap() {return _main_heap.Get();}
+#if defined(_DEBUG)
+        // Test-only capacity injection. The caller must exclusively own the allocator and wait for its GPU uses first.
+        void ConfigureValidationRing(u32 capacity)
+        {
+            std::lock_guard lock(_mainheap_mutex);
+            AL_ASSERT(capacity > 0u && capacity <= kMainHeapDescriptorNum - _ring_base_index);
+            _ring_limit = _ring_base_index + capacity;
+            _ring_cursor = _ring_base_index;
+            ++_heap_epoch;
+            _descriptor_caches.clear();
+        }
+        u32 ValidationRingCursor() const { return _ring_cursor; }
+        u32 ValidationRingEpoch() const { return _heap_epoch; }
+        struct ValidationStatistics
+        {
+            u64 _ring_allocations = 0u, _descriptor_copies = 0u, _cache_hits = 0u, _ring_wraps = 0u;
+            u64 _srv_active = 0u, _uav_active = 0u;
+            double _copy_cpu_ms = 0.0;
+        };
+        void EnableValidationStatistics(bool enabled)
+        {
+            std::lock_guard lock(_mainheap_mutex);
+            _validation_statistics = {};
+            _validation_statistics_enabled = enabled;
+        }
+        ValidationStatistics ReadValidationStatistics()
+        {
+            std::lock_guard lock(_mainheap_mutex);
+            auto snapshot = _validation_statistics;
+            snapshot._srv_active = _bindless_srv_cursor - _bindless_srv_free.size();
+            snapshot._uav_active = _bindless_uav_cursor - _bindless_uav_free.size();
+            return snapshot;
+        }
+#endif
 		// Bindless (persistent) region helpers.
 		u32 BindlessSRVCapacity() const { return _bindless_srv_capacity; }
 		u32 BindlessUAVCapacity() const { return _bindless_uav_capacity; }
@@ -315,6 +349,7 @@ namespace Ailu::RHI::DX12
 		u32 _bindless_uav_base_index = 1u + kBindlessSRVCapacity;
 		u32 _ring_base_index = 1u + kBindlessSRVCapacity + kBindlessUAVCapacity;
 		u32 _ring_cursor = 1u + kBindlessSRVCapacity + kBindlessUAVCapacity;
+        u32 _ring_limit = kMainHeapDescriptorNum;
 		u32 _bindless_srv_cursor = 0u;
 		u32 _bindless_uav_cursor = 0u;
 		Vector<u32> _bindless_srv_free;
@@ -324,10 +359,15 @@ namespace Ailu::RHI::DX12
 		ID3D12Device* _device;
 		Vector<Vector<CachedDescriptor>> _descriptor_caches;
 		u32 _heap_epoch = 0u;
+#if defined(_DEBUG)
+        bool _validation_statistics_enabled = false;
+        ValidationStatistics _validation_statistics;
+#endif
 	};
 
 	class D3DDescriptorMgr
 	{
+		friend class D3DContext;
 	public:
         static constexpr u32 kSamplerCapacity = 2048u;
         u32 GetSamplerIndex(const Render::SamplerDesc &desc);

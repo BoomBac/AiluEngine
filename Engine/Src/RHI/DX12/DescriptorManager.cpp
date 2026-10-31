@@ -5,6 +5,7 @@
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/dxhelper.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include <chrono>
 
 using namespace Ailu::Render;
 
@@ -491,6 +492,9 @@ namespace Ailu::RHI::DX12
 	std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE>
 	GPUVisibleDescriptorAllocator::GetOrCopy(const GPUVisibleDescriptorAllocation& alloc)
 	{
+#if defined(_DEBUG)
+        const auto validation_begin = _validation_statistics_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+#endif
 		auto &stats = Render::RenderingStates::RenderData();
 		++stats.DescriptorCacheLookupCount;
 		const DescriptorId descriptor_id = alloc.GetId();
@@ -505,14 +509,24 @@ namespace Ailu::RHI::DX12
 			cached._generation == descriptor_id._generation)
 		{
 			++stats.DescriptorCacheHitCount;
+#if defined(_DEBUG)
+            if (_validation_statistics_enabled)
+            {
+                ++_validation_statistics._cache_hits;
+                _validation_statistics._copy_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
+            }
+#endif
 			return {cached._cpu_handle, cached._gpu_handle};
 		}
 
 		++stats.DescriptorCacheMissCount;
-		if (_ring_cursor + alloc.DescriptorNum() > kMainHeapDescriptorNum)
+		if (_ring_cursor + alloc.DescriptorNum() > _ring_limit)
 		{
 			_ring_cursor = _ring_base_index;
 			++_heap_epoch;
+#if defined(_DEBUG)
+            if (_validation_statistics_enabled) ++_validation_statistics._ring_wraps;
+#endif
 		}
 		D3D12_CPU_DESCRIPTOR_HANDLE ret_cpu_handle = _main_heap->GetCPUDescriptorHandleForHeapStart();
 		ret_cpu_handle.ptr += (SIZE_T)_desc_size * (SIZE_T)_ring_cursor;
@@ -523,6 +537,14 @@ namespace Ailu::RHI::DX12
 		ret_gpu_handle.ptr += (SIZE_T)_desc_size * (SIZE_T)_ring_cursor;
 		_ring_cursor += alloc.DescriptorNum();
 		RecordDescriptorCopy(true);
+#if defined(_DEBUG)
+        if (_validation_statistics_enabled)
+        {
+            ++_validation_statistics._ring_allocations;
+            _validation_statistics._descriptor_copies += alloc.DescriptorNum();
+            _validation_statistics._copy_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
+        }
+#endif
 
 		if (alloc.DescriptorNum() == 1u)
 		{

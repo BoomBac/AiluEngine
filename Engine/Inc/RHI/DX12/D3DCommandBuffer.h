@@ -151,11 +151,17 @@ namespace Ailu
             void UavBarrier() final;
             void UavBarrier(const D3DResource &resource);
             void AliasingBarrier(const D3DResource &before, const D3DResource &after);
-            void RequireState(const D3DResource &resource, Render::EResourceState state,
+            AILU_API void RequireState(const D3DResource &resource, Render::EResourceState state,
                               u32 sub_res = Render::kTotalSubRes);
-            void RecordQueueTransition(const D3DResource &resource, Render::EResourceState before_state,
+            AILU_API void RecordQueueTransition(const D3DResource &resource, Render::EResourceState before_state,
                                         Render::EResourceState after_state, u32 sub_res);
             const D3DResourceStateTracker &StateTracker() const { return _state_tracker; }
+#if defined(_DEBUG)
+            void CaptureValidationBarriers(bool enabled) { _capture_validation_barriers = enabled; _validation_barriers.clear(); }
+            const Vector<D3D12_RESOURCE_BARRIER> &ValidationBarriers() const { return _validation_barriers; }
+            const std::array<u64, 3> &ValidationBarrierCounts() const { return _validation_barrier_counts; }
+            void FinishValidationRecording() { Close(); }
+#endif
             /// @brief 仅在命令缓冲完成后丢弃录制期间的资源引用。
             void ReleaseTrackedResources() final;
             /// @brief While a batch is open, barrier recording only appends to the internal cache.
@@ -554,9 +560,9 @@ namespace Ailu
             bool ProfilerStackEmpty() const { return _profiler_stack.empty(); }
 
         private:
-            void Close();
+            AILU_API void Close();
             void MarkSubmitted(u64 fence_value);
-            void FlushResourceBarriers();
+            AILU_API void FlushResourceBarriers();
 
         private:
             D3D12_COMMAND_LIST_TYPE _dx_cmd_type;
@@ -597,6 +603,12 @@ namespace Ailu
             Vector<ExternalGpuSignalRequest> _external_gpu_waits;
             // Reusable native barrier scratch buffer. Reserved up front so a batched submission never allocates.
             Vector<D3D12_RESOURCE_BARRIER> _barrier_cache;
+#if defined(_DEBUG)
+            bool _capture_validation_barriers = false;
+            Vector<D3D12_RESOURCE_BARRIER> _validation_barriers;
+            bool _validation_statistics_enabled = false;
+            std::array<u64, 3> _validation_barrier_counts{};
+#endif
             // UAV barriers may be the only reference when a dispatch is skipped; retain them until this buffer's fence completes.
             Vector<ComPtr<ID3D12Resource>> _barrier_resources;
             Vector<ComPtr<IUnknown>> _pipeline_objects;

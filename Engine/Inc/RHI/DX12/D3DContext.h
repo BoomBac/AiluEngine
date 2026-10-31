@@ -173,6 +173,33 @@ namespace Ailu::RHI::DX12
         f32 TotalGPUMemeryUsage() final;
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
+#if defined(_DEBUG)
+        // Exclusive Debug fixtures may gate this queue with a fence; ordinary submissions still use the context.
+        ID3D12CommandQueue *GetValidationQueue() const { return m_commandQueue.Get(); }
+        AILU_API GPUVisibleDescriptorAllocator *ValidationDescriptorAllocator();
+        struct ValidationStatistics
+        {
+            u64 _submits = 0u, _submitted_lists = 0u, _resource_list_touches = 0u;
+            u64 _state_entries = 0u, _peak_state_entries = 0u;
+            u64 _transition_count = 0u, _uav_count = 0u, _aliasing_count = 0u;
+            double _resolve_cpu_ms = 0.0, _submit_cpu_ms = 0.0;
+        };
+        void EnableValidationStatistics(bool enabled)
+        {
+            std::lock_guard lock(_command_submit_mtx);
+            _validation_statistics = {};
+            _validation_statistics._peak_state_entries = _queue_state_tracker.States().size();
+            _validation_statistics_enabled.store(enabled, std::memory_order_relaxed);
+        }
+        bool ValidationStatisticsEnabled() const { return _validation_statistics_enabled.load(std::memory_order_relaxed); }
+        ValidationStatistics ReadValidationStatistics()
+        {
+            std::lock_guard lock(_command_submit_mtx);
+            auto snapshot = _validation_statistics;
+            snapshot._state_entries = _queue_state_tracker.States().size();
+            return snapshot;
+        }
+#endif
         D3DPipelineCache *GetPipelineCache() { return _pipeline_cache.get(); }
         Render::PsoCompiler &GetPsoCompiler() { return *_pso_compiler; }
         bool IsAsyncPsoCompilationEnabled();
@@ -298,6 +325,10 @@ namespace Ailu::RHI::DX12
         WString _pix_capture_name;
         Scope<GpuCommandWorker> _cmd_worker;
         D3DQueueResourceStateTracker _queue_state_tracker;
+#if defined(_DEBUG)
+        std::atomic<bool> _validation_statistics_enabled{false};
+        ValidationStatistics _validation_statistics;
+#endif
         struct ExternalGpuLifetime
         {
             std::function<void()> _stop;

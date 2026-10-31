@@ -52,6 +52,11 @@ Graph 只接管当前 graph execution 所需的访问/状态语义，不默认�
 
 由 graph 描述创建并在 graph lifetime 内调度。
 
+`THashableResourcePool` uses a descriptor hash to choose a bucket, then compares the stored descriptor before reuse.
+`FrameResourceManager` keeps returned Buffer/Texture leases unavailable until the owning frame slot's submitted
+fence completes. CPU frame age cannot release an active lease. RenderGraph compares full descriptors when replacing
+a named transient resource; equal hashes alone do not establish resource compatibility.
+
 适合：
 
 - intermediate render target；

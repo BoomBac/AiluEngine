@@ -1153,6 +1153,13 @@ namespace Ailu::RHI::DX12
         return static_cast<u32>(_render_windows.size());
     }
 
+#if defined(_DEBUG)
+    GPUVisibleDescriptorAllocator *D3DContext::ValidationDescriptorAllocator()
+    {
+        return D3DDescriptorMgr::Get()._gpu_alloc;
+    }
+#endif
+
     void D3DContext::ExecuteCommandBuffer(Ref<CommandBuffer> &cmd)
     {
         SubmitParams params{cmd->Name()};
@@ -1226,6 +1233,9 @@ namespace Ailu::RHI::DX12
         {
             PROFILE_BLOCK_CPU("QueueResourceState")
             std::lock_guard submit_lock(_command_submit_mtx);
+#if defined(_DEBUG)
+            const auto validation_resolve_begin = ValidationStatisticsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+#endif
             D3DQueueResourceStateTracker planned_queue_states = _queue_state_tracker;
             for (D3DCommandBuffer *d3dcmd: d3d_cmds)
             {
@@ -1249,6 +1259,29 @@ namespace Ailu::RHI::DX12
                 }
                 native_cmds.emplace_back(d3dcmd->NativeCmdList());
             }
+#if defined(_DEBUG)
+            if (ValidationStatisticsEnabled())
+            {
+                ++_validation_statistics._submits;
+                _validation_statistics._submitted_lists += native_cmds.size();
+                _validation_statistics._resolve_cpu_ms += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - validation_resolve_begin).count();
+                const auto accumulate_validation = [&](const D3DCommandBuffer *recording)
+                {
+                    const auto &counts = recording->ValidationBarrierCounts();
+                    _validation_statistics._transition_count += counts[0];
+                    _validation_statistics._uav_count += counts[1];
+                    _validation_statistics._aliasing_count += counts[2];
+                };
+                for (const auto *recording : d3d_cmds)
+                {
+                    _validation_statistics._resource_list_touches += recording->StateTracker().States().size();
+                    accumulate_validation(recording);
+                }
+                for (const auto &recording : queue_state_cmds)
+                    accumulate_validation(static_cast<D3DCommandBuffer *>(recording.get()));
+            }
+#endif
             if (g_engine_config._enable_pix)
                 PIXBeginEvent(m_commandQueue.Get(), 0u, L"RHICommandBufferBatch");
             {
@@ -1271,6 +1304,14 @@ namespace Ailu::RHI::DX12
                 _queue_state_tracker.CommitFinalStates(d3dcmd->StateTracker());
             if (g_engine_config._enable_pix)
                 PIXEndEvent(m_commandQueue.Get());
+#if defined(_DEBUG)
+            if (ValidationStatisticsEnabled())
+            {
+                _validation_statistics._peak_state_entries = std::max<u64>(_validation_statistics._peak_state_entries, _queue_state_tracker.States().size());
+                _validation_statistics._submit_cpu_ms += std::chrono::duration<double, std::milli>(
+                    std::chrono::high_resolution_clock::now() - submit_begin_time).count();
+            }
+#endif
         }
         auto submit_end_time = std::chrono::high_resolution_clock::now();
         auto &stats = d3d_cmds.front()->RecordingContext().RenderingStatesData();

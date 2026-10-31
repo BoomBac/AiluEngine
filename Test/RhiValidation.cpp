@@ -1,0 +1,367 @@
+#include "Framework/Common/Application.h"
+#include "Framework/Common/CrashHandler.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/Profiler.h"
+#include "RHI/DX12/D3DContext.h"
+#include "Render/CommandBuffer.h"
+#include "Render/FrameResource.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
+#include "Render/RenderGraph/RenderGraph.h"
+#include "Render/RenderingData.h"
+#include "Render/Shader.h"
+#include "RhiDescriptorValidation.h"
+#include "RhiFramePoolValidation.h"
+#include "RhiPerformanceValidation.h"
+#include "RhiSubmissionStress.h"
+#include <atomic>
+#include <chrono>
+#include <d3d12sdklayers.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+using namespace Ailu;
+using namespace Ailu::Render;
+namespace
+{
+    void Require(bool condition, const char *message)
+    {
+        if (!condition) throw std::runtime_error(message);
+    }
+
+    struct Options
+    {
+        std::wstring _case;
+        std::filesystem::path _output;
+        u32 _seed = 17u;
+        u32 _iterations = 12u;
+        u32 _warmup = 30u;
+        bool _gbv = false;
+        bool _statistics = true;
+    };
+
+    Options ParseOptions(int argc, wchar_t **argv)
+    {
+        Options options;
+        for (int index = 1; index < argc; ++index)
+        {
+            const std::wstring argument(argv[index]);
+            if (argument == L"--no-statistics")
+            {
+                options._statistics = false;
+                continue;
+            }
+            if (argument == L"--gbv")
+            {
+                options._gbv = true;
+                continue;
+            }
+            Require(index + 1 < argc, "Option requires a value");
+            const std::wstring value(argv[++index]);
+            if (argument == L"--case") options._case = value;
+            else if (argument == L"--output")
+                options._output = value;
+            else if (argument == L"--seed" || argument == L"--iterations" || argument == L"--warmup")
+            {
+                size_t parsed = 0u;
+                const auto number = std::stoul(value, &parsed);
+                Require(parsed == value.size() && number <= UINT32_MAX && value.front() != L'-', "Invalid integer");
+                if (argument == L"--seed") options._seed = static_cast<u32>(number);
+                else if (argument == L"--warmup")
+                    options._warmup = static_cast<u32>(number);
+                else
+                    options._iterations = static_cast<u32>(number);
+            }
+            else
+                throw std::runtime_error("Unknown option");
+        }
+        Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" || options._case == L"BASE-01" ||
+                        options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
+                        options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
+                        options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE",
+                "Unknown case");
+        Require(!options._output.empty() && options._iterations > 0u && options._iterations <= 10000u, "Invalid output/iterations");
+        Require(options._warmup <= 10000u, "Warmup exceeds 10000 frames");
+        if (options._case >= L"BASE-02" && options._case <= L"BASE-05")
+            Require(options._iterations == 1u, "State/descriptor risk probes require --iterations 1; repeat them in fresh processes");
+        options._output = std::filesystem::absolute(options._output);
+        Require(!std::filesystem::exists(options._output), "Use a fresh output directory");
+        return options;
+    }
+
+    // The context drains ID3D12InfoQueue every frame. A callback retains errors from the entire run, including teardown.
+    struct ValidationLog
+    {
+        std::atomic<u32> _errors{0u};
+        std::mutex _mutex;
+        std::ofstream _stream;
+
+        static void CALLBACK OnMessage(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void *context)
+        {
+            auto &log = *static_cast<ValidationLog *>(context);
+            if (severity <= D3D12_MESSAGE_SEVERITY_ERROR) ++log._errors;
+            std::lock_guard lock(log._mutex);
+            log._stream << static_cast<u32>(severity) << ',' << id << ',' << description << '\n' << std::flush;
+        }
+    };
+
+    class ValidationApplication final : public Application
+    {
+    public:
+        using Application::BeginFrame;
+        using Application::EndFrame;
+    };
+
+    void WaitForCapture(ImageCaptureSessionId session)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (;;)
+        {
+            ImageCaptureService::Tick();
+            const auto status = ImageCaptureService::GetStatus(session);
+            if (status._state == EImageCaptureState::kFailed) throw std::runtime_error(status._error);
+            if (status._state == EImageCaptureState::kCompleted)
+            {
+                Require(status._completed_frame_count == 1u, "Capture count mismatch");
+                return;
+            }
+            Require(std::chrono::steady_clock::now() < deadline, "Capture timed out");
+            std::this_thread::yield();
+        }
+    }
+
+    void RunGraph(ValidationApplication &app, const Options &options)
+    {
+        auto &context = GraphicsContext::Get();
+        auto shader = ComputeShader::Create((std::filesystem::path(Application::GetWorkingPath()) / "RhiValidation.hlsl").wstring());
+        Require(shader && shader->Compile(EShaderCompilePolicy::kForceCompile), "Fixture shader compilation failed");
+        const auto fill = shader->FindKernel("Fill"), consume = shader->FindKernel("Consume");
+        Require(shader->IsKernelValid(fill) && shader->IsKernelValid(consume), "Fixture kernel missing");
+        std::ofstream observations(options._output / "observations.csv");
+        observations << "iteration,engine_frame,width,height,seed,passes,resources,source_id,output_id,submitted,completed,frame_wall_ms\n";
+        RDG::RenderGraph graph;
+        for (u32 iteration = 0u; iteration < options._iterations; ++iteration)
+        {
+            const auto started = std::chrono::steady_clock::now();
+            app.BeginFrame();
+            const bool alternate = options._case == L"RESIZE-CHURN" && ((iteration + options._seed) & 1u) != 0u;
+            const u16 width = alternate ? 127u : 63u, height = alternate ? 65u : 33u;
+            if (options._case == L"RESIZE-CHURN")
+            {
+                // Apply at the same safe boundary as RenderPipeline, after the preceding frame's command drain.
+                context.ResizeSwapChain(app.GetWindow().GetNativeWindowPtr(), width, height);
+                context.ApplyPendingSwapChainResizes();
+                auto *backbuffer = RenderTexture::WindowBackBuffer(&app.GetWindow());
+                Require(backbuffer && backbuffer->Width() == width && backbuffer->Height() == height, "Swapchain resize did not apply");
+                const auto native_desc = backbuffer->NativeResource().As<ID3D12Resource>()->GetDesc();
+                Require(native_desc.Width == width && native_desc.Height == height, "Native backbuffer size mismatch");
+            }
+            FrameResourceManager::Get().NewFrame();
+            // Zero is the existing RG invalid handle; keep the tested handles nonzero on the first graph.
+            graph.CreateResource(TextureDesc(1u, 1u, ERenderTargetFormat::kRGBAFloat), "Reserved");
+            TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);
+            texture_desc._is_random_access = true;
+            texture_desc._is_linear = true;
+            auto source = graph.CreateResource(texture_desc, "RhiBaselineSource");
+            auto output = graph.CreateResource(texture_desc, "RhiBaselineOutput");
+            graph.AddPass(
+                    "RhiBaselineFill", RDG::PassDesc(RDG::EPassType::kCompute),
+                    [&](RDG::RenderGraphBuilder &builder) { source = builder.Write(source, EResourceUsage::kWriteUAV); },
+                    [&, source, width, height, iteration](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                    {
+                        shader->SetInt("_Width", width);
+                        shader->SetInt("_Height", height);
+                        shader->SetInt("_Seed", static_cast<i32>(options._seed % 251u));
+                        shader->SetInt("_Iteration", iteration);
+                        shader->SetTexture(fill, "_Output", pass_graph.Resolve<Texture>(source));
+                        cmd->Dispatch(shader.get(), fill, (width + 7u) / 8u, (height + 7u) / 8u, 1u);
+                    });
+            graph.AddPass(
+                    "RhiBaselineConsume", RDG::PassDesc(RDG::EPassType::kCompute),
+                    [&](RDG::RenderGraphBuilder &builder)
+                    {
+                        builder.Read(source, EResourceUsage::kReadSRV);
+                        output = builder.Write(output, EResourceUsage::kWriteUAV);
+                    },
+                    [&, source, output, width, height](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                    {
+                        shader->SetTexture(consume, "_Input", pass_graph.Resolve<Texture>(source));
+                        shader->SetTexture(consume, "_Output", pass_graph.Resolve<Texture>(output));
+                        cmd->Dispatch(shader.get(), consume, (width + 7u) / 8u, (height + 7u) / 8u, 1u);
+                    });
+            ImageCaptureSessionId session = 0u;
+            graph.AddPass(
+                    "RhiBaselineReadback", RDG::PassDesc(RDG::EPassType::kCopy),
+                    [output](RDG::RenderGraphBuilder &builder) { builder.Read(output, EResourceUsage::kCopySrc); },
+                    [&, output, iteration](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                    {
+                        ImageCaptureSequenceDesc capture;
+                        capture._output_directory = (options._output / std::format("frame_{:04}", iteration)).wstring();
+                        capture._file_prefix = "rg_uav";
+                        session = ImageCaptureService::CaptureOnce(*cmd, pass_graph.Resolve<Texture>(output), {}, capture);
+                        Require(session != 0u, "Capture request failed");
+                    });
+            Require(graph.Compile(), "RenderGraph compile failed");
+            const auto stats = graph.GetCompileStats();
+            Require(stats._compiled_pass_count == 3u, "Unexpected compiled pass count");
+            RenderingData data{};
+            data._width = width;
+            data._height = height;
+            graph.Execute(context, data);
+            // Drain all recorded pass packets while graph and shader owners are still alive. No ImGui/Renderer entry is needed.
+            context.EndFrame();
+            const u64 submitted = context.GetFenceValueCPU();
+            context.WaitForFence(submitted);
+            Require(context.GetFenceValueGPU() >= submitted, "Submission fence did not complete");
+            WaitForCapture(session);
+            auto *source_texture = graph.Resolve<Texture>(source);
+            auto *output_texture = graph.Resolve<Texture>(output);
+            Require(source_texture && output_texture && source_texture != output_texture, "Pool aliased active resources");
+            Require(source_texture->Width() == width && output_texture->Height() == height, "Pooled texture size mismatch");
+            const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            observations << iteration << ',' << context.GetFrameCount() - 1u << ',' << width << ',' << height << ',' << options._seed << ','
+                         << stats._compiled_pass_count << ',' << stats._resource_count << ',' << source_texture->ID() << ',' << output_texture->ID() << ','
+                         << submitted << ',' << context.GetFenceValueGPU() << ',' << elapsed << '\n'
+                         << std::flush;
+            graph.EndFrame();
+            FrameResourceManager::Get().FrameCleanup();
+            app.EndFrame();
+        }
+        context.WaitForGpu();
+    }
+}// namespace
+
+int wmain(int argc, wchar_t **argv)
+{
+#if !defined(_DEBUG)
+    std::cerr << "RhiValidation requires a Debug build.\n";
+    return 2;
+#endif
+    if (argc == 2 && std::wstring(argv[1]) == L"--help")
+    {
+        std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
+                     "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
+                     "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
+        return 0;
+    }
+    Options options;
+    try
+    {
+        options = ParseOptions(argc, argv);
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << error.what() << '\n';
+        return 2;
+    }
+    std::filesystem::create_directories(options._output);
+    std::filesystem::current_path(options._output);
+    const auto project = options._output / "RhiValidation.ailuproject", config = options._output / "EngineConfig.json";
+    std::ofstream(project) << R"({"_file_version":1,"_project_name":"RHI Validation","_project_guid":"68625c12-eec4-4afc-a5d3-5861b4c0b00b"})";
+    std::ofstream(config) << R"({"None":0,"Default":1,"ShadowCaster":2,"All":4294967295,
+        "isMultiThreadRender":false,"enable_graphics_job":false,"_enable_d3d12_debug_layer":true,
+        "_enable_rdc":false,"_enable_pix":false})";
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    LogMgr::Init();
+    pow2::Assert::SetLoggingHandler();
+    InstallCrashHandler();
+    Application::SetEngineConfigPath(config.wstring());
+    ValidationApplication app;
+    ValidationLog validation;
+    validation._stream.open(options._output / "debug_messages.log");
+    Microsoft::WRL::ComPtr<ID3D12InfoQueue1> info_queue;
+    DWORD callback_cookie = 0u;
+    bool initialized = false, callback_registered = false, failed = false, expected_failure = false;
+    try
+    {
+        Microsoft::WRL::ComPtr<ID3D12Debug> debug;
+        Require(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))), "D3D12 debug layer unavailable");
+        debug->EnableDebugLayer();
+        if (options._gbv)
+        {
+            Microsoft::WRL::ComPtr<ID3D12Debug1> debug1;
+            Require(SUCCEEDED(debug.As(&debug1)), "GPU based validation unavailable");
+            debug1->SetEnableGPUBasedValidation(TRUE);
+        }
+        ApplicationInitContext init;
+        init._project_file_path = project.wstring();
+        init._enable_audio = false;
+        init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+        const auto engine_resources = options._output / "Engine/Res";
+        std::filesystem::create_directories(options._output / "Engine/Inc/Render");
+        std::filesystem::copy_file(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Inc/Render/ShaderInterop.h",
+                                   options._output / "Engine/Inc/Render/ShaderInterop.h");
+        std::filesystem::copy(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Res", engine_resources, std::filesystem::copy_options::recursive);
+        init._runtime_engine_root = engine_resources.wstring();
+        ApplicationDesc desc;
+        desc._window_width = desc._gameview_width = 64u;
+        desc._window_height = desc._gameview_height = 64u;
+        Require(app.Initialize(desc, init) == 0, "Application initialization failed");
+        initialized = true;
+        Profiler::Initialize();
+        app.SetMultiThreadRendering(false);
+        auto *device = static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).GetDevice();
+        Require(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&info_queue))), "D3D12 validation callback unavailable");
+        info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, false);
+        info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, false);
+        Require(SUCCEEDED(info_queue->RegisterMessageCallback(ValidationLog::OnMessage, D3D12_MESSAGE_CALLBACK_FLAG_NONE, &validation, &callback_cookie)),
+                "D3D12 callback registration failed");
+        callback_registered = true;
+        if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
+        else if (options._case == L"BASE-01")
+            Tests::RunSubmissionBaseline(options._seed, options._iterations, options._output);
+        else if (options._case == L"BASE-02" || options._case == L"BASE-03")
+            Tests::RunStateBaseline(options._case == L"BASE-03", options._output);
+        else if (options._case == L"BASE-04" || options._case == L"BASE-05")
+            Tests::RunDescriptorBaseline(options._case == L"BASE-05", options._seed, options._output);
+        else if (options._case == L"BASE-06" || options._case == L"BASE-07")
+            Tests::RunStateChurn(options._case == L"BASE-07", options._iterations, options._output);
+        else if (options._case == L"BASE-08")
+            Tests::RunAsyncResize(options._iterations, options._output);
+        else if (options._case == L"CREATE-SCENES")
+            Tests::CreatePerformanceScenes(options._output);
+        else if (options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE")
+            Tests::RunComputePerformance(
+                    options._seed, options._iterations, options._warmup, options._statistics, options._case == L"PERF-RESIZE", options._output,
+                    [&] { app.BeginFrame(); }, [&] { app.EndFrame(); });
+        else
+            RunGraph(app, options);
+    }
+    catch (const Tests::BaselineExpectedFailure &finding)
+    {
+        std::cerr << finding.what() << '\n';
+        std::ofstream(options._output / "finding.txt") << finding.what() << '\n';
+        expected_failure = true;
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << error.what() << '\n';
+        std::ofstream(options._output / "failure.txt") << error.what() << '\n';
+        failed = true;
+    }
+    if (initialized)
+    {
+        // Also drain initialization/exception-path packets before CommandPool is destroyed by Application::Finalize.
+        GraphicsContext::Get().EndFrame();
+        GraphicsContext::Get().WaitForGpu();
+        app.Finalize();
+    }
+    if (callback_registered) info_queue->UnregisterMessageCallback(callback_cookie);
+    failed |= validation._errors.load() != 0u;
+    std::string case_name;
+    for (const auto character: options._case) case_name.push_back(static_cast<char>(character));
+    const char *status = failed                                                         ? "FAIL"
+                         : expected_failure                                             ? "EXPECTED_FAIL"
+                         : (options._case == L"BASE-06" || options._case == L"BASE-07") ? "BASELINE"
+                                                                                        : "PASS";
+    std::ofstream(options._output / "result.json") << "{\"case_id\":\"" << case_name << "\",\"status\":\"" << status << "\",\"seed\":" << options._seed
+                                                   << ",\"iterations\":" << options._iterations
+                                                   << ",\"build_config\":\"Debug\",\"validation\":{\"debug_layer\":true,\"gpu_based_validation\":"
+                                                   << (options._gbv ? "true" : "false") << ",\"errors\":" << validation._errors.load() << "}}\n";
+    std::cout << "RhiValidation " << status << " errors=" << validation._errors.load() << '\n';
+    return failed ? 1 : expected_failure ? 3 : 0;
+}

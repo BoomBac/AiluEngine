@@ -13,6 +13,7 @@ namespace Ailu::RHI::DX12
     {
     public:
         using StateMap = std::unordered_map<ResourceStateId, ResourceState, ResourceStateIdHash>;
+        const StateMap &States() const { return _states; }
 
         bool ResolveInitialBarriers(D3DCommandBuffer &command_buffer,
                                      const D3DResourceStateTracker &command_state_tracker);
