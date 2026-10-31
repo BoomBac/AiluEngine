@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-10-31 · v1 · **状态**：实施中；M0 PASSED，M1 IN_PROGRESS；验收与提交见 `progress.md`
+> **版本**：2026-10-31 · v1 · **状态**：实施中；M0、M1 PASSED，M2 待启动；验收与提交见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -45,6 +45,7 @@
 12. **交付可恢复**：每次进度更新当前子任务、具体文件、命令、结果、Commit、Known Follow-ups；单个阶段失败，留在该阶段修复。
 13. **构建验证**：按仓库规则使用 `cmake --build --preset build-debug`。后续修改不要求 Release 构建或 Release 测试，Release 结果不作为阶段验收门禁；仍须完成当前 Milestone 规定的适用测试和运行回归。
 14. **Profiler 配置**：按用户 2026-10-31 最新要求，Debug preset 保持 `AILU_ENABLE_ENGINE_PROFILER=ON`，不再在采样后切 OFF 重编译；取代 D012 的恢复 OFF 要求。每组统计关闭对照仍通过运行时 `-NoStatistics` 执行，不切换编译配置。
+15. **M1 验收例外**：用户在复测说明后明确同意标记通过，性能留待后续优化（D027）。M1 以功能验证通过、剩余性能/进程内存指标接受延期的方式关闭；原冻结阈值、比较 FAIL 和环境限制保留。此例外仅适用于 M1，不自动取消后续阶段门禁。
 
 ## Baseline（规划时静态源码审查，非当前执行状态）
 
@@ -111,7 +112,7 @@
 
 ## Current Milestone
 
-`M1 — Descriptor Lifetime Safety — IN_PROGRESS`。M0 已验收关闭（实现提交 `9b614a91`）；当前子任务与证据只在 `progress.md` 维护，M2–M15 不执行。
+`M1 — Descriptor Lifetime Safety — PASSED`（实现 `e7daecd3`；用户接受性能延期，D027）。M0 已验收关闭（实现 `9b614a91`）；本轮只完成 M1 验收记录，M2 尚未开始。下一次实施从 `progress.md` 的 Next Step 恢复，届时仅加载 M2 文件及其依赖。
 
 ## Progress
 

@@ -1,20 +1,20 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0**：PASSED · **当前阶段**：M1 / 功能回归与性能修正
+> **计划状态**：IN_PROGRESS · **M0 / M1**：PASSED · **下一阶段**：M2 / 待启动
 
 ## Current Milestone
 
-- Milestone：`M1 — Descriptor Lifetime Safety — IN_PROGRESS`。M0 已验收关闭；M2–M15 不执行。
-- Current Subtask：当前 `e7daecd3` 的四组性能复测完成，正式矩阵 `performance-retest-2155/formal-stable` 共16轮运行/图像分析全部 PASS，8轮 Editor 前台/截图通过；冻结性能比较 FAIL。descriptor CPU：Empty 0.12920>0.08825、3D 0.14020>0.09000，Compute 0.05115≤0.05130、Resize 0.05235≤0.05320ms；四组总 CPU/GPU queue 和两场景真实 CPU profiler 均在原界内。另有9项进程内存门禁失败，详见本次 Validation。同机 M0 Compute 3轮也复现 RSS 漂移，但 M1 private commit 比本次 M0 中位数多约73.16MiB，不能全部归于环境。profiler 保持 ON，9个文件恢复通过，无遗留测试进程。本轮只复测及更新配置/文档，未改RHI实现，未进入M2。
-- Implementation Commit/Branch：当前优化检查点 `e7daecd3` / `master`（M1仍未验收）；共享 cache/bindless/producer/ImGui 功能检查点 `1253e555`（性能未通过）；Ring 初版 `d872917e` / `master`；M1 起点 `cbc0d7ed`，初始主工作树干净；M0 实现 `9b614a91`。
-- Status：`IN_PROGRESS`，禁止开始 M2。性能复测已完成，最终前台与图像证据已补齐；剩余是 Editor descriptor CPU 和内存门禁的定位/修正。copy/hit 为 Empty 57/75、3D 61/110、Compute/Resize 3/126，wrap及正常压力overflow均为0。profiler 按 D025 保持 ON；Release 按 D007 不执行，不再为恢复 OFF 重建/复测；冻结门限不变。
+- Milestone：`M1 — Descriptor Lifetime Safety — PASSED`。用户明确接受剩余性能指标延期优化（D027）；下一阶段为M2，尚未启动。
+- Current Subtask：M1已按用户指示验收关闭。实现 `e7daecd3` 的功能/GBV、50k模型、完整Debug、16轮运行/图像、8轮Editor前台及9文件恢复证据齐全；原冻结性能比较仍FAIL，Editor descriptor CPU与进程内存差异作为已接受follow-up保留，未改写实测结果。profiler保持ON。本轮只更新验收文档，不改源码、不重复构建或启动M2。
+- Implementation Commit/Branch：M1验收实现 `e7daecd3` / `master`；性能复测与profiler配置记录 `7fab1c08`；共享cache/bindless/producer/ImGui历史检查点 `1253e555`；Ring初版 `d872917e`；M1起点 `cbc0d7ed`；M0实现 `9b614a91`。
+- Status：`PASSED（功能通过，剩余性能指标按用户决定接受延期）`。阶段验收与原性能比较分开记录：Empty/3D descriptor CPU仍为0.12920/0.14020ms，9项进程内存仍超原界；Compute/Resize descriptor CPU及四组总CPU/GPU queue通过。D027只关闭M1性能阻塞，不修改冻结值、不宣称性能问题已修复，不豁免后续阶段正确性门禁。profiler按D025保持ON，Release按D007不执行。
 
 ## Progress
 
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
-| M1 Descriptor lifetime | IN_PROGRESS | 功能/模型/核心GBV通过；本次16轮运行/图像及8轮前台通过；profiler保持ON、9文件恢复；Editor descriptor CPU/内存门禁未过 | `d872917e`、`1253e555`、`e7daecd3` |
+| M1 Descriptor lifetime | PASSED | 功能/模型/核心GBV、完整Debug、16轮运行/图像及8轮前台通过；9文件恢复；用户接受剩余性能延期（D027），原FAIL保留，profiler保持ON | `d872917e`、`1253e555`、`e7daecd3` |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
@@ -35,8 +35,8 @@
 - [x] T1.1：`descriptor-callsite-audit.md`，八槽模型和独立 bitmap oracle；M0 RED 重放。
 - [x] T1.2：Dynamic Ring owner/cache/reservation + submit/cancel/failed Signal + DESC-01/02/03/04/07/08；独立构建与提交。
 - [x] T1.3：Bindless 不可变写入、rename、保守 recording users/Fence 退役、原生资源保活与 DESC-05/06；独立构建与提交。
-- [ ] T1.4：Debug/GBV、真实 Buffer/Texture、Worker Stop、Editor/ImGui、resize、10k 压力与四组性能对比；默认配置/布局恢复。
-- [ ] 全部 Acceptance Criteria 通过、阶段提交及证据闭环。当前禁止开始 M2。
+- [x] T1.4：Debug/GBV、真实Buffer/Texture、Worker Stop、Editor/ImGui、resize、10k压力与四组性能对比已完成；9文件恢复，profiler按用户要求保持ON。性能剩余项按D027接受延期。
+- [x] 功能Acceptance Criteria通过，性能项按用户明确例外完成验收；实现已提交、证据闭环，M1 PASSED。本轮未开始M2。
 
 ### M0 Checklist（已关闭的历史）
 
@@ -61,6 +61,7 @@
 
 | ID | 日期 | 决策 | 原因 |
 |---|---|---|---|
+| D027 | 2026-10-31 | 用户明确指示“可以标记通过，性能我之后再进行优化”；M1标记PASSED，剩余descriptor CPU与进程内存性能指标转为已接受follow-up | 功能/模型/GBV/Debug/运行与图像证据已通过；原性能比较FAIL、阈值、环境限制及未解释内存差异保留。只豁免M1剩余性能门禁，不改写实测数据、不开始M2、不取消后续正确性验证 |
 | D025 | 2026-10-31 | 用户要求复测性能且 profiler 保持开启；Debug preset 显式 ON，采样后不再切 OFF 重建 | 取代 D012 的恢复 OFF 要求及 D024 的临时收尾配置；每组运行时关闭统计对照保留，冻结阈值和阶段门禁不变 |
 | D026 | 2026-10-31 | 本次 Editor 复测在任务专属 F 盘目录复用固定 executable 路径，逐轮复制独立项目并重置同一 shader seed；仅修改任务产物中的 runner | 每轮新 executable 路径触发 editor.exe 防火墙询问并挡住前台。已核实并点击取消，不授予网络权限；原第三轮失败与中断期间异常退出单独保留，不计有效样本。前两轮通过证据原样复用 |
 | D015 | 2026-10-31 | M1 采用 CommandList-local cache 和 allocation-front owner retirement；pending front 可保守阻塞后方已完成空间 | 分配与提交顺序可以相反；显式 CapacityExceeded 比覆盖或隐式 Heap 切换安全 |
@@ -262,11 +263,15 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 - 环境范围：前置/中途GPU抽查约2–5%，此前League游戏未运行，正式Editor各轮前台/截图通过；但最终前台已切为Unity，3个Unity进程自11:51/11:55即存在，早于本轮采样。没有逐帧记录其GPU占用，不能声称完全隔离了其他3D应用，也不能将同机M0顺序对照的差值全部归因于M1。最终23:07后GPU抽查为25%，并非正式样本；不操作用户Unity、不为凑过线继续重跑。进程记录见 `final-runtime-state.json`、`environment-limitations.json`。
 - 最终恢复：`final-restoration-check.json` 的9文件哈希全部等于测试前精确快照；`final-profiler-state.txt` 为ON；Editor/RhiValidation无遗留进程。未新跑Release、未进入M2。本次没有RHI实现改动，因此没有重复此前已通过的四项GBV；不能把本次性能测试当作新增GBV覆盖。
 
+### M1 用户验收关闭（D027）
+
+- 用户在性能结果与主要耗时说明后明确指示“可以标记通过，性能我之后再进行优化”。M1状态改为PASSED，剩余性能/进程内存指标接受延期，原实测FAIL与阈值保持原样。
+- 关闭前复核：`direct-functional-suite.json` 中DESC-RING/BINDLESS/WORKER/IMGUI四项runtime与analysis均为0；本次50k模型、完整Debug、16轮运行/图像、8轮前台及9文件恢复证据仍有效，profiler为ON。实现未改变，无需重复编译或运行GPU测试；本次验证仅检查文档状态、证据引用与git diff。
+- 交付：实现 `e7daecd3`，复测/配置记录 `7fab1c08`；README、当前milestone和本进度表同步标记M1 PASSED。M2保持TODO，本轮不实施。剩余项移至Known Follow-ups，整个M0–M15计划仍在active目录。
+
 ## Blockers
 
-- M1正式性能比较仍FAIL：本次无此前游戏负载且8轮Editor前台通过，Empty/3D的descriptor CPU仍超原界；四组总CPU/GPU、两场景Application::Render、Compute/Resize descriptor CPU通过，不据部分PASS宣称整个阶段PASSED。
-- 进程内存共9项超原界。同机原M0 Compute也复现RSS/peak漂移，但M1 private commit比同机M0中位数多73.16MiB，尚未解释。保留原界与FAIL，不清理全局驱动缓存、不把全部差异归因于环境或直接判为泄漏。
-- 完整正式16轮/最终前台已补齐，不再列为待运行。profiler按用户要求保持ON，恢复OFF及OFF GPU重建不再是门禁；9文件恢复通过。M2不执行。
+- M1无剩余阶段阻塞：功能验收已有通过证据，原剩余性能/内存门禁由用户明确接受延期（D027）。原比较仍FAIL，未声称成本或内存差异已修复；详见Known Follow-ups。profiler保持ON，M2尚未启动。
 
 - 原始源码 Release 基线未采集；按 D007 不再构成 M0 阻塞。修改后 Release 构建已通过，但不能冒充原始基线。
 - M0 无剩余实现、验证或提交阻塞。
@@ -275,12 +280,11 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. 当前复测已完成，先读取 `performance-retest-2155/retest-summary.json` 与 `formal-stable/performance-comparison.json`；不因旧的前台/默认OFF待办直接重跑全部测试。
-2. 定位Empty/3D descriptor CPU残余成本，结合实际调用和scope分析；copy/hit与wrap已恢复，不能再仅靠减少copy次数推断成本，也不能削弱recording owner/Fence安全协议或放宽冻结门限。
-3. 定位Compute private commit相对同机M0多73.16MiB的来源，区分固定元数据/缓存、原生资源保留和随轮次增长；当前3轮快照不是泄漏判据。RSS/peak已有同机M0漂移证据，仍保留原FAIL和原阈值。
-4. Debug preset与缓存保持 **profiler ON**，不切OFF。当前可复用 `performance-retest-2155/source-runtime`；Editor重放可沿用任务专属固定路径runner，逐轮恢复同一cache seed，输出使用新F目录，不覆盖已保存证据。
-5. 只有实现发生变化或新的定位结果需要验证时，执行适用的最小模型/GBV、build-debug，再重测受影响性能；最终所有Acceptance Criteria通过后才能标M1 PASSED。源码检查点仍 `e7daecd3`，M2未开始。
-6. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\performance-retest-2155\`。最终ON和9文件哈希见本目录 `final-profiler-state.txt`、`final-restoration-check.json`；同机M0诊断在 `same-host-m0-comparison.json`。
+1. M1已按D027验收关闭，不再因旧性能FAIL、前台或恢复OFF记录重复本阶段；本轮停止于M1关闭，不同时开始M2。
+2. 下一次实施仅执行M2：先读README、本progress及 `m2-resource-state-correctness.md`，再读其明确依赖的契约、相关architecture与实际源码；从BASE-03已保留的逻辑oracle失败建立当前基线，不提前实施M3或其他阶段。
+3. Debug preset与缓存保持 **profiler ON**，不切OFF；按build-debug及M2适用的最小测试/GBV验证新改动。D027仅接受M1剩余性能，不自动取消M2正确性与验证要求。
+4. M1性能优化由用户后续安排，入口为下方Known Follow-ups和 `performance-retest-2155/retest-summary.json`，不将其继续列为推进M2的前置阻塞。
+5. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\performance-retest-2155\`。原比较为 `formal-stable/performance-comparison.json/.csv`，最终ON/9文件恢复及同机M0对照均保留，后续验证使用新F目录，不覆盖旧证据。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -291,7 +295,9 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 ## Known Follow-ups
 
 - Vulkan 后端、完全通用的内存绑定/别名、Enhanced Barrier 优化目前都不阻塞本轮。
-- M1：BASE-04 Ring 回绕覆盖 submitted A 与 recording-owned B；BASE-05 SRV/UAV 槽过早复用，GPU 读取替换值 117，并错误写入替换 UAV。要求后续无覆盖/提前复用且读回原值 17；不能仅以 Debug Layer 无错误验收。
+- M1历史输入已修复：BASE-04 Ring覆盖与BASE-05 SRV/UAV过早复用由owner/Fence协议、不可变copy与rename处理，直接GBV/独立读回和50k模型已通过；原RED证据继续保留，不再当作未修复阻塞。
+- M1接受延期的CPU优化（D027）：Empty/3D descriptor CPU为0.12920/0.14020ms，原界0.08825/0.09000ms；相对M0实测中位数各增加0.05080/0.05385ms。`GetOrCopy`计时包含缓存命中Retain及miss的Reserve/Copy路径，未拆分其占比，外层锁等待不在该计时内；copy/hit未膨胀。后续按调用与分项计时定位，不削弱生命周期安全。
+- M1接受延期的内存调查（D027）：原比较有9项RSS/peak/private commit超界；同机M0也复现RSS漂移，但Compute private commit的M1中位数比同机M0高73.16MiB，来源未定。保留原FAIL、阈值及Unity后台/顺序采样限制，不将快照差异直接判为泄漏或全部归于环境；由用户后续安排优化。
 - M2：BASE-03 GenericRead(2755) 兼容请求 PixelSRV(128) 后 Commit 缩窄，下一 List Barrier 前态错误；后续必须消除两处独立 oracle 不匹配。
 - M3：BASE-06/07 的历史状态条目增长与全表复制耗时；以固定 active/touched、真实 Fence 与 CPU submit 样本比较，不以 capture 墙钟判断。
 - TAA 旧入口的 ImGui 多线程→单线程模式切换 callback 初始化问题；OIDN shutdown 在 CommandPool 已销毁后仍析构残留 CommandGroup 的问题（M4 输入）。M0 保留失败证据且未修改策略；M1 为准备期 owner 增加了 Stop 队列 drain，触及 OIDN shutdown 的相邻清理面，但未重跑该旧入口，不宣称其已修复。
@@ -300,7 +306,7 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 ## Outcomes
 
 M1生命周期实现检查点仍为 `e7daecd3`。本次profiler ON的完整Debug与50k模型通过，四组共16轮运行/图像分析全部PASS，8轮Editor前台与实际Empty/3D画面对照通过，9文件精确恢复，无遗留测试进程；profiler按用户要求保持ON，不再来回切换重编译。
-冻结性能比较仍FAIL：Editor两场景descriptor CPU和9项进程内存指标未过，Compute/Resize descriptor CPU与四组总CPU/GPU queue通过。同机原M0也复现RSS漂移，但M1额外73.16MiB private commit仍需定位；不更新原门限、不把当前结果称为普通异步性能提升或全引擎无泄漏。**M1保持IN_PROGRESS，M2未开始。**
+**M1 PASSED**：用户明确接受剩余性能指标延期优化（D027），阶段验收关闭。原性能比较仍FAIL，Editor descriptor CPU和9项进程内存问题已列为Known Follow-ups；没有更新原门限，也不声称性能回退或内存差异已修复。Compute/Resize descriptor CPU与四组总CPU/GPU queue通过。M2尚未开始，下一次实施再单独启动M2。
 
 ### M0 已关闭阶段的历史结果
 
@@ -313,4 +319,4 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-每次只读 `README.md`、`progress.md`、当前里程碑和其链接的契约文件；按 Current Subtask 的下一条执行。阶段未 PASS 不进入下一阶段。更新当前 HEAD、变更文件、测试命令及结果、Next Step，不重复审阅其他阶段。
+每次先读 `README.md`、`progress.md`；M1已按D027验收关闭，下一次实施只加载M2及其明确依赖，不重开M1性能优化。新阶段未PASS不进入下一阶段；记录HEAD、变更、验证与Next Step。M1原性能FAIL和已接受follow-up仍保留，profiler保持ON。

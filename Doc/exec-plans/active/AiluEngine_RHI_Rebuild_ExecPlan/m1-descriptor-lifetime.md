@@ -2,7 +2,7 @@
 
 # M1 — Descriptor Lifetime Safety (Dynamic Ring + Bindless)
 
-**Status:** IN_PROGRESS　**Prerequisite:** M0 PASSED　**Exit gate:** 全面消除 Descriptor 使用期间提前覆盖或复用的可能性，并有小容量压力测试证明。
+**Status:** PASSED（用户接受剩余性能指标延期优化，D027；原性能比较仍为 FAIL）　**Prerequisite:** M0 PASSED　**Exit gate:** 全面消除 Descriptor 使用期间提前覆盖或复用的可能性，并有小容量压力测试证明。
 
 ## Purpose
 
@@ -219,24 +219,24 @@ Free -> Active -> RetirePending -> Free
 ## Acceptance Criteria
 
 - [x] 每种 Descriptor GPU 使用调用点均已标记并纳入协议；不能留下隐藏裸 GPU Handle 的悬挂生存期。
-- [ ] Ring 回绕、乱序录制/提交、多帧 in-flight、Bindless 更新/释放用例通过。
+- [x] Ring 回绕、乱序录制/提交、多帧 in-flight、Bindless 更新/释放用例通过；见 `direct-functional-suite.json` 四项 GBV、独立读回分析及50k模型。
 - [x] 在 Debug Layer/GBV 下无 Descriptor heap 篡改/绑定相关错误，无无限等待与死锁。
 - [x] CapacityExceeded 不静默覆盖；正常容量压力测试不发生资源错误。
-- [ ] Profile：记录 copy/cache/alloc 次数、CPU/GPU 与 baseline 对比；明显回退需解释和修正。
-- [ ] 独立提交并在 `progress.md` 留有可重复验证命令、结果后才能进入 M2。
+- [x] Profile：copy/cache/alloc、CPU/GPU与baseline对比已记录；Editor descriptor CPU及进程内存仍有超界，用户明确接受延期优化（D027）。原比较FAIL保留，此项以验收例外关闭。
+- [x] 实现已独立提交，`progress.md` 已留可重复命令、结果、遗留项和用户验收决定；M2尚未开始。
 
 ## Decision Log / Surprises / Validation / Progress / Known Follow-ups / Outcomes / Resume Protocol
 
 - Decisions: 「局部缓存」或「跨列表共享+引用计数」只能选其一，先用调用链和基准确定最小方案，写入 progress。
 - Discoveries: 跟踪任何隐式动态 GPU Handle 获取行为；不要遗漏纹理直接接口。
 - Validation: M0 Descriptor 压测全矩阵 + Editor 测试 + Debug Layer。
-- Progress: IN_PROGRESS；当前子任务、失败记录与下一步在 progress.md 维护。
+- Progress: PASSED；功能证据、原性能FAIL、用户接受例外与下一步在 progress.md 维护。
 - Known follow-ups: 多 Heap 分块/全局 Descriptor residency 属于后续优化。
-- Outcomes: Ring/共享cache/bindless/producer/ImGui与核心模型/GBV已实现验证；本次完整16轮运行/图像、8轮Editor前台通过，profiler按用户要求保持ON（D025），9文件恢复通过。Editor descriptor CPU与内存性能门禁未过，保持IN_PROGRESS，不进入M2；详见progress本次复测与同机M0对照。Resume: README + progress + 本文件。
+- Outcomes: M1 PASSED。Ring/共享cache/bindless/producer/ImGui与核心模型/GBV已实现验证；完整16轮运行/图像、8轮Editor前台及9文件恢复通过。用户明确接受剩余性能指标延期优化（D027），原FAIL与同机M0对照保留为follow-up；profiler保持ON（D025）。本轮未开始M2。Resume: README + progress，下一轮仅加载M2及其依赖。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 
-整个大型重构严格串行 M0–M15；当前只允许执行 **M1**，必须已有前置阶段 PASSED 证据（M0 为初始阶段）。本阶段验收通过后才允许更新 `progress.md` 进入 M2。
+整个大型重构严格串行 M0–M15；本阶段 **M1 已 PASSED**，验收依据与性能例外见 `progress.md` / D027。本轮只关闭M1；下一轮实施M2时先读取其milestone及依赖，不在本次验收记录中开始M2。
 
 ## Surprises & Discoveries（2026-10-31 综合方案追加）
 
