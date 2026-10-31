@@ -1,20 +1,20 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0**：PASSED · **实现提交**：`9b614a91` · **当前阶段**：M0 已关闭，M1 未开始
+> **计划状态**：IN_PROGRESS · **M0**：PASSED · **当前阶段**：M1 Descriptor lifetime / T1.2
 
 ## Current Milestone
 
-- Milestone：`M0 — Baseline + P0 Pool Correctness — PASSED`；M1 为下一阶段，尚未开始。
-- Current Subtask：无。最终风险矩阵 33 次 + 恢复 OFF 后 4 次 GBV 回归均符合预期；四组各 3 轮与关闭统计对照共 16 次汇总 PASS，原生黄金捕获一致，性能阈值已冻结。默认 profiler OFF 已恢复，完整 build-debug 与最小 CPU/GPU 回归通过。
-- Implementation Commit/Branch：`9b614a91` / `master`；原源码基线为 `8e4bdc4e491fbab6b566046e80509ee733279370`。随后仅追加 M0 验收文档提交，实际 HEAD 以 git log 为准。本次保留并完成已有 M0 dirty work，未覆盖其他工作。
-- Status：`PASSED`。最终风险 37 次共 17 PASS、6 BASELINE、14 EXPECTED_FAIL，D3D12 Error/Corruption=0；16 次正式性能均 PASS。历史 Release 结果保留，不作为后续门禁。未开始 M1。
+- Milestone：`M1 — Descriptor Lifetime Safety — IN_PROGRESS`。M0 已验收关闭；M2–M15 不执行。
+- Current Subtask：T1.2 Ring 接入已完成本轮 CPU/GPU/构建回归；下一步 T1.3 bindless 退役。实际 Worker Stop 运行验收及 Editor/性能仍在 M1 待办，不能据此关闭阶段。
+- Implementation Commit/Branch：M1 起点 `cbc0d7ed` / `master`，初始主工作树干净；M0 实现 `9b614a91`，原源码基线 `8e4bdc4e491fbab6b566046e80509ee733279370`。
+- Status：`IN_PROGRESS`。Ring 正/逆序 GPU 回归均读原值 17、受控溢出各 2 次、GBV errors=0；完整 Debug 通过。bindless BASE-05 仍 EXPECTED_FAIL，未实施其修复。历史 Release 门禁按 D007 取消。
 
 ## Progress
 
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
-| M1 Descriptor lifetime | TODO | `DESC-*` | — |
+| M1 Descriptor lifetime | IN_PROGRESS | T1.1 审计/模型通过；T1.2 开始，GPU/性能门禁待办 | — |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
@@ -31,6 +31,14 @@
 | M15 Closure | TODO | `FINAL-*` | — |
 
 ## Current Milestone Checklist
+
+- [x] T1.1：`descriptor-callsite-audit.md`，八槽模型和独立 bitmap oracle；M0 RED 重放。
+- [ ] T1.2：Dynamic Ring owner/cache/reservation + submit/cancel/failed Signal + DESC-01/02/03/04/07/08；独立构建与提交。
+- [ ] T1.3：Bindless 不可变写入、rename、保守 recording users/Fence 退役、原生资源保活与 DESC-05/06；独立构建与提交。
+- [ ] T1.4：Debug/GBV、真实 Buffer/Texture、Worker Stop、Editor/ImGui、resize、10k 压力与四组性能对比；默认配置/布局恢复。
+- [ ] 全部 Acceptance Criteria 通过、阶段提交及证据闭环。当前禁止开始 M2。
+
+### M0 Checklist（已关闭的历史）
 
 - [x] 确认 HEAD、Windows SDK、DXC、编译配置和独立 fixture 启动命令。
 - [x] 选定 Raster/PostProcess、RG/UAV、动态 Resize/Churn 三类独立 fixture，并采集首轮基线；不等同于 Editor 交互视觉验收或性能基线。
@@ -53,6 +61,9 @@
 
 | ID | 日期 | 决策 | 原因 |
 |---|---|---|---|
+| D015 | 2026-10-31 | M1 采用 CommandList-local cache 和 allocation-front owner retirement；pending front 可保守阻塞后方已完成空间 | 分配与提交顺序可以相反；显式 CapacityExceeded 比覆盖或隐式 Heap 切换安全 |
+| D016 | 2026-10-31 | 主 UI 提前取 GPU handle 以显式 UI recording owner 保护，录制时交给主 CommandList；不引入线程局部 current-command | ImGui secondary SwapBuffers 在返回前等待自己的 Fence，主 reservation 保持至该调用结束及主队列完成；不修改第三方 backend |
+| D017 | 2026-10-31 | bindless 更新采用新槽，旧槽保守覆盖释放时所有现存 recording owners 和已提交 Fence；槽持有 native resource 而非上层资源 Ref | Shader 间接索引无法逐 draw 精确枚举；避免全堆扫描和上层资源循环引用 |
 | D001 | 2026-10-31 | 按 16 个顺序 Milestone 拆分，旧 M0–M4 安全前置 | 大规模修改下仍需阶段可回归 |
 | D002 | 2026-10-31 | 公共 `Ailu::RHI` 类型平台无关，DX12 映射在后端 | 防止新接口重演 DX12 倾向 |
 | D003 | 2026-10-31 | 当前只是静态检查，不声称测试通过 | 缺少执行环境证据 |
@@ -102,6 +113,12 @@
 
 | 日期/阶段 | 命令/机器 | 结果 | Log/截图/CSV | 判定 |
 |---|---|---|---|---|
+| 2026-10-31 / M1 T1.1 RED | `Test/RunRhiValidation.ps1`，M0 archived restored-off-runtime，BASE-04/05 seed=17，GBV | 两次退出 3，GPU 读 117；errors=0 | `F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\red-base-04/05\` | EXPECTED_FAIL，非修复通过 |
+| 2026-10-31 / M1 T1.1 model | `cmake --build --preset build-debug --target DescriptorLifetimeModelSmoke`，直接运行 exe | 退出 0；八槽 pending/reverse-submit/cancel/multi-use/adopt/failed-Signal；seed17，50000 步、12584 次分配、4240 次受控溢出，独立 slot oracle 无覆盖 | 同目录 `model-build-02.log`、`model-test-02.log`；首轮抽样覆盖不足失败日志保留 | CPU 模型通过，非 GPU 验收 |
+| 2026-10-31 / M1 Ring CPU + GBV | `Test/RunRhiValidation.ps1 -Case DESC-RING -Iterations 1 -EnableGBV`；`AnalyzeRhiValidation.py` | runtime/analysis=0；八槽实际 allocator peak=8、最终 used/owners=0；pool cancel/cache/generation 通过。四槽 GPU A/B 正/逆序均读回 17，受控容量失败各 2 次，无 overlap，errors=0 | 同目录 `ring-gbv-01/{ring-api.json,forward,reverse,numeric_analysis.json}` | Ring 本轮功能通过；Worker Stop 尚未运行 |
+| 2026-10-31 / M1 Ring build | `cmake --build --preset build-debug --target RhiValidation DescriptorPageGrowthSmoke DescriptorLifetimeModelSmoke`；完整 `cmake --build --preset build-debug` | 退出 0；首轮取消挂钩误放高层 CommandBufferPool 导致 C2039，已移至 RHI pool 后构建通过，失败日志保留 | 同目录 `ring-build-01..04.log`、`ring-full-debug.log` | Debug 编译链接通过 |
+| 2026-10-31 / M1 staging 并发回归 | M0 `run-descriptor-baseline.ps1 -EnableGBV`，隔离项目副本 | 两次 16 页/16369 descriptors，copies=26283/22343，failed=0，GPU errors=0；7 个保护文件恢复通过 | 同目录 `page-growth-gbv/{validation.txt,restoration.json,run-summary.json}` | PASS；无 Shader 工作负载 |
+| 2026-10-31 / M1 Ring 分片隔离检查 | `BASE-05 -Iterations 1 -EnableGBV` | 退出 3，GPU 读 117、旧 SRV/UAV 复用、errors=0 | 同目录 `ring-only-base-05/` | bindless 原缺陷仍可复现，不宣称 M1 通过 |
 | 2026-10-31 / M0 原始基线 | `cmake --build --preset build-debug`，Windows 10.0.26220.9757，RTX 5070/617.42 | 退出 0；Engine/Editor/FontRasterCacheSmoke 链接 | `F:\AiluEngine\TestArtifacts\RHI_Rebuild\M0\2026-10-31\baseline-debug-build.log` | 编译通过，非 GPU 验收 |
 | 2026-10-31 / P0 RED | `RhiResourcePoolSmoke.exe buffer-hash|buffer-pool|texture-pool`（逐项执行） | 三项均退出 1，分别复现恒零 Hash 与 Buffer/Texture 常量碰撞错配 | 同目录 `red-*.log` | 失败先行成立 |
 | 2026-10-31 / P0 GREEN | `cmake --build --preset build-debug`；逐项执行上述测试及 `invalid-case` | 编译退出 0；三项退出 0；未知 case 退出 1 | 同目录 `final-debug-build-retry.log`、`final-*.log` | CPU/编译通过，Fence 仅源码检查 |
@@ -173,9 +190,15 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. M0 已关闭，本次无待办。下次继续时从 M1 开始；不要重复实施 M0 或把本计划整体移入 completed（M1–M15 尚未执行）。
+1. 当前 M1。读取本文件顶端与 `m1-descriptor-lifetime.md`、`descriptor-callsite-audit.md`；继续 T1.3 bindless immutable publication / recording-user + Fence 退役，不能开始 M2。
+2. 现有 Ring 分片已跑 `DESC-RING` CPU/GBV 正逆序、page growth、完整 Debug；实际 Worker Stop、Editor/ImGui 和全部性能门禁仍须补齐。T1.3 后 BASE-05 必须从 GPU 读 117 的 EXPECTED_FAIL 转为读 17 的 PASS。
+3. M1 artifacts：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\`。保留所有 RED 与失败构建/早期模型日志，不覆盖已有目录。
+
+### M0 replay（已关闭阶段的历史依据）
+
+1. M0 已关闭，不重复实施、不把整体计划移入 completed。
 2. 重放依据：`remaining/{final-risk-suite,restored-off-gpu-results,performance-summary,environment}.json` 与每轮 `command.txt`。三个运行时目录不可互相覆盖：风险 `profile-runtime`，正式性能 `performance-runtime`，恢复验证 `restored-off-runtime`。性能启用 profiler ON，仅默认工作区恢复为 OFF。
-3. 下次明确开始 M1 时再读取其 milestone 文件；输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
+3. M1 输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
 ## Known Follow-ups
 

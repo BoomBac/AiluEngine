@@ -6,6 +6,9 @@
 #include "RHI/DX12/dxhelper.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include <chrono>
+#ifdef DEAR_IMGUI
+#include "Render/ImGuiRenderer.h"
+#endif
 
 using namespace Ailu::Render;
 
@@ -283,7 +286,7 @@ namespace Ailu::RHI::DX12
 	GPUVisibleDescriptorAllocation GPUVisibleDescriptorAllocator::Allocate(u16 num, D3D12_DESCRIPTOR_HEAP_TYPE type)
 	{
 		std::lock_guard lock(_mutex);
-		AL_ASSERT_MSG(num < kMaxDescriptorNumPerPage, "GPUVisibleDescriptorAllocator bad alloc: num to large!");
+        if (num == 0u || num > kMaxDescriptorNumPerPage) throw std::invalid_argument("Invalid staging descriptor count");
 		if (!_page_free_space_lut.contains(type))
 		{
 			_page_free_space_lut[type] = std::multimap<u16, u16>{};
@@ -313,6 +316,7 @@ namespace Ailu::RHI::DX12
 		std::lock_guard lock(_mutex);
 		if(handle.Page())
 			_pages[handle.PageID()].Free(handle.PageOffset(), handle.DescriptorNum(), Application::Application::Get().GetFrameCount());
+        handle = GPUVisibleDescriptorAllocation{};
 	}
 
 	u32 GPUVisibleDescriptorAllocator::ReleaseSpace()
@@ -338,13 +342,10 @@ namespace Ailu::RHI::DX12
 
 	std::multimap<u16, u16>::iterator GPUVisibleDescriptorAllocator::AddNewPage(D3D12_DESCRIPTOR_HEAP_TYPE type, u16 num)
 	{
-		// _descriptor_caches is read by render recording through GetOrCopy().  Page allocation may
-		// happen concurrently with that recording, so protect cache growth with the same mutex.
-		std::lock_guard lock(_mainheap_mutex);
+        if (_pages.size() > UINT16_MAX) throw std::runtime_error("Descriptor staging page IDs exhausted");
         LOG_DEBUG("GPUVisibleDescriptorAllocator add new page to {}",_pages.size());
 		DescriptorPage new_page(static_cast<u16>(_pages.size()), type, num,D3D12_DESCRIPTOR_HEAP_FLAG_NONE);
 		_pages.emplace_back(std::move(new_page));
-		_descriptor_caches.emplace_back(Vector<CachedDescriptor>(num));
 		return _page_free_space_lut[type].emplace(std::make_pair(num, static_cast<u16>(_pages.size() - 1)));
 	}
 
@@ -489,26 +490,66 @@ namespace Ailu::RHI::DX12
 			++stats.DescriptorAllocationCount;
 	}
 
-	std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE>
-	GPUVisibleDescriptorAllocator::GetOrCopy(const GPUVisibleDescriptorAllocation& alloc)
-	{
+    u64 GPUVisibleDescriptorAllocator::GraphicsContextCompletedFence()
+    {
+        return GraphicsContext::Get().GetFenceValueGPU();
+    }
+
+    Ref<DescriptorRecording> GPUVisibleDescriptorAllocator::BeginRecording()
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        auto recording = MakeRef<DescriptorRecording>();
+        recording->_owner = _lifetime.Begin();
+        return recording;
+    }
+    void GPUVisibleDescriptorAllocator::MarkExecuting(const Ref<DescriptorRecording> &recording)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        _lifetime.MarkExecuting(recording->_owner);
+    }
+    void GPUVisibleDescriptorAllocator::SubmitRecording(const Ref<DescriptorRecording> &recording, u64 fence)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        _lifetime.Submit(recording->_owner, fence);
+    }
+    void GPUVisibleDescriptorAllocator::CancelRecording(const Ref<DescriptorRecording> &recording)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        if (recording) _lifetime.Cancel(recording->_owner);
+        _lifetime.Collect(GraphicsContextCompletedFence());
+    }
+    void GPUVisibleDescriptorAllocator::AdoptRecording(const Ref<DescriptorRecording> &source, const Ref<DescriptorRecording> &destination)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        _lifetime.Adopt(source->_owner, destination->_owner);
+        destination->_resources.insert(destination->_resources.end(), source->_resources.begin(), source->_resources.end());
+        source->_resources.clear();
+    }
+    void GPUVisibleDescriptorAllocator::CollectCompleted()
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        _lifetime.Collect(GraphicsContextCompletedFence());
+    }
+
+    std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE>
+    GPUVisibleDescriptorAllocator::GetOrCopy(const GPUVisibleDescriptorAllocation &alloc, const Ref<DescriptorRecording> &recording)
+    {
+        if (!recording || !recording->_owner || recording->_owner->_domain != &_lifetime || recording->_owner->_parent ||
+            recording->_owner->_phase != DescriptorLifetime::Phase::kRecording)
+            throw std::logic_error("GPU descriptor query requires a live recording owner");
+        if (!alloc.Page() || alloc.DescriptorNum() == 0u || alloc.Page()->PageType() != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+            throw std::invalid_argument("Invalid GPU descriptor staging allocation");
 #if defined(_DEBUG)
         const auto validation_begin = _validation_statistics_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 #endif
-		auto &stats = Render::RenderingStates::RenderData();
-		++stats.DescriptorCacheLookupCount;
-		const DescriptorId descriptor_id = alloc.GetId();
-		if (descriptor_id._heap_index >= _descriptor_caches.size())
-			_descriptor_caches.resize(descriptor_id._heap_index + 1u);
-		if (_descriptor_caches[descriptor_id._heap_index].size() <= descriptor_id._descriptor_index)
-			_descriptor_caches[descriptor_id._heap_index].resize(descriptor_id._descriptor_index + 1u);
-
-		CachedDescriptor &cached = _descriptor_caches[descriptor_id._heap_index][descriptor_id._descriptor_index];
-		const u64 frame_id = Application::Get().GetFrameCount();
-		if (alloc.DescriptorNum() == 1u && cached._frame_id == frame_id && cached._heap_epoch == _heap_epoch &&
-			cached._generation == descriptor_id._generation)
-		{
-			++stats.DescriptorCacheHitCount;
+        auto &stats = Render::RenderingStates::RenderData();
+        ++stats.DescriptorCacheLookupCount;
+        const DescriptorId descriptor_id = alloc.GetId();
+        const u32 cache_key = (descriptor_id._heap_index << 16u) | descriptor_id._descriptor_index;
+        auto cached = recording->_cache.find(cache_key);
+        if (alloc.DescriptorNum() == 1u && cached != recording->_cache.end() && cached->second._generation == descriptor_id._generation)
+        {
+            ++stats.DescriptorCacheHitCount;
 #if defined(_DEBUG)
             if (_validation_statistics_enabled)
             {
@@ -516,27 +557,22 @@ namespace Ailu::RHI::DX12
                 _validation_statistics._copy_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
             }
 #endif
-			return {cached._cpu_handle, cached._gpu_handle};
-		}
-
-		++stats.DescriptorCacheMissCount;
-		if (_ring_cursor + alloc.DescriptorNum() > _ring_limit)
-		{
-			_ring_cursor = _ring_base_index;
-			++_heap_epoch;
+            return {cached->second._cpu_handle, cached->second._gpu_handle};
+        }
+        ++stats.DescriptorCacheMissCount;
+        const u32 begin_index = _ring_base_index + _lifetime.Reserve(recording->_owner, alloc.DescriptorNum(), GraphicsContextCompletedFence());
+        if (begin_index < _ring_cursor)
+        {
+            ++_heap_epoch;
 #if defined(_DEBUG)
             if (_validation_statistics_enabled) ++_validation_statistics._ring_wraps;
 #endif
-		}
-		D3D12_CPU_DESCRIPTOR_HANDLE ret_cpu_handle = _main_heap->GetCPUDescriptorHandleForHeapStart();
-		ret_cpu_handle.ptr += (SIZE_T)_desc_size * (SIZE_T)_ring_cursor;
-		const auto src_handle = std::get<0>(alloc.At(0u));
-		_device->CopyDescriptorsSimple(alloc.DescriptorNum(), ret_cpu_handle, src_handle,
-			D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		D3D12_GPU_DESCRIPTOR_HANDLE ret_gpu_handle = _main_heap->GetGPUDescriptorHandleForHeapStart();
-		ret_gpu_handle.ptr += (SIZE_T)_desc_size * (SIZE_T)_ring_cursor;
-		_ring_cursor += alloc.DescriptorNum();
-		RecordDescriptorCopy(true);
+        }
+        auto cpu_handle = GetMainHeapCpuHandle(begin_index);
+        auto gpu_handle = GetMainHeapGpuHandle(begin_index);
+        _device->CopyDescriptorsSimple(alloc.DescriptorNum(), cpu_handle, std::get<0>(alloc.At(0u)), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        _ring_cursor = begin_index + alloc.DescriptorNum();
+        RecordDescriptorCopy(true);
 #if defined(_DEBUG)
         if (_validation_statistics_enabled)
         {
@@ -545,41 +581,55 @@ namespace Ailu::RHI::DX12
             _validation_statistics._copy_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
         }
 #endif
-
-		if (alloc.DescriptorNum() == 1u)
-		{
-			cached._frame_id = frame_id;
-			cached._heap_epoch = _heap_epoch;
-			cached._generation = descriptor_id._generation;
-			cached._cpu_handle = ret_cpu_handle;
-			cached._gpu_handle = ret_gpu_handle;
-		}
-		return {ret_cpu_handle, ret_gpu_handle};
-	}
-
-	D3D12_GPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetBindGpuHandle(const GPUVisibleDescriptorAllocation& alloc)
-	{
-		std::lock_guard lock(_mainheap_mutex);
-		return std::get<1>(GetOrCopy(alloc));
-	}
-
-	std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE>
-	GPUVisibleDescriptorAllocator::GetBindHandle(const GPUVisibleDescriptorAllocation& alloc)
-	{
-		std::lock_guard lock(_mainheap_mutex);
-		return GetOrCopy(alloc);
-	}
-
-	void GPUVisibleDescriptorAllocator::CommitDescriptorsForDraw(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc)
-	{
-		cmd->SetDescriptorHeap(_main_heap.Get(), 1024u);
-		cmd->SetGraphicsRootDescriptorTable(slot, GetBindGpuHandle(alloc));
-	}
-	void GPUVisibleDescriptorAllocator::CommitDescriptorsForDispatch(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc)
-	{
-		cmd->SetDescriptorHeap(_main_heap.Get(), 1024u);
-		cmd->NativeCmdList()->SetComputeRootDescriptorTable(slot, GetBindGpuHandle(alloc));
-	}
+        if (alloc.DescriptorNum() == 1u) recording->_cache[cache_key] = {descriptor_id._generation, cpu_handle, gpu_handle};
+        return {cpu_handle, gpu_handle};
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetBindGpuHandle(
+        const GPUVisibleDescriptorAllocation &alloc, const Ref<DescriptorRecording> &recording)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        return std::get<1>(GetOrCopy(alloc, recording));
+    }
+    std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> GPUVisibleDescriptorAllocator::GetBindHandle(
+        const GPUVisibleDescriptorAllocation &alloc, const Ref<DescriptorRecording> &recording)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        return GetOrCopy(alloc, recording);
+    }
+    void GPUVisibleDescriptorAllocator::CommitDescriptorsForDraw(D3DCommandBuffer *cmd, u16 slot, const GPUVisibleDescriptorAllocation &alloc)
+    {
+        const auto handle = GetBindGpuHandle(alloc, cmd->GetDescriptorRecording(*this));
+        cmd->SetDescriptorHeap(_main_heap.Get(), 1024u);
+        cmd->SetGraphicsRootDescriptorTable(slot, handle);
+    }
+    void GPUVisibleDescriptorAllocator::CommitDescriptorsForDispatch(D3DCommandBuffer *cmd, u16 slot, const GPUVisibleDescriptorAllocation &alloc)
+    {
+        const auto handle = GetBindGpuHandle(alloc, cmd->GetDescriptorRecording(*this));
+        cmd->SetDescriptorHeap(_main_heap.Get(), 1024u);
+        cmd->NativeCmdList()->SetComputeRootDescriptorTable(slot, handle);
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE D3DDescriptorMgr::GetBindGpuHandle(const GPUVisibleDescriptorAllocation &alloc, D3DCommandBuffer *cmd)
+    {
+        if (cmd == nullptr) throw std::invalid_argument("GPU descriptor query requires a command buffer");
+        return _gpu_alloc->GetBindGpuHandle(alloc, cmd->GetDescriptorRecording(*_gpu_alloc));
+    }
+    std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> D3DDescriptorMgr::GetBindHandle(
+        const GPUVisibleDescriptorAllocation &alloc, D3DCommandBuffer *cmd)
+    {
+        if (cmd == nullptr) throw std::invalid_argument("GPU descriptor query requires a command buffer");
+        return _gpu_alloc->GetBindHandle(alloc, cmd->GetDescriptorRecording(*_gpu_alloc));
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE D3DDescriptorMgr::GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, ID3D12Resource *resource)
+    {
+#ifdef DEAR_IMGUI
+        auto recording = Render::ImGuiRenderer::Get().DescriptorRecording();
+        if (resource != nullptr && (recording->_resources.empty() || recording->_resources.back().Get() != resource))
+            recording->_resources.emplace_back(resource);
+        return _gpu_alloc->GetBindGpuHandle(alloc, recording);
+#else
+        throw std::logic_error("Ownerless texture GPU handles require the legacy ImGui recording adapter");
+#endif
+    }
 	#pragma endregion
 
 	#pragma region D3DDescriptorMgr

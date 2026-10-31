@@ -58,6 +58,8 @@ namespace Ailu
         virtual void Clear() {};
         /// @brief 释放录制期间登记的 GPU 资源强引用（仅在 GPU 完成该命令缓冲后调用）
         virtual void ReleaseTrackedResources() {};
+        // Explicitly abandon an unsubmitted recording when returning it to the pool.
+        virtual void CancelRecording() {};
         virtual bool IsReady() const { return true; }
         virtual void UavBarrier() {}
         [[nodiscard]] ECommandBufferType GetCommandBufferType() const { return _cmd_type; }

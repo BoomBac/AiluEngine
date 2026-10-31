@@ -82,7 +82,7 @@ namespace
         Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" || options._case == L"BASE-01" ||
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
-                        options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE",
+                        options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING",
                 "Unknown case");
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= 10000u, "Invalid output/iterations");
         Require(options._warmup <= 10000u, "Warmup exceeds 10000 frames");
@@ -318,6 +318,16 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunStateBaseline(options._case == L"BASE-03", options._output);
         else if (options._case == L"BASE-04" || options._case == L"BASE-05")
             Tests::RunDescriptorBaseline(options._case == L"BASE-05", options._seed, options._output);
+        else if (options._case == L"DESC-RING")
+        {
+            Tests::RunRingApiChecks(options._output);
+            for (const bool reverse : {false, true})
+            {
+                const auto directory = options._output / (reverse ? "reverse" : "forward");
+                std::filesystem::create_directories(directory);
+                Tests::RunDescriptorBaseline(false, options._seed, directory, reverse);
+            }
+        }
         else if (options._case == L"BASE-06" || options._case == L"BASE-07")
             Tests::RunStateChurn(options._case == L"BASE-07", options._iterations, options._output);
         else if (options._case == L"BASE-08")

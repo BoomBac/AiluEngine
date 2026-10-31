@@ -1,4 +1,8 @@
 project (Test)
+add_executable(DescriptorLifetimeModelSmoke DescriptorLifetimeModelSmoke.cpp)
+target_include_directories(DescriptorLifetimeModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+set_target_properties(DescriptorLifetimeModelSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_executable(RhiResourcePoolSmoke RhiResourcePoolSmoke.cpp)
 target_include_directories(RhiResourcePoolSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
 target_link_libraries(RhiResourcePoolSmoke PRIVATE Engine)

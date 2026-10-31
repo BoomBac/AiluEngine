@@ -147,6 +147,17 @@ namespace Ailu
 
         public:
             D3DCommandBuffer(String name, ECommandBufferType type);
+            ~D3DCommandBuffer() override;
+            void CancelRecording() final;
+            Ref<DescriptorRecording> GetDescriptorRecording(GPUVisibleDescriptorAllocator &allocator)
+            {
+                for (auto &[existing, recording] : _descriptor_recordings)
+                    if (existing == &allocator) return recording;
+                auto recording = allocator.BeginRecording();
+                _descriptor_recordings.emplace_back(&allocator, recording);
+                return recording;
+            }
+            void MarkSubmissionStarted();
             bool IsReady() const final;
             void UavBarrier() final;
             void UavBarrier(const D3DResource &resource);
@@ -585,6 +596,8 @@ namespace Ailu
             bool _has_recorded_group = false;
             bool _is_cmd_closed;
             bool _is_submitted;
+            bool _submission_started = false;
+            Vector<std::pair<GPUVisibleDescriptorAllocator *, Ref<DescriptorRecording>>> _descriptor_recordings;
             i16 _cur_cbv_heap_id;
             u64 _fence_value;
             GraphicsStateCache _graphics_state_cache;

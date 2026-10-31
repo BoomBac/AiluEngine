@@ -2,7 +2,7 @@
 
 # M1 — Descriptor Lifetime Safety (Dynamic Ring + Bindless)
 
-**Status:** TODO　**Prerequisite:** M0 PASSED　**Exit gate:** 全面消除 Descriptor 使用期间提前覆盖或复用的可能性，并有小容量压力测试证明。
+**Status:** IN_PROGRESS　**Prerequisite:** M0 PASSED　**Exit gate:** 全面消除 Descriptor 使用期间提前覆盖或复用的可能性，并有小容量压力测试证明。
 
 ## Purpose
 

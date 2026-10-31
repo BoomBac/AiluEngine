@@ -18,6 +18,7 @@ using namespace Ailu::RHI::DX12;
 static bool ExercisePageGrowth(ID3D12Device *device, std::ostream &report)
 {
     GPUVisibleDescriptorAllocator allocator;
+    auto worker_owner = allocator.BeginRecording(), main_owner = allocator.BeginRecording();
     auto anchor = allocator.Allocate();
     auto *anchor_page = anchor.Page();
     const auto anchor_cpu = std::get<0>(anchor.At(0));
@@ -35,7 +36,7 @@ static bool ExercisePageGrowth(ID3D12Device *device, std::ostream &report)
     {
         while (copying.load())
         {
-            if (allocator.GetBindGpuHandle(anchor).ptr == 0)
+            if (allocator.GetBindGpuHandle(anchor, worker_owner).ptr == 0)
                 failed.store(true);
             ++copies;
         }
@@ -48,7 +49,7 @@ static bool ExercisePageGrowth(ID3D12Device *device, std::ostream &report)
         for (u16 index = 0; index < allocation.DescriptorNum(); ++index)
             device->CreateShaderResourceView(nullptr, &srv, std::get<0>(allocation.At(index)));
         if (anchor.Page() != anchor_page || std::get<0>(anchor.At(0)).ptr != anchor_cpu.ptr
-            || allocator.GetBindGpuHandle(allocation).ptr == 0)
+            || allocator.GetBindGpuHandle(allocation, main_owner).ptr == 0)
             failed.store(true);
         allocations.push_back(std::move(allocation));
     }
@@ -59,6 +60,9 @@ static bool ExercisePageGrowth(ID3D12Device *device, std::ostream &report)
     const auto used = 1u + 16u * 1023u;
     if (total <= 10u * 1024u || total - available != used || copies.load() == 0)
         failed.store(true);
+    allocator.CancelRecording(worker_owner);
+    allocator.CancelRecording(main_owner);
+    main_owner = allocator.BeginRecording();
     const auto generation = anchor.Generation();
     allocator.Free(std::move(anchor));
     for (auto &allocation : allocations)
@@ -68,10 +72,11 @@ static bool ExercisePageGrowth(ID3D12Device *device, std::ostream &report)
     if (released != used || reused.Page() != anchor_page || reused.Generation() == generation)
         failed.store(true);
     device->CreateShaderResourceView(nullptr, &srv, std::get<0>(reused.At(0)));
-    if (allocator.GetBindGpuHandle(reused).ptr == 0)
+    if (allocator.GetBindGpuHandle(reused, main_owner).ptr == 0)
         failed.store(true);
     allocator.Free(std::move(reused));
     allocator.ReleaseSpace();
+    allocator.CancelRecording(main_owner);
     report << "pages=" << total / 1024u << " descriptors=" << used << " concurrent_copies=" << copies
               << " released=" << released << " failed=" << failed << '\n';
     return !failed.load();

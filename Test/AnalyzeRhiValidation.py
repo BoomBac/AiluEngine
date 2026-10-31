@@ -114,6 +114,35 @@ def AnalyzeBaseline(directory, result):
 
 def Analyze(directory):
     result = json.loads((directory / "result.json").read_text())
+    if result["case_id"] == "DESC-RING":
+        failures = []
+        if result["status"] != "PASS" or result["validation"]["errors"]:
+            failures.append("Runtime or D3D12 validation failed")
+        api = json.loads((directory / "ring-api.json").read_text())
+        if not (api["status"] == "PASS" and api["capacity"] == api["peak"] == 8 and api["used"] == api["owners"] == 0
+                and api["overflow"] == api["submitted"] == 1 and api["canceled"] >= 4 and api["retired"] >= 7):
+            failures.append("Actual allocator ownership/cancel/cache counters differ")
+        for name, submitted_owner, recording_owner in (("forward", "A", "B"), ("reverse", "B", "A")):
+            finding = json.loads((directory / name / "finding.json").read_text())
+            if not (finding["seed"] == result["seed"] == finding["observed_a"] == finding["observed_b"] == finding["observed_uav_a"]
+                    and finding["observed_uav_b"] == finding["sentinel"] and finding["capacity_failures"] == 2
+                    and not finding["overlap"] and finding["blocked_completed"] < finding["submitted"] <= finding["readback_fence"]):
+                failures.append(f"{name}: unique GPU payload/capacity/Fence mismatch")
+            events = list(csv.DictReader((directory / name / "descriptor-events.csv").open()))
+            submitted = [row for row in events if row["phase"] == "submitted"]
+            recording = [row for row in events if row["phase"] == "recording-owned" and int(row["sequence"]) == 3]
+            allocations = [row for row in events if row["phase"] == "ring-allocate"]
+            rejected = [row for row in events if row["phase"] == "capacity-exceeded-protected"]
+            if not (len(submitted) == len(recording) == 1 and len(allocations) == len(rejected) == 2
+                    and submitted[0]["owner"] == submitted_owner and recording[0]["owner"] == recording_owner):
+                failures.append(f"{name}: incomplete owner/overflow trace")
+            protected = {int(row["begin"]) for row in submitted + recording}
+            if len(protected) != 2 or any(int(row["begin"]) in protected for row in allocations):
+                failures.append(f"{name}: descriptor interval overlapped a live user")
+        analysis = dict(case_id="DESC-RING", status="FAIL" if failures else "PASS", failures=failures, allocator=api)
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 1 if failures else 0
     if result["case_id"].startswith("BASE-"):
         return AnalyzeBaseline(directory, result)
     if result["case_id"] == "FRAME-POOL":

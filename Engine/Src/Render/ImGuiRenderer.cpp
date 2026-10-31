@@ -39,6 +39,22 @@ namespace Ailu
         }
         ImGuiRenderer::~ImGuiRenderer()
         {
+            if (_descriptor_recording) g_descriptor_mgr->GpuAllocator().CancelRecording(_descriptor_recording);
+        }
+
+        void ImGuiRenderer::BeginFrame()
+        {
+            if (_descriptor_recording) g_descriptor_mgr->GpuAllocator().CancelRecording(_descriptor_recording);
+            _descriptor_recording.reset();
+            _imgui_used_rt.clear();
+            _frame_open = true;
+        }
+
+        Ref<RHI::DX12::DescriptorRecording> ImGuiRenderer::DescriptorRecording()
+        {
+            if (!_frame_open) throw std::logic_error("Legacy texture handle requested outside an ImGui frame; use an explicit command owner");
+            if (!_descriptor_recording) _descriptor_recording = g_descriptor_mgr->GpuAllocator().BeginRecording();
+            return _descriptor_recording;
         }
 
         void ImGuiRenderer::Render(RHICommandBuffer *cmd)
@@ -49,6 +65,11 @@ namespace Ailu
             auto d3dcmd = static_cast<RHI::DX12::D3DCommandBuffer *>(cmd);
             auto dxcmd = d3dcmd->NativeCmdList();
             auto bind_heap = g_descriptor_mgr->GetBindHeap();
+            if (_descriptor_recording)
+            {
+                auto &allocator = g_descriptor_mgr->GpuAllocator();
+                allocator.AdoptRecording(_descriptor_recording, d3dcmd->GetDescriptorRecording(allocator));
+            }
             d3dcmd->SetDescriptorHeap(bind_heap, 1024);
             for (auto &it: _imgui_used_rt)
                 it->RequireState(cmd, EResourceState::kPixelShaderResource, kTotalSubRes);
@@ -63,6 +84,9 @@ namespace Ailu
                 ImGui::UpdatePlatformWindows();
                 ImGui::RenderPlatformWindowsDefault(nullptr, (void *) dxcmd);
             }
+            // The legacy secondary-window backend waits its own queue fence in SwapBuffers before returning.
+            _descriptor_recording.reset();
+            _frame_open = false;
             // The ImGui backend binds native pipeline, root, and IA state outside D3DCommandBuffer's cache.
             d3dcmd->ResetGraphicsStateCache();
         }

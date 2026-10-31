@@ -1420,6 +1420,7 @@ namespace Ailu::Render
             auto &[available, cmd_buf] = it;
             if (cmd_buf == cmd)
             {
+                cmd_buf->CancelRecording();
                 available = true;
                 return;
             }

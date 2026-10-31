@@ -389,6 +389,21 @@ namespace Ailu::RHI::DX12
         });
     }
 
+    namespace
+    {
+        struct RecordingBatchGuard
+        {
+            Vector<Ref<RHICommandBuffer>> &_commands;
+            Vector<WaitHandle> &_jobs;
+            ~RecordingBatchGuard()
+            {
+                // Stop/error cleanup must join record jobs before closing or canceling their lists.
+                for (const auto &job : _jobs) JobSystem::Get().Wait(job);
+                for (auto &command : _commands) RHICommandBufferPool::Release(command);
+            }
+        };
+    }
+
     void GpuCommandWorker::SubmitRecordedCommandBuffers(Vector<Ref<RHICommandBuffer>>& cmds)
     {
         if (cmds.empty())
@@ -436,6 +451,7 @@ namespace Ailu::RHI::DX12
                     PROFILE_BLOCK_CPU("GpuCommandWorker_RunAsync")
                     Vector<Ref<RHICommandBuffer>> recorded_cmds;
                     Vector<WaitHandle> record_jobs;
+                    RecordingBatchGuard recording_guard{recorded_cmds, record_jobs};
                     struct PendingGroup
                     {
                         Ref<CommandGroup> _group;
@@ -522,10 +538,12 @@ namespace Ailu::RHI::DX12
                             {
                                 PROFILE_BLOCK_CPU("GpuCommandWorker_PrepareGroup");
                                 auto cmd = RHICommandBufferPool::Get(group._params._name);
+                                recorded_cmds.emplace_back(cmd);
                                 RecordCommandGroup(group, cmd);
                                 PROFILE_BLOCK_CPU(group._params._name + "_Execute")
                                 _ctx->ExecuteRHICommandBuffer(cmd.get());
                                 RHICommandBufferPool::Release(cmd);
+                                recorded_cmds.pop_back();
                             }
                             if (is_end_frame)
                             {
@@ -652,6 +670,7 @@ namespace Ailu::RHI::DX12
         GpuResourceRegistry::Get().Sync(_ctx->GetFenceValueGPU());
         Vector<Ref<RHICommandBuffer>> recorded_cmds;
         Vector<WaitHandle> record_jobs;
+        RecordingBatchGuard recording_guard{recorded_cmds, record_jobs};
         const auto wait_record_jobs = [&record_jobs]()
         {
             for (const auto& job: record_jobs)
@@ -670,6 +689,7 @@ namespace Ailu::RHI::DX12
                 SubmitRecordedCommandBuffers(recorded_cmds);
             }
             auto cmd = RHICommandBufferPool::Get(group._params._name);
+            recorded_cmds.emplace_back(cmd);
             if (g_engine_config.enable_graphics_job && !is_end_frame && !has_resource_upload)
             {
                 auto group_holder = MakeRef<CommandGroup>(std::move(group_opt.value()));
@@ -685,9 +705,8 @@ namespace Ailu::RHI::DX12
                 PROFILE_BLOCK_CPU(group._params._name + "_Execute")
                 _ctx->ExecuteRHICommandBuffer(cmd.get());
                 RHICommandBufferPool::Release(cmd);
+                recorded_cmds.pop_back();
             }
-            else
-                recorded_cmds.emplace_back(cmd);
         }
         wait_record_jobs();
         SubmitRecordedCommandBuffers(recorded_cmds);
@@ -1289,6 +1308,9 @@ namespace Ailu::RHI::DX12
                 for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
                     for (const auto &wait : submitted_cmd->ExternalGpuWaits())
                         ThrowIfFailed(m_commandQueue->Wait(wait._fence.Get(), wait._value));
+                for (D3DCommandBuffer *submitted_cmd : d3d_cmds) submitted_cmd->MarkSubmissionStarted();
+                for (const auto &queue_state_cmd : queue_state_cmds)
+                    static_cast<D3DCommandBuffer *>(queue_state_cmd.get())->MarkSubmissionStarted();
                 m_commandQueue->ExecuteCommandLists(static_cast<UINT>(native_cmds.size()), native_cmds.data());
                 for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
                     for (const auto &signal : submitted_cmd->ExternalGpuSignals())

@@ -51,6 +51,7 @@ namespace Ailu::RHI::DX12
         _has_recorded_group = false;
         _fence_value = 0u;
         _is_submitted = false;
+        _submission_started = false;
         _is_executed = false;
         _barrier_cache.clear();
         _is_batching_barriers = false;
@@ -71,10 +72,41 @@ namespace Ailu::RHI::DX12
         _post_submit_callbacks.clear();
         _external_gpu_signals.clear();
         _external_gpu_waits.clear();
+        GetDescriptorRecording(D3DDescriptorMgr::Get().GpuAllocator());
+    }
+
+    D3DCommandBuffer::~D3DCommandBuffer()
+    {
+        // Context teardown drains the GPU before the command pool and descriptor manager are destroyed.
+        for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
+    }
+
+    void D3DCommandBuffer::CancelRecording()
+    {
+        if (_submission_started || _is_submitted)
+        {
+            if (IsReady()) _descriptor_recordings.clear();
+            return;
+        }
+        Close();
+        for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
+        _descriptor_recordings.clear();
+    }
+
+    void D3DCommandBuffer::MarkSubmissionStarted()
+    {
+        if (_submission_started) throw std::logic_error("Command list has already entered queue execution");
+        for (auto &[allocator, recording] : _descriptor_recordings) allocator->MarkExecuting(recording);
+        _submission_started = true;
     }
 
     void D3DCommandBuffer::ReleaseTrackedResources()
     {
+        if (IsReady())
+        {
+            for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
+            _descriptor_recordings.clear();
+        }
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();
         _pipeline_objects.clear();
@@ -129,6 +161,7 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::MarkSubmitted(u64 fence_value)
     {
+        for (auto &[allocator, recording] : _descriptor_recordings) allocator->SubmitRecording(recording, fence_value);
         _fence_value = fence_value;
         _is_submitted = true;
     }
@@ -297,7 +330,7 @@ namespace Ailu::RHI::DX12
     bool D3DCommandBuffer::IsReady() const
     {
         if (!_is_submitted)
-            return true;
+            return !_submission_started;
         return GraphicsContext::Get().GetFenceValueGPU() >= _fence_value;
     }
 }// namespace Ailu::RHI::DX12

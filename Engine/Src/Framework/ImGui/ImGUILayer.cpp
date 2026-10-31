@@ -12,6 +12,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Render/ImGuiRenderer.h"
 
 
 namespace Ailu
@@ -140,6 +141,7 @@ namespace Ailu
 
 	void Ailu::ImGUILayer::Begin()
 	{
+        Render::ImGuiRenderer::Get().BeginFrame();
         ApplyViewportConfig();
 		// Start the Dear ImGui frame
 		ImGui_ImplDX12_NewFrame();

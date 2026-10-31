@@ -318,7 +318,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DTexture2D::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetBindGpuHandle(_views.at(idx)._gpu_alloc).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
         else return 0;
     }
 
@@ -539,7 +539,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DCubeMap::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetBindGpuHandle(_views.at(idx)._gpu_alloc).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
         else return 0;
     }
 
@@ -880,7 +880,7 @@ namespace Ailu::RHI::DX12
     {
         dpeth_slice = dpeth_slice == -1 ? _depth : dpeth_slice;
         u16 idx = CalculateViewIndex(view_type, mipmap, dpeth_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetBindGpuHandle(_views.at(idx)._gpu_alloc).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
         else return 0;
     }
 
@@ -1187,7 +1187,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetBindGpuHandle(_views.at(idx)._gpu_alloc).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
         else return 0;
     }
 
@@ -1278,7 +1278,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, face, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetBindGpuHandle(_views.at(idx)._gpu_alloc).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
         else return 0;
     }
 
@@ -1454,7 +1454,7 @@ namespace Ailu::RHI::DX12
         if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
-        return D3DDescriptorMgr::Get().GetBindGpuHandle(_views[view_index]._gpu_alloc).ptr;
+        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres.Get()).ptr;
     }
 
     TextureHandle D3DRenderTexture::DepthTexture(u16 view_index)
@@ -1464,7 +1464,7 @@ namespace Ailu::RHI::DX12
         if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
-        return D3DDescriptorMgr::Get().GetBindGpuHandle(_views[view_index]._gpu_alloc).ptr;
+        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres.Get()).ptr;
         //return _views[view_index]._gpu_handle.ptr;
     }
 

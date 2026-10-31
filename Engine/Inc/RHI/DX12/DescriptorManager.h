@@ -11,6 +11,7 @@
 #include <d3dx12.h>
 #include <mutex>
 #include <deque>
+#include "RHI/DX12/DescriptorLifetime.h"
 /*
 高性能的gpu可见堆管理方式为将堆分为两个部分，一个cpu可见，一个gpu可见，前者用于存储实际资源，实际尺寸庞大，可容纳大量的描述符，
 后者只用于提交至管线，每次dc/dp之前，根据跟签名的描述符表布局和资源，从前者拷贝描述符到后者，资源可能分散存储在前者（资源可能在不同的堆），按照根前面的布局将其组织成相邻的
@@ -29,12 +30,17 @@ namespace Ailu::RHI::DX12
 
 	struct CachedDescriptor
 	{
-		u64 _frame_id = 0u;
-		u32 _heap_epoch = 0u;
 		u32 _generation = 0u;
 		D3D12_CPU_DESCRIPTOR_HANDLE _cpu_handle{};
 		D3D12_GPU_DESCRIPTOR_HANDLE _gpu_handle{};
 	};
+
+    struct DescriptorRecording
+    {
+        DescriptorLifetime::OwnerRef _owner;
+        HashMap<u32, CachedDescriptor> _cache;
+        Vector<ComPtr<ID3D12Resource>> _resources;
+    };
 
 	#pragma region CPUDescriptorScope
 	struct DescriptorPage
@@ -53,6 +59,11 @@ namespace Ailu::RHI::DX12
 		u16 PageID() const { return _id; }
 		D3D12_DESCRIPTOR_HEAP_TYPE PageType() const { return _type; }
 		u32 Generation(u16 index) const { return _generations[index]; }
+        u32 AdvanceGeneration(u16 index)
+        {
+            if (++_generations[index] == 0u) ++_generations[index];
+            return _generations[index];
+        }
 		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> GetDescriptorHandle(u16 index = 0) const;
 		inline D3D12_GPU_DESCRIPTOR_HANDLE GetGPUDescriptorHandle(u16 index = 0) const;
 		inline D3D12_CPU_DESCRIPTOR_HANDLE GetCPUDescriptorHandle(u16 index = 0) const;
@@ -229,7 +240,7 @@ namespace Ailu::RHI::DX12
 		u16 DescriptorNum() const { return _descriptor_num; }
 		u32 Generation() const { return _generation; }
 		DescriptorId GetId() const { return {PageID(), _inner_page_offset, _generation}; }
-		void MarkWritten() { ++_generation; }
+		void MarkWritten() { _generation = _p_page->AdvanceGeneration(_inner_page_offset); }
 		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> At(u16 index) const
 		{
 			return _p_page->GetDescriptorHandle(_inner_page_offset + index);
@@ -264,8 +275,15 @@ namespace Ailu::RHI::DX12
 		void Free(GPUVisibleDescriptorAllocation&& handle);
 		u32 ReleaseSpace();
 		void AllocationInfo(u32& total_num, u32& available_num) const;
-		D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation& alloc);
-		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE> GetBindHandle(const GPUVisibleDescriptorAllocation& alloc);
+        Ref<DescriptorRecording> BeginRecording();
+        void MarkExecuting(const Ref<DescriptorRecording> &recording);
+        void SubmitRecording(const Ref<DescriptorRecording> &recording, u64 fence);
+        void CancelRecording(const Ref<DescriptorRecording> &recording);
+        void AdoptRecording(const Ref<DescriptorRecording> &source, const Ref<DescriptorRecording> &destination);
+        void CollectCompleted();
+        D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation &alloc, const Ref<DescriptorRecording> &recording);
+        std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> GetBindHandle(
+            const GPUVisibleDescriptorAllocation &alloc, const Ref<DescriptorRecording> &recording);
 		ID3D12DescriptorHeap* GetBindHeap() {return _main_heap.Get();}
 #if defined(_DEBUG)
         // Test-only capacity injection. The caller must exclusively own the allocator and wait for its GPU uses first.
@@ -273,10 +291,10 @@ namespace Ailu::RHI::DX12
         {
             std::lock_guard lock(_mainheap_mutex);
             AL_ASSERT(capacity > 0u && capacity <= kMainHeapDescriptorNum - _ring_base_index);
+            _lifetime.ResetCapacity(capacity, GraphicsContextCompletedFence());
             _ring_limit = _ring_base_index + capacity;
             _ring_cursor = _ring_base_index;
             ++_heap_epoch;
-            _descriptor_caches.clear();
         }
         u32 ValidationRingCursor() const { return _ring_cursor; }
         u32 ValidationRingEpoch() const { return _heap_epoch; }
@@ -284,6 +302,8 @@ namespace Ailu::RHI::DX12
         {
             u64 _ring_allocations = 0u, _descriptor_copies = 0u, _cache_hits = 0u, _ring_wraps = 0u;
             u64 _srv_active = 0u, _uav_active = 0u;
+            u64 _ring_used = 0u, _ring_peak = 0u, _reservations_active = 0u, _recording_owners = 0u;
+            u64 _reservations_submitted = 0u, _reservations_retired = 0u, _recordings_canceled = 0u, _ring_overflow = 0u;
             double _copy_cpu_ms = 0.0;
         };
         void EnableValidationStatistics(bool enabled)
@@ -298,6 +318,14 @@ namespace Ailu::RHI::DX12
             auto snapshot = _validation_statistics;
             snapshot._srv_active = _bindless_srv_cursor - _bindless_srv_free.size();
             snapshot._uav_active = _bindless_uav_cursor - _bindless_uav_free.size();
+            snapshot._ring_used = _lifetime.Used();
+            snapshot._ring_peak = _lifetime.Peak();
+            snapshot._reservations_active = _lifetime.ReservationCount();
+            snapshot._recording_owners = _lifetime.RecordingCount();
+            snapshot._reservations_submitted = _lifetime.Submitted();
+            snapshot._reservations_retired = _lifetime.Retired();
+            snapshot._recordings_canceled = _lifetime.Canceled();
+            snapshot._ring_overflow = _lifetime.Overflow();
             return snapshot;
         }
 #endif
@@ -326,7 +354,8 @@ namespace Ailu::RHI::DX12
 	private:
 		std::multimap<u16, u16>::iterator AddNewPage(D3D12_DESCRIPTOR_HEAP_TYPE type, u16 num = kMaxDescriptorNumPerPage);
 		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> GetOrCopy(
-			const GPUVisibleDescriptorAllocation& alloc);
+			const GPUVisibleDescriptorAllocation& alloc, const Ref<DescriptorRecording> &recording);
+        static u64 GraphicsContextCompletedFence();
 		void RecordDescriptorCopy(bool allocation);
 		ComPtr<ID3D12DescriptorHeap> _main_heap;
 		u16 _desc_size;
@@ -357,7 +386,7 @@ namespace Ailu::RHI::DX12
 		Vector<u8> _bindless_srv_inuse;
 		Vector<u8> _bindless_uav_inuse;
 		ID3D12Device* _device;
-		Vector<Vector<CachedDescriptor>> _descriptor_caches;
+        DescriptorLifetime _lifetime{kMainHeapDescriptorNum - 1u - kBindlessSRVCapacity - kBindlessUAVCapacity};
 		u32 _heap_epoch = 0u;
 #if defined(_DEBUG)
         bool _validation_statistics_enabled = false;
@@ -396,11 +425,14 @@ namespace Ailu::RHI::DX12
 		/// @brief 将传入的描述符分配对象拷贝到绑定堆并返回其在绑定堆中的gpu句柄
 		/// @param alloc 
 		/// @return 
-		D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation& alloc) {return _gpu_alloc->GetBindGpuHandle(alloc);};
+        D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation &alloc, D3DCommandBuffer *cmd);
+        D3D12_GPU_DESCRIPTOR_HANDLE GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, ID3D12Resource *resource);
+        GPUVisibleDescriptorAllocator &GpuAllocator() { return *_gpu_alloc; }
 		/// @brief 将传入的描述符分配对象拷贝到绑定堆并返回其在绑定堆中的cpu和gpu句柄
 		/// @param alloc 
 		/// @return 
-		std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE,D3D12_GPU_DESCRIPTOR_HANDLE> GetBindHandle(const GPUVisibleDescriptorAllocation& alloc) {return _gpu_alloc->GetBindHandle(alloc);};
+        std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> GetBindHandle(
+            const GPUVisibleDescriptorAllocation &alloc, D3DCommandBuffer *cmd);
 		ID3D12DescriptorHeap* GetBindHeap() {return _gpu_alloc->GetBindHeap();}
 		// Bindless APIs (stable indices in the MainHeap).
 		u32 AllocBindlessSRVIndex(u32 count = 1) { return _gpu_alloc->AllocBindlessSRVIndex(count); }
