@@ -1,19 +1,19 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **状态**：IN_PROGRESS（M0 未验收） · **实际源码基线**：`8e4bdc4e491fbab6b566046e80509ee733279370` · **当前阶段**：M0
+> **计划状态**：IN_PROGRESS · **M0**：PASSED · **实现提交**：`9b614a91` · **当前阶段**：M0 已关闭，M1 未开始
 
 ## Current Milestone
 
-- Milestone：`M0 — Baseline + P0 Pool Correctness`。
-- Current Subtask：实现与全部验证已完成，待本地提交后关闭 M0。最终风险矩阵 33 次 + 恢复 OFF 后 4 次 GBV 回归均符合预期；四组各 3 轮与关闭统计对照共 16 次汇总 PASS，原生黄金捕获一致，性能阈值已冻结。默认 profiler OFF 已恢复，完整 build-debug 与最小 CPU/GPU 回归通过。
-- Current HEAD/Branch：`8e4bdc4e491fbab6b566046e80509ee733279370` / `master`；开始时除受限 submodule 元数据外，`--ignore-submodules=all` 状态为空。当前改动未提交。
-- Status：`IN_PROGRESS`（仅待提交证据闭环）。最终风险 37 次共 17 PASS、6 BASELINE、14 EXPECTED_FAIL，D3D12 Error/Corruption=0；16 次正式性能均 PASS。历史 Release 结果保留，不作为后续门禁。未开始 M1。
+- Milestone：`M0 — Baseline + P0 Pool Correctness — PASSED`；M1 为下一阶段，尚未开始。
+- Current Subtask：无。最终风险矩阵 33 次 + 恢复 OFF 后 4 次 GBV 回归均符合预期；四组各 3 轮与关闭统计对照共 16 次汇总 PASS，原生黄金捕获一致，性能阈值已冻结。默认 profiler OFF 已恢复，完整 build-debug 与最小 CPU/GPU 回归通过。
+- Implementation Commit/Branch：`9b614a91` / `master`；原源码基线为 `8e4bdc4e491fbab6b566046e80509ee733279370`。随后仅追加 M0 验收文档提交，实际 HEAD 以 git log 为准。本次保留并完成已有 M0 dirty work，未覆盖其他工作。
+- Status：`PASSED`。最终风险 37 次共 17 PASS、6 BASELINE、14 EXPECTED_FAIL，D3D12 Error/Corruption=0；16 次正式性能均 PASS。历史 Release 结果保留，不作为后续门禁。未开始 M1。
 
 ## Progress
 
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
-| M0 Baseline + Hash/Pool | IN_PROGRESS | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标；待提交闭环 | 待提交 |
+| M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
 | M1 Descriptor lifetime | TODO | `DESC-*` | — |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
@@ -38,7 +38,7 @@
 - [x] 对资源池强制 Hash 冲突补二次 Key Equality；Buffer/Texture 的强制碰撞 RED→GREEN。
 - [x] Buffer/Texture 不同资源规格的 CPU Key/碰撞回归，以及真实 GPU frame slot Fence 前后复用验证；不包含未来 M8 的全部 View/Usage 矩阵。
 - [x] 编译+运行+最小测试证据完整；默认配置恢复通过。
-- [ ] M0 代码/日志提交闭环后设置 PASSED；不开始 M1。
+- [x] M0 实现提交 `9b614a91`，证据闭环，设置 PASSED；本次未开始 M1。
 
 ### 早期独立 fixture 的 API 依赖 / 测试基线（历史，BASE 扩展见 M0-G 与最终 Validation）
 
@@ -167,13 +167,13 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 ## Blockers
 
 - 原始源码 Release 基线未采集；按 D007 不再构成 M0 阻塞。修改后 Release 构建已通过，但不能冒充原始基线。
-- 当前无实现或验证阻塞；唯一待办为本地提交并记录修复 SHA 后将 M0 设为 PASSED。
+- M0 无剩余实现、验证或提交阻塞。
 - TAA/OIDN 旧候选仍为 FAIL；T0.1 已有独立 RG/UAV/Resize 替代入口，不再因这两个入口无法启动而阻塞。其独立问题需保留回归输入，不能改写历史失败为通过。
 - `BASE-08` 的跨 Resize 未完成 readback 已由真实 gate/Fence 用例覆盖，最终四轮各 12 次通过；不再以旧同步 Resize fixture 代替该项。
 
 ## Next Step
 
-1. 检查最终 diff、源码/二进制/配置证据并提交 M0；记录实现提交后关闭 M0，M1 保持 TODO。不要重复运行已经通过的整套矩阵。
+1. M0 已关闭，本次无待办。下次继续时从 M1 开始；不要重复实施 M0 或把本计划整体移入 completed（M1–M15 尚未执行）。
 2. 重放依据：`remaining/{final-risk-suite,restored-off-gpu-results,performance-summary,environment}.json` 与每轮 `command.txt`。三个运行时目录不可互相覆盖：风险 `profile-runtime`，正式性能 `performance-runtime`，恢复验证 `restored-off-runtime`。性能启用 profiler ON，仅默认工作区恢复为 OFF。
 3. 下次明确开始 M1 时再读取其 milestone 文件；输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
@@ -188,11 +188,12 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
-M0 实现和验证齐备，待提交闭环。P0 Hash/Key Equality/帧槽 Fence 已修复；状态、Descriptor、Resize、Churn、GPU 数据与实际线程入口均有可重放证据。
+M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence 已修复；状态、Descriptor、Resize、Churn、GPU 数据与实际线程入口均有可重放证据。
 最终 37 次风险/恢复验证均取得预期结果，另有 16 次正式性能通过与基于真实噪声的冻结阈值；原始失败和早期 12 次 RG/池验证仍保留。
 新增统计默认关闭，未修 Descriptor/Barrier/全表复制的后续算法。三个候选缺陷按 EXPECTED_FAIL 保留给 M1/M2；M3 状态增长为测量基线。
 默认 profiler OFF 与完整 Debug/最小回归已恢复，工作树配置/布局最终哈希保持原状。长期稳定的池生命周期与 Debug probe 说明已同步到 architecture。
-不把这些受控 Debug 数据声明为生产性能提升、异步性能或全引擎无泄漏结论。尚未提交，未开始 M1。
+没有 P0 修改前的同配置性能样本，不作 P0 before/after 性能归因；后续以当前冻结基线比较。不把这些受控 Debug 数据声明为生产性能提升、异步性能或全引擎无泄漏结论。未开始 M1。
+回退边界：本次实现提交 `9b614a91`，其父版本 `8e4bdc4e491fbab6b566046e80509ee733279370` 为原源码基线；后续如需回退应按提交 revert 并保留其他工作。
 
 ## Resume Protocol
 

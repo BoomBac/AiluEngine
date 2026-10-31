@@ -2,7 +2,7 @@
 
 # M0 — Baseline, Test Harness & Invariants
 
-**Status:** IN_PROGRESS（实现/验证齐备，待提交闭环；见 `progress.md`）　**Prerequisite:** none　**Exit gate:** 完整构建 + 基线记录 + 后续 Milestone 所需的最小测试入口。
+**Status:** PASSED（实现提交 `9b614a91`，完整证据见 `progress.md`）　**Prerequisite:** none　**Exit gate:** 完整构建 + 基线记录 + 后续 Milestone 所需的最小测试入口。
 
 ## Purpose
 
@@ -231,7 +231,7 @@ fence_cpu_submitted, fence_gpu_completed, gpu_frame_time_ms
 - [x] Descriptor 录制在途、Bindless 复用、Resize、Subresource 至少各有一个自动化回归入口。
 - [x] 四组基线各运行至少三次，CPU/GPU/内存及 State/Descriptor 统计落盘，另有关闭统计对照。
 - [x] 将所有已知失败记入 `progress.md`；明确 M1/M2 的验证输入和预期结果。
-- [ ] M0 全部达标并有 commit/日志证据前，不开始 M1。
+- [x] M0 全部达标并有实现提交 `9b614a91` / 日志证据；本次未开始 M1。
 
 ## Validation
 
@@ -243,9 +243,9 @@ fence_cpu_submitted, fence_gpu_completed, gpu_frame_time_ms
 
 ## Progress / Known Follow-ups / Outcomes / Resume Protocol
 
-- Progress: IN_PROGRESS，仅待提交闭环。T0.1–T0.4 的实现、运行、统计关闭对照及默认配置恢复均已完成，证据统一见 `progress.md`。
+- Progress: PASSED。T0.1–T0.4 的实现、运行、统计关闭对照、默认配置恢复及实现提交均已完成，证据统一见 `progress.md`。
 - Follow-ups: 更复杂的全自动后台 Editor 验证属于另一个执行计划，非此 Milestone 阻塞条件。
-- Outcomes: 37 次风险/恢复验证符合预期，四组 3 轮 + 关闭统计共 16 次正式性能通过；候选缺陷与真实噪声阈值已冻结，待记录实现 commit 后关闭 M0。
+- Outcomes: 37 次风险/恢复验证符合预期，四组 3 轮 + 关闭统计共 16 次正式性能通过；候选缺陷与真实噪声阈值已冻结，实现提交 `9b614a91`，M0 关闭，M1 未开始。
 - Resume: 只读根 README、`progress.md`、本文件；更新证据和下一步。
 
 
