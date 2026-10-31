@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-10-31 · v1 · **状态**：实施中；M0、M1 PASSED，M2 待启动；验收与提交见 `progress.md`
+> **版本**：2026-10-31 · v1 · **状态**：实施中；M0、M1 PASSED，M2 IN_PROGRESS；验收与提交见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -112,7 +112,7 @@
 
 ## Current Milestone
 
-`M1 — Descriptor Lifetime Safety — PASSED`（实现 `e7daecd3`；用户接受性能延期，D027）。M0 已验收关闭（实现 `9b614a91`）；本轮只完成 M1 验收记录，M2 尚未开始。下一次实施从 `progress.md` 的 Next Step 恢复，届时仅加载 M2 文件及其依赖。
+`M2 — Resource State & Barrier Correctness — IN_PROGRESS`。M0/M1 已关闭；本次只执行 M2，实际子任务与验收见 `progress.md`。
 
 ## Progress
 

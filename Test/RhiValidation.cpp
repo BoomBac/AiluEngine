@@ -16,6 +16,7 @@
 #include "RhiFramePoolValidation.h"
 #include "RhiPerformanceValidation.h"
 #include "RhiSubmissionStress.h"
+#include "RhiStateCorrectnessValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -86,7 +87,8 @@ namespace
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
                         options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
-                        options._case == L"DESC-BINDLESS" || options._case == L"DESC-WORKER" || options._case == L"DESC-IMGUI",
+                        options._case == L"DESC-BINDLESS" || options._case == L"DESC-WORKER" || options._case == L"DESC-IMGUI" ||
+                        options._case == L"STATE-CORRECTNESS" || options._case == L"RG-IMPORT",
                 "Unknown case");
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= 10000u, "Invalid output/iterations");
         Require(options._warmup <= 10000u, "Warmup exceeds 10000 frames");
@@ -170,7 +172,9 @@ namespace
             TextureDesc texture_desc(width, height, ERenderTargetFormat::kRGBAFloat);
             texture_desc._is_random_access = true;
             texture_desc._is_linear = true;
-            auto source = graph.CreateResource(texture_desc, "RhiBaselineSource");
+            Ref<RenderTexture> imported;
+            if (options._case == L"RG-IMPORT") imported = RenderTexture::Create(texture_desc, "M2 imported texture");
+            auto source = imported ? graph.Import(imported.get()) : graph.CreateResource(texture_desc, "RhiBaselineSource");
             auto output = graph.CreateResource(texture_desc, "RhiBaselineOutput");
             graph.AddPass(
                     "RhiBaselineFill", RDG::PassDesc(RDG::EPassType::kCompute),
@@ -216,6 +220,7 @@ namespace
             data._width = width;
             data._height = height;
             graph.Execute(context, data);
+            if (imported) Require(graph.Export(source) == imported.get(), "RenderGraph import/export lost native owner");
             // Drain all recorded pass packets while graph and shader owners are still alive. No ImGui/Renderer entry is needed.
             context.EndFrame();
             const u64 submitted = context.GetFenceValueCPU();
@@ -248,7 +253,7 @@ int wmain(int argc, wchar_t **argv)
     if (argc == 2 && std::wstring(argv[1]) == L"--help")
     {
         std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
-                     "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI\n"
+                     "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS\n"
                      "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
                      "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
         return 0;
@@ -321,6 +326,8 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunSubmissionBaseline(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-02" || options._case == L"BASE-03")
             Tests::RunStateBaseline(options._case == L"BASE-03", options._output);
+        else if (options._case == L"STATE-CORRECTNESS")
+            Tests::RunStateCorrectness(options._output);
         else if (options._case == L"BASE-04" || options._case == L"BASE-05")
             Tests::RunDescriptorBaseline(options._case == L"BASE-05", options._seed, options._output);
         else if (options._case == L"DESC-RING")

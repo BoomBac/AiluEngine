@@ -5,9 +5,11 @@ namespace Ailu::RHI::DX12
 {
     namespace
     {
-        bool NeedsTransition(Render::EResourceState current_state, Render::EResourceState required_state)
+        bool NeedsBoundaryTransition(Render::EResourceState current_state, Render::EResourceState required_state)
         {
-            return !Render::IsResourceStateCompatible(current_state, required_state);
+            // Local barriers were recorded from the first requirement, not the queue's wider read state.
+            // Access compatibility cannot replace this transition without relocating that entire local chain.
+            return current_state != required_state;
         }
 
         void SetState(ResourceState &state, u32 subresource_count, u32 subresource, Render::EResourceState value)
@@ -39,7 +41,7 @@ namespace Ailu::RHI::DX12
             {
                 if (queue_state._subresource_states.empty())
                 {
-                    if (NeedsTransition(queue_state._state, first_state._state))
+                    if (NeedsBoundaryTransition(queue_state._state, first_state._state))
                     {
                         has_barriers = true;
                         command_buffer.RecordQueueTransition(local_state._resource, queue_state._state,
@@ -51,7 +53,7 @@ namespace Ailu::RHI::DX12
                     for (u32 subresource = 0u; subresource < local_state._resource._subresource_count; ++subresource)
                     {
                         const auto current_state = GetSubresourceState(queue_state, subresource);
-                        if (NeedsTransition(current_state, first_state._state))
+                        if (NeedsBoundaryTransition(current_state, first_state._state))
                         {
                             has_barriers = true;
                             command_buffer.RecordQueueTransition(local_state._resource, current_state,
@@ -68,7 +70,7 @@ namespace Ailu::RHI::DX12
                     continue;
                 const auto current_state = GetSubresourceState(queue_state, subresource);
                 const auto required_state = first_state._subresource_states[subresource];
-                if (NeedsTransition(current_state, required_state))
+                if (NeedsBoundaryTransition(current_state, required_state))
                 {
                     has_barriers = true;
                     command_buffer.RecordQueueTransition(local_state._resource, current_state, required_state, subresource);

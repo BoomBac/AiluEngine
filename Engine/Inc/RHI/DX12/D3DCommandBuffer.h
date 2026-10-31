@@ -160,8 +160,8 @@ namespace Ailu
             void MarkSubmissionStarted();
             bool IsReady() const final;
             void UavBarrier() final;
-            void UavBarrier(const D3DResource &resource);
-            void AliasingBarrier(const D3DResource &before, const D3DResource &after);
+            AILU_API void UavBarrier(const D3DResource &resource);
+            AILU_API void AliasingBarrier(const D3DResource &before, const D3DResource &after);
             AILU_API void RequireState(const D3DResource &resource, Render::EResourceState state,
                               u32 sub_res = Render::kTotalSubRes);
             AILU_API void RecordQueueTransition(const D3DResource &resource, Render::EResourceState before_state,

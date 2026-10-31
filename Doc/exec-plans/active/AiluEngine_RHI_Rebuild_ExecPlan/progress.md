@@ -1,13 +1,13 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0 / M1**：PASSED · **下一阶段**：M2 / 待启动
+> **计划状态**：IN_PROGRESS · **M0 / M1**：PASSED · **当前阶段**：M2 / IN_PROGRESS
 
 ## Current Milestone
 
-- Milestone：`M1 — Descriptor Lifetime Safety — PASSED`。用户明确接受剩余性能指标延期优化（D027）；下一阶段为M2，尚未启动。
-- Current Subtask：M1已按用户指示验收关闭。实现 `e7daecd3` 的功能/GBV、50k模型、完整Debug、16轮运行/图像、8轮Editor前台及9文件恢复证据齐全；原冻结性能比较仍FAIL，Editor descriptor CPU与进程内存差异作为已接受follow-up保留，未改写实测结果。profiler保持ON。本轮只更新验收文档，不改源码、不重复构建或启动M2。
-- Implementation Commit/Branch：M1验收实现 `e7daecd3` / `master`；性能复测与profiler配置记录 `7fab1c08`；共享cache/bindless/producer/ImGui历史检查点 `1253e555`；Ring初版 `d872917e`；M1起点 `cbc0d7ed`；M0实现 `9b614a91`。
-- Status：`PASSED（功能通过，剩余性能指标按用户决定接受延期）`。阶段验收与原性能比较分开记录：Empty/3D descriptor CPU仍为0.12920/0.14020ms，9项进程内存仍超原界；Compute/Resize descriptor CPU及四组总CPU/GPU queue通过。D027只关闭M1性能阻塞，不修改冻结值、不宣称性能问题已修复，不豁免后续阶段正确性门禁。profiler按D025保持ON，Release按D007不执行。
+- Milestone：`M2 — Resource State & Barrier Correctness — IN_PROGRESS`。M0/M1 已 PASSED；本次仅执行 M2。
+- Current Subtask：T2.4：ST01–ST10 已通过GBV/独立oracle，完整Debug与生产回归/性能对照进行中。
+- Implementation Commit/Branch：起点 `e8c5d266` / `master`，初始主工作树干净；普通 git status 受 DirectXTex submodule 权限限制，使用 `--ignore-submodules=all`。
+- Status：IN_PROGRESS；profiler 保持 ON，按 D007 仅 Debug；证据根目录 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M2/2026-10-31/`，未开始 M3。
 
 ## Progress
 
@@ -15,7 +15,7 @@
 |---|---|---|---|
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
 | M1 Descriptor lifetime | PASSED | 功能/模型/核心GBV、完整Debug、16轮运行/图像及8轮前台通过；9文件恢复；用户接受剩余性能延期（D027），原FAIL保留，profiler保持ON | `d872917e`、`1253e555`、`e7daecd3` |
-| M2 Barrier correctness | TODO | `ST*` | — |
+| M2 Barrier correctness | IN_PROGRESS | ST01/02、两种ST09 RED 已复现；实现/验证中 | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
 | M5 Common types / format | TODO | `FMT-*` | — |
@@ -32,11 +32,14 @@
 
 ## Current Milestone Checklist
 
-- [x] T1.1：`descriptor-callsite-audit.md`，八槽模型和独立 bitmap oracle；M0 RED 重放。
-- [x] T1.2：Dynamic Ring owner/cache/reservation + submit/cancel/failed Signal + DESC-01/02/03/04/07/08；独立构建与提交。
-- [x] T1.3：Bindless 不可变写入、rename、保守 recording users/Fence 退役、原生资源保活与 DESC-05/06；独立构建与提交。
-- [x] T1.4：Debug/GBV、真实Buffer/Texture、Worker Stop、Editor/ImGui、resize、10k压力与四组性能对比已完成；9文件恢复，profiler按用户要求保持ON。性能剩余项按D027接受延期。
-- [x] 功能Acceptance Criteria通过，性能项按用户明确例外完成验收；实现已提交、证据闭环，M1 PASSED。本轮未开始M2。
+- [x] T2.1：ST01/02 RED 和 OrderedBarrierTrace，记录实际 API/调用链与特例。
+- [x] T2.2：Queue exact boundary；ST01/02/03 与四类子资源组合通过。
+- [x] T2.3：ST04–ST10、UAV/Aliasing/批处理、固定 heap 与 NativeResource 独立身份。
+- [ ] T2.4：完整 Debug、生产 RG/非 RG、GBV、Barrier 增量与性能回归；独立提交与验收记录。
+
+### M1 Checklist（已关闭）
+
+- [x] T1.1–T1.4：实现 `e7daecd3`；功能/模型/核心 GBV、Debug、16轮运行/图像、8轮前台、9文件恢复；D027 接受性能延期，profiler 保持 ON。
 
 ### M0 Checklist（已关闭的历史）
 
@@ -58,6 +61,10 @@
 - 运行入口：`Test/RunRhiValidation.ps1`，参数 `-Executable ... -OutputDirectory <fresh F: dir> -Case RG-UAV|RESIZE-CHURN|FRAME-POOL -Seed 17 -Iterations N [-EnableGBV]`；后接 `python Test/AnalyzeRhiValidation.py <output>`。当前只覆盖单线程录制，不据此宣称异步/多 List/Descriptor 在途验收完成。
 
 ## Decision Log
+
+- D028（M2）：严格 boundary exact transition，保留 local 宽读兼容；不引入入口状态重定位或 M3 Map/Submit 优化。
+- D029（M2）：UAV/Aliasing 是 barrier 合并的硬边界；whole/partial 重叠不可穿越；global UAV 统一按批处理顺序发出。Aliasing 两端 native COM 引用沿现有 `_barrier_resources` Fence 保活。
+
 
 | ID | 日期 | 决策 | 原因 |
 |---|---|---|---|
@@ -122,6 +129,27 @@
 - 最终 Descriptor 事件 CSV 改为显式 `owner/[begin,end)/epoch/submitted/completed`，避免早期列名将 GPU handle 与 heap index 混用。恢复 OFF 后 BASE-04/05 的 GBV 轮已验证新日志；旧 33 次 finding.json 和原始事件记录保留，行为 oracle 未改变。
 
 ## Validation
+
+### M2 当前验证
+
+- 最终 `final-state-gbv` runtime/独立analysis均退出0：22 checks，38 transition-subresource rows，GBV/DebugLayer errors=0；增加真实Constant GPUBuffer固定Upload heap（生产RequireState不入tracker）与DXR能力/AS创建态不可转换检查。AS检查不冒充完整RayTracing dispatch场景验收。`final-state-build.log` 最小目标构建通过；之后仅160列换行，不改变编译token。
+- `regression-suite.json` 六项 BASE-02/03、RG-UAV、RG-IMPORT、RESIZE-CHURN、DESC-RING runtime/analysis全部0，GBV开启；三组RG共36张全像素误差0，所有workspace hash不变。Descriptor测试的受控容量耗尽是预期测试，不是性能采样overflow。
+- 四组正式性能按M0协议串行执行中，二进制快照 `source-runtime/binary-manifest.json`，同一M1初始shader cache seed；Editor固定M2独立runtime路径，三轮统计ON+一轮运行时OFF，profiler编译ON不变。环境抽查RTX5070/617.42、GPU4%，未检测到Editor/RhiValidation/Unity/League残留用户进程；这是时点检查，不是逐帧完全隔离证明。
+
+
+- `cmake --build --preset build-debug` 退出0，`build-debug.log`；未执行 Release，CMakeCache profiler=ON。
+- GBV 回归 `regression-base-02/base-03` 均 runtime/analysis=0，BASE-03 现在是 PASS（不是 EXPECTED_FAIL）；`regression-rg-uav/rg-import/resize-churn` 各12帧，native capture transport和独立全像素oracle均通过，最大误差0，Resize两个尺寸63×33/127×65。各轮workspace hash全部不变。DESC-RING轮次尚在执行。
+
+
+- `green-state-03`：runtime退出0，独立 `AnalyzeRhiStateCorrectness.py` 退出0，20 cases/38 transition-subresource rows，GBV=true、DebugLayer errors=0。ST01/02 每条 before 匹配 oracle；ST04 两次依赖 dispatch 的64 word结果为 `9*(17+i)+4`；ST05四种queue/local形态与非访问mip保持、ST06跨Resize新StateId与在途读回、ST07真实Append Counter独立状态、ST08合/拆提交及已有COPY Fence handoff、ST09两种UAV和Aliasing、ST10空/越界/重复均通过。
+- `green-state-01/02` 原失败保留：测试最初假定多mip的local/first-state统一为 ALL，实际合法发出4条逐subresource，native before和commit无不匹配；修正精确预期后通过，未为适配测试更改生产粒度。
+- 完整 `build-debug` 进行中；RG/数值/性能验收未完成，M2不能PASSED。
+
+
+- 起点 e8c5d266；生产逻辑修改前 `red-state-01` 退出1、DebugLayer errors=0。ST01/02 各观察到 emitted_before=128、oracle_before=2755；ST09-resource/global 顺序均失败。RED 不作为通过证据。
+- 首次 RED 构建因 backend 非导出 UavBarrier overload 链接失败；补现有 resource UAV/Aliasing 方法 AILU_API，global 调用沿虚接口，不新增状态 owner；`red-build-v2.log` 构建通过。
+- 证据根目录：`F:/AiluEngine/TestArtifacts/RHI_Rebuild/M2/2026-10-31/`。后续 GREEN/GBV/性能待执行。
+
 
 | 日期/阶段 | 命令/机器 | 结果 | Log/截图/CSV | 判定 |
 |---|---|---|---|---|
@@ -280,11 +308,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. M1已按D027验收关闭，不再因旧性能FAIL、前台或恢复OFF记录重复本阶段；本轮停止于M1关闭，不同时开始M2。
-2. 下一次实施仅执行M2：先读README、本progress及 `m2-resource-state-correctness.md`，再读其明确依赖的契约、相关architecture与实际源码；从BASE-03已保留的逻辑oracle失败建立当前基线，不提前实施M3或其他阶段。
-3. Debug preset与缓存保持 **profiler ON**，不切OFF；按build-debug及M2适用的最小测试/GBV验证新改动。D027仅接受M1剩余性能，不自动取消M2正确性与验证要求。
-4. M1性能优化由用户后续安排，入口为下方Known Follow-ups和 `performance-retest-2155/retest-summary.json`，不将其继续列为推进M2的前置阻塞。
-5. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\performance-retest-2155\`。原比较为 `formal-stable/performance-comparison.json/.csv`，最终ON/9文件恢复及同机M0对照均保留，后续验证使用新F目录，不覆盖旧证据。
+1. 仅完成 M2 T2.4：四组正式性能/黄金图/Editor前台检查，按原M0冻结阈值比较并记录Barrier增量和GPU尾部；不实施M3。
+2. 功能22项ST检查与六组GBV/数值回归已通过，完整Debug已通过；生产逻辑不再变更时不重复这些已通过的测试。
+3. M1 D027 仅接受M1性能延期，不自动豁免M2。未满足M2全部验收时保持IN_PROGRESS，保留失败证据。
+4. 检查git diff、提交本阶段实现和证据索引，更新最终状态；profiler始终ON。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -298,7 +325,7 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 - M1历史输入已修复：BASE-04 Ring覆盖与BASE-05 SRV/UAV过早复用由owner/Fence协议、不可变copy与rename处理，直接GBV/独立读回和50k模型已通过；原RED证据继续保留，不再当作未修复阻塞。
 - M1接受延期的CPU优化（D027）：Empty/3D descriptor CPU为0.12920/0.14020ms，原界0.08825/0.09000ms；相对M0实测中位数各增加0.05080/0.05385ms。`GetOrCopy`计时包含缓存命中Retain及miss的Reserve/Copy路径，未拆分其占比，外层锁等待不在该计时内；copy/hit未膨胀。后续按调用与分项计时定位，不削弱生命周期安全。
 - M1接受延期的内存调查（D027）：原比较有9项RSS/peak/private commit超界；同机M0也复现RSS漂移，但Compute private commit的M1中位数比同机M0高73.16MiB，来源未定。保留原FAIL、阈值及Unity后台/顺序采样限制，不将快照差异直接判为泄漏或全部归于环境；由用户后续安排优化。
-- M2：BASE-03 GenericRead(2755) 兼容请求 PixelSRV(128) 后 Commit 缩窄，下一 List Barrier 前态错误；后续必须消除两处独立 oracle 不匹配。
+- M2历史BASE-03已修复：strict Queue Boundary 后，`regression-base-03`的Commit与后继Barrier oracle均PASS；ST02同list反例与真实非simultaneous纹理对照亦通过，原RED保留。
 - M3：BASE-06/07 的历史状态条目增长与全表复制耗时；以固定 active/touched、真实 Fence 与 CPU submit 样本比较，不以 capture 墙钟判断。
 - TAA 旧入口的 ImGui 多线程→单线程模式切换 callback 初始化问题；OIDN shutdown 在 CommandPool 已销毁后仍析构残留 CommandGroup 的问题（M4 输入）。M0 保留失败证据且未修改策略；M1 为准备期 owner 增加了 Stop 队列 drain，触及 OIDN shutdown 的相邻清理面，但未重跑该旧入口，不宣称其已修复。
 - Editor 关闭时仍有 `Type.cpp` / `Material.cpp` 的 Allocator PrintLeaks 警告；原 ToneMapping 基线也有 Type 警告。相关反射/资产 owner 未在本次修改，不据本阶段的池/Fence 回归宣称全引擎无泄漏；原日志保留供资产/反射生命周期专项定位。

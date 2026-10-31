@@ -171,14 +171,9 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::UavBarrier()
     {
-#if defined(_DEBUG)
-        if (_validation_statistics_enabled) ++_validation_barrier_counts[1];
-#endif
-        const auto barrier = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);
-#if defined(_DEBUG)
-        if (_capture_validation_barriers) _validation_barriers.push_back(barrier);
-#endif
-        _p_cmd->ResourceBarrier(1u, &barrier);
+        _barrier_cache.emplace_back(CD3DX12_RESOURCE_BARRIER::UAV(nullptr));
+        if (!_is_batching_barriers)
+            FlushResourceBarriers();
     }
 
     void D3DCommandBuffer::UavBarrier(const D3DResource &resource)
@@ -210,10 +205,19 @@ namespace Ailu::RHI::DX12
                 for (u32 probe = write_index; probe-- > 0u;)
                 {
                     D3D12_RESOURCE_BARRIER &existing = _barrier_cache[probe];
-                    if (existing.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION ||
-                        existing.Transition.pResource != incoming.Transition.pResource ||
-                        existing.Transition.Subresource != incoming.Transition.Subresource)
+                    // UAV/aliasing barriers are ordering boundaries, even when they name another resource.
+                    if (existing.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION)
+                        break;
+                    if (existing.Transition.pResource != incoming.Transition.pResource)
                         continue;
+                    // Whole-resource transitions overlap every mip/array slice; never merge across one.
+                    if (existing.Transition.Subresource != incoming.Transition.Subresource)
+                    {
+                        if (existing.Transition.Subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES ||
+                            incoming.Transition.Subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES)
+                            break;
+                        continue;
+                    }
                     // The chain has to be contiguous, otherwise the two transitions describe different timelines.
                     if (existing.Transition.StateAfter != incoming.Transition.StateBefore)
                         break;
@@ -254,6 +258,8 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::AliasingBarrier(const D3DResource &before, const D3DResource &after)
     {
+        if (before) _barrier_resources.emplace_back(before._resource);
+        if (after) _barrier_resources.emplace_back(after._resource);
         _barrier_cache.emplace_back(CD3DX12_RESOURCE_BARRIER::Aliasing(before.Get(), after.Get()));
         if (!_is_batching_barriers)
             FlushResourceBarriers();

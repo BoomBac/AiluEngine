@@ -2,7 +2,7 @@
 
 # M2 — Resource State & Barrier Correctness
 
-**Status:** TODO　**Prerequisite:** M1 PASSED　**Exit gate:** 跨 CommandList 与 Subresource 资源状态正确，Barriers 和真实进入态一致。
+**Status:** IN_PROGRESS　**Prerequisite:** M1 PASSED　**Exit gate:** 跨 CommandList 与 Subresource 资源状态正确，Barriers 和真实进入态一致。
 
 ## Purpose
 
@@ -212,9 +212,9 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 
 ## Acceptance Criteria
 
-- [ ] 每个 ST 用例有期望 Barrier 列表/状态追踪断言，并通过；旧反例不再生成错误 `StateBefore`。
-- [ ] Debug Layer + GBV 无新增 GPU Resource State 错误；之前可复现的相关错误消失。
-- [ ] 不改变 Native `D3DResource` 独立 State ID 原则，不破坏 Backbuffer Resize / RenderGraph Import。
+- [x] 每个 ST 用例有期望 Barrier 列表/状态追踪断言，并通过；旧反例不再生成错误 `StateBefore`。
+- [x] Debug Layer + GBV 无新增 GPU Resource State 错误；之前可复现的相关错误消失。
+- [x] 不改变 Native `D3DResource` 独立 State ID 原则，不破坏 Backbuffer Resize / RenderGraph Import。
 - [ ] Barrier 数量与 M0 基线对比，增加的 Barrier 已解释为正确性需要；无明显 GPU 长尾回归而不调查。
 - [ ] 独立 commit / 测试证据记录于 `progress.md`，方可进入 M3。
 
@@ -223,7 +223,7 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 - Decision: 先严格 Transition 还是采用入口态注入优化，需在通过 ST01-ST08 及 profiling 后确定并记录。
 - Surprise: `Common/Present` 与 implicit promotion/decay 必须在真实 DX12 Device 测试，不得仅逻辑模拟。
 - Validation: ST01-ST08 + RenderGraph smoke + Debug Layer/GBV。
-- Progress: TODO；Next: 先实现 ST01 / ST02 反例并保存状态序列。
+- Progress: IN_PROGRESS；T2.1–T2.3实现与22项检查/六组GBV回归通过；Next: T2.4正式性能及独立提交。
 - Follow-up: Enhanced Barriers 单独立项。Outcomes: 未实施。Resume: README + progress + 本文件。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
@@ -234,3 +234,28 @@ CommittedFinal        : 执行列表后 LocalAfter[last]，不允许逻辑缩窄
 
 实施时记录实际发现。旧计划是按当时的源码快照编写的；实现时必须重新核对 2026-10-31 最新上传源码中的名称、行为和测试环境，不能假定旧代码完全一致。
 
+
+## M2 当前源码审查与实施记录
+
+### 实际 API / ownership / submit data flow
+
+- `RenderGraph::Execute` 在 pass 开始/结束调用 `CommandBuffer::RequireState`，packet 由 `D3DContext::ProcessGpuCommand` 转到各物理资源的 `RequireState`；非 RG/native callback 最终也用 `D3DCommandBuffer`。
+- Local tracker 保存首用、实际局部终态与强 COM 引用。`RequireState` 的宽读兼容保持实际较宽状态；跨 list 的首用状态由 Queue prelude 对齐。
+- `D3DContext::ExecuteRHICommandBuffers` 在 `_command_submit_mtx` 下复制 planned queue map，按提交顺序为每个 local list 生成 prelude、更新 planned states；原生批提交/成功 Signal 后提交真实 queue map。本阶段不改全表复制和历史 ID 生命周期（M3）。
+- `SetExternalState` 生产调用仅 Swapchain 创建/Resize（DXGI 规定初态 Common/Present）和 DXR AS 创建（实际创建态 AS）。不是任意期望态设置。保留现有 owner 和 submit lock。
+- `D3DGPUBuffer::RequireState` 主资源与 Counter 使用独立 D3DResource/StateId；Vertex/Index/GPUBuffer 生产调用跳过 Upload heap，Readback 直接 CopyDest，不参与普通转换。
+- 引用退役仍沿 command buffer 现有 Fence/`_barrier_resources`；补齐 Aliasing 两端 native COM 保活，不新建资源 registry。
+
+### 策略与 D3D12 特例
+
+- Queue Boundary exact equality；local 连续兼容读仍保留宽状态。无入口 patching，无 Enhanced Barrier，无跨队列调度变更。
+- Common/Present 都为0；Upload 固定 GenericRead、Readback 固定 CopyDest。未知 DEFAULT 资源仍按原创建协议从 Common 开始；真实非 Common 导入必须可信地注册。
+- GenericRead CPU oracle 仅重放显式 Barrier，不提交，避免 buffer decay 混入逻辑反例。另以非 simultaneous-access 纹理 AllShaderSRV→PixelSRV→UAV 在 GPU 上验证同类边界/局部链。
+- D3D12 buffer 在 ExecuteCommandLists 完成后 decay，允许下一次显式 barrier 仍使用可 promotion 状态作为 Before；本阶段保留传统显式追踪（不把 buffer 的 post-execute map 宣称为始终物理非 Common）。见 [Microsoft Resource Barriers](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12)。同次 Execute 的 list 之间不发生 decay；已有 COPY queue fixture 有显式 Fence 和 Common handoff，无新增多 Queue owner。
+- 批处理合并遇 UAV/Aliasing 停止；global UAV 入同一 cache 保持调用顺序；whole/partial 重叠不穿越。保留无操作间隔内的连续 Transition 合并。
+
+### 测试入口与证据
+
+- `RhiValidation --case STATE-CORRECTNESS` + `Test/AnalyzeRhiStateCorrectness.py`：逐条 native Barrier/StateBefore、Queue Commit、ST01–ST10；真实依赖 UAV Dispatch+64 word readback、mip/array、Counter、Resize、合/拆提交。
+- `--case RG-IMPORT` 沿现有3-pass数值 fixture，用真实外部 Texture 的 Import→Write→Read→Export，输出仍交给独立 DDS oracle。
+- RED/GREEN 构建、运行和失败保留统一见 progress.md 与 F 盘 M2 专属目录，不将 capture transport 视为数值或实际视觉验收。

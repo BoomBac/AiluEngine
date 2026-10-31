@@ -276,6 +276,25 @@ slot reuse
 
 ## Resource state tracking
 
+Queue prelude transitions use exact equality against a command list's first requirement. A wider read mask being
+access-compatible does not change the native state to that first requirement. Local compatible reads keep their
+existing wider state, so subsequent local transitions and committed final states agree with emitted barriers.
+`D3DContext` resolves lists in submission order under the submit mutex; planned states and committed states use
+the same per-native `ResourceStateId` and per-subresource protocol. History retirement remains separate work.
+
+Barrier batching preserves UAV and aliasing boundaries. Global UAV barriers enter the same ordered cache as
+resource-specific barriers; transition merging never scans across either kind or overlapping whole/partial
+subresource ranges. Aliasing endpoints retain native references in the existing command-buffer Fence lifetime.
+
+The explicit tracking policy retains D3D12's permitted buffer decay convention: after an ExecuteCommandLists
+boundary, COMMON or a promotable prior state can be the next transition's BeforeState. It does not claim buffers
+physically remain in their last non-COMMON state after execution. Non-simultaneous textures explicitly transitioned
+on DIRECT keep their tracked state. Upload resources stay GENERIC_READ and Readback resources stay COPY_DEST;
+production Buffer/Vertex/Index wrappers bypass ordinary transitions for Upload heaps. Swapchain imports register
+DXGI's actual initial COMMON/PRESENT, and acceleration structures register their actual creation state.
+See [Microsoft's barrier and decay rules](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12).
+
+
 RenderGraph 描述 logical usage，DX12 backend 执行具体 state transition。
 
 Resource state tracker 应明确：
