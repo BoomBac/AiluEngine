@@ -25,37 +25,37 @@ namespace Ailu::RHI::DX12
     struct D3DTextureViewInfo
     {
     public:
-        D3DTextureViewInfo() {};
-        D3DTextureViewInfo(Texture::ETextureViewType type, bool is_cpu_view, u16 index = 0) : _view_type(type), _alloc_index(index), _is_cpu_view(is_cpu_view) {};
-        void operator=(D3DTextureViewInfo &&other) noexcept
+        D3DTextureViewInfo() = default;
+        D3DTextureViewInfo(Texture::ETextureViewType type, bool is_cpu_view, u16 index = 0)
+            : _view_type(type), _alloc_index(index), _is_cpu_view(is_cpu_view) {}
+        D3DTextureViewInfo &operator=(D3DTextureViewInfo &&other) noexcept
         {
+            if (this == &other) return *this;
+            ReleaseAllocation();
             _alloc_index = other._alloc_index;
             _cpu_alloc = std::move(other._cpu_alloc);
+            _gpu_alloc = std::move(other._gpu_alloc);
             _cpu_handle = other._cpu_handle;
+            _gpu_handle = other._gpu_handle;
             _view_type = other._view_type;
             _is_cpu_view = other._is_cpu_view;
-            other._cpu_handle = (D3D12_CPU_DESCRIPTOR_HANDLE) 0;
+            other._cpu_handle = {};
+            other._gpu_handle = {};
+            return *this;
         }
-        ~D3DTextureViewInfo()
+        ~D3DTextureViewInfo() { ReleaseAllocation(); }
+        void ReleaseAllocation()
         {
-            if (_is_cpu_view)
-                D3DDescriptorMgr::Get().Free(std::move(_cpu_alloc));
-            else
-                D3DDescriptorMgr::Get().Free(std::move(_gpu_alloc));
+            if (_cpu_alloc.DescriptorNum() != 0u) D3DDescriptorMgr::Get().Free(std::move(_cpu_alloc));
+            if (_gpu_alloc.Page() != nullptr) D3DDescriptorMgr::Get().Free(std::move(_gpu_alloc));
         }
-        union
-        {
-            CPUVisibleDescriptorAllocation _cpu_alloc;
-            GPUVisibleDescriptorAllocation _gpu_alloc;
-        };
-        union
-        {
-            D3D12_CPU_DESCRIPTOR_HANDLE _cpu_handle;
-            D3D12_GPU_DESCRIPTOR_HANDLE _gpu_handle;
-        };
-        u16 _alloc_index;
-        bool _is_cpu_view;
-        Texture::ETextureViewType _view_type;
+        CPUVisibleDescriptorAllocation _cpu_alloc;
+        GPUVisibleDescriptorAllocation _gpu_alloc;
+        D3D12_CPU_DESCRIPTOR_HANDLE _cpu_handle{};
+        D3D12_GPU_DESCRIPTOR_HANDLE _gpu_handle{};
+        u16 _alloc_index = 0u;
+        bool _is_cpu_view = false;
+        Texture::ETextureViewType _view_type = Texture::ETextureViewType::kSRV;
     };
 
     class D3DTexture2D : public Render::Texture2D

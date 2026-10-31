@@ -72,7 +72,9 @@ namespace Ailu::RHI::DX12
         _post_submit_callbacks.clear();
         _external_gpu_signals.clear();
         _external_gpu_waits.clear();
-        GetDescriptorRecording(D3DDescriptorMgr::Get().GpuAllocator());
+        auto &allocator = D3DDescriptorMgr::Get().GpuAllocator();
+        _default_descriptor_recording = allocator.BeginRecording(std::move(_default_descriptor_recording));
+        _descriptor_recordings.emplace_back(&allocator, _default_descriptor_recording);
     }
 
     D3DCommandBuffer::~D3DCommandBuffer()
@@ -106,6 +108,7 @@ namespace Ailu::RHI::DX12
         {
             for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
             _descriptor_recordings.clear();
+            if (_default_descriptor_recording) _default_descriptor_recording->_resources.clear();
         }
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();

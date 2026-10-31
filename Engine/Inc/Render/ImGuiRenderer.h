@@ -1,7 +1,5 @@
 #include "Framework/Core/CoreMinimal.h"
-#include <set>
-
-namespace Ailu::RHI::DX12 { struct DescriptorRecording; }
+namespace Ailu::RHI::DX12 { struct DescriptorRecording; class D3DDescriptorMgr; }
 
 namespace Ailu
 {
@@ -19,11 +17,10 @@ namespace Ailu
             ~ImGuiRenderer();
             void Render(RHICommandBuffer* cmd);
             void BeginFrame();
-            Ref<RHI::DX12::DescriptorRecording> DescriptorRecording();
             void RecordImguiUsedTexture(RenderTexture *tex);
         private:
-            // Add any necessary private members here, such as context or state
-            std::set<RenderTexture *> _imgui_used_rt;
+            friend class RHI::DX12::D3DDescriptorMgr;
+            Ref<RHI::DX12::DescriptorRecording> DescriptorRecording();
             Ref<RHI::DX12::DescriptorRecording> _descriptor_recording;
             bool _frame_open = false;
         };

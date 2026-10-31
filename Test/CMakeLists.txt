@@ -562,6 +562,7 @@ add_executable(RhiValidation RhiValidation.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/DescriptorManager.cpp)
 ailu_configure_test_target(RhiValidation)
+target_compile_definitions(RhiValidation PRIVATE AILU_RHI_VALIDATE_IMGUI=$<BOOL:${AILU_WITH_IMGUI}>)
 target_link_libraries(RhiValidation PRIVATE d3d12 d3dcompiler dxgi psapi)
 set_target_properties(RhiValidation PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")

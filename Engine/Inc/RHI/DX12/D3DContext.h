@@ -64,6 +64,7 @@ namespace Ailu::RHI::DX12
         String _name;
         bool _is_end_frame = false;
         bool _is_render_graph_pass = false;
+        Ref<DescriptorRecording> _descriptor_preparation;
         Vector<Render::RTHandle> _released_temp_rts;
         Render::CommandRenderingStatesData _rendering_states_data;
 #if AILU_ENABLE_FRAME_DEBUGGER
@@ -96,12 +97,14 @@ namespace Ailu::RHI::DX12
                 : _cmds(std::move(cmds)), _params(std::move(params)), _submission_index(submission_index){}
             ~CommandGroup()
             {
+                CancelDescriptorPreparation();
                 for(auto& c : _cmds)
                     Render::CommandPool::Get().DeAlloc(c);
                 _cmds.clear();
             }
             CommandGroup& operator=(CommandGroup&& other) noexcept
             {
+                CancelDescriptorPreparation();
                 for(auto& c : _cmds)
                     Render::CommandPool::Get().DeAlloc(c);
                 _cmds.clear();
@@ -112,6 +115,11 @@ namespace Ailu::RHI::DX12
                 other._submission_index = 0u;
                 other._cmds.clear();
                 return *this;
+            }
+            void CancelDescriptorPreparation()
+            {
+                if (_params._descriptor_preparation)
+                    D3DDescriptorMgr::Get().GpuAllocator().CancelRecording(_params._descriptor_preparation);
             }
             CommandGroup(CommandGroup&& other) noexcept
             {
@@ -324,6 +332,8 @@ namespace Ailu::RHI::DX12
         std::atomic<u32> _renderdoc_capture_count_before = 0u;
         WString _pix_capture_name;
         Scope<GpuCommandWorker> _cmd_worker;
+        // Covers integer bindless indices captured before native command-list recording starts.
+        Ref<DescriptorRecording> _descriptor_preparation;
         D3DQueueResourceStateTracker _queue_state_tracker;
 #if defined(_DEBUG)
         std::atomic<bool> _validation_statistics_enabled{false};

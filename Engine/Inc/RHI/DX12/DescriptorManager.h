@@ -12,6 +12,7 @@
 #include <mutex>
 #include <deque>
 #include "RHI/DX12/DescriptorLifetime.h"
+#include "RHI/DX12/D3DResource.h"
 /*
 高性能的gpu可见堆管理方式为将堆分为两个部分，一个cpu可见，一个gpu可见，前者用于存储实际资源，实际尺寸庞大，可容纳大量的描述符，
 后者只用于提交至管线，每次dc/dp之前，根据跟签名的描述符表布局和资源，从前者拷贝描述符到后者，资源可能分散存储在前者（资源可能在不同的堆），按照根前面的布局将其组织成相邻的
@@ -33,13 +34,13 @@ namespace Ailu::RHI::DX12
 		u32 _generation = 0u;
 		D3D12_CPU_DESCRIPTOR_HANDLE _cpu_handle{};
 		D3D12_GPU_DESCRIPTOR_HANDLE _gpu_handle{};
+        DescriptorLifetime::ReservationRef _reservation;
 	};
 
     struct DescriptorRecording
     {
         DescriptorLifetime::OwnerRef _owner;
-        HashMap<u32, CachedDescriptor> _cache;
-        Vector<ComPtr<ID3D12Resource>> _resources;
+        Vector<D3DResource> _resources;
     };
 
 	#pragma region CPUDescriptorScope
@@ -275,7 +276,7 @@ namespace Ailu::RHI::DX12
 		void Free(GPUVisibleDescriptorAllocation&& handle);
 		u32 ReleaseSpace();
 		void AllocationInfo(u32& total_num, u32& available_num) const;
-        Ref<DescriptorRecording> BeginRecording();
+        Ref<DescriptorRecording> BeginRecording(Ref<DescriptorRecording> reusable = {});
         void MarkExecuting(const Ref<DescriptorRecording> &recording);
         void SubmitRecording(const Ref<DescriptorRecording> &recording, u64 fence);
         void CancelRecording(const Ref<DescriptorRecording> &recording);
@@ -295,6 +296,7 @@ namespace Ailu::RHI::DX12
             _ring_limit = _ring_base_index + capacity;
             _ring_cursor = _ring_base_index;
             ++_heap_epoch;
+            _descriptor_caches.clear();
         }
         u32 ValidationRingCursor() const { return _ring_cursor; }
         u32 ValidationRingEpoch() const { return _heap_epoch; }
@@ -304,6 +306,7 @@ namespace Ailu::RHI::DX12
             u64 _srv_active = 0u, _uav_active = 0u;
             u64 _ring_used = 0u, _ring_peak = 0u, _reservations_active = 0u, _recording_owners = 0u;
             u64 _reservations_submitted = 0u, _reservations_retired = 0u, _recordings_canceled = 0u, _ring_overflow = 0u;
+            u64 _srv_pending = 0u, _uav_pending = 0u, _srv_free = 0u, _uav_free = 0u, _bindless_pending_peak = 0u;
             double _copy_cpu_ms = 0.0;
         };
         void EnableValidationStatistics(bool enabled)
@@ -316,8 +319,13 @@ namespace Ailu::RHI::DX12
         {
             std::lock_guard lock(_mainheap_mutex);
             auto snapshot = _validation_statistics;
-            snapshot._srv_active = _bindless_srv_cursor - _bindless_srv_free.size();
-            snapshot._uav_active = _bindless_uav_cursor - _bindless_uav_free.size();
+            snapshot._srv_active = _bindless_srv_active;
+            snapshot._uav_active = _bindless_uav_active;
+            snapshot._srv_pending = _bindless_srv_pending;
+            snapshot._uav_pending = _bindless_uav_pending;
+            snapshot._srv_free = _bindless_srv_capacity - _bindless_srv_active - _bindless_srv_pending;
+            snapshot._uav_free = _bindless_uav_capacity - _bindless_uav_active - _bindless_uav_pending;
+            snapshot._bindless_pending_peak = _bindless_pending_peak;
             snapshot._ring_used = _lifetime.Used();
             snapshot._ring_peak = _lifetime.Peak();
             snapshot._reservations_active = _lifetime.ReservationCount();
@@ -342,13 +350,15 @@ namespace Ailu::RHI::DX12
 		// Release a previously allocated bindless index for reuse.
 		void ReleaseBindlessSRVIndex(u32 bindless_index);
 		void ReleaseBindlessUAVIndex(u32 bindless_index);
-		// Get CPU handle for writing descriptors directly into the shader-visible MainHeap bindless region.
-		D3D12_CPU_DESCRIPTOR_HANDLE GetBindlessSRVCpuHandle(u32 bindless_index) const;
-		D3D12_CPU_DESCRIPTOR_HANDLE GetBindlessUAVCpuHandle(u32 bindless_index) const;
-		// Direct access to MainHeap descriptor handles.
-		D3D12_CPU_DESCRIPTOR_HANDLE GetMainHeapCpuHandle(u32 heap_index) const;
+        // Publication is immutable. Updating a resource requires a new index and retiring the old one.
+        void WriteBindlessSRV(u32 index, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC &desc);
+        void WriteBindlessUAV(u32 index, ID3D12Resource *resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC &desc, ID3D12Resource *counter = nullptr);
 		D3D12_GPU_DESCRIPTOR_HANDLE GetMainHeapGpuHandle(u32 heap_index) const;
 	private:
+        D3D12_CPU_DESCRIPTOR_HANDLE GetMainHeapCpuHandle(u32 heap_index) const;
+        u32 AllocateBindless(bool uav, u32 count);
+        void RetireBindless(bool uav, u32 index);
+        void CollectBindless(u64 completed);
 		void CommitDescriptorsForDraw(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc);
 		void CommitDescriptorsForDispatch(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc);
 	private:
@@ -385,7 +395,19 @@ namespace Ailu::RHI::DX12
 		Vector<u32> _bindless_uav_free;
 		Vector<u8> _bindless_srv_inuse;
 		Vector<u8> _bindless_uav_inuse;
+        Vector<u8> _bindless_srv_written, _bindless_uav_written;
+        Vector<ComPtr<ID3D12Resource>> _bindless_srv_resources, _bindless_uav_resources, _bindless_uav_counters;
+        struct BindlessRetirement
+        {
+            u32 _index;
+            bool _uav;
+            DescriptorLifetime::Retirement _users;
+        };
+        std::deque<BindlessRetirement> _bindless_retirements;
+        u32 _bindless_srv_active = 0u, _bindless_uav_active = 0u, _bindless_srv_pending = 0u, _bindless_uav_pending = 0u;
+        u64 _bindless_pending_peak = 0u;
 		ID3D12Device* _device;
+        Vector<Vector<CachedDescriptor>> _descriptor_caches;
         DescriptorLifetime _lifetime{kMainHeapDescriptorNum - 1u - kBindlessSRVCapacity - kBindlessUAVCapacity};
 		u32 _heap_epoch = 0u;
 #if defined(_DEBUG)
@@ -426,7 +448,7 @@ namespace Ailu::RHI::DX12
 		/// @param alloc 
 		/// @return 
         D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation &alloc, D3DCommandBuffer *cmd);
-        D3D12_GPU_DESCRIPTOR_HANDLE GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, ID3D12Resource *resource);
+        D3D12_GPU_DESCRIPTOR_HANDLE GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, const D3DResource &resource);
         GPUVisibleDescriptorAllocator &GpuAllocator() { return *_gpu_alloc; }
 		/// @brief 将传入的描述符分配对象拷贝到绑定堆并返回其在绑定堆中的cpu和gpu句柄
 		/// @param alloc 
@@ -445,8 +467,10 @@ namespace Ailu::RHI::DX12
 		u32 BindlessUAVBaseIndex() const { return _gpu_alloc->BindlessUAVBaseIndex(); }
 		D3D12_GPU_DESCRIPTOR_HANDLE GetBindlessSRVBaseGpuHandle() const { return _gpu_alloc->GetBindlessSRVBaseGpuHandle(); }
 		D3D12_GPU_DESCRIPTOR_HANDLE GetBindlessUAVBaseGpuHandle() const { return _gpu_alloc->GetBindlessUAVBaseGpuHandle(); }
-		D3D12_CPU_DESCRIPTOR_HANDLE GetBindlessSRVCpuHandle(u32 bindless_index) const { return _gpu_alloc->GetBindlessSRVCpuHandle(bindless_index); }
-		D3D12_CPU_DESCRIPTOR_HANDLE GetBindlessUAVCpuHandle(u32 bindless_index) const { return _gpu_alloc->GetBindlessUAVCpuHandle(bindless_index); }
+        void WriteBindlessSRV(u32 index, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC &desc)
+        { _gpu_alloc->WriteBindlessSRV(index, resource, desc); }
+        void WriteBindlessUAV(u32 index, ID3D12Resource *resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC &desc, ID3D12Resource *counter = nullptr)
+        { _gpu_alloc->WriteBindlessUAV(index, resource, desc, counter); }
 		void CommitDescriptorsForDraw(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc) {
 			_gpu_alloc->CommitDescriptorsForDraw(cmd,slot,alloc);
 		}

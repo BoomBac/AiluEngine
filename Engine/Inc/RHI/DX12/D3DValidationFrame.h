@@ -54,7 +54,9 @@ namespace Ailu::RHI::DX12
                     "barriers,"
                     "queue_entries,queue_peak,ring_allocations,descriptor_copies,descriptor_hits,ring_wraps,descriptor_cpu_ms,srv_active,uav_active,"
                     "working_set_bytes,process_peak_working_set_bytes,private_commit_bytes,gpu_usage_bytes,gpu_budget_bytes,submitted,completed,validation_"
-                    "errors,native_record_cpu_ms,pso_compiles_total,pso_compile_failures_total,native_library_hits_total,native_library_misses_total\n";
+                    "errors,native_record_cpu_ms,pso_compiles_total,pso_compile_failures_total,native_library_hits_total,native_library_misses_total,"
+                    "ring_used,ring_peak,reservations_active,reservations_submitted_total,reservations_retired_total,recordings_canceled_total,"
+                    "ring_overflow,srv_pending,uav_pending,bindless_pending_peak,recording_owners\n";
             Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_info))), "D3D12 validation callback unavailable");
             Check(SUCCEEDED(_info->RegisterMessageCallback(
                           [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *owner)
@@ -135,8 +137,15 @@ namespace Ailu::RHI::DX12
             _csv << memory.WorkingSetSize << ',' << memory.PeakWorkingSetSize << ',' << memory.PrivateUsage << ',' << gpu_memory.CurrentUsage << ','
                  << gpu_memory.Budget << ',' << submitted << ',' << _context.GetFenceValueGPU() << ',' << _errors.load() << ','
                  << rendering.CommandRecordingTimeMs << ',' << compiler._completed << ',' << compiler._failed << ',' << library_stats._load_hit << ','
-                 << library_stats._load_miss << '\n'
-                 << std::flush;
+                 << library_stats._load_miss;
+            if (_statistics_enabled)
+                _csv << ',' << descriptors._ring_used << ',' << descriptors._ring_peak << ',' << descriptors._reservations_active << ','
+                     << descriptors._reservations_submitted << ',' << descriptors._reservations_retired << ',' << descriptors._recordings_canceled << ','
+                     << descriptors._ring_overflow << ',' << descriptors._srv_pending << ',' << descriptors._uav_pending << ','
+                     << descriptors._bindless_pending_peak << ',' << descriptors._recording_owners;
+            else
+                _csv << ",,,,,,,,,,,";
+            _csv << '\n' << std::flush;
             _open = false;
         }
 

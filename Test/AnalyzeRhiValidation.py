@@ -114,18 +114,88 @@ def AnalyzeBaseline(directory, result):
 
 def Analyze(directory):
     result = json.loads((directory / "result.json").read_text())
+    if result["case_id"] == "DESC-IMGUI":
+        oracle = json.loads((directory / "imgui-oracle.json").read_text())
+        rows = list(csv.DictReader((directory / "imgui-descriptors.csv").open()))
+        valid = (result["status"] == oracle["status"] == "PASS" and not result["validation"]["errors"]
+                 and oracle["rounds"] == len(rows) == 3 and oracle["pixels_checked"] == 432
+                 and oracle["platform_windows"] > 0 and oracle["format"] in (10, 28))
+        for index, row in enumerate(rows):
+            valid &= (int(row["round"]) == index and int(row["handle"]) > 0 and int(row["ring_before"]) >= 1
+                      and int(row["ring_after"]) == 0 and int(row["owners_after"]) == 1
+                      and int(row["pixels_checked"]) == (index + 1) * 144)
+        analysis = dict(case_id="DESC-IMGUI", status="PASS" if valid else "FAIL", pixels_checked=oracle["pixels_checked"],
+                        platform_window_visits=oracle["platform_windows"], assertion="Released Texture2D / replaced RenderTexture still render original red pixels")
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 0 if valid else 1
+    if result["case_id"] == "DESC-WORKER":
+        rows = list(csv.DictReader((directory / "worker-stop.csv").open()))
+        valid = result["status"] == "PASS" and not result["validation"]["errors"] and len(rows) == result["iterations"]
+        for row in rows:
+            valid &= (int(row["entered"]) == 6 and int(row["before_used"]) >= 1
+                      and int(row["before_owners"]) >= int(row["after_owners"]) + 6
+                      and int(row["after_used"]) == 0 and int(row["after_owners"]) == 1
+                      and int(row["canceled_delta"]) >= 6 and int(row["submitted_delta"]) == 0
+                      and 0 <= float(row["stop_ms"]) < 5000)
+        analysis = dict(case_id="DESC-WORKER", status="PASS" if valid else "FAIL", cycles=len(rows),
+                        assertion="Six actual JobSystem recordings canceled per Stop; no submission or leaked ring space; one current producer remains")
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 0 if valid else 1
+    if result["case_id"] == "DESC-BINDLESS":
+        failures = []
+        if result["status"] != "PASS" or result["validation"]["errors"]:
+            failures.append("Runtime or D3D12 validation failed")
+        limits = json.loads((directory / "bindless-limits.json").read_text())
+        if limits != dict(status="PASS", srv_capacity=65536, uav_capacity=16384, rejected=6):
+            failures.append("Full bindless regions or negative API cases were not covered")
+        rename = json.loads((directory / "resource-rename.json").read_text())
+        if result.get("descriptor_rename_exhaustion"):
+            exhausted = json.loads((directory / "rename-exhaustion.json").read_text())
+            if not (exhausted["status"] == "PASS" and exhausted["rejected"] and exhausted["index_after_failure"] == -1
+                    and exhausted["filled"] > 0 and exhausted["active_before"] == exhausted["active_after"]
+                    and not exhausted["pending_after"]):
+                failures.append("Failed production rename retained or leaked a retired bindless index")
+        if not (rename["status"] == "PASS" and rename["old_buffer"] != rename["new_buffer"]
+                and rename["old_texture"] != rename["new_texture"] and rename["blocked_completed"] < rename["submitted"] <= rename["completed"]
+                and rename["values"] == [result["seed"], 0x3E800000, result["seed"], 0x3E800000]):
+            failures.append("Production Buffer/Texture version or prepared-index readback mismatch")
+        for name, first_owner in (("forward", "A"), ("reverse", "B")):
+            finding = json.loads((directory / name / "finding.json").read_text())
+            events = list(csv.DictReader((directory / name / "descriptor-events.csv").open()))
+            submitted = [row for row in events if row["phase"] == "submitted"]
+            if not (finding["observed_a"] == finding["observed_b"] == finding["observed_uav_a"] == result["seed"]
+                    and finding["observed_uav_b"] == finding["sentinel"] and not finding["overlap"]
+                    and finding["old_srv"] != finding["new_srv"] and finding["old_uav"] != finding["new_uav"]
+                    and finding["rewrite_rejections"] == 2 and finding["blocked_completed"] < finding["submitted"] <= finding["readback_fence"]
+                    and len(submitted) == 1 and submitted[0]["owner"] == first_owner):
+                failures.append(f"{name}: bindless reuse/rewrite/GPU payload mismatch")
+        rows = list(csv.DictReader((directory / "bindless-churn.csv").open()))
+        if len(rows) != (result["iterations"] + 31) // 32 or int(rows[-1]["created"]) != result["iterations"]:
+            failures.append("Texture churn was incomplete")
+        for row in rows:
+            if not (int(row["active"]) == int(row["pending"]) == int(row["recording_owners"]) == 0
+                    and int(row["free"]) == 65536 and int(row["peak_pending"]) <= 32 and int(row["completed"]) >= int(row["submitted"])):
+                failures.append("Texture slot conservation, bounded retention or Fence mismatch")
+        analysis = dict(case_id="DESC-BINDLESS", status="FAIL" if failures else "PASS", failures=failures,
+                        textures=result["iterations"], submissions=len(rows), pending_peak=max(int(row["peak_pending"]) for row in rows))
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 1 if failures else 0
     if result["case_id"] == "DESC-RING":
         failures = []
         if result["status"] != "PASS" or result["validation"]["errors"]:
             failures.append("Runtime or D3D12 validation failed")
         api = json.loads((directory / "ring-api.json").read_text())
+        shared = result.get("descriptor_cache") == "shared"
         if not (api["status"] == "PASS" and api["capacity"] == api["peak"] == 8 and api["used"] == api["owners"] == 0
-                and api["overflow"] == api["submitted"] == 1 and api["canceled"] >= 4 and api["retired"] >= 7):
+                and api["overflow"] == api["submitted"] == 1 and api["canceled"] >= 4 and api["retired"] >= 6):
             failures.append("Actual allocator ownership/cancel/cache counters differ")
         for name, submitted_owner, recording_owner in (("forward", "A", "B"), ("reverse", "B", "A")):
             finding = json.loads((directory / name / "finding.json").read_text())
             if not (finding["seed"] == result["seed"] == finding["observed_a"] == finding["observed_b"] == finding["observed_uav_a"]
-                    and finding["observed_uav_b"] == finding["sentinel"] and finding["capacity_failures"] == 2
+                    and finding["observed_uav_b"] == finding["sentinel"] and finding["capacity_failures"] == (1 if shared else 2)
                     and not finding["overlap"] and finding["blocked_completed"] < finding["submitted"] <= finding["readback_fence"]):
                 failures.append(f"{name}: unique GPU payload/capacity/Fence mismatch")
             events = list(csv.DictReader((directory / name / "descriptor-events.csv").open()))
@@ -133,13 +203,20 @@ def Analyze(directory):
             recording = [row for row in events if row["phase"] == "recording-owned" and int(row["sequence"]) == 3]
             allocations = [row for row in events if row["phase"] == "ring-allocate"]
             rejected = [row for row in events if row["phase"] == "capacity-exceeded-protected"]
-            if not (len(submitted) == len(recording) == 1 and len(allocations) == len(rejected) == 2
+            if not (len(submitted) == len(recording) == 1 and len(allocations) == (3 if shared else 2) and len(rejected) == (1 if shared else 2)
                     and submitted[0]["owner"] == submitted_owner and recording[0]["owner"] == recording_owner):
                 failures.append(f"{name}: incomplete owner/overflow trace")
             protected = {int(row["begin"]) for row in submitted + recording}
-            if len(protected) != 2 or any(int(row["begin"]) in protected for row in allocations):
+            if len(protected) != (1 if shared else 2) or any(int(row["begin"]) in protected for row in allocations):
                 failures.append(f"{name}: descriptor interval overlapped a live user")
         analysis = dict(case_id="DESC-RING", status="FAIL" if failures else "PASS", failures=failures, allocator=api)
+        full_capacity = directory / "ring-full-capacity.json"
+        if full_capacity.exists():
+            full = json.loads(full_capacity.read_text())
+            if full != dict(status="PASS", capacity=49151, overflow=1, used_after_cancel=0):
+                failures.append("Real MainHeap ring capacity/cancel mismatch")
+                analysis["status"] = "FAIL"
+            analysis["full_capacity"] = full
         (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
         print(json.dumps(analysis))
         return 1 if failures else 0

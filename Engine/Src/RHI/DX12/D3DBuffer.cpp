@@ -75,7 +75,7 @@ namespace Ailu::RHI::DX12
             auto& desc_mgr = D3DDescriptorMgr::Get();
             bindless_srv_index = static_cast<i32>(desc_mgr.AllocBindlessSRVIndex());
             auto srv_desc = CreateRawBufferSrvDesc(byte_size);
-            device->CreateShaderResourceView(resource, &srv_desc, desc_mgr.GetBindlessSRVCpuHandle(bindless_srv_index));
+            desc_mgr.WriteBindlessSRV(bindless_srv_index, resource, srv_desc);
         }
 
         inline void CreateBindlessBufferUav(ID3D12Device* device, ID3D12Resource* resource, u64 byte_size, i32& bindless_uav_index)
@@ -86,7 +86,7 @@ namespace Ailu::RHI::DX12
             auto& desc_mgr = D3DDescriptorMgr::Get();
             bindless_uav_index = static_cast<i32>(desc_mgr.AllocBindlessUAVIndex());
             auto uav_desc = CreateRawBufferUavDesc(byte_size);
-            device->CreateUnorderedAccessView(resource, nullptr, &uav_desc, desc_mgr.GetBindlessUAVCpuHandle(bindless_uav_index));
+            desc_mgr.WriteBindlessUAV(bindless_uav_index, resource, uav_desc);
         }
 
         inline void ReleaseBindlessSrvIndex(i32& bindless_srv_index)
@@ -167,6 +167,7 @@ namespace Ailu::RHI::DX12
             }
             if (_desc._is_random_write)
             {
+                D3DDescriptorMgr::Get().Free(std::move(_uav_alloc));
                 _uav_alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
                 if (is_with_counter)
                 {
@@ -220,6 +221,7 @@ namespace Ailu::RHI::DX12
         }
         if (_desc._is_create_srv)
         {
+            D3DDescriptorMgr::Get().Free(std::move(_srv_alloc));
             _srv_alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
             auto [cpu_handle, gpu_handle] = _srv_alloc.At(0);
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};

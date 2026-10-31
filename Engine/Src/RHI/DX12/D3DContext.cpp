@@ -300,6 +300,11 @@ namespace Ailu::RHI::DX12
         PROFILE_BLOCK_CPU(std::format("RecordCommandGroup_{}", group._params._name))
         auto begin_time = std::chrono::high_resolution_clock::now();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
+        if (group._params._descriptor_preparation)
+        {
+            auto &allocator = D3DDescriptorMgr::Get().GpuAllocator();
+            allocator.AdoptRecording(group._params._descriptor_preparation, d3dcmd->GetDescriptorRecording(allocator));
+        }
         d3dcmd->BeginRecordingGroup(group._params._name, group._submission_index);
         if (!group._params._released_temp_rts.empty())
         {
@@ -525,6 +530,7 @@ namespace Ailu::RHI::DX12
                             {
                                 dispatch_pending_records();
                                 wait_record_jobs();
+                                if (_is_stop.load()) break; // The batch guard cancels completed-but-unsubmitted recording owners.
                                 SubmitRecordedCommandBuffers(recorded_cmds);
                             }
                             if (g_engine_config.enable_graphics_job && !is_end_frame && !has_resource_upload)
@@ -570,6 +576,7 @@ namespace Ailu::RHI::DX12
     void GpuCommandWorker::EndFrame()
     {
         // All recording and submission jobs for this frame have completed here.
+        D3DDescriptorMgr::Get().GpuAllocator().CollectCompleted();
         u16 compiled_shader_num = 0u, compiled_compute_shader_num = 0u, compiled_raytracing_shader_num = 0u;
         while (!_pending_update_shaders.Empty())
         {
@@ -663,6 +670,8 @@ namespace Ailu::RHI::DX12
             AL_DELETE(_worker_thread);
             LOG_INFO("Exit RenderThread")
         }
+        // The command pool and descriptor manager are still alive here, including in single-thread mode.
+        while (!_cmd_queue.Empty()) _cmd_queue.Pop();
     }
     void GpuCommandWorker::RunSync()
     {
@@ -1381,6 +1390,8 @@ namespace Ailu::RHI::DX12
     void D3DContext::Destroy()
     {
         if (Application::Get()._is_multi_thread_rendering.load()) _cmd_worker->Stop();
+        D3DDescriptorMgr::Get().GpuAllocator().CancelRecording(_descriptor_preparation);
+        _descriptor_preparation.reset();
         if (_pso_compiler != nullptr)
         {
             _pso_compiler->Shutdown();
@@ -1660,6 +1671,7 @@ namespace Ailu::RHI::DX12
         }
 
         D3DDescriptorMgr::Init();
+        _descriptor_preparation = D3DDescriptorMgr::Get().GpuAllocator().BeginRecording();
         // Describe and create the command queue.
         D3D12_COMMAND_QUEUE_DESC queueDesc = {};
         queueDesc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
@@ -1782,7 +1794,9 @@ namespace Ailu::RHI::DX12
         ++_present_count;
         CollectExternalGpuLifetimes();
         Vector<GfxCommand *> cmds{CommandPool::Get().Alloc<CommandPresent>()};
-        _cmd_worker->Push(std::move(cmds), SubmitParams{"Present", true});
+        SubmitParams params{"Present", true};
+        params._descriptor_preparation = std::exchange(_descriptor_preparation, D3DDescriptorMgr::Get().GpuAllocator().BeginRecording());
+        _cmd_worker->Push(std::move(cmds), std::move(params));
         if (!Application::Get()._is_multi_thread_rendering.load()) { _cmd_worker->RunSync(); }
         // Frameboundary drain: the debug layer store is drained here so a state error cannot hide until exit,
         // and so an undrained store cannot grow without bound across the session.
@@ -1800,7 +1814,9 @@ namespace Ailu::RHI::DX12
         Render::FrameDebugger::FrameCaptureService::BeginFrame(GetFrameCount());
 #endif
         Vector<GfxCommand *> cmds{CommandPool::Get().Alloc<CommandEndFrame>()};
-        _cmd_worker->Push(std::move(cmds), SubmitParams{"EndFrame", true});
+        SubmitParams params{"EndFrame", true};
+        params._descriptor_preparation = std::exchange(_descriptor_preparation, D3DDescriptorMgr::Get().GpuAllocator().BeginRecording());
+        _cmd_worker->Push(std::move(cmds), std::move(params));
         if (!Application::Get()._is_multi_thread_rendering.load())
             _cmd_worker->RunSync();
         DrainD3DDebugLayerMessages();

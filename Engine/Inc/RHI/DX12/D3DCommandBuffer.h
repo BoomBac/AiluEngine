@@ -597,6 +597,7 @@ namespace Ailu
             bool _is_cmd_closed;
             bool _is_submitted;
             bool _submission_started = false;
+            Ref<DescriptorRecording> _default_descriptor_recording;
             Vector<std::pair<GPUVisibleDescriptorAllocator *, Ref<DescriptorRecording>>> _descriptor_recordings;
             i16 _cur_cbv_heap_id;
             u64 _fence_value;

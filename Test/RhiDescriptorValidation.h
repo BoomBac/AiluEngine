@@ -55,7 +55,7 @@ namespace Ailu::Tests
         const auto cache_b = static_cast<D3DCommandBuffer *>(b.get())->GetDescriptorRecording(allocator);
         const auto first = allocator.GetBindGpuHandle(anchor, cache_a);
         RequirePool(allocator.GetBindGpuHandle(anchor, cache_a).ptr == first.ptr, "DESC-03: local cache miss");
-        RequirePool(allocator.GetBindGpuHandle(anchor, cache_b).ptr != first.ptr, "DESC-03: cross-command cache alias");
+        RequirePool(allocator.GetBindGpuHandle(anchor, cache_b).ptr == first.ptr, "DESC-03: shared immutable copy was not reused");
         device->CreateShaderResourceView(nullptr, &srv, std::get<0>(anchor.At(0u)));
         anchor.MarkWritten();
         const auto rewritten = allocator.GetBindGpuHandle(anchor, cache_a);
@@ -75,6 +75,28 @@ namespace Ailu::Tests
             << ",\"peak\":" << stats._ring_peak << ",\"owners\":" << stats._recording_owners << ",\"overflow\":" << stats._ring_overflow
             << ",\"submitted\":" << stats._reservations_submitted << ",\"retired\":" << stats._reservations_retired
             << ",\"canceled\":" << stats._recordings_canceled << "}\n";
+
+        GPUVisibleDescriptorAllocator full;
+        auto full_owner = full.BeginRecording();
+        auto block = full.Allocate(1024u), tail = full.Allocate(1023u);
+        for (auto *allocation : {&block, &tail})
+            for (u16 index = 0u; index < allocation->DescriptorNum(); ++index)
+                device->CreateShaderResourceView(nullptr, &srv, std::get<0>(allocation->At(index)));
+        constexpr u32 kCapacity = GPUVisibleDescriptorAllocator::kMainHeapDescriptorNum - 1u -
+            GPUVisibleDescriptorAllocator::kBindlessSRVCapacity - GPUVisibleDescriptorAllocator::kBindlessUAVCapacity;
+        for (u32 index = 0u; index < kCapacity / 1024u; ++index) full.GetBindGpuHandle(block, full_owner);
+        full.GetBindGpuHandle(tail, full_owner);
+        bool capacity_exceeded = false;
+        auto *original_heap = full.GetBindHeap();
+        try { full.GetBindGpuHandle(tail, full_owner); }
+        catch (const std::runtime_error &error) { capacity_exceeded = String(error.what()).find("CapacityExceeded") != String::npos; }
+        RequirePool(capacity_exceeded && original_heap == full.GetBindHeap() && full.ReadValidationStatistics()._ring_used == kCapacity,
+            "DESC-07: real MainHeap capacity exhaustion overwrote or switched the heap");
+        full.CancelRecording(full_owner);
+        RequirePool(full.ReadValidationStatistics()._ring_used == 0u, "DESC-07: full ring failed to reclaim after cancel");
+        full.Free(std::move(block)); full.Free(std::move(tail)); full.ReleaseSpace();
+        std::ofstream(directory / "ring-full-capacity.json") << "{\"status\":\"PASS\",\"capacity\":" << kCapacity
+            << ",\"overflow\":" << full.ReadValidationStatistics()._ring_overflow << ",\"used_after_cancel\":0}\n";
 #endif
     }
 
@@ -140,8 +162,8 @@ namespace Ailu::Tests
         uav.Buffer.NumElements = 64u;
         uav.Buffer.StructureByteStride = 4u;
         const u32 old_srv = allocator.AllocBindlessSRVIndex(), old_uav = allocator.AllocBindlessUAVIndex();
-        device->CreateShaderResourceView(input_a.Get(), &srv, allocator.GetBindlessSRVCpuHandle(old_srv));
-        device->CreateUnorderedAccessView(persistent_a.Get(), nullptr, &uav, allocator.GetBindlessUAVCpuHandle(old_uav));
+        allocator.WriteBindlessSRV(old_srv, input_a.Get(), srv);
+        allocator.WriteBindlessUAV(old_uav, persistent_a.Get(), uav);
         auto staging = allocator.Allocate();
         device->CreateShaderResourceView(input_a.Get(), &srv, std::get<0>(staging.At(0u)));
         auto first = RHICommandBufferPool::Get("Descriptor oldest recording");
@@ -183,6 +205,7 @@ namespace Ailu::Tests
         u32 next_srv = old_srv, next_uav = old_uav;
         bool reused = false;
         u32 capacity_failures = 0u;
+        u32 rewrite_rejections = 0u;
         Vector<GPUVisibleDescriptorAllocation> scratch;
         std::ofstream trace(directory / "descriptor-events.csv");
         trace << "sequence,phase,owner,begin,end,epoch,submitted,completed\n";
@@ -205,13 +228,19 @@ namespace Ailu::Tests
             write_span(3u, "recording-owned", reverse ? "A" : "B", reverse ? input_handle : second_input_handle, submitted);
             if (bindless)
             {
+                try { allocator.WriteBindlessSRV(old_srv, input_b.Get(), srv); }
+                catch (const std::logic_error &) { ++rewrite_rejections; }
+                try { allocator.WriteBindlessUAV(old_uav, persistent_b.Get(), uav); }
+                catch (const std::logic_error &) { ++rewrite_rejections; }
+                RequirePool(rewrite_rejections == 2u, "In-place descriptor rewrite was accepted");
                 allocator.ReleaseBindlessSRVIndex(old_srv);
                 allocator.ReleaseBindlessUAVIndex(old_uav);
                 next_srv = allocator.AllocBindlessSRVIndex();
                 next_uav = allocator.AllocBindlessUAVIndex();
                 reused = next_srv == old_srv || next_uav == old_uav;
-                device->CreateShaderResourceView(input_b.Get(), &srv, allocator.GetBindlessSRVCpuHandle(next_srv));
-                device->CreateUnorderedAccessView(persistent_b.Get(), nullptr, &uav, allocator.GetBindlessUAVCpuHandle(next_uav));
+                allocator.WriteBindlessSRV(next_srv, input_b.Get(), srv);
+                allocator.WriteBindlessUAV(next_uav, persistent_b.Get(), uav);
+                input_a.Reset(); // The old SRV slot must keep its native resource alive independently of this CPU reference.
                 write_span(4u, "srv-reallocate", "allocator", allocator.GetMainHeapGpuHandle(allocator.BindlessSRVBaseIndex() + next_srv), submitted);
                 write_span(5u, "uav-reallocate", "allocator", allocator.GetMainHeapGpuHandle(allocator.BindlessUAVBaseIndex() + next_uav), submitted);
             }
@@ -274,7 +303,7 @@ namespace Ailu::Tests
                                                   << ",\"end\":" << first_heap_index + 1u << ",\"submitted\":" << submitted
                                                   << ",\"blocked_completed\":" << blocked_completed << ",\"readback_fence\":" << copied
                                                   << ",\"old_srv\":" << old_srv << ",\"new_srv\":" << next_srv << ",\"old_uav\":" << old_uav
-                                                  << ",\"new_uav\":" << next_uav << ",\"capacity_failures\":" << capacity_failures << ",\"overlap\":" << (reused ? "true" : "false")
+                                                  << ",\"new_uav\":" << next_uav << ",\"capacity_failures\":" << capacity_failures << ",\"rewrite_rejections\":" << rewrite_rejections << ",\"overlap\":" << (reused ? "true" : "false")
                                                   << ",\"expected_read\":" << seed << ",\"observed_a\":" << observed_a << ",\"observed_b\":" << observed_b
                                                   << ",\"observed_uav_a\":" << observed_uav_a << ",\"observed_uav_b\":" << observed_uav_b
                                                   << ",\"sentinel\":" << kSentinel << "}\n";
@@ -288,7 +317,7 @@ namespace Ailu::Tests
         for (auto &descriptor: scratch) allocator.Free(std::move(descriptor));
         allocator.ReleaseSpace();
         allocator.CollectCompleted();
-        RequirePool(bindless || capacity_failures == 2u, "Small ring must reject two over-capacity requests without copying");
+        RequirePool(bindless || capacity_failures == 1u, "Small ring must reject the over-capacity request without copying");
         const bool uav_replaced = bindless && next_uav == old_uav;
         const u32 observed_value = reused && (!bindless || next_srv == old_srv) ? seed + 100u : seed;
         RequirePool(observed_uav_a == (uav_replaced ? kSentinel : observed_value) && observed_uav_b == (uav_replaced ? observed_value : kSentinel),

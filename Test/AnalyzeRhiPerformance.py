@@ -40,8 +40,17 @@ def Analyze(directory):
         for metric in ("cpu_frame_ms", "gpu_queue_frame_ms", "working_set_bytes", "gpu_budget_bytes"):
             if not math.isfinite(float(row[metric])) or float(row[metric]) <= 0:
                 failures.append("Invalid time/memory sample: " + metric)
-        if not enabled and any(row[key] != "" for key in ("submits", "submit_cpu_ms", "queue_entries", "descriptor_copies")):
+        unavailable = ("submits", "submit_cpu_ms", "queue_entries", "descriptor_copies", "ring_used", "ring_peak", "reservations_active",
+                       "reservations_submitted_total", "reservations_retired_total", "recordings_canceled_total", "ring_overflow",
+                       "srv_pending", "uav_pending", "bindless_pending_peak", "recording_owners")
+        if not enabled and any(row[key] != "" for key in unavailable if key in row):
             failures.append("Disabled counters were fabricated as measured values")
+        if enabled and "ring_used" in row:
+            if not (0 <= int(row["reservations_active"]) <= int(row["ring_used"]) <= int(row["ring_peak"]) <= 49151):
+                failures.append("Descriptor ring occupancy/peak exceeded capacity")
+            if int(row["ring_overflow"]) or not (0 <= int(row["srv_pending"]) + int(row["srv_active"]) <= 65536
+                                                and 0 <= int(row["uav_pending"]) + int(row["uav_active"]) <= 16384):
+                failures.append("Normal workload exhausted descriptor capacity or exceeded bindless bounds")
         if index >= warmup:
             sampled.append(row)
     if len(sampled) != samples:

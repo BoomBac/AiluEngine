@@ -90,6 +90,11 @@
 
 ## Implementation Blueprint — Descriptor 生命周期的可落地方案
 
+> **实施修订 D019/D020：** 首版 local cache 已提交，但实测 65-pass Compute copy 从 3 放大到 129，未通过冻结性能门禁。
+> 当前采用方案 B：共享不可变 reservation + pending-use count / max submitted Fence，逐命中登记 owner claim。
+> 以下 local-cache 步骤保留为原设计依据，不再作为最终实现要求。决策、调用链与验收事实分别见 progress.md、
+> descriptor-callsite-audit.md；任何门禁未关闭时保持 IN_PROGRESS。
+
 > 本阶段只处理 Descriptor 的**内容不被在途 GPU 覆盖**问题。不要同时改 RootSignature、Shader Binding Layout、Heap 数量或 RenderGraph。先用 M0 的 BASE-04/05 固定故障条件，再分 Dynamic Ring 和 Bindless 两个小提交完成。
 
 ### M1-A. 必读代码及调用链清单
@@ -225,9 +230,9 @@ Free -> Active -> RetirePending -> Free
 - Decisions: 「局部缓存」或「跨列表共享+引用计数」只能选其一，先用调用链和基准确定最小方案，写入 progress。
 - Discoveries: 跟踪任何隐式动态 GPU Handle 获取行为；不要遗漏纹理直接接口。
 - Validation: M0 Descriptor 压测全矩阵 + Editor 测试 + Debug Layer。
-- Progress: TODO；Next: 先做 Step 1 调用链清单。
+- Progress: IN_PROGRESS；当前子任务、失败记录与下一步在 progress.md 维护。
 - Known follow-ups: 多 Heap 分块/全局 Descriptor residency 属于后续优化。
-- Outcomes: 未实施。Resume: README + progress + 本文件。
+- Outcomes: Ring 初版已提交，共享 cache/bindless/producer/ImGui 正在验证。Resume: README + progress + 本文件。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 

@@ -4,6 +4,7 @@
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/DescriptorManager.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include "RHI/DX12/D3DTexture.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
 
@@ -44,14 +45,15 @@ namespace Ailu
 
         void ImGuiRenderer::BeginFrame()
         {
+            if (!Application::IsMainThread()) throw std::logic_error("ImGui frame preparation requires the main thread");
             if (_descriptor_recording) g_descriptor_mgr->GpuAllocator().CancelRecording(_descriptor_recording);
             _descriptor_recording.reset();
-            _imgui_used_rt.clear();
             _frame_open = true;
         }
 
         Ref<RHI::DX12::DescriptorRecording> ImGuiRenderer::DescriptorRecording()
         {
+            if (!Application::IsMainThread()) throw std::logic_error("Legacy texture handle queries require the main thread");
             if (!_frame_open) throw std::logic_error("Legacy texture handle requested outside an ImGui frame; use an explicit command owner");
             if (!_descriptor_recording) _descriptor_recording = g_descriptor_mgr->GpuAllocator().BeginRecording();
             return _descriptor_recording;
@@ -68,12 +70,11 @@ namespace Ailu
             if (_descriptor_recording)
             {
                 auto &allocator = g_descriptor_mgr->GpuAllocator();
+                for (const auto &resource : _descriptor_recording->_resources)
+                    d3dcmd->RequireState(resource, EResourceState::kPixelShaderResource);
                 allocator.AdoptRecording(_descriptor_recording, d3dcmd->GetDescriptorRecording(allocator));
             }
             d3dcmd->SetDescriptorHeap(bind_heap, 1024);
-            for (auto &it: _imgui_used_rt)
-                it->RequireState(cmd, EResourceState::kPixelShaderResource, kTotalSubRes);
-            _imgui_used_rt.clear();
 
             ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), dxcmd);
 
@@ -82,6 +83,20 @@ namespace Ailu
             if ((io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable) && !Application::Get()._is_multi_thread_rendering.load())
             {
                 ImGui::UpdatePlatformWindows();
+                const auto recording = d3dcmd->GetDescriptorRecording(g_descriptor_mgr->GpuAllocator());
+                if (ImGui::GetPlatformIO().Viewports.Size > 1 && !recording->_resources.empty())
+                {
+                    // Present records into a fresh list after its input producers were submitted. The legacy backend
+                    // executes platform windows on private queues before this primary list is submitted, so publish
+                    // the captured input versions' read states first. Its public API exposes no queue-wait hook.
+                    auto prepare = RHICommandBufferPool::Get("ImGui platform texture states");
+                    auto *native_prepare = static_cast<RHI::DX12::D3DCommandBuffer *>(prepare.get());
+                    for (const auto &resource : recording->_resources)
+                        native_prepare->RequireState(resource, EResourceState::kPixelShaderResource);
+                    auto &context = GraphicsContext::Get();
+                    context.WaitForFence(context.ExecuteRHICommandBuffers({prepare.get()}));
+                    RHICommandBufferPool::Release(prepare);
+                }
                 ImGui::RenderPlatformWindowsDefault(nullptr, (void *) dxcmd);
             }
             // The legacy secondary-window backend waits its own queue fence in SwapBuffers before returning.
@@ -95,9 +110,12 @@ namespace Ailu
 #if !defined(DEAR_IMGUI)
             return;
 #endif
-            if (tex && std::find(_imgui_used_rt.begin(), _imgui_used_rt.end(), tex) == _imgui_used_rt.end())
+            if (tex != nullptr)
             {
-                _imgui_used_rt.insert(tex);
+                const auto &resource = static_cast<RHI::DX12::D3DRenderTexture *>(tex)->Resource();
+                auto recording = DescriptorRecording();
+                if (resource && (recording->_resources.empty() || recording->_resources.back().Get() != resource.Get()))
+                    recording->_resources.emplace_back(resource);
             }
         }
     }// namespace Render

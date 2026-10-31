@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('RG-UAV', 'RESIZE-CHURN', 'FRAME-POOL', 'BASE-01', 'BASE-02', 'BASE-03', 'BASE-04', 'BASE-05', 'BASE-06', 'BASE-07', 'BASE-08',
-        'CREATE-SCENES', 'PERF-COMPUTE', 'PERF-RESIZE', 'DESC-RING')][string]$Case = 'RG-UAV',
+        'CREATE-SCENES', 'PERF-COMPUTE', 'PERF-RESIZE', 'DESC-RING', 'DESC-BINDLESS', 'DESC-WORKER', 'DESC-IMGUI')][string]$Case = 'RG-UAV',
     [uint32]$Seed = 17,
     [ValidateRange(1, 10000)][int]$Iterations = 12,
     [ValidateRange(0, 10000)][int]$Warmup = 30,

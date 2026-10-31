@@ -1,5 +1,29 @@
 # RHI and DirectX 12 Architecture
 
+## Descriptor ownership and retirement
+
+MainHeap retains its fixed font, bindless SRV/UAV and dynamic-ring regions. GPU-visible copies are immutable.
+The allocator serializes lifetime and shader-visible writes with its main-heap mutex; staging pages use a separate mutex.
+Staging page addresses remain stable, and publication/reallocation advance the same descriptor generation source.
+
+Native command reset starts a recording owner. Each dynamic cache lookup acquires a claim on a shared reservation;
+submission returns claims with the actual successful queue Fence, while cancellation returns only unexecuted claims.
+Collection requires zero pending claims and completion of the maximum submitted Fence. It advances in allocation order;
+an unsubmitted front allocation can conservatively block later space. Exhaustion is explicit CapacityExceeded, without
+heap switching or waiting for work that the recording thread has yet to submit. Execute followed by failed Signal stays pinned.
+Claim storage borrows records owned by the ring; retirement snapshots prevent reuse of an externally referenced owner token.
+
+Bindless SRV/UAV slots permit one immutable publication per allocation and retain native resource/counter references.
+Re-upload allocates a fresh slot. Release snapshots the latest submitted Fence and all current recording owners, including
+the Context producer owner that covers CPU index preparation before native recording. Present/EndFrame packets adopt
+that producer into the final native list; canceled packets release unexecuted ownership. Retirement is conservative and
+never scans the whole heap per draw. Application payloads must refresh explicitly released indices when changing versions.
+
+Legacy ImGui texture getters require an open main-thread UI frame and capture the exact native resource version.
+Render adopts reservations/resources into its primary command. The secondary-window backend executes private queues
+and waits its own Fence before returning; a separate submitted-and-waited state preparation publishes captured texture
+read states before those windows execute. No thread-local implicit command owner is used.
+
 ## Debug validation probes
 
 `D3DContext` and `GPUVisibleDescriptorAllocator` expose opt-in Debug aggregate statistics, disabled by default.

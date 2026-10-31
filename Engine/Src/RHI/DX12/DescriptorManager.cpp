@@ -224,7 +224,9 @@ namespace Ailu::RHI::DX12
 	void CPUVisibleDescriptorAllocator::Free(CPUVisibleDescriptorAllocation&& handle)
 	{
 		std::lock_guard lock(_mutex);
-		_pages[handle.PageID()].Free(handle.PageOffset(), handle.DescriptorNum(), Application::Application::Get().GetFrameCount());
+        if (handle.DescriptorNum() != 0u)
+            _pages[handle.PageID()].Free(handle.PageOffset(), handle.DescriptorNum(), Application::Application::Get().GetFrameCount());
+        handle = CPUVisibleDescriptorAllocation{};
 	}
 
 	void CPUVisibleDescriptorAllocator::ReleaseSpace()
@@ -277,6 +279,11 @@ namespace Ailu::RHI::DX12
 		_bindless_uav_inuse.resize(_bindless_uav_capacity);
 		for (auto& v : _bindless_uav_inuse)
 			v = 0u;
+        _bindless_srv_written.resize(_bindless_srv_capacity);
+        _bindless_uav_written.resize(_bindless_uav_capacity);
+        _bindless_srv_resources.resize(_bindless_srv_capacity);
+        _bindless_uav_resources.resize(_bindless_uav_capacity);
+        _bindless_uav_counters.resize(_bindless_uav_capacity);
 		AL_ASSERT_MSG(_ring_base_index < kMainHeapDescriptorNum, "MainHeap too small for bindless region configuration!");
 	}
 	GPUVisibleDescriptorAllocator::~GPUVisibleDescriptorAllocator()
@@ -386,101 +393,94 @@ namespace Ailu::RHI::DX12
 
 	D3D12_CPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetMainHeapCpuHandle(u32 heap_index) const
 	{
+        if (heap_index >= kMainHeapDescriptorNum) throw std::out_of_range("MainHeap CPU descriptor index outside capacity");
 		D3D12_CPU_DESCRIPTOR_HANDLE h = _main_heap->GetCPUDescriptorHandleForHeapStart();
 		h.ptr += (SIZE_T)_desc_size * (SIZE_T)heap_index;
 		return h;
 	}
 	D3D12_GPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetMainHeapGpuHandle(u32 heap_index) const
 	{
+        if (heap_index >= kMainHeapDescriptorNum) throw std::out_of_range("MainHeap GPU descriptor index outside capacity");
 		D3D12_GPU_DESCRIPTOR_HANDLE h = _main_heap->GetGPUDescriptorHandleForHeapStart();
 		h.ptr += (SIZE_T)_desc_size * (SIZE_T)heap_index;
 		return h;
 	}
 
-	u32 GPUVisibleDescriptorAllocator::AllocBindlessSRVIndex(u32 count)
-	{
-		std::lock_guard lock(_mainheap_mutex);
-		AL_ASSERT_MSG(count > 0, "AllocBindlessSRVIndex count must be > 0");
-		if (count == 1 && !_bindless_srv_free.empty())
-		{
-			u32 ret = _bindless_srv_free.back();
-			_bindless_srv_free.pop_back();
-			AL_ASSERT_MSG(ret < _bindless_srv_capacity, "Bindless SRV freelist corrupted");
-			AL_ASSERT_MSG(!_bindless_srv_inuse.empty(), "Bindless SRV tracking not initialized");
-			AL_ASSERT_MSG(_bindless_srv_inuse[ret] == 0u, "Bindless SRV index already in use (double-alloc)");
-			_bindless_srv_inuse[ret] = 1u;
-			return ret;
-		}
-		AL_ASSERT_MSG(_bindless_srv_cursor + count <= _bindless_srv_capacity, "Bindless SRV region exhausted");
-		u32 ret = _bindless_srv_cursor;
-		_bindless_srv_cursor += count;
-		if (!_bindless_srv_inuse.empty())
-		{
-			for (u32 i = 0; i < count; ++i)
-			{
-				AL_ASSERT_MSG((ret + i) < _bindless_srv_capacity, "Bindless SRV allocation out of range");
-				AL_ASSERT_MSG(_bindless_srv_inuse[ret + i] == 0u, "Bindless SRV index already in use (double-alloc)");
-				_bindless_srv_inuse[ret + i] = 1u;
-			}
-		}
-		return ret;
-	}
-	u32 GPUVisibleDescriptorAllocator::AllocBindlessUAVIndex(u32 count)
-	{
-		std::lock_guard lock(_mainheap_mutex);
-		AL_ASSERT_MSG(count > 0, "AllocBindlessUAVIndex count must be > 0");
-		if (count == 1 && !_bindless_uav_free.empty())
-		{
-			u32 ret = _bindless_uav_free.back();
-			_bindless_uav_free.pop_back();
-			AL_ASSERT_MSG(ret < _bindless_uav_capacity, "Bindless UAV freelist corrupted");
-			AL_ASSERT_MSG(!_bindless_uav_inuse.empty(), "Bindless UAV tracking not initialized");
-			AL_ASSERT_MSG(_bindless_uav_inuse[ret] == 0u, "Bindless UAV index already in use (double-alloc)");
-			_bindless_uav_inuse[ret] = 1u;
-			return ret;
-		}
-		AL_ASSERT_MSG(_bindless_uav_cursor + count <= _bindless_uav_capacity, "Bindless UAV region exhausted");
-		u32 ret = _bindless_uav_cursor;
-		_bindless_uav_cursor += count;
-		if (!_bindless_uav_inuse.empty())
-		{
-			for (u32 i = 0; i < count; ++i)
-			{
-				AL_ASSERT_MSG((ret + i) < _bindless_uav_capacity, "Bindless UAV allocation out of range");
-				AL_ASSERT_MSG(_bindless_uav_inuse[ret + i] == 0u, "Bindless UAV index already in use (double-alloc)");
-				_bindless_uav_inuse[ret + i] = 1u;
-			}
-		}
-		return ret;
-	}
-	void GPUVisibleDescriptorAllocator::ReleaseBindlessSRVIndex(u32 bindless_index)
-	{
-		std::lock_guard lock(_mainheap_mutex);
-		AL_ASSERT_MSG(bindless_index < _bindless_srv_capacity, "Bindless SRV index out of range");
-		AL_ASSERT_MSG(!_bindless_srv_inuse.empty(), "Bindless SRV tracking not initialized");
-		AL_ASSERT_MSG(_bindless_srv_inuse[bindless_index] == 1u, "Bindless SRV index double free or never allocated");
-		_bindless_srv_inuse[bindless_index] = 0u;
-		_bindless_srv_free.push_back(bindless_index);
-	}
-	void GPUVisibleDescriptorAllocator::ReleaseBindlessUAVIndex(u32 bindless_index)
-	{
-		std::lock_guard lock(_mainheap_mutex);
-		AL_ASSERT_MSG(bindless_index < _bindless_uav_capacity, "Bindless UAV index out of range");
-		AL_ASSERT_MSG(!_bindless_uav_inuse.empty(), "Bindless UAV tracking not initialized");
-		AL_ASSERT_MSG(_bindless_uav_inuse[bindless_index] == 1u, "Bindless UAV index double free or never allocated");
-		_bindless_uav_inuse[bindless_index] = 0u;
-		_bindless_uav_free.push_back(bindless_index);
-	}
-	D3D12_CPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetBindlessSRVCpuHandle(u32 bindless_index) const
-	{
-		AL_ASSERT_MSG(bindless_index < _bindless_srv_capacity, "Bindless SRV index out of range");
-		return GetMainHeapCpuHandle(_bindless_srv_base_index + bindless_index);
-	}
-	D3D12_CPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetBindlessUAVCpuHandle(u32 bindless_index) const
-	{
-		AL_ASSERT_MSG(bindless_index < _bindless_uav_capacity, "Bindless UAV index out of range");
-		return GetMainHeapCpuHandle(_bindless_uav_base_index + bindless_index);
-	}
+    u32 GPUVisibleDescriptorAllocator::AllocateBindless(bool uav, u32 count)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        if (count != 1u) throw std::invalid_argument("Bindless allocation/release supports exactly one index");
+        CollectBindless(GraphicsContextCompletedFence());
+        auto &free = uav ? _bindless_uav_free : _bindless_srv_free;
+        auto &cursor = uav ? _bindless_uav_cursor : _bindless_srv_cursor;
+        auto &states = uav ? _bindless_uav_inuse : _bindless_srv_inuse;
+        auto &written = uav ? _bindless_uav_written : _bindless_srv_written;
+        auto &active = uav ? _bindless_uav_active : _bindless_srv_active;
+        const u32 capacity = uav ? _bindless_uav_capacity : _bindless_srv_capacity;
+        if (free.empty() && cursor == capacity) throw std::runtime_error("Bindless CapacityExceeded: active or retiring indices own the region");
+        const u32 index = free.empty() ? cursor++ : free.back();
+        if (!free.empty()) free.pop_back();
+        AL_ASSERT(states[index] == 0u);
+        states[index] = 1u;
+        written[index] = 0u;
+        ++active;
+        return index;
+    }
+    u32 GPUVisibleDescriptorAllocator::AllocBindlessSRVIndex(u32 count) { return AllocateBindless(false, count); }
+    u32 GPUVisibleDescriptorAllocator::AllocBindlessUAVIndex(u32 count) { return AllocateBindless(true, count); }
+
+    void GPUVisibleDescriptorAllocator::RetireBindless(bool uav, u32 index)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        auto &states = uav ? _bindless_uav_inuse : _bindless_srv_inuse;
+        if (index >= states.size() || states[index] != 1u) throw std::logic_error("Bindless index is invalid or was already released");
+        _bindless_retirements.push_back({index, uav, _lifetime.SnapshotUsers()});
+        states[index] = 2u;
+        --(uav ? _bindless_uav_active : _bindless_srv_active);
+        ++(uav ? _bindless_uav_pending : _bindless_srv_pending);
+        _bindless_pending_peak = std::max<u64>(_bindless_pending_peak, _bindless_retirements.size());
+    }
+    void GPUVisibleDescriptorAllocator::ReleaseBindlessSRVIndex(u32 index) { RetireBindless(false, index); }
+    void GPUVisibleDescriptorAllocator::ReleaseBindlessUAVIndex(u32 index) { RetireBindless(true, index); }
+
+    void GPUVisibleDescriptorAllocator::CollectBindless(u64 completed)
+    {
+        // A blocked front may conservatively delay later releases. No full-heap or historical-resource scan.
+        while (!_bindless_retirements.empty() && _bindless_retirements.front()._users.IsComplete(completed))
+        {
+            const auto &retirement = _bindless_retirements.front();
+            auto &states = retirement._uav ? _bindless_uav_inuse : _bindless_srv_inuse;
+            auto &free = retirement._uav ? _bindless_uav_free : _bindless_srv_free;
+            auto &resources = retirement._uav ? _bindless_uav_resources : _bindless_srv_resources;
+            free.push_back(retirement._index);
+            states[retirement._index] = 0u;
+            resources[retirement._index].Reset();
+            if (retirement._uav) _bindless_uav_counters[retirement._index].Reset();
+            --(retirement._uav ? _bindless_uav_pending : _bindless_srv_pending);
+            _bindless_retirements.pop_front();
+        }
+    }
+
+    void GPUVisibleDescriptorAllocator::WriteBindlessSRV(u32 index, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC &desc)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        if (index >= _bindless_srv_capacity || _bindless_srv_inuse[index] != 1u || _bindless_srv_written[index])
+            throw std::logic_error("Bindless SRV publication requires a fresh active slot; rename before updating");
+        _bindless_srv_resources[index] = resource;
+        _device->CreateShaderResourceView(resource, &desc, GetMainHeapCpuHandle(_bindless_srv_base_index + index));
+        _bindless_srv_written[index] = 1u;
+    }
+    void GPUVisibleDescriptorAllocator::WriteBindlessUAV(
+        u32 index, ID3D12Resource *resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC &desc, ID3D12Resource *counter)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        if (index >= _bindless_uav_capacity || _bindless_uav_inuse[index] != 1u || _bindless_uav_written[index])
+            throw std::logic_error("Bindless UAV publication requires a fresh active slot; rename before updating");
+        _bindless_uav_resources[index] = resource;
+        _bindless_uav_counters[index] = counter;
+        _device->CreateUnorderedAccessView(resource, counter, &desc, GetMainHeapCpuHandle(_bindless_uav_base_index + index));
+        _bindless_uav_written[index] = 1u;
+    }
 
 	void GPUVisibleDescriptorAllocator::RecordDescriptorCopy(bool allocation)
 	{
@@ -495,11 +495,18 @@ namespace Ailu::RHI::DX12
         return GraphicsContext::Get().GetFenceValueGPU();
     }
 
-    Ref<DescriptorRecording> GPUVisibleDescriptorAllocator::BeginRecording()
+    Ref<DescriptorRecording> GPUVisibleDescriptorAllocator::BeginRecording(Ref<DescriptorRecording> reusable)
     {
         std::lock_guard lock(_mainheap_mutex);
-        auto recording = MakeRef<DescriptorRecording>();
-        recording->_owner = _lifetime.Begin();
+        // The initial producer owner is created before LoadAssets creates the command fence.
+        const u64 completed = reusable && reusable->_owner ? GraphicsContextCompletedFence() : 0u;
+        if (reusable && reusable->_owner && (reusable->_owner->_domain != &_lifetime || reusable->_owner->_parent ||
+            reusable->_owner->_phase == DescriptorLifetime::Phase::kRecording || reusable->_owner->_phase == DescriptorLifetime::Phase::kExecuting ||
+            reusable->_owner->_fence > completed))
+            throw std::logic_error("Descriptor owner reuse requires a completed or canceled recording");
+        auto recording = reusable && reusable.use_count() == 1u ? std::move(reusable) : MakeRef<DescriptorRecording>();
+        recording->_resources.clear();
+        recording->_owner = _lifetime.Begin(recording->_owner, completed);
         return recording;
     }
     void GPUVisibleDescriptorAllocator::MarkExecuting(const Ref<DescriptorRecording> &recording)
@@ -515,8 +522,11 @@ namespace Ailu::RHI::DX12
     void GPUVisibleDescriptorAllocator::CancelRecording(const Ref<DescriptorRecording> &recording)
     {
         std::lock_guard lock(_mainheap_mutex);
-        if (recording) _lifetime.Cancel(recording->_owner);
-        _lifetime.Collect(GraphicsContextCompletedFence());
+        if (recording && recording->_owner && !recording->_owner->_parent && recording->_owner->_phase == DescriptorLifetime::Phase::kRecording)
+        {
+            _lifetime.Cancel(recording->_owner);
+            _lifetime.Collect(GraphicsContextCompletedFence());
+        }
     }
     void GPUVisibleDescriptorAllocator::AdoptRecording(const Ref<DescriptorRecording> &source, const Ref<DescriptorRecording> &destination)
     {
@@ -528,14 +538,16 @@ namespace Ailu::RHI::DX12
     void GPUVisibleDescriptorAllocator::CollectCompleted()
     {
         std::lock_guard lock(_mainheap_mutex);
-        _lifetime.Collect(GraphicsContextCompletedFence());
+        const u64 completed = GraphicsContextCompletedFence();
+        _lifetime.Collect(completed);
+        CollectBindless(completed);
     }
 
     std::tuple<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE>
     GPUVisibleDescriptorAllocator::GetOrCopy(const GPUVisibleDescriptorAllocation &alloc, const Ref<DescriptorRecording> &recording)
     {
-        if (!recording || !recording->_owner || recording->_owner->_domain != &_lifetime || recording->_owner->_parent ||
-            recording->_owner->_phase != DescriptorLifetime::Phase::kRecording)
+        // Retain/Reserve validate the owner before claiming space or copying; avoid repeating those checks on every hit.
+        if (!recording)
             throw std::logic_error("GPU descriptor query requires a live recording owner");
         if (!alloc.Page() || alloc.DescriptorNum() == 0u || alloc.Page()->PageType() != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
             throw std::invalid_argument("Invalid GPU descriptor staging allocation");
@@ -545,10 +557,14 @@ namespace Ailu::RHI::DX12
         auto &stats = Render::RenderingStates::RenderData();
         ++stats.DescriptorCacheLookupCount;
         const DescriptorId descriptor_id = alloc.GetId();
-        const u32 cache_key = (descriptor_id._heap_index << 16u) | descriptor_id._descriptor_index;
-        auto cached = recording->_cache.find(cache_key);
-        if (alloc.DescriptorNum() == 1u && cached != recording->_cache.end() && cached->second._generation == descriptor_id._generation)
+        if (_descriptor_caches.size() <= descriptor_id._heap_index) _descriptor_caches.resize(descriptor_id._heap_index + 1u);
+        auto &page_cache = _descriptor_caches[descriptor_id._heap_index];
+        if (page_cache.empty()) page_cache.resize(kMaxDescriptorNumPerPage);
+        auto &cached = page_cache[descriptor_id._descriptor_index];
+        auto *reservation = cached._reservation.get();
+        if (alloc.DescriptorNum() == 1u && cached._generation == descriptor_id._generation && reservation && !reservation->_retired)
         {
+            _lifetime.Retain(recording->_owner.get(), reservation);
             ++stats.DescriptorCacheHitCount;
 #if defined(_DEBUG)
             if (_validation_statistics_enabled)
@@ -557,7 +573,7 @@ namespace Ailu::RHI::DX12
                 _validation_statistics._copy_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
             }
 #endif
-            return {cached->second._cpu_handle, cached->second._gpu_handle};
+            return {cached._cpu_handle, cached._gpu_handle};
         }
         ++stats.DescriptorCacheMissCount;
         const u32 begin_index = _ring_base_index + _lifetime.Reserve(recording->_owner, alloc.DescriptorNum(), GraphicsContextCompletedFence());
@@ -581,7 +597,7 @@ namespace Ailu::RHI::DX12
             _validation_statistics._copy_cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - validation_begin).count();
         }
 #endif
-        if (alloc.DescriptorNum() == 1u) recording->_cache[cache_key] = {descriptor_id._generation, cpu_handle, gpu_handle};
+        if (alloc.DescriptorNum() == 1u) cached = {descriptor_id._generation, cpu_handle, gpu_handle, _lifetime.Reservations().back()};
         return {cpu_handle, gpu_handle};
     }
     D3D12_GPU_DESCRIPTOR_HANDLE GPUVisibleDescriptorAllocator::GetBindGpuHandle(
@@ -619,11 +635,11 @@ namespace Ailu::RHI::DX12
         if (cmd == nullptr) throw std::invalid_argument("GPU descriptor query requires a command buffer");
         return _gpu_alloc->GetBindHandle(alloc, cmd->GetDescriptorRecording(*_gpu_alloc));
     }
-    D3D12_GPU_DESCRIPTOR_HANDLE D3DDescriptorMgr::GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, ID3D12Resource *resource)
+    D3D12_GPU_DESCRIPTOR_HANDLE D3DDescriptorMgr::GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, const D3DResource &resource)
     {
 #ifdef DEAR_IMGUI
         auto recording = Render::ImGuiRenderer::Get().DescriptorRecording();
-        if (resource != nullptr && (recording->_resources.empty() || recording->_resources.back().Get() != resource))
+        if (resource && (recording->_resources.empty() || recording->_resources.back().Get() != resource.Get()))
             recording->_resources.emplace_back(resource);
         return _gpu_alloc->GetBindGpuHandle(alloc, recording);
 #else

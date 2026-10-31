@@ -108,6 +108,7 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto p_device = d3d_ctx->GetDevice();
@@ -208,17 +209,26 @@ namespace Ailu::RHI::DX12
             view_info._gpu_alloc = std::move(alloc);
             _views[kMainSRVIndex] = std::move(view_info);
 
+            if (_bindless_srv_index >= 0)
+            {
+                desc_mgr.ReleaseBindlessSRVIndex(_bindless_srv_index);
+                _bindless_srv_index = -1;
+            }
             _bindless_srv_index = desc_mgr.AllocBindlessSRVIndex();
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc, desc_mgr.GetBindlessSRVCpuHandle(_bindless_srv_index));
+            desc_mgr.WriteBindlessSRV(_bindless_srv_index, _p_d3dres.Get(), srv_desc);
             CreateView(ETextureViewType::kSRV, 0);
             if (_is_random_access)
             {
                 D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
                 slice_uav_desc.Format = ConvertToDXGIFormat(_pixel_format);
                 slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                if (_bindless_uav_index >= 0)
+                {
+                    desc_mgr.ReleaseBindlessUAVIndex(_bindless_uav_index);
+                    _bindless_uav_index = -1;
+                }
                 _bindless_uav_index = desc_mgr.AllocBindlessUAVIndex();
-                p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &slice_uav_desc,
-                                                     desc_mgr.GetBindlessUAVCpuHandle(_bindless_uav_index));
+                desc_mgr.WriteBindlessUAV(_bindless_uav_index, _p_d3dres.Get(), slice_uav_desc);
             }
             Texture2D::CreateView();
         }
@@ -318,7 +328,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DTexture2D::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -408,6 +418,7 @@ namespace Ailu::RHI::DX12
 
     void D3DCubeMap::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto p_device = d3d_ctx->GetDevice();
@@ -539,7 +550,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DCubeMap::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -605,6 +616,7 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture3D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto p_device = d3d_ctx->GetDevice();
@@ -880,7 +892,7 @@ namespace Ailu::RHI::DX12
     {
         dpeth_slice = dpeth_slice == -1 ? _depth : dpeth_slice;
         u16 idx = CalculateViewIndex(view_type, mipmap, dpeth_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -911,6 +923,7 @@ namespace Ailu::RHI::DX12
 
     void D3DRenderTexture::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         D3D12_SRV_DIMENSION main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         u16 texture_num = 1u;
@@ -1010,15 +1023,18 @@ namespace Ailu::RHI::DX12
             {
                 // Camera pre-exposure reads render textures through the bindless Texture2D table.
                 auto &desc_mgr = D3DDescriptorMgr::Get();
-                if (_bindless_srv_index < 0)
-                    _bindless_srv_index = desc_mgr.AllocBindlessSRVIndex();
+                if (_bindless_srv_index >= 0)
+                {
+                    desc_mgr.ReleaseBindlessSRVIndex(_bindless_srv_index);
+                    _bindless_srv_index = -1;
+                }
+                _bindless_srv_index = desc_mgr.AllocBindlessSRVIndex();
                 D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
                 srv_desc.Format = GetCompatibleSRVFormat(_tex_desc.Format);
                 srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                 srv_desc.Texture2D.MipLevels = _mipmap_count;
-                p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc,
-                                                  desc_mgr.GetBindlessSRVCpuHandle(_bindless_srv_index));
+                desc_mgr.WriteBindlessSRV(_bindless_srv_index, _p_d3dres.Get(), srv_desc);
             }
             for (u16 i = 0; i < view_slice_count; i++)
             {
@@ -1187,7 +1203,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -1278,7 +1294,7 @@ namespace Ailu::RHI::DX12
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, face, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres.Get()).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -1454,7 +1470,7 @@ namespace Ailu::RHI::DX12
         if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
-        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres.Get()).ptr;
+        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres).ptr;
     }
 
     TextureHandle D3DRenderTexture::DepthTexture(u16 view_index)
@@ -1464,7 +1480,7 @@ namespace Ailu::RHI::DX12
         if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
-        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres.Get()).ptr;
+        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres).ptr;
         //return _views[view_index]._gpu_handle.ptr;
     }
 

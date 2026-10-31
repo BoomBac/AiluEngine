@@ -10,6 +10,9 @@
 #include "Render/RenderingData.h"
 #include "Render/Shader.h"
 #include "RhiDescriptorValidation.h"
+#include "RhiBindlessLifetimeValidation.h"
+#include "RhiDescriptorWorkerValidation.h"
+#include "RhiDescriptorImguiValidation.h"
 #include "RhiFramePoolValidation.h"
 #include "RhiPerformanceValidation.h"
 #include "RhiSubmissionStress.h"
@@ -82,7 +85,8 @@ namespace
         Require(options._case == L"RG-UAV" || options._case == L"RESIZE-CHURN" || options._case == L"FRAME-POOL" || options._case == L"BASE-01" ||
                         options._case == L"BASE-02" || options._case == L"BASE-03" || options._case == L"BASE-04" || options._case == L"BASE-05" ||
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
-                        options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING",
+                        options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
+                        options._case == L"DESC-BINDLESS" || options._case == L"DESC-WORKER" || options._case == L"DESC-IMGUI",
                 "Unknown case");
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= 10000u, "Invalid output/iterations");
         Require(options._warmup <= 10000u, "Warmup exceeds 10000 frames");
@@ -244,6 +248,7 @@ int wmain(int argc, wchar_t **argv)
     if (argc == 2 && std::wstring(argv[1]) == L"--help")
     {
         std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
+                     "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI\n"
                      "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
                      "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
         return 0;
@@ -328,6 +333,22 @@ int wmain(int argc, wchar_t **argv)
                 Tests::RunDescriptorBaseline(false, options._seed, directory, reverse);
             }
         }
+        else if (options._case == L"DESC-BINDLESS")
+        {
+            Tests::RunBindlessLimits(options._output);
+            Tests::RunBindlessResourceRename(options._seed, options._output);
+            for (const bool reverse : {false, true})
+            {
+                const auto directory = options._output / (reverse ? "reverse" : "forward");
+                std::filesystem::create_directories(directory);
+                Tests::RunDescriptorBaseline(true, options._seed, directory, reverse);
+            }
+            Tests::RunBindlessTextureChurn(options._iterations, options._output);
+        }
+        else if (options._case == L"DESC-WORKER")
+            Tests::RunDescriptorWorkerStop(app, options._iterations, options._output);
+        else if (options._case == L"DESC-IMGUI")
+            Tests::RunDescriptorImgui(options._output);
         else if (options._case == L"BASE-06" || options._case == L"BASE-07")
             Tests::RunStateChurn(options._case == L"BASE-07", options._iterations, options._output);
         else if (options._case == L"BASE-08")
@@ -368,7 +389,9 @@ int wmain(int argc, wchar_t **argv)
                          : expected_failure                                             ? "EXPECTED_FAIL"
                          : (options._case == L"BASE-06" || options._case == L"BASE-07") ? "BASELINE"
                                                                                         : "PASS";
-    std::ofstream(options._output / "result.json") << "{\"case_id\":\"" << case_name << "\",\"status\":\"" << status << "\",\"seed\":" << options._seed
+    std::ofstream(options._output / "result.json") << "{\"case_id\":\"" << case_name << "\",\"descriptor_cache\":\"shared\""
+                                                   << ",\"descriptor_rename_exhaustion\":true"
+                                                   << ",\"status\":\"" << status << "\",\"seed\":" << options._seed
                                                    << ",\"iterations\":" << options._iterations
                                                    << ",\"build_config\":\"Debug\",\"validation\":{\"debug_layer\":true,\"gpu_based_validation\":"
                                                    << (options._gbv ? "true" : "false") << ",\"errors\":" << validation._errors.load() << "}}\n";

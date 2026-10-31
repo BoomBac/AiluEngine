@@ -148,9 +148,53 @@ namespace
         Require(allocations > 1000u && failures > 0u, "Oracle did not exercise allocation and overflow");
         std::cout << "seed=17 steps=50000 allocations=" << allocations << " controlled_overflows=" << failures << " oracle=PASS\n";
     }
+
+    void CheckSharedReservations()
+    {
+        DescriptorLifetime ring(8u);
+        auto a = ring.Begin(), b = ring.Begin();
+        ring.Reserve(a, 6u, 0u);
+        auto lease = ring.Reservations().back();
+        ring.Retain(b, lease);
+        Submit(ring, a, 1u);
+        ring.Collect(1u);
+        Require(ring.Used() == 6u, "Shared SRV lost its recording-owned B reference");
+        ring.Cancel(b); ring.Collect(1u);
+        Require(ring.Used() == 0u, "Shared SRV failed to retire after the final cancellation");
+        auto expired_user = ring.Begin();
+        RequireFailure([&] { ring.Retain(expired_user, lease); });
+        ring.Cancel(expired_user);
+
+        a = ring.Begin(); b = ring.Begin();
+        ring.Reserve(a, 4u, 1u);
+        lease = ring.Reservations().back(); ring.Retain(b, lease);
+        Submit(ring, b, 2u); ring.Collect(2u);
+        Require(ring.Used() == 4u, "Reverse submit reclaimed shared A");
+        Submit(ring, a, 3u); ring.Collect(2u);
+        Require(ring.Used() == 4u, "Shared reservation ignored the later use fence");
+        ring.Collect(3u);
+        Require(ring.Used() == 0u, "Shared reservation did not honor the fence union");
+
+        auto ui = ring.Begin(), command = ring.Begin();
+        ring.Reserve(ui, 2u, 3u);
+        lease = ring.Reservations().back(); ring.Retain(command, lease);
+        ring.Adopt(ui, command); ring.Cancel(ui);
+        Submit(ring, command, 4u); ring.Collect(3u);
+        Require(ring.Used() == 2u, "Adoption lost a duplicate shared reservation claim");
+        ring.Collect(4u);
+        Require(ring.Used() == 0u, "Adoption leaked a duplicate shared claim");
+
+        auto prepared = ring.Begin();
+        const auto snapshot = ring.SnapshotUsers();
+        ring.Cancel(prepared);
+        auto replacement = ring.Begin(prepared, 4u);
+        Require(replacement.get() != prepared.get() && snapshot.IsComplete(4u), "Owner reuse mutated a retained retirement snapshot");
+        ring.Cancel(replacement);
+        std::cout << "Shared reservation: pending users, reverse submit, cancel, fence union, adoption and owner snapshot PASS\n";
+    }
 }
 int main()
 {
-    try { CheckCases(); CheckRandomOracle(); return 0; }
+    try { CheckCases(); CheckRandomOracle(); CheckSharedReservations(); return 0; }
     catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }
