@@ -46,7 +46,9 @@ namespace
 
         // Independent copies of one staging SRV belong to different command lists.
         a = ring.Begin(); b = ring.Begin();
-        Require(ring.Reserve(a, 1u, 101u) != ring.Reserve(b, 1u, 101u), "DESC-03: cross-list alias");
+        const auto a_begin = ring.Reserve(a, 1u, 101u);
+        const auto b_begin = ring.Reserve(b, 1u, 101u);
+        Require(a_begin != b_begin, "DESC-03: cross-list alias");
         Submit(ring, a, 102u);
         ring.Collect(102u);
         Require(ring.Used() == 1u, "DESC-03: B lost its descriptor");
@@ -192,9 +194,56 @@ namespace
         ring.Cancel(replacement);
         std::cout << "Shared reservation: pending users, reverse submit, cancel, fence union, adoption and owner snapshot PASS\n";
     }
+    void CheckStorageReuse()
+    {
+        DescriptorLifetime ring(8u);
+        auto owner = ring.Begin();
+        auto *original_owner = owner.get();
+        ring.Reserve(owner, 4u, 0u);
+        auto copy = ring.Reservations().back();
+        auto *original_copy = copy.get();
+        Submit(ring, owner, 1u); ring.Collect(1u);
+        Require(owner.use_count() == 1u, "Cached recording node retained its own owner");
+        owner = ring.Begin(owner, 1u);
+        Require(owner.get() == original_owner, "Completed unique owner storage was not reused");
+        ring.Reserve(owner, 4u, 1u, copy);
+        Require(ring.Reservations().back().get() == original_copy && !copy->_retired, "Unique retired copy storage was not reused");
+        for (uint32_t index = 0u; index < 20u; ++index) ring.Retain(owner, copy);
+        Require(copy->_pending_users == 21u, "Growing claim storage lost a pending user");
+        auto destination = ring.Begin();
+        ring.Adopt(owner, destination); Submit(ring, destination, 2u); ring.Collect(2u);
+        Require(copy->_retired && ring.Used() == 0u, "Growing/adopting claim storage leaked use claims");
+        auto alias = copy;
+        destination = ring.Begin(destination, 2u);
+        ring.Reserve(destination, 4u, 2u, copy);
+        Require(ring.Reservations().back().get() != original_copy && alias->_retired, "Reuse mutated an externally retained copy");
+        ring.Cancel(destination); ring.Collect(2u);
+        Require(ring.RecordingCount() == 0u && ring.Used() == 0u, "Storage reuse left active ownership");
+        std::cout << "Storage reuse: owner node has no self-cycle; unique retired copy reuse; external alias isolation; claim growth/adoption PASS\n";
+    }
+
+    void CheckLazyCollection()
+    {
+        DescriptorLifetime ring(8u);
+        auto a = ring.Begin();
+        ring.Reserve(a, 1u, 0u);
+        auto cached = ring.Reservations().back();
+        Submit(ring, a, 1u);
+        auto b = ring.Begin();
+        Require(ring.Reserve(b, 1u, 1u) == 1u && !cached->_retired, "Unpressured allocation invalidated a reusable completed copy");
+        ring.Retain(b, cached);
+        Submit(ring, b, 2u); ring.Collect(2u);
+        auto c = ring.Begin();
+        Require(ring.Reserve(c, 8u, 2u) == 0u && ring.Used() == 8u, "Idle tail padding prevented a full-capacity reservation");
+        ring.Cancel(c); ring.Collect(2u);
+        c = ring.Begin();
+        Require(ring.Reserve(c, 1u, 2u) == 0u, "Ring did not preserve the monotonic sequence after wrapping");
+        ring.Cancel(c); ring.Collect(2u);
+        std::cout << "Lazy collection: completed cache retained until pressure/boundary; monotonic cursor and idle full-capacity wrap PASS\n";
+    }
 }
 int main()
 {
-    try { CheckCases(); CheckRandomOracle(); CheckSharedReservations(); return 0; }
+    try { CheckCases(); CheckRandomOracle(); CheckSharedReservations(); CheckStorageReuse(); CheckLazyCollection(); return 0; }
     catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }

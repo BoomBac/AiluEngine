@@ -5,16 +5,16 @@
 ## Current Milestone
 
 - Milestone：`M1 — Descriptor Lifetime Safety — IN_PROGRESS`。M0 已验收关闭；M2–M15 不执行。
-- Current Subtask：共享 cache 的 Ring/10k bindless/64 次 Worker GBV 已通过；DESC-IMGUI 原生 432 像素（含 RT 旧版本）、3 次 secondary window 也已通过。当前修正 descriptor CPU 门禁：共享 cache copy 已恢复 3/hit126，但 CPU p50 0.1043→0.10045→0.07435ms 仍超过 M0 0.0513ms；最新 claim buffer/显式 adopted phase 模型及 GBV 已通过。Texture rename 满堆异常回归也已通过；profiler ON 完整 Debug 和三个显式测试 target 构建通过，正在串行执行 16 次正式 Editor/Compute/Resize 采样；之后恢复默认 OFF、完整 Debug/最小回归及阶段提交。
-- Implementation Commit/Branch：Ring 初版 `d872917e` / `master`；M1 起点 `cbc0d7ed`，初始主工作树干净；M0 实现 `9b614a91`。
-- Status：`IN_PROGRESS`，禁止开始 M2。旧 local-cache 分片的 Ring/10k bindless/64 次 Worker Stop 均通过，但不能作为共享 cache 修改后的最终证据。诊断性能存在明显 descriptor copy 放大，未通过性能门禁。当前 profiler 仍 OFF，Release 门禁按 D007 取消。
+- Current Subtask：M1 功能代码与缓存性能修正已实现。最终 direct 版本四项 GBV、50k 独立 oracle、完整 Debug 均通过；profiler 已恢复 OFF，恢复后的完整 Debug/显式 targets、模型及三个 CPU 池用例通过，9 个保护文件当前哈希等于精确备份。性能与最终前台验收尚未过：direct Compute 三轮中位数 0.05795ms>0.0513；最新 Editor 程序退出0且 native golden匹配M0，但其他前台3D应用占焦点，Foreground/Screenshot=false。停止当前环境下的性能/前台重试，保留 IN_PROGRESS，不进入 M2。
+- Implementation Commit/Branch：共享 cache/bindless/producer/ImGui 功能检查点 `1253e555`（性能未通过）；Ring 初版 `d872917e` / `master`；M1 起点 `cbc0d7ed`，初始主工作树干净；M0 实现 `9b614a91`。
+- Status：`IN_PROGRESS`，禁止开始 M2。当前缓存不再放大 Compute copy/hit（3/126）且 wrap=0；实际性能因果仍需无并行3D负载的固定环境复测，不能据当前失败样本归因或放宽门禁。默认 profiler OFF 已恢复。Release 按 D007 不执行；默认 OFF 的 GPU/PageGrowth/Resize 复测和完整最终版本四组正式性能仍待可用前台/GPU。
 
 ## Progress
 
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
-| M1 Descriptor lifetime | IN_PROGRESS | 首轮 Ring/bindless/Worker GBV 通过；共享 cache 性能修正与最终验收待办 | `d872917e`（初版） |
+| M1 Descriptor lifetime | IN_PROGRESS | 功能/模型/核心GBV通过；默认OFF与9文件恢复通过；性能、最终前台及OFF GPU复测未关闭 | `d872917e`、`1253e555`；优化提交见本轮git记录 |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
@@ -33,8 +33,8 @@
 ## Current Milestone Checklist
 
 - [x] T1.1：`descriptor-callsite-audit.md`，八槽模型和独立 bitmap oracle；M0 RED 重放。
-- [ ] T1.2：Dynamic Ring owner/cache/reservation + submit/cancel/failed Signal + DESC-01/02/03/04/07/08；独立构建与提交。
-- [ ] T1.3：Bindless 不可变写入、rename、保守 recording users/Fence 退役、原生资源保活与 DESC-05/06；独立构建与提交。
+- [x] T1.2：Dynamic Ring owner/cache/reservation + submit/cancel/failed Signal + DESC-01/02/03/04/07/08；独立构建与提交。
+- [x] T1.3：Bindless 不可变写入、rename、保守 recording users/Fence 退役、原生资源保活与 DESC-05/06；独立构建与提交。
 - [ ] T1.4：Debug/GBV、真实 Buffer/Texture、Worker Stop、Editor/ImGui、resize、10k 压力与四组性能对比；默认配置/布局恢复。
 - [ ] 全部 Acceptance Criteria 通过、阶段提交及证据闭环。当前禁止开始 M2。
 
@@ -67,6 +67,12 @@
 | D018 | 2026-10-31 | D017 还必须覆盖原生录制前的 CPU 索引准备期：Context 持有 producer owner，Present/EndFrame packet 将其交给最终原生列表；未执行 packet 在 Stop 时取消 | 生产 Buffer/Texture rename 测试在所有旧原生列表完成后才创建 B，旧整数 payload 仍须保持有效；仅 snapshot native owners 不充分 |
 | D019 | 2026-10-31 | 以共享不可变 copy + pending-use count / max submitted Fence 替代 D015 的 local-only cache；每个 owner 保有 use claims，提交/取消逐项归还，无 Lease→Owner 引用环 | Compute 诊断每帧 copy 3→129，descriptor CPU 约 0.04→0.60ms；不放宽冻结门禁。诊断与编译重叠，总帧时间不作归因。只有共享 cache 的完整重测才能关闭 M1 |
 | D020 | 2026-10-31 | 池化 command 的默认 recording 存储仅在唯一持有、GPU 已完成且没有 retirement snapshot 引用时复用；外部 alias 或 pending owner 禁止就地复用 | 防止稳定 recording token 被新一轮录制篡改；保留 use-claim vector 容量降低创建/提交成本 |
+| D021 | 2026-10-31 | Texture rename 退役后先置 index=-1，再分配新槽 | 满堆新分配可失败，不能保留已退役 index 供析构二次释放；真实 RT 满堆回归通过 |
+| D022 | 2026-10-31 | 性能修正复用 owner 的 extracted map node、claim buffer 和唯一持有且 retired 的 reservation 记录 | node.mapped 必须清空避免自引用环；任何外部强 alias 阻止 reservation/owner 复用；扩大/交接 claim storage 确定性模型与最终 direct 四项 GBV 均通过 |
+| D023 | 2026-10-31 | 性能修正改为容量不足才 Collect，帧边界仍显式收集，空 Ring 保留 monotonic head/tail 并安全丢弃尾部空隙 | 源码原 Reserve 每次 miss 都 Collect，空 Editor 额外 copy 57→62、wrap 0→13；不能提前使本帧可复用 immutable copy 失效，不能用统计门禁倒逼恢复不安全缓存 |
+| D024 | 2026-10-31 | 原性能冻结数值保留，当前不自动放行；其他前台3D应用运行时停止性能/前台重试 | 未修改M0当前RSS也超旧界，实际映射NVIDIA DXCache5GiB；最新Editor焦点失败证据表明样本环境不可比。先恢复OFF并保存证据，不修改其他应用或全局驱动缓存 |
+
+
 | D001 | 2026-10-31 | 按 16 个顺序 Milestone 拆分，旧 M0–M4 安全前置 | 大规模修改下仍需阶段可回归 |
 | D002 | 2026-10-31 | 公共 `Ailu::RHI` 类型平台无关，DX12 映射在后端 | 防止新接口重演 DX12 倾向 |
 | D003 | 2026-10-31 | 当前只是静态检查，不声称测试通过 | 缺少执行环境证据 |
@@ -190,6 +196,31 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ### M1 最新验证补充（均在 M1/2026-10-31，不覆盖早期证据）
 
+**本轮最终状态 / 可复查入口：** final-validation-summary.json、final-restoration-check.json（当前9文件对精确备份）、final-profiler-state.txt。所有相对证据路径以下均相对 M1 artifact root。
+
+| 验证层级 | 最终版本证据 | 结果与限制 |
+|---|---|---|
+| 编译/链接 | direct-claim-full-debug.log、direct-claim-targets-build.log；restore-off-full-debug.log、restore-off-targets-build.log | profiler ON/OFF 完整 Debug与显式targets均0；没有Release验证 |
+| CPU 独立协议 | direct-claim-model.log、restore-off-model.log | 50000步、12344 allocations、4480受控耗尽；owner node无自环、alias隔离、claim增长/交接、lazy collect与单调wrap通过；failed Signal为模型验证 |
+| GPU/GBV与原生读回 | direct-functional-suite.json/log | 四项全0：8槽与49151槽容量、bindless满区/rename失败/10000 churn（313提交）、64次真实Stop、432 ImGui像素/3次secondary window；errors=0 |
+| 性能 / 当前Compute | direct-compute-suite.json、direct-compute-01/02/03/off | 每轮120样本+30预热，运行/数值均PASS，3/hit126/wrap0，golden不变；descriptor CPU=0.0456/0.05935/0.05795，中位数0.05795>0.0513，未关闭门禁；当前环境有并行3D负载，不做归因 |
+| 最终Editor / 原生capture | direct-3d-diagnostic | 程序退出0、120样本、native golden=2b98050b...匹配M0；Foreground/Screenshot=false，分析FAIL，不算最终前台/视觉验收 |
+| 运行环境 | foreground-interference.json、m0-memory-maps.json、m0-settled-visual-control | 其他前台3D程序占焦点；未与其交互，移除本工具误捕获的无关前台图，只留失败元数据。M0控制RSS也超旧界，阈值未改 |
+| 默认恢复 | restore-off-model.log、restore-off-buffer-hash/buffer-pool/texture-pool.log、final-restoration-check.json | OFF完整构建及CPU检查通过，9/9文件字节哈希一致；为避免干扰前台，未再启动默认OFF GPU/PageGrowth/Resize，不把ON证据冒充该项 |
+
+本轮停止于 M1 门禁未过。formal-v2 的16轮是1253e555检查点完整差分（FAIL），不是当前优化实现的最终四组验收；当前实现不重复采集已知不可比的完整矩阵。所有中间失败和运行时保留。
+
+### M1 中间历史（保留失败与决策背景；当前状态以上方最终表格为准）
+
+- pooled-lazy-full-debug.log / pooled-lazy-targets-build.log 均退出0；pooled-functional-suite.json 四项程序+独立分析0，GBV errors=0（Ring/10000 bindless+满堆 rename/64 Stop/432 ImGui像素）。pooled-compute-suite.json 三轮+统计关闭控制全部运行分析PASS、golden不变，copy/hit=3/126、wrap=0，但 descriptor CPU三轮中位数0.0530ms>0.0513，性能仍未通过。
+- direct-claim-model.log 的所有50k/alias/growth/lazy模型通过；direct-claim-full-debug.log 和 direct-claim-targets-build.log 构建0。当前 direct-functional-suite.json 正在执行，不并行编译；新版本没有删去任何 owner/copy合法性检查，只移除一次非内联 helper 调用。
+
+- `1253e555` 功能检查点的 formal-v2 16/16 运行及独立每轮分析通过，四组所有 native golden 均等于 M0；但 performance-comparison.json 总体 FAIL。Empty descriptor CPU 三轮中位数 0.1556ms>0.08825，3D 0.1814>0.09，Compute 0.0619>0.0513，Resize 0.06425>0.0532。3D CPU/GPU=19.1483/19.518176ms 也超旧界；完整内存/状态/copy/wrap 差异均保留，不以单轮 PASS 代替比较门禁。
+- 新性能修正 `pooled-lazy-model-02.log`：50000 步独立 oracle 通过，12344 allocations / 4480 受控耗尽；owner node 无自环、unique retired copy 复用、外部强 alias 隔离、claim growth/adopt、lazy collection、monotonic idle full-capacity wrap 均通过。首轮模型的比较表达式同时调用 Reserve(a)/Reserve(b)，运算数次序未指定，改变签名后触发错误的先后假设；已显式 A 后 B，保留 pooled-lazy-model.log 失败证据，没有放宽安全断言。
+- 原 M0 二进制同环境重放 `m0-settled-visual-control`：程序/分析 0，120 样本、前台/第61预热帧截图通过，3D golden 不变。RSS max=7138160640，已超过原 6318465024；private max=5006594048。m0-memory-maps.json 直接记录未修改进程映射 NVIDIA DXCache 的 2+2+1GiB nvph 文件，说明旧 RSS 阈值包含当前环境漂移，不能归为 M1 堆泄漏；原冻结数值仍保留，尚不据此关闭性能 Gate。
+- Desktop 人工检查：Empty/3D SceneView、立方体、网格和材质与 M0 捕获一致；M1 早期 3D 截图 Workspace 栏为空，同环境 M0 第61预热帧对照也为空，未证明是 M1 回归，不修改 Dock/UI 源码。原始 M0 截图该栏可见，作为既有 startup/widget-cache 跟进保留；当前配置/布局备份哈希逐字节相同。新 runner 把截图移至预热后半段，仍在正式120样本之外。
+- 已保留 1253e555 对应 Engine/Editor/RhiValidation PDB 至 performance-runtime/symbols，增量链接状态至 pre-pooled-link-state；新性能代码正在完整 Debug + RhiValidation/Page targets 构建，期间没有 GPU fixture 并行。
+
 - `shared-suite.json`：共享 cache 的 DESC-RING / DESC-BINDLESS（10000 次资源 churn，313 次提交）/ DESC-WORKER（64 次真实 Stop）全部程序+独立分析退出 0，GBV errors=0。
 - `imgui-gbv-03`：三轮原生 RGBA half 红色读回共 432 像素；前两轮 Texture2D staging/native wrapper 提前释放，第三轮 RT 物理版本替换并从 RT 状态准备到 SRV；secondary platform windows 实际访问 3 次，程序/分析通过，errors=0。`imgui-gbv-01/02` 的初始化与重复 UpdatePlatformWindows 失败保留，已在后续修正。
 - `claims-compute-diagnostic-02` / `claims-buffer-compute`：每轮 120 样本+30 预热，copy=3/hit=126，原生黄金 SHA256 与 M0 一致；descriptor CPU p50=0.10045/0.07435ms，仍未通过 0.0513ms 冻结上界。此为 profiler OFF 的诊断，不替代正式四组对比。
@@ -206,7 +237,9 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Blockers
 
-- M1：descriptor CPU 冻结门禁仍未关闭；正式四组/Editor 与最新 rename 异常回归、默认 OFF 恢复尚待完成。不得以功能 GBV 通过替代 M1 PASSED。
+- M1 性能/前台验收仍未关闭：当前 direct Compute 三轮中位数超过冻结上界，且存在并行3D负载；最新Editor未取得前台，不能作性能/桌面视觉验收。不得把运行和 native golden 通过提升为整个阶段 PASSED。
+- 当前环境下未修改M0的RSS也超过旧界，驱动缓存映射证据已留存。必须先建立可比环境/解释基线漂移；保留旧阈值与FAIL，不静默刷新、不清理全局驱动缓存。
+- 当前默认OFF已恢复且编译/CPU通过；OFF GPU/PageGrowth/Resize和当前实现完整四组正式性能，等待前台/GPU可用时复测。已有ON核心GPU四项通过。M2不执行。
 
 - 原始源码 Release 基线未采集；按 D007 不再构成 M0 阻塞。修改后 Release 构建已通过，但不能冒充原始基线。
 - M0 无剩余实现、验证或提交阻塞。
@@ -215,10 +248,11 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-0. 当前正在运行 `run-formal-performance-v2.ps1`（`formal-v2/suite.log`、`formal-v2/formal-performance-suite.json`），从 `performance-runtime` 执行 16 次正式采样。不要在运行时并行编译、覆盖 DLL/PDB 或运行另一 GPU fixture。结束后先核对 `performance-comparison.json`、两张实际 Editor 截图及黄金图，再决定性能修正；必须恢复 profiler OFF 并重新完整 Debug/最小回归。当前未通过性能门禁，不开始 M2。
-1. 当前 M1。核对 `claims-inline-build.log` / `claims-inline-model.log`、HEAD 与 dirty diff；模型通过后先验证 Compute descriptor CPU，再用最终运行时重跑 DESC-RING、DESC-BINDLESS、DESC-WORKER 和 DESC-IMGUI。共享策略下 A/B 同 SRV 应共享槽；四槽 pressure 为 3 个成功+1 个 CapacityExceeded，不能沿用 local-only 的 2+2 断言。
-2. 完成共享 cache 的无编译并行性能诊断，再做同 M0 四组各三轮 + 关闭统计控制、黄金图与新生命周期计数；真实 Editor/ImGui、resize/池、默认 profiler OFF/配置/布局恢复与完整 Debug 均须完成。所有 Gate 通过并提交后才可关闭 M1；本次不进入 M2。
-3. M1 artifacts：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\`。保留所有 RED 与失败构建/早期模型日志，不覆盖已有目录。
+1. **先核对环境，不直接重跑性能。** 确认前台/GPU不再被其他3D应用占用；不关闭或操纵其他应用。必要时用保存的M0二进制同环境对照，解释原RSS门禁漂移，保留冻结原值，不自动改门禁。
+2. 当前默认 **profiler OFF**。默认GPU重放使用 `restored-runtime/RhiValidation.exe`；用新的F目录完成DESC-RING/必要的PageGrowth、Resize或池回归。ON运行时 `direct-runtime` 带匹配symbols，可重放性能/Editor，不覆盖这两个目录；普通工作区不必为重放先重建ON。
+3. 当前实现的完整四组正式性能/最终前台视觉仍未通过。固定场景、相机、1280x720窗口、warmup/samples与M0一致；按3轮+关闭统计控制比较，`Test/CompareRhiPerformance.py <M0 remaining/performance-summary.json> <candidate root>`。formal-v2属于1253e555旧检查点，不用来关闭当前优化的验收。
+4. 本轮源码检查点与结果在本文件、m1和git记录；所有失败/RED/模型、CLI、前台、运行时均保留。只有所有Acceptance Criteria真正关闭才能标M1 PASSED；本次未进入M2。
+5. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\`。最后默认状态与9个文件当前哈希分别见 final-profiler-state.txt、final-restoration-check.json。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -237,7 +271,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
-M1：共享不可变 Ring copy、逐 owner use claims、真实提交/取消/失败 Signal 保守状态、bindless rename/退役、producer 准备期、legacy ImGui 旧版本和 secondary queue 已实现。CPU 独立 oracle、Ring/满堆/10000 churn/64 Stop/432 ImGui 像素及相关回归已有通过证据；正式性能与默认配置恢复仍在进行，M1 保持 IN_PROGRESS，不开始 M2。
+M1 的动态Descriptor/Bindless生命周期协议、准备期owner、legacy ImGui版本保活、异常取消和共享缓存性能修正已实现；独立模型、核心GBV/真实Shader读回、压力和ON/OFF Debug构建有通过证据。默认profiler OFF、9个文件精确恢复、CPU回归已完成。
+性能/最终前台门禁仍未通过，当前样本有环境干扰，且旧RSS阈值在M0同环境重放也失败。OFF GPU与当前代码的完整四组正式性能待可比环境复测；不放宽冻结阈值，不把部分PASS宣称阶段完成。**M1保持IN_PROGRESS，M2未开始。**
 
 ### M0 已关闭阶段的历史结果
 

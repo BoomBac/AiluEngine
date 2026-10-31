@@ -211,17 +211,17 @@ Free -> Active -> RetirePending -> Free
 - **T1.1：** 完成调用点审计 + DESC-01/02 小模型；无生产修改。
 - **T1.2：** Dynamic Ring reservation + owner + retire；DESC-01/02/03/04/07/08 通过；独立编译与提交。
 - **T1.3：** Bindless deferred release 与 rename；DESC-05/06 和真实 Buffer/Texture 验证通过；独立编译与提交。
-- **T1.4：** Debug/Release 渲染、压力与性能回归。记录 `reservations_active`, `reservations_submitted`, `reservations_retired`, `ring_overflow`, `bindless_pending` 的峰值；无新 GPU Validation 错误。
+- **T1.4：** Debug 渲染、压力与性能回归（Release 门禁按 README / D007 取消）。记录 `reservations_active`, `reservations_submitted`, `reservations_retired`, `ring_overflow`, `bindless_pending` 的峰值；无新 GPU Validation 错误。
 
 验收不取决于作者声称“加了 Fence”，而取决于：**在任何时刻，对 GPU 尚可能读取的 Descriptor 槽进行 CPU 重写都被阻止**。若无法证明所有裸 GPU Handle 的真实 owner，M1 维持 BLOCKED。
 
 
 ## Acceptance Criteria
 
-- [ ] 每种 Descriptor GPU 使用调用点均已标记并纳入协议；不能留下隐藏裸 GPU Handle 的悬挂生存期。
+- [x] 每种 Descriptor GPU 使用调用点均已标记并纳入协议；不能留下隐藏裸 GPU Handle 的悬挂生存期。
 - [ ] Ring 回绕、乱序录制/提交、多帧 in-flight、Bindless 更新/释放用例通过。
-- [ ] 在 Debug Layer/GBV 下无 Descriptor heap 篡改/绑定相关错误，无无限等待与死锁。
-- [ ] CapacityExceeded 不静默覆盖；正常容量压力测试不发生资源错误。
+- [x] 在 Debug Layer/GBV 下无 Descriptor heap 篡改/绑定相关错误，无无限等待与死锁。
+- [x] CapacityExceeded 不静默覆盖；正常容量压力测试不发生资源错误。
 - [ ] Profile：记录 copy/cache/alloc 次数、CPU/GPU 与 baseline 对比；明显回退需解释和修正。
 - [ ] 独立提交并在 `progress.md` 留有可重复验证命令、结果后才能进入 M2。
 
@@ -232,7 +232,7 @@ Free -> Active -> RetirePending -> Free
 - Validation: M0 Descriptor 压测全矩阵 + Editor 测试 + Debug Layer。
 - Progress: IN_PROGRESS；当前子任务、失败记录与下一步在 progress.md 维护。
 - Known follow-ups: 多 Heap 分块/全局 Descriptor residency 属于后续优化。
-- Outcomes: Ring 初版已提交，共享 cache/bindless/producer/ImGui 正在验证。Resume: README + progress + 本文件。
+- Outcomes: Ring/共享cache/bindless/producer/ImGui与核心模型/GBV已实现验证，默认OFF恢复；最终性能与前台门禁未过，保持IN_PROGRESS。Resume: README + progress + 本文件。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 

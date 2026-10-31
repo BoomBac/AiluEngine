@@ -49,7 +49,8 @@ $editor_config._scene_path = $scene_uri
 $editor_config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $runtime 'EditorConfig.json') -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $repo_path 'Editor\dock_layout.json') -Destination (Join-Path $runtime 'dock_layout.json')
 $protected_files = @('Editor\EngineConfig.json', 'Editor\EditorConfig.json', 'Editor\dock_layout.json',
-    'Engine\Res\Materials\StandardPBR.alasset', 'FileAppender_log.txt', 'imgui.ini', 'render_graph.dot', 'render_graph_timeline.dot')
+    'Engine\Res\Materials\StandardPBR.alasset', 'FileAppender_log.txt', 'imgui.ini', 'render_graph.dot', 'render_graph_timeline.dot',
+    'Editor\Res\UI\main_widget.json')
 $backups = @()
 $backup_root = Join-Path $output_path 'backups'
 New-Item -ItemType Directory -Path $backup_root | Out-Null
@@ -128,7 +129,7 @@ try {
         $metrics_path = Join-Path $output_path 'profile.rhi.csv'
         if ($foreground_verified -and -not $screenshot_saved -and (Test-Path -LiteralPath $metrics_path)) {
             $metric_rows = Get-Content -LiteralPath $metrics_path -ErrorAction SilentlyContinue
-            if ($metric_rows.Count -gt 10 -and $metric_rows.Count -le $Warmup) {
+            if ($metric_rows.Count -gt [Math]::Max(1, [int]($Warmup / 2)) -and $metric_rows.Count -le $Warmup) {
                 $rectangle = New-Object RhiBaselineWindow+Rect
                 if ([RhiBaselineWindow]::GetWindowRect($window_handle, [ref]$rectangle)) {
                     $bitmap = New-Object Drawing.Bitmap(($rectangle.Right - $rectangle.Left), ($rectangle.Bottom - $rectangle.Top))

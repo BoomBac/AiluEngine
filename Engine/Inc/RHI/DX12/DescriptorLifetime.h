@@ -17,6 +17,9 @@ namespace Ailu::RHI::DX12
         enum class Phase { kRecording, kExecuting, kSubmitted, kCanceled, kAdopted };
         struct Reservation;
         using ReservationRef = std::shared_ptr<Reservation>;
+        struct Owner;
+        using OwnerRef = std::shared_ptr<Owner>;
+        using RecordingMap = std::unordered_map<uint64_t, OwnerRef>;
         struct Owner
         {
             uint64_t _id = 0u;
@@ -26,9 +29,12 @@ namespace Ailu::RHI::DX12
             const DescriptorLifetime *_domain = nullptr;
             std::shared_ptr<Owner> _parent;
             // The ring owns each reservation until all claims are returned and its last fence completes.
-            std::vector<Reservation *> _reservations; // Reusable storage; only the first _reservation_count entries are active.
+            std::unique_ptr<Reservation *[]> _claim_storage;
+            Reservation **_claims = nullptr;
+            uint64_t _claim_capacity = 0u;
+            // Extracted nodes have an empty mapped Ref, so caching a node never retains its own Owner.
+            RecordingMap::node_type _recording_node;
         };
-        using OwnerRef = std::shared_ptr<Owner>;
         struct Retirement
         {
             uint64_t _fence = 0u;
@@ -59,42 +65,68 @@ namespace Ailu::RHI::DX12
             if (_next_owner == std::numeric_limits<uint64_t>::max()) throw std::overflow_error("Descriptor owner ID exhausted");
             auto owner = reusable && reusable.use_count() == 1u && reusable->_domain == this && !reusable->_parent &&
                 IsCompleteOwner(reusable, completed) ? reusable : std::make_shared<Owner>();
+            const uint64_t id = _next_owner + 1u;
+            auto node = std::move(owner->_recording_node);
+            if (node.empty()) _recordings.emplace(id, owner);
+            else
+            {
+                node.key() = id;
+                node.mapped() = owner;
+                _recordings.insert(std::move(node));
+            }
             owner->_fence = owner->_reservation_count = 0u;
             owner->_phase = Phase::kRecording;
-            owner->_id = ++_next_owner;
+            owner->_id = _next_owner = id;
             owner->_domain = this;
-            _recordings.emplace(owner->_id, owner);
             return owner;
         }
 
-        uint32_t Reserve(const OwnerRef &owner, uint32_t count, uint64_t completed)
+        uint32_t Reserve(const OwnerRef &owner, uint32_t count, uint64_t completed, const ReservationRef &reusable = {})
         {
-            RequireRecording(owner);
+            auto &recording = RequireRecording(owner);
             if (count == 0u || count > _capacity) throw std::invalid_argument("Descriptor count outside ring capacity");
-            Collect(completed);
-            if (_reservations.empty()) _head = _tail = 0u;
-            const uint64_t offset = _head % _capacity;
-            const uint64_t padding = count > _capacity - offset ? _capacity - offset : 0u;
-            const uint64_t required = padding + count;
-            if (required > _capacity - Used())
+            // Keep completed immutable copies available to this frame's later cache hits. Reclaim on pressure;
+            // frame-boundary collection remains explicit. Allocation and queue-submit order stay independent.
+            uint64_t padding = 0u, required = 0u;
+            bool idle = false;
+            for (uint32_t attempt = 0u;; ++attempt)
             {
+                const uint64_t offset = _head % _capacity;
+                padding = count > _capacity - offset ? _capacity - offset : 0u;
+                required = padding + count;
+                idle = _reservations.empty();
+                if (required <= _capacity - Used() + (idle ? padding : 0u)) break;
+                if (attempt == 0u) { Collect(completed); continue; }
                 ++_overflow;
                 throw std::runtime_error("Descriptor ring CapacityExceeded: pending recording or GPU work owns the requested space");
             }
             if (_head > std::numeric_limits<uint64_t>::max() - required) throw std::overflow_error("Descriptor ring sequence exhausted");
             const auto begin = static_cast<uint32_t>((_head + padding) % _capacity);
             const uint64_t end = _head + required;
-            auto reservation = std::make_shared<Reservation>();
-            reservation->_end = end;
-            reservation->_domain = this;
-            Retain(owner, reservation);
-            try { _reservations.push_back(reservation); }
+            const bool can_reuse = reusable && reusable.use_count() == 1u && reusable->_domain == this && reusable->_retired;
+            auto reservation = can_reuse ? reusable : std::make_shared<Reservation>();
+            auto *copy = reservation.get();
+            *copy = Reservation{};
+            copy->_end = end;
+            copy->_domain = this;
+            bool claimed = false;
+            try
+            {
+                // Owner was validated above; this unpublished copy has no other users yet.
+                if (recording._reservation_count == recording._claim_capacity)
+                    GrowClaims(recording, std::max<uint64_t>(4u, recording._reservation_count * 2u));
+                recording._claims[recording._reservation_count++] = copy;
+                ++copy->_pending_users;
+                claimed = true;
+                _reservations.push_back(reservation);
+            }
             catch (...)
             {
-                --owner->_reservation_count;
-                --reservation->_pending_users;
+                if (claimed) { --recording._reservation_count; --copy->_pending_users; }
+                copy->_retired = true; // An old cache entry must stay invalid after failed publication.
                 throw;
             }
+            if (idle) _tail += padding; // An empty ring can discard an unused tail fragment without consuming capacity.
             _head = end;
             _peak = std::max(_peak, Used());
             return begin;
@@ -103,14 +135,15 @@ namespace Ailu::RHI::DX12
         void Retain(const OwnerRef &owner, const ReservationRef &reservation) { Retain(owner.get(), reservation.get()); }
         void Retain(Owner *owner, Reservation *copy)
         {
-            auto &recording = RequireRecording(owner);
+            if (owner == nullptr || owner->_domain != this || owner->_phase != Phase::kRecording)
+                throw std::logic_error("Descriptor allocation requires an active recording owner");
             if (copy == nullptr || copy->_domain != this || copy->_retired)
                 throw std::logic_error("Cannot retain a retired or foreign GPU descriptor copy");
-            const auto count = recording._reservation_count;
-            if (count == recording._reservations.size()) recording._reservations.resize(std::max<size_t>(4u, count * 2u));
-            recording._reservations.data()[count] = copy;
+            const auto count = owner->_reservation_count;
+            if (count == owner->_claim_capacity) GrowClaims(*owner, std::max<uint64_t>(4u, count * 2u));
+            owner->_claims[count] = copy;
             ++copy->_pending_users;
-            ++recording._reservation_count;
+            ++owner->_reservation_count;
         }
 
         void MarkExecuting(const OwnerRef &owner)
@@ -124,20 +157,20 @@ namespace Ailu::RHI::DX12
             if (!owner || owner->_domain != this || owner->_parent || owner->_phase != Phase::kExecuting || fence == 0u)
                 throw std::logic_error("Descriptor submission requires an executing owner and a real fence");
             _submitted += owner->_reservation_count;
-            ReleaseClaims(owner, fence);
+            ReleaseClaims(owner.get(), fence);
             owner->_fence = fence;
             owner->_phase = Phase::kSubmitted;
             _last_submitted = std::max(_last_submitted, fence);
-            _recordings.erase(owner->_id);
+            RemoveRecording(owner);
         }
 
         void Cancel(const OwnerRef &owner)
         {
             // Executed-but-unsignaled work stays pinned, even when error cleanup drops its command buffer.
             if (!owner || owner->_domain != this || owner->_parent || owner->_phase != Phase::kRecording) return;
-            ReleaseClaims(owner, 0u);
+            ReleaseClaims(owner.get(), 0u);
             owner->_phase = Phase::kCanceled;
-            _recordings.erase(owner->_id);
+            RemoveRecording(owner);
             ++_canceled;
         }
 
@@ -147,15 +180,14 @@ namespace Ailu::RHI::DX12
             RequireRecording(destination);
             if (source == destination) throw std::logic_error("Cannot adopt a descriptor owner into itself");
             const auto count = destination->_reservation_count + source->_reservation_count;
-            if (destination->_reservations.size() < count) destination->_reservations.resize(count);
+            if (destination->_claim_capacity < count) GrowClaims(*destination, count);
             if (source->_reservation_count != 0u)
-                std::copy_n(source->_reservations.data(), source->_reservation_count,
-                            destination->_reservations.data() + destination->_reservation_count);
+                std::copy_n(source->_claims, source->_reservation_count, destination->_claims + destination->_reservation_count);
             destination->_reservation_count = count;
             source->_reservation_count = 0u;
             source->_parent = destination;
             source->_phase = Phase::kAdopted;
-            _recordings.erase(source->_id);
+            RemoveRecording(source);
         }
 
         void Collect(uint64_t completed)
@@ -199,9 +231,24 @@ namespace Ailu::RHI::DX12
         const std::deque<ReservationRef> &Reservations() const { return _reservations; }
 
     private:
-        static void ReleaseClaims(const OwnerRef &owner, uint64_t fence)
+        static void GrowClaims(Owner &owner, uint64_t capacity)
         {
-            auto **claims = owner->_reservations.data();
+            auto storage = std::make_unique<Reservation *[]>(capacity);
+            if (owner._reservation_count != 0u) std::copy_n(owner._claims, owner._reservation_count, storage.get());
+            owner._claim_storage = std::move(storage);
+            owner._claims = owner._claim_storage.get();
+            owner._claim_capacity = capacity;
+        }
+        void RemoveRecording(const OwnerRef &owner)
+        {
+            auto node = _recordings.extract(owner->_id);
+            if (node.empty()) throw std::logic_error("Descriptor owner is missing from active recordings");
+            node.mapped().reset();
+            owner->_recording_node = std::move(node);
+        }
+        static void ReleaseClaims(Owner *owner, uint64_t fence)
+        {
+            auto **claims = owner->_claims;
             for (uint64_t index = 0u; index < owner->_reservation_count; ++index)
             {
                 auto *reservation = claims[index];
@@ -228,7 +275,7 @@ namespace Ailu::RHI::DX12
         uint32_t _capacity;
         uint64_t _next_owner = 0u, _head = 0u, _tail = 0u, _last_submitted = 0u;
         uint64_t _peak = 0u, _overflow = 0u, _submitted = 0u, _canceled = 0u, _retired = 0u;
-        std::unordered_map<uint64_t, OwnerRef> _recordings;
+        RecordingMap _recordings;
         std::deque<ReservationRef> _reservations;
     };
 }

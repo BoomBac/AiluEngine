@@ -12,6 +12,10 @@ Collection requires zero pending claims and completion of the maximum submitted 
 an unsubmitted front allocation can conservatively block later space. Exhaustion is explicit CapacityExceeded, without
 heap switching or waiting for work that the recording thread has yet to submit. Execute followed by failed Signal stays pinned.
 Claim storage borrows records owned by the ring; retirement snapshots prevent reuse of an externally referenced owner token.
+Completed immutable copies remain available until explicit frame-boundary collection or capacity pressure. Idle collection
+does not reset the monotonic cursor; an empty ring can skip unused tail padding to satisfy a full-capacity request.
+Unique retired cache records and completed unique owners reuse storage. Extracted recording-map nodes clear their mapped
+Owner reference before caching, preventing a self-cycle; outside strong aliases prohibit record/token mutation.
 
 Bindless SRV/UAV slots permit one immutable publication per allocation and retain native resource/counter references.
 Re-upload allocates a fresh slot. Release snapshots the latest submitted Fence and all current recording owners, including

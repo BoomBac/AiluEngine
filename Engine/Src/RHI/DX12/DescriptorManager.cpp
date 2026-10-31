@@ -576,7 +576,7 @@ namespace Ailu::RHI::DX12
             return {cached._cpu_handle, cached._gpu_handle};
         }
         ++stats.DescriptorCacheMissCount;
-        const u32 begin_index = _ring_base_index + _lifetime.Reserve(recording->_owner, alloc.DescriptorNum(), GraphicsContextCompletedFence());
+        const u32 begin_index = _ring_base_index + _lifetime.Reserve(recording->_owner, alloc.DescriptorNum(), GraphicsContextCompletedFence(), cached._reservation);
         if (begin_index < _ring_cursor)
         {
             ++_heap_epoch;
