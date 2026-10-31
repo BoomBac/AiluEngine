@@ -6,7 +6,7 @@
 
 - Milestone：`M1 — Descriptor Lifetime Safety — IN_PROGRESS`。M0 已验收关闭；M2–M15 不执行。
 - Current Subtask：M1 功能代码与缓存性能修正已实现。最终 direct 版本四项 GBV、50k 独立 oracle、完整 Debug 均通过；profiler 已恢复 OFF，恢复后的完整 Debug/显式 targets、模型及三个 CPU 池用例通过，9 个保护文件当前哈希等于精确备份。性能与最终前台验收尚未过：direct Compute 三轮中位数 0.05795ms>0.0513；最新 Editor 程序退出0且 native golden匹配M0，但其他前台3D应用占焦点，Foreground/Screenshot=false。停止当前环境下的性能/前台重试，保留 IN_PROGRESS，不进入 M2。
-- Implementation Commit/Branch：共享 cache/bindless/producer/ImGui 功能检查点 `1253e555`（性能未通过）；Ring 初版 `d872917e` / `master`；M1 起点 `cbc0d7ed`，初始主工作树干净；M0 实现 `9b614a91`。
+- Implementation Commit/Branch：当前优化检查点 `e7daecd3` / `master`（M1仍未验收）；共享 cache/bindless/producer/ImGui 功能检查点 `1253e555`（性能未通过）；Ring 初版 `d872917e` / `master`；M1 起点 `cbc0d7ed`，初始主工作树干净；M0 实现 `9b614a91`。
 - Status：`IN_PROGRESS`，禁止开始 M2。当前缓存不再放大 Compute copy/hit（3/126）且 wrap=0；实际性能因果仍需无并行3D负载的固定环境复测，不能据当前失败样本归因或放宽门禁。默认 profiler OFF 已恢复。Release 按 D007 不执行；默认 OFF 的 GPU/PageGrowth/Resize 复测和完整最终版本四组正式性能仍待可用前台/GPU。
 
 ## Progress
@@ -14,7 +14,7 @@
 | Milestone | Status | Gate / 证据 | Commit |
 |---|---|---|---|
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
-| M1 Descriptor lifetime | IN_PROGRESS | 功能/模型/核心GBV通过；默认OFF与9文件恢复通过；性能、最终前台及OFF GPU复测未关闭 | `d872917e`、`1253e555`；优化提交见本轮git记录 |
+| M1 Descriptor lifetime | IN_PROGRESS | 功能/模型/核心GBV通过；默认OFF与9文件恢复通过；性能、最终前台及OFF GPU复测未关闭 | `d872917e`、`1253e555`、`e7daecd3` |
 | M2 Barrier correctness | TODO | `ST*` | — |
 | M3 State lifetime / submit | TODO | `LIFE-*` | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
@@ -251,7 +251,7 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 1. **先核对环境，不直接重跑性能。** 确认前台/GPU不再被其他3D应用占用；不关闭或操纵其他应用。必要时用保存的M0二进制同环境对照，解释原RSS门禁漂移，保留冻结原值，不自动改门禁。
 2. 当前默认 **profiler OFF**。默认GPU重放使用 `restored-runtime/RhiValidation.exe`；用新的F目录完成DESC-RING/必要的PageGrowth、Resize或池回归。ON运行时 `direct-runtime` 带匹配symbols，可重放性能/Editor，不覆盖这两个目录；普通工作区不必为重放先重建ON。
 3. 当前实现的完整四组正式性能/最终前台视觉仍未通过。固定场景、相机、1280x720窗口、warmup/samples与M0一致；按3轮+关闭统计控制比较，`Test/CompareRhiPerformance.py <M0 remaining/performance-summary.json> <candidate root>`。formal-v2属于1253e555旧检查点，不用来关闭当前优化的验收。
-4. 本轮源码检查点与结果在本文件、m1和git记录；所有失败/RED/模型、CLI、前台、运行时均保留。只有所有Acceptance Criteria真正关闭才能标M1 PASSED；本次未进入M2。
+4. 本轮源码检查点 `e7daecd3` 与结果在本文件、m1和git记录；所有失败/RED/模型、CLI、前台、运行时均保留。只有所有Acceptance Criteria真正关闭才能标M1 PASSED；本次未进入M2。
 5. Artifact root：`F:\AiluEngine\TestArtifacts\RHI_Rebuild\M1\2026-10-31\`。最后默认状态与9个文件当前哈希分别见 final-profiler-state.txt、final-restoration-check.json。
 
 ### M0 replay（已关闭阶段的历史依据）
