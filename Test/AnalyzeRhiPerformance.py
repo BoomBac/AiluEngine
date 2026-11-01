@@ -71,6 +71,10 @@ def Analyze(directory):
     if editor:
         if runtime["ExitCode"] or not runtime["ForegroundVerified"] or not runtime["Screenshot"]:
             failures.append("Editor runtime/presented/foreground check failed")
+        # Older evidence predates these fields. New captures must prove foreground at the actual desktop read.
+        if "ScreenshotForegroundBefore" in runtime or "ScreenshotForegroundAfter" in runtime:
+            if runtime.get("ScreenshotForegroundBefore") is not True or runtime.get("ScreenshotForegroundAfter") is not True:
+                failures.append("Editor lost foreground during desktop screenshot capture")
         if not 0 < runtime["ScreenshotRow"] < warmup:
             failures.append("Desktop screenshot was not isolated to warmup")
         if runtime["Case"] == "Baseline3D" and not all(int(row["scene_draws"]) > 0 for row in sampled):

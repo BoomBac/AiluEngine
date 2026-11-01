@@ -5,7 +5,7 @@
 ## Current Milestone
 
 - Milestone：`M7 — Texture Resource Descriptor & Native Resource Consolidation`；本轮只实施M7，M0–M6已验收，M8不启动。
-- Current Subtask：T7.1–T7.3已实施；完整Debug及测试/Player编译通过，13项生产GBV均通过；raw BC入口RED→GREEN关闭；T7.4黄金图/性能/DXR与恢复进行中。
+- Current Subtask：T7.1–T7.3已实施；完整Debug及测试/Player编译通过，13项生产GBV均通过；raw BC入口RED→GREEN关闭；T7.4正式formal-presented矩阵进行中，Empty前两轮native=M0且真实截图已查看；DXR/恢复待完成。
 - Baseline：`e9a74abda8d37cbecaad76e9d4095853d5930eef`（M6验收HEAD），初始工作树干净（git status --ignore-submodules；DirectXTex元数据权限限制仍存在）。精确HEAD见证据baseline-head.txt。
 - Status：`IN_PROGRESS`。profiler ON，只build-debug；证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/`；D036继续有效。
 - 初步决策：物理Desc严格mip>=1，Cube为2D六层组；旧sampled mip>1的fullchain及mip0=>1仅在legacy适配器保留。旧DTO/authoring序列化不替换；明确RG相对尺寸入口，Attachment policy与物理key分离。
@@ -169,6 +169,8 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 
 ## Decision Log
 
+- D059（M7，2026-11-01）：前台/截图证据分层不能放宽。formal-final首轮native=M0、120/120样本/Exit0但前台false，保留transport FAIL；formal-foreground一次激活后截图被其他窗口覆盖，manual FAIL亦保留。最终formal-presented在warmup截图前后实际核对HWND并DwmFlush，按Win32官方规则用成对ALT授权必要的前台请求、不修改系统策略。前两轮native=M0、实际Editor截图已查看；相同修正同步Test/RunRhiEditorBaseline.ps1，AnalyzeRhiPerformance新增字段校验且兼容旧schema，5项控制通过。C++/DLL不变，不因测试脚本重编译生产代码。
+
 - D058（M7，2026-11-01）：BC block数据仅走显式imported subresource layout，旧SetPixelData像素stride为0的路径拒绝；旧CPU CubeMap缺block布局入口，压缩/超上限明确拒绝，不把native BC cube能力冒充旧wrapper支持。32cf旧DLL安全负向RED退出1/errors0，增量GREEN593/60/25及Debug/Player通过。这里只加3行拒绝和对应回归，不改合法普通格式或统一factory。
 
 - D053（M7，2026-11-01）：物理TextureDesc明确extent/layers/mips/sample/format/usage与cube/mutable许可；RHI不接受mip0，Normalize不修正非法值，完整链由显式helper计算。native factory只负责校验/创建，不接管Registry/Fence；分配成功后才替换旧native/views。
@@ -296,6 +298,19 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 - 最终 Descriptor 事件 CSV 改为显式 `owner/[begin,end)/epoch/submitted/completed`，避免早期列名将 GPU handle 与 heap index 混用。恢复 OFF 后 BASE-04/05 的 GBV 轮已验证新日志；旧 33 次 finding.json 和原始事件记录保留，行为 oracle 未改变。
 
 ## Validation
+
+### M7 当前验证（尚未最终验收）
+
+| 层级 | 证据与结果 | 版本 / 边界 |
+| --- | --- | --- |
+| 编译 | build-debug-final、build-tests-player-final、build-debug-raw-guard、build-raw-guard-tests均exit0，含Player，profiler ON | 32cf主实现、dab927ab raw guard；无Release/Player运行 |
+| 纯类型 | MSVC/clang各336、无graphics SDK路径编译；Format1660、Sampler206与100旧artifact回归通过 | Rhi*TypesSmoke.log、types/ |
+| Native | native-delivery-debug/gbv各269检查、92 GPU subresources、错误0 | 当前07F31C... Engine DLL，delivery-manifest.json |
+| 生产GBV | final-functional-suite.json共13项runtime/analysis0；包含三新fixture、旧格式、RG/resize/import/framepool/ImGui/bindless/worker/CMD/submit | 32cf当前ownership/factory代码；不重标为dab DLL |
+| CPU增量 | cpu-raw-red-gbv预期exit1/errors0；cpu-raw-green-gbv exit0/analysis0，593检查/60拒绝/25subs/1948bytes | dab同源编译，最终CPU证据；旧590/57保留 |
+| 旧采样 | legacy-sampler-final分析5张Raster+GPU采样/authoring/persistence/clean shutdown PASS | 当前dab DLL，独立sampler-runtime |
+| 黄金/性能 | formal-presented进行中，前两Empty native hash精确M0且前后前台true、截图实际查看 | 原formal-final及formal-foreground失败未覆盖；16轮齐全前不可关闭 |
+| 真实多线程/DXR/恢复 | 尚待执行 | 不用旧M6或静态检查代替 |
 
 ### M6 最终验收（D052 / D036）
 
@@ -591,6 +606,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Blockers
 
+- **M7验收尚未关闭**：实现/Debug/功能已过；16轮正式采样、全部截图实际复核及真实DXR/恢复待齐全。早期foreground/截图失败须保留，不能以native golden通过替代实际presented画面。
+
 - **M6无剩余功能/正确性/构建/恢复阻塞**：D049由固定static ABI修正与严格M0 A/B关闭；最终SMP、Debug/Player、黄金图、DXR与恢复通过。13项性能FAIL按D036延期，M6 PASSED；本轮不启动M7。
 
 - **M5无剩余正确性/功能/构建/恢复阻塞**：最终FMT-01~09、Debug/Player、8项GBV、16轮运行/黄金图、真实DXR/RenderThread及恢复通过。性能12项FAIL与首帧长耗时按D036延期；M5 PASSED，M6未启动。以下为已关闭M0–M4历史。
@@ -614,7 +631,7 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 1. 主实现32cf7973，raw guard增量随本次提交；完整Debug/测试/Player与13项生产GBV通过，最终CPU证据为cpu-raw-green-gbv（593/60）。工作源码冻结，无需重跑未受raw拒绝分支影响的13项；记录确切source/binary版本，不能把32cf证据重标为增量DLL。
 2. 使用当前acceptance-runtime（raw-guard Engine/RhiValidation/Editor已复制）运行独立SamplerSmoke及分析、native当前DLL快速复核。
-3. M7 run-formal.ps1/RunRhiEditorStablePath.ps1执行16轮M0黄金图/冻结性能比较（M7 editor-runtime）；严禁触及M6。
+3. 当前formal-presented父驱动运行中（session7693），继续完成16轮M0黄金图/性能；逐张view_image检查8个Editor截图，补visual-review.json；先确认确实当前窗口而非其他应用。早期两目录保留失败。
 4. run-dxr-multithread.ps1执行真实RenderThread DXR/Compute12帧与分析；核对9文件workspace-before哈希恢复、PID清理、最新binary/source manifest。
 5. 只有适用门禁齐全才更新PASSED/README/m7，D036保留原阈值与实际性能FAIL。M8保持TODO。
 
@@ -692,6 +709,6 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-当前M7 IN_PROGRESS，M8未启动。读取README→本progress→m7-texture-model.md及依赖；源码/git diff为准。证据F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/；起点e9a74abd，主实现32cf7973，raw guard增量随本次提交。
+当前M7 IN_PROGRESS，M8未启动。读取README→本progress→m7-texture-model.md及依赖；源码/git diff为准。证据F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/；起点e9a74abd，主实现32cf7973，raw guard增量dab927ab；当前只有测试harness/文档追加，无新C++变更。
 已完成完整Debug/显式测试与Player、纯类型336、native各269/92、32cf最终13项GBV及raw guard安全RED→GREEN（593检查/60拒绝/25subs）。最终CPU门禁提升为60拒绝，原final-texture-cpu-gbv为增量前590/57版本，不重标。
-按Next Step执行SamplerSmoke、16轮黄金图/性能与真实DXR/恢复，尚不可PASSED。全部子代理完成；不并发构建/GPU。profiler ON、只Debug、产物F盘；D036不重复申请延期。
+SamplerSmoke已PASS；formal-presented正在运行且已查看前两张Empty真实UI，按Next Step完成16轮/实际8截图/DXR/恢复，尚不可PASSED。全部子代理完成；不并发构建/GPU。profiler ON、只Debug、产物F盘；D036不重复申请延期。

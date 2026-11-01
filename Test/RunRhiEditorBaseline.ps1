@@ -72,16 +72,33 @@ public static class RhiBaselineWindow {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
-    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint first, uint second, bool attach);
-    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hwnd);
-    [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+    [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput {
+        public ushort _virtual_key, _scan_code; public uint _flags, _time; public UIntPtr _extra_info;
+    }
+    [StructLayout(LayoutKind.Explicit, Size=40)] private struct Input {
+        [FieldOffset(0)] public uint _type; [FieldOffset(8)] public KeyboardInput _keyboard;
+    }
+    [DllImport("user32.dll", SetLastError=true)] private static extern uint SendInput(uint count, Input[] input, int size);
+    [DllImport("dwmapi.dll", EntryPoint="DwmFlush")] public static extern int FlushComposition();
+    public static void AuthorizeActivation() { s_input_target = IntPtr.Zero; }
+    private static IntPtr s_input_target;
     public static bool Activate(IntPtr hwnd) {
-        uint owner; uint foreground = GetWindowThreadProcessId(GetForegroundWindow(), out owner);
-        uint current = GetCurrentThreadId();
-        bool attached = current != foreground && AttachThreadInput(current, foreground, true);
-        try { ShowWindow(hwnd, 9); BringWindowToTop(hwnd); SetForegroundWindow(hwnd); SetFocus(hwnd); }
-        finally { if (attached) AttachThreadInput(current, foreground, false); }
+        if (GetForegroundWindow() == hwnd) return true;
+        ShowWindowAsync(hwnd, 9);
+        SetForegroundWindow(hwnd);
+        if (GetForegroundWindow() == hwnd) return true;
+        if (s_input_target != hwnd) {
+            // Microsoft's foreground-lock contract: ALT permits a fresh foreground request. No global setting is changed.
+            s_input_target = hwnd;
+            var input = new Input[2];
+            input[0]._type = input[1]._type = 1;
+            input[0]._keyboard._virtual_key = input[1]._keyboard._virtual_key = 0x12;
+            input[1]._keyboard._flags = 2;
+            uint sent = SendInput(2, input, Marshal.SizeOf<Input>());
+            Console.WriteLine("Foreground ALT sent="+sent+" error="+Marshal.GetLastWin32Error());
+        }
+        SetForegroundWindow(hwnd);
         return GetForegroundWindow() == hwnd;
     }
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr parameter);
@@ -111,6 +128,8 @@ $exit_code = -1
 $foreground_verified = $false
 $screenshot_saved = $false
 $screenshot_row = 0
+$screenshot_foreground_before = $false
+$screenshot_foreground_after = $false
 $timed_out = $false
 try {
     $process = Start-Process -FilePath (Join-Path $runtime 'Editor.exe') -ArgumentList $arguments -WorkingDirectory $output_path `
@@ -130,15 +149,29 @@ try {
         if ($foreground_verified -and -not $screenshot_saved -and (Test-Path -LiteralPath $metrics_path)) {
             $metric_rows = Get-Content -LiteralPath $metrics_path -ErrorAction SilentlyContinue
             if ($metric_rows.Count -gt [Math]::Max(1, [int]($Warmup / 2)) -and $metric_rows.Count -le $Warmup) {
+                if ([RhiBaselineWindow]::GetForegroundWindow() -ne $window_handle) {
+                    [RhiBaselineWindow]::AuthorizeActivation()
+                    [RhiBaselineWindow]::Activate($window_handle) | Out-Null
+                }
+                if ([RhiBaselineWindow]::GetForegroundWindow() -ne $window_handle) { continue }
+                [RhiBaselineWindow]::FlushComposition() | Out-Null
+                $screenshot_foreground_before = [RhiBaselineWindow]::GetForegroundWindow() -eq $window_handle
+                if (-not $screenshot_foreground_before) { continue }
                 $rectangle = New-Object RhiBaselineWindow+Rect
                 if ([RhiBaselineWindow]::GetWindowRect($window_handle, [ref]$rectangle)) {
                     $bitmap = New-Object Drawing.Bitmap(($rectangle.Right - $rectangle.Left), ($rectangle.Bottom - $rectangle.Top))
                     $graphics = [Drawing.Graphics]::FromImage($bitmap)
                     try {
                         $graphics.CopyFromScreen($rectangle.Left, $rectangle.Top, 0, 0, $bitmap.Size)
-                        $bitmap.Save((Join-Path $output_path 'editor-presented.png'), [Drawing.Imaging.ImageFormat]::Png)
-                        $screenshot_saved = $true
-                        $screenshot_row = $metric_rows.Count - 1
+                        $screenshot_foreground_after = [RhiBaselineWindow]::GetForegroundWindow() -eq $window_handle
+                        if ($screenshot_foreground_after) {
+                            $bitmap.Save((Join-Path $output_path 'editor-presented.png'), [Drawing.Imaging.ImageFormat]::Png)
+                            $screenshot_saved = $true
+                            $screenshot_row = $metric_rows.Count - 1
+                        }
+                        ('{0:o} target={1} before={2} after={3} row={4}' -f [DateTime]::UtcNow, $window_handle,
+                            $screenshot_foreground_before,$screenshot_foreground_after,($metric_rows.Count-1)) |
+                            Add-Content -LiteralPath (Join-Path $output_path 'screenshot-foreground.log')
                     } finally { $graphics.Dispose(); $bitmap.Dispose() }
                 }
             }
@@ -161,6 +194,7 @@ try {
     $integrity | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output_path 'workspace-integrity.json') -Encoding utf8
 }
 @{Case=$Scene; ExitCode=$exit_code; TimedOut=$timed_out; ForegroundVerified=$foreground_verified; Screenshot=$screenshot_saved;
+    ScreenshotForegroundBefore=$screenshot_foreground_before; ScreenshotForegroundAfter=$screenshot_foreground_after;
     Warmup=$Warmup; Samples=$Samples; StatisticsEnabled=(-not $NoStatistics); ScreenshotRow=$screenshot_row; SceneURI=$scene_uri;
     Executable=(Join-Path $runtime 'Editor.exe'); ShaderCacheSeed=$shader_cache_seed;
     ExecutableSHA256=(Get-FileHash -LiteralPath (Join-Path $runtime 'Editor.exe')).Hash;
