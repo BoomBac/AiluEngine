@@ -1,13 +1,13 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0–M5**：PASSED · **当前阶段**：M5 / PASSED · **下一阶段**：M6 / TODO（未启动）
+> **计划状态**：IN_PROGRESS · **M0–M6**：PASSED · **当前阶段**：M6 / PASSED · **下一阶段**：M7 / TODO（未启动）
 
 ## Current Milestone
 
-- Milestone：`M5 — Common Types, Pixel Format & Capability Contract`；本轮只实施M5，M0–M4保持已验收。
-- Current Subtask：T5.1–T5.4及D044收尾修正全部关闭，M5 PASSED（D045）；性能12项按D036延期，M6保持TODO。
-- Implementation Commit/Branch：主实现 `f79a8a95`，拒绝路径记账修正 `ab0e45ab` / `master`；起点 `b412ed0b`，初始工作树干净。原正式/DXR使用98D7 DLL，最终52853D DLL经针对性复核，见下方验证链；没有重新标记旧二进制数据。
-- Status：`PASSED（功能、Debug/Player及D044针对性复核通过；性能按D036延期）`。profiler ON，只Debug；证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M5/2026-11-01/`，汇总validation-summary.json；D036继续有效，M6不启动。
+- Milestone：`M6 — Sampler / Filter / Addressing / Comparison`；本轮只实施M6，M0–M5保持已验收，M7不启动。
+- Current Subtask：T6.1–T6.4全部关闭；static ABI黄金图回归已修复，最终验证与恢复通过；性能13项按D036延期，M7保持TODO。
+- Implementation Commit/Branch：主实现 `32ad7fd9`，固定static ABI修正 `25fefea7`，起点 `2e073b49` / `master`；初始工作树干净（忽略不可访问的DirectXTex子模块）。M5实现及验收不重标。
+- Status：`PASSED（功能、Debug/Player编译、严格黄金图与DXR回归通过；性能按D036延期）`。profiler ON，只Debug；证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M6/2026-11-01/`，汇总validation-summary.json；D036继续有效。
 
 ## Progress
 
@@ -19,7 +19,7 @@
 | M3 State lifetime / submit | PASSED | 100k有界、20项功能/Debug、16轮运行图像、32项Submit及实际DXR/多线程通过；原性能11项FAIL按D036全局规则延期 | `507ec1b1`、`418fbeb9`；验证 `4c370dc3` |
 | M4 Packet safety | PASSED | 19类/CPU、25项功能、16轮运行图像、真实DXR/RenderThread与9文件恢复通过；性能12项FAIL按D036延期 | `1acbeba3` |
 | M5 Common types / format | PASSED | FMT-01~09、纯类型/旧资产、native Debug/GBV、8项回归、16轮黄金图及真实DXR/RenderThread通过；12项性能FAIL按D036延期 | `f79a8a95`、`ab0e45ab` |
-| M6 Sampler | TODO | `SMP-*` | — |
+| M6 Sampler | PASSED | SMP-01~10、纯类型206、native各283/119GPU、旧资产/8项GBV/16轮M0黄金图/DXR与恢复通过；13项性能FAIL按D036延期 | `32ad7fd9`、`25fefea7` |
 | M7 Texture | TODO | `TEX-*` | — |
 | M8 Buffer | TODO | `BUF-*` | — |
 | M9 View | TODO | `VIEW-*` | — |
@@ -30,7 +30,21 @@
 | M14 RG & assets | TODO | `RG-*` | — |
 | M15 Closure | TODO | `FINAL-*` | — |
 
-## Current Milestone Checklist (M5)
+## Current Milestone Checklist (M6)
+
+- [x] T6.1：核查Texture/Material默认与覆写、Standard Lit/Compute/DXR动态索引、固定s0–s7与PCF；确认旧反射SamplerDesc继续作为资产适配入口。
+- [x] T6.2：独立纯C++类型、206项纯类型检查、owner隔离handle、2048不可变cache及强碰撞/8000次并发访问通过。
+- [x] T6.3：动态/静态共用精确native映射、caps、旧API桥接；最终native Debug/GBV各283 checks/119 GPU queries、错误0，固定static字段与序列化ABI保持。
+- [x] T6.4：旧资产/采样、Debug/Player编译、8项功能、最终16轮M0黄金图、真实DXR/Compute与恢复通过；13项性能FAIL按D036延期。M6关闭，M7不启动。
+
+### M6 实施记录
+
+- 2026-11-01：启动M6；源码确认旧SamplerDesc为ASTRUCT且通过TextureImportSetting/AssetTextureBinding序列化，不能直接typedef替换；保留authoring DTO，native缓存仅接受RHI::SamplerDesc。
+- 新接口严格拒绝NaN/Inf、无效枚举和超caps请求；旧适配器保留历史finite/clamp策略。普通颜色默认不启用comparison，固定shadow sampler保持Less，新增比较采样由显式新接口申请。
+- 原有D3DDescriptorMgr还持有大量CBV/SRV分配设施；采样器堆/cache抽为其直接拥有的小型D3DSamplerCache，以便独立native测试，沿用GPU idle后销毁，无逐项释放/驱逐。
+- baseline-runtime保留旧二进制；原有2026-10-25 SamplerSmoke.exe启动退出-1073741511（入口与当前DLL不匹配），没有进入测试，不能作为修改前GPU通过证据。将重建测试并对照冻结黄金图与旧映射语义。
+
+### M5 Checklist（已关闭）
 
 - [x] T5.1：100/50/12旧枚举，原73有效native映射/26遗漏；初轮752行，最终inventory-closure覆盖99文件/819行并关联实际创建/拒绝证据，旧值冻结b412ed0b。
 - [x] T5.2：69 typed格式、metadata/component kind、block footprint与flags；MSVC/clang各1660检查通过，无Windows SDK搜索路径的单头编译通过。
@@ -129,6 +143,15 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 
 ## Decision Log
 
+- D052（M6，2026-11-01）：SMP-01~10适用门禁、Debug/Player编译、206纯类型、最终native各283/119GPU、旧资产/采样、8项GBV、最终16轮严格M0黄金图、真实RenderThread 12帧DXR/Compute及恢复全部通过。正式比较13项纯性能FAIL按D036延期，原阈值/FAIL/环境限制保留；没有功能或生命周期豁免。M6 PASSED，本轮停止，不启动M7。
+- D046（M6，2026-11-01）：保留旧反射Render::SamplerDesc为authoring/serialization适配器，RHI::SamplerDesc成为native/cache唯一真值，ECompareFunc由RHI单一定义并保留0..7原数值。旧API保留历史finite/clamp，新API校验原输入后规范化；None mip明确拒绝，用LOD区间表达限制；Min/Max按FL12_0保证能力，FL11_1可选子集保守拒绝。static/dynamic共用映射，保留固定s2透明黑/s5白/s6 Less黑/s7 aniso16；inactive字段规范化可能引起root-signature缓存cold miss。
+- D047（M6，2026-11-01）：sampler heap/cache从D3DDescriptorMgr抽为其直接拥有的D3DSamplerCache，以独立native fixture测试真实实现；不新增全局device owner/逐项退役/驱逐。handle检查cache owner，2048满后仍允许hit但拒绝新增，GPU idle后统一销毁；保留M10裸index迁移边界。
+- D048（M6，2026-11-01）：修复长期未重建SamplerSmoke的测试前置条件：独立draw显式NewFrame；shader/资源/缓存使用F盘副本。DDS分析器兼容DirectXTex合法legacy116与DX10 RGBA32F，并校验完整payload/finite；正负控制通过。旧exe入口失败、旧fixture空allocator崩溃、旧分析器只认DX10和首次回归runtime漏拷fixture hlsl均保留原证据，不冒充生产Sampler失败。
+- D049（M6，2026-11-01，调查中）：formal-final的3D两轮同为53c9d2…而M0/M5为2b98050b…；1483/270336像素变化，集中模型ROI，不能豁免为噪声。固定8项static有效字段一致，但无效字段规范化改变serialized root bytes；仅对固定palette保留历史native字段，不改canonical desc/cache/general mapper；新增104字段+数组数量+serialized root bytes共106项断言，待A/B结果。没有修改黄金图阈值。
+- D050（M6，2026-11-01）：复用M5 StablePath脚本时漏改其硬编码共享runtime，首轮M6正式采样临时覆盖M5 editor-runtime的Editor/DLL/config/cache；已停止父脚本，等待当前子run正常退出，利用M5同哈希acceptance副本、原DXR配置备份和首轮保存的原cache完整恢复，shared-runtime-restoration.json记录5项SHA一致。M5原capture/analysis不改动。M6 runner硬编码路径已改为M6，后续最终证据用formal-abi与abi-runtime，旧formal-final保留中间失败。
+- D051（M6，2026-11-01）：D049由25fefea7关闭。固定palette仅恢复旧inactive native字段后，formal-abi/perf-3d-01的native hash恢复2b98050b…，与M0/M5逐字节一致；通用描述/cache/一般映射及有效采样字段未改，未放宽任何阈值。证明该ABI保持修正足以关闭观测差异，不进一步断言驱动内部编译根因。新增106 ABI检查使native Debug/GBV各283项通过，119GPU queries/errors0。
+- D050恢复收尾补充：最新M5 accounting-raster-check实际使用52853D Engine/31F03E Editor，已从保留的accounting-runtime按两项精确SHA恢复，最终记录shared-runtime-final-restoration.json；早期98D7/F76恢复步骤仅为历史。配置恢复自M5 DXR原备份，Engine配置与当前同一runner语义一致；Editor备份保留运行后解析的主题路径及1.8333 aspect，不能将重建的启动配置空路径/1.75当作原运行后状态。M5原始capture/分析/运行记录从未覆盖，首轮原cache已整体移回。
+
 - D045（M5，2026-11-01）：D044已由旧98D7 DLL的真实RED（新增断言exit1、native errors0）与最终52853D DLL的GREEN关闭。五项记账增量4/4/64/4/4、59mip读回、native GBV640、RG/Resize GBV及追加3D/M0黄金图通过；完整Debug/Player重建通过。修正仅恢复基类记账顺序，TotalMemSize无生产调用者，格式表/映射/成功上传Native调用不变；保留原16轮正式/12帧DXR证据及原SHA，不重复或改标测量。M5 PASSED，M6未启动，D036继续适用。
 
 - D044（M5，2026-11-01）：最终检查发现M5提前校验跳过GpuResource::UploadImpl，但基类析构无条件减_mem_size；拒绝路径因此失配。恢复四个Texture UploadImpl的原基类记账顺序，再做格式校验（仍早于任何native allocation），不重构全局统计。补负向counter断言，重建并跑最小影响回归后再关闭；原16轮成功路径/颜色/性能证据保留，不冒充新失败路径已验证。
@@ -195,6 +218,8 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 
 ## Surprises & Discoveries
 
+- M6旧SamplerSmoke长期未重建，原exe入口不匹配；重建后raster fixture在FrameAllocator::Allocate访问异常。源码确认旧fixture绕过scene frame loop且未调用FrameResourceManager::NewFrame，active_allocator为空；只修测试前置条件，并加隔离资源根，不改生产frame lifecycle。原始失败与日志保留在M6证据根。
+
 ### M3 ongoing
 
 - 完整Debug首次在EditorMain链接失败：inline ReadValidationStatistics引用未导出的PendingRetireCount。已把Context统计读取移回Engine DLL并导出既有Context诊断入口，不导出整套tracker；`build-debug-v2.log`及`overlay-final-build.log`完整/target均0。profiler保持ON。
@@ -237,6 +262,41 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 - 最终 Descriptor 事件 CSV 改为显式 `owner/[begin,end)/epoch/submitted/completed`，避免早期列名将 GPU handle 与 heap index 混用。恢复 OFF 后 BASE-04/05 的 GBV 轮已验证新日志；旧 33 次 finding.json 和原始事件记录保留，行为 oracle 未改变。
 
 ## Validation
+
+### M6 最终验收（D052 / D036）
+
+最终依据为validation-summary.json、abi-runtime/binary-manifest.json、abi-native-debug/、abi-native-gbv/、abi-legacy-sampler/、formal-abi/、editor-runtime/dxr-state-session/和final-restoration-check.json。以下早期失败/中间结果保留时间链，不替代最终二进制证据。
+
+- 最终Engine SHA256：`D2ACB6F561A258D6C8047B682EB35507337C76BE02F5E2100F57F5A74AFA169C`，16轮最终正式运行及DXR记录均精确匹配；源代码为32ad7fd9 + 25fefea7。初轮8项功能仍保留其D228 DLL标识，未重标为最终DLL。
+- `abi-legacy-sampler/analysis.json`与abi-legacy-analysis.log：最终DLL再次通过六组compute颜色、五个4x4 raster DDS/PNG、材质/纹理旧字段序列化和缺字段默认值、继承/instance/覆写、Camera bias及clean shutdown，退出0。
+- `formal-abi/formal-performance-suite.json`：16/16 runtime/analysis=0；Empty/3D各120预热+120采样，Compute/Resize各30预热+120采样，各组3ON+1运行时NoStatistics。全部native黄金图与M0逐字节相同，8次前台/截图检查通过，最终Empty/3D显示已实际复核。首轮最终3D A/B先于其余矩阵执行并原样复用，不把顺序样本当随机A/B。
+- `formal-abi/performance-comparison.json/.csv`：原比较退出1，13项FAIL全部为性能：Empty/3D descriptor CPU为0.12690/0.13995ms，上界0.08825/0.09000；3D RG record为1.44330001ms，上界1.43824995；另10项RSS/peak/private超界。总CPU/GPU queue等其余冻结项未新增FAIL。按D036统一延期，不修改阈值、不宣称性能实测通过。
+- `editor-runtime/dxr-state-session/numeric_analysis.json`：真实RenderThread、9 mesh/11实体，DXR→Compute→DXR各4帧，共12个原生浮点帧finite/nonblank，每组engine_frame steps=[1,1,1]；六个DebugGI/FinalBlit PNG已逐一复核。Node/Editor退出0、无强停，设置/相机与12项source/runtime恢复。随机采样图不作逐位golden，不宣称新增全场景PCF画质/斜向aniso/FSR/DLSS或Player运行验收。
+- `final-restoration-check.json`九文件精确哈希一致；final-runtime-state.json无本次遗留进程，final-profiler-state.txt为ON。M5共享工作runtime恢复以shared-runtime-final-restoration.json为准（52853D/31F03E及原配置备份/原cache），其历史capture/分析不改。Unity进程在采样前后存在，未操作用户应用；无逐帧外部GPU竞争记录，不将内存差异归因为本次改动或驱动。
+
+| SMP | 最终覆盖 |
+|---|---|
+| 01/02 | 8种min/mag/mip原生及实际GPU，aniso1/4/16映射/中心采样；不等同斜向画质 |
+| 03/04 | Less/LessEqual/Greater独立PCF/ReverseZ数值，5种寻址及U/V越界、static三色和dynamic边界 |
+| 05/06 | LOD/bias/finite/非法输入拒绝，8种fixed static/dynamic parity与104字段+数量+root bytes精确ABI |
+| 07/08 | 强制Hash冲突/完整Equal、8000次并发访问、owner拒绝；真实未完成gate下填满2048/拒绝新增/旧采样读回 |
+| 09/10 | 最终旧资产/六组compute/五帧raster、16轮严格M0黄金图；actual CreateSampler参数dump与Debug/GBV errors0 |
+
+以下为实施过程的原始记录：
+
+- `build-types.log` / `types-msvc.log`：`cmake --build --preset build-debug --target RhiSamplerTypesSmoke`及运行退出0；206 checks/0 failures，公共头未引入Windows/DXGI/D3D12。
+- `build-debug-01.log`：完整`cmake --build --preset build-debug`退出0；Profiler ON。Player为EXCLUDE_FROM_ALL，其单独Debug构建也已通过，见build-legacy-player.log。
+- `native-final-debug/`、`native-final-gbv/`：最终并发补充版本各177 checks/119 GPU queries/0 failures/0 debug errors；真实gate未完成时填满2048、overflow拒绝，再解锁Fence读回原采样，static/dynamic parity与独立PCF/LOD/filter oracle通过。初版native-debug/native-gbv各176项证据保留，不重标。
+- `legacy-sampler/`是保留的原始退出-1073741819失败；compute采样已完成，raster录制前缺active allocator，后由下方fresh复测关闭；不重标旧目录。
+- `build-legacy-player.log`、`legacy-sampler-framefix/`与`legacy-sampler-analysis-fixed.log`：Player Debug、fresh SamplerSmoke及独立图像分析均退出0；六组compute颜色、五个4x4 raster DDS/PNG、旧资产roundtrip/缺字段默认值、Material继承/instance/覆写、Camera bias和clean shutdown通过。`analysis-controls/results.json`包含真实legacy116/synthetic DX10等价正向，以及NaN/截断/错格式拒绝；原失败保留，D048关闭。
+- `types-clang-syntax.log`：clang22独立语法检查通过，只提供VC STL/clang builtin/UCRT C runtime搜索路径，未提供Windows graphics SDK头目录；没有宣称真实Linux编译。
+- 首轮`final-legacy-gpu-gbv`runtime/analysis均0；随后`final-rg-uav-gbv`因acceptance-runtime漏拷RhiValidation.hlsl编译fixture失败，native errors0。补齐两个现有hlsl后在`verified-*`fresh目录继续其余七项；原final-functional-suite.json保留失败，不覆盖。
+- `verified-functional-suite.json`：其余7/7 GBV runtime/analysis均0；加首轮已通过的FORMAT-LEGACY，共8/8适用回归通过、native errors0。RG-UAV/Resize/RG-Import各12轮、ImGui/secondary windows、Bindless1000、Worker16与BASE01提交6轮覆盖现有生产路径。`analysis-controls/full-analyzer-controls.json`的有限颜色篡改、shutdown缺失、GPU错误三种负控全部正确拒绝。
+- 正式采样`run-formal.ps1`执行中：Empty组4/4（3ON+1运行时NoStatistics）已通过运行/图像分析，native黄金图均与M0哈希一致；桌面Empty截图已复核。3D/Compute/Resize及最终阈值比较尚未完成，不预填通过。当前证据由formal-final/formal-performance-suite.json逐轮落盘，可按脚本续跑而不覆盖已完成样本。
+- 上条首轮formal已停止：3D01/02有可重复native黄金图差异，pre-abi-image-diff.json保留量化，截图与M5已实际对照但不能代替严格native门禁。formal-final为32ad7fd9中间证据；修正后改用formal-abi，不覆盖/重标旧样本。重建日志build-static-abi-debug.log、build-static-abi-tests.log；单轮3D恢复M0前不继续正式矩阵。
+- `abi-native-debug/`、`abi-native-gbv/`：25fefea7各283 checks/119 GPU queries/0 errors；8个旧static的104字段+数量+root bytes均一致。完整Debug/Player与定向smoke构建通过。
+- `abi-3d-analysis.log`：最终ABI单轮3D运行、前台、120预热+120采样与数值分析通过，M0_GOLDEN_MATCH=True；该轮保留为最终formal-abi/perf-3d-01，不重复采样。后续最终矩阵由run-formal-abi.ps1续跑，原formal-final不用于最终比较。旧8项功能来自32ad7fd9同一ownership/cache实现；ABI修正仅固定static序列化，最终binary另做283检查/旧smoke/正式黄金图/DXR针对性复核，保持证据链和原SHA，不重标旧数据。
+- 最终formal-abi：Empty组4/4、3D统计ON三轮已通过运行/分析且严格M0 hash一致；最终25fefea7桌面3D截图已与M5复核。3D NoStatistics及Compute/Resize仍执行中，暂不预填最终性能比较。
 
 ### M5 最终验收（D045 / D036）
 
@@ -497,6 +557,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Blockers
 
+- **M6无剩余功能/正确性/构建/恢复阻塞**：D049由固定static ABI修正与严格M0 A/B关闭；最终SMP、Debug/Player、黄金图、DXR与恢复通过。13项性能FAIL按D036延期，M6 PASSED；本轮不启动M7。
+
 - **M5无剩余正确性/功能/构建/恢复阻塞**：最终FMT-01~09、Debug/Player、8项GBV、16轮运行/黄金图、真实DXR/RenderThread及恢复通过。性能12项FAIL与首帧长耗时按D036延期；M5 PASSED，M6未启动。以下为已关闭M0–M4历史。
 
 - **M4无剩余正确性/功能/构建阻塞**：完整Debug、CPU/25项功能、16轮运行图像、真实DXR/RenderThread及恢复均通过；性能12项FAIL及预热长帧按D036延期。M4 PASSED，M5未启动。以下M0–M3条目为历史关闭记录。
@@ -514,10 +576,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-D044已关闭；无剩余实现或验证工作，本轮停在M5 PASSED。
+本轮停止在M6 PASSED，M7保持TODO，整个M0–M15计划仍在active。
 
-1. 停在M5 PASSED，M6保持TODO；整个M0–M15计划仍在active，不移入completed。
-2. 下一次实施指令从README→本progress→M6及其明确依赖恢复，只执行M6，先审查SamplerDesc/静态sampler/缓存的实际调用与序列化。
+1. 停止M6；下一次实施指令才读取README→本progress→M7及其明确依赖，只执行M7。
+2. 无新修改/失败不重复M6矩阵；最终证据为formal-abi与abi-*，不能复用/重标中间formal-final或native-final为最终ABI版本。
 3. 性能从原始比较、cold-start-observations及Known Follow-ups统一恢复；D036继续有效，不放宽阈值、不重复申请延期。
 4. 无新生产修改或失败，不重复已通过的M5矩阵。profiler ON，只Debug，产物F盘。
 
@@ -528,6 +590,11 @@ D044已关闭；无剩余实现或验证工作，本轮停在M5 PASSED。
 3. M1 输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
 ## Known Follow-ups
+
+- M6性能（D036）：原13项FAIL及3D RG record新增小幅越界保留于formal-abi/performance-comparison.json/.csv；13GB量级进程RSS/peak与private来源未确认，不能等同确定泄漏。旧Type/Material allocator警告保留；sampler/state/packet有界不证明全引擎无泄漏。
+- M6冷启动（D036）：cold-start-observations.json保留预热原值，例如最终3D首轮CPU/native-record峰值71.581/59.433s；RayTraceGI初始化也约60–65s。native计时包含PSO等待，缺少细粒度归因，不能直接把两段等待视为同一根因或归为Sampler改动。
+- M6→M10：移除/迁移legacy裸sampler index和handle→index绑定桥；旧authoring DTO与资产字段继续兼容。动态comparison新使用者须采用对应shader sampler类型，不改变默认材质采样规则。
+- M6验证边界：aniso映射/定点采样及ReverseZ数值不代表斜向纹理或完整Shadow场景画质；本轮未独立验证FSR/Streamline/OIDN/PIX/RenderDoc专用集成，也未运行Player。后续测试runner路径由任务目录显式确定，避免再复用旧阶段硬编码runtime。
 
 - M5延期性能（D036）：formal-final/performance-comparison.json/.csv原12项FAIL持续保留（2 descriptor CPU+10 RSS/peak/private）；Empty/3D分别0.12815/0.13625ms，原界0.08825/0.09000。未确认这些进程内存差异的来源，不等同于已证明泄漏，也不全部归于driver/后台。
 - M5冷启动（D036）：首个warmup CPU/native-record最高74.952/62.955s，cold-start-observations.json留存。native包含PSO等待，细粒度首帧profile、cache/driver可比性和根因仍缺；独立RayTraceGI初始化不能直接解释帧内长等待。
@@ -563,6 +630,8 @@ D044已关闭；无剩余实现或验证工作，本轮停在M5 PASSED。
 
 ## Outcomes
 
+**M6 PASSED（D052 / D036）**：32ad7fd9通用Sampler、严格验证/规范化/Hash/Equal、owner handle与2048不可变cache落地；25fefea7保持固定static root-signature ABI并关闭实际黄金图回归。Debug/Player编译、206纯类型、native各283/119GPU、旧资产/采样、8项GBV、最终16轮严格M0黄金图、真实RenderThread 12帧DXR/Compute和恢复通过；13项性能FAIL统一延期。回退边界为以上两个实现提交，需要回退时按逆序revert并保留验收文档/原证据，不覆盖其他工作。本轮未进入M7；基础类型与采样职责已同步architecture。
+
 **M5 PASSED（D045 / D036）**：实现f79a8a95、拒绝记账修正ab0e45ab，69个无DXGI依赖的typed格式、固定metadata/footprint、独立resource/view映射和实际device caps已冻结；旧162枚举序数/资产ABI不变。旧byte/channel helper薄适配修复普通RG8大小，保留legacy sentinel。完整Debug/Player编译、CPU/100旧v3、native两模式各640检查、8项GBV、16轮M0黄金图、真实RenderThread DXR/Compute12帧及9文件恢复通过；性能12项FAIL与冷启动继续延期。没有进入M6。以下M0–M4为已关闭历史。
 
 **M4 PASSED（D038 / D036）**：实现1acbeba3，19类构析/Reset安全、Worker异常/Stop、同步借用与FrameDebugger自动取消已闭环。完整Debug、25项功能矩阵、16轮正式运行/黄金图、实际DXR/Compute 12帧及9文件恢复通过；原性能12项FAIL与首帧长耗时延期，不宣称已修复，未进入M5。验证/关闭及测试缓存隔离随本次收尾提交保存。以下M0–M3为已关闭历史。
@@ -588,7 +657,7 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-读取README→本progress确认M5 PASSED（f79a8a95 + ab0e45ab，D045/D036）；M6仍TODO，下次实施指令才读取M6及其明确依赖。原98D7正式/DXR与最终52853D记账/追加黄金图证据保留各自标识，不覆盖、不重标。
+读取README→本progress确认M6 PASSED（32ad7fd9 + 25fefea7，D052/D036）；M7仍TODO，下一次实施指令才读取M7及其明确依赖。本轮不推进。M6证据根F:/AiluEngine/TestArtifacts/RHI_Rebuild/M6/2026-11-01/，最终validation-summary.json、abi-*、formal-abi/、DXR numeric_analysis和恢复结果完整；中间formal-final的黄金图FAIL及native-final的177项版本均保留原标识。无新修改/失败不重复已通过测试，profiler ON、只Debug。原M5的98D7正式/DXR与最终52853D记账/追加黄金图证据继续保留，不覆盖、不重标。
 M5证据根F:/AiluEngine/TestArtifacts/RHI_Rebuild/M5/2026-11-01/；validation-summary.json、inventory-closure/、final-functional-suite.json、formal-final/performance-comparison.json/.csv、editor-runtime/dxr-state-session/numeric_analysis.json、accounting-green/、accounting-functional-suite.json、accounting-raster-check/与final-restoration-check.json为最终依据。旧formal/与pre-metadata-runtime/为D042前中间证据，不覆盖、不冒充最终结果。无新修改/失败不重跑矩阵，profiler ON、只Debug；D036继续适用，功能/ownership/Fence/确定泄漏及无界增长仍是正确性门禁。
 
 以下为M4历史复现资料，不替代M5状态/二进制：

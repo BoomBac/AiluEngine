@@ -1,6 +1,6 @@
 # M6 — Sampler / Filter / Addressing / Comparison
 
-> 状态：TODO | 前置门禁：M5 PASSED | 当前文件只供 M6 执行 | 2026-10-31 计划，未运行验证
+> 状态：PASSED | 前置门禁：M5 PASSED | 当前文件只供 M6 执行 | 2026-11-01 验收，证据见progress.md；M7未启动
 
 ## Purpose
 
@@ -78,9 +78,9 @@
 
 ## Acceptance Criteria
 
-- [ ] 所有 SMP 用例通过；未支持功能由 Capability 解释。
-- [ ] 单一 SamplerDesc 真值与缓存；旧材质序列化回归成功。
-- [ ] `Texture.h` 的旧定义不再是底层 Native sampler 的唯一来源。
+- [x] SMP-01~10适用用例通过；None mip明确拒绝、Min/Max受Caps控制，static/dynamic Border支持集明确。
+- [x] RHI SamplerDesc为native/cache单一真值，旧authoring DTO作薄适配；旧材质序列化回归成功。
+- [x] `Texture.h` 的旧定义不再是底层 Native sampler 的唯一来源，固定static palette保留原序列化ABI。
 
 ## Progress
 
@@ -100,7 +100,7 @@ M10 将绑定系统从 sampler index 迁移到 View/Sampler binding，M6 不提�
 
 ## Outcomes
 
-此文档编写时**未实施代码、未跑测试**。阶段结束后由执行者在 `progress.md` 填写实测 Outcome、回退策略与后续影响。
+M6 PASSED：32ad7fd9实现通用类型、完整校验/规范化/Hash/Equal、owner handle和2048不可变cache；25fefea7保留固定static原生ABI并关闭实际黄金图回归。纯类型206项、native Debug/GBV各283项/119GPU查询、旧资产/采样、8项功能、16轮严格M0黄金图、真实RenderThread的12帧DXR/Compute及恢复通过；13项性能FAIL按D036延期。完整证据链、范围限制与回退策略见progress.md，未进入M7。
 
 ## Resume Protocol
 

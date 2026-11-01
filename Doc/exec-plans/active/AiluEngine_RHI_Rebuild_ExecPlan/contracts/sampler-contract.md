@@ -31,6 +31,19 @@
 
 SMP-01 point/linear mip 组合；SMP-02 anisotropy 1/4/16；SMP-03 Shadow comparison less/greater；SMP-04 BorderColor 合法/非法映射；SMP-05 lod_bias/min/max；SMP-06 静态与动态 sampler 行为一致；SMP-07 Hash 冲突/Cache 命中；SMP-08 2048 容量边界和 GPU in-flight；SMP-09 Material 旧设置视觉对比；SMP-10 DX12 native descriptor 检查。
 
+## M6 冻结实现选择（32ad7fd9 + 25fefea7）
+
+- `RHI::SamplerDesc`是native/cache真值；旧反射`Render::SamplerDesc`保留资产字段布局，由`Render/LegacySampler.h`确定性适配。
+- 原输入先Validate，再Normalize及cache lookup；NaN/Inf、非法enum、反序LOD、超caps、comparison+min/max均拒绝。仅旧适配器保留历史finite/clamp政策。
+- mip `None`无无损D3D12表达，本阶段明确不支持；需要禁用mip选择时使用显式LOD区间。anisotropy 1禁用，2..16要求linear min/mag/mip。
+- `NormalizeSamplerDesc`消除负零、非比较时的compare func和未使用的border；Hash/Equal逐字段，不含padding或指针。
+- DX12动态border分量为[0,1]；静态仅透明黑/不透明黑/不透明白。FL12_0保证Min/Max，FL11_1可选支持保守报告为不支持。
+- `D3DDescriptorMgr`直接拥有`D3DSamplerCache`；条目不可变且常驻，2048满时只允许已有命中，禁止驱逐/覆盖。关闭沿用GPU idle屏障。
+- `SamplerHandle`包含cache owner身份，默认/外来handle不能resolve；它不序列化，context销毁后失效。裸index及handle→index桥接保留到M10。
+- 静态s0..s7共用同一映射，保留s2透明黑/s5白/s6 Less-PCF黑/s7 aniso16；普通Texture/Material默认不启用comparison。
+- 固定8项palette还保留历史inactive native字段，使serialized root-signature ABI逐字节不变；不改变通用描述规范化或一般static/dynamic转换。
+- 数值验收覆盖PCF/ReverseZ比较、映射和定点aniso采样，不冒充完整阴影场景或斜向各向异性画质验收。实际阶段状态与证据以progress.md为准。
+
 ## Scope / Non-goals / Relevant Files / Resume Protocol
 
 `Render/Texture.h`、`Render/Material.h`、`Shader.h`、`RHI/DX12/{DescriptorManager.h,DescriptorManager.cpp,D3DStaticSamplers.h}`。不在此阶段重构所有 Shader Binding，M10 承接。M6 只读当前文件 + `progress.md`，验收不通过不要继续 M7。

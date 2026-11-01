@@ -2,7 +2,14 @@
 
 ## Ownership and binding
 
-`Texture` owns the default `SamplerDesc`. GPU resource release/recreation preserves these authoring settings.
+`RHI/Types/Sampler.h` owns the backend-independent sampler description, comparison enum, validation, canonical
+normalization/hash/equality and opaque `SamplerHandle`. Min/mag/mip filters are independent; comparison is explicit.
+Anisotropy one disables anisotropic filtering; higher values require linear min/mag/mip and device support.
+New RHI requests reject invalid enums, nonfinite values, reversed LOD intervals and unsupported combinations before
+normalization/cache lookup. Normalization removes signed zero and inactive comparison/border fields. Mip `None` is
+explicitly unsupported; callers can constrain the LOD interval instead. Min/max filtering is capability gated.
+
+`Texture` owns the default legacy authoring `Render::SamplerDesc`. GPU resource release/recreation preserves these authoring settings.
 `FilterMode` and `WrapMode` remain compatibility accessors over the same descriptor. Defaults are trilinear/repeat,
 matching the previous Standard Lit raster sampler. Texture assets persist defaults in `TextureImportSetting::_sampler_desc`.
 Sampling changes do not change pixel data and are intentionally excluded from the texture pixel-artifact hash.
@@ -12,15 +19,29 @@ and optionally disable automatic view mip bias. Overrides replace the texture sa
 Settings survive material copy/instances and are serialized on `AssetTextureBinding::_sampling`. Absent fields in old
 assets retain defaults. GPU indices and the derived view mask are not serialized.
 
-`D3DDescriptorMgr` owns an independent shader-visible SAMPLER heap and a mutex-protected cache of normalized native
-states. Identical states reuse an index. Cache entries are immutable and remain alive until GPU-idle descriptor-manager
+The reflected authoring descriptor and its persisted field layout remain compatible. `Render/LegacySampler.h` converts
+them deterministically into the common descriptor, retaining historical finite fallback and LOD/anisotropy clamp policy.
+It does not enable comparison. This adapter is the only compatibility policy; the new RHI API is strict.
+
+`D3DDescriptorMgr` owns a dedicated `D3DSamplerCache`, its shader-visible SAMPLER heap and mutex-protected canonical
+description cache. Hash buckets compare complete descriptions. Identical states reuse a handle/index. Entries are immutable and remain alive until GPU-idle descriptor-manager
 shutdown; no texture or material holds a descriptor allocation to free. This first implementation has a hard limit of
 2048 distinct cached states per context lifetime and throws on exhaustion. There is no eviction or heap rollover.
-Continuous global/view bias changes do not allocate sampler states.
+Continuous global/view bias changes do not allocate sampler states. Handles include a cache owner identity and cannot
+resolve in another live cache. They are not serialized and expire with their creating context. GraphicsContext exposes
+`GetOrCreateSampler`, `GetSamplerCapabilities` and a temporary handle-to-index binding bridge. Bare legacy indices remain
+an adapter for the existing shader ABI until binding migration.
+
+DX12 static and dynamic samplers use the same conversion. Dynamic border components must lie in [0,1]; static border
+colors are limited to transparent black, opaque black and opaque white. Unsupported requests fail explicitly.
+FL12_0 guarantees min/max filtering; the optional FL11_1 subset is conservatively reported unsupported.
+The eight existing fixed static samplers additionally preserve their historical inactive native fields, keeping their
+serialized root-signature bytes unchanged. This compatibility palette does not change canonical keys or general conversion.
 
 Command buffers bind both the SRV/UAV and sampler heaps. Graphics, Compute and DXR root signatures expose
 `g_material_samplers` at `s0, space11`. Fixed utility samplers remain at `s0..s7, space0`; their single definition is
-`D3DStaticSamplers.h`. Comparison sampling remains on the fixed shadow sampler in this version.
+`D3DStaticSamplers.h`. The fixed shadow sampler retains Less comparison, linear min/mag, point mip and opaque-black
+border. New RHI callers can request comparison samplers, including Greater for reversed depth, without changing defaults.
 Shader artifact keys include the sampler-binding ABI version so old root signatures cannot be hydrated silently.
 
 ## Material consumers
@@ -84,3 +105,10 @@ Manual renderer bias is runtime state; it is not currently persisted in EngineCo
 legacy defaults, instance inheritance, resolved Camera policy/history resets, raster PNG/DDS capture and clean shutdown.
 Run `Test/AnalyzeSamplerSmoke.py <run-directory>` to numerically validate the raster captures. Keep captures beside the
 executable in a fresh directory. These checks do not replace DLSS/FSR temporal-quality or Editor interaction acceptance.
+
+`RhiSamplerTypesSmoke` validates the pure C++ contract without platform headers. `RhiSamplerDx12Smoke --output <fresh F: directory> [--gbv]`
+tests the production cache/converter, native descriptors, independent GPU sampling/PCF oracle, fixed static/dynamic
+parity, forced hash collisions, concurrent hits and capacity exhaustion while GPU work is held behind an incomplete fence.
+Native descriptor dumps record actual CreateSampler inputs; they do not read descriptors back from the GPU heap.
+Anisotropy mapping/center sampling and reversed-depth comparison checks do not establish slanted texture quality or
+whole-scene shadow visual acceptance. Keep all test outputs under `F:/AiluEngine/TestArtifacts/`.
