@@ -61,7 +61,8 @@ WaitForGpu沿原有submit->cmd_fence顺序，不在新增Collect中使用。SDK 
 - LIFE-02/03：延迟B、真实QueueGate、旧新ID、raw COM保持和同pointer重包装。
 - LIFE-04：真实pending readback的Resize与全像素oracle；保持池ReleaseRecordedResources。
 - LIFE-05：真实COPY Queue、独立completion Fence、upload/readback payload；Direct drain期间外部工作仍被gate阻塞，raw COM保持状态。
-- 无Native notifier支持时明确失败，不静默漏删/假装有界；当前设备是否支持由LIFE运行决定。
+- 无Native notifier支持时明确失败，不静默漏删/假装有界；当前RTX5070的100k Debug/10k GBV LIFE及实际DXR资源路径已通过。
+- 独立退役checkpoint A=`507ec1b1`，Overlay checkpoint B=`418fbeb9`；最终功能、Submit、全局性能和环境限制统一见progress.md，不从本审计推断阶段已通过。
 
 Microsoft API语义：
 [ID3DDestructionNotifier](https://learn.microsoft.com/en-us/windows/win32/api/d3dcommon/nn-d3dcommon-id3ddestructionotifier)、

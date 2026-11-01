@@ -2,7 +2,7 @@
 
 # M3 — Queue State Lifetime & Submission Cost
 
-**Status:** IN_PROGRESS（T3.1–T3.3独立通过，T3.4验收中）　**Prerequisite:** M2 PASSED　**Exit gate:** Queue State 生命周期有界，提交路径不再按历史资源总数无条件复制完整 State Map。
+**Status:** IN_PROGRESS（实现/功能/Submit通过；contract F原全局性能11项FAIL，无新豁免）　**Prerequisite:** M2 PASSED　**Exit gate:** 生命周期有界、增量提交及全局非回归门禁通过。
 
 ## Purpose
 
@@ -217,17 +217,18 @@ planned_states.CommitTo(_queue_state_tracker); // 仅触及到的 ID
 - [x] 提交过程中没有全表深拷贝，单批 touched-count 统计可靠；4档×1/4 touches×3轮及64次真实并发提交。
 - [x] 无早删导致 Common 误判、无漏删增长、无 ABA、无 Fence 之前回收；LIFE延迟/在途/取消/raw COM/external COPY queue通过。
 - [x] 旧/新 Queue 规划算法在测试序列下生成语义一致的 Barrier 和终态；133组差分及M2 ST oracle通过。
-- [ ] Submit CPU p50/p95 与 M0 相比在场景噪声外不得恶化；若改变优化复杂度产生短期开销，须附理由与数据批准，否则修正。
-- [ ] Resize、MultiThread、Delayed Readback、DXR 可用时的测试通过；进度和日志完整后才进入 M4。
+- [x] Submit/Resolve CPU p50/p95：正式4场景+BASE-07共32项M0噪声边界全部通过；未修改原M0阈值。
+- [x] Resize、MultiThread、Delayed Readback、实际DXR→Compute→DXR通过；真实RenderThread、graphics jobs配置、12帧linear DDS及6张PNG与恢复证据完整。
+- [ ] 根contract F的原全部性能门禁：`formal/performance-comparison.json`仍11项FAIL（2项descriptor CPU、9项进程内存），没有M3风险接受决定；保持M3，不进入M4。
 
 ## Decision Log / Surprises / Validation / Progress / Known Follow-ups / Outcomes / Resume Protocol
 
 - Decision: State 退役到底由 NativeResource wrapper 通知还是由 registry/命令生命周期事件通知，以能正确捕获 Last GPU Use 为准，记录设计选择。
 - Discovery: `GetAddressOf()` 可以令 `_state_id` 为空，须检查所有 native 赋值/重建时 ID 重置流程。
 - Validation: 100k churn + 双命令乱序 + Resize + 提交差分比对。
-- Progress: T3.1–T3.3独立通过；退役checkpoint A=`507ec1b1`，本次提交为Overlay checkpoint B。20项最终矩阵程序/分析均0，完整Debug通过；正式4场景性能及实际Editor DXR/多线程待验收。
+- Progress: T3.1–T3.3独立通过；退役A=`507ec1b1`，Overlay B=`418fbeb9`。完整Debug、20项功能、正式16轮运行/图像、32项Submit比较、实际Editor DXR/多线程与恢复通过；全局性能11项FAIL，T3.4未关闭。
 - Follow-ups: StateId 32-bit wrap、真正多队列状态交接单独立项。
-- Outcomes: 退役和touched-overlay已实现并独立验证，阶段未关闭。Resume: README + progress + 本文件。
+- Outcomes: 实现与适用功能验收完成；性能门禁未通过，阶段未关闭。Resume: README + progress + 本文件；只处理剩余性能门禁或等待明确风险接受，不重做已通过实现，不进入M4。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 

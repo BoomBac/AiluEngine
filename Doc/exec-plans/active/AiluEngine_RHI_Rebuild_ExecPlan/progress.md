@@ -5,9 +5,9 @@
 ## Current Milestone
 
 - Milestone：`M3 — Queue State Lifetime & Submission Cost`；M2按D031关闭，不重开其已接受延期的性能问题。
-- Current Subtask：T3.1–T3.3独立通过，当前T3.4正式性能与实际Editor DXR/多线程回归；全局contract F门禁未通过前不关闭M3。
-- Implementation Commit/Branch：起点 `f86214d5` / `master`，初始主工作树干净；`git status --short --ignore-submodules=all`避开DirectXTex权限限制。
-- Status：`IN_PROGRESS`。本次新实施指令启动M3，M1/M2性能例外不豁免M3门禁；profiler保持ON，只构建Debug。证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M3/2026-11-01/`。
+- Current Subtask：T3.1–T3.3、T3.4的实现/Debug/适用功能与全部采样已完成；仅剩contract F原性能门禁11项FAIL。没有新的风险接受决定，不关闭M3、不进入M4。
+- Implementation Commit/Branch：退役 A=`507ec1b1`，Overlay/失败停止 B=`418fbeb9` / `master`；起点 `f86214d5`，初始主工作树干净。`git status --short --ignore-submodules=all`避开DirectXTex权限限制。
+- Status：`IN_PROGRESS（功能与Submit通过；全局性能验收未通过）`。M1/M2性能例外不豁免M3门禁；profiler ON，只Debug。证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M3/2026-11-01/`。
 
 ## Progress
 
@@ -16,7 +16,7 @@
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
 | M1 Descriptor lifetime | PASSED | 功能/模型/核心GBV、完整Debug、16轮运行/图像及8轮前台通过；9文件恢复；用户接受剩余性能延期（D027），原FAIL保留，profiler保持ON | `d872917e`、`1253e555`、`e7daecd3` |
 | M2 Barrier correctness | PASSED | 功能/Debug/GBV/16轮运行图像与恢复通过；用户接受性能延期（D031），原12项FAIL及遗留问题保留 | `5d5353ab` |
-| M3 State lifetime / submit | IN_PROGRESS | T3.1 baseline-base07：10k历史 / 最多16 active / 10006 entries；LIFE与Overlay待验收 | — |
+| M3 State lifetime / submit | IN_PROGRESS | 100k有界、20项功能/Debug、16轮运行图像、32项Submit及实际DXR/多线程通过；原全局性能11项FAIL，无新豁免 | `507ec1b1`、`418fbeb9` |
 | M4 Packet safety | TODO | `CMD-*` | — |
 | M5 Common types / format | TODO | `FMT-*` | — |
 | M6 Sampler | TODO | `SMP-*` | — |
@@ -72,6 +72,7 @@
 - D032（M3，2026-11-01）：本次指令启动且只实施M3。先独立验收退役，再移除深拷贝；采用Native `ID3DDestructionNotifier`，回调仅向无Native强引用的Context-owned共享inbox发布精确ID，在submit锁内以保守已提交Fence收集。复用命令池/registry/SDK原有强引用和完成协议，不新增高层析构回调或每次WaitForGpu；不改M2 Barrier语义。设计/覆盖细节见 `state-lifetime-audit.md`。
 - D033（M3）：100k长跑用完整Debug Layer，全部LIFE分支再以10k GBV执行；两者均程序/独立分析0，errors=0。100k GBV两轮错误838，Engine内原生对照及后续不链接Engine的独立原生对照均复现，作为仪器/环境限制保留，不声明已定位SDK/驱动根因，也不把长GBV失败改为PASS。真实100k生命周期有界验收没有缩短，所有原始失败保留；无性能门禁豁免。
 - D034（M3）：Overlay复用同一Resolve/CommitFinal算法，仅GetOrCreateState读穿基表并复制touched ResourceState；PrepareCommit在GPU执行前预留新node容量，成功Signal后以node transfer/无抛出move提交。Execute/MarkExecuting之后异常停止后续提交，执行中owner保持Native引用；不回滚真实GPU、不隐式WaitForGpu。执行前失败丢弃delta并归还prelude，允许重试。
+- D035（M3，2026-11-01）：所有实现/适用功能、32项Submit CPU比较通过，但根contract F的原冻结比较仍11项FAIL。M3保持IN_PROGRESS，T3.4不勾选，不复用D027/D031，不放宽阈值、不进入M4；接受风险须有新的明确用户决定。性能超界也不等同于已证明的状态表泄漏或全部由M3引入。
 
 - D031（M2，2026-11-01）：用户明确指示“性能问题先留待后续优化，M2 可以标记通过，保留实测失败和遗留问题，更新 progress.md，先不要进入 M3”。M2标记PASSED；原12项性能FAIL、冻结阈值、Resize尾部与Unity环境限制保留至Known Follow-ups。此决定关闭D030所记录的M2性能阻塞，不代表实测性能通过或问题已修复，不自动豁免后续阶段，不启动M3。
 
@@ -180,7 +181,31 @@
 - 根contract F仍要求全部适用性能门禁；将跑原4×(3 ON+1 OFF)正式矩阵，保留M0原冻结比较。新增Submit p95和BASE-07边界只从已存在M0三轮噪声导出并在M3正式采样前保存，不凭空宣布百分比PASS，不自动沿用M1/M2例外。
 - 最终20项全部完成，`final-functional-suite.json`中runtime/analysis均0，GBV适用条目errors=0。36帧RG-UAV/RG-IMPORT/Resize全像素通过；Descriptor/Ring/Bindless、64次实际worker Stop、ImGui三轮/secondary windows、4轮FramePool Fence均通过。三轮BASE-07末尾固定4 touched、6 entries、unique_touched=4、new_states=0、pending=0；`base07-performance-comparison.json`对M0的Submit/Resolve p50/p95共16项全部通过。
 - `analysis-controls.json`：注入多1个历史状态/错误overlay cardinality均被独立分析器拒绝（1）；`submit-oracle/expected-pass.json`用原M0输入通过，注入1000ms Submit后拒绝（1）。这些是标明的合成oracle副本，不作真实M3性能样本。
-- 非GBV微基准三轮p50中位数：16状态/touched1 full=0.01570ms→overlay=0.00735ms；1k/touched4 0.51490→0.02010ms；10k/touched4 5.24455→0.02165ms。额外4状态/全部4 touched的极小表 full=0.01635→overlay=0.01880ms，额外约2.45us来自overlay读穿/Prepare查找与node合并的固定元数据工作；不宣称所有负载均更快，也不以该微基准冒充场景收益。实际BASE-07的全部M0界已通过，4场景仍待测。
+- 非GBV微基准三轮p50中位数：16状态/touched1 full=0.01570ms→overlay=0.00735ms；1k/touched4 0.51490→0.02010ms；10k/touched4 5.24455→0.02165ms。额外4状态/全部4 touched的极小表 full=0.01635→overlay=0.01880ms，额外约2.45us来自overlay读穿/Prepare查找与node合并的固定元数据工作；不宣称所有负载均更快，也不以该微基准冒充场景收益。BASE-07全部M0界通过；正式4场景结果见下方最终记录。
+- 正式性能中途记录：首轮程序退出0、native golden匹配，但Foreground/Screenshot=false，分析FAIL；完整保留至 `failed-formal-empty01-foreground/`。旧阻挡HWND已销毁，无法追认窗口标题；复核时当前前台为Windows Update通知横幅，`foreground-notification-elements.json`记录其内容。只调用明确的DismissButton收起横幅，未更改更新安排或重启；`notification-dismiss.json`记录。重放同协议，后续有效样本保存到 `formal/`，首轮无效数据不混入三轮中位数。
+- `formal-suite-v2.log` / `formal/formal-performance-suite.json`持续记录正式16轮进度。已查看有效Empty/3D桌面图与M0：SceneView网格、九个Cube、天空、材质与native golden一致；3D Workspace栏空白仍属此前M1已保留的startup/widget-cache差异，没有修改UI源码，也不声明全Editor交互已验收。
+- DXR准备期协议为 `run-dxr-multithread.ps1` + `dxr-state-acceptance.mjs`；约束全部性能采样结束后才启动。真实线程名验证RenderThread、配置启用graphics jobs，准确选择RayTrace GI DXR/Compute的第4号输出 `RayTraceGI_PathTraceRaw`；12帧linear DDS、Debug GI/FinalBlit PNG及状态恢复分层验收。session位于实际exe旁 `editor-runtime/dxr-state-session/`；后续实际执行结果见下方最终记录。
+
+### M3 / T3.4 最终运行与门禁结果
+
+- 实现提交：退役A=`507ec1b1`，Overlay B=`418fbeb9`；完整 `cmake --build --preset build-debug` 的最终记录 `build-debug-final.log`退出0。`final-runtime/binary-manifest.json`与本次实际DXR Engine SHA256一致，生产代码在正式采样前已冻结；之后仅补分析器/文档，没有重新构建打断采样。
+- 正式协议：`run-formal.ps1`/`formal-suite-v2.log`，Empty/3D各120预热+120样本，Compute/Resize各30预热+120样本、seed17、65pass；各3轮ON+1轮运行时OFF，共16轮、1920正式样本，全部runtime/逐轮analysis=0。8轮Editor前台与预热期截图通过；4组native golden逐字节匹配M0，PSO预热检查/错误检查/统计关闭空字段/每轮9文件恢复通过。原无效前台轮独立保留，不进入三轮中位数。
+- `submit-baseline.json`在正式采样前从M0原数据冻结；`CompareRhiSubmission.py`退出0，`submit-performance-comparison.json/.csv`的32项Submit/Resolve p50/p95全部PASS。BASE-07的16项亦包含其中，真实历史10k后固定4 touched只保留6 states、new=0、pending=0。
+
+下表是三轮各自p50/p95的中位数，单位ms。Queue elapsed含idle；这些是同协议Debug serialized数据，不是普通异步FPS或GPU busy收益。
+
+| 场景 | Submit p50 M0→M3 | Submit p95 M0→M3 | M3总CPU p50 | M3 GPU queue p50 | M3 descriptor CPU p50 / 原界 |
+|---|---:|---:|---:|---:|---:|
+| Empty | 4.31520→2.62695 | 4.480855→2.775995 | 13.34500 | 13.556464 | 0.12385 / 0.08825 FAIL |
+| 3D | 4.48865→2.74725 | 4.976745→2.912240 | 15.09500 | 15.296752 | 0.13745 / 0.09000 FAIL |
+| Compute 65pass | 7.57710→5.35785 | 9.031345→5.506140 | 17.20410 | 17.336928 | 0.04685 / 0.05130 PASS |
+| Resize 65pass | 14.74025→5.39695 | 17.681220→5.594110 | 19.25780 | 19.393280 | 0.04670 / 0.05320 PASS |
+
+- 原完整比较：`CompareRhiPerformance.py <M0 remaining/performance-summary.json> <M3 formal>`退出1，`formal/performance-comparison.json/.csv`保留11项FAIL：上述2项descriptor CPU；Empty的process peak RSS；3D的RSS/peak；Compute与Resize各自RSS/peak/private commit，共9项内存。四组总CPU/GPU queue、Submit/Resolve等其余原scope通过。完整数值不改写、不以局部Submit PASS代替全局PASS。
+- 实际Editor DXR/多线程：全性能采样结束后运行 `run-dxr-multithread.ps1`，退出0；`editor-runtime/dxr-state-session/run-summary.json`的NodeExit/EditorExit=0、ForcedStop=false、RenderThread=true。原生线程名记录确认真实RenderThread，配置启用graphics jobs；九个真实mesh，DXR→Compute→DXR三种模式均准确选中对应pass/resource。`AnalyzeRhiDxrState.py`退出0：12帧RGBA32F finite/nonblank，三组engine frame steps均[1,1,1]、每组4个不同payload，另6张Debug GI/FinalBlit PNG完整。手工查看三个Debug GI及return FinalBlit，九Cube/天空/阴影连续一致；Monte Carlo图不作bitwise golden，也不宣称该轮做过DXR GBV/PIX。
+- DXR状态恢复：original/restored settings逐字段一致、camera控制字段未变，12/12文件恢复通过。`negative-dxr`在副本注入全黑一帧后被独立分析器拒绝（退出1），`analysis-controls.json`记录；不把capture transport完成当作图像通过。
+- 最终 `final-restoration-check.json`：9个源配置/布局/日志/材质文件的hash逐字节等于测试前快照；`final-profiler-state.txt`为ON；`final-runtime-state.json`无遗留Editor/RhiValidation/NativeControl进程。未运行Release、未进入M4。
+- 环境：`performance-environment-before/after.json`无Unity/Editor/RhiValidation残留，RTX5070/driver617.42一致，GPU抽查before=0%、after=5%；不是逐帧后台负载记录或随机化A/B。未在本轮新增同机M0内存控制，不能将RSS/private差异全部归因于状态表、M3或驱动缓存。FSR/Streamline/OIDN/PIX/RenderDoc实际SDK路径本轮Not Tested；外部完成协议由LIFE-05真实COPY queue+独立Fence覆盖，不冒充SDK验收。
 
 ### M2 实测检查点（2026-10-31–2026-11-01；D031前阶段状态为IN_PROGRESS）
 
@@ -366,6 +391,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Blockers
 
+- **M3性能门禁未通过**：原冻结比较11项FAIL，明确数值见 `formal/performance-comparison.json/.csv`。实现、完整Debug、20项功能矩阵、16轮运行/图像、32项Submit及真实DXR/多线程与恢复已通过，但没有新的性能风险接受决定，不能关闭阶段。保持M3，不进入M4；不自动复用M1/M2专属例外。
+
 - M2无剩余阶段阻塞：用户按D031明确接受性能问题延期，阶段PASSED。原冻结比较仍12项FAIL，Resize尾部与环境限制未解决，作为Known Follow-ups保留；这不是性能门禁实测通过，不开始M3。
 
 - M1无剩余阶段阻塞：功能验收已有通过证据，原剩余性能/内存门禁由用户明确接受延期（D027）。原比较仍FAIL，未声称成本或内存差异已修复；详见Known Follow-ups。profiler保持ON；M2当前状态以上文为准。
@@ -377,10 +404,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. M3 T3.1–T3.3独立通过；checkpoint A=`507ec1b1`，记录本次checkpoint B后执行T3.4。
-2. `run-formal.ps1`执行4×(3 ON+1 OFF)正式矩阵，随后 `CompareRhiPerformance.py` 原全部阈值及 `CompareRhiSubmission.py` 的32项Submit边界；再执行 `run-dxr-multithread.ps1` 真实RenderThread/graphics jobs与DXR→Compute→DXR捕获。M4保持TODO。
-3. 不因旧性能FAIL自动重开M2，D031不豁免M3 Submit CPU门禁；profiler ON，默认只Debug。
-4. 读取README→本progress→m3-state-lifetime-submit.md及其state-lifetime-audit.md恢复；不得依赖聊天补足阶段状态。
+1. 停在M3 IN_PROGRESS：功能与Submit均通过，T3.4只剩原完整性能比较11项FAIL；M4保持TODO。不要重做已通过实现或因为只看Submit PASS而误关闭阶段。
+2. 后续优化/调查从M3正式证据及下方Known Follow-ups恢复，保持原M0阈值、lifetime/Barrier正确性和相同采样协议。没有新的生产修改/失败，不重复全部20项GPU矩阵。
+3. 性能超界须定位/修正，或收到新的明确风险接受决定后再记录并关闭M3；D027/D031不自动豁免M3。本轮没有风险接受决定，也不因原FAIL自动重开M2。
+4. 读取README→本progress→m3-state-lifetime-submit.md及其state-lifetime-audit.md恢复；profiler ON，只Debug，全部证据留在F盘。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -389,6 +416,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 3. M1 输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
 ## Known Follow-ups
+
+- M3未接受延期的门禁：Empty/3D descriptor CPU三轮p50中位数0.12385/0.13745ms，原上界0.08825/0.09000；仍FAIL。M3没有改Descriptor owner/claim算法，不凭源代码未改动就宣布这些指标已豁免；修复须保留M1安全协议。
+- M3未接受延期的进程内存门禁：9项RSS/peak/private commit超M0；详见最终comparison。100k结束Queue State回落2项只证明本阶段表/事件有界，不能证明全进程无泄漏或进程内存门禁通过。当前没有新同机M0内存对照，来源仍需调查，不全部归为驱动缓存或本次代码。
+- GBV长跑环境问题：不链接Engine的NativeStateChurnControl在75449次创建时复现838/232、engine_loaded=false；原生API此前Close成功、Fence完成，见standalone-native-gbv。SDK/driver根因未定位；100k Debug+10k GBV分层证据保留，不将100k GBV失败改写为PASS。
 
 - M2接受延期的CPU优化（D031）：Empty/3D descriptor CPU三轮p50中位数0.12700/0.13825ms，原上界0.08825/0.09000ms，仍FAIL；四组总CPU/GPU queue与Compute/Resize descriptor CPU通过。后续定位需保持现有生命周期/状态正确性，不以放宽阈值替代优化。
 - M2接受延期的内存调查（D031）：10项RSS/peak/private commit超界（本次比M1新增Empty working-set失败），完整数值见 `formal/performance-comparison.json/.csv`；不把差异直接归为泄漏或全部归于后台/驱动缓存。
@@ -406,7 +437,7 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
-M3 IN_PROGRESS：退役和touched-overlay已实现，独立验收、20项功能矩阵、完整Debug通过；尚待正式4场景性能和实际Editor DXR/多线程，未通过全局contract F门禁，不进入M4。M2历史结果如下。
+**M3 IN_PROGRESS（功能/Submit通过，全局性能未通过）**：退役A=`507ec1b1`，Overlay B=`418fbeb9`。100k有界、20项功能、完整Debug、正式16轮运行/图像、32项Submit、真实RenderThread/DXR切换及恢复均通过。原完整性能比较仍11项FAIL（2项descriptor CPU+9项进程内存），没有新豁免；不标PASSED，不进入M4。M2历史结果如下。
 
 **M2 PASSED（D031）**：实现 `5d5353ab` 修复Queue读兼容缩窄和Barrier批处理顺序，保留Local兼容读与现有ownership/threading/ID协议。完整Debug、22项ST/GBV检查、六组回归、36帧RG像素、16轮正式运行/黄金图、8轮Editor前台/截图、9文件精确恢复通过。用户明确接受性能延期，阶段验收关闭；原性能比较仍12项FAIL，Resize尾部及环境可比性问题保留，未改阈值，不宣称已修复。没有实施M3。
 
@@ -427,4 +458,4 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-读取README→本progress→M3文件及state-lifetime-audit.md；M3 T3.1–T3.3独立通过，当前T3.4正式性能/实际Editor DXR与多线程待完成，不得提前进入M4。checkpoint A=`507ec1b1`，Overlay checkpoint B见Git记录。保留M1/M2原FAIL、阈值与环境限制，profiler ON，只Debug；D031不豁免M3门禁。M3起点 `f86214d5`，当前源码和F盘证据高于早期聊天摘要。
+读取README→本progress→M3文件及state-lifetime-audit.md；M3实现、Debug、功能、完整采样、实际DXR及恢复都已完成，当前T3.4只剩contract F原性能11项FAIL。checkpoint A=`507ec1b1`，B=`418fbeb9`；32项Submit PASS不能替代原全局FAIL，D027/D031不豁免M3。formal-suite-v2.log / final-functional-suite.json / submit-performance-comparison.json / editor-runtime/dxr-state-session/numeric_analysis.json为最终证据，原无效首轮/GBV失败均保留。没有新的生产改动或失败，不重跑已通过矩阵；处理剩余性能或记录新的明确风险接受后才可关闭M3，当前不得进入M4。profiler ON，只Debug，源码/证据高于早期聊天摘要。
