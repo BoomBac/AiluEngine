@@ -3,9 +3,9 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('RG-UAV', 'RESIZE-CHURN', 'FRAME-POOL', 'BASE-01', 'BASE-02', 'BASE-03', 'BASE-04', 'BASE-05', 'BASE-06', 'BASE-07', 'BASE-08',
         'CREATE-SCENES', 'PERF-COMPUTE', 'PERF-RESIZE', 'DESC-RING', 'DESC-BINDLESS', 'DESC-WORKER', 'DESC-IMGUI',
-        'STATE-CORRECTNESS', 'RG-IMPORT')][string]$Case = 'RG-UAV',
+        'STATE-CORRECTNESS', 'STATE-LIFETIME', 'STATE-NATIVE-CONTROL', 'RG-IMPORT')][string]$Case = 'RG-UAV',
     [uint32]$Seed = 17,
-    [ValidateRange(1, 10000)][int]$Iterations = 12,
+    [ValidateRange(1, 100000)][int]$Iterations = 12,
     [ValidateRange(0, 10000)][int]$Warmup = 30,
     [switch]$EnableGBV,
     [switch]$NoStatistics

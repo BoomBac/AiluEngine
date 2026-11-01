@@ -189,6 +189,7 @@ namespace Ailu::RHI::DX12
         {
             u64 _submits = 0u, _submitted_lists = 0u, _resource_list_touches = 0u;
             u64 _state_entries = 0u, _peak_state_entries = 0u;
+            u64 _retired_state_count = 0u, _pending_retire_count = 0u;
             u64 _transition_count = 0u, _uav_count = 0u, _aliasing_count = 0u;
             double _resolve_cpu_ms = 0.0, _submit_cpu_ms = 0.0;
         };
@@ -205,9 +206,21 @@ namespace Ailu::RHI::DX12
             std::lock_guard lock(_command_submit_mtx);
             auto snapshot = _validation_statistics;
             snapshot._state_entries = _queue_state_tracker.States().size();
+            snapshot._retired_state_count = _queue_state_tracker.RetiredStateCount();
+            snapshot._pending_retire_count = _queue_state_tracker.PendingRetireCount();
             return snapshot;
         }
+        bool ValidationHasResourceState(ResourceStateId id)
+        {
+            std::lock_guard lock(_command_submit_mtx);
+            return _queue_state_tracker.States().contains(id);
+        }
 #endif
+        void CollectRetiredResourceStates()
+        {
+            std::lock_guard lock(_command_submit_mtx);
+            _queue_state_tracker.CollectRetiredStates(_p_cmd_buffer_fence->GetCompletedValue(), _fence_value);
+        }
         D3DPipelineCache *GetPipelineCache() { return _pipeline_cache.get(); }
         Render::PsoCompiler &GetPsoCompiler() { return *_pso_compiler; }
         bool IsAsyncPsoCompilationEnabled();

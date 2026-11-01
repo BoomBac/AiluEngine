@@ -280,7 +280,13 @@ Queue prelude transitions use exact equality against a command list's first requ
 access-compatible does not change the native state to that first requirement. Local compatible reads keep their
 existing wider state, so subsequent local transitions and committed final states agree with emitted barriers.
 `D3DContext` resolves lists in submission order under the submit mutex; planned states and committed states use
-the same per-native `ResourceStateId` and per-subresource protocol. Queue maps currently retain historical IDs.
+the same per-native `ResourceStateId` and per-subresource protocol. Queue state retirement follows native resource
+destruction notifications, rather than the destruction of a high-level object or a temporary `D3DResource` copy.
+Recorded lists keep their existing native references until cancellation or Fence completion; external SDK owners
+keep their original completion protocol. Native callbacks enqueue exact IDs without retaining native resources or
+calling the context. Submission/frame-boundary collection removes those IDs under the submit mutex only after its
+conservative submission Fence completes. This preserves the command pool's completed-reference release required by
+`ResizeBuffers`; cached pool resources remain live and retain their states.
 
 Barrier batching preserves UAV and aliasing boundaries. Global UAV barriers enter the same ordered cache as
 resource-specific barriers; transition merging never scans across either kind or overlapping whole/partial

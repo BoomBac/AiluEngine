@@ -1,8 +1,107 @@
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DQueueResourceStateTracker.h"
+#include <d3dcommon.h>
+#include <mutex>
+#include <stdexcept>
+#include <unordered_set>
 
 namespace Ailu::RHI::DX12
 {
+    struct StateRetirementQueue
+    {
+        struct Event
+        {
+            ResourceStateId _id;
+            std::shared_ptr<StateRetirementQueue> _queue;
+            Event *_next = nullptr;
+            u64 _safe_fence = UINT64_MAX;
+        };
+        std::mutex _mutex;
+        std::unordered_set<ResourceStateId, ResourceStateIdHash> _registered;
+        Event *_events = nullptr;
+
+        ~StateRetirementQueue()
+        {
+            while (_events != nullptr)
+            {
+                auto *event = _events;
+                _events = event->_next;
+                delete event;
+            }
+        }
+
+        static void CALLBACK OnDestroyed(void *data)
+        {
+            auto *event = static_cast<Event *>(data);
+            // No context pointer, native reference, allocation, or submit lock in this callback.
+            auto queue = std::move(event->_queue);
+            std::lock_guard lock(queue->_mutex);
+            event->_next = queue->_events;
+            queue->_events = event;
+        }
+    };
+
+    D3DQueueResourceStateTracker::D3DQueueResourceStateTracker() : _retirement_queue(std::make_shared<StateRetirementQueue>()) {}
+
+    void D3DQueueResourceStateTracker::RegisterResource(const D3DResource &resource)
+    {
+        if (resource._state_id._index == 0u || resource._state_id._generation == 0u)
+            throw std::logic_error("Native resource entered queue tracking without a valid StateId");
+        std::lock_guard lock(_retirement_queue->_mutex);
+        if (_retirement_queue->_registered.contains(resource._state_id)) return;
+        ComPtr<ID3DDestructionNotifier> notifier;
+        if (FAILED(resource._resource.As(&notifier)))
+            throw std::runtime_error("Native resource does not support destruction notifications");
+        auto event = std::make_unique<StateRetirementQueue::Event>();
+        event->_id = resource._state_id;
+        event->_queue = _retirement_queue;
+        auto it = _retirement_queue->_registered.insert(resource._state_id).first;
+        UINT callback_id = 0u;
+        if (FAILED(notifier->RegisterDestructionCallback(StateRetirementQueue::OnDestroyed, event.get(), &callback_id)))
+        {
+            _retirement_queue->_registered.erase(it);
+            throw std::runtime_error("Native resource destruction registration failed");
+        }
+        event.release();
+    }
+
+    ResourceState &D3DQueueResourceStateTracker::GetOrCreateState(const D3DResource &resource)
+    {
+        auto it = _states.find(resource._state_id);
+        if (it != _states.end()) return it->second;
+        // Failed registration must not publish a fabricated COMMON state.
+        RegisterResource(resource);
+        return _states.try_emplace(resource._state_id).first->second;
+    }
+
+    void D3DQueueResourceStateTracker::CollectRetiredStates(u64 completed_fence, u64 submitted_fence)
+    {
+        std::lock_guard lock(_retirement_queue->_mutex);
+        auto **link = &_retirement_queue->_events;
+        while (*link != nullptr)
+        {
+            auto *event = *link;
+            if (event->_safe_fence == UINT64_MAX) event->_safe_fence = submitted_fence;
+            if (completed_fence < event->_safe_fence)
+            {
+                link = &event->_next;
+                continue;
+            }
+            _retired_state_count += _states.erase(event->_id);
+            _retirement_queue->_registered.erase(event->_id);
+            *link = event->_next;
+            delete event;
+        }
+    }
+
+    size_t D3DQueueResourceStateTracker::PendingRetireCount() const
+    {
+        std::lock_guard lock(_retirement_queue->_mutex);
+        size_t count = 0u;
+        for (auto *event = _retirement_queue->_events; event != nullptr; event = event->_next) ++count;
+        return count;
+    }
+
     namespace
     {
         bool NeedsBoundaryTransition(Render::EResourceState current_state, Render::EResourceState required_state)
@@ -31,10 +130,7 @@ namespace Ailu::RHI::DX12
         bool has_barriers = false;
         for (const auto &[state_id, local_state]: command_state_tracker.States())
         {
-            auto [it, inserted] = _states.try_emplace(state_id);
-            auto &queue_state = it->second;
-            if (inserted)
-                queue_state._state = Render::EResourceState::kCommon;
+            auto &queue_state = GetOrCreateState(local_state._resource);
 
             const auto &first_state = local_state._first_state;
             if (first_state._subresource_states.empty())
@@ -84,10 +180,7 @@ namespace Ailu::RHI::DX12
     {
         for (const auto &[state_id, local_state]: command_state_tracker.States())
         {
-            auto [it, inserted] = _states.try_emplace(state_id);
-            auto &queue_state = it->second;
-            if (inserted)
-                queue_state._state = Render::EResourceState::kCommon;
+            auto &queue_state = GetOrCreateState(local_state._resource);
 
             const auto &current_state = local_state._current_state;
             if (current_state._subresource_states.empty())
@@ -112,10 +205,7 @@ namespace Ailu::RHI::DX12
             return;
         if (subresource != Render::kTotalSubRes && subresource >= resource._subresource_count)
             return;
-        auto [it, inserted] = _states.try_emplace(resource._state_id);
-        auto &queue_state = it->second;
-        if (inserted)
-            queue_state._state = Render::EResourceState::kCommon;
+        auto &queue_state = GetOrCreateState(resource);
         SetState(queue_state, resource._subresource_count, subresource, state);
     }
 }

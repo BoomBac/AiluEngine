@@ -17,6 +17,7 @@
 #include "RhiPerformanceValidation.h"
 #include "RhiSubmissionStress.h"
 #include "RhiStateCorrectnessValidation.h"
+#include "RhiStateLifetimeValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -88,9 +89,11 @@ namespace
                         options._case == L"BASE-06" || options._case == L"BASE-07" || options._case == L"BASE-08" || options._case == L"CREATE-SCENES" ||
                         options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
                         options._case == L"DESC-BINDLESS" || options._case == L"DESC-WORKER" || options._case == L"DESC-IMGUI" ||
-                        options._case == L"STATE-CORRECTNESS" || options._case == L"RG-IMPORT",
+                        options._case == L"STATE-CORRECTNESS" || options._case == L"STATE-LIFETIME" ||
+                        options._case == L"STATE-NATIVE-CONTROL" || options._case == L"RG-IMPORT",
                 "Unknown case");
-        Require(!options._output.empty() && options._iterations > 0u && options._iterations <= 10000u, "Invalid output/iterations");
+        const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
+        Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
         Require(options._warmup <= 10000u, "Warmup exceeds 10000 frames");
         if (options._case >= L"BASE-02" && options._case <= L"BASE-05")
             Require(options._iterations == 1u, "State/descriptor risk probes require --iterations 1; repeat them in fresh processes");
@@ -328,6 +331,10 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunStateBaseline(options._case == L"BASE-03", options._output);
         else if (options._case == L"STATE-CORRECTNESS")
             Tests::RunStateCorrectness(options._output);
+        else if (options._case == L"STATE-LIFETIME")
+            Tests::RunStateLifetime(options._iterations, options._output);
+        else if (options._case == L"STATE-NATIVE-CONTROL")
+            Tests::RunNativeStateControl(options._output);
         else if (options._case == L"BASE-04" || options._case == L"BASE-05")
             Tests::RunDescriptorBaseline(options._case == L"BASE-05", options._seed, options._output);
         else if (options._case == L"DESC-RING")

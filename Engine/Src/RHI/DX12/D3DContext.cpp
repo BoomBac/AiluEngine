@@ -1264,6 +1264,7 @@ namespace Ailu::RHI::DX12
 #if defined(_DEBUG)
             const auto validation_resolve_begin = ValidationStatisticsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 #endif
+            _queue_state_tracker.CollectRetiredStates(_p_cmd_buffer_fence->GetCompletedValue(), _fence_value);
             D3DQueueResourceStateTracker planned_queue_states = _queue_state_tracker;
             for (D3DCommandBuffer *d3dcmd: d3d_cmds)
             {
@@ -1367,6 +1368,7 @@ namespace Ailu::RHI::DX12
             RHICommandBufferPool::Release(queue_state_cmd);
         }
         RHICommandBufferPool::ReleaseCompletedTrackedResources();
+        CollectRetiredResourceStates();
         return submitted_fence;
     }
 
@@ -1808,6 +1810,7 @@ namespace Ailu::RHI::DX12
         IsAsyncPsoCompilationEnabled();
         CollectExternalGpuLifetimes();
         GpuResourceRegistry::Get().Sync(GetFenceValueGPU());
+        CollectRetiredResourceStates();
         GpuResourceRegistry::TakeResolveStats();
         ImageCaptureService::Tick();
 #if AILU_ENABLE_FRAME_DEBUGGER

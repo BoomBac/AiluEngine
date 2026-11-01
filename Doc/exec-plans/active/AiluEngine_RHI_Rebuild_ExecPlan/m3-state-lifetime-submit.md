@@ -2,7 +2,7 @@
 
 # M3 — Queue State Lifetime & Submission Cost
 
-**Status:** TODO　**Prerequisite:** M2 PASSED　**Exit gate:** Queue State 生命周期有界，提交路径不再按历史资源总数无条件复制完整 State Map。
+**Status:** IN_PROGRESS（T3.1/T3.2）　**Prerequisite:** M2 PASSED　**Exit gate:** Queue State 生命周期有界，提交路径不再按历史资源总数无条件复制完整 State Map。
 
 ## Purpose
 
@@ -206,7 +206,7 @@ planned_states.CommitTo(_queue_state_tracker); // 仅触及到的 ID
 - **T3.1** StateId 生命周期图和命令使用者完整清单；LIFE-01 能可靠复现初始曲线。
 - **T3.2** Retire 注册、Collect、Pending user 防早删；LIFE-01~05 通过；commit A。
 - **T3.3** QueueStateOverlay 增量路径 + 差分测试；M2 ST 测试与 4 档 state-map 微基准通过；commit B。
-- **T3.4** Debug/Release + RenderGraph / Readback / Resize / DXR 条件回归；性能报告，提交前后核心指标图表/CSV。
+- **T3.4** Debug（根README第13条取代旧Release要求）+ RenderGraph / Readback / Resize / DXR 条件回归；性能报告，提交前后核心指标图表/CSV。
 
 无法验证已有录制但未提交命令的资源释放时机，**必须 BLOCKED**；宁可维持有限的可解释状态记录，也不要引入早删后误判 Common 的正确性回归。
 
@@ -225,7 +225,7 @@ planned_states.CommitTo(_queue_state_tracker); // 仅触及到的 ID
 - Decision: State 退役到底由 NativeResource wrapper 通知还是由 registry/命令生命周期事件通知，以能正确捕获 Last GPU Use 为准，记录设计选择。
 - Discovery: `GetAddressOf()` 可以令 `_state_id` 为空，须检查所有 native 赋值/重建时 ID 重置流程。
 - Validation: 100k churn + 双命令乱序 + Resize + 提交差分比对。
-- Progress: TODO；Next: 首先采集 StateMap 随 churn 的增长曲线。
+- Progress: T3.1已复现10k历史/最多16活跃/10006 Queue entries；T3.2独立验收进行中，详见progress.md及state-lifetime-audit.md。
 - Follow-ups: StateId 32-bit wrap、真正多队列状态交接单独立项。
 - Outcomes: 未实施。Resume: README + progress + 本文件。
 

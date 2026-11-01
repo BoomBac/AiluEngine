@@ -1,13 +1,13 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0 / M1 / M2**：PASSED · **下一阶段**：M3 / 未启动
+> **计划状态**：IN_PROGRESS · **M0 / M1 / M2**：PASSED · **当前阶段**：M3 / IN_PROGRESS
 
 ## Current Milestone
 
-- Milestone：`M2 — Resource State & Barrier Correctness — PASSED`。用户明确接受性能问题延期优化（D031）；本次仅关闭M2验收，不进入M3。
-- Current Subtask：按用户指示完成M2验收关闭。功能、Debug、22项ST检查、六组GBV回归、16轮运行/图像与恢复证据保持有效；原冻结比较12项FAIL、Resize尾部及环境限制完整保留，转为已接受延期的Known Follow-ups。
-- Implementation Commit/Branch：实现检查点 `5d5353ab` / `master`；起点 `e8c5d266`，初始主工作树干净。普通 git status 受 DirectXTex submodule 权限限制，使用 `--ignore-submodules=all`。
-- Status：`PASSED（功能通过；性能问题按D031接受延期）`。原性能比较仍FAIL，不修改冻结阈值，不宣称性能/内存/尾部问题已修复。profiler保持ON；证据根目录 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M2/2026-10-31/`，M3仍TODO。
+- Milestone：`M3 — Queue State Lifetime & Submission Cost`；M2按D031关闭，不重开其已接受延期的性能问题。
+- Current Subtask：T3.1/T3.2独立通过；100k Debug、10k GBV、22项ST及真实多List/跨队列回归均通过，runtime已保存；checkpoint A后实施T3.3。
+- Implementation Commit/Branch：起点 `f86214d5` / `master`，初始主工作树干净；`git status --short --ignore-submodules=all`避开DirectXTex权限限制。
+- Status：`IN_PROGRESS`。本次新实施指令启动M3，M1/M2性能例外不豁免M3门禁；profiler保持ON，只构建Debug。证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M3/2026-11-01/`。
 
 ## Progress
 
@@ -16,7 +16,7 @@
 | M0 Baseline + Hash/Pool | PASSED | 实现、37 次风险/恢复回归、16 次正式性能、完整 Debug/恢复全部达标 | `9b614a91` |
 | M1 Descriptor lifetime | PASSED | 功能/模型/核心GBV、完整Debug、16轮运行/图像及8轮前台通过；9文件恢复；用户接受剩余性能延期（D027），原FAIL保留，profiler保持ON | `d872917e`、`1253e555`、`e7daecd3` |
 | M2 Barrier correctness | PASSED | 功能/Debug/GBV/16轮运行图像与恢复通过；用户接受性能延期（D031），原12项FAIL及遗留问题保留 | `5d5353ab` |
-| M3 State lifetime / submit | TODO | `LIFE-*` | — |
+| M3 State lifetime / submit | IN_PROGRESS | T3.1 baseline-base07：10k历史 / 最多16 active / 10006 entries；LIFE与Overlay待验收 | — |
 | M4 Packet safety | TODO | `CMD-*` | — |
 | M5 Common types / format | TODO | `FMT-*` | — |
 | M6 Sampler | TODO | `SMP-*` | — |
@@ -31,6 +31,13 @@
 | M15 Closure | TODO | `FINAL-*` | — |
 
 ## Current Milestone Checklist
+
+- [x] T3.1：Native生命周期与锁序审计；修改前BASE-07增长曲线。
+- [x] T3.2：Native销毁事件 + Fence收集；LIFE-01~05最终独立通过，22项ST/BASE-01 GBV回归通过；checkpoint A（本次提交）。
+- [ ] T3.3：只处理touched状态的Overlay、异常停止协议、差分与微基准；提交B。
+- [ ] T3.4：Debug、ST/GBV、RG/Readback/Resize/线程/DXR及性能比较；所有门禁通过才关闭M3。
+
+### M2 Checklist（已关闭）
 
 - [x] T2.1：ST01/02 RED 和 OrderedBarrierTrace，记录实际 API/调用链与特例。
 - [x] T2.2：Queue exact boundary；ST01/02/03 与四类子资源组合通过。
@@ -61,6 +68,9 @@
 - 运行入口：`Test/RunRhiValidation.ps1`，参数 `-Executable ... -OutputDirectory <fresh F: dir> -Case RG-UAV|RESIZE-CHURN|FRAME-POOL -Seed 17 -Iterations N [-EnableGBV]`；后接 `python Test/AnalyzeRhiValidation.py <output>`。当前只覆盖单线程录制，不据此宣称异步/多 List/Descriptor 在途验收完成。
 
 ## Decision Log
+
+- D032（M3，2026-11-01）：本次指令启动且只实施M3。先独立验收退役，再移除深拷贝；采用Native `ID3DDestructionNotifier`，回调仅向无Native强引用的Context-owned共享inbox发布精确ID，在submit锁内以保守已提交Fence收集。复用命令池/registry/SDK原有强引用和完成协议，不新增高层析构回调或每次WaitForGpu；不改M2 Barrier语义。设计/覆盖细节见 `state-lifetime-audit.md`。
+- D033（M3）：100k长跑用完整Debug Layer，全部LIFE分支再以10k GBV执行；两者均程序/独立分析0，errors=0。100k GBV两轮错误838且完全绕过新实现的原生对照亦复现，作为仪器/环境限制保留，不声明已定位SDK/驱动根因，也不把长GBV失败改为PASS。真实100k生命周期有界验收没有缩短，所有原始失败保留；无性能门禁豁免。
 
 - D031（M2，2026-11-01）：用户明确指示“性能问题先留待后续优化，M2 可以标记通过，保留实测失败和遗留问题，更新 progress.md，先不要进入 M3”。M2标记PASSED；原12项性能FAIL、冻结阈值、Resize尾部与Unity环境限制保留至Known Follow-ups。此决定关闭D030所记录的M2性能阻塞，不代表实测性能通过或问题已修复，不自动豁免后续阶段，不启动M3。
 
@@ -106,6 +116,14 @@
 
 ## Surprises & Discoveries
 
+### M3 ongoing
+
+- 修改前隔离M2二进制 `baseline-base07` 程序/分析均0，最多16活跃资源，末尾10006历史状态。不得把活跃资源池缓存和历史ID泄漏混为一谈。
+- 首版 `lifetime-debug-02` 完整100k+LIFE-02/03/04/05通过且errors=0，1k/10k/100k均回落实测resident=2，retired=1000/10000/100000、pending=0；该早期CLI固定内部100k，result.iterations=1，最终fixture已改为显式参数，须用最终版本复验。
+- `lifetime-gbv-01/03` 两轮在10k之后同样触发debug 838（Execute时列表未关闭）及设备移除；cleanup随后异常退出，不能计通过。
+- `native-control-gbv-01` 绕过QueueTracker/retire observer/RHI pool，直接Native allocator/list/barriers/Execute/Signal/Wait，也在75392创建附近同样debug 838/232；CSV记录所有先前Close HRESULT=0和真实完成Fence。证明此GBV长跑失败不依赖本次退役实现，但不据此断言驱动/SDK具体根因。原生对照两次同资源Transition合批产生1008 warning，后续fixture已分开发出；warning与838错误分开记录。
+- 独立最终验证拆成100k Debug长跑与10k GBV全部生命周期分支；不把100k GBV改写为PASS。所有失败目录与crash原样保留。首次测试链接失败因对非导出DX12 final方法的静态调用，改由GraphicsContext虚接口调用；生产API未为测试扩大导出。
+
 - `Render/AlgFormat.h` 包含 DXGI 并定义转换；DX12 后端之外不得继承此布局。
 - `SamplerDesc` 在 `Texture.h` 而非独立类型文件；Material、DescriptorManager、反射文件受影响。
 - `Render::ETextureUsage` 已被 Material 使用，`RHI::ETextureUsage` 应有独立语义，不可全局文本替换。
@@ -135,6 +153,17 @@
 - 最终 Descriptor 事件 CSV 改为显式 `owner/[begin,end)/epoch/submitted/completed`，避免早期列名将 GPU handle 与 heap index 混用。恢复 OFF 后 BASE-04/05 的 GBV 轮已验证新日志；旧 33 次 finding.json 和原始事件记录保留，行为 oracle 未改变。
 
 ## Validation
+
+### M3 / T3.1–T3.2
+
+证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M3/2026-11-01/`，所有GPU运行串行，无构建重叠。
+
+- `lifetime-final-build.log`：`cmake --build --preset build-debug --target RhiValidation`退出0；首轮链接失败与早期build日志原样保留。尚非最终完整Debug构建。
+- `baseline-base07`：原M2 binary，`RunRhiValidation.ps1 -Case BASE-07 -Iterations 10000`及AnalyzeRhiValidation.py均0，末尾10006 entries。
+- `lifetime-final-debug`：`-Case STATE-LIFETIME -Iterations 100000`；runtime/AnalyzeRhiStateLifetime.py均0，20项分支检查，1k/10k/100k均state_entries=resident=2、pending=0，累计retired=1000/10000/100000。
+- `lifetime-final-gbv`：相同case `-Iterations 10000 -EnableGBV`，runtime/独立分析0，19项分支检查。包括真实gate的延迟提交/inflight/cancel、旧新Native/同ptr重包装、零ID拒绝无状态污染、独立Collect fence模型、owner退出后迟到通知、真实COPY queue阻塞与64-u32读回、4次pending readback/resize全像素验证。两轮errors=0；fixture断言和独立数值分析分开保存。
+- 失败GBV：`lifetime-gbv-01/03`、`native-control-gbv-01`，见Surprises/D033；未作为有效PASS样本。
+- 独立退役runtime与SHA256清单：`lifetime-runtime/binary-manifest.json`。`lifetime-regression-state-correctness`为22项ST/38 subresource Transition检查，`lifetime-regression-base-01`为合批/分批/COPY queue真实64-u32 payload；均GBV、runtime/独立分析0、errors=0。protected files哈希保持不变。退役独立验收通过，checkpoint A后进入T3.3。
 
 ### M2 实测检查点（2026-10-31–2026-11-01；D031前阶段状态为IN_PROGRESS）
 
@@ -331,10 +360,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. 本轮停止于M2验收关闭，不进入M3；M3保持TODO。
-2. 后续收到新的阶段实施指令后，再按README→本progress→当时当前Milestone恢复；届时仅加载M3及其明确依赖，先核对工作树、前置验收和实际源码。
-3. 不因旧性能FAIL自动重开M2；性能优化由用户后续安排，从Known Follow-ups和M2证据目录恢复。保留原阈值、实测失败、Resize尾部与环境限制，不改写历史。
-4. Profiler保持ON，默认只Debug；D031仅关闭M2剩余性能阻塞，不自动豁免后续阶段的正确性、运行或性能要求。
+1. M3 T3.1/T3.2独立验收通过；检查点A保存当前退役实现、runtime与证据，记录commit后实施T3.3。
+2. T3.3 touched-overlay与差分/复杂度基准，保留M2语义、提交锁顺序和GPU执行后失败的停止协议；M4保持TODO。
+3. 不因旧性能FAIL自动重开M2，D031不豁免M3 Submit CPU门禁；profiler ON，默认只Debug。
+4. 读取README→本progress→m3-state-lifetime-submit.md及其state-lifetime-audit.md恢复；不得依赖聊天补足阶段状态。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -360,6 +389,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
+M3 IN_PROGRESS：退役实现与独立验证正在进行；尚未移除full copy，未通过全部阶段门禁，不进入M4。M2历史结果如下。
+
 **M2 PASSED（D031）**：实现 `5d5353ab` 修复Queue读兼容缩窄和Barrier批处理顺序，保留Local兼容读与现有ownership/threading/ID协议。完整Debug、22项ST/GBV检查、六组回归、36帧RG像素、16轮正式运行/黄金图、8轮Editor前台/截图、9文件精确恢复通过。用户明确接受性能延期，阶段验收关闭；原性能比较仍12项FAIL，Resize尾部及环境可比性问题保留，未改阈值，不宣称已修复。没有实施M3。
 
 ### M1 已关闭阶段的历史结果
@@ -379,4 +410,4 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-读取README→本progress；M2已按D031验收关闭，当前停在M2 PASSED，M3未启动。不要因原性能FAIL自动重开M2优化，也不要在本轮开始M3；后续阶段仅在新的实施指令下加载。保留实测FAIL、原阈值、遗留问题和F盘证据，profiler保持ON。实现 `5d5353ab`，详细验证记录 `bf48cd42`；D031是M2专属的性能延期决定，不自动豁免后续门禁。
+读取README→本progress→M3文件及state-lifetime-audit.md；M3 T3.1/T3.2已独立通过，checkpoint A后实施T3.3，不得提前进入M4。保留M1/M2原FAIL、阈值与环境限制，profiler ON，只Debug；D031不豁免M3门禁。M3起点 `f86214d5`，当前源码和F盘证据高于早期聊天摘要。
