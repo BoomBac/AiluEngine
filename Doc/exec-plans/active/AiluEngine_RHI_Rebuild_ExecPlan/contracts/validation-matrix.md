@@ -23,17 +23,18 @@
 | Systems | RenderGraph pass dependencies、TAA/Cloud/Fog/PathTracing、ImGui、multiple windows、Editor viewport resize |
 | External | SDK FSR/Streamline/OIDN/PIX/RenderDoc/DXR 当前存在的实际接入用例，未配置 SDK 则明确 Not Tested |
 
-## Performance Gate
+## Performance Tracking（D036：不阻塞阶段）
 
 M0 固定至少：空 Editor 帧、典型 3D 场景、Compute-heavy 场景、RenderGraph pass 数、描述符分配耗时与总数、PSO 创建缓存命中、GPU frame time、CPU render thread time、内存峰值；每场景使用相同分辨率、相同 GPU/driver、相同 Debug/Release 和预热策略。
 
-每阶段检查：热路径不能出现新的 O(resources × commands) 全局查找、每 draw map 反复分配和无界 descriptor 创建。**性能差异阈值由 M0 真实噪声/重复测量后冻结**（建议先取 3 次中位数、记录波动范围），不得凭空将某百分比宣布为通过标准。
+每阶段检查：记录热路径新增的 O(resources × commands) 全局查找、每 draw map 反复分配和 descriptor 创建成本。**性能差异阈值由 M0 真实噪声/重复测量后冻结**（建议先取 3 次中位数、记录波动范围），不得凭空将某百分比宣布为通过标准。性能问题汇总到Known Follow-ups，之后统一处理；采样和真实结果记录仍按阶段要求执行。
 
 ## 通过/不通过
 
 - 所有适用功能用例 Pass、DebugLayer 无新增 Error；运行稳定，无越界释放/资源泄漏；独立阶段门禁与修复验证证据齐全。
 - 若测试环境不具备 SDK 或 GPU 功能，记录 Not Supported/Not Configured，并明确哪些关键 Gate 因此 BLOCKED；不能将被跳过的关键 Gate 视为 Pass。
-- 性能超出 M0 冻结阈值：留在阶段定位、回退/修复，或由用户明确批准带着风险继续并记 Decision Log（默认不继续）。
+- 性能超出M0冻结阈值：按用户D036全局决定，当前及后续所有Milestone（包括最终收尾）均不因此阻塞验收或推进，无需逐阶段再次批准，之后统一处理。保留原阈值、实际FAIL、数值、环境限制和调查线索；延期不代表性能实测通过。本规则优先于各mX文件中旧的性能阻塞要求。
+- 性能测量若发现已确认的资源泄漏、无界生命周期增长、Fence/ownership错误或功能回归，仍按正确性门禁处理；进程内存指标超界本身不等同于已证明泄漏。
 
 ## Known Follow-ups / Resume Protocol
 

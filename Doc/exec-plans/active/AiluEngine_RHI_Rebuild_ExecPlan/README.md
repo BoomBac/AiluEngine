@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-10-31 · v1 · **状态**：M0、M1、M2 PASSED；M3实现/功能/Submit验证通过，全局性能11项FAIL，保持IN_PROGRESS；见 `progress.md`
+> **版本**：2026-11-01 · v1 · **状态**：M0–M3 PASSED；性能问题按D036统一后续处理，不阻塞后续阶段；M4未启动；见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -39,14 +39,15 @@
 6. **类型规范**：类/函数 PascalCase；成员 `_snake_case`，静态成员 `s_snake_case`，编译期常量 `kCamelCase`；其余变量 `snake_case`。单行最大 160 列。新类型可使用 namespace `Ailu::RHI`，防止冲突 `Render::ETextureUsage`（材质语义）。
 7. **Hash**：必须 Normalize→Validate→CanonicalEqual/CanonicalHash；Hash 冲突必须比较相等性；PSO 缓存与资源池都需要版本与设备匹配，禁用结构体原始内存哈希（padding/浮点/指针问题）。
 8. **反射/生成器**：修改标注过 `AENUM/ASTRUCT/APROPERTY` 的结构要同步检查自动生成与反序列化，不手工修改 `.gen.h/.gen.cpp`；老字段读取保留版本化迁移路径。
-9. **性能**：创建期验证允许，热路径禁用无界哈希、无必要分配/虚调用，复用现有缓存；新增 CPU Cost 和 GPU 耗时基准，超阈值必须定位。
+9. **性能**：创建期验证允许，热路径避免无界哈希、无必要分配/虚调用，复用现有缓存；新增 CPU Cost 和 GPU 耗时基准，超阈值记录实测与调查线索，按第17条统一后续处理。
 10. **DX12 实用性**：不设计无法映射的“理想化”语义；类型无法精确映射时 fail-fast 或显式 Capability 缺失，避免静默采用相近设置。
 11. **测试与阻塞**：单元→DX12 debug layer→GPU Validation/PIX（适用时）→典型场景→长时压力→性能差分。没有证据不可标记完成。
 12. **交付可恢复**：每次进度更新当前子任务、具体文件、命令、结果、Commit、Known Follow-ups；单个阶段失败，留在该阶段修复。
 13. **构建验证**：按仓库规则使用 `cmake --build --preset build-debug`。后续修改不要求 Release 构建或 Release 测试，Release 结果不作为阶段验收门禁；仍须完成当前 Milestone 规定的适用测试和运行回归。
 14. **Profiler 配置**：按用户 2026-10-31 最新要求，Debug preset 保持 `AILU_ENABLE_ENGINE_PROFILER=ON`，不再在采样后切 OFF 重编译；取代 D012 的恢复 OFF 要求。每组统计关闭对照仍通过运行时 `-NoStatistics` 执行，不切换编译配置。
-15. **M1 验收例外**：用户在复测说明后明确同意标记通过，性能留待后续优化（D027）。M1 以功能验证通过、剩余性能/进程内存指标接受延期的方式关闭；原冻结阈值、比较 FAIL 和环境限制保留。此例外仅适用于 M1，不自动取消后续阶段门禁。
-16. **M2 验收例外**：用户于2026-11-01明确同意M2标记通过，性能留待后续优化（D031）。原12项性能FAIL、冻结阈值、Resize尾部与Unity环境限制保留；不宣称性能问题已修复。本次只关闭M2，不进入M3；此决定不自动豁免后续阶段。
+15. **M1 历史验收**：用户在复测说明后明确同意标记通过，性能留待后续优化（D027）。M1以功能验证通过、剩余性能/进程内存指标接受延期的方式关闭；原冻结阈值、比较FAIL和环境限制保留。后续阶段现统一遵循第17条。
+16. **M2 历史验收**：用户于2026-11-01明确同意M2标记通过，性能留待后续优化（D031）。原12项性能FAIL、冻结阈值、Resize尾部与Unity环境限制保留；不宣称性能问题已修复。后续阶段现统一遵循第17条。
+17. **全局性能延期（D036）**：按用户2026-11-01要求，本计划当前及后续所有Milestone（包括最终收尾）的性能问题均不阻塞阶段验收或后续推进，之后统一处理，无需逐阶段再次申请性能延期。仍按阶段要求采样、比较并保留M0冻结阈值、实际PASS/FAIL、环境限制及Known Follow-ups；不将延期写成性能实测通过。CPU/GPU耗时、descriptor CPU及进程RSS/peak/private等性能指标适用此规则；已确认的资源泄漏、无界生命周期增长、Fence/ownership错误与功能回归仍属正确性门禁。此规则优先于本计划各contracts及mX文件中旧的性能阻塞表述；其他验收要求和每次只执行一个Milestone的规则不变。
 
 ## Baseline（规划时静态源码审查，非当前执行状态）
 
@@ -113,7 +114,7 @@
 
 ## Current Milestone
 
-`M2 — Resource State & Barrier Correctness — PASSED`（实现 `5d5353ab`；用户接受性能延期，D031）。M0/M1已关闭；本轮仅更新M2验收记录，不开始M3，实际证据与后续恢复见 `progress.md`。
+`M3 — Queue State Lifetime & Submission Cost — PASSED`（实现 `507ec1b1`、`418fbeb9`；功能/Submit验证通过，性能按D036延期）。下一阶段M4保持TODO、未启动；本轮仅更新全局规则和M3验收记录，实际证据与后续恢复见 `progress.md`。
 
 ## Progress
 
@@ -140,6 +141,7 @@
 
 ## Known Follow-ups
 
+- M1/M2/M3及后续阶段的性能问题按D036汇总至 `progress.md`，之后统一优化/调查，不阻塞阶段推进；保留各阶段原阈值、实测失败与环境可比性说明。
 - 可选的 Vulkan/Metal 实现；Advanced Barriers、Sparse、GPU Memory Alias、可变着色率完整 API、跨进程资源共享；均不属于本轮强制开发。
 - Shader 编译编排、PSO 持久化缓存独立性能优化、RenderGraph Algorithm 调度优化应维持原项目边界，仅迁移接口契约。
 
@@ -154,6 +156,7 @@
 3. 每个子任务做到 **代码 + 编译 + 测试 + evidence + progress 更新**；错误或不确定性先标记 BLOCKED/Decision Log，不跳过。
 4. 阶段结束提交变化列表、性能差异、风险、回退点，并确认全部 Acceptance Criteria。只有 PASSED 才能更新 Current Milestone。
 5. Context compaction 或交接时用 `progress.md` 的 Next Step 恢复，避免重新设计先前已冻结的公共合同。
+6. 按D036区分性能延期与功能验收：纯性能FAIL不阻塞当前或后续阶段，也不要求重复批准；适用功能、正确性、构建和回归证据仍须齐全。
 
 ## Reference Designs（原则参考，非逐字照搬）
 
