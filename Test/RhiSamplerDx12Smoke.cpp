@@ -382,6 +382,69 @@ namespace
         UINT64 _fence_value = 0;
     };
 
+    void TestStaticSamplerAbi(Results &results)
+    {
+        // Independent pre-M6 root-signature palette. Inactive native fields are part of the serialized ABI too.
+        constexpr std::array<D3D12_STATIC_SAMPLER_DESC, 8> kLegacySamplers = {{
+            {D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+             D3D12_TEXTURE_ADDRESS_MODE_WRAP, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+             0.0f, D3D12_FLOAT32_MAX, 0, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+             0.0f, D3D12_FLOAT32_MAX, 1, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+             D3D12_TEXTURE_ADDRESS_MODE_BORDER, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK,
+             0.0f, D3D12_FLOAT32_MAX, 2, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP,
+             D3D12_TEXTURE_ADDRESS_MODE_WRAP, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+             0.0f, D3D12_FLOAT32_MAX, 3, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+             0.0f, D3D12_FLOAT32_MAX, 4, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+             D3D12_TEXTURE_ADDRESS_MODE_BORDER, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+             0.0f, D3D12_FLOAT32_MAX, 5, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_BORDER,
+             D3D12_TEXTURE_ADDRESS_MODE_BORDER, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS, D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK,
+             0.0f, D3D12_FLOAT32_MAX, 6, 0, D3D12_SHADER_VISIBILITY_ALL},
+            {D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+             D3D12_TEXTURE_ADDRESS_MODE_CLAMP, 0.0f, 16, D3D12_COMPARISON_FUNC_LESS_EQUAL, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE,
+             0.0f, D3D12_FLOAT32_MAX, 7, 0, D3D12_SHADER_VISIBILITY_ALL}
+        }};
+        const auto &samplers = GetStaticSamplers();
+        results.Expect(samplers.size() == kLegacySamplers.size(), "SMP-06 fixed static palette legacy ABI count");
+        if (samplers.size() != kLegacySamplers.size()) return;
+        for (unsigned index = 0; index < samplers.size(); ++index)
+        {
+            const auto &actual = samplers[index];
+            const auto &expected = kLegacySamplers[index];
+            const auto label = "SMP-06 fixed static palette legacy ABI s" + std::to_string(index) + " ";
+            results.Expect(actual.Filter == expected.Filter, label + "Filter");
+            results.Expect(actual.AddressU == expected.AddressU, label + "AddressU");
+            results.Expect(actual.AddressV == expected.AddressV, label + "AddressV");
+            results.Expect(actual.AddressW == expected.AddressW, label + "AddressW");
+            results.Expect(actual.MipLODBias == expected.MipLODBias, label + "MipLODBias");
+            results.Expect(actual.MaxAnisotropy == expected.MaxAnisotropy, label + "MaxAnisotropy including inactive values");
+            results.Expect(actual.ComparisonFunc == expected.ComparisonFunc, label + "ComparisonFunc including inactive values");
+            results.Expect(actual.BorderColor == expected.BorderColor, label + "BorderColor including inactive values");
+            results.Expect(actual.MinLOD == expected.MinLOD, label + "MinLOD");
+            results.Expect(actual.MaxLOD == expected.MaxLOD, label + "MaxLOD");
+            results.Expect(actual.ShaderRegister == expected.ShaderRegister, label + "ShaderRegister");
+            results.Expect(actual.RegisterSpace == expected.RegisterSpace, label + "RegisterSpace");
+            results.Expect(actual.ShaderVisibility == expected.ShaderVisibility, label + "ShaderVisibility");
+        }
+        D3D12_ROOT_SIGNATURE_DESC root{};
+        root.NumStaticSamplers = static_cast<unsigned>(samplers.size());
+        root.pStaticSamplers = samplers.data();
+        ComPtr<ID3DBlob> actual_bytes, expected_bytes;
+        CheckHr(D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &actual_bytes, nullptr));
+        root.pStaticSamplers = kLegacySamplers.data();
+        CheckHr(D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &expected_bytes, nullptr));
+        results.Expect(actual_bytes->GetBufferSize() == expected_bytes->GetBufferSize() &&
+                       std::memcmp(actual_bytes->GetBufferPointer(), expected_bytes->GetBufferPointer(), actual_bytes->GetBufferSize()) == 0,
+                       "SMP-06 fixed static palette root-signature serialized bytes match pre-M6 ABI");
+    }
+
     void AddQueries(D3DSamplerCache &cache, std::vector<Query> &queries, Results &results, const std::filesystem::path &output)
     {
         std::ofstream dump(output / "native-samplers.csv");
@@ -637,6 +700,7 @@ int wmain(int argc, wchar_t **argv)
         registered = true;
         D3DSamplerCache cache(device.Get());
         TestCache(device.Get(), cache, results);
+        TestStaticSamplerAbi(results);
         std::vector<Query> queries;
         AddQueries(cache, queries, results, output);
         GpuFixture fixture(device.Get(), shader);

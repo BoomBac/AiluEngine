@@ -43,7 +43,15 @@ namespace Ailu::RHI::DX12
             Vector<CD3DX12_STATIC_SAMPLER_DESC> samplers;
             const auto &descs = GetStaticSamplerDescs();
             samplers.reserve(descs.size());
-            for (UINT index = 0; index < descs.size(); ++index) samplers.emplace_back(ToD3D12StaticSampler(descs[index], index));
+            for (UINT index = 0; index < descs.size(); ++index)
+            {
+                auto native = ToD3D12StaticSampler(descs[index], index);
+                // Preserve the fixed palette's serialized root-signature ABI, including historically inactive native fields.
+                native.MaxAnisotropy = 16;
+                if (!descs[index]._compare_enabled) native.ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                if (!UsesSamplerBorder(descs[index])) native.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
+                samplers.emplace_back(native);
+            }
             return samplers;
         }();
         return s_samplers;
