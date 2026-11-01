@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-11-01 · v1 · **状态**：M0–M8 PASSED；M9未启动；性能问题按D036统一后续处理，M8关键正确性验收按D061；见 `progress.md`
+> **版本**：2026-11-01 · v1 · **状态**：M0–M9 PASSED；M10 未启动；本轮 M9 关键正确性验收按 D074，性能问题按 D036 统一后续处理；见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -49,6 +49,7 @@
 16. **M2 历史验收**：用户于2026-11-01明确同意M2标记通过，性能留待后续优化（D031）。原12项性能FAIL、冻结阈值、Resize尾部与Unity环境限制保留；不宣称性能问题已修复。后续阶段现统一遵循第17条。
 17. **全局性能延期（D036）**：按用户2026-11-01要求，本计划当前及后续所有Milestone（包括最终收尾）的性能问题均不阻塞阶段验收或后续推进，之后统一处理，无需逐阶段再次申请性能延期。仍按阶段要求采样、比较并保留M0冻结阈值、实际PASS/FAIL、环境限制及Known Follow-ups；不将延期写成性能实测通过。CPU/GPU耗时、descriptor CPU及进程RSS/peak/private等性能指标适用此规则；已确认的资源泄漏、无界生命周期增长、Fence/ownership错误与功能回归仍属正确性门禁。此规则优先于本计划各contracts及mX文件中旧的性能阻塞表述；其他验收要求和每次只执行一个Milestone的规则不变。
 18. **M8关键验收（D061）**：按本轮用户要求，仅进行关键正确性验收以加速迭代；BUF-01..10、Debug/GBV、必要生产回归、一次实际Editor/M0黄金图及恢复必须通过。本轮不重跑完整四组16轮性能矩阵，单次Editor采样不冒充冻结性能比较通过；历史阈值、FAIL和限制保留。此项只记录本轮M8实际验收范围，不自动授权进入M9。
+19. **M9关键验收（D074）**：本轮仅实施 M9。VIEW-01..12、Debug/Player 编译、native Debug/GBV、生产回归、最终 View/Fence 与 mipgen 增量、单次实际 Editor/严格 M0 黄金图和恢复通过；性能完整矩阵未重跑，按 D036 保留。原 11 项矩阵 F992D48E 与最终 54577AEB DLL 的增量证据区分记录；不自动进入 M10。
 
 ## Baseline（规划时静态源码审查，非当前执行状态）
 
@@ -115,7 +116,7 @@
 
 ## Current Milestone
 
-`M8 — Buffer Descriptor, Memory & Upload/Readback — PASSED`。实现 `b4c540ff`；BUF-01..10、最终Debug/Player、九项生产GBV、Resize增量49检查与单次严格M0 3D黄金图/恢复通过（D061/D067）。原性能问题按D036保留；本轮止于M8，M9仍TODO，详见 `progress.md`。
+`M9 — TextureView / BufferView / Subresource Identity — PASSED`。实现 `33ae30b9`，最终 DLL `54577AEB`；VIEW-01..12、关键 Debug/GBV/生产回归、严格 M0 黄金图和恢复通过（D074）。本轮停止，M10 保持 TODO；原性能问题按 D036 保留，详见 `progress.md`。
 
 ## Progress
 

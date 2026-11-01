@@ -1,8 +1,16 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0–M8**：PASSED · **当前阶段**：M8 / PASSED · **下一阶段**：M9 / TODO（未启动）
+> **计划状态**：IN_PROGRESS · **M0–M9**：PASSED · **当前阶段**：M9 / PASSED · **下一阶段**：M10 / TODO（未启动）
 
 ## Current Milestone
+
+- 2026-11-01 本轮：`M9 — TextureView / BufferView / Subresource Identity / PASSED`（D074），T9.1–T9.4 关闭。起点 `bad91cb5` / master，工作树干净（忽略不可访问的 DirectXTex 子模块）。本轮仅 M9，未进入 M10。
+- Implementation Commit：`33ae30b9`；最终 Engine SHA256 `54577AEB42DF767768F1E16FA730B31675B8D86F878DF14203792F4D0639A962`。`validation-summary.json` 为 PASSED，failures 为空。Texture、Buffer 与验证三个子代理并行，主代理交叉审查、统一构建/运行与证据收尾。
+- 本轮沿用用户关键正确性验收要求：VIEW-01..12 的适用 CPU/native/GPU、Debug/GBV、必要生产回归与单次实际 Editor/黄金图/恢复为门禁；不重跑完整性能矩阵。D036 冻结阈值、历史 FAIL、环境限制原样保留，资源泄漏、无界增长、ownership/Fence 与功能错误不能延期。
+- 证据目录：`F:/AiluEngine/TestArtifacts/RHI_Rebuild/M9/2026-11-01/`。CPU254、最终 native 各69/19GPU、最终 View266/4GPU/3真实Fence、mipgen81/8cases/2445094texels、Debug/Player及实际Editor/M0黄金图/9文件初始哈希恢复通过。
+- 版本边界：11项生产GBV矩阵属于 F992D48E DLL；最终仅 mipgen adapter delta，由保存旧DLL的 RED、最终54577 native Debug/GBV、完整 View/Fence 增量、8组 mipgen GBV及实际Editor/严格M0黄金图覆盖。原失败/旧DLL不重标，未宣称所有11项都在最终DLL重跑。以下 M8 为已关闭历史。
+
+### M8 已关闭基线（历史记录）
 
 - 2026-11-01：`M8 — Buffer Descriptor, Memory & Upload/Readback / PASSED`，T8.1–T8.4关闭；本轮仅 M8，M9 未启动。
 - Implementation Commit：`b4c540ff`，起点`ee44511b` / master。最终Engine SHA256 `8796B637B05E6E0152040622D0A8BCA11FF0D4841E1B52F64CA03333324F795C`。`validation-summary.json`严格汇总PASSED，失败列表为空。
@@ -31,7 +39,7 @@
 | M6 Sampler | PASSED | SMP-01~10、纯类型206、native各283/119GPU、旧资产/8项GBV/16轮M0黄金图/DXR与恢复通过；13项性能FAIL按D036延期 | `32ad7fd9`、`25fefea7` |
 | M7 Texture | PASSED | TEX-01..10、336纯类型、native各269/92GPU、13项GBV+593增量、16轮M0黄金图、真实DXR/恢复通过；性能13项按D036延期 | `32cf7973`、`dab927ab`；验证 `8ad14a75` |
 | M8 Buffer | PASSED | BUF-01..10、CPU222/119、native各2136/160GPU、九项GBV+最终动态49、Debug/Player及单次M0 3D黄金图/恢复通过；性能D036/D061 | `b4c540ff` |
-| M9 View | TODO | `VIEW-*` | — |
+| M9 View | PASSED | VIEW-01..12、CPU254、最终native各69/19GPU、View266/4GPU、mipgen81与11项GBV分版本证据、Debug/Player、实际Editor/M0黄金图/恢复通过；D036/D074 | `33ae30b9` |
 | M10 Binding | TODO | `BIND-*` | — |
 | M11 Pipeline | TODO | `PSO-*` | — |
 | M12 Commands / sync | TODO | `SYNC-*` | — |
@@ -39,7 +47,32 @@
 | M14 RG & assets | TODO | `RG-*` | — |
 | M15 Closure | TODO | `FINAL-*` | — |
 
-## Current Milestone Checklist (M8)
+## Current Milestone Checklist (M9)
+
+- [x] T9.1：确认维度/范围/format/aspect/counter 与默认范围，公共 ViewDesc/identity 无平台 SDK 依赖；调用审计见 view-callsite-audit.md，最终纯类型 254 项通过。
+- [x] T9.2：Texture/Buffer normalize/validate/native converter/cache；完整 Equal、device/resource generation/native version 身份、并发创建和 owner/Fence 协议；native各69/19GPU、integration266/4GPU/3Fence及counter32轮通过。
+- [x] T9.3：旧 CreateView/GetView/binding 作为 adapter，Material/Compute/Depth/Cube/Mip/ImGui 关键回归通过；mipgen严格selector兼容冲突以RED/GREEN修复，实际Editor黄金图未变。
+- [x] T9.4：VIEW-01..12、Debug/Player、native Debug/GBV、必要生产回归、最终增量、实际 Editor/严格 M0 黄金图及9文件初始哈希恢复；严格 summary PASSED。本轮停止，不进入 M10。
+
+### M9 实施与验证记录
+
+- 最终验收：实现 `33ae30b9` / DLL54577AEB；build-mipmap-02（含Player/native smoke）与最终完整 build-debug 退出0。最终native-mipmap-{debug,gbv}各69/19GPU，delta-view-gbv266/4GPU/3Fence/8线程1024hits，mipmap-green-gbv81/8cases/17generated mips/2445094texels，均errors0。10未派发尾mip继续明确标NOT_NUMERICALLY_VALIDATED。
+- 修复前 mipmap-red-gbv：保存的F992 DLL在首128³调用因legacy selector非法mip失败，Exit1/errors0，无超时；修复后GREEN通过。editor-delivery-3d最终Exit0/foreground与截图前后核验true、实际画面已与M8对照查看，120warmup+120samples、native704×384/format26 payload与M0严格一致（2b98050b…）。9个初始受保护文件哈希精确恢复；任务进程0。delivery-manifest固定当前source/binary及版本边界，SummarizeRhiView严格核验后PASSED。
+- Editor 首轮 `editor-3d-critical` 在初始化 C++ 异常后析构二次 AV（Material listener/AssetRegistry mutex）失败，未产出截图/黄金图，原日志与恢复记录保留。独立 CDB 副本在 VoxelGI 后捕获 first-chance EH，符号/命令诊断超时，不作为完整根因栈证据。
+- 源码确认 Clouds 的 128³/32³ GenerateMipmap 无条件绑定 mip5..8；新 selector 严格检查使未活跃槽中的不存在 mip 抛异常。仅 D3DTexture.cpp 的 mipgen adapter 修正为真实 NumMipLevels、无链返回、四槽全部合法绑定（inactive复用最后active）、3D第二批条件>5；不修改 shader/dispatch几何/颜色。新增 VIEW-MIPMAP 做旧F992 DLL RED与修正版 GREEN；全部旧证据按原DLL身份保留，不能重标为新DLL。
+- Mipgen delta 前 F992D48E DLL：`build-focused-final`（M9两个 smoke、RhiValidation、Player）和 `build-debug-before-mipmap` 全部退出0；profiler ON。CPU254/0；`native-delivery-debug/gbv` 各69检查/19GPU/0 error，`final-view-gbv` 266检查/4GPU/3真实Fence/8线程各1024hits、counter32轮有界与native退休通过。
+- `final-functional-suite.json` 共11项同F992D48E DLL生产GBV退出0/errors0。Texture integration1769与CPU593、RG4帧/Resize8帧零数值误差、Worker8轮3584GPU words、ImGui432pixels/3platform visits、Bindless8textures、dynamic49、BASE-01及FramePool12全部通过。实际Editor/严格黄金图与最终汇总尚待完成，不先写PASSED。
+- 公共 ResourceView/TextureView/BufferView 分离物理资源与访问解释；Texture/Buffer backend converter/cache 使用完整 Equal、device/registry/native 身份并发互斥。旧 main/具体 View 复用 canonical cache；旧 index 与裸 ImGui handle 仅保留兼容桥。
+- Swapchain 使用同一 cache 借用 Context 所有的外部 RTV descriptor，ResizeBuffers 前清空 cache 释放 backbuffer COM 引用；没有新增独立 swapchain descriptor owner。
+- build-debug-01 因 D3DTextureView.cpp 将 tuple 当 pair 的 first/second 编译失败，已用 structured binding 修复；原日志/exit 保留。build-debug-02 完整构建通过，但其后追加 counter slot generation 与严格 native 校验，不作为最终 DLL 验收。
+- 独立 MSVC 首次命令 /Fo 引号错误保留；修正后公共类型编译成功，253 项中 capability fixture 漏 texture_2d 位失败 1 项。补 fixture 位后 253/0 通过，不放宽生产能力限制。最终测试增加 View generation 反例，后续以最终 CPU log 为准。
+- Counter 重建审查发现同 desc 保存全部历史 native 版本会增长；已改为原 slot generation 刷新，旧借用 handle 失效，已录制版本仍由 M1 lease/native retain 保护。验证增加 32 次重建、缓存数量恒定与旧 GPU payload 独立 oracle。
+- RhiValidation.exe 自编译 DescriptorManager.cpp，用于独立 allocator 测试；integration 不得访问 exe 本地未初始化的 D3DDescriptorMgr::Get。已使用现有 D3DContext::ValidationDescriptorAllocator 接缝，所有 pressure/ReleaseSpace 操作指向实际 Engine-owned allocator，未初始化第二个 manager。
+- 第一轮生产 integration GBV 261 项/4 GPU oracle/3 Fence 重建、32 次 counter 刷新及三个 native witness 退休通过；其后只在 fixture output 使用独立 StateId 范围，避免 exe/DLL inline ID 源的潜在碰撞，并增加旧 selector 边界断言，最终须重编复验。
+- 最终交叉审查将四类 legacy texture BindImpl/TargetCPUHandle(index) 收敛到 cache 的精确 mip/layer/aspect 实现；cache handle 增加非 owning O(1) 索引，唯一所有权仍为 entry。旧 CalculateViewIndex 以 u64 计算并拒绝跨 10000 分区、main SRV 9999、非法 mip/face，不再 u16 静默覆盖。大范围旧 selector 使用者须切新 API，M15 再删除旧 ABI。
+- focused-03 因 fixture 调用私有 FlushResourceBarriers 编译失败；RequireState 自身已完成批次刷新，已移除重复调用，不扩大生产 API。focused-04 post-build 复制 DLL 遭并行 native 测试占用失败，改为串行后 focused-05（含 Player）通过；原失败保留，后续构建/运行不重叠共享二进制。
+
+### M8 已关闭 Checklist
 
 - [x] T8.1：创建、usage/memory、默认 view、counter、上传和回读审计；见 `buffer-creation-map.md`，发现 dormant legacy UAV 位、异步栈捕获、Map 后读取、frame-age pool 复用与 DrawIndexed ABI 顺序问题。
 - [x] T8.2：公共 u64 `RHI::BufferDesc` 与 limits/range/canonical key，DX12 factory；MSVC/clang 独立纯类型各222 checks通过。生产接线尚待最终编译/GPU验证。
@@ -208,6 +241,13 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 
 ## Decision Log
 
+- D074（M9，2026-11-01）：VIEW-01..12 的适用关键正确性、Debug/Player编译、native Debug/GBV、11项生产GBV与最终View/mipgen增量、实际Editor/严格M0黄金图/9文件恢复全部通过，summary无失败；M9 PASSED。性能完整矩阵未运行，原FAIL/阈值按D036保留；原mipgen floor调度与初始化异常清理边界按D073/Known Follow-ups保留。只关闭M9，不开始M10。
+- D068（M9，2026-11-01）：本轮用户重新授权实施，当前阶段从已通过 M8 推进到 M9，但不进入 M10。按关键正确性验收，不运行完整性能矩阵；D036 继续有效。
+- D069（M9，2026-11-01）：ViewHandle 是资源自身 cache 的借用身份，包含 device、registry index/generation、native version 和 cache index。复用 Registry/M1 descriptor/Fence，不增加第二套资源 owner/全局 registry。默认范围由显式 helper 构造，不在新 ViewDesc 引入 -1/9999 sentinel。
+- D070（M9，2026-11-01）：CpuUpload immutable 版本不得被共享 cache 静默重定向。公开 ViewHandle 固定精确 native version，版本不一致拒绝；旧动态 binding 通过同一 converter 创建临时 staging descriptor，复制进既有 M1 recording 后释放 staging，native resource 保留到命令完成，避免永久缓存逐命令版本。
+- D071（M9，2026-11-01）：外部 counter 重建后首次同 desc 请求原位刷新 cache entry，ViewHandle 增加 view generation；旧 handle 失效而已经录制的 descriptor/native 保持到 Fence，避免历史 counter 版本无界累积。显式 Upload View 在命令尚未选择其他版本时绑定创建期 snapshot；已选择不同版本时拒绝，不自动跟随 SetData。
+- D072（M9，2026-11-01）：旧 selector 必须拒绝跨类型分区/保留主View编号，不能以u16截断；无效 mip 用于 mipgen 未活跃 binding 的历史做法在 caller adapter 修正，不放松新 ViewDesc 或 selector 边界。legacy binding 统一按实际 cached ViewDesc 精确转换状态；热路径handle查找使用cache内部非owning索引。
+- D073（M9，2026-11-01）：Mipgen本轮只修合法View绑定。现有 floor dispatch 使128³/32³第二批及小纹理若干尾mip零派发，不修改原算法/采样质量；focused oracle只对实际派发生成的mip验收，其余显式标NOT_NUMERICALLY_VALIDATED，后续独立解决，不宣称完整 mipgen 算法正确。
 - 2026-11-01 D061–D066：M8关键正确性门禁、legacy有效用途、独立counter/AS、Readback lease、command-local版本和Constant frame-slot复用；详细依据与取舍见上方M8实施记录。
 - D060（M7，2026-11-01）：TEX-01..10与适用功能/Debug/Player/旧资产采样、16轮严格M0黄金图、8实际Editor画面、真实RenderThread 12连续DXR/Compute帧及9文件恢复全部通过；严格汇总验证源/实际DLL与分版本证据。13项纯性能FAIL按D036延期，原冻结门限/失败/环境限制保留。M7 PASSED，本轮停止，不启动M8。
 
@@ -696,7 +736,16 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-本轮止于M8 PASSED，M9保持TODO；整个M0–M15计划仍在active目录。
+本轮止于 M9 PASSED，M10 保持 TODO；整个 M0–M15 计划仍在 active 目录。
+
+1. 下一次实施指令才读取 README → 本 progress → M10 及明确依赖，只执行 M10；本轮未读取或实施 M10。
+2. 无新代码/失败不重跑 M9。最终依据：validation-summary、delivery-manifest、final-functional-suite、native-mipmap-*、delta-view-gbv、mipmap-{red,green}-gbv、editor-delivery-3d、final-workspace-restoration；保留F992矩阵与54577增量的DLL边界。
+3. 生产回退边界为 `33ae30b9`，需要回退时revert该提交，保护后续/用户工作、验收文档与原证据，不以早期Editor失败代替最终结果。
+4. M10继续保留View的borrowed身份、精确native snapshot、counter slot generation与M1 Fence；旧selector裸index留M15清理。D036旧性能FAIL/门限、10个未派发mip与SDK/Player运行边界原样保留。
+
+### M8 原交接（历史）
+
+以下是 M8 关闭时的原交接，只用于证据定位，不覆盖本轮 M9 的 Current Milestone。
 
 1. 下一次实施指令才读取README→本progress→M9及明确依赖，只做M9；本轮没有读取或实施M9。
 2. 无新代码/失败不重跑M8。M8证据根与validation-summary、delivery-manifest、final-functional-suite、delta-dynamic-gbv、editor-3d-critical为最终依据，保留九项F5A1C217与最终8796B637一行生产delta的版本边界。
@@ -712,6 +761,11 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Known Follow-ups
 
+- M9 发现的既有 mipgen 调度边界：3D128/32 的第二批及3D8/2D8的小尾链使用 floor(size/8) 导致零 dispatch；本轮仅修复非法 View 绑定，未修改此生成算法。VIEW-MIPMAP 明确不把10个未派发尾mip记为数值生成通过，后续单独处理。
+- Editor 初始化异常清理：本轮首失败在 CommonRenderPipeline 抛异常后的 ResourceMgr/Material 析构碰到 AssetRegistry listener mutex AV；本阶段未改变该资产生命周期顺序，也未独立给旧版注入初始化失败证明基线。修复成功后正常启动/关闭仍须通过，保留异常路径供资产/runtime专项定位。
+- M9 性能（D036）：本轮只做关键正确性验证，不运行完整四组 16 轮性能矩阵；既有冻结门限、历史 FAIL、冷启动与环境可比性限制继续有效。单次 Editor profile 只能作为原始采样，不宣称性能比较通过。
+- M9 兼容边界：旧 Texture selector 的每类型 10000 分区与 main SRV 9999 保留为 ABI adapter，越界现在明确拒绝；大范围访问走结构化 View API，M15 再删旧编号。ReleaseView 只移除旧 alias，canonical entries 随 native 重建/owner 销毁清理，没有逐 View eviction；不把有意存活的不同 View cache entries 称作泄漏修复。
+- M9 验证边界：GPU oracle 验证指定范围、plane、counter、版本及 Fence；不代表全部 DXR 场景/SDK 专用集成画质。FSR/Streamline/OIDN/PIX/RenderDoc 专用集成与 Player 独立运行没有在本轮单独验收。既有 Type/Material allocator 警告继续保留，不据 View witness 退休声称全引擎无泄漏。
 - M8性能：D061本轮不重跑完整四组16轮比较；原M7及前期冻结门限、13项FAIL、首帧长等待和环境限制继续保留，不能把单次功能Editor采样作为性能比较通过。CpuUpload immutable版本的分配/CPU shadow成本需后续统一采样优化，不能回退为共享native rename或削弱Fence正确性。
 - M8兼容边界：Render::BufferDesc仍拥有默认views，pool key保留规范化后的view字段；M9再迁移完整BufferView/cache，M10处理绑定。不整除4的typed/structured物理size不发布raw bindless别名（index=-1），不静默截尾；支持格式仍由实际设备检查。
 - M8范围：新版physical大小为u64；旧DTO、Vertex/Index native view及SetData前端字节范围仍有显式u32限制，溢出拒绝而不截断。AS build/SDK共享缓冲保留专用native入口，普通factory AS不可通用copy。Player只编译，专用SDK与全部DXR场景未独立重跑。
@@ -760,6 +814,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
+**M9 PASSED（D074/D036）**：`33ae30b9`落地公共Texture/Buffer ViewDesc、严格验证/转换、完整Equal缓存、代数失效与现有Fence/owner，旧绑定收敛到精确View范围，counter重建原槽有界，Swapchain导入RTV与mipgen未活跃槽兼容修复。CPU254、最终native各69/19GPU、View266/4GPU/3Fence、mipgen81/2445094texels、11项生产GBV分版本证据、Debug/Player、实际Editor严格M0黄金图与9文件恢复通过。最终54577 DLL、原F992矩阵边界完整；性能D036及既有mipgen调度/异常清理边界保留，未进入M10。
+
 **M8 PASSED（D061/D067/D036）**：实现`b4c540ff`统一物理BufferDesc/Memory、DX12创建与兼容默认views，修复Readback栈/Map/lease/Fence、Upload版本选择/并行、ConstPool slot复用、DrawIndexed ABI及动态重建/连续pending Resize。CPU222/119、native各2136/160GPU、九项生产GBV与最终动态49、最终Debug/Player、单次严格M0 3D黄金图、实际前台截图与9文件恢复通过。最终8796B637 DLL、九项F5A1C217与一行delta明确，summary PASSED。性能未作完整比较，原FAIL/门限保留；未进入M9。
 
 **M7 PASSED（D060 / D036）**：32cf7973统一公共物理TextureDesc、factory、RG relative/Attachment边界与canonical物理池/Fence；dab927ab关闭CPU raw BC入口；8ad14a75修正实际截图时前台核验。Debug/Player编译、336纯类型、native各269/92GPU、13项生产GBV与593/60增量、16轮严格M0黄金图、8真实Editor与6native显示、真实RenderThread 12连续DXR/Compute及9文件恢复通过。13项性能FAIL按D036延期，原阈值、失败及环境限制保留；未进入M8。最终07F31C DLL与分版本证据完整，生产回退边界为dab→32cf，验证脚本可独立保留。
@@ -790,6 +846,8 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 回退边界：本次实现提交 `9b614a91`，其父版本 `8e4bdc4e491fbab6b566046e80509ee733279370` 为原源码基线；后续如需回退应按提交 revert 并保留其他工作。
 
 ## Resume Protocol
+
+本轮 M9 PASSED（实现33ae30b9，D074/D036，最终54577 DLL）。本轮已停止，下一次新实施指令才按 README → 本 progress → M10 → 明确依赖恢复；无新增代码/失败不重跑已关闭M9。以本轮Next Step和最终summary/manifest为证据，不能将F992矩阵重标为最终DLL。以下M8/M7为已关闭历史记录。
 
 读取README→本progress确认M8 PASSED（b4c540ff，D061/D067/D036）；本轮停止，M9仍TODO，下一次实施才读取M9。M8最终证据根、版本边界和回退点见上方Next Step。以下M7证据说明仅作历史基线：
 M7证据根F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/。validation-summary.json、delivery-manifest.json、native-delivery-*、final-functional-suite.json、cpu-raw-{red,green}-gbv、legacy-sampler-final、formal-presented/、editor-runtime/dxr-state-session/numeric_analysis.json与final-restoration-check/final-runtime-state为最终依据。

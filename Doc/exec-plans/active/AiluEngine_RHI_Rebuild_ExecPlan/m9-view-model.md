@@ -1,6 +1,6 @@
 # M9 — TextureView / BufferView / Subresource Identity
 
-> 状态：TODO | 前置门禁：M8 PASSED | 当前文件只供 M9 执行 | 2026-10-31 计划，未运行验证
+> 状态：PASSED（D074/D036）| 前置门禁：M8 PASSED（bad91cb5）| 实现：33ae30b9 | 2026-11-01，真实验证见 progress.md
 
 ## Purpose
 
@@ -36,6 +36,8 @@ View 决定访问方式/格式/范围，不依赖魔法编号；资源重建后�
 ## Relevant Files
 
 `Render/Texture.h`、`Render/Buffer.h`、`Render/GpuResource.h`、`RHI/DX12/{D3DTexture.h,D3DBuffer.h,DescriptorManager.h}`及 `.cpp`，`contracts/{format-contract.md,resource-view-contract.md}`。
+
+本轮调用关系和 ownership 审计见 `view-callsite-audit.md`；新增公共 `RHI/Types/{ResourceView,TextureView,BufferView}.h`，DX12 转换/cache 继续位于 backend。
 
 ## Milestones / Current Milestone
 
@@ -82,9 +84,9 @@ View 决定访问方式/格式/范围，不依赖魔法编号；资源重建后�
 
 ## Acceptance Criteria
 
-- [ ] 12 个 VIEW 用例全通过，含 Deferred/Fence 与 RHI Validation。
-- [ ] View API 结构化并缓存，GetView 旧入口只作为 Adapter。
-- [ ] RenderGraph/Material/Compute/ImGui 的资源视图功能 A/B 不回归。
+- [x] 12 个 VIEW 用例通过：CPU254、最终native Debug/GBV各69/19GPU、完整View integration266/4GPU/3真实Fence；counter32轮有界与8线程重复请求验证。
+- [x] View API 结构化并缓存，旧CreateView/GetView/selector只保留兼容alias，binding与attachment状态按cached ViewDesc精确范围处理；旧ABI越界明确拒绝。
+- [x] RenderGraph/Material/Compute/ImGui关键回归通过；11项生产GBV的F992 DLL与最终54577 DLL增量分版本记录。最终mipgen81检查、单次实际Editor/严格M0黄金图与恢复通过，不把旧失败或性能延期重标为PASS。
 
 ## Progress
 
@@ -102,10 +104,18 @@ M9 不要求单独创建每一个“逻辑 View 对象”都走 C++ 虚类，统
 
 M10 统一 Layout/Set/Bindless，M15 才删除旧 View index。
 
+旧mipgen的floor dispatch存在10个未派发尾mip，本阶段仅修未活跃槽的非法View绑定；未声称尾链生成算法通过。
+性能完整矩阵未跑，D036原门限/FAIL/环境限制保留；SDK专用集成和Player独立运行未额外验收。初始化抛异常后的资产清理崩溃另记progress。
+
 ## Outcomes
 
-此文档编写时**未实施代码、未跑测试**。阶段结束后由执行者在 `progress.md` 填写实测 Outcome、回退策略与后续影响。
+M9按关键正确性验收关闭，实现与回退边界`33ae30b9`；最终Engine54577AEB。证据根为
+`F:/AiluEngine/TestArtifacts/RHI_Rebuild/M9/2026-11-01/`，以validation-summary.json与delivery-manifest.json为准。
+其中11项矩阵F992D48E与最终mipgen修复增量分开记录；旧DLL RED、最终native/完整View/Fence/mipgen GBV、实际Editor/M0黄金与9文件恢复通过。
+本轮停止，没有实施M10，整个计划继续保留active。
 
 ## Resume Protocol
 
 `README.md → progress.md → 本文件 → 本文件引用的 contracts → 相关源码`；只执行 `progress.md` 的下一未完成 T9.x。所有 Acceptance Criteria 满足后将 M9 标记 PASSED，才允许进入 M10。
+
+本轮上述门禁已通过，M9无未完成T9.x；无新增代码/失败不重跑。下一次明确实施指令才读取M10，优先遵循progress.md最新Next Step。
