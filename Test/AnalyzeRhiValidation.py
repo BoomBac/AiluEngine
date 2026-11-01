@@ -117,6 +117,105 @@ def AnalyzeBaseline(directory, result):
 
 def Analyze(directory):
     result = json.loads((directory / "result.json").read_text())
+    if result["case_id"] == "TEXTURE-CPU":
+        summary = json.loads((directory / "texture-cpu-summary.json").read_text())
+        rows = list(csv.DictReader((directory / "texture-cpu-readback.csv").open()))
+        failures = []
+        expected = {("volume-single", 0): (3, 9, 5, 540)}
+        for mip in range(4):
+            width, height, depth = max(1, 3 >> mip), max(1, 9 >> mip), max(1, 5 >> mip)
+            expected["volume-full", mip] = width, height, depth, width * height * depth * 4
+        for face in range(6):
+            for mip in range(3):
+                width = 4 >> mip
+                expected["cube", face * 3 + mip] = width, width, 1, width * width * 4
+        expected["artifact-partial", 0] = 8, 8, 1, 256
+        expected["artifact-partial", 1] = 4, 4, 1, 64
+        if result["status"] != "PASS" or result["validation"]["errors"] or summary["status"] != "PASS":
+            failures.append("Runtime or D3D12 validation failed")
+        if (summary["color_formats"] != 10 or summary["rejections"] < 57 or summary["checks"] < 550
+                or summary["volume_mips"] != 5 or summary["cube_subresources"] != 18 or summary["partial_artifact_mips"] != 2):
+            failures.append("Missing CPU channel/boundary rejection, non-cubic volume, cube face or exact partial-mip coverage")
+        if len(rows) != len(expected) or {(row["kind"], int(row["subresource"])) for row in rows} != set(expected):
+            failures.append("Missing, duplicated or unexpected independently checked GPU subresources")
+        previous_fence = 0
+        placed_end = 0
+        previous_kind = None
+        for row in rows:
+            key = row["kind"], int(row["subresource"])
+            dimensions = tuple(int(row[field]) for field in ("width", "height", "depth", "bytes"))
+            if row["result"] != "PASS" or expected.get(key) != dimensions:
+                failures.append(f"{key}: original dimensions/bytes or independent payload comparison differs")
+            submitted, completed = int(row["submitted"]), int(row["completed"])
+            if submitted < previous_fence or submitted <= 0 or completed < submitted:
+                failures.append(f"{key}: payload was not submitted and complete before mapping")
+            if row["kind"] != previous_kind:
+                if submitted <= previous_fence:
+                    failures.append(f"{key}: separate resource readback did not advance the submission fence")
+                placed_end = 0
+            offset, row_pitch = int(row["placed_offset"]), int(row["row_pitch"])
+            if offset < placed_end or offset % 512 != 0 or row_pitch % 256 != 0 or row_pitch < dimensions[0] * 4:
+                failures.append(f"{key}: backend placed footprint overlaps or violates row/subresource alignment")
+            placed_end = offset + row_pitch * dimensions[1] * dimensions[2]
+            previous_fence, previous_kind = submitted, row["kind"]
+        analysis = dict(case_id="TEXTURE-CPU", status="FAIL" if failures else "PASS", checks=summary["checks"],
+                        color_formats=summary["color_formats"], rejections=summary["rejections"], subresources=len(rows),
+                        independent_payload_bytes=sum(value[3] for value in expected.values()), failures=failures)
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 1 if failures else 0
+    if result["case_id"] == "TEXTURE-INTEGRATION":
+        summary = json.loads((directory / "texture-integration-summary.json").read_text())
+        rows = list(csv.DictReader((directory / "texture-integration-observations.csv").open()))
+        failures = []
+        expected_sizes = ((63, 33), (127, 65), (63, 33))
+        expected_pixels = sum(((width + 1) // 2) * ((height + 3) // 4) + 5 * 3 for width, height in expected_sizes)
+        if result["status"] != "PASS" or result["validation"]["errors"] or summary["status"] != "PASS":
+            failures.append("Runtime or D3D12 validation failed")
+        if (len(rows) != 3 or summary["resize_frames"] != 3 or summary["external_import_frames"] != 3
+                or summary["swapchain_import_frames"] != 3 or summary["checks"] <= expected_pixels):
+            failures.append("Missing resize/import frames, adapter assertions or complete per-pixel float4 checks")
+        if summary.get("readback") != "all float4 pixels match independent clear oracle":
+            failures.append("Missing full-image independent clear/readback oracle")
+        previous_submitted = previous_completed = 0
+        for index, row in enumerate(rows):
+            width, height = int(row["viewport_width"]), int(row["viewport_height"])
+            relative = int(row["relative_width"]), int(row["relative_height"])
+            if (index >= len(expected_sizes) or int(row["iteration"]) != index or (width, height) != expected_sizes[index]
+                    or relative != ((width + 1) // 2, (height + 3) // 4)):
+                failures.append(f"Frame {index}: viewport, iteration or relative ceil dimensions mismatch")
+            transient_id, external_id = int(row["transient_id"]), int(row["external_id"])
+            if transient_id <= 0 or external_id <= 0 or transient_id == external_id:
+                failures.append(f"Frame {index}: external owner and active transient allocation alias")
+            submitted, completed = int(row["submitted"]), int(row["completed"])
+            if submitted <= previous_submitted or submitted <= previous_completed or completed < submitted:
+                failures.append(f"Frame {index}: submitted/completed Fence sequence is invalid")
+            previous_submitted, previous_completed = submitted, completed
+        analysis = dict(case_id="TEXTURE-INTEGRATION", status="FAIL" if failures else "PASS", checks=summary["checks"],
+                        resize_frames=len(rows), float4_pixels_checked=expected_pixels,
+                        import_assertion="external owner/native identity survives EndFrame; swapchain owner requests PRESENT",
+                        state_validation="D3D12 debug/GBV errors in runtime result; no direct native state introspection", failures=failures)
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 1 if failures else 0
+    if result["case_id"] == "TEXTURE-POOL":
+        summary = json.loads((directory / "texture-pool-summary.json").read_text())
+        failures = []
+        if result["status"] != "PASS" or result["validation"]["errors"] or summary["status"] != "PASS":
+            failures.append("Runtime or D3D12 validation failed")
+        if summary["checks"] < 40 or summary["forced_hash"] != 17:
+            failures.append("Missing collision, expansion, attachment or lease checks")
+        if (summary["collision_first"] == summary["collision_second"] or summary["attachment_reused"] <= 0
+                or summary["frame"] <= 0):
+            failures.append("Physical collision identities or reused attachment are invalid")
+        if not 0 <= summary["blocked_completed"] < summary["submitted"] <= summary["completed"]:
+            failures.append("Missing incomplete-to-completed production fence interval")
+        analysis = dict(case_id="TEXTURE-POOL", status="FAIL" if failures else "PASS", checks=summary["checks"],
+                        submitted=summary["submitted"], blocked_completed=summary["blocked_completed"], completed=summary["completed"],
+                        failures=failures)
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 1 if failures else 0
     if result["case_id"] == "FORMAT-LEGACY":
         rows = list(csv.DictReader((directory / "legacy-format-gpu.csv").open()))
         failures = []

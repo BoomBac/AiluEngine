@@ -1,4 +1,6 @@
 #include "Render/Texture.h"
+#include "Render/LegacyTexture.h"
+#include "Render/GraphicsContext.h"
 #include "Framework/Common/Application.h"
 #include "Assets/Asset.h"
 #include "Framework/Parser/AssetParser.h"
@@ -73,6 +75,41 @@ namespace Ailu::Render
             T value{};
             memcpy(&value, data, sizeof(T));
             return value;
+        }
+
+        // CPU color editing stores encoded channel values. sRGB transfer is a sampling/read operation, not an implicit write conversion.
+        void EncodeTexturePixel(EALGFormat format, const Color &color, u8 *pixel_data)
+        {
+            u32 channels = 0;
+            bool floating_point = false, bgra = false;
+            switch (format)
+            {
+            case EALGFormat::kALGFormatR8_UNORM: channels = 1; break;
+            case EALGFormat::kALGFormatR8G8_UNORM: channels = 2; break;
+            case EALGFormat::kALGFormatR8G8B8A8_UNORM:
+            case EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB: channels = 4; break;
+            case EALGFormat::kALGFormatB8G8R8A8_UNORM:
+            case EALGFormat::kALGFormatB8G8R8A8_UNORM_SRGB: channels = 4; bgra = true; break;
+            case EALGFormat::kALGFormatR32_FLOAT: channels = 1; floating_point = true; break;
+            case EALGFormat::kALGFormatR32G32_FLOAT: channels = 2; floating_point = true; break;
+            case EALGFormat::kALGFormatR32G32B32_FLOAT: channels = 3; floating_point = true; break;
+            case EALGFormat::kALGFormatR32G32B32A32_FLOAT: channels = 4; floating_point = true; break;
+            default: throw std::invalid_argument("CPU SetPixel supports only R/RG/RGBA/BGRA 8-bit UNORM and R/RG/RGB/RGBA 32-bit float formats");
+            }
+            if (floating_point)
+            {
+                memcpy(pixel_data, color.Data(), channels * sizeof(float));
+                return;
+            }
+            u8 encoded[4]{};
+            for (u32 channel = 0; channel < channels; ++channel)
+            {
+                const auto source_channel = bgra && channel < 3 ? 2u - channel : channel;
+                const float value = color.Data()[source_channel];
+                if (!std::isfinite(value)) throw std::invalid_argument("CPU UNORM SetPixel requires finite channel values");
+                encoded[channel] = static_cast<u8>(std::clamp(value, 0.f, 1.f) * 255.f + .5f);
+            }
+            memcpy(pixel_data, encoded, channels);
         }
 
         bool DecodeTexture2DPixel(const Texture2D &texture, const u8 *pixel_data, Color &color)
@@ -263,9 +300,9 @@ namespace Ailu::Render
     {
         while (mip--)
         {
-            w >>= 1;
-            h >>= 1;
-            d >>= 1;
+            w = std::max<u16>(1u, w >> 1);
+            h = std::max<u16>(1u, h >> 1);
+            d = std::max<u16>(1u, d >> 1);
         }
         return std::make_tuple(w, h, d);
     }
@@ -390,6 +427,7 @@ namespace Ailu::Render
 
     void Texture2D::Construct(const TextureDesc &initializer)
     {
+        if (initializer._width > 16384 || initializer._height > 16384) throw std::invalid_argument("Texture2D extent exceeds device limits");
         _width = std::max<u16>(1u, initializer._width);
         _height = std::max<u16>(1u, initializer._height);
         _pixel_format = initializer._format;
@@ -504,12 +542,12 @@ namespace Ailu::Render
 
     void Texture2D::SetPixel(u16 x, u16 y, Color color, u16 mipmap)
     {
-        if (!IsValidMipmap(mipmap) || !Texture::IsValidSize(_width, _height, mipmap, x, y))
-            return;
-        _is_data_filled[mipmap] = true;
+        if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr)
+            throw std::out_of_range("Texture2D SetPixel mip is outside available CPU pixel data");
         auto [w, h] = CalculateMipSize(_width, _height, mipmap);
-        u16 row_pixel_size = w * _pixel_size;
-        memcpy(_pixel_data[mipmap] + _pixel_size * x + row_pixel_size * y, color.Data(), sizeof(Color));
+        if (x >= w || y >= h) throw std::out_of_range("Texture2D SetPixel coordinates exceed the mip extent");
+        EncodeTexturePixel(_pixel_format, color, _pixel_data[mipmap] + (static_cast<u64>(y) * w + x) * _pixel_size);
+        _is_data_filled[mipmap] = true;
     }
 
     void Texture2D::SetPixel32(u16 x, u16 y, Color32 color, u16 mipmap)
@@ -533,7 +571,29 @@ namespace Ailu::Render
 
     void Texture2D::SetImportedPixelData(Vector<u8> pixel_data, Vector<TextureSubresourceData> subresources)
     {
-        AL_ASSERT(subresources.size() == _mipmap_count);
+        if (UploadRevision() != 0) throw std::invalid_argument("Imported texture layout must be set before the first GPU upload");
+        if (subresources.empty() || subresources.size() > MaxMipmapCount(_width, _height))
+            throw std::invalid_argument("Imported texture requires an explicit nonempty mip chain within the full extent");
+        RHI::EPixelFormat format;
+        if (RHI::ToPixelFormat(_pixel_format, format) != RHI::EFormatStatus::kSuccess)
+            throw std::invalid_argument("Imported texture pixel format is unsupported");
+        u64 imported_size = 0;
+        for (u16 mip = 0; mip < subresources.size(); ++mip)
+        {
+            const auto &subresource = subresources[mip];
+            const auto [width, height] = CalculateMipSize(_width, _height, mip);
+            RHI::FormatFootprint footprint;
+            if (RHI::CalculateFormatFootprint(format, width, height, 1, footprint) != RHI::EFormatStatus::kSuccess ||
+                subresource._size != footprint._total_bytes || subresource._offset > pixel_data.size() ||
+                subresource._size > pixel_data.size() - subresource._offset)
+                throw std::invalid_argument("Imported texture mip byte footprint or data range is invalid");
+            imported_size += footprint._total_bytes;
+        }
+        const auto mip_count = static_cast<u16>(subresources.size());
+        for (size_t mip = mip_count; mip < _pixel_data.size(); ++mip) AL_FREE(_pixel_data[mip]);
+        _pixel_data.resize(mip_count, nullptr);
+        _mipmap_count = mip_count;
+        _mem_size = imported_size;
         _imported_pixel_data = std::move(pixel_data);
         _imported_subresources = std::move(subresources);
         _is_data_filled.assign(_mipmap_count, true);
@@ -608,16 +668,19 @@ namespace Ailu::Render
 
     Ptr CubeMap::GetPixelData(ECubemapFace face, u16 mipmap)
     {
-        return Ptr();
+        const auto face_index = static_cast<u32>(face);
+        if (face_index < 1 || face_index > 6 || mipmap >= _mipmap_count) return nullptr;
+        const auto index = (face_index - 1u) * _mipmap_count + mipmap;
+        return index < _pixel_data.size() ? _pixel_data[index] : nullptr;
     }
 
     void CubeMap::SetPixel(ECubemapFace face, u16 x, u16 y, Color color, u16 mipmap)
     {
-        if (!IsValidMipmap(mipmap) || !Texture::IsValidSize(_width, _width, mipmap, x, y))
-            return;
-        u16 row_pixel_size = std::get<0>(Texture::CalculateMipSize(_width, _width, mipmap)) * _pixel_size;
-        u16 face_index = static_cast<u16>(face) - 1;
-        memcpy(_pixel_data[face_index * _mipmap_count + mipmap] + _pixel_size * x + row_pixel_size * y, color.Data(), sizeof(Color));
+        auto *pixel_data = static_cast<u8 *>(GetPixelData(face, mipmap));
+        if (pixel_data == nullptr) throw std::out_of_range("CubeMap SetPixel face or mip is outside available CPU pixel data");
+        auto [w, h] = Texture::CalculateMipSize(_width, _width, mipmap);
+        if (x >= w || y >= h) throw std::out_of_range("CubeMap SetPixel coordinates exceed the mip extent");
+        EncodeTexturePixel(_pixel_format, color, pixel_data + (static_cast<u64>(y) * w + x) * _pixel_size);
     }
 
     void CubeMap::SetPixel32(ECubemapFace face, u16 x, u16 y, Color32 color, u16 mipmap)
@@ -633,10 +696,10 @@ namespace Ailu::Render
 
     void CubeMap::SetPixelData(ECubemapFace face, u8 *data, u16 mipmap, u64 offset)
     {
-        AL_ASSERT(mipmap < _mipmap_count);
+        auto *pixel_data = static_cast<u8 *>(GetPixelData(face, mipmap));
+        if (pixel_data == nullptr || data == nullptr) throw std::invalid_argument("CubeMap SetPixelData requires a valid face, mip and source");
         auto [w, h] = (Texture::CalculateMipSize(_width, _width, mipmap));
-        u16 face_index = static_cast<u16>(face) - 1;
-        memcpy(_pixel_data[face_index * _mipmap_count + mipmap], data + offset, w * h * _pixel_size);
+        memcpy(pixel_data, data + offset, static_cast<u64>(w) * h * _pixel_size);
     }
 #pragma endregion
     //-----------------------------------------------------------------------CubeMap----------------------------------------------------------------------------------
@@ -660,6 +723,8 @@ namespace Ailu::Render
     }
     Texture3D::Texture3D(const TextureDesc &initializer) : Texture()
     {
+        if (initializer._width > 2048 || initializer._height > 2048 || initializer._depth > 2048)
+            throw std::invalid_argument("Texture3D extent exceeds device limits");
         _width = std::max<u16>(1u, initializer._width);
         _height = std::max<u16>(1u, initializer._height);
         _depth = std::max<u16>(1u, initializer._depth);
@@ -675,9 +740,8 @@ namespace Ailu::Render
         _is_render_tex = false;
         for (int i = 0; i < _pixel_data.size(); i++)
         {
-            auto [w, h, d] = Texture::CalculateMipSize(_width, _width, _depth, i);
-            u64 row_size = AlignTo(w * _pixel_size,256);
-            u64 cur_mipmap_byte_size = row_size * h * d;
+            auto [w, h, d] = Texture::CalculateMipSize(_width, _height, _depth, i);
+            u64 cur_mipmap_byte_size = std::max<u64>(static_cast<u64>(w) * h * d * _pixel_size, 4u);
             _pixel_data[i] = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
             memset(_pixel_data[i], 0, cur_mipmap_byte_size);
             _mem_size += cur_mipmap_byte_size;
@@ -727,16 +791,12 @@ namespace Ailu::Render
 
     void Texture3D::SetPixel(u16 x, u16 y, u16 z, Color color, u16 mipmap)
     {
-        if (!IsValidMipmap(mipmap) || !Texture::IsValidSize(_width, _height, _depth, mipmap, x, y, z))
-            return;
-        _is_data_filled[mipmap] = true;
+        if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr)
+            throw std::out_of_range("Texture3D SetPixel mip is outside available CPU pixel data");
         auto [w, h, d] = CalculateMipSize(_width, _height, _depth, mipmap);
-        u32 row_pixel_size = w * _pixel_size;
-        u32 layer_pixel_size = row_pixel_size * h;
-        memcpy(
-                _pixel_data[mipmap] + _pixel_size * x + row_pixel_size * y + layer_pixel_size * z,
-                color.Data(),
-                sizeof(Color));
+        if (x >= w || y >= h || z >= d) throw std::out_of_range("Texture3D SetPixel coordinates exceed the mip extent");
+        EncodeTexturePixel(_pixel_format, color, _pixel_data[mipmap] + ((static_cast<u64>(z) * h + y) * w + x) * _pixel_size);
+        _is_data_filled[mipmap] = true;
     }
 
     void Texture3D::SetPixel32(u16 x, u16 y, u16 z, Color32 color, u16 mipmap)
@@ -756,20 +816,7 @@ namespace Ailu::Render
     //----------------------------------------------------------Texture3D---------------------------------------------------------------------
 
 #pragma region RenderTexture
-    static RTHash ConstructRTHash(const TextureDesc &desc)
-    {
-        RTHash rt_hash;
-        AL_ASSERT(desc._width <= 4096 && desc._height <= 4096);
-        rt_hash.Set(0, 12, desc._width);
-        rt_hash.Set(12, 12, desc._height);
-        rt_hash.Set(24, 5, static_cast<u64>(desc._format));
-        rt_hash.Set(29, 1, desc._mip_num > 1);
-        rt_hash.Set(30, 1, desc._is_random_access);
-        rt_hash.Set(31, 1, desc._is_linear);
-        rt_hash.Set(32, 2, (u64) desc._load);
-        rt_hash.Set(34, 2, (u64) desc._store);
-        return rt_hash;
-    }
+    static RTHash ConstructRTHash(const RHI::TextureDesc &desc) { return RTHash(RHI::CanonicalTextureHash(desc)); }
     //----------------------------------------------------------RenderTexture---------------------------------------------------------------------
     Ref<RenderTexture> RenderTexture::Create(u16 width, u16 height, String name, ERenderTargetFormat format, bool mipmap_chain, bool linear, bool random_access)
     {
@@ -938,12 +985,22 @@ namespace Ailu::Render
 
     RTHandle RenderTexture::GetTempRT(const TextureDesc& desc, String name)
     {
-        RTHash rt_hash = ConstructRTHash(desc);
-        auto rt = g_pRenderTexturePool->GetByIDHash(rt_hash);
+        RHI::TextureDesc physical_desc;
+        auto resource_desc = desc;
+        if (!resource_desc._is_color_target && !resource_desc._is_depth_target) resource_desc._is_color_target = true;
+        if (const char *error = ToRhiTextureDesc(resource_desc, physical_desc)) throw std::invalid_argument(error);
+        const RTHash rt_hash = ConstructRTHash(physical_desc);
+        auto rt = g_pRenderTexturePool->GetByIDHash(rt_hash, physical_desc);
         if (rt.has_value())
+        {
+            auto *texture = g_pRenderTexturePool->Get(RTHandle(rt.value()));
+            texture->SetAttachmentDesc(ToAttachmentDesc(desc));
+            texture->Readble(desc._is_readable);
+            texture->sRGB(RHI::GetFormatInfo(physical_desc._format)._is_srgb);
             return RTHandle(rt.value());
+        }
         auto new_rt = Create(desc, name);
-        return RTHandle(g_pRenderTexturePool->Add(rt_hash, std::move(new_rt)));
+        return RTHandle(g_pRenderTexturePool->Add(rt_hash, physical_desc, std::move(new_rt)));
     }
     void RenderTexture::ReleaseTempRT(RTHandle handle)
     {
@@ -953,15 +1010,23 @@ namespace Ailu::Render
 
     RenderTexture::RenderTexture(const TextureDesc &desc) : Texture()
     {
+        if (desc._dimension != ETextureDimension::kTex2D && desc._dimension != ETextureDimension::kTex2DArray &&
+            desc._dimension != ETextureDimension::kCube && desc._dimension != ETextureDimension::kCubeArray)
+            throw std::invalid_argument("Legacy RenderTexture views require 2D, array or cube resources");
+        if (desc._width > 16384 || desc._height > 16384) throw std::invalid_argument("RenderTexture extent exceeds device limits");
+        if ((desc._dimension == ETextureDimension::kTex2DArray || desc._dimension == ETextureDimension::kCubeArray) && desc._array_size == 0)
+            throw std::invalid_argument("RenderTexture arrays require a nonzero layer/cube count");
         _width = std::max<u16>(1u, desc._width);
         _height = std::max<u16>(1u, desc._height);
         _depth = std::max<u16>(1u, desc._depth);
         _pixel_format = desc._format;
         _dimension = desc._dimension;
         _slice_num = desc._array_size;
-        _mipmap_count = desc._mip_num;
+        _mipmap_count = desc._dimension == ETextureDimension::kCubeArray ? 1u : std::max<u16>(1u, desc._mip_num);
         _is_readble = desc._is_readable;
-        _is_srgb = _pixel_format == EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB;
+        RHI::EPixelFormat physical_format = RHI::EPixelFormat::kUnknown;
+        RHI::ToPixelFormat(_pixel_format, physical_format);
+        _is_srgb = RHI::GetFormatInfo(physical_format)._is_srgb;
         _pixel_size = GetPixelByteSize(_pixel_format);
         _is_random_access = desc._is_random_access;
         _texel_size = Vector4f(1.0f / _width, 1.0f / _height, (f32) _width, (f32) _height);
@@ -1060,34 +1125,36 @@ namespace Ailu::Render
     }
 
     //----------------------------------------------------------RenderTexturePool---------------------------------------------------------------------
-    u32 RenderTexturePool::Add(RTHash hash, Ref<RenderTexture> rt)
+    u32 RenderTexturePool::Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt)
     {
         std::lock_guard lock(_mutex);
         auto id = rt->ID();
-        RTInfo info;
+        RTInfo info{};
         info._is_available = false;
         info._last_access_frame_count = Application::Application::Get().GetFrameCount();
         info._id = id;
         info._rt = rt;
+        info._desc = RHI::NormalizeTextureDesc(desc);
         //先设置为当前+1，防止该纹理未使用从而其fence value一致保持较大的默认值而无法被复用。
         //info._rt->SetFenceValue(g_pGfxContext->GetFenceValueGPU() + 1);
         auto it = _pool.emplace(std::make_pair(hash, std::move(info)));
-        _lut_pool.emplace(std::make_pair(id, it));
+        _lut_pool.emplace(std::make_pair(id, &it->second));
         if (_pool.size() > 100)
-            LOG_DEBUG("Expand rt pool to {} with texture {} at frame {}", _pool.size(), _lut_pool[id]->second._rt->Name(), Application::Application::Get().GetFrameCount());
+            LOG_DEBUG("Expand rt pool to {} with texture {} at frame {}", _pool.size(), _lut_pool[id]->_rt->Name(), Application::Application::Get().GetFrameCount());
         return id;
     }
-    std::optional<u32> RenderTexturePool::GetByIDHash(RTHash hash)
+    std::optional<u32> RenderTexturePool::GetByIDHash(RTHash hash, const RHI::TextureDesc &desc)
     {
         std::lock_guard lock(_mutex);
         auto range = _pool.equal_range(hash);
         for (auto it = range.first; it != range.second; ++it)
         {
             auto &info = it->second;
-            if (info._is_available)
+            if (info._is_available && RHI::CanonicalTextureEqual(info._desc, desc))
             {
                 if (info._rt != nullptr)
                 {
+                    if (!IsComplete(info)) continue;
                     it->second._is_available = false;
                     it->second._last_access_frame_count = Application::Application::Get().GetFrameCount();
                     return it->second._id;
@@ -1096,20 +1163,40 @@ namespace Ailu::Render
         }
         return {};
     }
+    bool RenderTexturePool::IsComplete(RTInfo &info)
+    {
+        auto &context = GraphicsContext::Get();
+        // Release can precede the frame's final submission. Capture that fence only after EndFrame drains its packets.
+        if (info._pending_fence)
+        {
+            if (context.GetFrameCount() <= info._released_frame) return false;
+            info._fence_value = context.GetFenceValueCPU();
+            info._pending_fence = false;
+        }
+        return context.GetFenceValueGPU() >= info._fence_value;
+    }
     void RenderTexturePool::ReleaseRT(RTHandle handle)
     {
         std::lock_guard lock(_mutex);
         auto it = _lut_pool.find(handle._id);
         if (it == _lut_pool.end())
             return;
-        it->second->second._is_available = true;
+        auto &info = *it->second;
+        if (info._is_available) return;
+        info._is_available = true;
+        info._released_frame = GraphicsContext::Get().GetFrameCount();
+        info._pending_fence = true;
     }
     void RenderTexturePool::RelesaeUnusedRT()
     {
         std::lock_guard lock(_mutex);
         for (auto it = _pool.begin(); it != _pool.end(); it++)
         {
-            it->second._is_available = true;
+            auto &info = it->second;
+            if (info._is_available) continue;
+            info._is_available = true;
+            info._released_frame = GraphicsContext::Get().GetFrameCount();
+            info._pending_fence = true;
         }
     }
     void RenderTexturePool::TryCleanUp()
@@ -1119,7 +1206,7 @@ namespace Ailu::Render
         u32 released_rt_num = 0;
         for (auto it = _pool.begin(); it != _pool.end();)
         {
-            if (!it->second._is_available || it->second._rt == nullptr)
+            if (!it->second._is_available || it->second._rt == nullptr || !IsComplete(it->second))
             {
                 ++it;
                 continue;
@@ -1138,7 +1225,7 @@ namespace Ailu::Render
         _lut_pool.clear();
         for (auto it = _pool.begin(); it != _pool.end(); it++)
         {
-            _lut_pool.emplace(std::make_pair(it->second._id, it));
+            _lut_pool.emplace(std::make_pair(it->second._id, &it->second));
         }
         if (released_rt_num > 0)
         {

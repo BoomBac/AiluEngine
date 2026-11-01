@@ -60,7 +60,7 @@ namespace Ailu::RHI::DX12
         {
             if (m_uav_output)
                 m_uav_output.reset();
-            TextureDesc tex_desc;
+            Render::TextureDesc tex_desc;
             tex_desc._width = w;
             tex_desc._height = h;
             tex_desc._format = EALGFormat::kALGFormatR16G16B16A16_FLOAT;

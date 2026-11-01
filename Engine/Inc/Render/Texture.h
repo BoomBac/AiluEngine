@@ -6,6 +6,7 @@
 
 #include "AlgFormat.h"
 #include "Render/LegacyFormat.h"
+#include "RHI/Types/Texture.h"
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
@@ -526,6 +527,15 @@ namespace Ailu
     #define kZNear 0.0f
 #endif
 
+        struct RenderPassAttachmentDesc
+        {
+            ELoadStoreAction _load = ELoadStoreAction::kClear;
+            ELoadStoreAction _store = ELoadStoreAction::kStore;
+            Vector4f _clear_color = Colors::kBlack;
+            f32 _clear_depth = kZFar;
+        };
+
+        // Legacy authoring/RG DTO. New physical creation uses RHI::TextureDesc; remove this bridge in M14/M15.
         struct TextureDesc
         {
             union
@@ -786,7 +796,7 @@ namespace Ailu
         };
 
         ACLASS()
-        class CubeMap : public Texture
+        class AILU_API CubeMap : public Texture
         {
             GENERATED_BODY()
         public:
@@ -897,6 +907,14 @@ namespace Ailu
             Vector4f TexelSize() const { return _texel_size; }
             ELoadStoreAction _load_action = ELoadStoreAction::kClear;
             ELoadStoreAction _store_action = ELoadStoreAction::kStore;
+            void SetAttachmentDesc(const RenderPassAttachmentDesc &desc)
+            {
+                _load_action = desc._load;
+                _store_action = desc._store;
+                _clear_color = desc._clear_color;
+                _clear_depth = desc._clear_depth;
+            }
+            RenderPassAttachmentDesc GetAttachmentDesc() const { return {_load_action, _store_action, _clear_color, _clear_depth}; }
             /// @brief 返回颜色srv，这里是给imgui使用的，需要找个地方资源状态
             /// @param view_index
             /// @return
@@ -974,14 +992,17 @@ namespace Ailu
                 u32 _id;
                 u64 _last_access_frame_count;
                 Ref<RenderTexture> _rt;
+                RHI::TextureDesc _desc;
                 u64 _fence_value = 0;
+                u64 _released_frame = 0;
+                bool _pending_fence = false;
             };
         public:
             RenderTexturePool() = default;
             ~RenderTexturePool();
             using RTPool = std::unordered_multimap<RTHash, RTInfo, RTHash::HashFunc>;
-            u32 Add(RTHash hash, Ref<RenderTexture> rt);
-            std::optional<u32> GetByIDHash(RTHash hash);
+            u32 Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt);
+            std::optional<u32> GetByIDHash(RTHash hash, const RHI::TextureDesc &desc);
             void ReleaseRT(RTHandle handle);
             /// @brief 释放所有未归还的RT，在当帧结束前调用
             void RelesaeUnusedRT();
@@ -994,7 +1015,7 @@ namespace Ailu
             {
                 std::lock_guard lock(_mutex);
                 if (_lut_pool.contains(handle._id))
-                    return _lut_pool[handle._id]->second._rt.get();
+                    return _lut_pool[handle._id]->_rt.get();
                 else
                     return nullptr;
             }
@@ -1009,9 +1030,10 @@ namespace Ailu
             auto PersistentRTEnd() { return _persistent_rts.end(); }
 
         private:
-            // 0->64 0~12=wdth,13~24=height,25~30= format
+            bool IsComplete(RTInfo &info);
+            // Hash selects a bucket; each candidate must match the complete physical description and completion fence.
             RTPool _pool;
-            Map<u32, RTPool::iterator> _lut_pool;
+            Map<u32, RTInfo *> _lut_pool;
             Map<u32, RenderTexture *> _persistent_rts;
             mutable std::recursive_mutex _mutex;
         };

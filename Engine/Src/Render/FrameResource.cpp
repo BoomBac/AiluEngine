@@ -298,6 +298,11 @@ namespace Ailu::Render
         Texture *out_texture = nullptr;
         if (it.has_value())
         {
+            auto *texture = it->_res;
+            texture->Readble(desc._is_readable);
+            texture->sRGB((desc._is_color_target || desc._is_depth_target) ? RHI::GetFormatInfo(RequireRhiTextureDesc(desc)._format)._is_srgb :
+                          !desc._is_linear && !desc._is_random_access);
+            if (auto *target = dynamic_cast<RenderTexture *>(texture)) target->SetAttachmentDesc(ToAttachmentDesc(desc));
             return it.value();
         }
         else

@@ -1,6 +1,6 @@
 # M7 — Texture Resource Descriptor & Native Resource Consolidation
 
-> 状态：TODO | 前置门禁：M6 PASSED | 当前文件只供 M7 执行 | 2026-10-31 计划，未运行验证
+> 状态：IN_PROGRESS | 前置门禁：M6 PASSED | 当前文件只供 M7 执行 | 2026-11-01 实施中，实测见 progress.md
 
 ## Purpose
 

@@ -138,7 +138,7 @@ namespace Ailu::RHI::DX12
         inline const static Vector4f kClearColor = Colors::kBlack;
 
     public:
-        D3DRenderTexture(const TextureDesc &desc);
+        D3DRenderTexture(const Render::TextureDesc &desc);
         ~D3DRenderTexture() final;
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;

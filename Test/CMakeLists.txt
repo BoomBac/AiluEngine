@@ -577,6 +577,20 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiTextureTypesSmoke RhiTextureTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
+target_include_directories(RhiTextureTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(RhiTextureTypesSmoke PRIVATE AILU_BUILD_DLL)
+set_target_properties(RhiTextureTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiTextureTypesSmoke COMMAND RhiTextureTypesSmoke)
+
+add_executable(RhiTextureDx12Smoke RhiTextureDx12Smoke.cpp)
+ailu_configure_test_target(RhiTextureDx12Smoke)
+target_link_libraries(RhiTextureDx12Smoke PRIVATE d3d12 dxgi)
+if(MSVC)
+    target_compile_options(RhiTextureTypesSmoke PRIVATE /utf-8)
+endif()
+
 add_executable(RhiSamplerTypesSmoke RhiSamplerTypesSmoke.cpp)
 target_include_directories(RhiSamplerTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 set_target_properties(RhiSamplerTypesSmoke PROPERTIES
@@ -607,7 +621,7 @@ add_test(NAME RhiLegacyFormatSmoke COMMAND RhiLegacyFormatSmoke)
 add_executable(RhiFormatDx12Smoke RhiFormatDx12Smoke.cpp)
 ailu_configure_test_target(RhiFormatDx12Smoke)
 target_link_libraries(RhiFormatDx12Smoke PRIVATE d3d12 dxgi)
-foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke)
+foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke)
     add_custom_command(TARGET ${format_test} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${format_test}>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -750,6 +764,8 @@ endif()
 add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
+    RhiTextureTypesSmoke
+    RhiTextureDx12Smoke
     RhiSamplerTypesSmoke
     RhiSamplerDx12Smoke
     RhiFormatTypesSmoke

@@ -130,6 +130,8 @@ def Analyze(directory):
     if {row["case"] for row in leases} != {"frontend-destructor", "frontend-clear", "queued-stop", "immediate-exception"} or len(leases) != 4:
         failures.append("Missing TempRT lease cancel branches")
     for row in leases:
+        if row.get("released_before_frame") != "1":
+            failures.append("Canceled TempRT lease was retained until the completion wait")
         if row["old_handle"] != row["reused_handle"]:
             failures.append("Canceled TempRT lease was not reusable")
         if row["case"] == "immediate-exception" and not (int(row["recorded_native"]) > 0 and row["recorded_native"] == row["reused_native"]):

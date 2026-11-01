@@ -14,6 +14,11 @@ explicitly unsupported; callers can constrain the LOD interval instead. Min/max 
 matching the previous Standard Lit raster sampler. Texture assets persist defaults in `TextureImportSetting::_sampler_desc`.
 Sampling changes do not change pixel data and are intentionally excluded from the texture pixel-artifact hash.
 
+The writable sRGB authoring state remains separate from resolved physical format. Ordinary 2D/3D and cube constructors
+retain their existing conventions; the legacy texture adapter does not reinterpret an already-resolved format from that flag.
+RenderTexture derives its sRGB metadata from all supported resolved sRGB formats, including BGRA, and refreshes it on pool reuse.
+Imported artifacts preserve their exact mip payload count; ordinary legacy mip>1 construction retains its full-chain convention.
+
 `Material` owns per-property `TextureSamplingSettings`: inherit texture defaults, override the complete descriptor,
 and optionally disable automatic view mip bias. Overrides replace the texture sampler; they are not added to it.
 Settings survive material copy/instances and are serialized on `AssetTextureBinding::_sampling`. Absent fields in old

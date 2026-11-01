@@ -1208,7 +1208,7 @@ namespace Ailu::RHI::DX12
     }
 
     void D3DContext::TrackResource(ComPtr<ID3D12Resource> resource)
-    { _global_tracked_resource.insert(std::make_pair(_frame_count, resource)); }
+    { _global_tracked_resource.insert(std::make_pair(GetFrameCount(), resource)); }
 
     const u32 D3DContext::CurBackbufIndex() const
     {
@@ -1989,11 +1989,10 @@ namespace Ailu::RHI::DX12
 
     u64 D3DContext::GetFenceValueGPU()
     {
-        _cur_fence_value = _p_cmd_buffer_fence->GetCompletedValue();
-        return _cur_fence_value;
+        return _p_cmd_buffer_fence->GetCompletedValue();
     }
 
-    u64 D3DContext::GetFenceValueCPU() const { return _fence_value; }
+    u64 D3DContext::GetFenceValueCPU() const { return _fence_value.load(std::memory_order_acquire); }
 
     void D3DContext::RegisterWindow(Window *window)
     {

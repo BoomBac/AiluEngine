@@ -1,6 +1,7 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "Render/LegacyFormat.h"
 #include "RHI/DX12/D3DTexture.h"
+#include "RHI/DX12/D3DTextureFactory.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
@@ -62,25 +63,36 @@ namespace Ailu::RHI::DX12
         return native_format;
     }
 
-    static DXGI_FORMAT TextureResourceFormat(D3DContext &context, EALGFormat legacy_format, RHI::ETextureDimension dimension,
-                                             bool render_target, bool storage, bool depth_target = false)
+    static RHI::TextureDesc PhysicalTextureDesc(EALGFormat format, u32 width, u32 height, u32 depth, u32 layers, u32 mips,
+                                                RHI::ETextureDimension dimension, bool storage, bool cube = false, bool attachment = false,
+                                                bool depth_attachment = false)
     {
-        const auto format = RequirePixelFormat(legacy_format);
-        const auto aspects = GetFormatInfo(format)._aspects;
-        const bool depth = HasAnyFlags(aspects, EFormatAspect::kDepth);
-        FormatCapabilities capabilities;
-        auto status = context.FormatCapabilities().Query(format, dimension, depth ? EFormatAspect::kDepth : EFormatAspect::kColor, capabilities);
-        if (status == EFormatStatus::kSuccess && ((render_target && depth != depth_target) || (!capabilities._shader_load && !capabilities._sampled) ||
-            (storage && !capabilities._storage_write) || (render_target && !(depth ? capabilities._depth_attachment : capabilities._color_attachment))))
-            status = EFormatStatus::kUnsupported;
-        DXGI_FORMAT native_format = DXGI_FORMAT_UNKNOWN;
-        if (status == EFormatStatus::kSuccess) status = ToDxgiResourceFormat(format, false, native_format);
-        if (status != EFormatStatus::kSuccess)
+        RHI::TextureDesc desc;
+        desc._format = RequirePixelFormat(format);
+        desc._extent = {width, height, depth};
+        desc._dimension = dimension;
+        desc._array_layers = layers;
+        desc._mip_levels = mips;
+        desc._cube_compatible = cube;
+        desc._usage = RHI::ETextureUsage::kSampled | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination;
+        if (storage) desc._usage |= RHI::ETextureUsage::kStorage;
+        if (attachment) desc._usage |= depth_attachment ? RHI::ETextureUsage::kDepthStencilAttachment : RHI::ETextureUsage::kColorAttachment;
+        return desc;
+    }
+
+    static D3D12_RESOURCE_DESC CreateTextureResource(ID3D12Device *device, const RHI::TextureDesc &desc, const D3D12_CLEAR_VALUE *clear,
+                                                    D3DResource &resource)
+    {
+        ComPtr<ID3D12Resource> replacement;
+        const auto result = CreateCommittedTexture(device, desc, D3D12_RESOURCE_STATE_COMMON, clear, replacement.GetAddressOf());
+        if (!result)
         {
-            LOG_ERROR("Texture create format {} rejected before allocation: {}", static_cast<u16>(legacy_format), GetFormatStatusName(status));
-            throw std::invalid_argument("Unsupported texture format or usage");
+            LOG_ERROR("Texture creation rejected: {} (HRESULT {})", result._error, static_cast<u32>(result._native_result));
+            if (result._native_result == E_INVALIDARG) throw std::invalid_argument(result._error);
+            ThrowIfFailed(result._native_result);
         }
-        return native_format;
+        resource._resource = std::move(replacement);
+        return resource->GetDesc();
     }
 
     static u16 GetTextureSizePower2Info(const std::tuple<u16, u16> &size)
@@ -114,7 +126,7 @@ namespace Ailu::RHI::DX12
     }
 #pragma region D3DTexture2D
     //----------------------------------------------------------------------------D3DTexture2DNew-----------------------------------------------------------------------
-    D3DTexture2D::D3DTexture2D(const TextureDesc &initializer) : Texture2D(initializer) {}
+    D3DTexture2D::D3DTexture2D(const Render::TextureDesc &initializer) : Texture2D(initializer) {}
 
     D3DTexture2D::~D3DTexture2D() { Release(); }
 
@@ -122,25 +134,14 @@ namespace Ailu::RHI::DX12
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = static_cast<D3DContext *>(ctx);
-        const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::k2D, false, _is_random_access);
-        _views.clear(); // Staging views belong to the physical resource version being replaced.
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
         //ComPtr<ID3D12Resource> pTextureGPU;
 
-        D3D12_RESOURCE_DESC textureDesc{};
-        textureDesc.MipLevels = _mipmap_count;
-        textureDesc.Format = resource_format;
-        textureDesc.Width = _width;
-        textureDesc.Height = _height;
-        textureDesc.Flags = _is_random_access ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
-        textureDesc.DepthOrArraySize = 1;
-        textureDesc.SampleDesc.Count = 1;
-        textureDesc.SampleDesc.Quality = 0;
-        textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, 1, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access);
+        D3D12_RESOURCE_DESC textureDesc = {};
         bool is_data_filed = false;
-        AL_ASSERT(textureDesc.Width < 16384 && textureDesc.Height < 16384 && textureDesc.DepthOrArraySize < 2048);
         for (const auto &fill: _is_data_filled)
         {
             if (fill)
@@ -150,8 +151,8 @@ namespace Ailu::RHI::DX12
             }
         }
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
-        constexpr D3D12_RESOURCE_STATES init_state = D3D12_RESOURCE_STATE_COMMON;
-        ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &textureDesc, init_state, nullptr, IID_PPV_ARGS(_p_d3dres.GetAddressOf())));
+        textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
+        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("tex2d", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, textureDesc);
         _p_d3dres.ResetStateId();
@@ -433,26 +434,16 @@ namespace Ailu::RHI::DX12
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = static_cast<D3DContext *>(ctx);
-        const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::kCube, false, _is_random_access);
-        _views.clear(); // Staging views belong to the physical resource version being replaced.
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
         //ComPtr<ID3D12Resource> pTextureGPU;
         ComPtr<ID3D12Resource> pTextureUpload;
-        D3D12_RESOURCE_DESC textureDesc{};
-        textureDesc.MipLevels = _mipmap_count;
-        textureDesc.Format = resource_format;
-        textureDesc.Width = _width;
-        textureDesc.Height = _width;
-        textureDesc.Flags = _is_random_access ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
-        textureDesc.DepthOrArraySize = 6;
-        textureDesc.SampleDesc.Count = 1;
-        textureDesc.SampleDesc.Quality = 0;
-        textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _width, 1, 6, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access, true);
+        D3D12_RESOURCE_DESC textureDesc = {};
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
-        constexpr auto init_state = D3D12_RESOURCE_STATE_COMMON;
-        ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &textureDesc, init_state, nullptr, IID_PPV_ARGS(_p_d3dres.GetAddressOf())));
+        textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
+        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("cubemap", _name));
         const u32 subresourceCount = textureDesc.DepthOrArraySize * textureDesc.MipLevels;
         const UINT64 uploadBufferSize = GetRequiredIntermediateSize(_p_d3dres.Get(), 0, subresourceCount);
@@ -614,7 +605,7 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DTexture3D
     //----------------------------------------------------------------------------D3D3DTexture-----------------------------------------------------------------------------
-    D3DTexture3D::D3DTexture3D(const TextureDesc &initializer) : Texture3D(initializer)
+    D3DTexture3D::D3DTexture3D(const Render::TextureDesc &initializer) : Texture3D(initializer)
     {
         if (_p_mipmapgen_cs0 == nullptr)
         {
@@ -632,52 +623,29 @@ namespace Ailu::RHI::DX12
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = static_cast<D3DContext *>(ctx);
-        const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::k3D, false, _is_random_access);
-        _views.clear(); // Staging views belong to the physical resource version being replaced.
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
         //ComPtr<ID3D12Resource> pTextureGPU;
 
-        D3D12_RESOURCE_DESC textureDesc{};
-        textureDesc.MipLevels = _mipmap_count;
-        textureDesc.Format = resource_format;
-        textureDesc.Width = _width;
-        textureDesc.Height = _height;
-        textureDesc.DepthOrArraySize = _depth;
-        textureDesc.Flags = _is_random_access ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
-        textureDesc.SampleDesc.Count = 1;
-        textureDesc.SampleDesc.Quality = 0;
-        textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        AL_ASSERT(textureDesc.Width < 16384 && textureDesc.Height < 16384 && textureDesc.DepthOrArraySize < 2048);
-        bool is_data_filed = false;
-        if (_is_data_filled[0])
-        {
-            for (u16 i = 1; i < _mipmap_count; i++)
-            {
-                if (!_is_data_filled[i])
-                {
-                    // auto [x, y, z] = Texture::CalculateMipSize(_width, _height, _depth, i);
-                    // u32 size = x * y * z * _pixel_size;
-                    // _pixel_data[i] = new u8[size];
-                    // memset(_pixel_data[i], 0, size);
-                    is_data_filed = true;
-                    _is_data_filled[i] = true;
-                }
-            }
-        }
+        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, _depth, 1, _mipmap_count, RHI::ETextureDimension::k3D, _is_random_access);
+        D3D12_RESOURCE_DESC textureDesc = {};
+        const bool is_data_filed = std::any_of(_is_data_filled.begin(), _is_data_filled.end(), [](bool filled) { return filled; });
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
-        constexpr auto init_state = D3D12_RESOURCE_STATE_COMMON;
-        ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &textureDesc, init_state, nullptr, IID_PPV_ARGS(_p_d3dres.GetAddressOf())));
+        textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
+        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("tex3d", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, textureDesc);
         _p_d3dres.ResetStateId();
         if (is_data_filed)
         {
             d3dcmd->RequireState(_p_d3dres, EResourceState::kCopyDest);
-            // 2. 创建上传缓冲区
-            UINT64 uploadBufferSize;
-            p_device->GetCopyableFootprints(&textureDesc, 0, _mipmap_count, 0, nullptr, nullptr, nullptr, &uploadBufferSize);
+            // Every mip starts at the backend's placed offset, including 512-byte alignment between small tail mips.
+            Vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(_mipmap_count);
+            Vector<UINT> row_counts(_mipmap_count);
+            Vector<UINT64> row_sizes(_mipmap_count);
+            UINT64 uploadBufferSize = 0;
+            p_device->GetCopyableFootprints(&textureDesc, 0, _mipmap_count, 0, footprints.data(), row_counts.data(), row_sizes.data(), &uploadBufferSize);
 
             ComPtr<ID3D12Resource> uploadBuffer;
             heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
@@ -692,37 +660,22 @@ namespace Ailu::RHI::DX12
                 nullptr,
                 IID_PPV_ARGS(&uploadBuffer)));
             NameAndLogTextureResource(uploadBuffer.Get(), DebugTextureName("tex3d_upload", _name));
-            // 3. 填充上传缓冲区并复制每个 Mipmap 级别
-            UINT8 *mappedData;
-            D3D12_RANGE readRange = {};// 不需要读取回数据
-            uploadBuffer->Map(0, &readRange, reinterpret_cast<void **>(&mappedData));
-
-            u8 *dst = mappedData;// 上传缓冲区的写入指针
-            u32 currentWidth = _width;
-            u32 currentHeight = _height;
-            u32 currentDepth = _depth;
-            u32 offset = 0u;
+            UINT8 *mappedData = nullptr;
+            const D3D12_RANGE readRange{0, 0};
+            ThrowIfFailed(uploadBuffer->Map(0, &readRange, reinterpret_cast<void **>(&mappedData)));
             for (u32 mip = 0; mip < _mipmap_count; ++mip)
             {
-                // 计算当前 Mipmap 的尺寸
-                u64 row_pitch = currentWidth * _pixel_size;
-                u64 slice_pitch = row_pitch * currentHeight;
-                u32 aligned_row_pitch = AlignTo(row_pitch,256);// 行对齐到 256 字节
-                u32 aligned_slice_pitch = aligned_row_pitch * currentHeight;
-                //Color32 color[16];
-                u32 index = 0;
-                // 填充上传缓冲区
-                for (u32 z = 0; z < currentDepth; ++z)
+                const auto &footprint = footprints[mip];
+                const u64 source_slice_pitch = row_sizes[mip] * row_counts[mip];
+                const u64 destination_slice_pitch = static_cast<u64>(footprint.Footprint.RowPitch) * row_counts[mip];
+                for (u32 z = 0; z < footprint.Footprint.Depth; ++z)
                 {
-                    for (u32 y = 0; y < currentHeight; ++y)
+                    for (u32 y = 0; y < row_counts[mip]; ++y)
                     {
-                        u32 cur_offset = z * aligned_slice_pitch + y * aligned_row_pitch;
-                        memcpy(dst + cur_offset,
-                               _pixel_data[mip] + z * slice_pitch + y * row_pitch,
-                               row_pitch);
+                        memcpy(mappedData + footprint.Offset + z * destination_slice_pitch + static_cast<u64>(y) * footprint.Footprint.RowPitch,
+                               _pixel_data[mip] + z * source_slice_pitch + y * row_sizes[mip], static_cast<size_t>(row_sizes[mip]));
                     }
                 }
-                // 更新 D3D12_PLACED_SUBRESOURCE_FOOTPRINT
                 D3D12_TEXTURE_COPY_LOCATION destLocation = {};
                 destLocation.pResource = _p_d3dres.Get();
                 destLocation.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -732,21 +685,9 @@ namespace Ailu::RHI::DX12
                 srcLocation.pResource = uploadBuffer.Get();
                 srcLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
 
-                D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
-                footprint.Footprint.Width = currentWidth;
-                footprint.Footprint.Height = currentHeight;
-                footprint.Footprint.Depth = currentDepth;
-                footprint.Footprint.RowPitch = aligned_row_pitch;
-                footprint.Footprint.Format = textureDesc.Format;
                 srcLocation.PlacedFootprint = footprint;
 
                 p_cmdlist->CopyTextureRegion(&destLocation, 0, 0, 0, &srcLocation, nullptr);
-                dst += aligned_slice_pitch * currentDepth;// 移动到上传缓冲区的下一部分
-
-                // 缩小尺寸以计算下一 Mipmap 级别
-                currentWidth = std::max(1u, currentWidth / 2);
-                currentHeight = std::max(1u, currentHeight / 2);
-                currentDepth = std::max(1u, currentDepth / 2);
             }
             uploadBuffer->Unmap(0, nullptr);
             constexpr auto shader_resource_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
@@ -927,7 +868,7 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DRenderTexture
     //--------------------------------------------------------------------------D3DRenderTexture---------------------------------------------------------------------------
-    D3DRenderTexture::D3DRenderTexture(const TextureDesc &desc) : RenderTexture(desc) {}
+    D3DRenderTexture::D3DRenderTexture(const Render::TextureDesc &desc) : RenderTexture(desc) {}
 
     D3DRenderTexture::~D3DRenderTexture() 
     { 
@@ -939,12 +880,8 @@ namespace Ailu::RHI::DX12
     void D3DRenderTexture::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        const auto resource_format = TextureResourceFormat(*static_cast<D3DContext *>(ctx), _pixel_format,
-            (_dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray) ?
-                RHI::ETextureDimension::kCube : RHI::ETextureDimension::k2D, true, _is_random_access, _depth_bit > 0);
-        _views.clear(); // Staging views belong to the physical resource version being replaced.
         D3D12_SRV_DIMENSION main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        u16 texture_num = 1u;
+        u32 texture_num = 1u;
         if (_dimension == Render::ETextureDimension::kCube)
         {
             main_view_dimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
@@ -965,28 +902,17 @@ namespace Ailu::RHI::DX12
         else {}
         bool is_for_depth = _depth_bit > 0;
         auto p_device = static_cast<D3DContext *>(ctx)->GetDevice();
-        _tex_desc.MipLevels = _mipmap_count;
-        //https://gamedev.stackexchange.com/questions/26687/what-are-the-valid-depthbuffer-texture-formats-in-directx-11-and-which-are-also
-        //depth buffer format
-        _tex_desc.Format = resource_format;
-        _tex_desc.Flags = is_for_depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-        if (_is_random_access) _tex_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        _tex_desc.Width = std::max<u16>(_width, 1u);
-        _tex_desc.Height = _height;
-        _tex_desc.DepthOrArraySize = texture_num;
-        _tex_desc.SampleDesc.Count = 1;
-        _tex_desc.SampleDesc.Quality = 0;
-        _tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        AL_ASSERT(_tex_desc.Width < 16384 && _tex_desc.Height < 16384 && _tex_desc.DepthOrArraySize < 2048);
+        const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, texture_num, _mipmap_count,
+            RHI::ETextureDimension::k2D, _is_random_access,
+            _dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray, true, is_for_depth);
         D3D12_CLEAR_VALUE clear_value{};
         clear_value.Format = TextureViewFormat(_pixel_format, is_for_depth ? EFormatViewKind::kDepthStencil : EFormatViewKind::kRenderTarget);
         if (is_for_depth) clear_value.DepthStencil = {_clear_depth, 0};
         else
             memcpy(clear_value.Color, _clear_color.Data(), sizeof(_clear_color));
-        CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
         // RenderGraph transient textures are pooled. COMMON is the stable lease boundary for each physical resource.
-        auto init_state = D3D12_RESOURCE_STATE_COMMON;
-        ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &_tex_desc, init_state, &clear_value, IID_PPV_ARGS(_p_d3dres.GetAddressOf())));
+        _tex_desc = CreateTextureResource(p_device, physical_desc, &clear_value, _p_d3dres);
+        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("rt", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, _tex_desc);
         _p_d3dres.ResetStateId();

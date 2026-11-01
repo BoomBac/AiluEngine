@@ -12,6 +12,7 @@
 #include "Objects/Object.h"
 #include "Buffer.h"
 #include "Texture.h"
+#include "LegacyTexture.h"
 #include "ResourcePool.h"
 
 namespace Ailu::Render
@@ -77,7 +78,7 @@ namespace Ailu::Render
     class AILU_API FrameResourceManager
     {
     public:
-        using TexturePool = THashableResourcePool<TextureDesc,Texture>;
+        using TexturePool = THashableResourcePool<TextureDesc, Texture, LegacyTexturePoolHasher, LegacyTexturePoolEqual>;
         using BufferPool = THashableResourcePool<BufferDesc,GPUBuffer>;
         using TextureHandle = TexturePool::PoolResourceHandle;
         using BufferHandle = BufferPool::PoolResourceHandle;

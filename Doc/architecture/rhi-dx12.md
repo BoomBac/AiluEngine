@@ -9,8 +9,8 @@ Compressed layout and component interpretation are separate: BC4/5 retain Unorm/
 It does not compute DX12 upload-row alignment or replace `GetCopyableFootprints`.
 
 The public headers use standard C++ and the lightweight platform export header, without Windows graphics SDK includes.
-`Flags.h` provides opt-in enum operations. `CoreTypes.h` declares texture dimensions and texture/buffer creation usages;
-their resource Desc implementations remain in the existing Render layer pending the corresponding migration milestones.
+`Flags.h` provides opt-in enum operations. `CoreTypes.h` declares texture dimensions and texture/buffer creation usages.
+`RHI/Types/Texture.h` defines the physical texture descriptor; buffer descriptions still use the existing Render layer.
 `Render::ETextureUsage` still describes material semantics; callers distinguish it from `RHI::ETextureUsage` explicitly.
 
 `RHI/DX12/D3DFormat` owns explicit typed, resource and view mappings. A structurally valid native mapping does not prove device support.
@@ -35,7 +35,39 @@ through the backend compatibility adapter without becoming public typed formats.
 The 2D/cube/3D/render-texture creation boundaries validate typed mapping and required device capabilities before native allocation.
 Existing GPU resource registry, descriptor generation, command references and Fence retirement retain ownership of the resulting resources.
 The mutable `Texture::sRGB` authoring flag still feeds artifact settings and Editor display; it is not replaced by physical format metadata.
-Reconciling that authoring flag with resolved format sRGB identity remains part of the Texture-model migration.
+Ordinary 2D/3D and cube authoring conventions remain compatible. RenderTexture derives its sRGB metadata from the resolved typed format.
+
+## Physical texture creation
+
+`RHI::TextureDesc` contains absolute `Extent3D`, independent array layers, explicit mip/sample counts, typed format,
+creation usage and cube/mutable-format permissions. It has no name, CPU readability, viewport scale or attachment policy.
+Cube-compatible resources are square 2D arrays in complete six-layer groups; 3D resources have one array layer.
+Physical mip counts are 1..full chain. `FullTextureMipCount` is an explicit authoring helper, not an implicit mip-zero sentinel.
+Canonical equality/hash include every physical field and never hash structure padding.
+
+`D3DTextureFactory` validates the description, actual format/dimension/MSAA capabilities and native constraints before
+creating a DEFAULT-heap resource. BC top-level extents must be block aligned; small mip tails remain legal. MSAA requires
+one mip, no storage/cube/compression, native attachment usage, and supported sample quality/load capabilities.
+Depth allocation remains typeless with typed views. The optional optimized clear is a backend hint, outside the physical key.
+The factory returns an explicit diagnostic/HRESULT and one COM reference. Existing wrappers retain resource-registry ownership,
+state identity, descriptor retention and Fence retirement. Replacement allocation completes before the old resource/views are released.
+
+`Render/LegacyTexture.h` adapts the old Render DTO. Its historical ordinary sampled mip>1 means full chain, while mip-zero
+means one; imported pixel layouts preserve their explicit partial chain before the first upload. CubeArray's old wrapper retains
+one mip. Zero array size is ignored for ordinary 2D; explicit arrays require nonzero counts. Old RenderTexture views support
+2D/arrays/cubes, while the native factory also supports 1D/3D and MSAA; these native capabilities do not imply new legacy View overloads.
+The old relative-size union and attachment fields remain a compatibility DTO until their callers migrate.
+
+Both frame-resource and temporary RT pools compare canonical physical keys. Each lease refreshes attachment/readability metadata.
+The temporary pool uses stable node pointers for ID lookup across hash-table growth. Release records the graphics submission frame;
+reuse and cleanup first require a later completed frame submission, capture its final CPU Fence, then require GPU completion.
+Cancellation releases the CPU lease immediately but physical reuse may wait for that boundary. The context publishes its frame counter
+atomically because pool callers can observe it while the render thread advances. This conservative policy does not introduce a second owner.
+
+CPU color editing supports encoded 8-bit UNORM R/RG/RGBA/BGRA and 32-bit float R/RG/RGB/RGBA. Other formats reject explicitly;
+color setters validate mip/face/coordinates and do not perform an implicit sRGB transfer. Raw/imported pixel paths remain separate.
+3D CPU data uses the actual width/height/depth with mip tails clamped to one. Upload uses device-provided placed offsets, row pitches
+and slice extents, including alignment between tail mips; a populated single mip is uploaded normally.
 
 ## Descriptor ownership and retirement
 

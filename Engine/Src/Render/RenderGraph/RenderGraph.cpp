@@ -234,6 +234,16 @@ namespace Ailu
             node._is_allocated = false;
         }
 
+        RGHandle RenderGraph::CreateResource(TextureDesc desc, const RelativeExtentDesc &relative, u32 viewport_width, u32 viewport_height, const String &name)
+        {
+            if (const auto *error = ResolveRelativeExtent(relative, viewport_width, viewport_height, desc._width, desc._height))
+                throw std::invalid_argument(error);
+            // The legacy wrapper stores u16 extents. Reject before narrowing or recording an invalid graph node.
+            RequireRhiTextureDesc(desc);
+            desc._fixed_size = true;
+            return CreateResource(desc, name);
+        }
+
         RGHandle RenderGraph::CreateResource(const TextureDesc &desc, const String &name)
         {
             std::lock_guard lock(_mutex);
@@ -1167,11 +1177,7 @@ namespace Ailu
                     }
                     else
                     {
-                        if (node._tex_desc._fixed_size)
-                            parts.emplace_back(std::format("{}x{}x{}", node._tex_desc._width, node._tex_desc._height,
-                                                           node._tex_desc._depth));
-                        else
-                            parts.emplace_back(std::format("scale {:.2f}x{:.2f}", node._tex_desc._scale_w, node._tex_desc._scale_h));
+                        parts.emplace_back(std::format("{}x{}x{}", node._tex_desc._width, node._tex_desc._height, node._tex_desc._depth));
                         parts.emplace_back(std::format("mip {}", node._tex_desc._mip_num));
                         if (node._tex_desc._array_size > 0u)
                             parts.emplace_back(std::format("array {}", node._tex_desc._array_size));

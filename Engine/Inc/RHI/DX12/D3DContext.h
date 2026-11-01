@@ -182,7 +182,7 @@ namespace Ailu::RHI::DX12
         void ResizeSwapChain(void *window_handle, const u32 width, const u32 height) final;
         /// @brief 在帧边界（无命令缓冲在录制）应用待处理的交换链 resize 请求
         void ApplyPendingSwapChainResizes() final;
-        virtual u64 GetFrameCount() const final { return _frame_count; };
+        virtual u64 GetFrameCount() const final { return _frame_count.load(std::memory_order_acquire); };
         IGPUTimer* GetTimer() final { return _p_gpu_timer.get(); }
         void TryReleaseUnusedResources() final;
         f32 TotalGPUMemeryUsage() final;
@@ -335,13 +335,12 @@ namespace Ailu::RHI::DX12
         ComPtr<IDWriteTextFormat> m_textFormat;
 #endif
 
-        u64 _frame_count = 0u;
+        std::atomic<u64> _frame_count{0u};
         u64 _present_count = 0u;
         //CPUVisibleDescriptorAllocation _rtv_allocation;
         // Synchronization objects.
         //u8 m_frameIndex = 0u;
-        u64 _cur_fence_value;
-        u64 _fence_value;
+        std::atomic<u64> _fence_value{0u};
         //HANDLE m_fenceEvent;
         //std::atomic<u64> _fence_value[Render::RenderConstants::kFrameCount];
         ComPtr<ID3D12Fence> _p_cmd_buffer_fence;

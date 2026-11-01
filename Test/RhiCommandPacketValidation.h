@@ -356,14 +356,21 @@ namespace Ailu::Tests
 
         g_engine_config.enable_graphics_job = false;
         std::ofstream leases(directory / "command-temp-leases.csv");
-        leases << "case,old_handle,reused_handle,recorded_native,reused_native\n";
+        leases << "case,old_handle,reused_handle,recorded_native,reused_native,released_before_frame\n";
         const auto verify_lease = [&](const char *name, RTHandle old, u16 width, u16 height, uintptr_t native, uintptr_t reused)
         {
+            bool released_before_frame = false;
+            for (const auto &entry : *g_pRenderTexturePool)
+                if (entry.second._id == old._id) released_before_frame = entry.second._is_available;
+            RequirePool(released_before_frame, "Canceled CommandBuffer retained its temporary render target lease before the frame boundary");
+            // M7 defers physical reuse until the final frame submission completes, including canceled frontend leases.
+            context.EndFrame();
+            context.WaitForGpu();
             const auto next = RenderTexture::GetTempRT(width, height, "CMD lease reuse", ERenderTargetFormat::kRGBAFloat, false, true, false);
             const bool equal = old._id == next._id;
             RenderTexture::ReleaseTempRT(next);
             RequirePool(equal, "Canceled CommandBuffer retained a temporary render target lease");
-            leases << name << ',' << old._id << ',' << next._id << ',' << native << ',' << reused << '\n' << std::flush;
+            leases << name << ',' << old._id << ',' << next._id << ',' << native << ',' << reused << ',' << released_before_frame << '\n' << std::flush;
         };
         {
             auto command = MakeRef<CommandBuffer>("CMD abandoned TempRT");

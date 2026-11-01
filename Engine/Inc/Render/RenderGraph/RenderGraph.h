@@ -5,6 +5,8 @@
 #include "Render/Buffer.h"
 #include "Render/ResourcePool.h"
 #include "Render/Texture.h"
+#include "Render/LegacyTexture.h"
+#include "Render/RenderGraph/RelativeExtent.h"
 #include "RenderGraphFwd.h"
 
 #include <algorithm>
@@ -191,6 +193,7 @@ namespace Ailu::Render::RDG
         /// <param name="name"></param>
         /// <returns></returns>
         RGHandle CreateResource(const TextureDesc &desc, const String &name);
+        RGHandle CreateResource(TextureDesc desc, const RelativeExtentDesc &relative, u32 viewport_width, u32 viewport_height, const String &name);
         RGHandle CreateResource(const BufferDesc &desc, const String &name);
         RGHandle Import(GpuResource *external);
         GpuResource *Export(RGHandle handle);
@@ -267,7 +270,7 @@ namespace Ailu::Render::RDG
     private:
     private:
         using PassPool = TResourcePool<RenderPass>;
-        using TexturePool = THashableResourcePool<TextureDesc, Texture>;
+        using TexturePool = THashableResourcePool<TextureDesc, Texture, LegacyTexturePoolHasher, LegacyTexturePoolEqual>;
         using BufferPool = THashableResourcePool<BufferDesc, GPUBuffer>;
         struct ResourceVersion
         {

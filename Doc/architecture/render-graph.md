@@ -57,6 +57,15 @@ Graph 只接管当前 graph execution 所需的访问/状态语义，不默认�
 fence completes. CPU frame age cannot release an active lease. RenderGraph compares full descriptors when replacing
 a named transient resource; equal hashes alone do not establish resource compatibility.
 
+Texture pool identity uses the canonical physical RHI description, excluding attachment clear/load/store, names and CPU
+readability. The legacy Render DTO still carries those caller policies; each lease refreshes them rather than inheriting
+the previous user's values. `RenderPassAttachmentDesc` expresses the policy separately from physical allocation.
+
+`RDG::RelativeExtentDesc` resolves positive finite scales against the current viewport, rounding dimensions upward.
+The explicit `CreateResource(desc, relative, viewport_width, viewport_height, name)` overload records the resolved absolute
+extent; callers redeclare with the current viewport after resize. The old DTO's `_fixed_size` bit/union never drove a
+relative-size calculation and remains compatibility data, not a signal to reinterpret ordinary integer dimensions as floats.
+
 适合：
 
 - intermediate render target；

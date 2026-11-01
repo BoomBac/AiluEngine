@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __TEXTURE_GEN_H__
 //Class Texture begin...........................
-#define TEXTURE_GEN_H_592_GENERATED_BODY \
+#define TEXTURE_GEN_H_602_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Texture_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::Texture>(
 //Class Texture end...........................
 
 //Class Texture2D begin...........................
-#define TEXTURE_GEN_H_715_GENERATED_BODY \
+#define TEXTURE_GEN_H_725_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Texture2D_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::Texture2D
 //Class Texture2D end...........................
 
 //Class Texture3D begin...........................
-#define TEXTURE_GEN_H_755_GENERATED_BODY \
+#define TEXTURE_GEN_H_765_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Texture3D_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,13 +53,13 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::Texture3D
 //Class Texture3D end...........................
 
 //Class CubeMap begin...........................
-#define TEXTURE_GEN_H_791_GENERATED_BODY \
+#define TEXTURE_GEN_H_801_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_CubeMap_Type();\
                                 static const Type* GetPrivateStaticClass();\
                             public:\
                                 static const Type *StaticType() {return GetPrivateStaticClass();};\
-                                virtual const AILU_API Type  *GetType() override;
+                                virtual const Type  *GetType() override;
                             namespace Ailu {class Type;}
 namespace Ailu::Render{
 class CubeMap ;
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::CubeMap>(
 //Class CubeMap end...........................
 
 //Class RenderTexture begin...........................
-#define TEXTURE_GEN_H_824_GENERATED_BODY \
+#define TEXTURE_GEN_H_834_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_RenderTexture_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::RenderTex
 //Class RenderTexture end...........................
 
 //Struct SamplerDesc begin...........................
-#define TEXTURE_GEN_H_164_GENERATED_BODY \
+#define TEXTURE_GEN_H_165_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_SamplerDesc_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -101,7 +101,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::SamplerD
 //Struct SamplerDesc end...........................
 
 //Struct TextureSamplingSettings begin...........................
-#define TEXTURE_GEN_H_188_GENERATED_BODY \
+#define TEXTURE_GEN_H_189_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TextureSamplingSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
