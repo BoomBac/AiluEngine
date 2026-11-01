@@ -286,6 +286,8 @@ namespace Ailu::Render
     {
         if (resource == nullptr)
             return;
+        if (!IsShaderResourceTypeCompatible(resource, binding._resource_type))
+            throw std::invalid_argument("Material resource type does not match shader reflection");
         // 优先级数字越小越优先（Global < Cmd < Local）
         if (state._bind_res_priority[binding._bind_slot] > priority)
             return;
@@ -436,15 +438,19 @@ namespace Ailu::Render
                 if (!resolved._is_ok || resolved._binding._resource == nullptr)
                     continue;
                 const u16 slot = static_cast<u16>(resolved._bind_slot);
+                if (slot >= 32u) throw std::invalid_argument("Material command binding slot exceeds snapshot capacity");
+                const auto declaration_type = static_cast<EBindResDescType>(resolved._layout_type);
+                const bool raw_constant_buffer = resolved._binding._resource_type == EBindResDescType::kConstBufferRaw;
+                if ((raw_constant_buffer && declaration_type != EBindResDescType::kConstBuffer) ||
+                    (!raw_constant_buffer && !IsShaderResourceTypeCompatible(resolved._binding._resource, declaration_type)))
+                    throw std::invalid_argument("Material command resource type does not match shader reflection");
                 if (cur_state._bind_res_priority[slot] > PipelineResource::kPriorityCmd)
                     continue;
                 if (cur_state._bind_res[slot] != nullptr && statistics != nullptr)
                     ++statistics->PipelineResourceOverrideCount;
                 cur_state._bind_res[slot] = resolved._binding._resource;
-                // 必须使用命令级绑定自身的类型，而不是 layout 声明的类型：SetGlobalBuffer(raw 数据)
-                // 写入的是 kConstBufferRaw（GPU 地址随绑定携带），而 layout 只声明 kConstBuffer。
-                // 沿用 layout 类型会把上传缓冲当成普通常量缓冲绑定，走读未初始化 GPU 地址的分支。
-                cur_state._bind_res_type[slot] = resolved._binding._resource_type;
+                // Only raw frame-upload CBVs override the declared type. Ordinary resources follow reflection, not their creation capabilities.
+                cur_state._bind_res_type[slot] = raw_constant_buffer ? EBindResDescType::kConstBufferRaw : declaration_type;
                 cur_state._bind_res_priority[slot] = PipelineResource::kPriorityCmd;
                 cur_state._bind_addi_info[slot] = resolved._binding._addi_info;
                 cur_state._max_bind_slot = std::max<u16>(cur_state._max_bind_slot, slot);

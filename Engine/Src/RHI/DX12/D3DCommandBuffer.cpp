@@ -14,6 +14,104 @@
 
 namespace Ailu::RHI::DX12
 {
+    void D3DCommandBuffer::BindBindingSet(const Render::ShaderBindingLayout &layout, const BindingSetDesc &set, bool compute)
+    {
+        if (const auto *error = ValidateBindingSet(layout.ResourceLayout(), set)) throw std::invalid_argument(error);
+        auto &manager = D3DDescriptorMgr::Get();
+        auto &allocator = manager.GpuAllocator();
+        // Establish the owner before resolving publications so a concurrent release cannot retire past this recording.
+        GetDescriptorRecording(allocator);
+        const auto resolve_resource = [&](const BindingValue &value) -> GpuResource *
+        {
+            auto *resource = Render::GpuResourceRegistry::Get().Resolve(
+                Render::GpuResourceHandle{value._view._resource_index, value._view._resource_generation});
+            if (!resource) throw std::invalid_argument("Binding set contains a stale resource handle");
+            if (value._type == EBindingType::kSampledTexture || value._type == EBindingType::kStorageTexture)
+            {
+                auto *texture = dynamic_cast<Render::Texture *>(resource);
+                TextureViewDesc desc;
+                if (!texture || !texture->TryGetTextureViewDesc(value._view, desc) ||
+                    desc._type != (value._type == EBindingType::kStorageTexture ? EViewType::kStorage : EViewType::kSampled))
+                    throw std::invalid_argument("Binding set contains a stale or mistyped texture view");
+            }
+            else
+            {
+                auto *buffer = dynamic_cast<D3DGPUBuffer *>(resource);
+                BufferViewDesc desc;
+                if (!buffer || !buffer->TryGetBufferViewDesc(value._view, desc))
+                    throw std::invalid_argument("Binding set contains a stale or foreign buffer view");
+                const auto type = desc._type == EBufferViewType::kConstant ? EBindingType::kConstantBuffer :
+                    desc._type == EBufferViewType::kStorage ? EBindingType::kStorageBuffer :
+                    desc._mode == EBufferViewMode::kAccelerationStructure ? EBindingType::kAccelerationStructure : EBindingType::kReadOnlyBuffer;
+                if (type != value._type) throw std::invalid_argument("Binding set buffer view type does not match layout");
+            }
+            return resource;
+        };
+        // Validate the entire set before changing native root bindings. No per-draw set copies or new root signatures are created here.
+        for (const auto &value : set._bindings)
+        {
+            bool mapped = false;
+            for (const auto &mapping : layout.NativeBindings())
+            {
+                const auto &binding = mapping._binding;
+                if (binding._set != value._set || binding._binding != value._binding || binding._type != value._type) continue;
+                mapped = true;
+                if (mapping._root_slot >= 32u) throw std::invalid_argument("Binding set native root slot exceeds current command capacity");
+                if (mapping._kind == Render::EShaderNativeBindingKind::kRootConstantBuffer && value._type != EBindingType::kConstantBuffer)
+                    throw std::invalid_argument("Native root CBV mapping has a nonconstant binding type");
+                if (binding._count != 1u && !HasBindingFlag(binding._flags, EBindingFlags::kBindless))
+                    throw std::invalid_argument("Bounded descriptor arrays require a contiguous table adapter");
+            }
+            if (!mapped) throw std::invalid_argument("Binding set is missing its shader native mapping");
+            if (value._type == EBindingType::kSampler) manager.ResolveSamplerIndex(value._sampler);
+            else if (value._bindless.IsValid()) allocator.ResolveBindlessIndex(value._bindless);
+            else resolve_resource(value);
+        }
+        SetDescriptorHeap(manager.GetBindHeap(), 1024u);
+        for (const auto &value : set._bindings)
+        {
+            for (const auto &mapping : layout.NativeBindings())
+            {
+                const auto &binding = mapping._binding;
+                if (binding._set != value._set || binding._binding != value._binding || binding._type != value._type) continue;
+                const auto slot = static_cast<u16>(mapping._root_slot);
+                if (value._type == EBindingType::kSampler || value._bindless.IsValid())
+                {
+                    D3D12_GPU_DESCRIPTOR_HANDLE table;
+                    if (value._type == EBindingType::kSampler)
+                    {
+                        table = manager.GetSamplerTable();
+                        if (!HasBindingFlag(binding._flags, EBindingFlags::kBindless))
+                            table.ptr += static_cast<u64>(manager.ResolveSamplerIndex(value._sampler)) *
+                                static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice()->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+                    }
+                    else table = BindingRegisterNamespace(value._type) == 2u ? manager.GetBindlessUAVBaseGpuHandle() : manager.GetBindlessSRVBaseGpuHandle();
+                    if (compute) _p_cmd->SetComputeRootDescriptorTable(slot, table);
+                    else SetGraphicsRootDescriptorTable(slot, table);
+                }
+                else
+                {
+                    auto *resource = resolve_resource(value);
+                    if (auto *texture = dynamic_cast<Render::Texture *>(resource))
+                    {
+                        if (!texture->BindTextureView(this, value._view, slot, compute))
+                            throw std::invalid_argument("Binding set texture view became invalid during recording");
+                    }
+                    else
+                    {
+                        auto *buffer = static_cast<D3DGPUBuffer *>(resource);
+                        Render::BindParams params{};
+                        params._slot = slot;
+                        params._is_compute_pipeline = compute;
+                        if (mapping._kind == Render::EShaderNativeBindingKind::kRootConstantBuffer)
+                            buffer->BindRootConstantBufferView(this, value._view, params);
+                        else buffer->BindBufferView(this, value._view, params);
+                    }
+                }
+            }
+        }
+    }
+
     D3DCommandBuffer::D3DCommandBuffer(String name,ECommandBufferType type) : RHICommandBuffer(name,type)
     {
         _dx_cmd_type = (D3D12_COMMAND_LIST_TYPE)type;

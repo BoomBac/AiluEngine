@@ -562,6 +562,48 @@ it does not publish an incomplete capture as Ready. Stop preserves an existing R
 - RenderGraph integration；
 - capture/readback path。
 
+## Shader binding layouts and snapshots
+
+`RHI/Types/Binding.h` defines SDK-independent shader visibility, binding types, register namespaces, array counts,
+push constant byte ranges and typed binding values. Layout normalization sorts complete fields; canonical equality/hash
+exclude pointers and native root slots. Register spaces and shader property IDs are separate from backend root parameters.
+`ShaderBindingLayout` stores the canonical resource layout and its explicitly compiled root-slot mapping alongside the existing property lookup.
+Reflection merge rejects incompatible same-name declarations, overlapping registers and unsupported legacy array bindings.
+For `ConstantBuffer<T>`, the single same-named struct proxy at offset zero represents the root buffer rather than an independently named member.
+Reflection preserves that root CBV and its padded byte size; it does not insert the proxy over the root property.
+VS/PS/GS/Compute preserve their reflected stages; DXR library visibility conservatively includes all ray stages.
+DXR library merging excludes independent Compute/Graphics entry points carried by shared includes, retaining ray entries
+and library helpers. An unregistered resource belonging to an unrelated Compute entry is not a DXR root binding;
+invalid bindings of actual shader/ray/helper owners still fail validation.
+Current native root signatures use ALL visibility, so stage-disjoint register aliases are explicitly unsupported.
+Graphics PrimitiveDraw explicitly records a 16-byte push constant block; a same-named compute buffer remains a CBV.
+
+Artifact format 3 / binding ABI 4 preserve descriptor counts, stages and push constant metadata and invalidate older cached artifacts.
+Hydration validates the same layout and legacy root-slot constraints as compilation and compares the actual serialized root parameters,
+signature flags and static samplers against reflection before publishing a new map. The existing root-signature blob cache
+continues to own/reuse native signatures; no new per-draw root-signature cache or binding-set registry exists.
+
+DX12 `BindBindingSet` consumes caller-owned immutable values during recording, resolves exact view/sampler/publication identities,
+and binds through the shader's root mapping. It validates the complete set before changing root bindings. Views use the existing
+M9 cache and command retain protocol; root CBVs preserve the selected immutable upload allocation. After recording, descriptor
+copies and native resource references are retained by the existing command recording owner and successful queue Fence.
+The set vector itself need not survive native recording. Concurrent mutation of the set or recreation of its resources is unsupported.
+Legacy Material/Compute/Global setters remain adapters with their existing precedence and snapshot behavior; stale resources and
+mistyped bindings fail explicitly rather than retaining a previous draw's root contents.
+Compute/DXR authoring setters and global constant copies check the existing 1024-byte CPU shadow range. A larger reflected
+CBV remains legal when explicitly supplied as an external buffer; attempting a default internal snapshot or an out-of-range
+authoring write fails explicitly. Hot-reload shadow restoration copies only compatible, bounded member ranges.
+Legacy graphics UAV declarations select a mip-zero typed Storage View and bind the Graphics Root. The old default
+resource selector does not select an SRV for a declared UAV. Explicit non-default storage selectors require the typed view API.
+
+Bindless publication handles add allocator owner, allocation generation and reflected view type to the existing stable shader index.
+Owner IDs come from one Engine export even for allocator fixtures compiled in another module. Resolution rejects unpublished,
+released, reused, foreign-owner and mistyped handles. This does not replace M1 publication/producer/recording/Fence retirement.
+Texture/buffer tables remain at space8/space9 and the sampler palette at space11. One typed value identifies a publication inside
+the shared table; a sampler handle identifies an immutable palette entry. Shader constants still carry the established indices.
+Bindless resource access/state declarations remain the caller's responsibility. Ordinary multi-descriptor arrays require a future
+contiguous-table adapter; the current legacy adapter rejects them rather than binding only their first element.
+
 ## Vertex input slot contract
 
 DX12 input slots use the shader reflection register / VertexBufferLayoutDesc::Stream. Reflection enumeration order is

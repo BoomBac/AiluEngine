@@ -34,6 +34,7 @@ namespace Ailu::RHI::DX12
         RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
         bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
         bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        bool TryGetTextureViewDesc(RHI::ViewHandle handle, RHI::TextureViewDesc &desc) const final;
         RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;
@@ -64,6 +65,7 @@ namespace Ailu::RHI::DX12
         RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
         bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
         bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        bool TryGetTextureViewDesc(RHI::ViewHandle handle, RHI::TextureViewDesc &desc) const final;
         RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;
@@ -91,6 +93,7 @@ namespace Ailu::RHI::DX12
         RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
         bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
         bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        bool TryGetTextureViewDesc(RHI::ViewHandle handle, RHI::TextureViewDesc &desc) const final;
         RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void CreateView(ETextureViewType view_type, u16 mipmap, u16 dpeth_slice) final;
@@ -126,6 +129,7 @@ namespace Ailu::RHI::DX12
         RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
         bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
         bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        bool TryGetTextureViewDesc(RHI::ViewHandle handle, RHI::TextureViewDesc &desc) const final;
         RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;

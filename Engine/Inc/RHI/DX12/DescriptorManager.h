@@ -14,6 +14,7 @@
 #include "RHI/DX12/DescriptorLifetime.h"
 #include "RHI/DX12/D3DResource.h"
 #include "RHI/DX12/D3DSampler.h"
+#include "RHI/Types/Binding.h"
 #include <memory>
 /*
 高性能的gpu可见堆管理方式为将堆分为两个部分，一个cpu可见，一个gpu可见，前者用于存储实际资源，实际尺寸庞大，可容纳大量的描述符，
@@ -24,6 +25,8 @@
 using Microsoft::WRL::ComPtr;
 namespace Ailu::RHI::DX12
 {
+    // Defined once in Engine, including for allocator fixtures compiled into another module.
+    AILU_API u64 AllocateBindlessOwnerIdentity();
 	struct DescriptorId
 	{
 		u32 _heap_index = 0u;
@@ -355,12 +358,18 @@ namespace Ailu::RHI::DX12
         // Publication is immutable. Updating a resource requires a new index and retiring the old one.
         void WriteBindlessSRV(u32 index, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC &desc);
         void WriteBindlessUAV(u32 index, ID3D12Resource *resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC &desc, ID3D12Resource *counter = nullptr);
+        // CPU identities validate ownership and publication version. Shader ABI indices remain unchanged.
+        BindlessTableHandle CaptureBindlessHandle(bool uav, u32 index);
+        u32 ResolveBindlessIndex(BindlessTableHandle handle);
+        void ReleaseBindless(BindlessTableHandle handle);
 		D3D12_GPU_DESCRIPTOR_HANDLE GetMainHeapGpuHandle(u32 heap_index) const;
 	private:
         D3D12_CPU_DESCRIPTOR_HANDLE GetMainHeapCpuHandle(u32 heap_index) const;
         u32 AllocateBindless(bool uav, u32 count);
         void RetireBindless(bool uav, u32 index);
         void CollectBindless(u64 completed);
+        u32 ResolveBindlessIndexLocked(BindlessTableHandle handle) const;
+        void RetireBindlessLocked(bool uav, u32 index);
 		void CommitDescriptorsForDraw(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc);
 		void CommitDescriptorsForDispatch(D3DCommandBuffer* cmd,u16 slot,const GPUVisibleDescriptorAllocation& alloc);
 	private:
@@ -398,6 +407,9 @@ namespace Ailu::RHI::DX12
 		Vector<u8> _bindless_srv_inuse;
 		Vector<u8> _bindless_uav_inuse;
         Vector<u8> _bindless_srv_written, _bindless_uav_written;
+        Vector<u64> _bindless_srv_generations, _bindless_uav_generations;
+        Vector<EBindingType> _bindless_srv_types, _bindless_uav_types;
+        u64 _bindless_owner = 0u;
         Vector<ComPtr<ID3D12Resource>> _bindless_srv_resources, _bindless_uav_resources, _bindless_uav_counters;
         struct BindlessRetirement
         {
@@ -466,6 +478,9 @@ namespace Ailu::RHI::DX12
 		u32 AllocBindlessUAVIndex(u32 count = 1) { return _gpu_alloc->AllocBindlessUAVIndex(count); }
 		void ReleaseBindlessSRVIndex(u32 bindless_index) { _gpu_alloc->ReleaseBindlessSRVIndex(bindless_index); }
 		void ReleaseBindlessUAVIndex(u32 bindless_index) { _gpu_alloc->ReleaseBindlessUAVIndex(bindless_index); }
+        BindlessTableHandle CaptureBindlessHandle(bool uav, u32 index) { return _gpu_alloc->CaptureBindlessHandle(uav, index); }
+        u32 ResolveBindlessIndex(BindlessTableHandle handle) { return _gpu_alloc->ResolveBindlessIndex(handle); }
+        void ReleaseBindless(BindlessTableHandle handle) { _gpu_alloc->ReleaseBindless(handle); }
 		u32 BindlessSRVCapacity() const { return _gpu_alloc->BindlessSRVCapacity(); }
 		u32 BindlessUAVCapacity() const { return _gpu_alloc->BindlessUAVCapacity(); }
 		u32 BindlessSRVBaseIndex() const { return _gpu_alloc->BindlessSRVBaseIndex(); }

@@ -685,6 +685,7 @@ namespace Ailu
             virtual RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) { return {}; }
             virtual bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) { return false; }
             virtual bool IsTextureViewValid(RHI::ViewHandle handle) const { return false; }
+            virtual bool TryGetTextureViewDesc(RHI::ViewHandle handle, RHI::TextureViewDesc &desc) const { return false; }
             virtual RHI::TextureDesc GetPhysicalTextureDesc() const { return {}; }
             virtual TextureHandle GetNativeTextureHandle() const { return 0; };
             //for texture2d/3d(s)

@@ -144,7 +144,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
             memcpy(_cbuf_data + binding->_buffer_offset, &value, std::min<u32>(sizeof(value), binding->_buffer_size));
     }
 
@@ -157,7 +157,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
         {
             const u32 count = binding->_array_size > 1u
                                   ? std::min<u32>(binding->_array_size, values.size())
@@ -177,7 +177,7 @@ namespace Ailu::Render
         const u32 bool_value = value ? 1u : 0u;
         if (_binding_layout != nullptr)
         {
-            if (const auto *binding = _binding_layout->Find(property_id))
+            if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
                 memcpy(_cbuf_data + binding->_buffer_offset, &bool_value,
                        std::min<u32>(sizeof(bool_value), binding->_buffer_size));
         }
@@ -192,7 +192,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
             memcpy(_cbuf_data + binding->_buffer_offset, &value, std::min<u32>(sizeof(value), binding->_buffer_size));
     }
 
@@ -205,7 +205,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
         {
             const u32 count = binding->_array_size > 1u
                                   ? std::min<u32>(binding->_array_size, values.size())
@@ -224,7 +224,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id);
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize);
             binding != nullptr && IsVectorCompatible(binding->_resource_type))
             memcpy(_cbuf_data + binding->_buffer_offset, &vector, std::min<u32>(sizeof(vector), binding->_buffer_size));
     }
@@ -238,7 +238,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
         {
             const u32 count = binding->_array_size > 1u
                                   ? std::min<u32>(binding->_array_size, vectors.size())
@@ -262,7 +262,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
             memcpy(_cbuf_data + binding->_buffer_offset, &mat, std::min<u32>(sizeof(mat), binding->_buffer_size));
     }
 
@@ -275,7 +275,7 @@ namespace Ailu::Render
     {
         if (_binding_layout == nullptr)
             return;
-        if (const auto *binding = _binding_layout->Find(property_id))
+        if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
         {
             const u32 count = binding->_array_size > 1u
                                   ? std::min<u32>(binding->_array_size, matrix_arr.size())
@@ -385,14 +385,14 @@ namespace Ailu::Render
         memcpy(snapshot._cbuf_data.data(), _cbuf_data, sizeof(_cbuf_data));
         for (const auto &[property_id, value] : s_global_floats)
         {
-            if (const auto *binding = _binding_layout->Find(property_id);
+            if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize);
                 binding != nullptr && binding->_resource_type & EBindResDescType::kCBufferFloat)
                 memcpy(snapshot._cbuf_data.data() + binding->_buffer_offset, &value,
                        std::min<u32>(sizeof(value), binding->_buffer_size));
         }
         for (const auto &[property_id, value] : s_global_ints)
         {
-            if (const auto *binding = _binding_layout->Find(property_id))
+            if (const auto *binding = _binding_layout->FindConstant(property_id, kCBufferSize))
             {
                 if (binding->_resource_type & EBindResDescType::kCBufferInt)
                     memcpy(snapshot._cbuf_data.data() + binding->_buffer_offset, &value,
@@ -423,6 +423,8 @@ namespace Ailu::Render
         {
             if (resource == nullptr || slot >= 32u)
                 return;
+            if (!IsShaderResourceTypeCompatible(resource, resource_type))
+                throw std::invalid_argument("Ray tracing shader resource type does not match reflection");
             auto *entry = find_captured(slot);
             if (entry == nullptr)
             {
@@ -479,6 +481,8 @@ namespace Ailu::Render
             }
             else if (IsInternalConstantBuffer(binding))
             {
+                if (binding._constant_buffer_size > kCBufferSize)
+                    throw std::out_of_range("Ray tracing default constants exceed the CPU shadow buffer; bind an external constant buffer");
                 auto *constant_buffer = ConstBufferPool::Acquire(kCBufferSize);
                 constant_buffer->SetData(snapshot._cbuf_data.data());
                 ShaderResourceBindParams params{};
@@ -507,6 +511,8 @@ namespace Ailu::Render
                     continue;
                 const auto resource_type = command_binding._resource_type == EBindResDescType::kConstBufferRaw
                                                 ? EBindResDescType::kConstBufferRaw : binding->_resource_type;
+                if (command_binding._resource_type == EBindResDescType::kConstBufferRaw && binding->_resource_type != EBindResDescType::kConstBuffer)
+                    throw std::invalid_argument("Ray tracing raw constant override requires a constant buffer declaration");
                 apply_resource(static_cast<u16>(binding->_bind_slot), command_binding._resource, resource_type,
                                PipelineResource::kPriorityCmd, ShaderResourceBindParams{}, command_binding._addi_info);
             }

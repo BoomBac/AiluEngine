@@ -47,8 +47,8 @@ namespace Ailu::Render
 
     const char *ShaderArtifactInvalidReasonToString(EShaderArtifactInvalidReason reason);
 
-    inline constexpr u32 kShaderArtifactVersion = 2u;
-    inline constexpr u32 kShaderAbiVersion = 3u;
+    inline constexpr u32 kShaderArtifactVersion = 3u;
+    inline constexpr u32 kShaderAbiVersion = 4u;
     inline constexpr u32 kDxcCompilerVersion = 1u;
 
     struct ShaderMacro
@@ -118,6 +118,9 @@ namespace Ailu::Render
         u32 _resource_slot = 0u;
         u16 _bind_slot = static_cast<u16>(-1);
         u16 _register_space = 0u;
+        u32 _descriptor_count = 1u;
+        u32 _push_constant_size = 0u;
+        RHI::EShaderStage _stage_flags = RHI::EShaderStage::kAll;
         u32 _buffer_offset = 0u;
         u32 _buffer_size = 0u;
         u16 _array_size = 0u;

@@ -29,6 +29,9 @@
 #include "RhiBufferDynamicValidation.h"
 #include "RhiViewIntegrationValidation.h"
 #include "RhiViewMipmapValidation.h"
+#include "RhiBindingIntegrationValidation.h"
+#include "RhiBindingGraphicsUavValidation.h"
+#include "RhiBindingLibraryValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -111,7 +114,8 @@ namespace
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
                         options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
-                        options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP",
+                        options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP" || options._case == L"BIND-INTEGRATION" ||
+                        options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -353,6 +357,9 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
         else if (options._case == L"VIEW-INTEGRATION") Tests::RunViewIntegrationValidation(options._output);
         else if (options._case == L"VIEW-MIPMAP") Tests::RunViewMipmapValidation(options._output);
+        else if (options._case == L"BIND-INTEGRATION") Tests::RunBindingIntegrationValidation(options._output);
+        else if (options._case == L"BIND-GRAPHICS-UAV") Tests::RunBindingGraphicsUavValidation(options._output);
+        else if (options._case == L"BIND-LIBRARY") Tests::RunBindingLibraryValidation(options._output);
         else if (options._case == L"FORMAT-LEGACY") Tests::RunLegacyFormatGpu(options._output);
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-01")

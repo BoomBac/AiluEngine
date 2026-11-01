@@ -538,8 +538,10 @@ namespace Ailu::RHI::DX12
             const auto &entry = snapshot._entries[index];
             const u16 slot = entry._slot;
             auto *bind_res = Render::GpuResourceRegistry::Get().Resolve(entry._resource);
-            if (bind_res == nullptr)
-                continue;
+            if (bind_res == nullptr && entry._resource_type != EBindResDescType::kConstBufferRaw)
+                throw std::invalid_argument("Ray tracing binding snapshot contains a stale resource handle");
+            if (bind_res != nullptr && !Render::IsShaderResourceTypeCompatible(bind_res, entry._resource_type))
+                throw std::invalid_argument("Ray tracing binding snapshot resource type does not match reflection");
             if (entry._resource_type == EBindResDescType::kAccelerationStructure &&
                 bind_res == static_cast<Render::GpuResource *>(_scene))
                 scene_bound = true;
@@ -551,9 +553,7 @@ namespace Ailu::RHI::DX12
             {
                 if (!D3DCommandBuffer::IsRootViewAddressValid(entry._addi_info._gpu_handle))
                 {
-                    LOG_ERROR("D3DRayTracingShader rejected raw constant buffer on slot {} address {:#x}",
-                              slot, entry._addi_info._gpu_handle);
-                    continue;
+                    throw std::invalid_argument("Ray tracing binding snapshot contains an invalid root constant address");
                 }
                 d3d_cmd->NativeCmdList()->SetComputeRootConstantBufferView(slot, entry._addi_info._gpu_handle);
                 continue;
@@ -579,7 +579,7 @@ namespace Ailu::RHI::DX12
             }
             case EBindResDescType::kUAVTexture2D:
             {
-                auto *tex = static_cast<Texture2D *>(bind_res);
+                auto *tex = static_cast<Texture *>(bind_res);
                 params._is_random_access = true;
                 params._params._texture_binder._sub_res = entry._sub_res;
                 params._params._texture_binder._view_idx = entry._view_index;

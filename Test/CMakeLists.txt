@@ -577,6 +577,15 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiBindingTypesSmoke RhiBindingTypesSmoke.cpp)
+target_include_directories(RhiBindingTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+set_target_properties(RhiBindingTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiBindingTypesSmoke COMMAND RhiBindingTypesSmoke)
+if(MSVC)
+    target_compile_options(RhiBindingTypesSmoke PRIVATE /utf-8)
+endif()
+
 add_executable(RhiViewTypesSmoke RhiViewTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
 target_include_directories(RhiViewTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 target_compile_definitions(RhiViewTypesSmoke PRIVATE AILU_BUILD_DLL)
@@ -792,6 +801,7 @@ endif()
 add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
+    RhiBindingTypesSmoke
     RhiViewTypesSmoke
     RhiViewDx12Smoke
     RhiTextureTypesSmoke

@@ -62,6 +62,7 @@
 #include "Ext/imgui/imgui.h"
 #endif
 #include <chrono>
+#include <atomic>
 
 //#define D3D_DEBUG_LAYER 1
 
@@ -69,6 +70,16 @@ using namespace Ailu::Render;
 
 namespace Ailu::RHI::DX12
 {
+    u64 AllocateBindlessOwnerIdentity()
+    {
+        static std::atomic<u64> s_next_owner{1u};
+        auto owner = s_next_owner.load(std::memory_order_relaxed);
+        for (;;)
+        {
+            if (owner == UINT64_MAX) throw std::overflow_error("Bindless owner identity exhausted");
+            if (s_next_owner.compare_exchange_weak(owner, owner + 1u, std::memory_order_relaxed)) return owner;
+        }
+    }
     namespace
     {
         void ValidateBufferReadback(ID3D12Resource *resource, u64 size)
@@ -2929,7 +2940,9 @@ namespace Ailu::RHI::DX12
                 const auto &binding = binding_snapshot._entries[i];
                 auto *binding_resource = GpuResourceRegistry::Get().Resolve(binding._resource);
                 if (binding_resource == nullptr && binding._resource_type != EBindResDescType::kConstBufferRaw)
-                    continue;
+                    throw std::invalid_argument("Graphics binding snapshot contains a stale resource handle");
+                if (binding_resource != nullptr && !IsShaderResourceTypeCompatible(binding_resource, binding._resource_type))
+                    throw std::invalid_argument("Graphics binding snapshot resource type does not match reflection");
                 if (binding._data_version.IsValid())
                 {
                     auto *buffer = dynamic_cast<D3DGPUBuffer *>(binding_resource);

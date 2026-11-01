@@ -247,6 +247,9 @@ namespace Ailu::RHI::DX12
         binding._resource_type = static_cast<u32>(info._res_type);
         binding._bind_slot = info._bind_slot;
         binding._register_space = info._register_space;
+        binding._descriptor_count = info._descriptor_count;
+        binding._push_constant_size = info._push_constant_size;
+        binding._stage_flags = info._stage_flags;
         binding._bind_flag = info._bind_flag;
         binding._array_size = info._array_size;
         binding._constant_buffer_size = info._cbuf_size;
@@ -296,12 +299,17 @@ namespace Ailu::RHI::DX12
     static bool FillBindingInfo(const Render::ShaderResourceBindingArtifact &artifact,
                                 ShaderBindResourceInfo &info)
     {
+        if (artifact._bind_slot > 255u || artifact._array_size > UINT8_MAX || artifact._buffer_offset > UINT16_MAX || artifact._buffer_size > UINT16_MAX)
+            throw std::invalid_argument("Shader artifact binding exceeds legacy adapter range");
         info._p_root_cbuf = nullptr;
         info._res_type = static_cast<EBindResDescType>(artifact._resource_type);
         info._bind_slot = static_cast<u8>(artifact._bind_slot);
         info._name = artifact._name;
         info._property_id = ShaderPropertyRegistry::Get().Intern(info._name);
         info._register_space = artifact._register_space;
+        info._descriptor_count = artifact._descriptor_count;
+        info._push_constant_size = artifact._push_constant_size;
+        info._stage_flags = artifact._stage_flags;
         info._bind_flag = artifact._bind_flag;
         info._array_size = static_cast<u8>(artifact._array_size);
         info._cbuf_size = artifact._constant_buffer_size;
@@ -324,7 +332,8 @@ namespace Ailu::RHI::DX12
         {
             ShaderBindResourceInfo info;
             FillBindingInfo(binding, info);
-            bind_res_infos.emplace(binding._name, std::move(info));
+            if (!bind_res_infos.emplace(binding._name, std::move(info)).second)
+                throw std::invalid_argument("Shader artifact contains duplicate binding names");
         }
         for (const auto &binding : bindings)
         {
@@ -334,6 +343,19 @@ namespace Ailu::RHI::DX12
             auto root_it = bind_res_infos.find(binding._root_constant_buffer_name);
             if (binding_it != bind_res_infos.end() && root_it != bind_res_infos.end())
                 binding_it->second._p_root_cbuf = &root_it->second;
+            else
+                throw std::invalid_argument("Shader artifact references a missing root constant buffer");
+        }
+        ShaderReflectionUtils::ValidateRootBindings(bind_res_infos);
+        bool occupied_slots[32]{};
+        for (const auto &[name, info] : bind_res_infos)
+        {
+            if ((info._res_type & EBindResDescType::kCBufferAttribute) ||
+                (info._res_type == EBindResDescType::kSampler && name != "g_material_samplers"))
+                continue;
+            if (info._bind_slot >= 32u || occupied_slots[info._bind_slot])
+                throw std::invalid_argument("Shader artifact has an invalid or duplicate native root slot");
+            occupied_slots[info._bind_slot] = true;
         }
     }
 
@@ -634,6 +656,9 @@ namespace Ailu::RHI::DX12
         int cbuf_mask = 0, texture_count = 0;
         auto &pass_variant = _passes[pass_index]._variants[variant_hash];
         auto &variant_bind_res_info = pass_variant._bind_res_infos;
+        if (const auto primitive = variant_bind_res_info.find(RenderConstants::kCBufNamePrimitiveDraw); primitive != variant_bind_res_info.end())
+            primitive->second._push_constant_size = 16u;
+        ShaderReflectionUtils::ValidateRootBindings(variant_bind_res_info, true);
         for (auto it = variant_bind_res_info.begin(); it != variant_bind_res_info.end(); it++)
         {
             auto &desc = it->second;//if (desc._res_type == EBindResDescType::kCBufferAttribute) continue;
@@ -720,7 +745,6 @@ namespace Ailu::RHI::DX12
                 }
                 break;
                 case EBindResDescType::kTexture2D:
-                case EBindResDescType::kUAVTexture2D:
                 case EBindResDescType::kTexture3D:
                 case EBindResDescType::kCubeMap:
                 {
@@ -731,6 +755,8 @@ namespace Ailu::RHI::DX12
                     ++root_param_index;
                 }
                 break;
+                case EBindResDescType::kUAVTexture2D:
+                case EBindResDescType::kRWTexture3D:
                 case EBindResDescType::kRWBuffer:
                 {
                     ranges[root_param_index].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, desc._res_slot, desc._register_space, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE);
@@ -763,6 +789,7 @@ namespace Ailu::RHI::DX12
         ThrowIfFailed(hr);
         Vector<u8> signature_bytes(signature->GetBufferSize());
         std::memcpy(signature_bytes.data(), signature->GetBufferPointer(), signature_bytes.size());
+        ShaderReflectionUtils::ValidateNativeBindingLayout(signature_bytes, variant_bind_res_info, samplers, rootSignatureFlags);
         if (serialized_signature != nullptr)
             *serialized_signature = signature_bytes;
         if (_cooked != nullptr)
@@ -894,7 +921,7 @@ namespace Ailu::RHI::DX12
                     element._p_gblob = tmp_p_gblob;
                     element._keyword_defines = keyword_defines;
                     pass._source_files = Render::NormalizeShaderDependencyPaths(dependency_files);
-                    LoadShaderReflection(pass_index, variant_hash, tmp_p_vreflect.Get(), tmp_p_preflect.Get());
+                    LoadShaderReflection(pass_index, variant_hash, tmp_p_vreflect.Get(), tmp_p_preflect.Get(), tmp_p_greflect.Get());
                     Render::GraphicsShaderVariantArtifact new_artifact;
                     GenerateInternalPSO(pass_index, variant_hash, &new_artifact._root_signature_blob);
                     BuildBindingLayout(pass_index, variant_hash);
@@ -935,6 +962,13 @@ namespace Ailu::RHI::DX12
         auto &pass = _passes[pass_index];
         auto &pass_variant = _passes[pass_index]._variants[variant_hash];
         auto &element = _pass_elements[pass_index]._variants[variant_hash];
+        ShaderReflectionResourceMap hydrated_bindings;
+        HydrateBindingMap(artifact._bindings, hydrated_bindings);
+        ShaderReflectionUtils::ValidateRootBindings(hydrated_bindings, true);
+        auto signature_flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT | D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS |
+                               D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS;
+        if (artifact._geometry_shader._byte_code.empty()) signature_flags |= D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
+        ShaderReflectionUtils::ValidateNativeBindingLayout(artifact._root_signature_blob, hydrated_bindings, GetStaticSamplers(), signature_flags);
         element = D3DShaderElement::D3DVariantElement();
         element._p_vblob = CreateBlobFromBytes(artifact._vertex_shader._byte_code);
         element._p_pblob = CreateBlobFromBytes(artifact._pixel_shader._byte_code);
@@ -942,6 +976,7 @@ namespace Ailu::RHI::DX12
         element._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_blob);
         if (element._p_vblob == nullptr || element._p_pblob == nullptr || element._p_sig == nullptr)
             return false;
+        pass_variant._bind_res_infos.swap(hydrated_bindings);
         pass._source_files.clear();
         for (const auto &dependency : artifact._dependencies)
             pass._source_files.insert(Render::NormalizeShaderDependencyPath(dependency._path));
@@ -956,7 +991,6 @@ namespace Ailu::RHI::DX12
                 D3DConvertUtils::GetGXGIFormatByShaderDataType(layout.Type), index, layout.Offset,
                 D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
         }
-        HydrateBindingMap(artifact._bindings, pass_variant._bind_res_infos);
         pass_variant._per_mat_buf_bind_slot = artifact._per_material_slot;
         pass_variant._per_pass_buf_bind_slot = artifact._per_camera_slot;
         pass_variant._per_frame_buf_bind_slot = artifact._per_scene_slot;
@@ -1138,7 +1172,8 @@ namespace Ailu::RHI::DX12
         //	_passes[i]._pipeline_topology = ETopology::kTriangle;
         //}
     }
-    void D3DShader::LoadShaderReflection(u16 pass_index, ShaderVariantHash variant_hash, ID3D12ShaderReflection *ref_vs, ID3D12ShaderReflection *ref_ps)
+    void D3DShader::LoadShaderReflection(u16 pass_index, ShaderVariantHash variant_hash, ID3D12ShaderReflection *ref_vs, ID3D12ShaderReflection *ref_ps,
+                                       ID3D12ShaderReflection *ref_gs)
     {
         AL_ASSERT(pass_index < _passes.size());
         auto &pass = _passes[pass_index];
@@ -1179,13 +1214,14 @@ namespace Ailu::RHI::DX12
             pass_variant._vertex_input_num = (u8) vb_input_desc.size();
             pass_variant._pipeline_input_layout = VertexBufferLayout(vb_input_desc);
             pass_variant._bind_res_infos.clear();
-            ShaderReflectionUtils::AppendShaderResources(ref_vs, pass_variant._bind_res_infos);
+            ShaderReflectionUtils::AppendShaderResources(ref_vs, pass_variant._bind_res_infos, true, EShaderStage::kVertex);
         }
         //parser ps reflecton
         {
             ref_ps->GetDesc(&desc);
-            ShaderReflectionUtils::AppendShaderResources(ref_ps, pass_variant._bind_res_infos);
+            ShaderReflectionUtils::AppendShaderResources(ref_ps, pass_variant._bind_res_infos, true, EShaderStage::kPixel);
         }
+        ShaderReflectionUtils::AppendShaderResources(ref_gs, pass_variant._bind_res_infos, true, EShaderStage::kGeometry);
         //parser additon info
         LoadAdditionalShaderReflection(_src_file_path, pass_index, variant_hash);
         //for (auto &p: pass._source_files)
@@ -1441,7 +1477,7 @@ namespace Ailu::RHI::DX12
             const auto &entry = snapshot._entries[i];
             auto *resource = GpuResourceRegistry::Get().Resolve(entry._resource);
             if (resource == nullptr && entry._resource_type != EBindResDescType::kConstBufferRaw)
-                continue;
+                throw std::invalid_argument("Compute binding snapshot contains a stale resource handle");
             BindParams params;
             params._is_compute_pipeline = true;
             params._slot = entry._slot;
@@ -1452,7 +1488,7 @@ namespace Ailu::RHI::DX12
                 {
                     LOG_ERROR("D3DComputeShader rejected raw constant buffer on slot {} address {:#x}",
                               entry._slot, entry._addi_info._gpu_handle);
-                    continue;
+                    throw std::invalid_argument("Compute binding snapshot contains an invalid root CBV address");
                 }
                 native_cmd->SetComputeRootConstantBufferView(entry._slot, entry._addi_info._gpu_handle);
             }
@@ -1515,7 +1551,7 @@ namespace Ailu::RHI::DX12
         auto &cs_ele = _kernels[kernel_index]._variants[variant_hash];
         cs_ele._temp_bind_res_infos.clear();
         p_reflect->GetThreadGroupSize(&_kernels[kernel_index]._thread_num.x, &_kernels[kernel_index]._thread_num.y, &_kernels[kernel_index]._thread_num.z);
-        ShaderReflectionUtils::AppendShaderResources(p_reflect, cs_ele._temp_bind_res_infos);
+        ShaderReflectionUtils::AppendShaderResources(p_reflect, cs_ele._temp_bind_res_infos, true, EShaderStage::kCompute);
     }
     //https://rtarun9.github.io/blogs/shader_reflection/#reflecting-input-parameters
     void D3DComputeShader::LoadAdditionalShaderReflection(const WString &sys_path, u16 kernel_index, ShaderVariantHash variant_hash)
@@ -1674,14 +1710,17 @@ namespace Ailu::RHI::DX12
             return false;
         auto &kernel_variant = _kernels[kernel_index]._variants[variant_hash];
         auto &d3d_variant = _elements[kernel_index]._variants[variant_hash];
+        ShaderReflectionResourceMap hydrated_bindings;
+        HydrateBindingMap(artifact._bindings, hydrated_bindings);
+        ShaderReflectionUtils::ValidateNativeBindingLayout(artifact._root_signature_blob, hydrated_bindings, GetStaticSamplers());
         d3d_variant = D3DVariantElement();
         d3d_variant._root_signature_blob = artifact._root_signature_blob;
         d3d_variant._p_blob = CreateBlobFromBytes(artifact._compute_shader._byte_code);
         d3d_variant._p_sig = D3DRootSignaturePool::Get().GetOrCreate(artifact._root_signature_blob);
         if (d3d_variant._p_blob == nullptr || d3d_variant._p_sig == nullptr)
             return false;
+        kernel_variant._bind_res_infos.swap(hydrated_bindings);
         _kernels[kernel_index]._thread_num = artifact._thread_group_size;
-        HydrateBindingMap(artifact._bindings, kernel_variant._bind_res_infos);
         kernel_variant._binding_layout = Render::BuildShaderBindingLayout(
             kernel_variant._bind_res_infos, static_cast<u32>(variant_hash));
         kernel_variant._temp_bind_res_infos.clear();
@@ -1767,6 +1806,7 @@ namespace Ailu::RHI::DX12
         u8 root_param_index = 0;
         auto &cs_ele = _kernels[kernel_index]._variants[variant_hash];
         auto &d3d_ele = _elements[kernel_index]._variants[variant_hash];
+        ShaderReflectionUtils::ValidateRootBindings(cs_ele._temp_bind_res_infos);
         auto append_bindless_table = [&](const char* resource_name, D3D12_DESCRIPTOR_RANGE_TYPE range_type, u32 capacity, bool& has_bindless, u16& bindless_slot)
         {
             auto bindless_it = std::find_if(cs_ele._temp_bind_res_infos.begin(), cs_ele._temp_bind_res_infos.end(), [resource_name](auto it) -> bool
@@ -1862,6 +1902,7 @@ namespace Ailu::RHI::DX12
         {
             Vector<u8> signature_bytes(signature->GetBufferSize());
             std::memcpy(signature_bytes.data(), signature->GetBufferPointer(), signature_bytes.size());
+            ShaderReflectionUtils::ValidateNativeBindingLayout(signature_bytes, cs_ele._temp_bind_res_infos, samplers);
             if (serialized_signature != nullptr)
                 *serialized_signature = signature_bytes;
             if (_cooked == nullptr)
@@ -1890,7 +1931,6 @@ namespace Ailu::RHI::DX12
             if (pso_succeeded)
             {
                 std::unordered_map<String, ShaderBindResourceInfo> cbuffer_bind_info;
-                u32 cbuffer_size = 0;
                 u16 cbuffer_count = 0;
                 auto cb_iter = std::find_if(cs_ele._temp_bind_res_infos.begin(), cs_ele._temp_bind_res_infos.end(), [this](auto it) -> bool
                                             {
@@ -1906,12 +1946,8 @@ namespace Ailu::RHI::DX12
                     if (it->second._res_type & EBindResDescType::kCBufferAttribute && it->second._p_root_cbuf->_name != RenderConstants::kCBufNamePerScene && it->second._p_root_cbuf->_name != RenderConstants::kCBufNamePerCamera)
                     {
                         cbuffer_bind_info.insert(std::make_pair(it->first, it->second));
-                        if (it->second._res_type & EBindResDescType::kCBufferAttribute)
-                            cbuffer_size += ShaderBindResourceInfo::GetVariableSize(it->second);
                     }
                 }
-                AL_ASSERT_MSG(cbuffer_size <= ComputeShader::kCBufferSize, "ComputeBuffer size must be less than 1024");
-                cbuffer_size = AlignTo(cbuffer_size,256);
                 //这里暂时只支持一个cbuffer，以后按需修改
                 auto cbuf_it = std::find_if(cs_ele._temp_bind_res_infos.begin(), cs_ele._temp_bind_res_infos.end(), [this](auto it)
                                             {
@@ -1922,10 +1958,15 @@ namespace Ailu::RHI::DX12
                     for (auto it = cbuffer_bind_info.begin(); it != cbuffer_bind_info.end(); it++)
                     {
                         auto old_variable_it = cs_ele._bind_res_infos.find(it->first);
-                        if (old_variable_it != cs_ele._bind_res_infos.end())
+                        if (old_variable_it != cs_ele._bind_res_infos.end() && old_variable_it->second._res_type & EBindResDescType::kCBufferAttribute)
                         {
-                            memcpy(_cbuf_data + ShaderBindResourceInfo::GetVariableOffset(it->second), _cache_cbuf_data + ShaderBindResourceInfo::GetVariableOffset(old_variable_it->second),
-                                   ShaderBindResourceInfo::GetVariableSize(it->second));
+                            const u32 destination_offset = ShaderBindResourceInfo::GetVariableOffset(it->second);
+                            const u32 source_offset = ShaderBindResourceInfo::GetVariableOffset(old_variable_it->second);
+                            const u32 copy_size = (std::min)(ShaderBindResourceInfo::GetVariableSize(it->second),
+                                                            ShaderBindResourceInfo::GetVariableSize(old_variable_it->second));
+                            if (destination_offset + ShaderBindResourceInfo::GetVariableSize(it->second) <= ComputeShader::kCBufferSize &&
+                                source_offset + copy_size <= ComputeShader::kCBufferSize)
+                                memcpy(_cbuf_data + destination_offset, _cache_cbuf_data + source_offset, copy_size);
                         }
                     }
                 }

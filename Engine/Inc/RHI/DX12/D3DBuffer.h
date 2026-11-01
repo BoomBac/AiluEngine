@@ -38,7 +38,9 @@ namespace Ailu::RHI::DX12
         AILU_API D3D12_GPU_VIRTUAL_ADDRESS GetGPUVirtualAddress(const class D3DCommandBuffer *command = nullptr) const;
         AILU_API RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr) final;
         [[nodiscard]] AILU_API bool IsBufferViewValid(RHI::ViewHandle handle) const final;
+        AILU_API bool TryGetBufferViewDesc(RHI::ViewHandle handle, RHI::BufferViewDesc &desc) const final;
         AILU_API void BindBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params) final;
+        AILU_API void BindRootConstantBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params);
         AILU_API const GPUVisibleDescriptorAllocation &GetBufferViewDescriptor(RHI::ViewHandle handle) const;
         [[nodiscard]] AILU_API size_t GetBufferViewCount() const;
 #if defined(_DEBUG)
@@ -78,6 +80,7 @@ namespace Ailu::RHI::DX12
         RHI::BufferViewDesc LegacyBufferViewDesc(bool storage) const;
         void ClearBufferViews();
         const BufferViewEntry *FindBufferView(RHI::ViewHandle handle) const;
+        void BindBufferViewImpl(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params, bool root_constant_buffer);
         mutable std::mutex _view_mutex;
         std::vector<std::unique_ptr<BufferViewEntry>> _views;
         std::unordered_map<size_t, std::vector<size_t>> _view_buckets;

@@ -76,6 +76,14 @@ namespace Ailu::RHI::DX12
         return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
     }
 
+    bool D3DTexture2D::TryGetTextureViewDesc(ViewHandle handle, RHI::TextureViewDesc &desc) const
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        const auto *entry = _view_cache.Find(handle, _p_d3dres);
+        if (!entry) return false;
+        desc = entry->_desc;
+        return true;
+    }
     bool D3DTexture2D::IsTextureViewValid(ViewHandle handle) const
     {
         return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
@@ -93,6 +101,14 @@ namespace Ailu::RHI::DX12
         return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
     }
 
+    bool D3DCubeMap::TryGetTextureViewDesc(ViewHandle handle, RHI::TextureViewDesc &desc) const
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        const auto *entry = _view_cache.Find(handle, _p_d3dres);
+        if (!entry) return false;
+        desc = entry->_desc;
+        return true;
+    }
     bool D3DCubeMap::IsTextureViewValid(ViewHandle handle) const
     {
         return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
@@ -110,6 +126,14 @@ namespace Ailu::RHI::DX12
         return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
     }
 
+    bool D3DTexture3D::TryGetTextureViewDesc(ViewHandle handle, RHI::TextureViewDesc &desc) const
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        const auto *entry = _view_cache.Find(handle, _p_d3dres);
+        if (!entry) return false;
+        desc = entry->_desc;
+        return true;
+    }
     bool D3DTexture3D::IsTextureViewValid(ViewHandle handle) const
     {
         return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
@@ -127,6 +151,14 @@ namespace Ailu::RHI::DX12
         return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
     }
 
+    bool D3DRenderTexture::TryGetTextureViewDesc(ViewHandle handle, RHI::TextureViewDesc &desc) const
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        const auto *entry = _view_cache.Find(handle, _p_d3dres);
+        if (!entry) return false;
+        desc = entry->_desc;
+        return true;
+    }
     bool D3DRenderTexture::IsTextureViewValid(ViewHandle handle) const
     {
         return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&

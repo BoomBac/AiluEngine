@@ -22,6 +22,8 @@ namespace Ailu::Render
     struct PsoKey;
     class RHICommandBuffer;
     class RayTracingScene;
+    // Legacy setter adapter validates the runtime resource class before any backend-specific casts.
+    AILU_API bool IsShaderResourceTypeCompatible(const GpuResource *resource, EBindResDescType type);
 
     struct ShaderCommand
     {
@@ -490,6 +492,13 @@ namespace Ailu::Render
         virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel);
         virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel, const ComputeDispatchSnapshot &snapshot)
         { Bind(cmd, kernel); }
+        const ShaderBindingLayout *GetBindingLayout(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const
+        {
+            if (!IsKernelValid(kernel)) return nullptr;
+            const auto &variants = _kernels[ResolveKernelIndex(kernel)]._variants;
+            const auto variant = variants.find(variant_hash);
+            return variant == variants.end() ? nullptr : variant->second._binding_layout.get();
+        }
         void SetTexture(const String &name, Texture *texture);
         void SetTexture(ShaderPropertyId property_id, Texture *texture);
         void SetTexture(ShaderPropertyId property_id, Texture *texture, ECubemapFace face, u16 mipmap);

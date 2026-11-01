@@ -94,6 +94,8 @@ namespace Ailu::Render
             write_string(binding->_name);
             write_u32(binding->_resource_type); write_u32(binding->_resource_slot);
             write_u32(binding->_bind_slot); write_u32(binding->_register_space);
+            write_u32(binding->_descriptor_count); write_u32(static_cast<u32>(binding->_stage_flags));
+            write_u32(binding->_push_constant_size);
             write_u32(binding->_buffer_offset); write_u32(binding->_buffer_size);
             write_u32(binding->_array_size); write_u32(binding->_bind_flag);
             write_u32(binding->_constant_buffer_size); write_string(binding->_root_constant_buffer_name);
@@ -311,6 +313,9 @@ namespace Ailu::Render
                 writer.Value(binding._resource_slot);
                 writer.Value(binding._bind_slot);
                 writer.Value(binding._register_space);
+                writer.Value(binding._descriptor_count);
+                writer.Value(binding._push_constant_size);
+                writer.Value(binding._stage_flags);
                 writer.Value(binding._buffer_offset);
                 writer.Value(binding._buffer_size);
                 writer.Value(binding._array_size);
@@ -324,7 +329,8 @@ namespace Ailu::Render
                 return reader.StringValue(binding._name) && reader.Value(binding._property_id) &&
                        reader.Value(binding._resource_type) &&
                        reader.Value(binding._resource_slot) && reader.Value(binding._bind_slot) &&
-                       reader.Value(binding._register_space) && reader.Value(binding._buffer_offset) &&
+                       reader.Value(binding._register_space) && reader.Value(binding._descriptor_count) &&
+                       reader.Value(binding._push_constant_size) && reader.Value(binding._stage_flags) && reader.Value(binding._buffer_offset) &&
                        reader.Value(binding._buffer_size) && reader.Value(binding._array_size) &&
                        reader.Value(binding._bind_flag) && reader.Value(binding._constant_buffer_size) &&
                        reader.StringValue(binding._root_constant_buffer_name);

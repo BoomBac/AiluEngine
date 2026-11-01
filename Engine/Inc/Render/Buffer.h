@@ -167,6 +167,7 @@ namespace Ailu
             virtual RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr)
             { throw std::logic_error("Buffer views are unsupported by this backend"); }
             [[nodiscard]] virtual bool IsBufferViewValid(RHI::ViewHandle handle) const { return false; }
+            virtual bool TryGetBufferViewDesc(RHI::ViewHandle handle, RHI::BufferViewDesc &desc) const { return false; }
             virtual void BindBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params)
             { throw std::logic_error("Buffer views are unsupported by this backend"); }
             [[nodiscard]] i32 GetBindlessSRVIndex() const { return _bindless_srv_index; }

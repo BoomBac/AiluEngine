@@ -401,7 +401,8 @@ namespace Ailu::RHI::DX12
                                    const Render::ShaderArtifactKey &key,
                                    Render::GraphicsShaderVariantArtifact &artifact) const;
         void Reset();
-        void LoadShaderReflection(u16 pass_index, ShaderVariantHash variant_hash, ID3D12ShaderReflection *ref_vs, ID3D12ShaderReflection *ref_ps);
+        void LoadShaderReflection(u16 pass_index, ShaderVariantHash variant_hash, ID3D12ShaderReflection *ref_vs, ID3D12ShaderReflection *ref_ps,
+                                  ID3D12ShaderReflection *ref_gs = nullptr);
         void LoadAdditionalShaderReflection(const WString &sys_path, u16 pass_index, ShaderVariantHash variant_hash);
         void GenerateInternalPSO(u16 pass_index, ShaderVariantHash variant_hash, Vector<u8> *serialized_signature = nullptr);
     private:

@@ -489,14 +489,21 @@ namespace Ailu::RHI::DX12
             }
             break;
             case EBindResDescType::kUAVTexture2D:
+            case EBindResDescType::kRWTexture3D:
             {
-                BindParams params;
-                params._is_compute_pipeline = false;
-                params._slot = res._slot;
-                params._is_random_access = true;
-                params._params._texture_binder._sub_res = res._addi_info._sub_res;
-                params._params._texture_binder._view_idx = res._addi_info._view_index;
-                res._p_resource->Bind(cmd, params);
+                auto *texture = dynamic_cast<Texture *>(res._p_resource);
+                if (!texture || !texture->IsReady()) throw std::invalid_argument("Graphics storage binding requires a ready texture");
+                if (res._addi_info._view_index != Texture::kMainSRVIndex || res._addi_info._sub_res != UINT32_MAX)
+                    throw std::invalid_argument("Explicit graphics storage selectors require the typed texture view API");
+                auto *command = static_cast<D3DCommandBuffer *>(cmd);
+                if (command->IsActiveRenderTarget(texture)) throw std::invalid_argument("Graphics storage texture is already an active render target");
+                const auto physical = texture->GetPhysicalTextureDesc();
+                if ((res._res_type == EBindResDescType::kRWTexture3D) != (physical._dimension == RHI::ETextureDimension::k3D))
+                    throw std::invalid_argument("Graphics storage texture dimension does not match shader reflection");
+                // The old default selector denotes a resource binding. Its declared UAV type selects mip zero storage, not the main SRV.
+                const auto view = texture->GetOrCreateTextureView(RHI::DefaultTextureViewDesc(physical, RHI::EViewType::kStorage));
+                if (!texture->BindTextureView(cmd, view, res._slot, false))
+                    throw std::invalid_argument("Graphics storage texture view became invalid during recording");
             }
             break;
             case EBindResDescType::kTexture3D:
@@ -504,17 +511,6 @@ namespace Ailu::RHI::DX12
                 BindParams params;
                 params._is_compute_pipeline = false;
                 params._slot = res._slot;
-                params._params._texture_binder._sub_res = res._addi_info._sub_res;
-                params._params._texture_binder._view_idx = res._addi_info._view_index;
-                res._p_resource->Bind(cmd, params);
-            }
-            break;
-            case EBindResDescType::kRWTexture3D:
-            {
-                BindParams params;
-                params._is_compute_pipeline = false;
-                params._slot = res._slot;
-                params._is_random_access = true;
                 params._params._texture_binder._sub_res = res._addi_info._sub_res;
                 params._params._texture_binder._view_idx = res._addi_info._view_index;
                 res._p_resource->Bind(cmd, params);

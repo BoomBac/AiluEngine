@@ -255,6 +255,7 @@ namespace Ailu::RHI::DX12
 	#pragma region GPUVisibleDescriptorAllocator
 	GPUVisibleDescriptorAllocator::GPUVisibleDescriptorAllocator()
 	{
+        _bindless_owner = AllocateBindlessOwnerIdentity();
 		auto p_device = static_cast<D3DContext&>(GraphicsContext::Get()).GetDevice();
 		AL_ASSERT(p_device != nullptr);
 		_desc_size = p_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -282,6 +283,10 @@ namespace Ailu::RHI::DX12
 			v = 0u;
         _bindless_srv_written.resize(_bindless_srv_capacity);
         _bindless_uav_written.resize(_bindless_uav_capacity);
+        _bindless_srv_generations.resize(_bindless_srv_capacity);
+        _bindless_uav_generations.resize(_bindless_uav_capacity);
+        _bindless_srv_types.resize(_bindless_srv_capacity);
+        _bindless_uav_types.resize(_bindless_uav_capacity);
         _bindless_srv_resources.resize(_bindless_srv_capacity);
         _bindless_uav_resources.resize(_bindless_uav_capacity);
         _bindless_uav_counters.resize(_bindless_uav_capacity);
@@ -419,9 +424,13 @@ namespace Ailu::RHI::DX12
         auto &active = uav ? _bindless_uav_active : _bindless_srv_active;
         const u32 capacity = uav ? _bindless_uav_capacity : _bindless_srv_capacity;
         if (free.empty() && cursor == capacity) throw std::runtime_error("Bindless CapacityExceeded: active or retiring indices own the region");
-        const u32 index = free.empty() ? cursor++ : free.back();
-        if (!free.empty()) free.pop_back();
+        const u32 index = free.empty() ? cursor : free.back();
         AL_ASSERT(states[index] == 0u);
+        auto &generation = (uav ? _bindless_uav_generations : _bindless_srv_generations)[index];
+        if (generation == UINT64_MAX) throw std::overflow_error("Bindless slot generation exhausted");
+        if (free.empty()) ++cursor;
+        else free.pop_back();
+        ++generation;
         states[index] = 1u;
         written[index] = 0u;
         ++active;
@@ -433,6 +442,10 @@ namespace Ailu::RHI::DX12
     void GPUVisibleDescriptorAllocator::RetireBindless(bool uav, u32 index)
     {
         std::lock_guard lock(_mainheap_mutex);
+        RetireBindlessLocked(uav, index);
+    }
+    void GPUVisibleDescriptorAllocator::RetireBindlessLocked(bool uav, u32 index)
+    {
         auto &states = uav ? _bindless_uav_inuse : _bindless_srv_inuse;
         if (index >= states.size() || states[index] != 1u) throw std::logic_error("Bindless index is invalid or was already released");
         _bindless_retirements.push_back({index, uav, _lifetime.SnapshotUsers()});
@@ -443,6 +456,40 @@ namespace Ailu::RHI::DX12
     }
     void GPUVisibleDescriptorAllocator::ReleaseBindlessSRVIndex(u32 index) { RetireBindless(false, index); }
     void GPUVisibleDescriptorAllocator::ReleaseBindlessUAVIndex(u32 index) { RetireBindless(true, index); }
+
+    BindlessTableHandle GPUVisibleDescriptorAllocator::CaptureBindlessHandle(bool uav, u32 index)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        const auto &states = uav ? _bindless_uav_inuse : _bindless_srv_inuse;
+        const auto &written = uav ? _bindless_uav_written : _bindless_srv_written;
+        if (index >= states.size() || states[index] != 1u || !written[index])
+            throw std::invalid_argument("Bindless handle requires an active published slot");
+        return {_bindless_owner, index, (uav ? _bindless_uav_generations : _bindless_srv_generations)[index],
+                (uav ? _bindless_uav_types : _bindless_srv_types)[index]};
+    }
+    u32 GPUVisibleDescriptorAllocator::ResolveBindlessIndexLocked(BindlessTableHandle handle) const
+    {
+        const bool uav = handle._type == EBindingType::kStorageTexture || handle._type == EBindingType::kStorageBuffer;
+        const auto &states = uav ? _bindless_uav_inuse : _bindless_srv_inuse;
+        const auto &written = uav ? _bindless_uav_written : _bindless_srv_written;
+        const auto &generations = uav ? _bindless_uav_generations : _bindless_srv_generations;
+        const auto &types = uav ? _bindless_uav_types : _bindless_srv_types;
+        if (!handle.IsValid() || handle._owner != _bindless_owner || handle._index >= states.size() ||
+            states[handle._index] != 1u || !written[handle._index] || generations[handle._index] != handle._generation ||
+            types[handle._index] != handle._type) throw std::invalid_argument("Stale, foreign or mistyped bindless handle");
+        return handle._index;
+    }
+    u32 GPUVisibleDescriptorAllocator::ResolveBindlessIndex(BindlessTableHandle handle)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        return ResolveBindlessIndexLocked(handle);
+    }
+    void GPUVisibleDescriptorAllocator::ReleaseBindless(BindlessTableHandle handle)
+    {
+        std::lock_guard lock(_mainheap_mutex);
+        const auto index = ResolveBindlessIndexLocked(handle);
+        RetireBindlessLocked(handle._type == EBindingType::kStorageTexture || handle._type == EBindingType::kStorageBuffer, index);
+    }
 
     void GPUVisibleDescriptorAllocator::CollectBindless(u64 completed)
     {
@@ -469,6 +516,8 @@ namespace Ailu::RHI::DX12
             throw std::logic_error("Bindless SRV publication requires a fresh active slot; rename before updating");
         _bindless_srv_resources[index] = resource;
         _device->CreateShaderResourceView(resource, &desc, GetMainHeapCpuHandle(_bindless_srv_base_index + index));
+        _bindless_srv_types[index] = desc.ViewDimension == D3D12_SRV_DIMENSION_BUFFER ? EBindingType::kReadOnlyBuffer :
+            desc.ViewDimension == D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE ? EBindingType::kAccelerationStructure : EBindingType::kSampledTexture;
         _bindless_srv_written[index] = 1u;
     }
     void GPUVisibleDescriptorAllocator::WriteBindlessUAV(
@@ -480,6 +529,7 @@ namespace Ailu::RHI::DX12
         _bindless_uav_resources[index] = resource;
         _bindless_uav_counters[index] = counter;
         _device->CreateUnorderedAccessView(resource, counter, &desc, GetMainHeapCpuHandle(_bindless_uav_base_index + index));
+        _bindless_uav_types[index] = desc.ViewDimension == D3D12_UAV_DIMENSION_BUFFER ? EBindingType::kStorageBuffer : EBindingType::kStorageTexture;
         _bindless_uav_written[index] = 1u;
     }
 

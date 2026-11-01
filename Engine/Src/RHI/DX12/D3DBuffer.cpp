@@ -187,6 +187,14 @@ namespace Ailu::RHI::DX12
         std::lock_guard lock(_view_mutex);
         return FindBufferView(handle) != nullptr;
     }
+    bool D3DGPUBuffer::TryGetBufferViewDesc(RHI::ViewHandle handle, RHI::BufferViewDesc &desc) const
+    {
+        std::lock_guard lock(_view_mutex);
+        const auto *view = FindBufferView(handle);
+        if (!view) return false;
+        desc = view->_desc;
+        return true;
+    }
     size_t D3DGPUBuffer::GetBufferViewCount() const
     {
         std::lock_guard lock(_view_mutex);
@@ -356,11 +364,21 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::BindBufferView(RHICommandBuffer *rhi_cmd, RHI::ViewHandle handle, const BindParams &params)
     {
+        BindBufferViewImpl(rhi_cmd, handle, params, false);
+    }
+    void D3DGPUBuffer::BindRootConstantBufferView(RHICommandBuffer *rhi_cmd, RHI::ViewHandle handle, const BindParams &params)
+    {
+        BindBufferViewImpl(rhi_cmd, handle, params, true);
+    }
+    void D3DGPUBuffer::BindBufferViewImpl(RHICommandBuffer *rhi_cmd, RHI::ViewHandle handle, const BindParams &params, bool root_constant_buffer)
+    {
         auto *command = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         if (!command) throw std::invalid_argument("Buffer view binding requires a DX12 command");
         std::lock_guard lock(_view_mutex);
         const auto *view = FindBufferView(handle);
         if (!view) throw std::invalid_argument("Stale or foreign buffer view handle");
+        if (root_constant_buffer && view->_desc._type != EBufferViewType::kConstant)
+            throw std::invalid_argument("Root CBV requires a constant buffer view");
         const auto state = view->_desc._type == EBufferViewType::kStorage ? EResourceState::kUnorderedAccess :
             view->_desc._type == EBufferViewType::kConstant ? EResourceState::kVertexAndConstantBuffer :
             view->_desc._mode == EBufferViewMode::kAccelerationStructure ? EResourceState::kRaytracingAccelerationStructure : EResourceState::kAllShaderResource;
@@ -390,6 +408,14 @@ namespace Ailu::RHI::DX12
         // A view owns the exact counter snapshot. A fresh request after counter recreation refreshes the cache slot and invalidates its old handle;
         // already recorded work keeps the old immutable descriptor and exact counter alive until its Fence.
         if (view->_counter) { command->RequireState(view->_counter, EResourceState::kUnorderedAccess); command->RetainResource(view->_counter.Get()); }
+        if (root_constant_buffer)
+        {
+            const auto address = view->_resource->GetGPUVirtualAddress() + view->_desc._offset;
+            if (!D3DCommandBuffer::IsRootViewAddressValid(address)) throw std::invalid_argument("Invalid root constant buffer view address");
+            if (params._is_compute_pipeline) command->NativeCmdList()->SetComputeRootConstantBufferView(params._slot, address);
+            else command->SetGraphicsRootConstantBufferView(params._slot, address);
+            return;
+        }
         auto &allocation = const_cast<GPUVisibleDescriptorAllocation &>(view->_allocation);
         if (params._is_compute_pipeline) allocation.CommitDescriptorsForDispatch(command, params._slot);
         else allocation.CommitDescriptorsForDraw(command, params._slot);
