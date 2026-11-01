@@ -1,5 +1,6 @@
 """Verify native RGBA32F raster captures produced by SamplerSmoke."""
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -9,9 +10,14 @@ def read_dds(path):
     data = path.read_bytes()
     assert data[:4] == b"DDS ", path
     height, width = struct.unpack_from("<II", data, 12)
-    assert data[84:88] == b"DX10", path
-    assert struct.unpack_from("<I", data, 128)[0] == 2, "expected R32G32B32A32_FLOAT"
-    return width, height, list(struct.iter_unpack("<4f", data[148:148 + width * height * 16]))
+    fourcc = data[84:88]
+    header_size = 148 if fourcc == b"DX10" else 128
+    assert (fourcc == struct.pack("<I", 116) or
+            (fourcc == b"DX10" and len(data) >= 148 and struct.unpack_from("<I", data, 128)[0] == 2)), "expected RGBA32F"
+    assert len(data) == header_size + width * height * 16, "invalid DDS payload size"
+    pixels = list(struct.iter_unpack("<4f", data[header_size:]))
+    assert all(math.isfinite(channel) for pixel in pixels for channel in pixel), "nonfinite raster output"
+    return width, height, pixels
 
 
 def main(directory):

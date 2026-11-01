@@ -8,6 +8,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "RenderConstants.h"
 #include "CoreType.h"
+#include "RHI/Types/Sampler.h"
 #include <mutex>
 
 
@@ -22,17 +23,7 @@ namespace Ailu
             return *dst;
         }
 
-        enum class ECompareFunc : u8
-        {
-            kLess = 0,//depth default
-            kLessEqual,
-            kGreater,
-            kGreaterEqual,
-            kEqual,
-            kNotEqual,
-            kNever,
-            kAlways//stencil default
-        };
+        using ECompareFunc = RHI::ECompareFunc;
 
         enum class EStencilOp : u8
         {

@@ -4,10 +4,12 @@
 #include "Platform/WinWindow.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
+#include "Render/LegacySampler.h"
 #include "Render/Buffer.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Shader.h"
 #include "Render/Material.h"
+#include "Render/FrameResource.h"
 #include "Render/Camera.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include <thread>
@@ -46,6 +48,8 @@ static void CheckRasterSampling(SmokeApplication &app, Texture2D *input, u32 sam
         {"raster_opt_out",0,1,false}, {"raster_combined",1,1,true}, {"raster_negative",-1,0,true} };
     for (const auto &phase : phases)
     {
+        // Standalone draws bypass Application's scene loop, so acquire a valid frame allocator explicitly.
+        FrameResourceManager::Get().NewFrame();
         material->SetFloat("_TestManualBias", phase._manual);
         material->SetFloat("_TestEffectiveBias", phase._manual + phase._automatic);
         material->SetInt("_TextureViewMipBiasMask", phase._apply_auto ? 1 : 0);
@@ -208,6 +212,13 @@ int wmain(int argc, wchar_t **argv)
     ApplicationInitContext init;
     init._project_file_path = project.wstring();
     init._enable_audio = false;
+    init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+    std::filesystem::create_directories(directory / "Engine/Inc/Render");
+    std::filesystem::copy_file(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Inc/Render/ShaderInterop.h",
+                               directory / "Engine/Inc/Render/ShaderInterop.h");
+    std::filesystem::copy(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Res", directory / "Engine/Res",
+                          std::filesystem::copy_options::recursive);
+    init._runtime_engine_root = (directory / "Engine/Res").wstring();
     ApplicationDesc window;
     window._window_width = window._gameview_width = 64;
     window._window_height = window._gameview_height = 64;
@@ -221,6 +232,18 @@ int wmain(int argc, wchar_t **argv)
         SamplerDesc desc;
         const u32 initial = context.GetSamplerIndex(desc);
         Require(context.GetSamplerIndex(desc) == initial, "identical sampler must share descriptor");
+        const auto handle = context.GetOrCreateSampler(ToRhiSamplerDesc(desc));
+        Require(handle.IsValid() && context.GetSamplerIndex(handle) == initial, "legacy and opaque sampler APIs must share one cache");
+        Require(context.GetOrCreateSampler(ToRhiSamplerDesc(desc)) == handle, "sampler identity must remain stable");
+        Require(context.GetSamplerCapabilities()._max_anisotropy == 16u, "DX12 sampler caps must expose anisotropy limit");
+        auto invalid = ToRhiSamplerDesc(desc);
+        invalid._mip_lod_bias = std::numeric_limits<float>::quiet_NaN();
+        bool rejected = false;
+        try { context.GetOrCreateSampler(invalid); } catch (const std::invalid_argument &) { rejected = true; }
+        Require(rejected, "new sampler API must reject nonfinite input before normalization/cache");
+        rejected = false;
+        try { context.GetSamplerIndex(RHI::SamplerHandle{}); } catch (const std::invalid_argument &) { rejected = true; }
+        Require(rejected, "invalid opaque sampler handle must not resolve");
         desc._address_u = EWrapMode::kClamp;
         const u32 clamp = context.GetSamplerIndex(desc);
         Require(clamp != initial, "different address mode must select another descriptor");

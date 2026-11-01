@@ -577,6 +577,22 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiSamplerTypesSmoke RhiSamplerTypesSmoke.cpp)
+target_include_directories(RhiSamplerTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+set_target_properties(RhiSamplerTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiSamplerTypesSmoke COMMAND RhiSamplerTypesSmoke)
+
+add_executable(RhiSamplerDx12Smoke RhiSamplerDx12Smoke.cpp)
+target_include_directories(RhiSamplerDx12Smoke PRIVATE "${ENGINE_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Ext")
+target_link_libraries(RhiSamplerDx12Smoke PRIVATE d3d12 dxgi d3dcompiler)
+set_target_properties(RhiSamplerDx12Smoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(RhiSamplerTypesSmoke PRIVATE /utf-8)
+    target_compile_options(RhiSamplerDx12Smoke PRIVATE /utf-8)
+endif()
+
 add_executable(RhiFormatTypesSmoke RhiFormatTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
 target_include_directories(RhiFormatTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 target_compile_definitions(RhiFormatTypesSmoke PRIVATE AILU_BUILD_DLL)
@@ -734,6 +750,8 @@ endif()
 add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
+    RhiSamplerTypesSmoke
+    RhiSamplerDx12Smoke
     RhiFormatTypesSmoke
     RhiLegacyFormatSmoke
     RhiFormatDx12Smoke

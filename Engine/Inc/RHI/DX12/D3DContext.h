@@ -164,6 +164,9 @@ namespace Ailu::RHI::DX12
         ~D3DContext();
         void Init() final;
             u32 GetSamplerIndex(const Render::SamplerDesc &desc) override { return D3DDescriptorMgr::Get().GetSamplerIndex(desc); }
+            SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) override { return D3DDescriptorMgr::Get().GetOrCreateSampler(desc); }
+            const SamplerCapabilities &GetSamplerCapabilities() const override { return D3DDescriptorMgr::Get().GetSamplerCapabilities(); }
+            u32 GetSamplerIndex(SamplerHandle handle) const override { return D3DDescriptorMgr::Get().ResolveSamplerIndex(handle); }
         void Present() final;
         void EndFrame() final;
         u64 GetPresentCount() const final { return _present_count; }

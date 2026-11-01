@@ -3,6 +3,7 @@
 #define __GFX_CONTEXT_H__
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
+#include "RHI/Types/Sampler.h"
 #include <functional>
 
 
@@ -32,6 +33,10 @@ namespace Ailu
             static GraphicsContext &Get();
             virtual ~GraphicsContext() = default;
             virtual u32 GetSamplerIndex(const SamplerDesc &desc) = 0;
+            virtual RHI::SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) = 0;
+            virtual const RHI::SamplerCapabilities &GetSamplerCapabilities() const = 0;
+            // Compatibility binding bridge until M10 migrates shader indices to sampler bindings.
+            virtual u32 GetSamplerIndex(RHI::SamplerHandle handle) const = 0;
             virtual void Init() = 0;
             virtual void Present() = 0;
             virtual void EndFrame() = 0;

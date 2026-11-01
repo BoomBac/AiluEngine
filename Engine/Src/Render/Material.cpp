@@ -3,6 +3,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/GraphicsContext.h"
+#include "Render/LegacySampler.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/FrameAllocator.h"
 #include "Render/FrameResource.h"
@@ -1470,7 +1471,8 @@ namespace Ailu::Render
 
     u32 Material::GetTextureSamplerIndex(ShaderPropertyId property_id) const
     {
-        return GraphicsContext::Get().GetSamplerIndex(GetTextureSamplerDesc(property_id));
+        auto &context = GraphicsContext::Get();
+        return context.GetSamplerIndex(context.GetOrCreateSampler(ToRhiSamplerDesc(GetTextureSamplerDesc(property_id))));
     }
 
     void Material::SetSamplerOverride(ShaderPropertyId property_id, const SamplerDesc &desc)

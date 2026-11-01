@@ -13,6 +13,8 @@
 #include <deque>
 #include "RHI/DX12/DescriptorLifetime.h"
 #include "RHI/DX12/D3DResource.h"
+#include "RHI/DX12/D3DSampler.h"
+#include <memory>
 /*
 高性能的gpu可见堆管理方式为将堆分为两个部分，一个cpu可见，一个gpu可见，前者用于存储实际资源，实际尺寸庞大，可容纳大量的描述符，
 后者只用于提交至管线，每次dc/dp之前，根据跟签名的描述符表布局和资源，从前者拷贝描述符到后者，资源可能分散存储在前者（资源可能在不同的堆），按照根前面的布局将其组织成相邻的
@@ -420,10 +422,13 @@ namespace Ailu::RHI::DX12
 	{
 		friend class D3DContext;
 	public:
-        static constexpr u32 kSamplerCapacity = 2048u;
+        static constexpr u32 kSamplerCapacity = D3DSamplerCache::kSamplerCapacity;
         u32 GetSamplerIndex(const Render::SamplerDesc &desc);
-        ID3D12DescriptorHeap *GetSamplerHeap() const { return _sampler_heap.Get(); }
-        D3D12_GPU_DESCRIPTOR_HANDLE GetSamplerTable() const { return _sampler_heap->GetGPUDescriptorHandleForHeapStart(); }
+        SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) { return _sampler_cache->GetOrCreateSampler(desc); }
+        u32 ResolveSamplerIndex(SamplerHandle handle) const { return _sampler_cache->ResolveSamplerIndex(handle); }
+        const SamplerCapabilities &GetSamplerCapabilities() const { return _sampler_cache->GetSamplerCapabilities(); }
+        ID3D12DescriptorHeap *GetSamplerHeap() const { return _sampler_cache->GetSamplerHeap(); }
+        D3D12_GPU_DESCRIPTOR_HANDLE GetSamplerTable() const { return GetSamplerHeap()->GetGPUDescriptorHandleForHeapStart(); }
 		static void Init();
 		static void Shutdown();
 		static D3DDescriptorMgr& Get();
@@ -478,9 +483,7 @@ namespace Ailu::RHI::DX12
 			_gpu_alloc->CommitDescriptorsForDispatch(cmd,slot,alloc);
 		}
 	private:
-        ComPtr<ID3D12DescriptorHeap> _sampler_heap;
-        std::map<std::array<u32, 12>, u32> _samplers;
-        std::mutex _sampler_mutex;
+        std::unique_ptr<D3DSamplerCache> _sampler_cache;
 		GPUVisibleDescriptorAllocator* _gpu_alloc;
 		CPUVisibleDescriptorAllocator* _cpu_alloc;
 	};
