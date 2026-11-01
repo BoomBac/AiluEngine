@@ -1,6 +1,6 @@
 # M5 — Common Types, Pixel Format & Capability Contract
 
-> 状态：IN_PROGRESS | 前置门禁：M4 PASSED（b412ed0b关闭证据已核查）| 当前文件只供 M5 执行 | 实测进度见 progress.md
+> 状态：PASSED（D045 / D036）| 前置门禁：M4 PASSED | 实现f79a8a95 + ab0e45ab | 2026-11-01实测见progress.md；M6未启动
 
 ## Purpose
 
@@ -82,10 +82,10 @@
 
 ## Acceptance Criteria
 
-- [ ] Format inventory 完整（包括旧资产/RenderGraph/Editor/PSO 的使用）。
-- [ ] 9 组 FMT 测试通过（不支持硬件的负向用例需有明确证据）。
-- [ ] 公共头 DXGI 隔离确认；核心 Render/Texture 路径能编译；旧资源加载回归通过。
-- [ ] 提交稳定 Format 表、Mapping 表、FormatCaps、测试与日志；阻断则留在 M5。
+- [x] Format inventory 完整（包括旧资产/RenderGraph/Editor/PSO 的使用）。
+- [x] 9 组 FMT 测试通过（20条硬件不支持的3D维度为明确负向证据）。
+- [x] 公共头 DXGI 隔离确认；核心 Render/Texture 路径能编译；旧资源加载回归通过。
+- [x] 提交稳定 Format 表、Mapping 表、FormatCaps、测试与日志；全部正确性门禁通过。
 
 ## Progress
 
@@ -102,11 +102,18 @@
 ## Known Follow-ups
 
 ASTC/ETC / 多平面视频格式可明示 Unsupported、后续 backend 实现；M6 接入独立 sampler。
+原冻结性能、冷启动与旧 sRGB/CPU 颜色编辑语义的具体边界见progress.md Known Follow-ups，不把本阶段GPU格式支持写成通用CPU像素编辑支持。
 
 ## Outcomes
 
-此文档编写时**未实施代码、未跑测试**。阶段结束后由执行者在 `progress.md` 填写实测 Outcome、回退策略与后续影响。
+M5 PASSED：69 typed格式与元数据、typed/resource/view映射、实际设备caps及legacy薄adapter已交付；旧162枚举序数/资产ABI不变。
+完整Debug及Player编译、1660项纯类型检查、native Debug/GBV各640检查、100个旧v3 artifact、普通RG8/旧资产59个mip读回、
+8项GBV回归、16轮M0黄金图与12个真实RenderThread DXR/Compute连续native帧通过，9文件恢复、无残留测试进程。
+性能仍12项FAIL，按D036延期；不改变冻结阈值。证据根F:/AiluEngine/TestArtifacts/RHI_Rebuild/M5/2026-11-01/，详见progress.md。
+拒绝路径另经ab0e45ab恢复基类记账；旧DLL RED、新DLL GREEN的五项增量、RG/Resize GBV和追加3D黄金图通过。
+原16轮性能/黄金图与12帧DXR保留其98D7二进制标识；最终52853D DLL只修正记账顺序，不重标原始测量。
+回退边界为本阶段实现f79a8a95、修正ab0e45ab及验收文档提交，原基线b412ed0b；保留原始证据及其他工作。M6未启动。
 
 ## Resume Protocol
 
-`README.md → progress.md → 本文件 → 本文件引用的 contracts → 相关源码`；只执行 `progress.md` 的下一未完成 T5.x。所有 Acceptance Criteria 满足后将 M5 标记 PASSED，才允许进入 M6。
+本次停在M5 PASSED，不重复已通过矩阵、不进入M6。下一次实施指令再按README→progress→M6及其指定contracts恢复；整个计划仍在active。

@@ -86,9 +86,11 @@ FMT-07 实机 device caps；FMT-08 独立公共头编译及无 SDK 搜索路径�
 
 分层证据位于 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M5/2026-11-01/`：
 纯类型 smoke 为 1660 checks；native Debug/GBV 各 640 checks、284 caps rows、4 depth resources 与 32 readback pixels；
-生产 legacy Debug 覆盖 13 uploads、55 mips、4 depth 与 5 个创建前拒绝。
+最终生产 GBV 覆盖 4 个普通 RG8 上传、13 个 artifact 上传、59 mips、4 depth 与 5 个创建前拒绝。
 `RhiLegacyFormatSmoke` 另覆盖全部 69 typed helper 结果、30 native-only 和未知/越界 sentinel，并固定断言 RG8 字节数及 packed HDR 通道数。
-这些结果不替代完整 Debug 构建、正式黄金图和性能记录，也不单独宣告 M5 PASSED；阶段关闭只由 `progress.md` 汇总。
+完整 Debug/Player 编译、16 轮 M0 黄金图、真实 RenderThread 的 12 个连续 DXR/Compute native 帧及恢复也已通过；
+性能 12 项 FAIL 按 D036 延期，未改变阈值。拒绝路径另恢复基类既有记账，仍在任何 native allocation 前拒绝；五项增量回归及追加3D黄金图通过。
+M5 已按 `progress.md` 的 D045 关闭，M6 未启动。
 
 ## Architecture Constraints / Known Follow-ups / Resume Protocol
 
