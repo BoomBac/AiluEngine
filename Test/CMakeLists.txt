@@ -577,6 +577,33 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiFormatTypesSmoke RhiFormatTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
+target_include_directories(RhiFormatTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(RhiFormatTypesSmoke PRIVATE AILU_BUILD_DLL)
+set_target_properties(RhiFormatTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiFormatTypesSmoke COMMAND RhiFormatTypesSmoke)
+
+add_executable(RhiLegacyFormatSmoke RhiLegacyFormatSmoke.cpp)
+ailu_configure_test_target(RhiLegacyFormatSmoke)
+add_test(NAME RhiLegacyFormatSmoke COMMAND RhiLegacyFormatSmoke)
+
+add_executable(RhiFormatDx12Smoke RhiFormatDx12Smoke.cpp)
+ailu_configure_test_target(RhiFormatDx12Smoke)
+target_link_libraries(RhiFormatDx12Smoke PRIVATE d3d12 dxgi)
+foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke)
+    add_custom_command(TARGET ${format_test} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${format_test}>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+            "$<TARGET_FILE_DIR:${format_test}>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:${format_test}>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:${format_test}>"
+        VERBATIM)
+endforeach()
+
 add_executable(RhiValidation RhiValidation.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DResourceStateTracker.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
@@ -707,6 +734,9 @@ endif()
 add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
+    RhiFormatTypesSmoke
+    RhiLegacyFormatSmoke
+    RhiFormatDx12Smoke
     PsoCompilerSmoke
     ShaderPsoIdentitySmoke
     PsoKeySmoke

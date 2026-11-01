@@ -1,5 +1,42 @@
 # RHI and DirectX 12 Architecture
 
+## Public pixel formats and device capabilities
+
+`RHI/Types/Format.h` defines 69 typed `Ailu::RHI::EPixelFormat` identities plus Unknown. Its values are independent of DXGI and asset serialization.
+`FormatInfo.cpp` owns fixed layout metadata: block extent/bytes, channel count, aspects, component kind, format family and explicit linear/sRGB pairs.
+Compressed layout and component interpretation are separate: BC4/5 retain Unorm/Snorm and BC6H retains unsigned/signed float semantics.
+`CalculateFormatFootprint` computes tightly packed logical rows, slices and volume bytes, including compressed tail blocks; it rejects zero extents and 64-bit overflow.
+It does not compute DX12 upload-row alignment or replace `GetCopyableFootprints`.
+
+The public headers use standard C++ and the lightweight platform export header, without Windows graphics SDK includes.
+`Flags.h` provides opt-in enum operations. `CoreTypes.h` declares texture dimensions and texture/buffer creation usages;
+their resource Desc implementations remain in the existing Render layer pending the corresponding migration milestones.
+`Render::ETextureUsage` still describes material semantics; callers distinguish it from `RHI::ETextureUsage` explicitly.
+
+`RHI/DX12/D3DFormat` owns explicit typed, resource and view mappings. A structurally valid native mapping does not prove device support.
+Depth resources use the appropriate typeless DXGI allocation while DSVs, optimized clear values and depth/stencil SRVs use their explicit typed formats/aspects.
+Public pixel formats expose no typeless or plane-only identities. Format reinterpretation is limited to the seven explicit linear/sRGB pairs
+and requires mutable-format permission at both resource/view mapping boundaries. Same-family integer/float reinterpretation is rejected.
+Compressed RTV/UAV and sRGB UAV mappings are rejected rather than converted to a nearby format.
+
+`QueryFormatCapabilities` queries the actual device for a format, dimension and aspect, separately from fixed metadata.
+`_shader_load` follows SHADER_LOAD. `_sampled` and `_filterable` conservatively follow SHADER_SAMPLE filtering support;
+point-only sampling is not inferred from that bit being absent. Typed UAV load/store, attachments, blend and typed-buffer support retain separate bits.
+Copy capability follows successful texture-dimension support because DX12 exposes no independent per-format copy bit.
+The MSAA mask ORs supported power-of-two sample counts directly (1 | 2 | 4 | 8 | 16 | 32).
+The context owns a mutex-protected fixed cache of 840 entries (70 identities × 4 dimensions × 3 aspects), including query failures;
+it borrows the context device, resets after device initialization and clears before device teardown. It introduces no per-draw query or unbounded map.
+
+`Render/LegacyFormat` preserves explicit old/new typed bridges. The 100 `EALGFormat`, 50 `ETextureFormat` and 12 `ERenderTargetFormat` names/ordinals remain unchanged.
+The exported legacy `GetPixelByteSize` and `GetFormatChannel` helpers read the same typed metadata, so ordinary CPU allocation/upload agrees with imported layout.
+Compressed pixel-byte queries retain zero; unsupported queries return zero/-1. Native-only RGB10A2 typeless retains its historical four-byte exception.
+`Texture.h` asset/preset bridges reuse existing format resolution, including sRGB and random-access choices. Legacy native-only formats remain readable
+through the backend compatibility adapter without becoming public typed formats. Unknown may represent an absent PSO attachment; texture creation rejects it.
+The 2D/cube/3D/render-texture creation boundaries validate typed mapping and required device capabilities before native allocation.
+Existing GPU resource registry, descriptor generation, command references and Fence retirement retain ownership of the resulting resources.
+The mutable `Texture::sRGB` authoring flag still feeds artifact settings and Editor display; it is not replaced by physical format metadata.
+Reconciling that authoring flag with resolved format sRGB identity remains part of the Texture-model migration.
+
 ## Descriptor ownership and retirement
 
 MainHeap retains its fixed font, bindless SRV/UAV and dynamic-ring regions. GPU-visible copies are immutable.

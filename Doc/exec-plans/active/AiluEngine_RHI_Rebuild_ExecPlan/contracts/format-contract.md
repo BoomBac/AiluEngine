@@ -2,62 +2,98 @@
 
 ## Purpose
 
-摆脱公共 `dxgiformat.h` 依赖，统一格式命名、字节布局、色彩/深度、格式族、View 兼容、后端能力查询。
+公共格式类型不依赖 Windows 图形 SDK；固定字节布局、View 兼容与设备能力分别表达。M5 源码接缝已实现，阶段验收状态以 `progress.md` 为准。
 
-## Baseline
+## Baseline（M5 实施前）
 
-- `Engine/Inc/Render/AlgFormat.h` 提供 `EALGFormat`、`ConvertToDXGIFormat`，后者直接返回 `DXGI_FORMAT`；部分 ENUM 不在 switch 中显式映射。
-- `Texture.h` 中有 `ETextureFormat`、`ERenderTargetFormat`，分别用于资产/RenderTarget 抽象，不能将所有枚举盲目一一合并。
+- `Render/AlgFormat.h` 混合 `EALGFormat`、DXGI include 与转换，部分旧枚举静默落入 Unknown。
+- `Texture.h` 的 `ETextureFormat`、`ERenderTargetFormat` 分别表达资产格式和 RT 预设，不能直接按整数合并。
 
-## Target Outcome
+## 冻结的公共类型与 metadata
 
-推荐在 `Ailu::RHI` 创建 `EPixelFormat`（示例名字 `kUnknown/kRGBA8Unorm/kRGBA8UnormSrgb/kRG16Float/kRGBA16Float/kR11G11B10Float/kD32Float/kD24UnormS8Uint/kBC1Unorm/kBC7UnormSrgb`）。**枚举数值与 DXGI、VkFormat 解耦**；要有静态映射表，不追求穷举 DXGI 的每个视频/Typeless 名称。已有全项目枚举清单通过审计分成 Active/Migrated/Legacy/Unsupported，不丢历史资产读取能力。
+`Ailu::RHI::EPixelFormat` 定义 69 个 typed 格式与 Unknown，值独立于 DXGI，也不是新的资产序列化表示。
+覆盖 R/RG/RGB/RGBA typed 颜色、BGRA/BGRX、packed HDR、四种 depth/depth-stencil 和 BC1–BC7；不引入 public typeless 或 plane-only 枚举。
+源码表位于 `Engine/Src/RHI/Types/FormatInfo.cpp`，声明位于 `Engine/Inc/RHI/Types/Format.h`。
 
-`FormatInfo` 至少包含 `format_class`（Unorm/Snorm/Uint/Sint/Float/Depth/DepthStencil/Compressed）、`aspects`、`block_width`/`block_height`/`bytes_per_block`、`channel_count`、`is_srgb`、`is_compressed`、`linear_pair`、`format_family`。每项均是格式固定事实，不是设备 capability。
+`FormatInfo` 保存 `_format_class`、`_component_kind`、`_aspects`、三维 block extent、`_bytes_per_block`、`_channel_count`、
+`_is_srgb`、`_is_compressed`、`_linear_pair`、`_srgb_pair`、`_format_family`。这些都是固定事实，不表达设备支持。
+BC4/5 的 Unorm/Snorm、BC6H 的 Ufloat/Float 通过 component kind 区分；R11G11B10/RGB9E5 也是 Ufloat。
+D16 是 Unorm、D32 是 Float，混合 depth/stencil 使用 DepthStencil kind；不将压缩类别当作分量解释。
 
-`FormatCapabilities` 由 Device 查询，包含 `sampled`、`filterable`、`storage_read`、`storage_write`、`color_attachment`、`blendable`、`depth_attachment`、`msaa_sample_counts`、`copy_src`、`copy_dst`、`typed_buffer` 等按目标 API 真正可查询项。后端按具体维度/用法查询，不能用全局格式表假设“支持”。
+`CalculateFormatFootprint` 返回紧密排列的 row/slice/volume bytes，按 BC block 向上取整并保留 mip 尾块。
+零 extent、无效格式和 64 位乘法溢出返回明确 `EFormatStatus`，失败时清零输出。DX12 上传行对齐仍由后端 footprint API 计算。
+
+```cpp
+const FormatInfo &GetFormatInfo(EPixelFormat format);
+bool AreViewFormatsCompatible(EPixelFormat resource_format, EPixelFormat view_format, EFormatAspect aspect, bool mutable_format = false);
+EFormatStatus CalculateFormatFootprint(EPixelFormat format, std::uint64_t width, std::uint64_t height, std::uint64_t depth,
+                                      FormatFootprint &footprint);
+```
+
+`GetFormatInfo` 对越界枚举返回 Unknown metadata；这不代表创建成功。映射、footprint 和资源创建仍拒绝无效格式。
+公共头只使用标准 C++ 与轻量 export/platform 头，不传递 include DXGI/D3D12。
 
 ## Format 和 View 兼容规则
 
-| 案例 | 行为 | 说明 |
+| 案例 | 行为 | 实现约束 |
 |---|---|---|
-| RGBA8 Unorm 资源 → RGBA8 Unorm SRV | ALLOW | 同型 |
-| RGBA8 Unorm ↔ RGBA8 sRGB 视图 | CONDITIONAL | 需要可变 ViewFormat 创建策略及兼容格式族；不要自动容许 |
-| D32/D24S8 资源 → Depth SRV | CONDITIONAL | DX12 使用适当 typeless resource + typed DSV/SRV；public desc 不暴露 DXGI typeless |
-| D24S8 → Stencil SRV | CONDITIONAL | 必须明确 Aspect 与相应 view format |
-| BC1 → Color UAV/RTV | REJECT | 压缩数据不具备任意 Storage/Attachment 能力 |
-| 不同 bit-layout 或不兼容家族的 View | REJECT | 不静默转换 |
-| sRGB UAV | EXPLICIT CHECK | 依据后端规范及 capability，不偷换为线性 |
+| 同格式、有效 Aspect | ALLOW | Aspect 非空且属于该格式 |
+| 线性 ↔ sRGB | CONDITIONAL | 只允许 RGBA8/BGRA8/BGRX8、BC1/2/3/7 的七对；显式 mutable permission |
+| 同族 Unorm ↔ Uint/Float | REJECT | 同 family 或同字节数不足以授权 reinterpretation |
+| Depth → Depth SRV | CONDITIONAL | 逻辑格式不变，后端 typeless resource + typed depth SRV |
+| D24S8/D32S8 → Stencil SRV | CONDITIONAL | 明确 Stencil Aspect 与对应 native plane format |
+| DSV | ALLOW | typed DSV 格式及完整 depth/stencil aspects；不使用 typeless view |
+| BC → RTV/UAV | REJECT | 不静默解压或降级 |
+| sRGB → UAV | REJECT | 不偷换成线性格式 |
 
-## API 草案（规范，非直接补丁）
+`ToDxgiFormat` / `FromDxgiFormat` 仅提供显式 typed 映射。`ToDxgiResourceFormat` 与 `ToDxgiViewFormat` 分开，均返回 status。
+Depth resource mapping 为 D16→R16_TYPELESS、D24S8→R24G8_TYPELESS、D32→R32_TYPELESS、D32S8→R32G8X24_TYPELESS；
+DSV 和 optimized clear 分别使用 D16_UNORM、D24_UNORM_S8_UINT、D32_FLOAT、D32_FLOAT_S8X24_UINT。
+Depth SRV 使用对应 R16_UNORM/R24_UNORM_X8_TYPELESS/R32_FLOAT/R32_FLOAT_X8X24_TYPELESS；Stencil SRV 使用对应 X24/X32 plane 格式。
+Native mapping 成功只说明结构可表达，不能替代设备 capability 或完整资源 Desc 校验。
 
-```cpp
-namespace Ailu::RHI
-{
-    struct FormatInfo
-    {
-        u8 _block_width = 1;
-        u8 _block_height = 1;
-        u8 _bytes_per_block = 0;
-        u8 _channel_count = 0;
-        EFormatAspect _aspects = EFormatAspect::kNone;
-        EFormatClass _format_class = EFormatClass::kUnknown;
-        EPixelFormat _linear_pair = EPixelFormat::kUnknown;
-    };
+## 设备 FormatCapabilities
 
-    const FormatInfo &GetFormatInfo(EPixelFormat format);
-    bool AreViewFormatsCompatible(EPixelFormat resource_format, EPixelFormat view_format, EFormatAspect aspect);
-}
-```
+`DX12::QueryFormatCapabilities(device, format, dimension, aspect, out)` 使用实际 `CheckFeatureSupport`，与 metadata 独立。
+`D3DContext` 持有 `D3DFormatCapabilitiesCache`；70 identities × 4 dimensions × 3 aspects 共 840 个固定 entry，按完整查询键缓存成功或失败。
+Cache 借用 context device，初始化后 Reset、销毁 device 前清空；Query 受 mutex 保护，不在每 draw 路径新增全局查询或分配。
 
-**转换分层**：`Render::ETextureFormat → RHI::EPixelFormat` 是资产映射；`Render::ERenderTargetFormat → RHI::EPixelFormat` 是 RT 预设映射；`RHI::EPixelFormat → DXGI_FORMAT` 在 `RHI/DX12/D3DFormat.cpp`；深度 Resource 与 SRV/DSV/UAV 的 DXGI 格式映射须根据 ViewKind 分开。显式 Unknown/Unsupported。`EALGFormat` 保留迁移函数与反序列化版本，不作 static_cast 数值转换。
+- `_shader_load` 对应 SHADER_LOAD；`_sampled` 与 `_filterable` 保守对应 SHADER_SAMPLE 的过滤支持。没有该位时不额外推断 point-only 采样支持。
+- typed UAV read/write 分别查 UAV_TYPED_LOAD/STORE；RTV、blend、DSV、typed buffer 与各 dimension 保留独立结果。
+- `_copy_src/_copy_dst` 从成功的 texture dimension 支持推导；DX12 没有独立的 per-format copy feature bit。
+- `_msaa_sample_counts` 为实际支持的 power-of-two count 直接 OR：`1 | 2 | 4 | 8 | 16 | 32`，不是 `1 << count`。
+
+调用者必须先检查 status。未知格式、非法 aspect/dimension、硬件不支持或 device 查询失败都不能当作“默认支持”。
+
+## Legacy 与创建边界
+
+`Render/LegacyFormat` 的 `ToPixelFormat` / `FromPixelFormat` 显式桥接 69 个 typed legacy 值；其余 typeless/plane-only/特殊值不提升为公共 typed 格式。
+后端 `TryConvertToDXGIFormat` 保留 native-only 兼容入口。`ConvertToDXGIFormat` 仅在后端声明/实现；Unknown 只容许表达缺席的 PSO attachment，不能用于创建纹理。
+
+100 个 `EALGFormat`、50 个 `ETextureFormat`、12 个 `ERenderTargetFormat` 共 162 个名称/序数保持不变。
+`AlgFormat.h` 的 `GetPixelByteSize` / `GetFormatChannel` 仅保留导出声明，在 `LegacyFormat.cpp` 查询同一份 typed metadata。
+普通纹理 CPU mip 分配及 2D/cube/3D 上传因此与 imported layout 保持一致，RG8 为两字节、R11G11B10 为三通道。
+BC 的 pixel-byte 查询仍返回 0；未知/不支持值返回 0/-1；仅 native-only RGB10A2 typeless 保留旧的四字节例外。
+`Texture.h::ToRhiPixelFormat` 复用现有 asset/preset resolver，保留 linear/sRGB 和 random-access 决策；不修改旧资产磁盘格式。
+生产 2D/cube/3D/render-texture 创建边界先验证 typed mapping、dimension 及所需 SRV/UAV/attachment 能力，再调用 native allocation。
+GPU resource registry、descriptor owner/generation、命令引用和 Fence 退役机制保持现有归属。
 
 ## Validation
 
-FMT-01 所有活跃 `EALGFormat` 有明确迁移归类。FMT-02 BC1/3/5/6H/7 字节块/尺寸计算（含非 4 倍数和 mip 尾部）。FMT-03 sRGB 互为 Pair。FMT-04 Depth/Sten Aspect。FMT-05 未知/废弃格式 fail-fast。FMT-06 旧资产内容保持读入兼容。FMT-07 DX12 `CheckFeatureSupport`/设备格式查表比对。FMT-08 公共头无 DXGI include。
+FMT-01 全量 legacy inventory 与双向 typed 映射；FMT-02 BC odd extent/mip tail/overflow；FMT-03 sRGB pair/mutable 负向；
+FMT-04 四种 depth/stencil；FMT-05 无效格式和不支持用途先于 allocation 拒绝；FMT-06 旧资产/生产上传；
+FMT-07 实机 device caps；FMT-08 独立公共头编译及无 SDK 搜索路径；FMT-09 正式颜色/HDR/depth 黄金回归。
 
-**通过门槛**：所有 FMT 测试、DX12 资源创建/Readback 黄金用例成功，错误格式有日志；不以“能转成 UNKNOWN”作为成功。
+分层证据位于 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M5/2026-11-01/`：
+纯类型 smoke 为 1660 checks；native Debug/GBV 各 640 checks、284 caps rows、4 depth resources 与 32 readback pixels；
+生产 legacy Debug 覆盖 13 uploads、55 mips、4 depth 与 5 个创建前拒绝。
+`RhiLegacyFormatSmoke` 另覆盖全部 69 typed helper 结果、30 native-only 和未知/越界 sentinel，并固定断言 RG8 字节数及 packed HDR 通道数。
+这些结果不替代完整 Debug 构建、正式黄金图和性能记录，也不单独宣告 M5 PASSED；阶段关闭只由 `progress.md` 汇总。
 
 ## Architecture Constraints / Known Follow-ups / Resume Protocol
 
-不强迫本轮支持 ASTC/ETC（当前平台 DX12），可给 Unsupported；未来其他 backend 自己做映射。M5 通过后才允许 M6 使用新 Format；暂不重写纹理 Asset Loader。
+M5 声明 `CoreTypes.h` 的创建 usage flags，不提前实现 M7/M8 Desc、M9 View cache、M11 PSO schema 或 M13 Device facade。
+ASTC/ETC/多平面视频不属于当前 typed 格式集；可保留 legacy 读取并明确 Unsupported，未来 backend 自行实现。
+`Texture::sRGB(bool)` 仍是可写 authoring 状态，参与 artifact `_is_linear` 和 Editor 展示；M5 不把它强制改为物理格式 metadata。
+authoring flag 与 resolved sRGB format 的一致性在 M7 Texture model 阶段协调，避免在格式接缝任务中改变资产设置语义。
+`Render::ETextureUsage` 仍是材质语义，使用时与 `RHI::ETextureUsage` 限定区分。M5 验收前不进入 M6。

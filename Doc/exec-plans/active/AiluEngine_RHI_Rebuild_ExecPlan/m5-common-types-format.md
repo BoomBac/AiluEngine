@@ -1,6 +1,6 @@
 # M5 — Common Types, Pixel Format & Capability Contract
 
-> 状态：TODO | 前置门禁：M4 PASSED | 当前文件只供 M5 执行 | 2026-10-31 计划，未运行验证
+> 状态：IN_PROGRESS | 前置门禁：M4 PASSED（b412ed0b关闭证据已核查）| 当前文件只供 M5 执行 | 实测进度见 progress.md
 
 ## Purpose
 

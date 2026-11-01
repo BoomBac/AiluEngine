@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"

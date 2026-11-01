@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"

@@ -1,10 +1,11 @@
-﻿#pragma once
+#pragma once
 #pragma warning(disable : 4251)
 #pragma warning(disable : 4275)//dll interface warning
 #ifndef __TEXTURE_H__
 #define __TEXTURE_H__
 
 #include "AlgFormat.h"
+#include "Render/LegacyFormat.h"
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
@@ -500,6 +501,16 @@ namespace Ailu
                 default:
                     return EALGFormat::kALGFormatUNKOWN;
             }
+        }
+
+        inline RHI::EFormatStatus ToRhiPixelFormat(ETextureFormat format, RHI::EPixelFormat &pixel_format)
+        {
+            return RHI::ToPixelFormat(ConvertTextureFormatToPixelFormat(format), pixel_format);
+        }
+
+        inline RHI::EFormatStatus ToRhiPixelFormat(ERenderTargetFormat format, bool is_linear, bool random_access, RHI::EPixelFormat &pixel_format)
+        {
+            return RHI::ToPixelFormat(ResolveRenderTexturePixelFormat(format, is_linear, random_access), pixel_format);
         }
 
         static bool IsDepthFormat(ERenderTargetFormat format)

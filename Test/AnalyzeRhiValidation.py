@@ -117,6 +117,36 @@ def AnalyzeBaseline(directory, result):
 
 def Analyze(directory):
     result = json.loads((directory / "result.json").read_text())
+    if result["case_id"] == "FORMAT-LEGACY":
+        rows = list(csv.DictReader((directory / "legacy-format-gpu.csv").open()))
+        failures = []
+        artifacts = [row for row in rows if row["kind"] == "artifact"]
+        ordinary = [row for row in rows if row["kind"] == "ordinary"]
+        depth = [row for row in rows if row["kind"] == "depth"]
+        negative = [row for row in rows if row["kind"] == "negative"]
+        expected_formats = {28, 29, 10, 41, 71, 72, 77, 83, 95, 96, 98, 99}
+        if (len(artifacts) != 13 or {int(row["legacy_format"]) for row in artifacts} != expected_formats
+                or sum(int(row["mips"]) for row in artifacts) != 55):
+            failures.append("Missing legacy artifact format/mip/readback coverage")
+        if len(depth) != 4 or {int(row["legacy_format"]) for row in depth} != {55, 45, 40, 20}:
+            failures.append("Missing production depth resources/DSVs")
+        if (len(ordinary) != 4 or {int(row["legacy_format"]) for row in ordinary} != {49, 50, 51, 52}
+                or any(int(row["mips"]) != 1 or int(row["bytes"]) != 70 for row in ordinary)):
+            failures.append("Missing ordinary RG8 allocation/upload/readback regression")
+        if len(negative) != 5 or any(row["result"] != "PASS" for row in rows):
+            failures.append("Missing production rejection or failed payload assertion")
+        if any(int(row["fence"]) <= 0 or int(row["bytes"]) <= 0 for row in artifacts + ordinary):
+            failures.append("Missing submitted legacy readback/payload")
+        if result["status"] != "PASS" or result["validation"]["errors"]:
+            failures.append("Runtime/native validation failed")
+        analysis = dict(status="FAIL" if failures else "PASS", artifact_uploads=len(artifacts), ordinary_uploads=len(ordinary),
+                        artifact_mip_readbacks=sum(int(row["mips"]) for row in artifacts),
+                        ordinary_mip_readbacks=sum(int(row["mips"]) for row in ordinary),
+                        mip_readbacks=sum(int(row["mips"]) for row in artifacts + ordinary),
+                        depth_resources=len(depth), rejected_creates=len(negative), failures=failures)
+        (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
+        print(json.dumps(analysis))
+        return 1 if failures else 0
     if result["case_id"] in ("CMD-WORKER", "CMD-POSTSUBMIT", "CMD-RESIZE-STOP"):
         from AnalyzeRhiCommandPacket import Analyze as AnalyzeCommandPacket
         return AnalyzeCommandPacket(directory)

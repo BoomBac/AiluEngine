@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #include "Ext/imgui/backends/imgui_impl_dx12.h"
 #include "Render/ImGuiRenderer.h"
 #include "Render/RenderConstants.h"

@@ -1,3 +1,5 @@
+#include "RHI/DX12/D3DFormat.h"
+#include "Render/LegacyFormat.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Application.h"
@@ -32,13 +34,53 @@ namespace Ailu::RHI::DX12
 
     }
 
-    static DXGI_FORMAT GetCompatibleSRVFormat(DXGI_FORMAT dx_format)
+    static EPixelFormat RequirePixelFormat(EALGFormat legacy_format)
     {
-        if (dx_format == DXGI_FORMAT_D24_UNORM_S8_UINT) return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-        else if (dx_format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT) return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
-        else if (dx_format == DXGI_FORMAT_D32_FLOAT) return DXGI_FORMAT_R32_FLOAT;
-        else if (dx_format == DXGI_FORMAT_R16_FLOAT) return DXGI_FORMAT_R16_FLOAT;
-        else return dx_format;
+        EPixelFormat format;
+        const auto status = ToPixelFormat(legacy_format, format);
+        if (status != EFormatStatus::kSuccess)
+        {
+            LOG_ERROR("Texture format {} rejected: {}", static_cast<u16>(legacy_format), GetFormatStatusName(status));
+            throw std::invalid_argument("Unsupported texture pixel format");
+        }
+        return format;
+    }
+
+    static DXGI_FORMAT TextureViewFormat(EALGFormat legacy_format, EFormatViewKind kind)
+    {
+        const auto format = RequirePixelFormat(legacy_format);
+        const auto aspects = GetFormatInfo(format)._aspects;
+        const auto aspect = kind == EFormatViewKind::kDepthStencil ? aspects :
+            (HasAnyFlags(aspects, EFormatAspect::kDepth) ? EFormatAspect::kDepth : EFormatAspect::kColor);
+        DXGI_FORMAT native_format;
+        const auto status = ToDxgiViewFormat(format, format, kind, aspect, false, native_format);
+        if (status != EFormatStatus::kSuccess)
+        {
+            LOG_ERROR("Texture view format {} rejected: {}", static_cast<u16>(legacy_format), GetFormatStatusName(status));
+            throw std::invalid_argument("Incompatible texture view format");
+        }
+        return native_format;
+    }
+
+    static DXGI_FORMAT TextureResourceFormat(D3DContext &context, EALGFormat legacy_format, RHI::ETextureDimension dimension,
+                                             bool render_target, bool storage, bool depth_target = false)
+    {
+        const auto format = RequirePixelFormat(legacy_format);
+        const auto aspects = GetFormatInfo(format)._aspects;
+        const bool depth = HasAnyFlags(aspects, EFormatAspect::kDepth);
+        FormatCapabilities capabilities;
+        auto status = context.FormatCapabilities().Query(format, dimension, depth ? EFormatAspect::kDepth : EFormatAspect::kColor, capabilities);
+        if (status == EFormatStatus::kSuccess && ((render_target && depth != depth_target) || (!capabilities._shader_load && !capabilities._sampled) ||
+            (storage && !capabilities._storage_write) || (render_target && !(depth ? capabilities._depth_attachment : capabilities._color_attachment))))
+            status = EFormatStatus::kUnsupported;
+        DXGI_FORMAT native_format = DXGI_FORMAT_UNKNOWN;
+        if (status == EFormatStatus::kSuccess) status = ToDxgiResourceFormat(format, false, native_format);
+        if (status != EFormatStatus::kSuccess)
+        {
+            LOG_ERROR("Texture create format {} rejected before allocation: {}", static_cast<u16>(legacy_format), GetFormatStatusName(status));
+            throw std::invalid_argument("Unsupported texture format or usage");
+        }
+        return native_format;
     }
 
     static u16 GetTextureSizePower2Info(const std::tuple<u16, u16> &size)
@@ -59,45 +101,15 @@ namespace Ailu::RHI::DX12
         return (u16)(desc.MipLevels * arraySize * planeCount);
     }
 
-    static bool CalculateTextureDataLayout(EALGFormat format, u16 width, u16 height, u64 &row_pitch, u64 &slice_pitch)
+    static bool CalculateTextureDataLayout(EALGFormat legacy_format, u16 width, u16 height, u64 &row_pitch, u64 &slice_pitch)
     {
-        const u32 pixel_size = GetPixelByteSize(format);
-        if (pixel_size != 0u)
-        {
-            row_pitch = static_cast<u64>(width) * pixel_size;
-            slice_pitch = row_pitch * height;
-            return true;
-        }
-
-        u32 block_size = 0u;
-        switch (format)
-        {
-            case EALGFormat::kALGFormatBC1_UNORM:
-            case EALGFormat::kALGFormatBC1_UNORM_SRGB:
-            case EALGFormat::kALGFormatBC4_UNORM:
-            case EALGFormat::kALGFormatBC4_SNORM:
-                block_size = 8u;
-                break;
-            case EALGFormat::kALGFormatBC2_UNORM:
-            case EALGFormat::kALGFormatBC2_UNORM_SRGB:
-            case EALGFormat::kALGFormatBC3_UNORM:
-            case EALGFormat::kALGFormatBC3_UNORM_SRGB:
-            case EALGFormat::kALGFormatBC5_UNORM:
-            case EALGFormat::kALGFormatBC5_SNORM:
-            case EALGFormat::kALGFormatBC6H_UF16:
-            case EALGFormat::kALGFormatBC6H_SF16:
-            case EALGFormat::kALGFormatBC7_UNORM:
-            case EALGFormat::kALGFormatBC7_UNORM_SRGB:
-                block_size = 16u;
-                break;
-            default:
-                return false;
-        }
-
-        const u64 block_width = std::max<u64>(1u, (static_cast<u64>(width) + 3u) / 4u);
-        const u64 block_height = std::max<u64>(1u, (static_cast<u64>(height) + 3u) / 4u);
-        row_pitch = block_width * block_size;
-        slice_pitch = row_pitch * block_height;
+        EPixelFormat format;
+        FormatFootprint footprint;
+        if (ToPixelFormat(legacy_format, format) != EFormatStatus::kSuccess ||
+            CalculateFormatFootprint(format, width, height, 1, footprint) != EFormatStatus::kSuccess)
+            return false;
+        row_pitch = footprint._row_pitch;
+        slice_pitch = footprint._slice_pitch;
         return true;
     }
 #pragma region D3DTexture2D
@@ -108,9 +120,10 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        auto d3d_ctx = static_cast<D3DContext *>(ctx);
+        const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::k2D, false, _is_random_access);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
@@ -118,7 +131,7 @@ namespace Ailu::RHI::DX12
 
         D3D12_RESOURCE_DESC textureDesc{};
         textureDesc.MipLevels = _mipmap_count;
-        textureDesc.Format = ConvertToDXGIFormat(_pixel_format);
+        textureDesc.Format = resource_format;
         textureDesc.Width = _width;
         textureDesc.Height = _height;
         textureDesc.Flags = _is_random_access ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
@@ -199,7 +212,7 @@ namespace Ailu::RHI::DX12
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
             srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srv_desc.Texture2D.MipLevels = _mipmap_count;
             srv_desc.Texture2D.MostDetailedMip = 0;
@@ -220,7 +233,7 @@ namespace Ailu::RHI::DX12
             if (_is_random_access)
             {
                 D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-                slice_uav_desc.Format = ConvertToDXGIFormat(_pixel_format);
+                slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
                 slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
                 if (_bindless_uav_index >= 0)
                 {
@@ -303,7 +316,7 @@ namespace Ailu::RHI::DX12
         {
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
             srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             srv_desc.Texture2D.MipLevels = 1;
             srv_desc.Texture2D.MostDetailedMip = mipmap;
@@ -313,7 +326,7 @@ namespace Ailu::RHI::DX12
         else if (view_type == kUAV)
         {
             D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-            slice_uav_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
             slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
             slice_uav_desc.Texture2D.MipSlice = mipmap;
             p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &slice_uav_desc, cpu_handle);
@@ -418,9 +431,10 @@ namespace Ailu::RHI::DX12
 
     void D3DCubeMap::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        auto d3d_ctx = static_cast<D3DContext *>(ctx);
+        const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::kCube, false, _is_random_access);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
@@ -428,7 +442,7 @@ namespace Ailu::RHI::DX12
         ComPtr<ID3D12Resource> pTextureUpload;
         D3D12_RESOURCE_DESC textureDesc{};
         textureDesc.MipLevels = _mipmap_count;
-        textureDesc.Format = ConvertToDXGIFormat(_pixel_format);
+        textureDesc.Format = resource_format;
         textureDesc.Width = _width;
         textureDesc.Height = _width;
         textureDesc.Flags = _is_random_access ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
@@ -474,9 +488,9 @@ namespace Ailu::RHI::DX12
             D3DTextureViewInfo view_info(ETextureViewType::kSRV, false);
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
-            view_desc.Format = GetCompatibleSRVFormat(textureDesc.Format);
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            if (_dimension == ETextureDimension::kCube)
+            if (_dimension == Render::ETextureDimension::kCube)
             {
                 view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
                 view_desc.TextureCube.MipLevels = _mipmap_count;
@@ -520,7 +534,7 @@ namespace Ailu::RHI::DX12
         {
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
             srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
             srv_desc.Texture2DArray.ArraySize = 1;
             srv_desc.Texture2DArray.FirstArraySlice = ((u16) face - 1) * array_slice;
@@ -533,7 +547,7 @@ namespace Ailu::RHI::DX12
         else if (view_type == kUAV)
         {
             D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-            slice_uav_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
             slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
             slice_uav_desc.Texture2DArray.ArraySize = 1;
             slice_uav_desc.Texture2DArray.FirstArraySlice = ((u16) face - 1) * array_slice;
@@ -616,9 +630,10 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture3D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        auto d3d_ctx = static_cast<D3DContext *>(ctx);
+        const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::k3D, false, _is_random_access);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        auto d3d_ctx = dynamic_cast<D3DContext *>(ctx);
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
@@ -626,7 +641,7 @@ namespace Ailu::RHI::DX12
 
         D3D12_RESOURCE_DESC textureDesc{};
         textureDesc.MipLevels = _mipmap_count;
-        textureDesc.Format = ConvertToDXGIFormat(_pixel_format);
+        textureDesc.Format = resource_format;
         textureDesc.Width = _width;
         textureDesc.Height = _height;
         textureDesc.DepthOrArraySize = _depth;
@@ -745,7 +760,7 @@ namespace Ailu::RHI::DX12
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
             srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
             srv_desc.Texture3D.MipLevels = _mipmap_count;
             srv_desc.Texture3D.MostDetailedMip = 0;
@@ -808,7 +823,7 @@ namespace Ailu::RHI::DX12
         {
             D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
             srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
             srv_desc.Texture3D.MipLevels = 1;
             srv_desc.Texture3D.MostDetailedMip = mipmap;
@@ -818,7 +833,7 @@ namespace Ailu::RHI::DX12
         else if (view_type == kUAV)
         {
             D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-            slice_uav_desc.Format = ConvertToDXGIFormat(_pixel_format);
+            slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
             slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
             slice_uav_desc.Texture3D.MipSlice = mipmap;
             slice_uav_desc.Texture3D.FirstWSlice = 0;
@@ -923,21 +938,24 @@ namespace Ailu::RHI::DX12
 
     void D3DRenderTexture::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        const auto resource_format = TextureResourceFormat(*static_cast<D3DContext *>(ctx), _pixel_format,
+            (_dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray) ?
+                RHI::ETextureDimension::kCube : RHI::ETextureDimension::k2D, true, _is_random_access, _depth_bit > 0);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         D3D12_SRV_DIMENSION main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         u16 texture_num = 1u;
-        if (_dimension == ETextureDimension::kCube)
+        if (_dimension == Render::ETextureDimension::kCube)
         {
             main_view_dimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
             texture_num = 6u;
         }
-        else if (_dimension == ETextureDimension::kTex2DArray)
+        else if (_dimension == Render::ETextureDimension::kTex2DArray)
         {
             main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
             texture_num = _slice_num;
         }
-        else if (_dimension == ETextureDimension::kCubeArray)
+        else if (_dimension == Render::ETextureDimension::kCubeArray)
         {
             main_view_dimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
             texture_num = _slice_num * 6;
@@ -950,7 +968,7 @@ namespace Ailu::RHI::DX12
         _tex_desc.MipLevels = _mipmap_count;
         //https://gamedev.stackexchange.com/questions/26687/what-are-the-valid-depthbuffer-texture-formats-in-directx-11-and-which-are-also
         //depth buffer format
-        _tex_desc.Format = ConvertToDXGIFormat(_pixel_format);
+        _tex_desc.Format = resource_format;
         _tex_desc.Flags = is_for_depth ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         if (_is_random_access) _tex_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         _tex_desc.Width = std::max<u16>(_width, 1u);
@@ -961,7 +979,7 @@ namespace Ailu::RHI::DX12
         _tex_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
         AL_ASSERT(_tex_desc.Width < 16384 && _tex_desc.Height < 16384 && _tex_desc.DepthOrArraySize < 2048);
         D3D12_CLEAR_VALUE clear_value{};
-        clear_value.Format = _tex_desc.Format;
+        clear_value.Format = TextureViewFormat(_pixel_format, is_for_depth ? EFormatViewKind::kDepthStencil : EFormatViewKind::kRenderTarget);
         if (is_for_depth) clear_value.DepthStencil = {_clear_depth, 0};
         else
             memcpy(clear_value.Color, _clear_color.Data(), sizeof(_clear_color));
@@ -979,15 +997,15 @@ namespace Ailu::RHI::DX12
             D3DTextureViewInfo view_info(ETextureViewType::kSRV, false);
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
-            view_desc.Format = GetCompatibleSRVFormat(_tex_desc.Format);
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            if (_dimension == ETextureDimension::kTex2D)
+            if (_dimension == Render::ETextureDimension::kTex2D)
             {
                 view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                 view_desc.Texture2D.MostDetailedMip = 0;
                 view_desc.Texture2D.MipLevels = _mipmap_count;
             }
-            else if (_dimension == ETextureDimension::kTex2DArray)
+            else if (_dimension == Render::ETextureDimension::kTex2DArray)
             {
                 view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
                 view_desc.Texture2DArray.FirstArraySlice = 0;
@@ -995,13 +1013,13 @@ namespace Ailu::RHI::DX12
                 view_desc.Texture2DArray.MipLevels = _mipmap_count;
                 view_desc.Texture2DArray.MostDetailedMip = 0;
             }
-            else if (_dimension == ETextureDimension::kCube)
+            else if (_dimension == Render::ETextureDimension::kCube)
             {
                 view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
                 view_desc.TextureCube.MipLevels = _mipmap_count;
                 view_desc.TextureCube.MostDetailedMip = 0;
             }
-            else if (_dimension == ETextureDimension::kCubeArray)
+            else if (_dimension == Render::ETextureDimension::kCubeArray)
             {
                 view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
                 view_desc.TextureCubeArray.MipLevels = _mipmap_count;
@@ -1017,9 +1035,9 @@ namespace Ailu::RHI::DX12
             view_info._gpu_alloc = std::move(alloc);
             _views[kMainSRVIndex] = std::move(view_info);
         }
-        if (_dimension == ETextureDimension::kTex2D || _dimension == ETextureDimension::kTex2DArray)
+        if (_dimension == Render::ETextureDimension::kTex2D || _dimension == Render::ETextureDimension::kTex2DArray)
         {
-            if (_dimension == ETextureDimension::kTex2D)
+            if (_dimension == Render::ETextureDimension::kTex2D)
             {
                 // Camera pre-exposure reads render textures through the bindless Texture2D table.
                 auto &desc_mgr = D3DDescriptorMgr::Get();
@@ -1030,7 +1048,7 @@ namespace Ailu::RHI::DX12
                 }
                 _bindless_srv_index = desc_mgr.AllocBindlessSRVIndex();
                 D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
-                srv_desc.Format = GetCompatibleSRVFormat(_tex_desc.Format);
+                srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
                 srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                 srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                 srv_desc.Texture2D.MipLevels = _mipmap_count;
@@ -1044,7 +1062,7 @@ namespace Ailu::RHI::DX12
                 if (_is_random_access) CreateView(ETextureViewType::kUAV, 0, i);
             }
         }
-        else if (_dimension == ETextureDimension::kCube || _dimension == ETextureDimension::kCubeArray)
+        else if (_dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray)
         {
             for (u16 i = 0; i < view_slice_count; i++)
             {
@@ -1098,25 +1116,24 @@ namespace Ailu::RHI::DX12
             LOG_ERROR("Can't create view before it been applied![RenderTexture: {}]", _name);
             return;
         }
-        if (_dimension == ETextureDimension::kCube || _dimension == ETextureDimension::kCubeArray) return;
+        if (_dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray) return;
         u16 view_index = CalculateViewIndex(view_type, mipmap, array_slice);
         if (_views.contains(view_index)) return;
         auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        DXGI_FORMAT dx_format = ConvertToDXGIFormat(_pixel_format);
         if (view_type == ETextureViewType::kRTV)
         {
             CPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocCPU(1u, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
             D3DTextureViewInfo view_info(view_type, true);
             auto cpu_handle = alloc.At(0);
             D3D12_RENDER_TARGET_VIEW_DESC rtv_desc{};
-            rtv_desc.ViewDimension = _dimension == ETextureDimension::kTex2DArray ? D3D12_RTV_DIMENSION_TEXTURE2DARRAY : D3D12_RTV_DIMENSION_TEXTURE2D;
-            rtv_desc.Format = dx_format;
-            if (_dimension == ETextureDimension::kTex2D)
+            rtv_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_RTV_DIMENSION_TEXTURE2DARRAY : D3D12_RTV_DIMENSION_TEXTURE2D;
+            rtv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kRenderTarget);
+            if (_dimension == Render::ETextureDimension::kTex2D)
             {
                 rtv_desc.Texture2D.MipSlice = mipmap;
                 rtv_desc.Texture2D.PlaneSlice = 0;
             }
-            else if (_dimension == ETextureDimension::kTex2DArray)
+            else if (_dimension == Render::ETextureDimension::kTex2DArray)
             {
                 rtv_desc.Texture2DArray.FirstArraySlice = array_slice;
                 rtv_desc.Texture2DArray.MipSlice = mipmap;
@@ -1134,9 +1151,10 @@ namespace Ailu::RHI::DX12
             D3DTextureViewInfo view_info(view_type, true);
             auto cpu_handle = alloc.At(0);
             D3D12_DEPTH_STENCIL_VIEW_DESC view_desc{};
-            view_desc.ViewDimension = _dimension == ETextureDimension::kTex2DArray ? D3D12_DSV_DIMENSION_TEXTURE2DARRAY : D3D12_DSV_DIMENSION_TEXTURE2D;
-            if (_dimension == ETextureDimension::kTex2D) { view_desc.Texture2D.MipSlice = mipmap; }
-            else if (_dimension == ETextureDimension::kTex2DArray)
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kDepthStencil);
+            view_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_DSV_DIMENSION_TEXTURE2DARRAY : D3D12_DSV_DIMENSION_TEXTURE2D;
+            if (_dimension == Render::ETextureDimension::kTex2D) { view_desc.Texture2D.MipSlice = mipmap; }
+            else if (_dimension == Render::ETextureDimension::kTex2DArray)
             {
                 view_desc.Texture2DArray.FirstArraySlice = array_slice;
                 view_desc.Texture2DArray.MipSlice = mipmap;
@@ -1155,14 +1173,14 @@ namespace Ailu::RHI::DX12
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
             view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            view_desc.ViewDimension = _dimension == ETextureDimension::kTex2DArray ? D3D12_SRV_DIMENSION_TEXTURE2DARRAY : D3D12_SRV_DIMENSION_TEXTURE2D;
-            view_desc.Format = GetCompatibleSRVFormat(dx_format);
-            if (_dimension == ETextureDimension::kTex2D)
+            view_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_SRV_DIMENSION_TEXTURE2DARRAY : D3D12_SRV_DIMENSION_TEXTURE2D;
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
+            if (_dimension == Render::ETextureDimension::kTex2D)
             {
                 view_desc.Texture2D.MostDetailedMip = mipmap;
                 view_desc.Texture2D.MipLevels = 1;
             }
-            else if (_dimension == ETextureDimension::kTex2DArray)
+            else if (_dimension == Render::ETextureDimension::kTex2DArray)
             {
                 view_desc.Texture2DArray.FirstArraySlice = array_slice;
                 view_desc.Texture2DArray.ArraySize = 1;
@@ -1182,10 +1200,10 @@ namespace Ailu::RHI::DX12
             D3DTextureViewInfo view_info(view_type, false);
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc{};
-            view_desc.ViewDimension = _dimension == ETextureDimension::kTex2DArray ? D3D12_UAV_DIMENSION_TEXTURE2DARRAY : D3D12_UAV_DIMENSION_TEXTURE2D;
-            view_desc.Format = dx_format;
-            if (_dimension == ETextureDimension::kTex2D) { view_desc.Texture2D.MipSlice = mipmap; }
-            else if (_dimension == ETextureDimension::kTex2DArray)
+            view_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_UAV_DIMENSION_TEXTURE2DARRAY : D3D12_UAV_DIMENSION_TEXTURE2D;
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
+            if (_dimension == Render::ETextureDimension::kTex2D) { view_desc.Texture2D.MipSlice = mipmap; }
+            else if (_dimension == Render::ETextureDimension::kTex2DArray)
             {
                 view_desc.Texture2DArray.FirstArraySlice = array_slice;
                 view_desc.Texture2DArray.ArraySize = 1;
@@ -1215,11 +1233,10 @@ namespace Ailu::RHI::DX12
 
     void D3DRenderTexture::CreateView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice)
     {
-        if (_dimension == ETextureDimension::kTex2D || _dimension == ETextureDimension::kTex2DArray) return;
+        if (_dimension == Render::ETextureDimension::kTex2D || _dimension == Render::ETextureDimension::kTex2DArray) return;
         u16 view_index = CalculateViewIndex(view_type, face, mipmap, array_slice);
         if (_views.contains(view_index)) return;
         auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        DXGI_FORMAT dx_format = ConvertToDXGIFormat(_pixel_format);
         u16 face_index = (u16) face - 1;
         if (view_type == ETextureViewType::kRTV)
         {
@@ -1228,7 +1245,7 @@ namespace Ailu::RHI::DX12
             auto cpu_handle = alloc.At(0);
             D3D12_RENDER_TARGET_VIEW_DESC rtv_desc{};
             rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
-            rtv_desc.Format = dx_format;
+            rtv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kRenderTarget);
             rtv_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
             rtv_desc.Texture2DArray.MipSlice = mipmap;
             rtv_desc.Texture2DArray.ArraySize = 1;
@@ -1243,6 +1260,7 @@ namespace Ailu::RHI::DX12
             D3DTextureViewInfo view_info(view_type, true);
             auto cpu_handle = alloc.At(0);
             D3D12_DEPTH_STENCIL_VIEW_DESC view_desc{};
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kDepthStencil);
             view_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
             view_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
             view_desc.Texture2DArray.MipSlice = mipmap;
@@ -1261,7 +1279,7 @@ namespace Ailu::RHI::DX12
             //view_desc.ViewDimension = _dimension == ETextureDimension::kCube? D3D12_SRV_DIMENSION_TEXTURE2DARRAY : D3D12_SRV_DIMENSION::D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
             view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
             view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            view_desc.Format = GetCompatibleSRVFormat(dx_format);
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
             view_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
             view_desc.Texture2DArray.ArraySize = 1;
             view_desc.Texture2DArray.MipLevels = 1;
@@ -1279,7 +1297,7 @@ namespace Ailu::RHI::DX12
             auto [cpu_handle, gpu_handle] = alloc.At(0);
             D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc{};
             view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-            view_desc.Format = dx_format;
+            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
             view_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
             view_desc.Texture2DArray.ArraySize = 1;
             view_desc.Texture2DArray.MipSlice = mipmap;
@@ -1375,9 +1393,9 @@ namespace Ailu::RHI::DX12
         // u32 row_count;
         // u64 aligned_row_pitch, aligned_buffer_size;//pitch size must 256 align
         // u32 subres_index = 0;
-        // if (_dimension == ETextureDimension::kTex2D)
+        // if (_dimension == Render::ETextureDimension::kTex2D)
         //     subres_index = mipmap;
-        // else if (_dimension == ETextureDimension::kCube)
+        // else if (_dimension == Render::ETextureDimension::kCube)
         //     subres_index = (face - 1) * _mipmap_count + mipmap;
         // else
         //     AL_ASSERT(false);

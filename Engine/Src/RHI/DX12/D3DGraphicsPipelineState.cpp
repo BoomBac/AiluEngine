@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "RHI/DX12/D3DCommandBuffer.h"

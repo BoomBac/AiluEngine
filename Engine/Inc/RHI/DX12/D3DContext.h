@@ -24,6 +24,7 @@
 #include "Render/GraphicsContext.h"
 #include "Render/GfxCommand.h"
 #include "D3DResource.h"
+#include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/FsrRuntime.h"
 #include "RHI/DX12/StreamlineRuntime.h"
 #include "RHI/DX12/D3DPipelineCache.h"
@@ -184,6 +185,7 @@ namespace Ailu::RHI::DX12
         f32 TotalGPUMemeryUsage() final;
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
+        D3DFormatCapabilitiesCache &FormatCapabilities() { return _format_capabilities; }
 #if defined(_DEBUG)
         // Exclusive Debug fixtures may gate this queue with a fence; ordinary submissions still use the context.
         ID3D12CommandQueue *GetValidationQueue() const { return m_commandQueue.Get(); }
@@ -300,6 +302,7 @@ namespace Ailu::RHI::DX12
         //u32 _cbv_desc_num = 0u;
         // Pipeline objects.
         ComPtr<ID3D12Device5> m_device;
+        D3DFormatCapabilitiesCache _format_capabilities;
         Scope<D3DPipelineCache> _pipeline_cache;
         Scope<Render::PsoCompiler> _pso_compiler;
         ComPtr<ID3D12CommandQueue> m_commandQueue;

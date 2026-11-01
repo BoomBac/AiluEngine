@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #include "Render/ImageCapture/DdsCaptureEncoder.h"
 
 #include <algorithm>
@@ -20,8 +21,7 @@ bool DdsCaptureEncoder::Encode(const ImageCaptureCpuImage &image, const WString 
     metadata.depth = image._dimension == ETextureDimension::kTex3D ? image._depth : 1u;
     metadata.arraySize = std::max<u32>(1u, image._array_size);
     metadata.mipLevels = std::max<u32>(1u, image._mip_count);
-    metadata.format = ConvertToDXGIFormat(image._format);
-    if (metadata.format == DXGI_FORMAT_UNKNOWN)
+    if (RHI::DX12::TryConvertToDXGIFormat(image._format, metadata.format) != RHI::EFormatStatus::kSuccess)
     {
         error = "DDS encoder does not support the source format";
         return false;

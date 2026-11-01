@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DContext.h"
 #include "Framework/Common/Allocator.hpp"
 //#include "Ext/imgui/backends/imgui_impl_dx12.h"
@@ -1146,6 +1147,7 @@ namespace Ailu::RHI::DX12
         _streamline_runtime.Init();
         log_initialize_stage("streamline");
         LoadPipeline();
+        _format_capabilities.Reset(m_device.Get());
         log_initialize_stage("load_pipeline");
         _pipeline_cache = MakeScope<D3DPipelineCache>();
         _pso_compiler = MakeScope<Render::PsoCompiler>(g_engine_config.MaxConcurrentPrewarm);
@@ -1550,6 +1552,7 @@ namespace Ailu::RHI::DX12
         //_p_gpu_timer->ReleaseDevice();
         //在这里析构分配器应该会有问题，纹理实际在在这之后还需要归还之前的分配
         D3DDescriptorMgr::Shutdown();
+        _format_capabilities.Reset(nullptr);
     }
 
     void D3DContext::ReportLiveObjects()
@@ -3458,14 +3461,14 @@ namespace Ailu::RHI::DX12
                 static_cast<u32>(source_desc.Height),
                 is_3d ? static_cast<u32>(source_desc.DepthOrArraySize) : 1u,
                 mip_levels,
-                texture->Dimension() == ETextureDimension::kCube ||
-                        texture->Dimension() == ETextureDimension::kCubeArray ?
+                texture->Dimension() == Render::ETextureDimension::kCube ||
+                        texture->Dimension() == Render::ETextureDimension::kCubeArray ?
                     std::max<u32>(1u, physical_slice_count / 6u) : physical_slice_count};
             const u32 captured_mip_count = texture_cmd->_all_sub_resources ?
                 mip_levels : std::max<u32>(1u, texture_cmd->_mip_count);
             const u32 captured_array_size = is_3d ? 1u :
-                (texture->Dimension() == ETextureDimension::kCube ||
-                 texture->Dimension() == ETextureDimension::kCubeArray ?
+                (texture->Dimension() == Render::ETextureDimension::kCube ||
+                 texture->Dimension() == Render::ETextureDimension::kCubeArray ?
                      std::max<u32>(1u, static_cast<u32>(layouts.size()) / captured_mip_count / 6u) :
                      (texture_cmd->_all_sub_resources ? physical_slice_count :
                       std::max<u32>(1u, texture_cmd->_array_slice_count)));

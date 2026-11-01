@@ -4,7 +4,7 @@ param(
     [ValidateSet('RG-UAV', 'RESIZE-CHURN', 'FRAME-POOL', 'BASE-01', 'BASE-02', 'BASE-03', 'BASE-04', 'BASE-05', 'BASE-06', 'BASE-07', 'BASE-08',
         'CREATE-SCENES', 'PERF-COMPUTE', 'PERF-RESIZE', 'DESC-RING', 'DESC-BINDLESS', 'DESC-WORKER', 'DESC-IMGUI',
         'STATE-CORRECTNESS', 'STATE-LIFETIME', 'STATE-NATIVE-CONTROL', 'STATE-OVERLAY', 'STATE-SUBMIT-FAILURE', 'RG-IMPORT',
-        'CMD-WORKER', 'CMD-POSTSUBMIT', 'CMD-RESIZE-STOP')][string]$Case = 'RG-UAV',
+        'CMD-WORKER', 'CMD-POSTSUBMIT', 'CMD-RESIZE-STOP', 'FORMAT-LEGACY')][string]$Case = 'RG-UAV',
     [uint32]$Seed = 17,
     [ValidateRange(1, 100000)][int]$Iterations = 12,
     [ValidateRange(0, 10000)][int]$Warmup = 30,

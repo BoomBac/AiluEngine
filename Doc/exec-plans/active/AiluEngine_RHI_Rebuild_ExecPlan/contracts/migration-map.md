@@ -12,12 +12,13 @@
 | M5 boundaries | 新 M13 | 历史原文在 `archive/m5-rhi-boundaries.md`，其 `BND-*` Gate 必须完成 |
 | M6 RG integration | 新 M14/M15 | 历史原文在 `archive/m6-rendergraph-integration.md`，`RG*` Gate 和最终回归须全覆盖 |
 
-## 旧→新 API 位置（规划，不承诺最终命名不变）
+## 旧→新 API 位置（M5 格式接缝已落实，其余仍为后续规划）
 
 | 旧接口 | 新类型/组件 | 迁移阶段 | Adapter 删除阶段 |
 |---|---|---|---|
-| `Render::EALGFormat` + `ConvertToDXGIFormat` | `RHI::EPixelFormat` + `DX12::ToDxgiFormat` | M5 | M15；存储兼容函数保留 |
-| `Render::ETextureFormat` / `ERenderTargetFormat` | 高层 Asset/RenderPreset→`EPixelFormat` 显式转换 | M5/M7 | M15 视序列化约束 |
+| `Ailu::EALGFormat` + `ConvertToDXGIFormat` | `Render/LegacyFormat` 的 `RHI::ToPixelFormat` / `FromPixelFormat`；native 转换仅在 `RHI/DX12/D3DFormat` 文件 | M5 已实现 | M15；存储兼容函数保留 |
+| `GetPixelByteSize` / `GetFormatChannel` | `AlgFormat.h` 导出声明、`LegacyFormat.cpp` 查询统一 typed metadata；保留 BC/unsupported sentinel 与 native-only 例外 | M5 已实现 | 存储/CPU 兼容 helper 保留 |
+| `Render::ETextureFormat` / `ERenderTargetFormat` | `Texture.h::ToRhiPixelFormat` 复用旧 asset/preset resolver；资源 Desc 迁移仍待 M7 | M5 接缝已实现 / M7 | M15 视序列化约束 |
 | `Render::SamplerDesc` / `GetSamplerIndex` | `RHI::SamplerDesc` + `Device::GetOrCreateSampler` | M6/M10 | M15 |
 | `Render::TextureDesc` | `RHI::TextureDesc` + RG 的 RelativeExtent/Attachment | M7/M14 | M15 |
 | `Render::BufferDesc` / `EGPUBufferTarget` | `RHI::BufferDesc` / `EBufferUsage` / `BufferViewDesc` | M8/M9 | M15 |
@@ -29,10 +30,15 @@
 
 ## Generated / Serialized 兼容
 
-- 记录旧 `EALGFormat/ETextureFormat/ERenderTargetFormat` 枚举整数与名称的序列化用法；如磁盘存了整数，不允许重排序后 `static_cast` 解码。
+- M5 保留全部 162 个旧枚举名称与整数（`EALGFormat` 100、`ETextureFormat` 50、`ERenderTargetFormat` 12），公共 `EPixelFormat` 不作为新的磁盘表示。
+- `EALGFormat` 的 69 个 typed 值显式双向桥接；typeless、plane-only 及特殊 legacy 值不提升为公共 typed 格式，后端 native 兼容映射单独保留。
+- 旧资产读取与 importer 输出不改变；不能以旧枚举整数直接 `static_cast` 到 `EPixelFormat`。完整审计及实际创建结果分别见 M5 inventory 和运行证据。
 - `Texture.h` 的 `SamplerDesc` 已有 `ASTRUCT/APROPERTY/GENERATED_BODY`；重新定位可能修改生成器输入/路径和类型名：M6 必须跑生成器并复核旧 Asset。
 - `.gen.*` 由项目工具生成，严禁把手工编辑生成文件作为最终实现。
 - PSO Artifact 已有缓存格式；M11 字段变化必须升级 Key/Version 并对旧 Artifact 执行识别→失效→重建，不可错配静默复用。
+
+M5 只移动格式转换与增加创建边界校验，不迁移 PSO Key schema、不改资源 registry/Fence 所有权，也不提前实施 Sampler/Texture/Buffer/View Desc。
+固定 byte/channel helper 随 M5 接入统一 metadata；可写 `Texture::sRGB` authoring flag 及其 artifact `_is_linear` 含义暂不变，M7 再协调 resolved format。
 
 ## Resume Protocol
 

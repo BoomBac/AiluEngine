@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-11-01 · v1 · **状态**：M0–M4 PASSED；性能问题按D036统一后续处理，不阻塞后续阶段；M5未启动；见 `progress.md`
+> **版本**：2026-11-01 · v1 · **状态**：M0–M4 PASSED；M5 IN_PROGRESS；性能问题按D036统一后续处理，不阻塞后续阶段；见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -114,7 +114,7 @@
 
 ## Current Milestone
 
-`M4 — Command Packet Type Safety & Submission Ownership — PASSED`。实现 `1acbeba3`；功能、Debug与回归通过，性能按D036延期。M5保持TODO、未启动；本轮停在M4，详见 `progress.md`。
+`M5 — Common Types, Pixel Format & Capability Contract — IN_PROGRESS`。M0–M4保持已验收；本次只实施M5，M6未启动，详见 `progress.md`。
 
 ## Progress
 

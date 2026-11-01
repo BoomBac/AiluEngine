@@ -1,3 +1,4 @@
+#include "RHI/DX12/D3DFormat.h"
 #pragma once
 #include "RhiDescriptorValidation.h"
 #if AILU_RHI_VALIDATE_IMGUI
