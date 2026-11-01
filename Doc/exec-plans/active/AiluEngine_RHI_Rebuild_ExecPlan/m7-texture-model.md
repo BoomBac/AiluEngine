@@ -1,6 +1,6 @@
 # M7 — Texture Resource Descriptor & Native Resource Consolidation
 
-> 状态：IN_PROGRESS | 前置门禁：M6 PASSED | 当前文件只供 M7 执行 | 2026-11-01 实施中，实测见 progress.md
+> 状态：PASSED（D060 / D036） | 前置门禁：M6 PASSED | 2026-11-01 验收关闭；M8未启动
 
 ## Purpose
 
@@ -80,9 +80,9 @@
 
 ## Acceptance Criteria
 
-- [ ] `RHI::TextureDesc` 不包含 Load/Store/Clear/相对尺寸等非物理属性。
-- [ ] Texture creation factory 统一，TEX-01..10 全部通过；M0 Golden Scene 不回归。
-- [ ] 旧 API 包装有清晰 Deprecation 与 M14/M15 退役记录。
+- [x] `RHI::TextureDesc` 不包含 Load/Store/Clear/相对尺寸等非物理属性。
+- [x] Texture creation factory 统一，TEX-01..10 全部通过；M0 Golden Scene 不回归。
+- [x] 旧 API 包装有清晰 Deprecation 与 M14/M15 退役记录。
 
 ## Progress
 
@@ -90,7 +90,7 @@
 
 ## Decision Log
 
-旧 `_is_linear` 的确切含义（sRGB、线性采样、颜色空间转换）需审计后决定迁移位置，不能直接改为 Format flag。
+已审计：旧2D/3D/Cube authoring约定保持，adapter不重解已resolved format；RT sRGB由完整typed metadata派生。mip0/array0、partial import、CPU颜色格式与pool/Fence决策见progress D053–D059。
 
 ## Surprises & Discoveries
 
@@ -98,11 +98,13 @@
 
 ## Known Follow-ups
 
-M9 才统一 View；M14 才彻底将 RG Pass 的 Load/Store 等搬出旧资源层。
+M9统一View，M14/M15退役旧DTO/包装字段。旧CubeArray保持1mip；旧CPU CubeMap无block-import入口故明确拒绝BC，native factory不受此旧包装限制。13项性能FAIL与冷启动按D036延期，原值/门限保留。
 
 ## Outcomes
 
-此文档编写时**未实施代码、未跑测试**。阶段结束后由执行者在 `progress.md` 填写实测 Outcome、回退策略与后续影响。
+实现32cf7973、CPU raw拒绝dab927ab、harness8ad14a75。TEX-01..10、完整Debug/Player编译、336纯类型、native各269/92GPU、13项GBV与593增量、16轮M0黄金图、真实DXR及恢复通过；13项性能按D036延期。
+
+证据：F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/validation-summary.json；分版本、失败历史、具体结果和回退边界见progress。仅M7关闭，不进入M8。
 
 ## Resume Protocol
 
