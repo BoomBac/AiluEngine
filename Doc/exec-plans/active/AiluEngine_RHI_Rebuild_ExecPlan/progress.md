@@ -5,7 +5,7 @@
 ## Current Milestone
 
 - Milestone：`M7 — Texture Resource Descriptor & Native Resource Consolidation`；本轮只实施M7，M0–M6已验收，M8不启动。
-- Current Subtask：T7.1–T7.3已实施；完整Debug及测试/Player编译通过；T7.4最终运行/黄金图/性能/DXR与恢复进行中。
+- Current Subtask：T7.1–T7.3已实施；完整Debug及测试/Player编译通过，13项生产GBV均通过；raw BC入口RED→GREEN关闭；T7.4黄金图/性能/DXR与恢复进行中。
 - Baseline：`e9a74abda8d37cbecaad76e9d4095853d5930eef`（M6验收HEAD），初始工作树干净（git status --ignore-submodules；DirectXTex元数据权限限制仍存在）。精确HEAD见证据baseline-head.txt。
 - Status：`IN_PROGRESS`。profiler ON，只build-debug；证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/`；D036继续有效。
 - 初步决策：物理Desc严格mip>=1，Cube为2D六层组；旧sampled mip>1的fullchain及mip0=>1仅在legacy适配器保留。旧DTO/authoring序列化不替换；明确RG相对尺寸入口，Attachment policy与物理key分离。
@@ -52,6 +52,9 @@
 
 - 生产GBV初轮TEXTURE-POOL 41 checks、TEXTURE-INTEGRATION 1769 checks/1709 float4 pixels、TEXTURE-CPU 590 checks/57拒绝/25subresources/1948bytes与FORMAT-LEGACY 13artifact+4ordinary/59mips/4depth/5拒绝均runtime/analysis=0。
 - 最终线程复核发现新增pool读取接触旧普通CPU Fence计数与GPU getter共享缓存写：已改_frame_count/_fence_value原子发布，GPU getter直接native读取；审查确认frame acquire后捕获一次最终Fence保守充分，重复Release不重置。完整build-debug-final.exit=0，build-tests-player-final.exit=0（含Player）；随后最终版本重跑。
+
+- 32cf7973最终功能矩阵13项runtime/analysis均0（final-functional-suite.json）。随后对CPU raw入口增补3行边界：SetPixelData的BC零pixel-size拒绝、旧CPU CubeMap压缩/超上限拒绝；避免普通BC4-byte dummy分配被8-byte block上传读越界。保留32cf DLL配新fixture的cpu-raw-red-gbv预期退出1、errors0，在危险上传前负向断言停止；当前cpu-raw-green-gbv退出0/analysis0，593 checks/60拒绝/25subresources/1948bytes。原13项及590/57版本保留原标识，最终CPU证据以raw-green为准。
+- 增量完整Debug及RhiValidation/SamplerSmoke/Player编译再次通过（build-debug-raw-guard.exit=0、build-raw-guard-tests.exit=0），无header/ABI改动，额外源差仅上述拒绝入口和对应fixture/analyser。最终CPU分析器13组控制通过，含旧57拒绝覆盖不足被拒；原12组控制不覆盖。
 
 ## M6 Checklist（已关闭）
 
@@ -165,6 +168,8 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 - 修改前隔离原DLL的Compute/Resize各30预热+120样本及黄金图分析通过；`baseline-runtime/binary-manifest.json`记录二进制身份，不用当前版本冒充before。
 
 ## Decision Log
+
+- D058（M7，2026-11-01）：BC block数据仅走显式imported subresource layout，旧SetPixelData像素stride为0的路径拒绝；旧CPU CubeMap缺block布局入口，压缩/超上限明确拒绝，不把native BC cube能力冒充旧wrapper支持。32cf旧DLL安全负向RED退出1/errors0，增量GREEN593/60/25及Debug/Player通过。这里只加3行拒绝和对应回归，不改合法普通格式或统一factory。
 
 - D053（M7，2026-11-01）：物理TextureDesc明确extent/layers/mips/sample/format/usage与cube/mutable许可；RHI不接受mip0，Normalize不修正非法值，完整链由显式helper计算。native factory只负责校验/创建，不接管Registry/Fence；分配成功后才替换旧native/views。
 - D054（M7，2026-11-01）：source确认旧普通mip0=1、mip>1=full，保留在Adapter；真实array0非法，普通2D旧array0是无效字段而非零层。ImportedPixelData首次upload前接受exact partial chain，验证tight footprint与范围；CubeArray旧wrapper仍1mip，3D/MSAA新native能力不伪装为旧RT View支持。
@@ -607,11 +612,11 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 本轮仅M7，当前IN_PROGRESS，禁止进入M8。
 
-1. 完整Debug及测试/Player编译均通过，源码冻结。提交实现检查点后按下列运行最终验收，不再无故重编译。
-2. 完整构建后复制匹配的Editor/RhiValidation/Engine到M7 acceptance-runtime，最终atomic版本复跑三项新fixture、FORMAT-LEGACY及旧8项相关GBV（包含FRAME-POOL/CMD-WORKER），native最终复核。
-3. 用M7独立run-formal.ps1/RunRhiEditorStablePath.ps1执行16轮M0黄金图/冻结性能比较；M7 editor-runtime硬编码已替换，不能触及M6 runtime。
-4. run-dxr-multithread.ps1执行真实RenderThread DXR/Compute连续12帧与分析；核对workspace-before哈希恢复、PID清理、binary/source manifest。
-5. git diff/Architecture/progress/README/m7验收收尾；D036保留真实性能FAIL。未满足功能/编译/回归不标PASSED，M8保持TODO。
+1. 主实现32cf7973，raw guard增量随本次提交；完整Debug/测试/Player与13项生产GBV通过，最终CPU证据为cpu-raw-green-gbv（593/60）。工作源码冻结，无需重跑未受raw拒绝分支影响的13项；记录确切source/binary版本，不能把32cf证据重标为增量DLL。
+2. 使用当前acceptance-runtime（raw-guard Engine/RhiValidation/Editor已复制）运行独立SamplerSmoke及分析、native当前DLL快速复核。
+3. M7 run-formal.ps1/RunRhiEditorStablePath.ps1执行16轮M0黄金图/冻结性能比较（M7 editor-runtime）；严禁触及M6。
+4. run-dxr-multithread.ps1执行真实RenderThread DXR/Compute12帧与分析；核对9文件workspace-before哈希恢复、PID清理、最新binary/source manifest。
+5. 只有适用门禁齐全才更新PASSED/README/m7，D036保留原阈值与实际性能FAIL。M8保持TODO。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -687,6 +692,6 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-当前M7 IN_PROGRESS，M8未启动。读取README→本progress→m7-texture-model.md及明确依赖；源码与git diff为准。M7证据根F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/；起点e9a74abd，实现检查点随本次提交保存。
-纯类型双编译器各336、native-exact各269/92GPU、生产初轮三fixture+FORMAT-LEGACY和分析器控制均PASS；之后新增Fence计数atomic修复，完整Debug及测试/Player已编译通过。所有最终atomic版本、16轮黄金图/性能、DXR/恢复仍须完成，先按Next Step恢复。
-全部子代理已完成且不再写代码，不可并发构建或GPU采样。profiler ON，只Debug，产物F盘；D036继续有效，不重复申请延期，不重标旧M6证据为M7。
+当前M7 IN_PROGRESS，M8未启动。读取README→本progress→m7-texture-model.md及依赖；源码/git diff为准。证据F:/AiluEngine/TestArtifacts/RHI_Rebuild/M7/2026-11-01/；起点e9a74abd，主实现32cf7973，raw guard增量随本次提交。
+已完成完整Debug/显式测试与Player、纯类型336、native各269/92、32cf最终13项GBV及raw guard安全RED→GREEN（593检查/60拒绝/25subs）。最终CPU门禁提升为60拒绝，原final-texture-cpu-gbv为增量前590/57版本，不重标。
+按Next Step执行SamplerSmoke、16轮黄金图/性能与真实DXR/恢复，尚不可PASSED。全部子代理完成；不并发构建/GPU。profiler ON、只Debug、产物F盘；D036不重复申请延期。

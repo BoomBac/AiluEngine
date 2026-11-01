@@ -563,6 +563,7 @@ namespace Ailu::Render
 
     void Texture2D::SetPixelData(u8 *data, u16 mipmap, u64 offset)
     {
+        if (_pixel_size == 0) throw std::invalid_argument("Block-compressed CPU data requires an explicit imported subresource layout");
         AL_ASSERT(mipmap < _mipmap_count);
         _is_data_filled[mipmap] = true;
         auto [w, h] = CalculateMipSize(_width, _height, mipmap);
@@ -628,6 +629,8 @@ namespace Ailu::Render
     CubeMap::CubeMap(u16 width, bool mipmap_chain, ETextureFormat format, bool linear, bool random_access)
         : Texture()
     {
+        if (width > 16384 || GetPixelByteSize(ConvertTextureFormatToPixelFormat(format)) == 0)
+            throw std::invalid_argument("Legacy CPU CubeMap requires a supported uncompressed format and valid extent");
         _width = std::max<u16>(width, 1u);
         _pixel_format = ConvertTextureFormatToPixelFormat(format);
         _format = format;

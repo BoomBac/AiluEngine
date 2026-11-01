@@ -133,7 +133,7 @@ def Analyze(directory):
         expected["artifact-partial", 1] = 4, 4, 1, 64
         if result["status"] != "PASS" or result["validation"]["errors"] or summary["status"] != "PASS":
             failures.append("Runtime or D3D12 validation failed")
-        if (summary["color_formats"] != 10 or summary["rejections"] < 57 or summary["checks"] < 550
+        if (summary["color_formats"] != 10 or summary["rejections"] < 60 or summary["checks"] < 553
                 or summary["volume_mips"] != 5 or summary["cube_subresources"] != 18 or summary["partial_artifact_mips"] != 2):
             failures.append("Missing CPU channel/boundary rejection, non-cubic volume, cube face or exact partial-mip coverage")
         if len(rows) != len(expected) or {(row["kind"], int(row["subresource"])) for row in rows} != set(expected):

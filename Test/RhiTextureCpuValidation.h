@@ -173,6 +173,11 @@ namespace Ailu::Tests
             const auto first = pixels[0];
             rejects([&] { texture->SetPixel(0, 0, Color(1.f, 0.f, 0.f, 1.f), 0); });
             require(pixels[0] == first, "Unsupported CPU format rejection changed pixel data");
+            if (format == EALGFormat::kALGFormatBC1_UNORM)
+            {
+                u8 raw_block[8]{};
+                rejects([&] { texture->SetPixelData(raw_block, 0, 0); });
+            }
             texture->ApplySync();
             context.WaitForGpu();
         }
@@ -217,6 +222,8 @@ namespace Ailu::Tests
             volume_mips += mip_count;
         }
 
+        rejects([&] { CubeMap::Create(4, false, ETextureFormat::kBC1_UNorm, true, false); });
+        rejects([&] { CubeMap::Create(16385, false, ETextureFormat::kRGBA32, true, false); });
         auto cube = CubeMap::Create(4, true, ETextureFormat::kRGBA32, true, false);
         Vector<ExpectedSubresource> cube_expected;
         for (u32 face = 1; face <= 6; ++face)
