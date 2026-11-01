@@ -120,10 +120,10 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = static_cast<D3DContext *>(ctx);
         const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::k2D, false, _is_random_access);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
-        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
@@ -431,10 +431,10 @@ namespace Ailu::RHI::DX12
 
     void D3DCubeMap::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = static_cast<D3DContext *>(ctx);
         const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::kCube, false, _is_random_access);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
-        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
@@ -630,10 +630,10 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture3D::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_ctx = static_cast<D3DContext *>(ctx);
         const auto resource_format = TextureResourceFormat(*d3d_ctx, _pixel_format, RHI::ETextureDimension::k3D, false, _is_random_access);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
-        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
@@ -938,11 +938,11 @@ namespace Ailu::RHI::DX12
 
     void D3DRenderTexture::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
+        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         const auto resource_format = TextureResourceFormat(*static_cast<D3DContext *>(ctx), _pixel_format,
             (_dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray) ?
                 RHI::ETextureDimension::kCube : RHI::ETextureDimension::k2D, true, _is_random_access, _depth_bit > 0);
         _views.clear(); // Staging views belong to the physical resource version being replaced.
-        GpuResource::UploadImpl(ctx, rhi_cmd, params);
         D3D12_SRV_DIMENSION main_view_dimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         u16 texture_num = 1u;
         if (_dimension == Render::ETextureDimension::kCube)

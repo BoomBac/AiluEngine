@@ -276,6 +276,8 @@ namespace Ailu::Tests
             {EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB, true},
             {EALGFormat::kALGFormatBC1_UNORM, true},
         }};
+        std::ofstream accounting(output / "format-rejection-accounting.csv");
+        accounting << "format,usage,before,after,expected_delta\n";
         for (const auto &[format, storage] : rejected_cases)
         {
             TextureDesc desc;
@@ -284,6 +286,7 @@ namespace Ailu::Tests
             desc._is_random_access = storage;
             auto texture = Texture2D::Create(desc);
             auto recording = RHICommandBufferPool::Get("FMT rejected production texture");
+            const u64 memory_before = GpuResource::TotalMemSize();
             bool rejected = false;
             try { texture->Upload(&context, recording.get(), nullptr); }
             catch (const std::invalid_argument &) { rejected = true; }
@@ -291,6 +294,10 @@ namespace Ailu::Tests
             const bool native_absent = texture->NativeResource()._res == nullptr;
             RHICommandBufferPool::Release(recording);
             RequirePool(rejected && native_absent, "Legacy invalid format/usage must reject before native creation");
+            RequirePool(GpuResource::TotalMemSize() == memory_before + texture->GetSize(),
+                        "Rejected upload must retain base bookkeeping paired with the resource destructor");
+            accounting << static_cast<u32>(format) << (storage ? ",storage," : ",sampled,") << memory_before << ","
+                       << GpuResource::TotalMemSize() << "," << texture->GetSize() << "\n";
             csv << "negative,2D," << static_cast<u32>(format) << ",0,0,0,0,PASS\n";
         }
         {
@@ -299,12 +306,17 @@ namespace Ailu::Tests
             desc._format = EALGFormat::kALGFormatBC1_UNORM;
             desc._is_color_target = true;
             desc._is_depth_target = false;
+            const u64 memory_before = GpuResource::TotalMemSize();
             bool rejected = false;
             try { auto invalid_target = RenderTexture::Create(desc, "FMT rejected BC render target"); }
             catch (const std::invalid_argument &) { rejected = true; }
             RequirePool(rejected, "Legacy BC render target must reject in production upload");
+            RequirePool(GpuResource::TotalMemSize() == memory_before + 4u, "Rejected render target must retain base bookkeeping");
+            accounting << static_cast<u32>(desc._format) << ",attachment," << memory_before << "," << GpuResource::TotalMemSize() << ",4\n";
             csv << "negative,BC-RTV," << static_cast<u32>(desc._format) << ",0,0,0,0,PASS\n";
         }
+        accounting.flush();
+        RequirePool(accounting.good(), "Legacy format accounting evidence write");
         RunLegacyFormatUpload(kCases[0], csv);
         RequirePool(LegacyFormatDebugErrors(diagnostics.Get(), diagnostic_start) == 0, "Legacy format GPU debug layer error");
         csv.flush();
