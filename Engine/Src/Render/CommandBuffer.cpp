@@ -5,6 +5,7 @@
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Render/CommandBuffer.h"
 #include <optional>
+#include <stdexcept>
 #include "Render/GfxCommand.h"
 #include "Render/Material.h"
 #include "Render/GraphicsContext.h"
@@ -113,13 +114,50 @@ namespace Ailu::Render
     struct CommandBuffer::Impl
     {
     public:
+        class MutationScope
+        {
+        public:
+            explicit MutationScope(Impl &impl)
+#if defined(_DEBUG)
+                : _impl(impl)
+#endif
+            {
+#if defined(_DEBUG)
+                if (_impl._mutation_active.test_and_set(std::memory_order_acquire))
+                    throw std::logic_error("Concurrent mutation of one frontend CommandBuffer is unsupported");
+#endif
+            }
+            ~MutationScope()
+            {
+#if defined(_DEBUG)
+                _impl._mutation_active.clear(std::memory_order_release);
+#endif
+            }
+            MutationScope(const MutationScope &) = delete;
+            MutationScope &operator=(const MutationScope &) = delete;
+
+        private:
+#if defined(_DEBUG)
+            Impl &_impl;
+#endif
+        };
+        [[nodiscard]] MutationScope GuardMutation() { return MutationScope(*this); }
+#if defined(_DEBUG)
+        std::atomic_flag _mutation_active = ATOMIC_FLAG_INIT;
+#endif
         std::optional<u8> _stencil_reference;
         CommandDraw *_last_scene_draw = nullptr;
         Material *_last_scene_material = nullptr;
         u32 _last_scene_draw_state_version = 0u;
         u32 _last_scene_command_resources_version = 0u;
         explicit Impl(String name): _name(std::move(name)), _commands(){}
-        ~Impl() = default;
+        ~Impl()
+        {
+            // Frontend owners are destroyed before CommandPool shutdown; submitted packets have been moved out.
+            for (auto *command: _commands) CommandPool::Get().DeAlloc(command);
+            for (RTHandle handle: _leased_temp_rts) RenderTexture::ReleaseTempRT(handle);
+            for (RTHandle handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+        }
 
     private:
         // 同一 pass 的 binding layout 在一次录制内固定；把 property -> slot 的解析结果缓存下来，
@@ -267,6 +305,8 @@ namespace Ailu::Render
             _resolved_command_bindings_layout = nullptr;
             _resolved_command_bindings.clear();
             _render_target_load_actions.clear();
+            for (RTHandle handle: _leased_temp_rts) RenderTexture::ReleaseTempRT(handle);
+            for (RTHandle handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
             _leased_temp_rts.clear();
             _released_temp_rts.clear();
             _render_graph = nullptr;
@@ -1027,14 +1067,23 @@ namespace Ailu::Render
     }
     void CommandBuffer::SetRenderGraph(RDG::RenderGraph *render_graph)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderGraph(render_graph, Name());
     }
     bool CommandBuffer::IsRenderGraphCommandBuffer() const
     {
         return _impl->_render_graph != nullptr;
     }
+#if AILU_ENABLE_FRAME_DEBUGGER
+    void CommandBuffer::SetCapturePassMetadata(const Render::FrameDebugger::CapturePassMetadata &metadata)
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        _capture_pass_metadata = metadata;
+    }
+#endif
     void CommandBuffer::RecordNativeCallback(std::function<void(RHICommandBuffer *)> callback)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         if (!callback)
         {
             LOG_ERROR("CommandBuffer::RecordNativeCallback requires a valid callback");
@@ -1049,6 +1098,7 @@ namespace Ailu::Render
     }
     void CommandBuffer::Clear()
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
 #if AILU_ENABLE_FRAME_DEBUGGER
         _capture_pass_metadata = {};
 #endif
@@ -1056,267 +1106,329 @@ namespace Ailu::Render
     }
     void CommandBuffer::ClearRenderTarget(Color color, f32 depth, u8 stencil)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ClearRenderTarget(color, depth, stencil);
     }
     void CommandBuffer::ClearRenderTarget(Color c)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ClearRenderTarget(c);
     }
     void CommandBuffer::ClearRenderTarget(f32 depth, u8 stencil)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ClearRenderTarget(depth, stencil);
     }
     void CommandBuffer::ClearRenderTarget(Color *colors, u16 num, f32 depth, u8 stencil)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ClearRenderTarget(colors, num, depth, stencil);
     }
     void CommandBuffer::ClearRenderTarget(Color *colors, u16 num)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ClearRenderTarget(colors, num);
     }
 
     void CommandBuffer::SetRenderTarget(RenderTexture *color, RenderTexture *depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, depth);
     }
     void CommandBuffer::SetRenderTarget(RenderTexture *color, u16 index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, index);
     }
     void CommandBuffer::SetRenderTarget(RenderTexture *color, RenderTexture *depth, u16 color_index, u16 depth_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, depth, color_index, depth_index);
     }
     void CommandBuffer::SetRenderTargets(const Vector<RenderTexture *> &colors, RenderTexture *depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTargets(colors, depth);
     }
     void CommandBuffer::SetRenderTargets(const Vector<RTHandle> &colors, RTHandle depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTargets(colors, depth);
     }
     void CommandBuffer::SetRenderTarget(RTHandle color, RTHandle depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, depth);
     }
     void CommandBuffer::SetRenderTarget(RTHandle color, u16 index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, index);
     }
     void CommandBuffer::SetRenderTargets(const Vector<RDG::RGHandle> &colors, RDG::RGHandle depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTargets(colors, depth);
     }
     void CommandBuffer::SetRenderTarget(RDG::RGHandle color, RDG::RGHandle depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, depth);
     }
     void CommandBuffer::SetRenderTarget(RDG::RGHandle color, u16 index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, index);
     }
     void CommandBuffer::DrawIndexed(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat, u16 pass_index, u32 index_start, u32 index_num)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawIndexed(vb, ib, per_obj_cb, mat, pass_index, index_start, index_num);
     }
     void CommandBuffer::DrawInstanced(VertexBuffer *vb, ConstantBuffer *per_obj_cb, Material *mat, u16 pass_index, u16 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawInstanced(vb, per_obj_cb, mat, pass_index, instance_count);
     }
     void CommandBuffer::DrawIndexedInstanced(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb,
                                              Material *mat, u16 pass_index, u32 instance_count, u32 start_instance,
                                              u32 index_start, u32 index_num)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawIndexedInstanced(vb, ib, per_obj_cb, mat, pass_index, instance_count, start_instance, index_start,
                                     index_num);
     }
     void CommandBuffer::SetViewport(Rect viewport)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetViewport(viewport);
     }
     void CommandBuffer::SetScissorRect(Rect rect, u16 index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetScissorRect(rect, index);
     }
     void CommandBuffer::SetStencilReference(u8 reference)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->_stencil_reference = reference;
     }
     void CommandBuffer::SetViewports(const std::initializer_list<Rect> &viewports)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetViewports(viewports);
     }
     void CommandBuffer::SetScissorRects(const std::initializer_list<Rect> &rects)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
        _impl->SetScissorRects(rects);
     }
     RTHandle CommandBuffer::GetTempRT(u16 width, u16 height, String name, ERenderTargetFormat format, bool mipmap_chain, bool linear, bool random_access)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         return _impl->GetTempRT(width, height, name, format, mipmap_chain, linear, random_access);
     }
     void CommandBuffer::ReleaseTempRT(RTHandle handle)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ReleaseTempRT(handle);
     }
     void CommandBuffer::Blit(RTHandle src, RTHandle dst, Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Blit(src, dst, mat, pass_index);
     }
     void CommandBuffer::Blit(Texture *src, RenderTexture *dst, Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Blit(src, dst, mat, pass_index);
     }
     void CommandBuffer::Blit(Texture *src, RenderTexture *dst, u16 src_view_index, u16 dst_view_index, Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Blit(src, dst, src_view_index, dst_view_index, mat, pass_index);
     }
     void CommandBuffer::Blit(RTHandle src, RenderTexture *dst, Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Blit(src, dst, mat, pass_index);
     }
     void CommandBuffer::Blit(Texture *src, RTHandle dst, Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Blit(src, dst, mat, pass_index);
     }
     void CommandBuffer::Blit(const RDG::RGHandle &src, const RDG::RGHandle &dst, Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Blit(src, dst, mat, pass_index);
     }
     void CommandBuffer::DrawFullScreenQuad(Material *mat, u16 pass_index)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawFullScreenQuad(mat, pass_index);
     }
     void CommandBuffer::SetGlobalBuffer(const String &name, void *data, u64 data_size)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetGlobalBuffer(name, data, data_size);
     };
     void CommandBuffer::SetGlobalBuffer(const String &name, ConstantBuffer *buffer)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetGlobalBuffer(name, buffer);
     }
     void CommandBuffer::SetGlobalBuffer(const String &name, GPUBuffer *buffer)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetGlobalBuffer(name, buffer);
     }
 
     void CommandBuffer::SetGlobalTexture(const String &name, Texture *tex)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetGlobalTexture(name, tex);
     }
     void CommandBuffer::SetGlobalTexture(const String &name, RTHandle handle)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetGlobalTexture(name, handle);
     }
     void CommandBuffer::DrawMesh(Mesh *mesh, Material *material, const Matrix4x4f &world_matrix, u16 sub_mesh, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMesh(mesh, material, world_matrix, sub_mesh, instance_count);
     }
     void CommandBuffer::DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMesh(mesh, material, per_obj_cb, instance_count);
     }
     void CommandBuffer::DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u16 sub_mesh, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMesh(mesh,material,per_obj_cb,sub_mesh,instance_count);
     }
     void CommandBuffer::DrawMesh(Mesh *mesh, Material *material, ConstantBuffer *per_obj_cb, u16 sub_mesh, u16 pass_index, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMesh(mesh,material,per_obj_cb,sub_mesh,pass_index,instance_count);
     }
     void CommandBuffer::DrawMesh(Mesh *mesh, Material *material, const Matrix4x4f &world_mat, u16 sub_mesh, u16 pass_index, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMesh(mesh,material,world_mat,sub_mesh,pass_index,instance_count);
     }
     void CommandBuffer::DrawMesh(Mesh *mesh, Material *material, const CBufferPerObjectData &per_obj_data, u16 sub_mesh, u16 pass_index, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMesh(mesh,material,per_obj_data,sub_mesh,pass_index,instance_count);
     }
     void CommandBuffer::DrawSceneMesh(VertexBuffer *vb, IndexBuffer *ib, Material *material, u16 submesh_index, u16 pass_index,
                                       const CBufferPrimitiveDrawData &draw_data, u32 instance_count,
                                       u32 variant_override_hash)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawSceneMesh(vb, ib, material, submesh_index, pass_index, draw_data, instance_count,
                              variant_override_hash);
     }
     
     void CommandBuffer::DrawMeshIndirect(Mesh *mesh,u16 sub_mesh, Material *material ,u16 pass_index,GPUBuffer* arg_buffer,u32 arg_offset)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawMeshIndirect(mesh, sub_mesh, material, pass_index, arg_buffer, arg_offset);
     }
 
     void CommandBuffer::DrawProceduralIndirect(Material *material, u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawProceduralIndirect(material, pass_index, arg_buffer, arg_offset);
     }
 
     void CommandBuffer::DrawProcedural(Material *material, u16 pass_index, u32 vertex_count, u32 instance_count)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawProcedural(material, pass_index, vertex_count, instance_count);
     }
 
     void CommandBuffer::Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, u16 thread_group_x, u16 thread_group_y)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Dispatch(cs, kernel, thread_group_x, thread_group_y);
     }
     void CommandBuffer::Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel, u16 thread_group_x, u16 thread_group_y, u16 thread_group_z)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Dispatch(cs, kernel, thread_group_x, thread_group_y, thread_group_z);
     }
     void CommandBuffer::Dispatch(ComputeShader *cs, ComputeShaderKernelId kernel,GPUBuffer* arg_buffer,u16 arg_offset)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->Dispatch(cs, kernel, arg_buffer, arg_offset);
     }
     void CommandBuffer::BeginProfiler(const String &name)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->BeginProfiler(name);
     }
     void CommandBuffer::EndProfiler()
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->EndProfiler();
     }
     void CommandBuffer::CopyCounterValue(GPUBuffer* src,GPUBuffer* dst,u32 dst_offset)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->CopyCounterValue(src, dst, dst_offset);
     }
     void CommandBuffer::SetRenderTargetLoadAction(RenderTexture *tex, ELoadStoreAction action)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTargetLoadAction(tex, action);
     }
     void CommandBuffer::SetRenderTargetLoadAction(RTHandle handle, ELoadStoreAction action)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTargetLoadAction(handle, action);
     }
     void CommandBuffer::SetRenderTargetLoadAction(RDG::RGHandle handle, ELoadStoreAction action)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTargetLoadAction(handle, action);
     }
     void CommandBuffer::RequireState(GpuResource *res, EResourceState state, u32 sub_res)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->RequireState(res, state, sub_res);
     }
 
     void CommandBuffer::UavBarrier(GpuResource *res)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->UavBarrier(res);
     }
 
     void CommandBuffer::BuildAS(RayTracingScene* scene,bool is_update)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->BuildAS(scene, is_update);
     }
 
     void CommandBuffer::BuildAS(RayTracingGeometry* geometry,bool is_update)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->BuildAS(geometry, is_update);
     }
 
     void CommandBuffer::DispatchRays(RayTracingShader *shader, RayTracingScene *scene, u16 width, u16 height, u16 depth)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DispatchRays(shader, scene, width, height, depth);
     }
 
     void CommandBuffer::ReadbackBuffer(GPUBuffer *buffer, bool is_counter, u32 size, ReadbackCallback callback)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->ReadbackBuffer(buffer, is_counter, size, callback);
     }
 
@@ -1325,32 +1437,41 @@ namespace Ailu::Render
                                                  u32 capture_index, u64 engine_frame_index,
                                                  ImageCaptureReadbackCallback callback)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         return _impl->ReadbackTextureInternal(texture, texture_desc, session_id, readback_id, capture_index,
                                               engine_frame_index, std::move(callback));
     }
 
     void CommandBuffer::DestroyGpuResource(GpuResource *resource)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DestroyGpuResource(resource);
     }
 
     Vector<GfxCommand *> CommandBuffer::TakeCommands()
     {
-        return std::move(_impl->_commands);
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        // Subsequent frontend recording is allowed; it owns a new packet list, independent of the queued group.
+        _impl->_last_scene_draw = nullptr;
+        _impl->_last_scene_material = nullptr;
+        return std::exchange(_impl->_commands, {});
     }
 
     Vector<RTHandle> CommandBuffer::TakeReleasedTempRTs()
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         return _impl->TakeReleasedTempRTs();
     }
 
     void CommandBuffer::AddDrawSubmissionStats(const CommandRenderingStatesData &stats)
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->_rendering_states_data.Accumulate(stats);
     }
 
     CommandRenderingStatesData CommandBuffer::TakeRenderingStatesData()
     {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         auto data = _impl->_rendering_states_data;
         _impl->_rendering_states_data.Reset();
         return data;
@@ -1359,6 +1480,12 @@ namespace Ailu::Render
     const Vector<GfxCommand *> &CommandBuffer::GetCommands() const
     {
         return _impl->_commands;
+    }
+
+    void CommandBuffer::ProcessCommandsForImmediateRecording(GraphicsContext &context, RHICommandBuffer *recording)
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        for (auto *command: _impl->_commands) context.ProcessGpuCommand(command, recording);
     }
 
     #pragma endregion 

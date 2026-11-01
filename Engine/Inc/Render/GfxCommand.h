@@ -1,4 +1,4 @@
-﻿#ifndef __GPU_COMMAND__H_
+#ifndef __GPU_COMMAND__H_
 #define __GPU_COMMAND__H_
 
 #include "Framework/Common/Allocator.hpp"
@@ -56,10 +56,11 @@ namespace Ailu::Render
         kBuildAS,
         kDispatchRays,
         kDestroyGpuResource,
-        kCustom
+        kCustom,
+        kCount
     };
 
-    const char *GfxCommandTypeName(EGpuCommandType type);
+    AILU_API const char *GfxCommandTypeName(EGpuCommandType type);
 
 
     struct GfxCommand
@@ -78,16 +79,6 @@ namespace Ailu::Render
         static constexpr EGpuCommandType GetStaticType() { return Type; }
     };
 
-    template<typename T, typename TBase = GfxCommand>
-    inline void SafeResetCommand(T *cmd)
-    {
-        static_assert(std::is_base_of_v<TBase, T>, "T must inherit from GfxCommand");
-        std::memset(
-                reinterpret_cast<uint8_t *>(cmd) + sizeof(TBase),
-                0,
-                sizeof(T) - sizeof(TBase));
-    }
-
     struct CommandSetTarget : public TypedGfxCommand<EGpuCommandType::kSetTarget>
     {
         Array<GpuResourceHandle, RenderConstants::kMaxMRTNum> _color_target;
@@ -97,10 +88,6 @@ namespace Ailu::Render
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
         u16 _depth_index;
         bool _is_scissor_rect;
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
     enum EClearFlag
     {
@@ -116,9 +103,6 @@ namespace Ailu::Render
         Array<Color, RenderConstants::kMaxMRTNum> _colors;
         f32 _depth;
         u8 _stencil;
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
     struct CommandDraw : public TypedGfxCommand<EGpuCommandType::kDraw>
     {
@@ -140,10 +124,6 @@ namespace Ailu::Render
         BufferHandle _arg_buffer;
         u32 _arg_offset;
 
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
     struct CommandDispatch : public TypedGfxCommand<EGpuCommandType::kDispatch>
     {
@@ -155,21 +135,14 @@ namespace Ailu::Render
         u16 _group_num_z;
         BufferHandle _arg_buffer;
         u16 _arg_offset;
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
     struct CommandGpuResourceUpload : public TypedGfxCommand<EGpuCommandType::kResourceUpload>
     {
         GpuResourceHandle _res;
-        UploadParams *_params;
+        UploadParams *_params = nullptr; // Packet owns params until its concrete destructor runs.
         ~CommandGpuResourceUpload()
         {
             AL_DELETE(_params);
-        }
-        void Reset() {
-            SafeResetCommand(this);
         }
     };
     struct CommandRequireResourceState : public TypedGfxCommand<EGpuCommandType::kRequireResourceState>
@@ -180,18 +153,12 @@ namespace Ailu::Render
         CommandRequireResourceState() : _res{}, _state(EResourceState::kCommon), _sub_res(kTotalSubRes) {}
         CommandRequireResourceState(GpuResource *res, EResourceState state, u32 sub_res = kTotalSubRes)
             : _res(res != nullptr ? res->Handle() : GpuResourceHandle{}), _state(state), _sub_res(sub_res) {}
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
     struct CommandUavBarrier : public TypedGfxCommand<EGpuCommandType::kUavBarrier>
     {
         GpuResourceHandle _res;
         CommandUavBarrier() : _res{} {}
         explicit CommandUavBarrier(GpuResource *res) : _res(res != nullptr ? res->Handle() : GpuResourceHandle{}) {}
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
 
     struct CommandBuildAS : public TypedGfxCommand<EGpuCommandType::kBuildAS>
@@ -212,18 +179,11 @@ namespace Ailu::Render
             u32 _instance_count;
         } _tlas;
 
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
 
     struct CommandCustom : public TypedGfxCommand<EGpuCommandType::kCustom>
     {
         std::function<void(RHICommandBuffer *)> _func;
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
     struct CommandAllocConstBuffer : public TypedGfxCommand<EGpuCommandType::kAllocConstBuffer>
     {
@@ -231,9 +191,6 @@ namespace Ailu::Render
         u64 _gpu_handle;
         u32 _size;
         i16 _kernel;
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
     //同时也会创建一个cpu profile
     struct CommandProfiler : public TypedGfxCommand<EGpuCommandType::kCommandProfiler>
@@ -242,12 +199,6 @@ namespace Ailu::Render
         bool _is_start;
         u32 _cpu_index;//用于索引具体的profiler，处理begin事件时赋值，遇到end事件时，找最近的begin事件
         u32 _gpu_index;//用于索引具体的profiler，处理begin事件时赋值，遇到end事件时，找最近的begin事件
-        void Reset() {
-            _name.clear();
-            _is_start = false;
-            _cpu_index = 0u;
-            _gpu_index = 0u;
-        }
     };
 
     struct CommandCopyCounter : public TypedGfxCommand<EGpuCommandType::kCopyCounter>
@@ -255,28 +206,20 @@ namespace Ailu::Render
         BufferHandle _src;
         BufferHandle _dst;
         u32 _dst_offset;
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
 
     struct CommandPresent : public TypedGfxCommand<EGpuCommandType::kPresent>
     {
-        void Reset() {}
     };
 
     struct CommandEndFrame : public TypedGfxCommand<EGpuCommandType::kEndFrame>
     {
-        void Reset() {}
     };
 
     struct CommandScissor : public TypedGfxCommand<EGpuCommandType::kScissorRect>
     {
         Array<Rect, RenderConstants::kMaxMRTNum> _rects;
         u16 _num;
-        void Reset() {
-            SafeResetCommand(this);
-        }
     };
 
     using ReadbackCallback = std::function<void(const u8*,u32)>;
@@ -287,10 +230,6 @@ namespace Ailu::Render
         bool _is_counter_value;
         u32 _size;
         ReadbackCallback _callback;
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
 
     struct CommandDispatchRays : public TypedGfxCommand<EGpuCommandType::kDispatchRays>
@@ -301,19 +240,11 @@ namespace Ailu::Render
         u16 _w;
         u16 _h;
         u16 _depth;
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
 
     struct CommandDestroyGpuResource : public TypedGfxCommand<EGpuCommandType::kDestroyGpuResource>
     {
         GpuResourceHandle _handle;
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
 
     struct TextureReadbackSubresource
@@ -340,10 +271,6 @@ namespace Ailu::Render
         u64 _engine_frame_index = 0u;
         ImageCaptureReadbackCallback _callback;
 
-        void Reset()
-        {
-            SafeResetCommand(this);
-        }
     };
 
     template<typename... Values>
@@ -389,14 +316,29 @@ namespace Ailu::Render
     template<typename T>
     inline T *ConstructCommand(CommandPayload *payload)
     {
-        static_assert(std::is_base_of_v<GfxCommand, T>, "T must inherit from GfxCommand");
-        static_assert(sizeof(T) <= sizeof(CommandPayload), "payload block is too small for command type");
+        static_assert(std::is_base_of_v<GfxCommand, T> && !std::is_same_v<GfxCommand, T>, "T must inherit from GfxCommand");
+        static_assert(sizeof(T) <= sizeof(CommandPayload::_storage), "payload block is too small for command type");
         static_assert(alignof(T) <= alignof(CommandPayload), "payload block alignment is too small for command type");
         return new (payload->Data()) T();
     }
 
-    void DestroyCommand(GfxCommand *cmd);
+    AILU_API void DestroyCommand(GfxCommand *cmd);
 
+#if defined(_DEBUG)
+    struct CommandPoolStatistics
+    {
+        u64 _acquire_count = 0u;
+        u64 _construct_count = 0u;
+        u64 _destruct_count = 0u;
+        u64 _release_count = 0u;
+        u64 _construction_failure_count = 0u;
+        u64 _duplicate_return_count = 0u;
+        u64 _live_count = 0u;
+        u64 _peak_live_count = 0u;
+        u64 _payload_capacity = 0u;
+    };
+    AILU_API CommandPoolStatistics CaptureCommandPoolStatistics();
+#endif
 
     class CommandPool
     {
@@ -405,22 +347,38 @@ namespace Ailu::Render
         inline static constexpr u32 kCommandPoolPayloadGrowthCount = 256u;
     public:
         CommandPool() = default;
-        ~CommandPool() = default;
-        static CommandPool &Get();
-        static void Init();
-        static void Shutdown();
+        ~CommandPool();
+        static AILU_API CommandPool &Get();
+        static AILU_API void Init();
+        static AILU_API void Shutdown();
+#if defined(_DEBUG)
+        // Exact totals require quiescent producers/consumers; this is not a synchronization primitive.
+        CommandPoolStatistics CaptureStatistics();
+#endif
         template<typename T>
         T *Alloc()
         {
             auto payload = AcquirePayload();
             try
             {
-                return ConstructCommand<T>(payload);
+                auto command = ConstructCommand<T>(payload);
+#if defined(_DEBUG)
+                _construct_count.fetch_add(1u, std::memory_order_relaxed);
+                const auto live_count = _live_count.fetch_add(1u, std::memory_order_relaxed) + 1u;
+                auto peak_live_count = _peak_live_count.load(std::memory_order_relaxed);
+                while (peak_live_count < live_count &&
+                       !_peak_live_count.compare_exchange_weak(peak_live_count, live_count, std::memory_order_relaxed)) {}
+#endif
+                return command;
             }
             catch (...)
             {
                 payload->_in_use.store(false, std::memory_order_release);
                 _payload_pool.Push(payload);
+#if defined(_DEBUG)
+                _construction_failure_count.fetch_add(1u, std::memory_order_relaxed);
+                _release_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
                 throw;
             }
         }
@@ -432,18 +390,38 @@ namespace Ailu::Render
             if (!payload->_in_use.exchange(false, std::memory_order_acq_rel))
             {
                 LOG_WARNING("Ignoring duplicate GPU command deallocation");
+#if defined(_DEBUG)
+                _duplicate_return_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
                 return;
             }
             DestroyCommand(cmd);
+#if defined(_DEBUG)
+            _destruct_count.fetch_add(1u, std::memory_order_relaxed);
+            _live_count.fetch_sub(1u, std::memory_order_relaxed);
+#endif
             _payload_pool.Push(payload);
+#if defined(_DEBUG)
+            _release_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
         }
 
     private:
-        CommandPayload *AcquirePayload();
+        AILU_API CommandPayload *AcquirePayload();
 
         Core::ParallelQueue<CommandPayload *> _payload_pool;
         std::vector<CommandPayload *> _owned_payloads;
         std::mutex _growth_mutex;
+#if defined(_DEBUG)
+        std::atomic<u64> _acquire_count{0u};
+        std::atomic<u64> _construct_count{0u};
+        std::atomic<u64> _destruct_count{0u};
+        std::atomic<u64> _release_count{0u};
+        std::atomic<u64> _construction_failure_count{0u};
+        std::atomic<u64> _duplicate_return_count{0u};
+        std::atomic<u64> _live_count{0u};
+        std::atomic<u64> _peak_live_count{0u};
+#endif
     };
 }// namespace Ailu
 

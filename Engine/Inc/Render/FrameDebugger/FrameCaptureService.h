@@ -13,6 +13,7 @@ class AILU_API FrameCaptureService final
 {
 public:
     static void RequestCapture(const FrameCaptureOptions &options);
+    // When a frame is active, every recorder using its writers must be joined before cancellation.
     static void CancelCapture();
     static void BeginFrame(u64 frame_index);
     static void FinalizeFrame();

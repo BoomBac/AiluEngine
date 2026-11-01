@@ -157,6 +157,8 @@ namespace Ailu
         {
             return _future->wait_for(std::chrono::seconds(0)) == std::future_status::ready;
         }
+        // Consume the completion result after Wait; failed jobs must not be treated as successful recordings.
+        void Get() const { _future->get(); }
 
     private:
         Ref<std::future<void>> _future;

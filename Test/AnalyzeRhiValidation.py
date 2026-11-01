@@ -114,6 +114,9 @@ def AnalyzeBaseline(directory, result):
 
 def Analyze(directory):
     result = json.loads((directory / "result.json").read_text())
+    if result["case_id"] in ("CMD-WORKER", "CMD-POSTSUBMIT", "CMD-RESIZE-STOP"):
+        from AnalyzeRhiCommandPacket import Analyze as AnalyzeCommandPacket
+        return AnalyzeCommandPacket(directory)
     if result["case_id"] == "DESC-IMGUI":
         oracle = json.loads((directory / "imgui-oracle.json").read_text())
         rows = list(csv.DictReader((directory / "imgui-descriptors.csv").open()))

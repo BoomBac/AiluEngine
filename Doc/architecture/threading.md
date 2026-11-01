@@ -66,6 +66,10 @@ GPU queues
 因此 `Wait(group)` 返回后可销毁 group，不会与最后一个 worker 的条件变量通知并发。等待线程在锁外执行 `WorkOnce()`。
 调用方仍须保证 dispatch 已结束、没有其他线程继续等待或访问 group，且不能在未完成时销毁 group。
 
+`WaitHandle` 的 future 在任务 callable 的捕获对象释放后才发布完成。`JobSystem::Wait(handle)` 只等待；需要观察任务成功或失败的调用方在等待后调用
+`handle.Get()`（一次性消费 future 结果）。GPU Worker 先 join 整批录制任务，再读取各任务结果；任何录制异常都会取消尚未提交的整批 native lists。
+这项捕获释放保证针对 WaitHandle；JobGroup 的计数完成不等于所有 callable 捕获对象已经析构。
+
 当前内部名为 `LockFreeJobQueue` 的队列实现实际上仍使用 mutex；不要根据类型名假设它是 lock-free。
 
 ### JobSystem usage principles

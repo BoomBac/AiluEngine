@@ -218,7 +218,7 @@ namespace Ailu::RHI::DX12
     GpuCommandWorker::GpuCommandWorker(GraphicsContext *context) : _ctx(context), _is_stop(false), _worker_thread(nullptr) {}
     GpuCommandWorker::~GpuCommandWorker()
     {
-        if (_worker_thread && _worker_thread->joinable()) _worker_thread->join();
+        Stop();
         LOG_INFO("Destory GpuCommandWorker");
     }
 
@@ -306,15 +306,7 @@ namespace Ailu::RHI::DX12
             allocator.AdoptRecording(group._params._descriptor_preparation, d3dcmd->GetDescriptorRecording(allocator));
         }
         d3dcmd->BeginRecordingGroup(group._params._name, group._submission_index);
-        if (!group._params._released_temp_rts.empty())
-        {
-            auto released_temp_rts = std::move(group._params._released_temp_rts);
-            d3dcmd->AddPostSubmitCallback([released_temp_rts = std::move(released_temp_rts)](u64)
-            {
-                for (RTHandle handle: released_temp_rts)
-                    RenderTexture::ReleaseTempRT(handle);
-            });
-        }
+        d3dcmd->AdoptTempRTLeases(group._params._released_temp_rts);
         const bool emit_pix_event = g_engine_config._enable_pix && !group._params._is_end_frame &&
                                     !group._params._is_render_graph_pass && !group._params._name.empty();
 
@@ -400,11 +392,22 @@ namespace Ailu::RHI::DX12
         {
             Vector<Ref<RHICommandBuffer>> &_commands;
             Vector<WaitHandle> &_jobs;
+            int _uncaught_exceptions = std::uncaught_exceptions();
             ~RecordingBatchGuard()
             {
                 // Stop/error cleanup must join record jobs before closing or canceling their lists.
                 for (const auto &job : _jobs) JobSystem::Get().Wait(job);
+#if AILU_ENABLE_FRAME_DEBUGGER
+                const bool failed = std::uncaught_exceptions() > _uncaught_exceptions;
+                if (failed)
+                    for (auto &command: _commands) command->SetCaptureWriter(nullptr);
+#endif
                 for (auto &command : _commands) RHICommandBufferPool::Release(command);
+#if AILU_ENABLE_FRAME_DEBUGGER
+                if (failed && (Render::FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
+                    Render::FrameDebugger::FrameCaptureService::State() == Render::FrameDebugger::EFrameCaptureState::kArmed))
+                    Render::FrameDebugger::FrameCaptureService::CancelCapture();
+#endif
             }
         };
     }
@@ -425,6 +428,8 @@ namespace Ailu::RHI::DX12
     void GpuCommandWorker::RunAsync()
     {
         SetThreadName("RenderThread");
+        try
+        {
         while (!_is_stop.load())
             {
                 if (Application::Get().State() == EApplicationState::EApplicationState_Exit)
@@ -469,7 +474,10 @@ namespace Ailu::RHI::DX12
                         PROFILE_BLOCK_CPU("GpuCommandWorker_WaitRecordJobs");
                         for (const auto& job: record_jobs)
                             JobSystem::Get().Wait(job);
+                        auto completed_jobs = std::move(record_jobs);
                         record_jobs.clear();
+                        for (const auto& job: completed_jobs)
+                            job.Get();
                     };
                     const auto dispatch_pending_records = [&]()
                     {
@@ -570,7 +578,32 @@ namespace Ailu::RHI::DX12
                     }
                 }
         }
-            LOG_MODULE_DEBUG(ELogModule::kRHI, "GpuCommandWorker::RunAsync: Release {} un-executed cmd", _cmd_queue.Size());
+        }
+        catch (const std::exception &error)
+        {
+#if AILU_ENABLE_FRAME_DEBUGGER
+            if (Render::FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
+                Render::FrameDebugger::FrameCaptureService::State() == Render::FrameDebugger::EFrameCaptureState::kArmed)
+                Render::FrameDebugger::FrameCaptureService::CancelCapture();
+#endif
+            LOG_ERROR("GPU command recording/submission failed: {}", error.what());
+            _is_stop.store(true);
+            Application::Get().RequestExit();
+            Application::Get().NotifyMain();
+        }
+        catch (...)
+        {
+#if AILU_ENABLE_FRAME_DEBUGGER
+            if (Render::FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
+                Render::FrameDebugger::FrameCaptureService::State() == Render::FrameDebugger::EFrameCaptureState::kArmed)
+                Render::FrameDebugger::FrameCaptureService::CancelCapture();
+#endif
+            LOG_ERROR("GPU command recording/submission failed with an unknown exception");
+            _is_stop.store(true);
+            Application::Get().RequestExit();
+            Application::Get().NotifyMain();
+        }
+        LOG_MODULE_DEBUG(ELogModule::kRHI, "GpuCommandWorker::RunAsync: Release {} un-executed cmd", _cmd_queue.Size());
         while (!_cmd_queue.Empty()) _cmd_queue.Pop();
     }
     void GpuCommandWorker::EndFrame()
@@ -672,6 +705,11 @@ namespace Ailu::RHI::DX12
         }
         // The command pool and descriptor manager are still alive here, including in single-thread mode.
         while (!_cmd_queue.Empty()) _cmd_queue.Pop();
+#if AILU_ENABLE_FRAME_DEBUGGER
+        if (Render::FrameDebugger::FrameCaptureService::ActiveSession() != nullptr ||
+            Render::FrameDebugger::FrameCaptureService::State() == Render::FrameDebugger::EFrameCaptureState::kArmed)
+            Render::FrameDebugger::FrameCaptureService::CancelCapture();
+#endif
     }
     void GpuCommandWorker::RunSync()
     {
@@ -684,7 +722,10 @@ namespace Ailu::RHI::DX12
         {
             for (const auto& job: record_jobs)
                 JobSystem::Get().Wait(job);
+            auto completed_jobs = std::move(record_jobs);
             record_jobs.clear();
+            for (const auto& job: completed_jobs)
+                job.Get();
         };
         while (!_cmd_queue.Empty())
         {
@@ -1227,14 +1268,15 @@ namespace Ailu::RHI::DX12
     void D3DContext::ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd)
     {
         SyncGpuResourcesForImmediateRecording();
-        auto released_temp_rts = cmd->TakeReleasedTempRTs();
         auto rhi_cmd = RHICommandBufferPool::Get(cmd->Name());
+        Vector<Ref<RHICommandBuffer>> recorded_cmds{rhi_cmd};
+        Vector<WaitHandle> record_jobs;
+        RecordingBatchGuard recording_guard{recorded_cmds, record_jobs};
+        auto released_temp_rts = cmd->TakeReleasedTempRTs();
+        static_cast<D3DCommandBuffer *>(rhi_cmd.get())->AdoptTempRTLeases(released_temp_rts);
         rhi_cmd->RecordingContext().AccumulateRenderingStatesData(cmd->TakeRenderingStatesData());
-        for (auto *gfx_cmd: cmd->GetCommands()) { ProcessGpuCommand(gfx_cmd, rhi_cmd.get()); }
+        cmd->ProcessCommandsForImmediateRecording(*this, rhi_cmd.get());
         ExecuteRHICommandBuffer(rhi_cmd.get());
-        for (RTHandle handle: released_temp_rts)
-            RenderTexture::ReleaseTempRT(handle);
-        RHICommandBufferPool::Release(rhi_cmd);
     }
 
     void D3DContext::ExecuteRHICommandBuffer(RHICommandBuffer *cmd)
@@ -1412,7 +1454,6 @@ namespace Ailu::RHI::DX12
                 {
                     d3dcmd->MarkSubmitted(submitted_fence);
                     d3dcmd->Finalize();
-                    d3dcmd->RunPostSubmitCallbacks(submitted_fence);
                 }
             }
             for (auto &queue_state_cmd: queue_state_cmds)
@@ -1429,8 +1470,16 @@ namespace Ailu::RHI::DX12
             _submission_failed = true;
             throw;
         }
+        // Callback errors must not prevent other submitted owners from receiving their known fence.
+        std::exception_ptr callback_failure;
+        for (D3DCommandBuffer *d3dcmd: d3d_cmds)
+        {
+            try { d3dcmd->RunPostSubmitCallbacks(submitted_fence); }
+            catch (...) { if (!callback_failure) callback_failure = std::current_exception(); }
+        }
         RHICommandBufferPool::ReleaseCompletedTrackedResources();
         CollectRetiredResourceStates();
+        if (callback_failure) std::rethrow_exception(callback_failure);
         return submitted_fence;
     }
 
@@ -1453,7 +1502,7 @@ namespace Ailu::RHI::DX12
     }
     void D3DContext::Destroy()
     {
-        if (Application::Get()._is_multi_thread_rendering.load()) _cmd_worker->Stop();
+        _cmd_worker->Stop();
         D3DDescriptorMgr::Get().GpuAllocator().CancelRecording(_descriptor_preparation);
         _descriptor_preparation.reset();
         if (_pso_compiler != nullptr)
@@ -3234,14 +3283,15 @@ namespace Ailu::RHI::DX12
             dxcmd->CopyBufferRegion(copy_dst.Get(), 0u, copy_src.Get(), 0u, size);
 
             auto copy_dst_capture = copy_dst;// 确保 lambda 生命周期
+            auto fence = _p_cmd_buffer_fence;
             ReadbackCallback callback = std::move(cmd_rb->_callback);
             d3dcmd->AddPostSubmitCallback(
-                    [this, copy_dst_capture, size, callback](u64 fence_value)
+                    [fence, copy_dst_capture, size, callback](u64 fence_value)
                     {
                         JobSystem::Get().Dispatch(
-                                [this, copy_dst_capture, size, fence_value, callback]()
+                                [fence, copy_dst_capture, size, fence_value, callback]()
                                 {
-                                    while (_p_cmd_buffer_fence->GetCompletedValue() < fence_value)
+                                    while (fence->GetCompletedValue() < fence_value)
                                         std::this_thread::yield();
                                     D3D12_RANGE range{0, size};
                                     u8 *raw_data = nullptr;

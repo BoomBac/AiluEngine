@@ -561,6 +561,13 @@ add_custom_command(TARGET ToneMappingSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:ToneMappingSmoke>"
     VERBATIM)
 
+add_executable(GfxCommandLifetimeSmoke GfxCommandLifetimeSmoke.cpp)
+ailu_configure_test_target(GfxCommandLifetimeSmoke)
+add_test(NAME GfxCommandLifetimeSmoke COMMAND GfxCommandLifetimeSmoke)
+add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
+    VERBATIM)
+
 add_executable(RhiValidation RhiValidation.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DResourceStateTracker.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
@@ -700,6 +707,7 @@ set(AILU_TEST_TARGETS
     ObjectBoxBumpSmoke
     ToneMappingSmoke
     RhiValidation
+    GfxCommandLifetimeSmoke
     Test
     OidnGpuInteropSpike
     CameraTemporalHistorySmoke

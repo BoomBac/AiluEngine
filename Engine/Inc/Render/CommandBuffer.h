@@ -99,6 +99,7 @@ namespace Ailu
     };
 
     class VertexBuffer;
+    class GraphicsContext;
     class IndexBuffer;
     class ConstantBuffer;
     class Material;
@@ -121,7 +122,7 @@ namespace Ailu
         /// The callback is value-owned by the command packet and must not capture stack references.
         void RecordNativeCallback(std::function<void(RHICommandBuffer *)> callback);
 #if AILU_ENABLE_FRAME_DEBUGGER
-        void SetCapturePassMetadata(const Render::FrameDebugger::CapturePassMetadata &metadata) { _capture_pass_metadata = metadata; }
+        void SetCapturePassMetadata(const Render::FrameDebugger::CapturePassMetadata &metadata);
         const Render::FrameDebugger::CapturePassMetadata &CapturePassMetadata() const { return _capture_pass_metadata; }
 #endif
         void Clear();
@@ -222,7 +223,8 @@ namespace Ailu
         void ReadbackBuffer(GPUBuffer* buffer,bool is_counter,u32 size,ReadbackCallback callback);
         void DestroyGpuResource(GpuResource *resource);
 
-        // Move-out the internal command list for submission.
+        // Move out packet ownership for submission. The frontend can record new packets afterwards;
+        // concurrent recording/submission of the same frontend is unsupported.
         Vector<GfxCommand *> TakeCommands();
         // Move-out temporary RTs whose pool leases can be released after GPU submission.
         Vector<RTHandle> TakeReleasedTempRTs();
@@ -232,6 +234,7 @@ namespace Ailu
         const Vector<GfxCommand *> &GetCommands() const;
 
     private:
+        void ProcessCommandsForImmediateRecording(GraphicsContext &context, RHICommandBuffer *recording);
         bool ReadbackTextureInternal(Texture *texture, const ImageCaptureTextureDesc &texture_desc,
                                      ImageCaptureSessionId session_id, ImageCaptureReadbackId readback_id,
                                      u32 capture_index, u64 engine_frame_index, ImageCaptureReadbackCallback callback);

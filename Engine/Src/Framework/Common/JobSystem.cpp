@@ -44,6 +44,8 @@ namespace Ailu
 
     void Job::OnComplete(std::exception_ptr exception)
     {
+        // A ready handle also ends ownership of the task's captures (notably GPU command groups).
+        _function = {};
         if (exception)
             _promise->set_exception(exception);
         else

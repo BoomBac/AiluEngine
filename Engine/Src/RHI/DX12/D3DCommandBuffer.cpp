@@ -81,6 +81,7 @@ namespace Ailu::RHI::DX12
     {
         // Context teardown drains the GPU before the command pool and descriptor manager are destroyed.
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
+        for (auto handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
     }
 
     void D3DCommandBuffer::CancelRecording()
@@ -93,6 +94,12 @@ namespace Ailu::RHI::DX12
         Close();
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
         _descriptor_recordings.clear();
+        for (auto handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+        _released_temp_rts.clear();
+        _post_submit_callbacks.clear();
+        _external_gpu_signals.clear();
+        _external_gpu_waits.clear();
+        ReleaseTrackedResources();
     }
 
     void D3DCommandBuffer::MarkSubmissionStarted()
@@ -104,12 +111,10 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::ReleaseTrackedResources()
     {
-        if (IsReady())
-        {
-            for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
-            _descriptor_recordings.clear();
-            if (_default_descriptor_recording) _default_descriptor_recording->_resources.clear();
-        }
+        if (!IsReady()) return;
+        for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
+        _descriptor_recordings.clear();
+        if (_default_descriptor_recording) _default_descriptor_recording->_resources.clear();
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();
         _pipeline_objects.clear();
@@ -155,11 +160,31 @@ namespace Ailu::RHI::DX12
         _is_executed = true;
     }
 
+    void D3DCommandBuffer::AdoptTempRTLeases(Vector<Render::RTHandle> &leases)
+    {
+        if (_released_temp_rts.empty())
+        {
+            _released_temp_rts.swap(leases);
+            return;
+        }
+        // A failed append leaves the source group owning its original leases for cancellation.
+        _released_temp_rts.insert(_released_temp_rts.end(), leases.begin(), leases.end());
+        leases.clear();
+    }
+
     void D3DCommandBuffer::RunPostSubmitCallbacks(u64 fence_value)
     {
+        // Pool lease release permits future recording; native resource references remain pinned to this list's fence.
+        for (auto handle: _released_temp_rts) RenderTexture::ReleaseTempRT(handle);
+        _released_temp_rts.clear();
+        std::exception_ptr failure;
         for (auto &callback: _post_submit_callbacks)
-            callback(fence_value);
+        {
+            try { callback(fence_value); }
+            catch (...) { if (!failure) failure = std::current_exception(); }
+        }
         _post_submit_callbacks.clear();
+        if (failure) std::rethrow_exception(failure);
     }
 
     void D3DCommandBuffer::MarkSubmitted(u64 fence_value)

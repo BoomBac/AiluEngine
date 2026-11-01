@@ -19,6 +19,7 @@
 #include "RhiStateCorrectnessValidation.h"
 #include "RhiStateLifetimeValidation.h"
 #include "RhiStateOverlayValidation.h"
+#include "RhiCommandPacketValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -92,7 +93,8 @@ namespace
                         options._case == L"DESC-BINDLESS" || options._case == L"DESC-WORKER" || options._case == L"DESC-IMGUI" ||
                         options._case == L"STATE-CORRECTNESS" || options._case == L"STATE-LIFETIME" ||
                         options._case == L"STATE-NATIVE-CONTROL" || options._case == L"STATE-OVERLAY" ||
-                        options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT",
+                        options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT" || options._case == L"CMD-WORKER" ||
+                        options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -258,7 +260,7 @@ int wmain(int argc, wchar_t **argv)
     if (argc == 2 && std::wstring(argv[1]) == L"--help")
     {
         std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
-                     "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS\n"
+                     "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS; packets: CMD-WORKER\n"
                      "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
                      "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
         return 0;
@@ -341,6 +343,12 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunStateOverlay(options._seed, options._output);
         else if (options._case == L"STATE-SUBMIT-FAILURE")
             Tests::RunSubmissionFailure(options._output);
+        else if (options._case == L"CMD-WORKER")
+            Tests::RunCommandPacketWorker(app, options._seed, options._iterations, options._output);
+        else if (options._case == L"CMD-POSTSUBMIT")
+            Tests::RunCommandPostSubmitFailure(options._seed, options._output);
+        else if (options._case == L"CMD-RESIZE-STOP")
+            Tests::RunCommandResizeStop(app, options._iterations, options._output);
         else if (options._case == L"BASE-04" || options._case == L"BASE-05")
             Tests::RunDescriptorBaseline(options._case == L"BASE-05", options._seed, options._output);
         else if (options._case == L"DESC-RING")

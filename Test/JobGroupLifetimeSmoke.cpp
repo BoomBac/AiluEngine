@@ -1,5 +1,6 @@
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/TimeMgr.h"
 #include <Windows.h>
 #include <DbgHelp.h>
 #include <atomic>
@@ -84,6 +85,8 @@ int main(int argc, char **argv)
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetUnhandledExceptionFilter(WriteCrashDump);
     LogMgr::Init();
+    TimeMgr::Init();
+    TimeMgr::Get().Initialize();
     std::cout << "mode=" << (guarded ? "guarded" : "stack") << " iterations=" << iterations << std::endl;
     // One worker isolates group completion from unrelated work-stealing concurrency.
     JobSystem::Init(1u);
@@ -99,6 +102,7 @@ int main(int argc, char **argv)
             std::cout << "completed=" << iteration + 1u << std::endl;
     }
     JobSystem::Shutdown();
+    TimeMgr::Shutdown();
     LogMgr::Shutdown();
     std::cout << (passed ? "PASS (no crash observed; does not disprove the race)" : "FAIL") << std::endl;
     return passed ? 0 : 1;

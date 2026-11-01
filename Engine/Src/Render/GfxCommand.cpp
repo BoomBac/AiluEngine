@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by 22292 on 2025/3/17.
 //
 #include "Render/GfxCommand.h"
@@ -40,6 +40,10 @@ namespace Ailu::Render
             return "kEndFrame";
         case EGpuCommandType::kScissorRect:
             return "kScissorRect";
+        case EGpuCommandType::kBuildAS:
+            return "kBuildAS";
+        case EGpuCommandType::kDispatchRays:
+            return "kDispatchRays";
         case EGpuCommandType::kDestroyGpuResource:
             return "kDestroyGpuResource";
         case EGpuCommandType::kCustom:
@@ -98,6 +102,12 @@ namespace Ailu::Render
         case EGpuCommandType::kScissorRect:
             static_cast<CommandScissor *>(cmd)->~CommandScissor();
             break;
+        case EGpuCommandType::kBuildAS:
+            static_cast<CommandBuildAS *>(cmd)->~CommandBuildAS();
+            break;
+        case EGpuCommandType::kDispatchRays:
+            static_cast<CommandDispatchRays *>(cmd)->~CommandDispatchRays();
+            break;
         case EGpuCommandType::kDestroyGpuResource:
             static_cast<CommandDestroyGpuResource *>(cmd)->~CommandDestroyGpuResource();
             break;
@@ -105,32 +115,36 @@ namespace Ailu::Render
             static_cast<CommandCustom *>(cmd)->~CommandCustom();
             break;
         default:
+            AL_ASSERT_MSG(false, "Unknown GPU command type cannot be destroyed");
             break;
         }
     }
     
-    static CommandPool *g_pCommandPool = nullptr;
+    static CommandPool *s_command_pool = nullptr;
     CommandPool &CommandPool::Get()
     {
-        return *g_pCommandPool;
+        return *s_command_pool;
     }
     void CommandPool::Init()
     {
-        if (g_pCommandPool == nullptr)
+        if (s_command_pool == nullptr)
         {
             auto command_pool = AL_NEW_TAG(EMemoryTag::kRenderer, CommandPool);
             if (command_pool == nullptr)
                 throw std::bad_alloc();
-            g_pCommandPool = command_pool;
-            g_pCommandPool->_owned_payloads.reserve(kCommandPoolPayloadCount);
-            for (u32 i = 0; i < kCommandPoolPayloadCount; ++i)
+            // Publish only a complete pool; a failed payload/queue allocation must unwind owned storage.
+            auto cleanup = [](CommandPool *pool) { AL_DELETE(pool); };
+            std::unique_ptr<CommandPool, decltype(cleanup)> pending_pool(command_pool, cleanup);
+            command_pool->_owned_payloads.reserve(kCommandPoolPayloadCount);
+            for (u32 payload_index = 0; payload_index < kCommandPoolPayloadCount; ++payload_index)
             {
                 auto payload = AL_NEW(CommandPayload);
                 if (payload == nullptr)
                     throw std::bad_alloc();
-                g_pCommandPool->_owned_payloads.push_back(payload);
-                g_pCommandPool->_payload_pool.Push(payload);
+                command_pool->_owned_payloads.push_back(payload);
+                command_pool->_payload_pool.Push(payload);
             }
+            s_command_pool = pending_pool.release();
         }
     }
 
@@ -168,22 +182,44 @@ namespace Ailu::Render
         }
 
         payload->_in_use.store(true, std::memory_order_release);
+#if defined(_DEBUG)
+        _acquire_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
         return payload;
+    }
+
+    CommandPool::~CommandPool()
+    {
+        // Owner-thread teardown only, after worker join and frontend owners have released their packets.
+        for (auto &payload : _owned_payloads)
+        {
+            if (payload->_in_use.exchange(false, std::memory_order_acq_rel))
+            {
+                LOG_ERROR("GPU command pool shutdown found a live packet; its frontend owner must not outlive the pool");
+                DestroyCommand(static_cast<GfxCommand *>(static_cast<void *>(payload->Data())));
+            }
+            AL_DELETE(payload);
+        }
     }
 
     void CommandPool::Shutdown()
     {
-        if (g_pCommandPool == nullptr)
-            return;
-
-        for (auto &payload : g_pCommandPool->_owned_payloads)
-        {
-            if (payload->_in_use.load(std::memory_order_acquire))
-                DestroyCommand(static_cast<GfxCommand *>(static_cast<void *>(payload->Data())));
-            AL_DELETE(payload);
-        }
-
-        AL_DELETE(g_pCommandPool);
-        g_pCommandPool = nullptr;
+        AL_DELETE(s_command_pool);
     }
+
+#if defined(_DEBUG)
+    CommandPoolStatistics CaptureCommandPoolStatistics()
+    {
+        return s_command_pool != nullptr ? s_command_pool->CaptureStatistics() : CommandPoolStatistics{};
+    }
+
+    CommandPoolStatistics CommandPool::CaptureStatistics()
+    {
+        std::lock_guard lock(_growth_mutex);
+        return {_acquire_count.load(std::memory_order_relaxed), _construct_count.load(std::memory_order_relaxed),
+                _destruct_count.load(std::memory_order_relaxed), _release_count.load(std::memory_order_relaxed),
+                _construction_failure_count.load(std::memory_order_relaxed), _duplicate_return_count.load(std::memory_order_relaxed),
+                _live_count.load(std::memory_order_relaxed), _peak_live_count.load(std::memory_order_relaxed), _owned_payloads.size()};
+    }
+#endif
 }// namespace Ailu

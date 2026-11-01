@@ -394,6 +394,19 @@ An explicit array subresource binding retains its single-layer/mip view; UAV sel
 
 ## Change checklist
 
+Frontend CommandBuffer owns each placement-constructed packet until TakeCommands moves the packet list into a worker group. It may record new packets after that
+transfer; overlapping mutation/submission on the same frontend is unsupported and rejected in Debug. Cancellation and frontend destruction dispatch each concrete
+packet destructor before returning its raw payload. Packet objects have no byte-reset operation. Material binding frame data remains borrowed from the existing
+frame slot, so record jobs must join before that slot is reused.
+Immediate synchronous processing borrows the frontend packet list and holds the same Debug mutation guard throughout its traversal.
+
+Native recording adopts temporary RT pool leases from the group; submission or cancellation releases those leases. Native resource, descriptor, pipeline and barrier
+references remain protected by the native list's completion fence. Post-submit callbacks mean submission, not GPU completion. All lists receive their known fence
+before callbacks run; a throwing callback does not suppress other callbacks and is rethrown after the batch callback drain. Worker Stop joins recording jobs before
+canceling groups; graphics teardown also drains a single-thread worker queue before destroying the frontend and packet pools.
+Failed metadata recording cancels its FrameDebugger session after all recorders join. CancelCapture requires this quiescent boundary and releases the session;
+it does not publish an incomplete capture as Ready. Stop preserves an existing Ready capture when no session is armed or active.
+
 修改 RHI/DX12 时检查：
 
 - Debug layer（任务需要时）；

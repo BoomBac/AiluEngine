@@ -210,6 +210,7 @@ namespace Ailu
             void SetDescriptorHeapId(u16 id) { _cur_cbv_heap_id = id; };
             void Finalize();
             void AddPostSubmitCallback(std::function<void(u64)> callback) { _post_submit_callbacks.emplace_back(std::move(callback)); }
+            void AdoptTempRTLeases(Vector<Render::RTHandle> &leases);
             void RunPostSubmitCallbacks(u64 fence_value);
             struct ExternalGpuSignalRequest
             {
@@ -613,6 +614,7 @@ namespace Ailu
             std::unordered_set<GpuResource *> _active_render_targets;
             D3DResourceStateTracker _state_tracker;
             Vector<std::function<void(u64)>> _post_submit_callbacks;
+            Vector<Render::RTHandle> _released_temp_rts;
             Vector<ExternalGpuSignalRequest> _external_gpu_signals;
             Vector<ExternalGpuSignalRequest> _external_gpu_waits;
             // Reusable native barrier scratch buffer. Reserved up front so a batched submission never allocates.

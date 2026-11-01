@@ -25,7 +25,12 @@ void FrameCaptureService::CancelCapture()
     std::lock_guard lock(s_mutex);
     s_capture_requested.store(false);
     s_state.store(EFrameCaptureState::kIdle);
-    s_active_session.store(nullptr);
+    FrameCaptureSession *session = s_active_session.exchange(nullptr, std::memory_order_acq_rel);
+    if (session != nullptr)
+    {
+        s_latest_capture.reset();
+        AL_DELETE(session);
+    }
 }
 
 void FrameCaptureService::BeginFrame(u64 frame_index)

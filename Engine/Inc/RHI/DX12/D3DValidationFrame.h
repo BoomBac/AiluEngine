@@ -3,6 +3,7 @@
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "Render/GfxCommand.h"
 #include <chrono>
 #include <cstring>
 #include <d3d12sdklayers.h>
@@ -57,7 +58,8 @@ namespace Ailu::RHI::DX12
                     "errors,native_record_cpu_ms,pso_compiles_total,pso_compile_failures_total,native_library_hits_total,native_library_misses_total,"
                     "ring_used,ring_peak,reservations_active,reservations_submitted_total,reservations_retired_total,recordings_canceled_total,"
                     "ring_overflow,srv_pending,uav_pending,bindless_pending_peak,recording_owners,"
-                    "unique_state_touches,new_state_entries,retired_states_total,pending_state_retires\n";
+                    "unique_state_touches,new_state_entries,retired_states_total,pending_state_retires,"
+                    "packet_acquires,packet_constructs,packet_destructs,packet_live,packet_peak_live,packet_capacity\n";
             Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_info))), "D3D12 validation callback unavailable");
             Check(SUCCEEDED(_info->RegisterMessageCallback(
                           [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *owner)
@@ -86,6 +88,7 @@ namespace Ailu::RHI::DX12
             Render::RHICommandBufferPool::Release(commands);
             _before = _native.ReadValidationStatistics();
             _descriptor_before = _descriptors->ReadValidationStatistics();
+            _packet_before = Render::CaptureCommandPoolStatistics();
             _cpu_begin = std::chrono::steady_clock::now();
             _open = true;
         }
@@ -151,6 +154,10 @@ namespace Ailu::RHI::DX12
                      << ',' << after._retired_state_count << ',' << after._pending_retire_count;
             else
                 _csv << ",,,,";
+            const auto packets = Render::CaptureCommandPoolStatistics();
+            _csv << ',' << packets._acquire_count - _packet_before._acquire_count << ',' << packets._construct_count - _packet_before._construct_count
+                 << ',' << packets._destruct_count - _packet_before._destruct_count << ',' << packets._live_count << ',' << packets._peak_live_count
+                 << ',' << packets._payload_capacity;
             _csv << '\n' << std::flush;
             _open = false;
         }
@@ -173,6 +180,7 @@ namespace Ailu::RHI::DX12
         std::atomic<u32> _errors{0u};
         D3DContext::ValidationStatistics _before;
         GPUVisibleDescriptorAllocator::ValidationStatistics _descriptor_before;
+        Render::CommandPoolStatistics _packet_before;
         std::chrono::steady_clock::time_point _cpu_begin;
         std::ofstream _csv;
         u64 _frequency = 0u;

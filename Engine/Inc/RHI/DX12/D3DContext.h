@@ -101,13 +101,16 @@ namespace Ailu::RHI::DX12
                 for(auto& c : _cmds)
                     Render::CommandPool::Get().DeAlloc(c);
                 _cmds.clear();
+                for (auto handle: _params._released_temp_rts) Render::RenderTexture::ReleaseTempRT(handle);
             }
             CommandGroup& operator=(CommandGroup&& other) noexcept
             {
+                if (this == &other) return *this;
                 CancelDescriptorPreparation();
                 for(auto& c : _cmds)
                     Render::CommandPool::Get().DeAlloc(c);
                 _cmds.clear();
+                for (auto handle: _params._released_temp_rts) Render::RenderTexture::ReleaseTempRT(handle);
                 _params = std::move(other._params);
                 _submission_index = other._submission_index;
                 _cmds = std::move(other._cmds);

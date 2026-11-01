@@ -58,6 +58,11 @@ def Analyze(directory):
                 failures.append("Invalid touched/new/retired state counters")
             if index and int(row["retired_states_total"]) < int(rows[index - 1]["retired_states_total"]):
                 failures.append("Cumulative native state retirement counter decreased")
+        if "packet_capacity" in row:
+            if not (0 <= int(row["packet_live"]) <= int(row["packet_peak_live"]) <= int(row["packet_capacity"])):
+                failures.append("Command packet live/peak count exceeded pool capacity")
+            if int(row["packet_acquires"]) != int(row["packet_constructs"]):
+                failures.append("Normal frame did not construct every acquired packet")
         if index >= warmup:
             sampled.append(row)
     if len(sampled) != samples:
@@ -122,7 +127,8 @@ def Analyze(directory):
         for key in ("draws", "scene_draws", "dispatches", "submits", "lists", "touches", "transition_barriers", "uav_barriers", "queue_entries", "queue_peak",
                     "ring_allocations", "descriptor_copies", "descriptor_hits", "ring_wraps", "srv_active", "uav_active", "pso_lookups", "pso_hits", "pso_misses",
                     "pso_compiles_total", "pso_compile_failures_total", "native_library_hits_total", "native_library_misses_total", "unique_state_touches",
-                    "new_state_entries", "retired_states_total", "pending_state_retires"):
+                    "new_state_entries", "retired_states_total", "pending_state_retires", "packet_acquires", "packet_constructs", "packet_destructs",
+                    "packet_live", "packet_peak_live", "packet_capacity"):
             values = [float(row[key]) for row in sampled if row.get(key) not in (None, "")]
             metrics[key] = dict(minimum=min(values), maximum=max(values), median=statistics.median(values)) if values else None
     profile = None
