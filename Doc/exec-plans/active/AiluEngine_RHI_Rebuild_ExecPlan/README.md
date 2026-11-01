@@ -1,6 +1,6 @@
 # AiluEngine RHI — 通用类型与底层架构全面重构 ExecPlan
 
-> **版本**：2026-11-01 · v1 · **状态**：M0–M9 PASSED；M10 未启动；本轮 M9 关键正确性验收按 D074，性能问题按 D036 统一后续处理；见 `progress.md`
+> **版本**：2026-11-02 · v1 · **状态**：M0–M10 PASSED；M11 未启动；本轮 M10 关键正确性按 D075/D079 验收，性能问题按 D036 统一后续处理；见 `progress.md`
 > **源码基线**：`AiluEngine_Source(4).zip`（用户提供，2026-10-31）  
 > **关联计划**：`AiluEngine_RHI_ExecPlan(1).zip`（2026-10-19）。保留其 M0–M4 的细节，原 M5/M6 映射到新 M13/M14。  
 > **实施要求**：按 M0 → M15 顺序；**当前 Milestone 未 PASSED，禁止开始下一阶段**。
@@ -50,6 +50,7 @@
 17. **全局性能延期（D036）**：按用户2026-11-01要求，本计划当前及后续所有Milestone（包括最终收尾）的性能问题均不阻塞阶段验收或后续推进，之后统一处理，无需逐阶段再次申请性能延期。仍按阶段要求采样、比较并保留M0冻结阈值、实际PASS/FAIL、环境限制及Known Follow-ups；不将延期写成性能实测通过。CPU/GPU耗时、descriptor CPU及进程RSS/peak/private等性能指标适用此规则；已确认的资源泄漏、无界生命周期增长、Fence/ownership错误与功能回归仍属正确性门禁。此规则优先于本计划各contracts及mX文件中旧的性能阻塞表述；其他验收要求和每次只执行一个Milestone的规则不变。
 18. **M8关键验收（D061）**：按本轮用户要求，仅进行关键正确性验收以加速迭代；BUF-01..10、Debug/GBV、必要生产回归、一次实际Editor/M0黄金图及恢复必须通过。本轮不重跑完整四组16轮性能矩阵，单次Editor采样不冒充冻结性能比较通过；历史阈值、FAIL和限制保留。此项只记录本轮M8实际验收范围，不自动授权进入M9。
 19. **M9关键验收（D074）**：本轮仅实施 M9。VIEW-01..12、Debug/Player 编译、native Debug/GBV、生产回归、最终 View/Fence 与 mipgen 增量、单次实际 Editor/严格 M0 黄金图和恢复通过；性能完整矩阵未重跑，按 D036 保留。原 11 项矩阵 F992D48E 与最终 54577AEB DLL 的增量证据区分记录；不自动进入 M10。
+20. **M10关键验收（D075/D079）**：本轮仅实施M10。公共类型149、最终Binding Debug/GBV各133/7GPU、PS UAV19/3GPU、真实mixed-library28、八项生产用例、完整Debug/Player/离线cook、实际Editor严格M0黄金图、真实RenderThread DXR/Compute/DXR12帧及恢复通过。最终83C5CABF DLL与早期07E8/740E和失败证据分开；完整性能矩阵未重跑，按D036保留，不自动进入M11。
 
 ## Baseline（规划时静态源码审查，非当前执行状态）
 
@@ -116,7 +117,7 @@
 
 ## Current Milestone
 
-`M9 — TextureView / BufferView / Subresource Identity — PASSED`。实现 `33ae30b9`，最终 DLL `54577AEB`；VIEW-01..12、关键 Debug/GBV/生产回归、严格 M0 黄金图和恢复通过（D074）。本轮停止，M10 保持 TODO；原性能问题按 D036 保留，详见 `progress.md`。
+`M10 — Binding Layout / Binding Set / Bindless Integration — PASSED`（D079）。实现 `1be19854`，最终DLL `83C5CABF`，关键正确性、实际Editor/M0黄金图与真实RenderThread DXR/Compute通过；原性能问题按D036保留，详见 `progress.md`。本轮停止，M11保持TODO；下一次新实施指令才恢复M11。
 
 ## Progress
 

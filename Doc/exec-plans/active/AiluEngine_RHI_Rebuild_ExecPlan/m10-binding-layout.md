@@ -1,6 +1,6 @@
 # M10 — Binding Layout / Binding Set / Bindless Integration
 
-> 状态：TODO | 前置门禁：M9 PASSED | 当前文件只供 M10 执行 | 2026-10-31 计划，未运行验证
+> 状态：PASSED（2026-11-02，D079） | 前置门禁：M9 PASSED | 本轮只执行M10 | 实现1be19854，最终83C5 DLL；关键正确性D075，性能D036；实测见progress.md
 
 ## Purpose
 
@@ -34,6 +34,8 @@ Shader Visibility、绑定布局和实际绑定内容可以独立表达；反射
 ## Relevant Files
 
 `Render/{Shader.h,Material.h,GfxCommand.h,CommandBuffer.h,ShaderInterop.h}`、`RHI/DX12/{D3DRootSignaturePool.h,DescriptorManager.h,D3DShaderReflectionUtils.h,D3DCommandBuffer.h}`及 `.cpp`、`contracts/pipeline-binding-contract.md`。
+
+实际交付还包括 `RHI/Types/Binding.h`、`Render/{CoreType,MaterialDrawState,ShaderArtifact}`接缝、M9 Texture/Buffer view查询、`Test/RhiBinding*`、三个分析器及汇总入口；RootSignaturePool复用原实现未改。
 
 ## Milestones / Current Milestone
 
@@ -78,9 +80,9 @@ Shader Visibility、绑定布局和实际绑定内容可以独立表达；反射
 
 ## Acceptance Criteria
 
-- [ ] BIND-01..10 通过且保留 Shader/Material 旧 API Wrapper。
-- [ ] 反射校验与错误报告可用；GPU in-flight 资源/descriptor 强引用/代数不出错。
-- [ ] 绑定 CPU 时间、Cache Hit、Descriptor 分配数据留档。
+- [x] BIND-01..09与BIND-10关键正确性/有界性通过，保留Shader/Material旧API Wrapper；完整性能比较按D036未重跑，不标为实测PASS。
+- [x] 反射/实际root blob校验、明确错误报告、in-flight资源/descriptor强引用与代数通过Debug/GBV及真实Fence验证。
+- [x] 1025实际Draw的CPU观测、Cache Hit与Descriptor分配数据留档；原冻结性能阈值/FAIL不变。
 
 ## Progress
 
@@ -90,9 +92,18 @@ Shader Visibility、绑定布局和实际绑定内容可以独立表达；反射
 
 如果 Shader ABI 使用 space8 Bindless 数组，不要为“跨 API 整洁”擅自修改寄存器约定；未来映射在 backend 处理。
 
+- 2026-11-01：公共 `RHI/Types/Binding.h` 表达 register namespace、space、stage、type、count 与 push constant 字节范围；ShaderPropertyId 仍只负责高层命名。原 RootSignaturePool 的完整 blob 比较/缓存继续使用。
+- 旧 Material/Compute/Global 快照与 native Command 的 M1/M9 retain/Fence 继续拥有在途资源；typed BindingSet 仅为录制期间不可变的调用方数据，录制后 native Command 捕获精确资源与 descriptor，不创建独立 set registry 或每 draw root signature。
+- 保持 space8 texture / space9 buffer / space11 sampler 的 ABI。共享表的 typed value 表示一个 immutable publication（SamplerHandle 表示已有 sampler palette），不展开复制整张表。Bindless 的资源状态仍由调用者显式声明。
+- 普通资源数组、stage-disjoint register alias 和非固定 static sampler 不适配到不完整的旧单 descriptor 路径，明确拒绝；公共类型仍可描述合法数组。新增字段进入 Shader Artifact schema/ABI，旧缓存失效并重新编译，既有 HLSL 寄存器与 native root blob 保持兼容。
+
 ## Surprises & Discoveries
 
 Native descriptors 的外部 interop 用例可能无法完全无视平台；保留有约束的 Escape Hatch。
+
+- T10.1 实际调用审计见 `binding_compatibility.csv`；这是静态 HLSL 声明清单，最终 visibility/优化后存在性/隐式 slot 以 compiled reflection 为准。
+- 旧资源 `_array_size` 是 cbuffer 成员数组字段，不能用作 descriptor count；新增独立 count。DXR library 暂采用保守 ray stage mask，未宣称精确逐 entry visibility。
+- 反射原按名字 insert 会丢失跨阶段冲突；GS reflection 已取得但未送入公共资源合并；graphics UAV texture 的 range 原误映射为 SRV。这些作为本阶段接线修复并单独验证。
 
 ## Known Follow-ups
 
@@ -100,8 +111,8 @@ M11 可在不重写旧 Shader 资产体系的前提下创建 PipelineDesc。
 
 ## Outcomes
 
-此文档编写时**未实施代码、未跑测试**。阶段结束后由执行者在 `progress.md` 填写实测 Outcome、回退策略与后续影响。
+M10 PASSED，实现`1be19854`，最终Engine83C5CABF。CPU149、Binding Debug/GBV各133/7GPU、PS UAV19/3GPU、真实mixed-library28、八项生产用例、Debug/Player/cook、实际Editor严格M0黄金图与真实RenderThread DXR/Compute/DXR12帧通过；9文件精确恢复、任务进程0，严格summary无失败。证据、版本边界和回退点见progress.md；性能D036保留，本轮未进入M11。
 
 ## Resume Protocol
 
-`README.md → progress.md → 本文件 → 本文件引用的 contracts → 相关源码`；只执行 `progress.md` 的下一未完成 T10.x。所有 Acceptance Criteria 满足后将 M10 标记 PASSED，才允许进入 M11。
+本轮M10已关闭；无新代码/失败不重跑。下一次新实施指令才从`README.md → progress.md → M11 → 明确依赖`恢复，保留本轮canonical布局、owner/Fence、Shader ABI与早期失败证据，不自动进入下一阶段。

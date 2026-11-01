@@ -1,8 +1,18 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0–M9**：PASSED · **当前阶段**：M9 / PASSED · **下一阶段**：M10 / TODO（未启动）
+> **计划状态**：IN_PROGRESS · **M0–M10**：PASSED · **当前阶段**：M10 / PASSED · **下一阶段**：M11 / TODO（未启动）
 
 ## Current Milestone
+
+- 2026-11-01启动、2026-11-02关闭：本轮仅执行 `M10 — Binding Layout / Binding Set / Bindless Integration / PASSED`（D079），前置M9已通过，起点 `f7f8219c` / master。
+- T10.1–T10.4全部关闭。实现提交 `1be19854`；最终Engine SHA256 `83C5CABF494B519AED66EC98ED096449FBA8A56BFBEF85422983C75369EC1C06`。严格 `validation-summary.json` PASSED / failures为空。
+- 工作树初始干净（`git status --short --ignore-submodules=all`）；普通status遇到DirectXTex子模块权限限制，未修改第三方。证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M10/2026-11-01/` 按任务启动日保留，验证跨11-01/11-02。
+- D075：沿用本轮用户关键正确性要求，BIND-01..10 的适用 CPU/native/GPU、Debug/GBV、必要生产回归及一次实际 Editor/黄金图/恢复为门禁；完整性能矩阵不重跑，D036 原门限/FAIL/环境限制保留。1k+ 绑定的缓存/分配有界性仍为正确性检查，不把单次采样冒充冻结性能比较。
+- 复用M1 immutable descriptor、producer/recording owner/Fence与M9 view cache，无第二套生命周期；公共Layout/Set、反射/root blob校验、typed view/sampler/bindless、旧API适配及Graphics UAV修复已落地。
+- 最终同83C5 DLL：CPU149，Binding Debug/GBV各133/7GPU、PS UAV19/3GPU、mixed-library28、八项生产用例、Debug/Player/离线cook、实际Editor严格M0黄金图、真实RenderThread DXR/Compute/DXR12帧、9文件初始哈希恢复及进程0通过。BIND-LIBRARY只做真实CPU反射，无GPU dispatch，不能冒充DXR dispatch验收。
+- 原07E8/740E与各失败目录按实际版本保留，不重标最终DLL；完整性能矩阵未重跑，D036历史FAIL/阈值/限制保留。本轮停止，未进入M11。以下M9为已关闭历史。
+
+### M9 已关闭基线（历史记录）
 
 - 2026-11-01 本轮：`M9 — TextureView / BufferView / Subresource Identity / PASSED`（D074），T9.1–T9.4 关闭。起点 `bad91cb5` / master，工作树干净（忽略不可访问的 DirectXTex 子模块）。本轮仅 M9，未进入 M10。
 - Implementation Commit：`33ae30b9`；最终 Engine SHA256 `54577AEB42DF767768F1E16FA730B31675B8D86F878DF14203792F4D0639A962`。`validation-summary.json` 为 PASSED，failures 为空。Texture、Buffer 与验证三个子代理并行，主代理交叉审查、统一构建/运行与证据收尾。
@@ -40,14 +50,50 @@
 | M7 Texture | PASSED | TEX-01..10、336纯类型、native各269/92GPU、13项GBV+593增量、16轮M0黄金图、真实DXR/恢复通过；性能13项按D036延期 | `32cf7973`、`dab927ab`；验证 `8ad14a75` |
 | M8 Buffer | PASSED | BUF-01..10、CPU222/119、native各2136/160GPU、九项GBV+最终动态49、Debug/Player及单次M0 3D黄金图/恢复通过；性能D036/D061 | `b4c540ff` |
 | M9 View | PASSED | VIEW-01..12、CPU254、最终native各69/19GPU、View266/4GPU、mipgen81与11项GBV分版本证据、Debug/Player、实际Editor/M0黄金图/恢复通过；D036/D074 | `33ae30b9` |
-| M10 Binding | TODO | `BIND-*` | — |
+| M10 Binding | PASSED | CPU149、Binding各133/7GPU、PS UAV19、library28、最终8用例/Debug/Player/cook/实际Editor严格M0黄金图/真实DXR12帧及9文件恢复；性能D036 | `1be19854` |
 | M11 Pipeline | TODO | `PSO-*` | — |
 | M12 Commands / sync | TODO | `SYNC-*` | — |
 | M13 Device / context | TODO | `DEV-*` / 原 `BND-*` | — |
 | M14 RG & assets | TODO | `RG-*` | — |
 | M15 Closure | TODO | `FINAL-*` | — |
 
-## Current Milestone Checklist (M9)
+## Current Milestone Checklist (M10)
+
+- [x] T10.1：反射、Graphics/Compute/Global/Bindless/DXR/ImGui 调用与 Shader ABI 审计，222条声明清单及14行实际compiled/hydrated mapping分开保存。
+- [x] T10.2：无 SDK 依赖的 BindingLayout/Set、stage/type/space/count/push constant 校验与 canonical key；CPU149、native schema/typed set fault injection通过，旧 API保留。
+- [x] T10.3：最终83C5 typed view/sampler/bindless、owner/Fence、1025实际Draw、并发256 publications与真实Fence通过；graphics PS UAV独立RED/GREEN与mixed-library owner回归通过。
+- [x] T10.4：BIND-01..10关键正确性、最终Debug/Player、native Debug/GBV、八项生产回归、实际Editor/M0黄金图、真实RenderThread DXR/Compute/DXR12帧、9文件恢复与最终diff审查通过；只关闭M10。
+
+### M10 实施与验证记录
+
+- 最终验收（D079）：实现 `1be19854`，最终83C5 DLL。`build-library-01`含Engine/Editor/Player/fixture，`build-debug-closure-retry`完整Debug均0；profiler/player cache ON。`cpu-types-closure`149/0，`binding-delivery4-debug/gbv`各133/7GPU、native1025Draw+1Dispatch、8线程256publications/真实Fence与cache有界，均Exit0/errors0/独立分析PASS。
+- 最终八项同83C5用例见 `final-functional-suite.json`：BIND-LIBRARY28（实际DXC lib反射，无GPU dispatch）、BIND-GRAPHICS-UAV19/3GPU/64storage+16attachment texels、VIEW-INTEGRATION266/4GPU/3Fence、DESC-BINDLESS8、DESC-IMGUI432pixels/3platform、RG-UAV4帧零误差、CMD-WORKER8/3584words、BUFFER-DYNAMIC49全部通过。旧07E8/740E矩阵单独保留，不冒充最终版本。
+- `editor-delivery3-3d` Exit0/foreground与截图前后true，实际画面已查看，120warmup+120samples，704×384/format26 payload SHA256 `2b98050b…`与M0严格一致。两次先发异常分别由精确struct proxy识别及DXR library入口owner过滤修复；未修改AssetRegistry异常清理或渲染算法。
+- `editor-runtime/dxr-state-session`真实RenderThread+graphics jobs，DXR→Compute→DXR各4帧native输出，共12帧均finite/nonblank、每阶段engine frame gap全1；Node/Editor正常退出、无强杀。三阶段代表画面已查看；设置/相机、runtime3文件及repo9文件恢复。非Monte Carlo逐像素等价或SDK/Player运行全覆盖声明。
+- `shader-cook-closure`83C5离线冷/暖cook及包导出PASS。`delivery-manifest.json`固定42个源码文件与最终DLL；初始/最终9文件哈希完全相同，任务进程0，严格SummarizeRhiBinding PASSED/failures[]。
+- 最终1k观测：Debug/GBV前端录制1.6922/1.7503ms，descriptor copies0/ring allocations0/cache hits4/peak5/overflow0。只作有界性与单次观察，完整M0性能矩阵未重跑；原性能FAIL/阈值/D036不变。
+- 最后完整构建首轮 `build-debug-closure`与隔离Editor并行，但插件仍从repo加载，触发BlenderLiveLink.dll LNK1168文件锁；Editor正常退出释放后 `build-debug-closure-retry`通过。原失败保留，不把并行构建文件锁当生产编译错误。以下为本轮早期按版本保留的实施历史。
+
+- 公共 `RHI/Types/Binding.h` 已实现 namespace/stage/type/count/flags、push constant、完整字段 canonical key、反射兼容与 typed set 结构校验。`build-cpu-01` 与 `cpu-types-01` 退出0，149项检查通过；这是纯CPU合同证据，尚非生产GPU验收。
+- `build-focused-01`：Engine/Player 编译链接通过；RhiValidation fixture 直接构造未export的 FrameAllocator 导致 LNK2019 ctor/dtor 与 LNK1120，测试接缝待修，原日志保留。新增descriptor方法因同源码编入exe/DLL出现C4273，正在统一原有export策略。
+- 交叉审查补充：Graphics/DXR snapshot stale handle 跳过会残留旧root，RT texture downcast与错误资源类型需拒绝；bindless owner源须跨Engine DLL/测试module唯一，不能依赖各module局部计数。这些仍属M10关键正确性，不延期。
+- 证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M10/2026-11-01/`，初始9个工作文件哈希已保存为 `initial-workspace.json`。现阶段未标记PASSED，无M11改动。
+- `build-focused-02` 全部目标退出0。首轮 `binding-debug-01` Exit1、Debug errors0、无超时，第15项独立GPU oracle失败；原CSV/日志保留。fixture整行声明多个uint导致旧文本类型补充无法识别SetInt，现拆成项目既有的逐行声明，并增加constant layout/snapshot/actual-expected诊断，尚待GREEN证据，不改生产Shader解析器或放宽oracle。
+- 第二轮审查继续补强两项：artifact反射root slot需对照真实序列化root signature（只验证slot唯一不足）；Compute/DXR旧1024-byte setter/默认内部常量路径需范围检查，合法大外部CBV仍允许。二者为绑定schema/内存正确性，修复后重新统一编译与关键验证。
+- `build-focused-03` Engine/Player/fixture及相关smoke全部退出0，最终纯CPU仍149/0。`binding-debug-02` 的12通道legacy优先级GPU oracle全部精确通过，证实逐行uint fixture修正；第49项后直接native录制遇到未发布registry handle而拒绝（Exit1/errors0/no timeout）。正在核对fixture绕过frontend同步点的问题，生产stale校验保持；尚无最终GPU验收。
+- fixture修复与失败边界：04改用正常worker native callback，05补手工ResolvedCommandBinding缺失的反射type；原失败目录全部保留。06确认warmup/repeated RGB0/alpha1而native确实1025 draws/1 dispatch；debug_messages中1026条ID211缺IB，与warmup1+repeated1025一一对应。07/08按Mesh::Apply源码确认fullscreen可无VB（SV_VERTEXID），只要求实际IB同步创建/Ready并独立GPU读回indices[0,1,2]；不改Cull、期望像素或生产校验。
+- 最终 Debug 首轮 GREEN：`binding-delivery2-debug`，124 checks / 6 GPU cases / 256 concurrent publications / 真实held Fence / 1025 native draws + 1 dispatch，Exit0、errors0、AnalyzeRhiBinding PASS。native schema篡改、typed Compute/Graphics、磁盘artifact hydrate、覆盖优先级、旧快照、过期handle/跨module owner、大外部CBV及setter边界均通过。DLL `07E8FC8A…`；本轮后续GBV与生产回归尚待完成。
+- 1k绑定观测：1025 draws后descriptor copies0、ring allocations0、cache hits4、ring peak5、overflow0；前端录制2.2518ms。只是本次正确性/有界性观测，不作为M0冻结性能比较通过。`shader-cook-final`独立离线 ShaderCookSmoke PASS，确认冷/暖cook、cache与包导出兼容，未创建GPU device。
+- `binding-delivery2-gbv` 同DLL07E8FC8A，各124/6GPU/256并发/真实Fence/1025Draw+1Dispatch，Exit0/errors0，独立分析PASS。前端录制1.6308ms；最后两份run无缺IB警告，初始IB false→同步创建并GPU indices[0,1,2]的前置证据单独保存。完整build-debug与必要生产/Editor/DXR回归进行中。
+- `build-debug-final`完整Debug退出0，Editor/Blender plugin编译链接通过；Player已由focused03编译通过，profiler/player CMake cache均ON。07E8 DLL八项生产GBV（View266/4GPU/3Fence、Bindless8、ImGui432pixels/3platform、RG4、Worker8/3584words、dynamic49、ring容量/取消、Resize8）及适用独立分析全PASS。
+- 新正确性阻塞：`editor-delivery-3d`在CommonRenderPipeline构造时先0xE06D7363、后AssetRegistry/Material异常清理AV，Exit -1073741819，尚无有效截图/黄金图；9文件已恢复。`editor-firstchance-01`隔离07E8 DLL/PDB定位真正first throw，不能把二次AV当根因或归入性能延期。
+- 最终源码审查确认graphics UAV旧adapter未闭环：默认9999仍选MainSRV，legacy Storage又强制ComputeRoot。只对D3DGraphicsPipelineState的UAV2D/RWTexture3D改走M9 typed StorageView(compute=false)，其他路径不动；正准备独立PS UAV 2D/3D数值RED/GREEN。07E8原DLL/fixture另存`pre-uav-runtime`，既有124与八项矩阵按07E8保留，不重标最终增量版本。
+- graphics PS UAV RED/GREEN已完成：旧07E8 `graphics-uav-red-gbv`像素19项都匹配但整体Exit1/errors3（两个ID646 SRV→UAV范围类型错误、GBV1358布局错误）；新740E `graphics-uav-green-gbv` Exit0/errors0，19项/64 storage texels/16 attachment texels/3GPU及独立分析PASS。不把旧像素PASS冒充契约安全。
+- `build-uav-proxy-01` Engine/Editor/Player/fixture与 `build-debug-delivery`完整Debug均0；740E `binding-delivery3-debug/gbv` 各133/7GPU通过（新增32-byte struct proxy实际外部CBV数值回归），最终七项生产GBV与独立分析全通过。`shader-cook-delivery`也通过740E；历史07E8矩阵另存pre-delta-functional-suite。
+- Editor首异常07E8已由CDB精确定位：`g_perSceneData`为唯一同名whole-buffer struct proxy（3348-byte variable / 3360-byte padded cbuffer），不是独立member；按Name/唯一变量/offset0/STRUCT/size<=cbuffer精确skip而保留root与真实冲突校验。
+- 740E `editor-delivery2-3d`仍先C++EH再清理AV。`editor-firstchance-02/cdb-binddesc.log`定位真正第二先发异常：共享`ray_trace/path_tracer_environment.hlsli`独立Compute entry BuildEnvironmentCDF（Version0x50063/type5/ParameterCount0）的无register `_EnvironmentDistributionOutput`被错误合并入DXR root。按DXR library owner过滤非ray入口，保留ray+LIBRARY helpers并严格拒绝真正ray/helper非法register；新真实mixed-library回归待编译/验证。所有CDB/诊断Editor已退出，两个原失败目录保持原状；740E匹配runtime已另存pre-library-runtime。
+
+### M9 已关闭 Checklist
 
 - [x] T9.1：确认维度/范围/format/aspect/counter 与默认范围，公共 ViewDesc/identity 无平台 SDK 依赖；调用审计见 view-callsite-audit.md，最终纯类型 254 项通过。
 - [x] T9.2：Texture/Buffer normalize/validate/native converter/cache；完整 Equal、device/resource generation/native version 身份、并发创建和 owner/Fence 协议；native各69/19GPU、integration266/4GPU/3Fence及counter32轮通过。
@@ -240,6 +286,13 @@ M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整
 - 修改前隔离原DLL的Compute/Resize各30预热+120样本及黄金图分析通过；`baseline-runtime/binary-manifest.json`记录二进制身份，不用当前版本冒充before。
 
 ## Decision Log
+
+- D079（M10，2026-11-02）：最终83C5同DLL的关键正确性、完整Debug/Player/cook、八项用例、实际Editor严格M0黄金图、真实RenderThread DXR/Compute12帧、9文件恢复和进程0全部通过，严格summary无失败；M10 PASSED。性能按D036，未重跑完整矩阵。原07E8/740E与失败证据保留，初始化异常清理AV不在本修复范围；本轮停止，不进入M11。
+
+- D075（M10，2026-11-01）：本轮只执行M10，按用户关键正确性要求验收；BIND-01..10适用CPU/native/GPU/Debug/GBV、生产回归、单次Editor/M0黄金图、真实DXR/Compute及恢复为门禁，完整性能矩阵不重跑。D036历史阈值/FAIL/限制保留，ownership/Fence/无界增长仍阻塞。
+- D076（M10）：沿用现有property ID、Shader变体、RootSignaturePool与M1/M9 owner/Fence；公共layout与backend root mapping分离，Set只在native录制时消费。Artifact格式3/ABI4显式失效旧缓存，并对照真实root blob验证后再发布hydrated map。
+- D077（M10）：只对旧CPU shadow setter/默认internal fallback做1024-byte范围门禁，不误禁合法大外部CBV。普通descriptor数组、ALL native visibility下的stage alias及非固定sampler声明显式unsupported，不静默降级。
+- D078（M10）：初轮GPU失败中，逐行uint类型、native publication、ResolvedCommandBinding layout type和fullscreen异步IB均为fixture前置问题；必须用实际调用/source和独立GPU证据修fixture，保留RED，不弱化production校验、改期望或宣称零Debug errors即像素正确。
 
 - D074（M9，2026-11-01）：VIEW-01..12 的适用关键正确性、Debug/Player编译、native Debug/GBV、11项生产GBV与最终View/mipgen增量、实际Editor/严格M0黄金图/9文件恢复全部通过，summary无失败；M9 PASSED。性能完整矩阵未运行，原FAIL/阈值按D036保留；原mipgen floor调度与初始化异常清理边界按D073/Known Follow-ups保留。只关闭M9，不开始M10。
 - D068（M9，2026-11-01）：本轮用户重新授权实施，当前阶段从已通过 M8 推进到 M9，但不进入 M10。按关键正确性验收，不运行完整性能矩阵；D036 继续有效。
@@ -736,6 +789,14 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
+本轮M10已PASSED并停止，M11仍TODO。下一次新实施指令才按README→本progress→M11及明确依赖恢复；无新代码/失败不重跑M10。
+
+M10最终证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M10/2026-11-01/`：validation-summary、delivery-manifest、final-functional-suite、binding-delivery4-{debug,gbv}、closure-*、library-closure-gbv、shader-cook-closure、editor-delivery3-3d、editor-runtime/dxr-state-session、final-workspace/final-runtime-state。最终DLL83C5；pre-uav-runtime/07E8、pre-library-runtime/740E、两个旧矩阵与CDB/Editor失败仅作历史，不重标。
+
+生产回退边界为 `1be19854`，需要回退时revert该实现提交并保护验收文档/证据及其他工作。M11沿用本轮canonical布局、精确root映射、借用view与M1 Fence，不重写现有PSO cache；D036既有性能与后续边界保留。
+
+### M9 原交接（历史）
+
 本轮止于 M9 PASSED，M10 保持 TODO；整个 M0–M15 计划仍在 active 目录。
 
 1. 下一次实施指令才读取 README → 本 progress → M10 及明确依赖，只执行 M10；本轮未读取或实施 M10。
@@ -760,6 +821,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 3. M1 输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
 ## Known Follow-ups
+
+- M10：完整M0性能矩阵未重跑，单次1025 Draw只证明本次缓存/分配有界；D036旧性能FAIL、冻结阈值、环境限制继续保留。普通descriptor arrays与ALL native visibility下的stage aliases仍显式unsupported，DXR visibility保守ray mask；未来按实际需求适配，不为跨后端预建多层抽象。
+- M10：旧authoring scalar类型补充仍按HLSL文本行解析，多变量同一行不承诺整数Setter识别；本轮fixture遵循现有逐行写法，未重写Shader语言/资产。大外部CBV支持，旧1024-byte CPU shadow setter/default fallback越界显式拒绝。
+- M10：初始化异常后的AssetRegistry/Material析构AV仍为独立生命周期问题；本轮修复了两个合法DXR反射输入误拒绝的先发原因，并验证正常Editor/DXR退出，没有修该异常清理路径。Player只编译未做完整Player交互，DLSS/FSR/OIDN等SDK运行矩阵未扩大。
 
 - M9 发现的既有 mipgen 调度边界：3D128/32 的第二批及3D8/2D8的小尾链使用 floor(size/8) 导致零 dispatch；本轮仅修复非法 View 绑定，未修改此生成算法。VIEW-MIPMAP 明确不把10个未派发尾mip记为数值生成通过，后续单独处理。
 - Editor 初始化异常清理：本轮首失败在 CommonRenderPipeline 抛异常后的 ResourceMgr/Material 析构碰到 AssetRegistry listener mutex AV；本阶段未改变该资产生命周期顺序，也未独立给旧版注入初始化失败证明基线。修复成功后正常启动/关闭仍须通过，保留异常路径供资产/runtime专项定位。
@@ -814,6 +879,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
+**M10 PASSED（D079/D075/D036）**：`1be19854`落地公共BindingLayout/Set/Stages、反射与native root blob一致性、Artifact格式3/ABI4、typed view/sampler/bindless owner-generation、旧API与Fence快照适配及Graphics UAV精确Storage View。修复合法ConstantBuffer<T> proxy与混合DXR library入口owner语义；CPU149、最终83C5 Binding各133/7GPU、PS UAV19、library28、八项生产用例、Debug/Player/cook、实际Editor严格M0黄金图、真实RenderThread DXR/Compute/DXR12帧与9文件恢复全部通过。完整性能矩阵未重跑、旧FAIL/阈值按D036保留，未进入M11。
+
 **M9 PASSED（D074/D036）**：`33ae30b9`落地公共Texture/Buffer ViewDesc、严格验证/转换、完整Equal缓存、代数失效与现有Fence/owner，旧绑定收敛到精确View范围，counter重建原槽有界，Swapchain导入RTV与mipgen未活跃槽兼容修复。CPU254、最终native各69/19GPU、View266/4GPU/3Fence、mipgen81/2445094texels、11项生产GBV分版本证据、Debug/Player、实际Editor严格M0黄金图与9文件恢复通过。最终54577 DLL、原F992矩阵边界完整；性能D036及既有mipgen调度/异常清理边界保留，未进入M10。
 
 **M8 PASSED（D061/D067/D036）**：实现`b4c540ff`统一物理BufferDesc/Memory、DX12创建与兼容默认views，修复Readback栈/Map/lease/Fence、Upload版本选择/并行、ConstPool slot复用、DrawIndexed ABI及动态重建/连续pending Resize。CPU222/119、native各2136/160GPU、九项生产GBV与最终动态49、最终Debug/Player、单次严格M0 3D黄金图、实际前台截图与9文件恢复通过。最终8796B637 DLL、九项F5A1C217与一行delta明确，summary PASSED。性能未作完整比较，原FAIL/门限保留；未进入M9。
@@ -846,6 +913,8 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 回退边界：本次实现提交 `9b614a91`，其父版本 `8e4bdc4e491fbab6b566046e80509ee733279370` 为原源码基线；后续如需回退应按提交 revert 并保留其他工作。
 
 ## Resume Protocol
+
+本轮M10 PASSED（实现1be19854，D079/D075/D036，最终83C5 DLL），本轮已停止。下一次新实施指令才按README→本progress→M11→明确依赖恢复；无新增代码/失败不重跑已关闭M10。最终summary/manifest/Next Step为证据入口；早期07E8/740E、CDB/Editor失败与最终83C5严格区分。profiler ON，只Debug，产物F盘，整个计划继续active。以下为M9关闭时的历史交接。
 
 本轮 M9 PASSED（实现33ae30b9，D074/D036，最终54577 DLL）。本轮已停止，下一次新实施指令才按 README → 本 progress → M10 → 明确依赖恢复；无新增代码/失败不重跑已关闭M9。以本轮Next Step和最终summary/manifest为证据，不能将F992矩阵重标为最终DLL。以下M8/M7为已关闭历史记录。
 
