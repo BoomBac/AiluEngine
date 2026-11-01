@@ -252,9 +252,10 @@ namespace Ailu::RHI::DX12
 
         void ReadBack(GpuResource* res,u8* data,u32 size);
 
-        void ReadBack(const D3DResource &resource, u8 *data, u32 size);
+        AILU_API void ReadBack(const D3DResource &resource, u8 *data, u32 size);
         void ReadBackAsync(const D3DResource &resource, u32 size, std::function<void(const u8*)> callback);
         void ReadBackAsync(GpuResource* res,std::function<void(u8*)> callback);
+        void ReadBackAsync(GpuResource *res, u64 size, std::function<void(u8 *)> callback);
         void CreateResource(GpuResource* res) final;
         void CreateResource(GpuResource* res,UploadParams* params) final;
         void ProcessGpuCommand(GfxCommand * cmd,RHICommandBuffer* cmd_buffer) final;

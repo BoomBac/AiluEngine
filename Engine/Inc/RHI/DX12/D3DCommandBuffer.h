@@ -229,13 +229,19 @@ namespace Ailu
             }
             const Vector<ExternalGpuSignalRequest> &ExternalGpuWaits() const { return _external_gpu_waits; }
             void UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource);
-            bool EnsureBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
-            void ApplyBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
+            AILU_API bool EnsureBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
+            AILU_API void ApplyBufferVersion(class D3DGPUBuffer *buffer, const BufferDataVersion &version);
+            AILU_API bool HasBufferVersion(const class D3DGPUBuffer *buffer) const;
+            AILU_API const D3DResource &ResolveBufferResource(const class D3DGPUBuffer *buffer) const;
             bool IsGraphicsPSOActive(const void *pso) const { return _graphics_state_cache._pso == pso; }
             void RetainPipelineObject(IUnknown *object)
             {
                 if (object != nullptr && (_pipeline_objects.empty() || _pipeline_objects.back().Get() != object))
                     _pipeline_objects.emplace_back(object);
+            }
+            void RetainResource(ID3D12Resource *resource)
+            {
+                if (resource) _barrier_resources.emplace_back(resource);
             }
             void SetRayTracingPipelineState(ID3D12StateObject *state_object)
             {
@@ -611,6 +617,15 @@ namespace Ailu
             CommandBufferStatistics _statistics;
             Vector<Render::CommandProfiler *> _profiler_stack;
             Vector<std::pair<GpuResourceHandle, u64>> _uploaded_buffer_versions;
+            struct UploadVersionResource
+            {
+                GpuResourceHandle _handle;
+                u64 _generation = 0;
+                D3DResource _resource;
+                bool _selected = false;
+            };
+            // Recording-local immutable CPU-upload versions, retained until cancellation or this list's exact completion Fence.
+            Vector<UploadVersionResource> _upload_version_resources;
             std::unordered_set<GpuResource *> _active_render_targets;
             D3DResourceStateTracker _state_tracker;
             Vector<std::function<void(u64)>> _post_submit_callbacks;

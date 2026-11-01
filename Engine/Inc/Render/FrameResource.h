@@ -13,6 +13,7 @@
 #include "Buffer.h"
 #include "Texture.h"
 #include "LegacyTexture.h"
+#include "LegacyBuffer.h"
 #include "ResourcePool.h"
 
 namespace Ailu::Render

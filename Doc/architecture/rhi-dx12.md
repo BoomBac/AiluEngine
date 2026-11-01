@@ -397,6 +397,35 @@ Resource state tracker 应明确：
 
 ## Uploads
 
+Physical buffers use `RHI::BufferDesc` (`u64` requested bytes, creation usage, memory visibility) from
+`RHI/Types/Buffer.h`. The DX12 factory validates device limits and maps memory to DEFAULT/UPLOAD/READBACK and
+their initial states. Only native Uniform allocations receive 256-byte padding; padding does not extend the
+logical upload/readback range. `Render::BufferDesc` remains a compatibility DTO owning its default raw/typed/structured
+views until their separate migration. Its normalized pool key includes those views as well as physical identity.
+Legacy read-only and Constant defaults are interpreted according to their previous effective native behavior,
+including ignoring dormant create-UAV bits, rather than creating unsupported writable upload resources.
+
+GPUBuffer, Vertex/Index wrappers, frame/command upload pages, constant suballocation pages and readback leases
+share the buffer factory. Existing registry handles, native `D3DResource` state identities and retirement owners
+remain in place. Upload allocator pages serve differently aligned suballocations; their private CopySource descriptor
+does not replace the Uniform alignment checks at root-CBV allocation/binding. Dedicated DXR build and SDK interop
+allocations retain their specialized paths. An AS buffer created through the common factory has AS-only usage and
+fixed native state; ordinary byte upload/copy/readback APIs reject it.
+
+GPUOnly versions copy from existing frame/persistent upload allocations and retain their native source until the
+command's Fence completes. CpuUpload updates keep a CPU shadow of requested bytes to preserve an unchanged suffix
+on prefix updates, and each recorded list owns immutable native versions selected by `(handle,generation)`.
+Returning to an older version selects its native allocation again; GPUOnly returning to an older version records
+another copy. Cancellation or Fence-ready command cleanup releases both caches. Parallel lists do not replace
+the shared GPUBuffer native pointer. Backend recording must resolve through `D3DCommandBuffer::ResolveBufferResource`
+or `GetGPUVirtualAddress(command)`; the no-command native accessor exposes the base allocation for discovery.
+The existing frontend mutation / record-job join boundary still applies.
+
+ConstBufferPool leases become reusable only when FrameResourceManager returns to their slot after waiting for its
+final submission Fence. Frame count age alone does not publish a free lease. Requested bytes are refreshed on
+each acquire, independently of allocation capacity. Dynamic Vertex/Index rebuilds retain old mapped storage
+through the initial-data copy and retain recorded native references through their Fence.
+
 上传路径优化时区分：
 
 ```text
@@ -416,6 +445,15 @@ frame lifetime
 - command ordering。
 
 ## Readback
+
+Buffer readback checks CopySource and logical requested bounds, records `CopyBufferRegion`, waits for its own copy
+Fence, then consumes the bytes while the READBACK resource remains mapped. Async callbacks run on the existing
+JobSystem worker path and capture the source COM reference, Fence, callback and destination lease by value.
+ReadbackBufferPool stores weak lease tokens; a resource cannot be reused or collected while GPU copy or CPU callback
+holds a strong lease. Map/callback exceptions unmap and release ownership. CommandReadBack uses the same completion
+protocol. A callback's mapped pointer is borrowed only for the callback duration; destination pointers passed to
+GPUBuffer::ReadBackAsync must remain valid through completion. This does not extend the frontend object's general
+threading contract or give texture capture a new buffer owner.
 
 Readback 路径通常会引入明显 GPU→CPU synchronization。
 

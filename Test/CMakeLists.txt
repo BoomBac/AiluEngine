@@ -577,6 +577,21 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiBufferTypesSmoke RhiBufferTypesSmoke.cpp)
+target_include_directories(RhiBufferTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+set_target_properties(RhiBufferTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiBufferTypesSmoke COMMAND RhiBufferTypesSmoke)
+add_executable(RhiBufferDx12Smoke RhiBufferDx12Smoke.cpp)
+ailu_configure_test_target(RhiBufferDx12Smoke)
+target_link_libraries(RhiBufferDx12Smoke PRIVATE d3d12 dxgi d3dcompiler)
+add_executable(RhiBufferLegacySmoke RhiBufferLegacySmoke.cpp)
+ailu_configure_test_target(RhiBufferLegacySmoke)
+add_test(NAME RhiBufferLegacySmoke COMMAND RhiBufferLegacySmoke)
+if(MSVC)
+    target_compile_options(RhiBufferTypesSmoke PRIVATE /utf-8)
+endif()
+
 add_executable(RhiTextureTypesSmoke RhiTextureTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
 target_include_directories(RhiTextureTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 target_compile_definitions(RhiTextureTypesSmoke PRIVATE AILU_BUILD_DLL)
@@ -621,7 +636,7 @@ add_test(NAME RhiLegacyFormatSmoke COMMAND RhiLegacyFormatSmoke)
 add_executable(RhiFormatDx12Smoke RhiFormatDx12Smoke.cpp)
 ailu_configure_test_target(RhiFormatDx12Smoke)
 target_link_libraries(RhiFormatDx12Smoke PRIVATE d3d12 dxgi)
-foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke)
+foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke RhiBufferDx12Smoke RhiBufferLegacySmoke)
     add_custom_command(TARGET ${format_test} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${format_test}>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -765,6 +780,9 @@ add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
     RhiTextureTypesSmoke
+    RhiBufferTypesSmoke
+    RhiBufferDx12Smoke
+    RhiBufferLegacySmoke
     RhiTextureDx12Smoke
     RhiSamplerTypesSmoke
     RhiSamplerDx12Smoke

@@ -39,6 +39,7 @@
 #include <limits>
 #include <memory>
 #include <stack>
+#include <stdexcept>
 
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
@@ -70,6 +71,71 @@ namespace Ailu::RHI::DX12
 {
     namespace
     {
+        void ValidateBufferReadback(ID3D12Resource *resource, u64 size)
+        {
+            if (resource == nullptr || size == 0u || resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+                size > resource->GetDesc().Width || size > std::numeric_limits<SIZE_T>::max())
+                throw std::invalid_argument("Buffer readback requires a nonempty in-bounds byte range");
+            D3D12_HEAP_PROPERTIES heap{};
+            ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
+            if (heap.Type == D3D12_HEAP_TYPE_READBACK)
+                throw std::invalid_argument("CPU readback memory cannot be a GPU copy source");
+        }
+
+        void ValidateBufferReadbackSource(GpuResource *resource, u64 size)
+        {
+            auto *buffer = dynamic_cast<GPUBuffer *>(resource);
+            if (buffer == nullptr || ValidateBufferRange(buffer->GetResourceDesc(), 0u, size) != nullptr ||
+                !HasAnyFlags(buffer->GetResourceDesc()._usage, EBufferUsage::kCopySource))
+                throw std::invalid_argument("Buffer readback requires copy source usage and a range within requested bytes");
+        }
+
+        void ValidateIndirectBuffer(D3DGPUBuffer *buffer, u64 offset, u64 argument_size)
+        {
+            if (buffer == nullptr || offset % sizeof(u32) != 0u ||
+                !HasAnyFlags(buffer->GetResourceDesc()._usage, EBufferUsage::kIndirect) ||
+                ValidateBufferRange(buffer->GetResourceDesc(), offset, argument_size) != nullptr)
+                throw std::invalid_argument("Indirect execution requires indirect usage and an aligned in-bounds argument range");
+        }
+
+        void ReadMappedBuffer(ID3D12Resource *resource, u64 size, const std::function<void(u8 *)> &callback)
+        {
+            const D3D12_RANGE range{0u, static_cast<SIZE_T>(size)}, no_write{0u, 0u};
+            u8 *data = nullptr;
+            ThrowIfFailed(resource->Map(0u, &range, reinterpret_cast<void **>(&data)));
+            try { callback(data); }
+            catch (...)
+            {
+                resource->Unmap(0u, &no_write);
+                throw;
+            }
+            resource->Unmap(0u, &no_write);
+        }
+
+        void QueueBufferReadback(D3DCommandBuffer *command, ComPtr<ID3D12Fence> fence, ReadbackBufferPool::Lease destination,
+                                 ComPtr<ID3D12Resource> source, u64 size, std::function<void(u8 *)> callback)
+        {
+            command->AddPostSubmitCallback([fence, destination, source, size, callback = std::move(callback)](u64 fence_value)
+            {
+                try
+                {
+                    const auto completion = JobSystem::Get().Dispatch([fence, destination, source, size, fence_value, callback]
+                    {
+                        while (fence->GetCompletedValue() < fence_value) std::this_thread::yield();
+                        ReadMappedBuffer(destination.Get(), size, callback);
+                    });
+                    // Pool/queue exhaustion can return an already-failed future rather than throw from Dispatch.
+                    if (completion.IsReady()) completion.Get();
+                }
+                catch (...)
+                {
+                    // A failed job allocation must not return this lease while its submitted copy is still executing.
+                    while (fence->GetCompletedValue() < fence_value) std::this_thread::yield();
+                    throw;
+                }
+            });
+        }
+
         // The D3D12 debug layer message store is drained once per frame from Present().  Every bound below
         // exists so a broken frame cannot make the diagnostic itself the bottleneck: the InfoQueue query is
         // cheap, but a single bad resource can emit thousands of identical messages per frame while writing one
@@ -2494,116 +2560,116 @@ namespace Ailu::RHI::DX12
 #endif
     void D3DContext::ReadBack(GpuResource *res, u8 *data, u32 size)
     {
-        if (res->GetResourceType() == EGpuResType::kBuffer)
+        if (res == nullptr || res->GetResourceType() != EGpuResType::kBuffer || data == nullptr)
+            throw std::invalid_argument("Buffer readback requires a valid resource, destination and byte range");
+        ValidateBufferReadbackSource(res, size);
+        ComPtr<ID3D12Resource> source = res->NativeResource().As<ID3D12Resource>();
+        ValidateBufferReadback(source.Get(), size);
+        auto copy_dst = _readback_pool->Acquire(size, _frame_count);
+        auto command = RHICommandBufferPool::Get("Buffer readback");
+        try
         {
-            const u32 requested_size = size;
-            const u32 aligned_size = AlignTo(size, 256);
-            auto copy_dst = _readback_pool->Acquire(aligned_size, _frame_count);
-            auto cmd = RHICommandBufferPool::Get("Readback");
-            auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
-            auto dxcmd = d3dcmd->NativeCmdList();
-            res->RequireState(cmd.get(), EResourceState::kCopySource);
-            dxcmd->CopyResource(copy_dst.Get(), res->NativeResource().As<ID3D12Resource>());
-            ExecuteRHICommandBuffer(cmd.get());
-            u64 cmd_fence_value = d3dcmd->_fence_value;
-            while (_p_cmd_buffer_fence->GetCompletedValue() < cmd_fence_value) { std::this_thread::yield(); }
-            D3D12_RANGE readbackBufferRange{0, aligned_size};
-            u8 *tmp_data = nullptr;
-            copy_dst->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&tmp_data));
-            D3D12_RANGE emptyRange{0, 0};
-            copy_dst->Unmap(0, &emptyRange);
-            memcpy(data, tmp_data, requested_size);
-            RHICommandBufferPool::Release(cmd);
-            TrackResource(copy_dst);
+            res->RequireState(command.get(), EResourceState::kCopySource);
+            auto *native_command = static_cast<D3DCommandBuffer *>(command.get());
+            if (auto *buffer = dynamic_cast<D3DGPUBuffer *>(res)) source = native_command->ResolveBufferResource(buffer)._resource;
+            else source = res->NativeResource().As<ID3D12Resource>();
+            native_command->NativeCmdList()->CopyBufferRegion(copy_dst.Get(), 0u, source.Get(), 0u, size);
+            ExecuteRHICommandBuffer(command.get());
+            while (_p_cmd_buffer_fence->GetCompletedValue() < native_command->_fence_value) std::this_thread::yield();
+            ReadMappedBuffer(copy_dst.Get(), size, [data, size](u8 *mapped) { std::memcpy(data, mapped, size); });
         }
-        else
+        catch (...)
         {
-            LOG_ERROR("Readback only support buffer resource!");
+            RHICommandBufferPool::Release(command);
+            throw;
         }
+        RHICommandBufferPool::Release(command);
     }
+
     void D3DContext::ReadBack(const D3DResource &resource, u8 *data, u32 size)
     {
-        const u32 requested_size = size;
-        const u32 aligned_size = AlignTo(size, 256);
-        auto copy_dst = _readback_pool->Acquire(aligned_size, _frame_count);
-        auto cmd = RHICommandBufferPool::Get("Readback");
-        auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
-        auto dxcmd = d3dcmd->NativeCmdList();
-        d3dcmd->RequireState(resource, EResourceState::kCopySource);
-        dxcmd->CopyResource(copy_dst.Get(), resource.Get());
-        ExecuteRHICommandBuffer(cmd.get());
-        u64 cmd_fence_value = d3dcmd->_fence_value;
-        while (_p_cmd_buffer_fence->GetCompletedValue() < cmd_fence_value) { std::this_thread::yield(); }
-        D3D12_RANGE readbackBufferRange{0, aligned_size};
-        u8 *tmp_data = nullptr;
-        copy_dst->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&tmp_data));
-        D3D12_RANGE emptyRange{0, 0};
-        copy_dst->Unmap(0, &emptyRange);
-        memcpy(data, tmp_data, requested_size);
-        RHICommandBufferPool::Release(cmd);
+        if (data == nullptr) throw std::invalid_argument("Buffer readback destination must be nonnull");
+        ValidateBufferReadback(resource.Get(), size);
+        auto copy_dst = _readback_pool->Acquire(size, _frame_count);
+        auto command = RHICommandBufferPool::Get("Native buffer readback");
+        try
+        {
+            auto *native_command = static_cast<D3DCommandBuffer *>(command.get());
+            D3D12_HEAP_PROPERTIES heap{};
+            ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
+            if (heap.Type != D3D12_HEAP_TYPE_UPLOAD)
+                native_command->RequireState(resource, EResourceState::kCopySource);
+            native_command->NativeCmdList()->CopyBufferRegion(copy_dst.Get(), 0u, resource.Get(), 0u, size);
+            ExecuteRHICommandBuffer(command.get());
+            while (_p_cmd_buffer_fence->GetCompletedValue() < native_command->_fence_value) std::this_thread::yield();
+            ReadMappedBuffer(copy_dst.Get(), size, [data, size](u8 *mapped) { std::memcpy(data, mapped, size); });
+        }
+        catch (...)
+        {
+            RHICommandBufferPool::Release(command);
+            throw;
+        }
+        RHICommandBufferPool::Release(command);
     }
 
-    void D3DContext::ReadBackAsync(const D3DResource &resource, u32 size,
-                                   std::function<void(const u8 *)> callback)
+    void D3DContext::ReadBackAsync(const D3DResource &resource, u32 size, std::function<void(const u8 *)> callback)
     {
-        auto copy_dst = _readback_pool->Acquire(size, _frame_count);// 已对齐分配
-        auto cmd = RHICommandBufferPool::Get("Readback");
-        auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
-        auto dxcmd = d3dcmd->NativeCmdList();
-
-        d3dcmd->RequireState(resource, EResourceState::kCopySource);
-        dxcmd->CopyBufferRegion(copy_dst.Get(), 0, resource.Get(), 0, size);// 替换 CopyResource
-
-        ExecuteRHICommandBuffer(cmd.get());
-        u64 fence_value = static_cast<D3DCommandBuffer *>(cmd.get())->_fence_value;
-
-        auto copy_dst_capture = copy_dst;// 确保 lambda 生命周期
-        JobSystem::Get().Dispatch(
-                [this, copy_dst_capture, size, fence_value, callback]()
-                {
-                    while (_p_cmd_buffer_fence->GetCompletedValue() < fence_value) std::this_thread::yield();
-                    D3D12_RANGE range{0, size};
-                    u8 *raw_data = nullptr;
-                    copy_dst_capture->Map(0, &range, reinterpret_cast<void **>(const_cast<u8 **>(&raw_data)));
-                    //u8* copy_data = AL_NEW(u8,size);
-                    //memcpy(copy_data, raw_data, size);
-                    callback(raw_data);
-                    copy_dst_capture->Unmap(0, nullptr);
-                    //AL_FREE(copy_data);
-                });
-
-        RHICommandBufferPool::Release(cmd);// 无需早于 callback 完成
+        if (!callback) throw std::invalid_argument("Buffer readback callback must be nonempty");
+        ValidateBufferReadback(resource.Get(), size);
+        auto copy_dst = _readback_pool->Acquire(size, _frame_count);
+        auto command = RHICommandBufferPool::Get("Native buffer async readback");
+        try
+        {
+            auto *native_command = static_cast<D3DCommandBuffer *>(command.get());
+            D3D12_HEAP_PROPERTIES heap{};
+            ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
+            if (heap.Type != D3D12_HEAP_TYPE_UPLOAD)
+                native_command->RequireState(resource, EResourceState::kCopySource);
+            native_command->NativeCmdList()->CopyBufferRegion(copy_dst.Get(), 0u, resource.Get(), 0u, size);
+            QueueBufferReadback(native_command, _p_cmd_buffer_fence, copy_dst, resource._resource, size,
+                                [callback = std::move(callback)](u8 *mapped) { callback(mapped); });
+            ExecuteRHICommandBuffer(command.get());
+        }
+        catch (...)
+        {
+            RHICommandBufferPool::Release(command);
+            throw;
+        }
+        RHICommandBufferPool::Release(command);
     }
 
     void D3DContext::ReadBackAsync(GpuResource *res, std::function<void(u8 *)> callback)
     {
-        if (res->GetResourceType() == EGpuResType::kBuffer)
+        auto *buffer = dynamic_cast<GPUBuffer *>(res);
+        if (buffer == nullptr) throw std::invalid_argument("Whole-buffer asynchronous readback requires a buffer");
+        ReadBackAsync(res, buffer->GetRequestedSize(), std::move(callback));
+    }
+
+    void D3DContext::ReadBackAsync(GpuResource *res, u64 size, std::function<void(u8 *)> callback)
+    {
+        if (res == nullptr || res->GetResourceType() != EGpuResType::kBuffer || !callback)
+            throw std::invalid_argument("Buffer readback requires a valid resource and callback");
+        ValidateBufferReadbackSource(res, size);
+        ComPtr<ID3D12Resource> source = res->NativeResource().As<ID3D12Resource>();
+        ValidateBufferReadback(source.Get(), size);
+        auto copy_dst = _readback_pool->Acquire(size, _frame_count);
+        auto command = RHICommandBufferPool::Get("Buffer async readback");
+        try
         {
-            u64 size = res->GetSize();
-            auto copy_dst = _readback_pool->Acquire(size, _frame_count);
-            auto cmd = RHICommandBufferPool::Get("Readback");
-            auto dxcmd = static_cast<D3DCommandBuffer *>(cmd.get())->NativeCmdList();
-            res->RequireState(cmd.get(), EResourceState::kCopySource);
-            dxcmd->CopyResource(copy_dst.Get(), res->NativeResource().As<ID3D12Resource>());
-            ExecuteRHICommandBuffer(cmd.get());
-            u64 cmd_fence_value = static_cast<D3DCommandBuffer *>(cmd.get())->_fence_value;
-            JobSystem::Get().Dispatch(
-                    [&]() mutable
-                    {
-                        while (_p_cmd_buffer_fence->GetCompletedValue() < cmd_fence_value) { std::this_thread::yield(); }
-                        D3D12_RANGE readbackBufferRange{0, size};
-                        u8 *data = nullptr;
-                        copy_dst->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&data));
-                        D3D12_RANGE emptyRange{0, 0};
-                        copy_dst->Unmap(0, &emptyRange);
-                        callback(data);
-                    });
-            RHICommandBufferPool::Release(cmd);
+            res->RequireState(command.get(), EResourceState::kCopySource);
+            auto *native_command = static_cast<D3DCommandBuffer *>(command.get());
+            if (auto *buffer = dynamic_cast<D3DGPUBuffer *>(res)) source = native_command->ResolveBufferResource(buffer)._resource;
+            else source = res->NativeResource().As<ID3D12Resource>();
+            native_command->NativeCmdList()->CopyBufferRegion(copy_dst.Get(), 0u, source.Get(), 0u, size);
+            QueueBufferReadback(native_command, _p_cmd_buffer_fence, copy_dst, source, size, std::move(callback));
+            ExecuteRHICommandBuffer(command.get());
         }
-        else
+        catch (...)
         {
-            LOG_ERROR("Readback only support buffer resource!");
+            RHICommandBufferPool::Release(command);
+            throw;
         }
+        RHICommandBufferPool::Release(command);
     }
 
     void D3DContext::CreateResource(GpuResource *res) { CreateResource(res, nullptr); }
@@ -3042,10 +3108,12 @@ namespace Ailu::RHI::DX12
                 d3dcmd->Statistics()._vertex_num += vertex_count;
                 if (arg_buffer)
                 {
-                    D3DGPUBuffer *d3d_buf = static_cast<D3DGPUBuffer *>(arg_buffer);
+                    auto *d3d_buf = dynamic_cast<D3DGPUBuffer *>(arg_buffer);
+                    ValidateIndirectBuffer(d3d_buf, draw_cmd->_arg_offset,
+                                           is_indexed_draw ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS));
                     d3d_buf->RequireState(cmd_buffer, EResourceState::kIndirectArgument);
                     dxcmd->ExecuteIndirect(is_indexed_draw ? _draw_indexed_cmd_sig.Get() : _draw_cmd_sig.Get(), 1u,
-                                           d3d_buf->NativeResource().As<ID3D12Resource>(), draw_cmd->_arg_offset,
+                                           d3dcmd->ResolveBufferResource(d3d_buf).Get(), draw_cmd->_arg_offset,
                                            d3d_buf->GetCounterBuffer(), 0u);
                 }
                 else
@@ -3083,13 +3151,17 @@ namespace Ailu::RHI::DX12
         else if (cmd->GetCmdType() == EGpuCommandType::kCopyCounter)
         {
             auto cmd_cpc = static_cast<CommandCopyCounter *>(cmd);
-            D3DGPUBuffer *src_d3d_buf = static_cast<D3DGPUBuffer *>(GpuResourceRegistry::Get().Resolve(cmd_cpc->_src));
-            D3DGPUBuffer *dst_d3d_buf = static_cast<D3DGPUBuffer *>(GpuResourceRegistry::Get().Resolve(cmd_cpc->_dst));
+            auto *src_d3d_buf = dynamic_cast<D3DGPUBuffer *>(GpuResourceRegistry::Get().Resolve(cmd_cpc->_src));
+            auto *dst_d3d_buf = dynamic_cast<D3DGPUBuffer *>(GpuResourceRegistry::Get().Resolve(cmd_cpc->_dst));
             if (src_d3d_buf == nullptr || dst_d3d_buf == nullptr)
                 return;
+            if (!src_d3d_buf->CounterResource() || cmd_cpc->_dst_offset % sizeof(u32) != 0u ||
+                !HasAnyFlags(dst_d3d_buf->GetResourceDesc()._usage, EBufferUsage::kCopyDestination) ||
+                ValidateBufferRange(dst_d3d_buf->GetResourceDesc(), cmd_cpc->_dst_offset, sizeof(u32)) != nullptr)
+                throw std::invalid_argument("Counter copy requires a counter resource and an aligned writable destination range");
             d3dcmd->RequireState(src_d3d_buf->CounterResource(), EResourceState::kCopySource);
-            d3dcmd->RequireState(dst_d3d_buf->Resource(), EResourceState::kCopyDest);
-            dxcmd->CopyBufferRegion(dst_d3d_buf->Resource().Get(), cmd_cpc->_dst_offset,
+            dst_d3d_buf->RequireState(cmd_buffer, EResourceState::kCopyDest);
+            dxcmd->CopyBufferRegion(d3dcmd->ResolveBufferResource(dst_d3d_buf).Get(), cmd_cpc->_dst_offset,
                                     src_d3d_buf->CounterResource().Get(), 0u, sizeof(u32));
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kDispatch)
@@ -3183,9 +3255,10 @@ namespace Ailu::RHI::DX12
             compute_shader->Bind(d3dcmd, cmd_disp->_kernel, cmd_disp->_bindings);
             if (is_indirect)
             {
-                D3DGPUBuffer *d3d_buf = static_cast<D3DGPUBuffer *>(dispatch_arg_buffer);
+                auto *d3d_buf = dynamic_cast<D3DGPUBuffer *>(dispatch_arg_buffer);
+                ValidateIndirectBuffer(d3d_buf, cmd_disp->_arg_offset, sizeof(D3D12_DISPATCH_ARGUMENTS));
                 d3d_buf->RequireState(cmd_buffer, EResourceState::kIndirectArgument);
-                dxcmd->ExecuteIndirect(_dispatch_cmd_sig.Get(), 1u, d3d_buf->NativeResource().As<ID3D12Resource>(), cmd_disp->_arg_offset,
+                dxcmd->ExecuteIndirect(_dispatch_cmd_sig.Get(), 1u, d3dcmd->ResolveBufferResource(d3d_buf).Get(), cmd_disp->_arg_offset,
                                        d3d_buf->GetCounterBuffer(), 0u);
             }
             else
@@ -3277,32 +3350,22 @@ namespace Ailu::RHI::DX12
                 LOG_WARNING("D3DContext::ProcessGpuCommand: Readback resource is nullptr!");
                 return;
             }
-            u64 size = cmd_rb->_is_counter_value ? 4u : std::min<u64>(readback_resource->GetSize(), (u64) cmd_rb->_size);
+            const u32 size = cmd_rb->_is_counter_value ? sizeof(u32) : cmd_rb->_size;
+            auto *d3dbuffer = dynamic_cast<D3DGPUBuffer *>(readback_resource);
+            if (d3dbuffer == nullptr || !cmd_rb->_callback)
+                throw std::invalid_argument("Buffer readback command requires a valid buffer, callback and byte range");
+            if (!cmd_rb->_is_counter_value) ValidateBufferReadbackSource(readback_resource, size);
+            if (cmd_rb->_is_counter_value)
+                d3dcmd->RequireState(d3dbuffer->CounterResource(), EResourceState::kCopySource);
+            else
+                readback_resource->RequireState(cmd_buffer, EResourceState::kCopySource);
+            const auto &copy_src = cmd_rb->_is_counter_value ? d3dbuffer->CounterResource() : d3dcmd->ResolveBufferResource(d3dbuffer);
+            ValidateBufferReadback(copy_src.Get(), size);
             auto copy_dst = _readback_pool->Acquire(size, _frame_count);
-            D3DGPUBuffer *d3dbuffer = static_cast<D3DGPUBuffer *>(readback_resource);
-            const D3DResource &copy_src = cmd_rb->_is_counter_value ? d3dbuffer->CounterResource() : d3dbuffer->Resource();
-            d3dcmd->RequireState(copy_src, EResourceState::kCopySource);
             dxcmd->CopyBufferRegion(copy_dst.Get(), 0u, copy_src.Get(), 0u, size);
-
-            auto copy_dst_capture = copy_dst;// 确保 lambda 生命周期
-            auto fence = _p_cmd_buffer_fence;
             ReadbackCallback callback = std::move(cmd_rb->_callback);
-            d3dcmd->AddPostSubmitCallback(
-                    [fence, copy_dst_capture, size, callback](u64 fence_value)
-                    {
-                        JobSystem::Get().Dispatch(
-                                [fence, copy_dst_capture, size, fence_value, callback]()
-                                {
-                                    while (fence->GetCompletedValue() < fence_value)
-                                        std::this_thread::yield();
-                                    D3D12_RANGE range{0, size};
-                                    u8 *raw_data = nullptr;
-                                    copy_dst_capture->Map(0, &range,
-                                                           reinterpret_cast<void **>(const_cast<u8 **>(&raw_data)));
-                                    callback(raw_data, (u32) size);
-                                    copy_dst_capture->Unmap(0, nullptr);
-                                });
-                    });
+            QueueBufferReadback(d3dcmd, _p_cmd_buffer_fence, copy_dst, copy_src._resource, size,
+                                [callback = std::move(callback), size](u8 *mapped) { callback(mapped, size); });
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kReadBackTexture)
         {

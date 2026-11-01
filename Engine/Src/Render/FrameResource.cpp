@@ -250,6 +250,7 @@ namespace Ailu::Render
         for (const auto &handle: _retired_buffer_frees[_active_slot])
             _buffer_pool.Release(handle);
         _retired_buffer_frees[_active_slot].clear();
+        ConstBufferPool::ResetFrameSlot(_active_slot);
 
         const u64 cur_frame = gfx.GetFrameCount();
         _active_allocator = _frame_allocators[_active_slot].get();
@@ -336,6 +337,7 @@ namespace Ailu::Render
     }
     FrameResourceManager::BufferHandle FrameResourceManager::AllocBuffer(BufferDesc desc)
     {
+        desc = NormalizeLegacyBufferDesc(desc);
         auto it = _buffer_pool.Get(desc);
         if (it.has_value())
         {

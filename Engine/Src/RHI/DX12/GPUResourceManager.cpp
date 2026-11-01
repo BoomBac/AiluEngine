@@ -3,6 +3,7 @@
 //
 #include "RHI/DX12/GPUResourceManager.h"
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DBufferFactory.h"
 #include "RHI/DX12/dxhelper.h"
 #include <Framework/Common/Application.h>
 #include <Framework/Common/Allocator.hpp>
@@ -31,10 +32,12 @@ namespace Ailu::RHI::DX12
             auto& d3d_context = static_cast<D3DContext&>(GraphicsContext::Get());
             size = AlignTo(size);
             _size = size;
-            auto res_desc = CD3DX12_RESOURCE_DESC::Buffer(size);
-            ThrowIfFailed(d3d_context.GetDevice()->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc,
-                                                                            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(_res.GetAddressOf())));
-            _res->Map(0, nullptr, reinterpret_cast<void **>(&_ptr_cpu));
+            const ::Ailu::RHI::BufferDesc desc{size, EBufferUsage::kUniform | EBufferUsage::kCopySource, EMemoryUsage::kCpuUpload};
+            const auto created = CreateCommittedBuffer(d3d_context.GetDevice(), desc, _res.GetAddressOf());
+            if (!created && created._native_result == E_INVALIDARG) throw std::invalid_argument(created._error);
+            ThrowIfFailed(created._native_result);
+            const D3D12_RANGE no_read{0, 0};
+            ThrowIfFailed(_res->Map(0, &no_read, reinterpret_cast<void **>(&_ptr_cpu)));
             _ptr_gpu = _res->GetGPUVirtualAddress();
             NameAndLogGpuPage(_res.Get(), std::format("UploadPage_{}", s_global_id++));
         }

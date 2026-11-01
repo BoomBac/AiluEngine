@@ -26,14 +26,13 @@ namespace Ailu::RHI::DX12
     class D3DGPUBuffer : public GPUBuffer
     {
     public:
-		D3DGPUBuffer(BufferDesc desc);
+        D3DGPUBuffer(Render::BufferDesc desc);
+        D3DGPUBuffer(const RHI::BufferDesc &desc);
+        D3DResource ApplyUploadVersion(const Render::BufferDataVersion &version) const;
 		~D3DGPUBuffer();
 		void Name(const String &name) final;
 		ID3D12Resource *GetD3DResource() const { return _p_d3d_res.Get(); }
-		D3D12_GPU_VIRTUAL_ADDRESS GetGPUVirtualAddress() const
-		{
-			return _p_d3d_res ? _p_d3d_res->GetGPUVirtualAddress() : 0u;
-		}
+        AILU_API D3D12_GPU_VIRTUAL_ADDRESS GetGPUVirtualAddress(const class D3DCommandBuffer *command = nullptr) const;
 		void ReadBack(u8 *dst, u32 size) final;
 		void ReadBackAsync(u8 *dst, u32 size, std::function<void()> on_complete);
 		void GetCounter(std::function<void(u32)> callback) final;
@@ -43,6 +42,7 @@ namespace Ailu::RHI::DX12
 		const D3DResource &CounterResource() const { return _counter_buffer; }
 		void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
 		void UavBarrier(RHICommandBuffer *rhi_cmd) final;
+        // Base allocation for discovery/debug. Recorded CPU-upload versions are resolved through their command list.
 		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3d_res.Get()}; }
 	protected:
                 bool IsPhysicalResourceCreated() const final { return static_cast<bool>(_p_d3d_res); }
@@ -91,6 +91,7 @@ namespace Ailu::RHI::DX12
 	private:
 		D3DResource _index_buf;
 		D3D12_INDEX_BUFFER_VIEW _index_buf_view;
+        Vector<u8> _resize_data;
 	};
 
 	class D3DConstantBuffer : public ConstantBuffer

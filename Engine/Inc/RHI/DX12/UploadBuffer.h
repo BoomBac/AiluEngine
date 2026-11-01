@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <atomic>
+#include <stdexcept>
 #include <wrl.h>
 
 #include "Ext/d3dx12.h"
@@ -31,7 +32,9 @@ namespace Ailu::RHI::DX12
             ID3D12Resource *_page_res;
             void SetData(const void *data, u64 data_size)
             {
-                memcpy(CPU, data, data_size);
+                if (data_size > _size || (data_size != 0u && (data == nullptr || CPU == nullptr)))
+                    throw std::invalid_argument("Upload data exceeds allocation or has a null source/destination");
+                if (data_size != 0u) memcpy(CPU, data, data_size);
             }
         };
         explicit UploadBuffer(const String &name, u64 page_size = _2MB);
@@ -80,11 +83,19 @@ namespace Ailu::RHI::DX12
         size_t m_PageSize;
     };
 
-    class ReadbackBufferPool
+    class AILU_API ReadbackBufferPool
     {
     public:
+        struct Lease
+        {
+            ComPtr<ID3D12Resource> _resource;
+            std::shared_ptr<void> _owner;
+            ID3D12Resource *Get() const { return _resource.Get(); }
+            ID3D12Resource *operator->() const { return _resource.Get(); }
+        };
+
         ReadbackBufferPool(ID3D12Device *device);
-        ComPtr<ID3D12Resource> Acquire(u64 size, u64 current_frame);
+        Lease Acquire(u64 size, u64 current_frame);
         void Tick(u64 current_frame);
 
     private:
@@ -96,6 +107,7 @@ namespace Ailu::RHI::DX12
             ComPtr<ID3D12Resource> _resource;
             u64 _size;
             u64 _last_used_frame;
+            std::weak_ptr<void> _lease;
         };
         ID3D12Device *_device;
         Vector<Buffer> _buffers;

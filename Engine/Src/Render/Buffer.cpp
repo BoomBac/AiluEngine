@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Render/Buffer.h"
+#include "Render/LegacyBuffer.h"
 #include "Render/FrameResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Renderer.h"
@@ -13,6 +14,19 @@
 
 namespace Ailu::Render
 {
+        GPUBuffer::GPUBuffer(BufferDesc desc) : _desc(NormalizeLegacyBufferDesc(desc)), _resource_desc(RequireRhiBufferDesc(_desc))
+        {
+                _res_type = EGpuResType::kBuffer;
+        }
+
+        GPUBuffer::GPUBuffer(const RHI::BufferDesc &desc) : _resource_desc(RHI::NormalizeBufferDesc(desc))
+        {
+                if (const auto *error = RHI::ValidateBufferDesc(_resource_desc)) throw std::invalid_argument(error);
+                _desc._flags = 0;
+                _desc._target = EGPUBufferTarget::kNone;
+                _res_type = EGpuResType::kBuffer;
+        }
+
         GPUBuffer::~GPUBuffer()
         {
                 if (_initial_data != nullptr)
@@ -31,9 +45,29 @@ namespace Ailu::Render
 
         void GPUBuffer::SetDataInternal(const u8 *data, u32 size, bool persistent)
         {
-                AL_ASSERT(data != nullptr || size == 0u);
-                AL_ASSERT(size <= _mem_size);
+                if ((data == nullptr && size != 0u) || size > _resource_desc._size)
+                        throw std::invalid_argument("Buffer upload exceeds requested bytes or has null source");
+                if (_resource_desc._memory == RHI::EMemoryUsage::kCpuReadback ||
+                    (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly && !RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kCopyDestination)))
+                        throw std::invalid_argument("Buffer memory/usage does not permit data uploads");
                 _counter = _desc._element_size == 0u ? 0u : size / _desc._element_size;
+
+                if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
+                {
+                        if (_resource_desc._size > UINT32_MAX) throw std::invalid_argument("CPU upload snapshots exceed the frontend SetData byte range");
+                        const auto requested = static_cast<u32>(_resource_desc._size);
+                        if (_initial_data == nullptr)
+                        {
+                                _initial_data = reinterpret_cast<u8 *>(AL_ALLOC(u8, requested));
+                                memset(_initial_data, 0, requested);
+                                _initial_data_size = requested;
+                        }
+                        if (size != 0u) memcpy(_initial_data, data, size);
+                        if (!IsPhysicalResourceCreated()) return;
+                        // Preserve unchanged requested bytes when a smaller prefix is updated; each recorded version remains immutable.
+                        data = _initial_data;
+                        size = requested;
+                }
 
                 if (!IsPhysicalResourceCreated())
                 {
@@ -55,7 +89,7 @@ namespace Ailu::Render
                 if (persistent && size != 0u)
                 {
                         auto owner = AdoptGpuResource(new RHI::DX12::UploadBuffer(
-                                std::format("{}_persistent_upload", Name()), Math::AlignTo(size, 256u)));
+                                std::format("{}_persistent_upload", Name()), Math::AlignTo(static_cast<u64>(size), u64{256})));
                         const auto allocation = owner->Allocate(size, 16u);
                         upload._owner = owner.get();
                         upload._cpu_ptr = allocation.CPU;
@@ -121,10 +155,30 @@ namespace Ailu::Render
 		BufferDesc desc;
 		desc._element_num = element_num;
 		desc._element_size = element_size;
-		desc._size = element_num * element_size;
+                const u64 byte_size = static_cast<u64>(element_num) * element_size;
+                if (byte_size > UINT32_MAX) throw std::invalid_argument("Legacy buffer size overflow; use RHI::BufferDesc");
+		desc._size = static_cast<u32>(byte_size);
 		desc._target = target;
 		return Create(desc,name);
 	}
+
+        Ref<GPUBuffer> GPUBuffer::Create(const RHI::BufferDesc &desc, const String &name)
+        {
+                if (Renderer::GetAPI() != RendererAPI::ERenderAPI::kDirectX12) throw std::runtime_error("Unsupported buffer backend");
+                auto buffer = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
+                buffer->Name(name);
+                GraphicsContext::Get().CreateResource(buffer.get());
+                return buffer;
+        }
+
+        Ref<GPUBuffer> GPUBuffer::CreateSync(const RHI::BufferDesc &desc, const String &name)
+        {
+                if (Renderer::GetAPI() != RendererAPI::ERenderAPI::kDirectX12) throw std::runtime_error("Unsupported buffer backend");
+                auto buffer = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
+                buffer->Name(name);
+                GraphicsContext::Get().CreateResourceSync(buffer.get());
+                return buffer;
+        }
 	#pragma endregion
 
 	#pragma region VertexBuffer
@@ -272,7 +326,8 @@ namespace Ailu::Render
 	IndexBuffer::IndexBuffer(u32 *indices, u32 count, bool is_dynamic)
 	: _data((u8*)indices),_count(count), _capacity(count), _is_dynamic(is_dynamic)
 	{
-		_mem_size = sizeof(u32) * count;
+                if (count == 0 || count > UINT32_MAX / sizeof(u32)) throw std::invalid_argument("Invalid index buffer count");
+		_mem_size = static_cast<u64>(sizeof(u32)) * count;
 		_res_type = EGpuResType::kIndexBuffer;
 	}
 	void IndexBuffer::SetData(u8* data,u32 size)
@@ -333,25 +388,30 @@ namespace Ailu::Render
             AL_DELETE(s_ConstBufferPool);
 		}
 	}
-	ConstantBuffer *ConstBufferPool::Acquire(u32 size)
-	{
-		size = (u32)AlignTo(size, 256u);
-		u64 cur_frame = GraphicsContext::Get().GetFrameCount();
-		for (auto it = s_ConstBufferPool->_buffer_pool.lower_bound(size); it != s_ConstBufferPool->_buffer_pool.end(); it++)
-		{
-			auto &[buffer, frame_count] = it->second;
-			if (cur_frame - frame_count > 2)
-			{
-				//buffer->Reset();
-				frame_count = cur_frame;
-				return buffer.get();
-			}
-		}
-		auto buffer = ConstantBuffer::Create(size);
-		s_ConstBufferPool->_buffer_pool.emplace(size, ConstbufferNode{buffer, cur_frame});
-		if (s_ConstBufferPool->_buffer_pool.size()> 100u)
-			LOG_INFO("[ConstBufferPool::Acquire]: Create a new constant buffer pool: {}", s_ConstBufferPool->_buffer_pool.size());
-		return buffer.get();
-	}
+    ConstantBuffer *ConstBufferPool::Acquire(u32 size)
+    {
+        if (size == 0u || size > UINT32_MAX - 255u) throw std::invalid_argument("Invalid pooled constant buffer size");
+        const u32 allocated_size = static_cast<u32>(AlignTo(size, 256u));
+        const u32 frame_slot = FrameResourceManager::Get().GetActiveFrameSlot();
+        for (auto it = s_ConstBufferPool->_buffer_pool.lower_bound(allocated_size); it != s_ConstBufferPool->_buffer_pool.end(); ++it)
+        {
+            auto &node = it->second;
+            if (!node._is_available) continue;
+            node._is_available = false;
+            node._frame_slot = frame_slot;
+            node._buffer->_requested_size = size;
+            return node._buffer.get();
+        }
+        auto buffer = ConstantBuffer::Create(size);
+        s_ConstBufferPool->_buffer_pool.emplace(allocated_size, ConstbufferNode{buffer, frame_slot, false});
+        return buffer.get();
+    }
+
+    void ConstBufferPool::ResetFrameSlot(u32 frame_slot)
+    {
+        if (!s_ConstBufferPool) return;
+        for (auto &[size, node] : s_ConstBufferPool->_buffer_pool)
+            if (node._frame_slot == frame_slot) node._is_available = true;
+    }
 	#pragma endregion
 }// namespace Ailu::Render

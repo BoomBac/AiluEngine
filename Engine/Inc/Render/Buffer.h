@@ -13,8 +13,10 @@
 #include "Framework/Common/Misc.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Render/ShaderInterop.h"
+#include "RHI/Types/Buffer.h"
 #include <atomic>
 #include <functional>
+#include <stdexcept>
 
 namespace Ailu
 {
@@ -98,8 +100,8 @@ namespace Ailu
         {
             u32 _index_count_per_instance;
             u32 _instance_count;
-            i32 _base_vertex_location;
             u32 _start_index_location;
+            i32 _base_vertex_location;
             u32 _start_instance_location;
         };
 
@@ -149,17 +151,18 @@ namespace Ailu
         public:
             static Ref<GPUBuffer> Create(BufferDesc desc, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
             static Ref<GPUBuffer> CreateSync(BufferDesc desc, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
+            // Physical creation has no implicit SRV/UAV/counter. Legacy bindings retain their DTO until M9.
+            static Ref<GPUBuffer> Create(const RHI::BufferDesc &desc, const String &name);
+            static Ref<GPUBuffer> CreateSync(const RHI::BufferDesc &desc, const String &name);
             static Ref<GPUBuffer> Create(EGPUBufferTarget target, u32 element_size, u32 element_num, const String &name = std::format("common_buffer_{}", s_global_buffer_index++));
-            GPUBuffer(BufferDesc desc) : _desc(desc)
-            {
-                _desc._is_random_write |= static_cast<bool>(desc._target & EGPUBufferTarget::kAppend);
-                _res_type = EGpuResType::kBuffer;
-                _desc._size = desc._size == 0 ? desc._element_num * desc._element_size : desc._size;
-            }
+            GPUBuffer(BufferDesc desc);
+            GPUBuffer(const RHI::BufferDesc &desc);
             virtual ~GPUBuffer();
             virtual void ReadBack(u8 *dst, u32 size) {};
             virtual void ReadBackAsync(u8 *dst, u32 size, std::function<void()> on_complete) {};
-            [[nodiscard]] bool IsRandomAccess() const { return _desc._is_random_write; };
+            [[nodiscard]] bool IsRandomAccess() const { return RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kStorage); }
+            [[nodiscard]] const RHI::BufferDesc &GetResourceDesc() const { return _resource_desc; }
+            [[nodiscard]] u64 GetRequestedSize() const { return _resource_desc._size; }
             [[nodiscard]] i32 GetBindlessSRVIndex() const { return _bindless_srv_index; }
             [[nodiscard]] i32 GetBindlessUAVIndex() const { return _bindless_uav_index; }
             /// @brief  异步获取append/consume中元素个数，可能会延迟数帧
@@ -170,8 +173,8 @@ namespace Ailu
             void SetData(const Vector<T> &data)
             {
                 u64 data_size = sizeof(T) * data.size();
-                AL_ASSERT(data_size <= _mem_size);
-                AL_ASSERT(sizeof(T) == _desc._element_size);
+                if (data_size > _resource_desc._size || data_size > UINT32_MAX) throw std::invalid_argument("Buffer upload size exceeds API range");
+                if (_desc._element_size != 0 && sizeof(T) != _desc._element_size) throw std::invalid_argument("Buffer element stride mismatch");
                 SetData(reinterpret_cast<const u8 *>(data.data()), static_cast<u32>(data_size));
             }
             void SetData(const u8 *data, u32 size);
@@ -186,6 +189,7 @@ namespace Ailu
 
         protected:
             BufferDesc _desc;
+            RHI::BufferDesc _resource_desc;
             //for append/consume buffer
             u32 _counter = 0u;
             u8 *_initial_data = nullptr;
@@ -222,10 +226,10 @@ namespace Ailu
                 std::atomic<EResolvedVertexLayoutState> _state = EResolvedVertexLayoutState::kEmpty;
             };
         public:
-            static Ref<VertexBuffer> Create(VertexBufferLayout layout, const String &name = std::format("vertex_buffer_{}", s_global_buffer_index++));
+            static AILU_API Ref<VertexBuffer> Create(VertexBufferLayout layout, const String &name = std::format("vertex_buffer_{}", s_global_buffer_index++));
             VertexBuffer(VertexBufferLayout layout);
             virtual ~VertexBuffer() = default;
-            void SetStream(u8 *data, u32 size, u8 stream_index, bool is_dynamic);
+            AILU_API void SetStream(u8 *data, u32 size, u8 stream_index, bool is_dynamic);
             void SetGpuStream(GPUBuffer *buffer, u32 size, u8 stream_index);
             void SetData(u8 *data, u32 size, u8 stream_index, u32 offset);
             u8 *GetStream(u8 index) { return _stream_data[index]._data; };
@@ -264,7 +268,8 @@ namespace Ailu
         class IndexBuffer : public GpuResource
         {
         public:
-            static Ref<IndexBuffer> Create(u32 *indices, u32 count, const String &name = std::format("index_buffer_{}", s_global_buffer_index++), bool is_dynamic = false);
+            static AILU_API Ref<IndexBuffer> Create(u32 *indices, u32 count,
+                const String &name = std::format("index_buffer_{}", s_global_buffer_index++), bool is_dynamic = false);
             IndexBuffer(u32 *indices, u32 count, bool is_dynamic);
             virtual ~IndexBuffer() = default;
             /// @brief 返回当前索引的数量
@@ -289,15 +294,17 @@ namespace Ailu
 
         class ConstantBuffer : public GpuResource
         {
+            friend class ConstBufferPool;
         public:
             static Ref<ConstantBuffer> Create(u32 size, const String &name = std::format("const_buffer_{}", s_global_buffer_index++));
             static void Release(ConstantBuffer *ptr);
             ConstantBuffer() { _res_type = EGpuResType::kConstBuffer; };
             virtual ~ConstantBuffer() = default;
             virtual u8 *GetData() { return _data; };
+            [[nodiscard]] u64 GetRequestedSize() const { return _requested_size; }
             void SetData(const u8 *data, u32 size = 0u)
             {
-                size = size == 0u ? (u32) _mem_size : std::min<u32>(size, (u32) _mem_size);
+                size = size == 0u ? static_cast<u32>(_requested_size) : std::min<u32>(size, static_cast<u32>(_requested_size));
                 memcpy(_data, data, size);
             }
             virtual void Reset() {};
@@ -309,6 +316,7 @@ namespace Ailu
 
         protected:
             u8 *_data = nullptr;
+            u64 _requested_size = 0u;
         };
 
         class ConstBufferPool : public Ailu::Core::NonCopyble
@@ -316,13 +324,16 @@ namespace Ailu
         public:
             static void Init();
             static void ShutDown();
-            static ConstantBuffer *Acquire(u32 size);
+            static AILU_API ConstantBuffer *Acquire(u32 size);
+            // Called only after this frame slot's final submission Fence has completed.
+            static void ResetFrameSlot(u32 frame_slot);
 
         private:
             struct ConstbufferNode
             {
                 Ref<ConstantBuffer> _buffer;
-                u64 _access_frame_count = 0u;
+                u32 _frame_slot = 0u;
+                bool _is_available = false;
             };
             std::multimap<u32, ConstbufferNode> _buffer_pool;
         };

@@ -24,6 +24,9 @@
 #include "RhiTexturePoolValidation.h"
 #include "RhiTextureIntegrationValidation.h"
 #include "RhiTextureCpuValidation.h"
+#include "RhiBufferReadbackValidation.h"
+#include "RhiBufferPoolValidation.h"
+#include "RhiBufferDynamicValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -37,6 +40,11 @@
 
 using namespace Ailu;
 using namespace Ailu::Render;
+// Template-only test pool uses the same real frame counter as the Engine's non-exported pool helper.
+namespace Ailu::Render::FrameHelper
+{
+    u64 GetFrameCout() { return GraphicsContext::Get().GetFrameCount(); }
+}
 namespace
 {
     void Require(bool condition, const char *message)
@@ -99,7 +107,8 @@ namespace
                         options._case == L"STATE-NATIVE-CONTROL" || options._case == L"STATE-OVERLAY" ||
                         options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT" || options._case == L"CMD-WORKER" ||
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
-                        options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU",
+                        options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
+                        options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -336,6 +345,9 @@ int wmain(int argc, wchar_t **argv)
         if (options._case == L"TEXTURE-POOL") Tests::RunTexturePoolValidation(options._output);
         else if (options._case == L"TEXTURE-CPU") Tests::RunTextureCpuValidation(options._output);
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);
+        else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
+        else if (options._case == L"BUFFER-POOL") Tests::RunBufferPoolValidation(options._output);
+        else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
         else if (options._case == L"FORMAT-LEGACY") Tests::RunLegacyFormatGpu(options._output);
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-01")

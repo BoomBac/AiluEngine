@@ -118,6 +118,8 @@ namespace Ailu::RHI::DX12
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();
         _pipeline_objects.clear();
+        _upload_version_resources.clear();
+        _uploaded_buffer_versions.clear();
     }
 
     void D3DCommandBuffer::Close()
@@ -319,6 +321,11 @@ namespace Ailu::RHI::DX12
     {
         if (src == nullptr || src_size == 0u || !resource)
             return;
+        D3D12_HEAP_PROPERTIES heap{};
+        ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
+        if (resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || src_size > resource->GetDesc().Width ||
+            heap.Type != D3D12_HEAP_TYPE_DEFAULT)
+            throw std::invalid_argument("Buffer copy upload requires a GPUOnly destination and an in-bounds byte range");
         auto alloc = _upload_buf->Allocate(src_size,256);
         alloc.SetData(src,src_size);
         RequireState(resource, Render::EResourceState::kCopyDest);
@@ -329,14 +336,60 @@ namespace Ailu::RHI::DX12
     {
         if (buffer == nullptr || !version.IsValid())
             return true;
-        for (const auto &[handle, generation] : _uploaded_buffer_versions)
+        if (buffer->GetResourceDesc()._memory == RHI::EMemoryUsage::kCpuUpload)
         {
-            if (handle == buffer->Handle() && generation == version._generation)
-                return true;
+            bool found = false;
+            for (auto &entry : _upload_version_resources)
+            {
+                if (entry._handle == buffer->Handle() && entry._generation == version._generation)
+                {
+                    if (entry._selected) return true;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                auto resource = buffer->ApplyUploadVersion(version);
+                _upload_version_resources.push_back({buffer->Handle(), version._generation, std::move(resource), true});
+            }
+            for (auto &entry : _upload_version_resources)
+                if (entry._handle == buffer->Handle()) entry._selected = entry._generation == version._generation;
+            // A GPU-backed vertex stream may now resolve to a different native address without changing its shared wrapper.
+            _active_vb = nullptr;
+            return true;
+        }
+        for (auto &[handle, generation] : _uploaded_buffer_versions)
+        {
+            if (handle != buffer->Handle()) continue;
+            if (generation != version._generation)
+            {
+                ApplyBufferVersion(buffer, version);
+                generation = version._generation;
+            }
+            return true;
         }
         ApplyBufferVersion(buffer, version);
         _uploaded_buffer_versions.emplace_back(buffer->Handle(), version._generation);
         return true;
+    }
+
+    bool D3DCommandBuffer::HasBufferVersion(const D3DGPUBuffer *buffer) const
+    {
+        if (buffer == nullptr) return false;
+        for (const auto &entry : _upload_version_resources)
+            if (entry._handle == buffer->Handle() && entry._selected) return true;
+        for (const auto &[handle, generation] : _uploaded_buffer_versions)
+            if (handle == buffer->Handle()) return true;
+        return false;
+    }
+
+    const D3DResource &D3DCommandBuffer::ResolveBufferResource(const D3DGPUBuffer *buffer) const
+    {
+        if (buffer == nullptr) throw std::invalid_argument("Buffer resource resolution requires an owner");
+        for (const auto &entry : _upload_version_resources)
+            if (entry._handle == buffer->Handle() && entry._selected) return entry._resource;
+        return buffer->Resource();
     }
 
     void D3DCommandBuffer::ApplyBufferVersion(D3DGPUBuffer *buffer, const BufferDataVersion &version)
@@ -346,7 +399,17 @@ namespace Ailu::RHI::DX12
         auto *upload_page = version._upload._native_page.As<ID3D12Resource>();
         if (upload_page == nullptr || !buffer->Resource())
             return;
+        if (const auto *error = RHI::ValidateBufferRange(buffer->GetResourceDesc(), 0, version._size)) throw std::invalid_argument(error);
+        if (buffer->GetResourceDesc()._memory == RHI::EMemoryUsage::kCpuUpload)
+        {
+            EnsureBufferVersion(buffer, version);
+            return;
+        }
+        if (!RHI::HasAnyFlags(buffer->GetResourceDesc()._usage, RHI::EBufferUsage::kCopyDestination) ||
+            buffer->GetResourceDesc()._memory != RHI::EMemoryUsage::kGpuOnly)
+            throw std::invalid_argument("Buffer data version requires copy destination usage");
         RequireState(buffer->Resource(), Render::EResourceState::kCopyDest);
+        RetainResource(upload_page);
         _p_cmd->CopyBufferRegion(buffer->Resource().Get(), 0u, upload_page, version._upload._offset, version._size);
     }
 

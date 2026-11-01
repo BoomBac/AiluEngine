@@ -1,5 +1,7 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DBuffer.h"
+#include "RHI/DX12/D3DBufferFactory.h"
+#include "Render/LegacyBuffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
@@ -111,9 +113,51 @@ namespace Ailu::RHI::DX12
 
 //----------------------------------------------------------------D3DGPUBuffer------------------------------------------------------------------------
 #pragma region D3DGPUBuffer
-    D3DGPUBuffer::D3DGPUBuffer(BufferDesc desc) : GPUBuffer(desc)
+    D3DGPUBuffer::D3DGPUBuffer(Render::BufferDesc desc) : GPUBuffer(desc)
     {
-        _mem_size = (u32)Math::AlignTo(_desc._size, 16);
+        _mem_size = _resource_desc._size;
+    }
+
+    D3DGPUBuffer::D3DGPUBuffer(const RHI::BufferDesc &desc) : GPUBuffer(desc)
+    {
+        _mem_size = _resource_desc._size;
+    }
+
+    D3D12_GPU_VIRTUAL_ADDRESS D3DGPUBuffer::GetGPUVirtualAddress(const D3DCommandBuffer *command) const
+    {
+        const auto &resource = command ? command->ResolveBufferResource(this) : _p_d3d_res;
+        return resource ? resource->GetGPUVirtualAddress() : 0;
+    }
+
+    static BufferCreationResult CreateOwnedBuffer(ID3D12Device *device, const RHI::BufferDesc &desc, D3DResource &resource)
+    {
+        ComPtr<ID3D12Resource> replacement;
+        const auto result = CreateCommittedBuffer(device, desc, replacement.GetAddressOf());
+        if (!result)
+        {
+            if (result._native_result == E_INVALIDARG) throw std::invalid_argument(result._error);
+            ThrowIfFailed(result._native_result);
+        }
+        resource = D3DResource(std::move(replacement), 1u);
+        return result;
+    }
+
+    D3DResource D3DGPUBuffer::ApplyUploadVersion(const Render::BufferDataVersion &version) const
+    {
+        if (_resource_desc._memory != RHI::EMemoryUsage::kCpuUpload || version._size > _resource_desc._size || !version._upload._cpu_ptr)
+            throw std::invalid_argument("Invalid CPU upload buffer version");
+        auto *device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
+        // Each recording owns its immutable version. Concurrent lists never replace the shared owner's base resource.
+        D3DResource resource;
+        CreateOwnedBuffer(device, _resource_desc, resource);
+        const D3D12_RANGE no_read{0, 0};
+        void *mapped = nullptr;
+        ThrowIfFailed(resource->Map(0, &no_read, &mapped));
+        memcpy(mapped, version._upload._cpu_ptr, version._size);
+        const D3D12_RANGE written{0, version._size};
+        resource->Unmap(0, &written);
+        NameAndLogResource(resource.Get(), DebugResourceName("upload", _name));
+        return resource;
     }
     D3DGPUBuffer::~D3DGPUBuffer()
     {
@@ -127,64 +171,48 @@ namespace Ailu::RHI::DX12
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_conetxt = dynamic_cast<D3DContext *>(ctx);
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-        auto res_desc = CD3DX12_RESOURCE_DESC::Buffer(_mem_size);
-        res_desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        if (_desc._is_random_write)
-            res_desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (_desc._target & EGPUBufferTarget::kAppend || _desc._target & EGPUBufferTarget::kIndirectArguments)
-            _desc._target = (EGPUBufferTarget)(_desc._target | EGPUBufferTarget::kCounter);
-        bool is_with_counter = _desc._target & EGPUBufferTarget::kCounter;
-        bool is_structured = _desc._target & EGPUBufferTarget::kStructured || is_with_counter;
+        const bool is_with_counter = (_desc._target & EGPUBufferTarget::kCounter) != 0;
+        const bool is_structured = (_desc._target & EGPUBufferTarget::kStructured) != 0 || is_with_counter;
         auto p_device = d3d_conetxt->GetDevice();
-        if (_desc._target & EGPUBufferTarget::kConstant)
+        if (!is_structured && !(_desc._target & (EGPUBufferTarget::kRaw | EGPUBufferTarget::kRaytraceAS)) &&
+            (_desc._is_create_srv || _desc._is_create_uav))
         {
-            u64 unaligned_size = _mem_size;
-            _mem_size = AlignTo(_mem_size,256);
-            auto heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-            auto res_desc = CD3DX12_RESOURCE_DESC::Buffer(_mem_size);
-            ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc,
-                                                            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(_p_d3d_res.GetAddressOf())));
-            NameAndLogResource(_p_d3d_res.Get(), DebugResourceName("cb", _name));
-            _p_d3d_res._subresource_count = 1u;
-            _p_d3d_res.ResetStateId();
-            _p_d3d_res->Map(0, nullptr, reinterpret_cast<void **>(&_mapped_data));
-            _gpu_ptr = _p_d3d_res->GetGPUVirtualAddress();
-            if (_initial_data)
-                memcpy(_mapped_data, _initial_data, _initial_data_size);
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT support{ConvertToDXGIFormat(_desc._format)};
+            ThrowIfFailed(p_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)));
+            if (!(support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER) ||
+                (_desc._is_create_srv && !(support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD)) ||
+                (_desc._is_create_uav && !(support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)))
+                throw std::invalid_argument("Typed buffer default views are unsupported by the device");
         }
-        else
+        const auto creation = CreateOwnedBuffer(p_device, _resource_desc, _p_d3d_res);
+        _mem_size = creation._allocated_size;
+        NameAndLogResource(_p_d3d_res.Get(), DebugResourceName("buffer", _name));
+        _gpu_ptr = _p_d3d_res->GetGPUVirtualAddress();
+        if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
         {
-            auto heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-            // D3D12 buffers are created in COMMON.  Keep this physical state equal to the RenderGraph
-            // lease boundary; all upload and usage transitions are emitted explicitly by the command stream.
-            D3D12_RESOURCE_STATES init_state = D3D12_RESOURCE_STATE_COMMON;
-            ThrowIfFailed(d3d_conetxt->GetDevice()->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc, init_state, nullptr, IID_PPV_ARGS(_p_d3d_res.GetAddressOf())));
-            NameAndLogResource(_p_d3d_res.Get(), DebugResourceName("buffer", _name));
-            _p_d3d_res._subresource_count = 1u;
-            _p_d3d_res.ResetStateId();
             if (_initial_data)
             {
-                d3dcmd->UploadDataToBuffer(_initial_data, _initial_data_size, _p_d3d_res);
+                const D3D12_RANGE no_read{0, 0};
+                ThrowIfFailed(_p_d3d_res->Map(0, &no_read, &_mapped_data));
+                memcpy(_mapped_data, _initial_data, _initial_data_size);
+                const D3D12_RANGE written{0, _initial_data_size};
+                _p_d3d_res->Unmap(0, &written);
+                _mapped_data = nullptr;
             }
+        }
+        else if (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly)
+        {
+            if (_initial_data) d3dcmd->UploadDataToBuffer(_initial_data, _initial_data_size, _p_d3d_res);
             if (_desc._is_random_write)
             {
                 D3DDescriptorMgr::Get().Free(std::move(_uav_alloc));
                 _uav_alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
                 if (is_with_counter)
                 {
-                    // Counter buffer (必须是 4 字节大小的 buffer)
-                    D3D12_RESOURCE_DESC counterDesc = res_desc;
-                    counterDesc.Width = sizeof(UINT);// 4 bytes
-                    counterDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-                    auto default_heap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-                    p_device->CreateCommittedResource(
-                            &default_heap,
-                            D3D12_HEAP_FLAG_NONE,
-                            &counterDesc,
-                            D3D12_RESOURCE_STATE_COMMON,
-                            nullptr,
-                            IID_PPV_ARGS(_counter_buffer.GetAddressOf()));
-                        NameAndLogResource(_counter_buffer.Get(), DebugResourceName("counter", _name));
+                    const RHI::BufferDesc counter_desc{sizeof(u32), RHI::EBufferUsage::kStorage | RHI::EBufferUsage::kCopySource |
+                        RHI::EBufferUsage::kCopyDestination | RHI::EBufferUsage::kIndirect, RHI::EMemoryUsage::kGpuOnly};
+                    CreateOwnedBuffer(p_device, counter_desc, _counter_buffer);
+                    NameAndLogResource(_counter_buffer.Get(), DebugResourceName("counter", _name));
                     _counter_buffer._subresource_count = 1u;
                     _counter_buffer.ResetStateId();
                     d3dcmd->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
@@ -200,7 +228,7 @@ namespace Ailu::RHI::DX12
                     if (_desc._target & EGPUBufferTarget::kRaw)
                     {
                         uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
-                        uav_desc.Buffer.NumElements = static_cast<UINT>(_mem_size / sizeof(u32));
+                        uav_desc.Buffer.NumElements = static_cast<UINT>(_resource_desc._size / sizeof(u32));
                         uav_desc.Buffer.StructureByteStride = 0u;
                         uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
                         uav_desc.Buffer.CounterOffsetInBytes = 0u;
@@ -216,7 +244,8 @@ namespace Ailu::RHI::DX12
                     p_device->CreateUnorderedAccessView(_p_d3d_res.Get(), is_with_counter ? _counter_buffer.Get() : nullptr, &uav_desc, cpu_handle);
                     _uav_alloc.MarkWritten();
                     ReleaseBindlessUavIndex(_bindless_uav_index);
-                    CreateBindlessBufferUav(p_device, _p_d3d_res.Get(), _mem_size, _bindless_uav_index);
+                    if (_resource_desc._size % sizeof(u32) == 0)
+                        CreateBindlessBufferUav(p_device, _p_d3d_res.Get(), _resource_desc._size, _bindless_uav_index);
                 }
             }
         }
@@ -239,7 +268,7 @@ namespace Ailu::RHI::DX12
                 srv_desc.Format = DXGI_FORMAT_R32_TYPELESS;
                 srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
                 srv_desc.Buffer.FirstElement = 0;
-                srv_desc.Buffer.NumElements = static_cast<UINT>(_mem_size / sizeof(u32));
+                srv_desc.Buffer.NumElements = static_cast<UINT>(_resource_desc._size / sizeof(u32));
                 srv_desc.Buffer.StructureByteStride = 0u;
                 srv_desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
             }
@@ -259,10 +288,11 @@ namespace Ailu::RHI::DX12
             if (!is_raytracing_as)
             {
                 ReleaseBindlessSrvIndex(_bindless_srv_index);
-                CreateBindlessBufferSrv(p_device, _p_d3d_res.Get(), _mem_size, _bindless_srv_index);
+                if (_resource_desc._size % sizeof(u32) == 0)
+                    CreateBindlessBufferSrv(p_device, _p_d3d_res.Get(), _resource_desc._size, _bindless_srv_index);
             }
         }
-        if (_initial_data != nullptr)
+        if (_initial_data != nullptr && _resource_desc._memory != RHI::EMemoryUsage::kCpuUpload)
         {
             AL_FREE(_initial_data);
             _initial_data = nullptr;
@@ -271,6 +301,8 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
     {
+        if ((params._is_random_access && !_desc._is_create_uav) || (!params._is_random_access && !_desc._is_create_srv))
+            throw std::invalid_argument("Buffer binding requires an explicit compatible default view");
         GpuResource::BindImpl(rhi_cmd, params);
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         RequireState(rhi_cmd, params._is_random_access ? EResourceState::kUnorderedAccess :
@@ -287,9 +319,30 @@ namespace Ailu::RHI::DX12
         auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         if (d3dcmd == nullptr)
             return;
-        d3dcmd->EnsureBufferVersion(this, _current_data_version);
-        if (_p_d3d_res && !IsUploadHeapResource(_p_d3d_res.Get()))
-            d3dcmd->RequireState(_p_d3d_res, state, sub_res);
+        if (!d3dcmd->HasBufferVersion(this)) d3dcmd->EnsureBufferVersion(this, _current_data_version);
+        const auto &resource = d3dcmd->ResolveBufferResource(this);
+        if (resource)
+        {
+            if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
+            {
+                const auto requested = D3DConvertUtils::FromALResState(state);
+                if ((requested & D3D12_RESOURCE_STATE_GENERIC_READ) != requested)
+                    throw std::invalid_argument("CPU upload buffers have a fixed read-only state");
+                d3dcmd->RetainResource(resource.Get());
+            }
+            else if (_resource_desc._memory == RHI::EMemoryUsage::kCpuReadback)
+            {
+                if (state != EResourceState::kCopyDest) throw std::invalid_argument("Readback buffers have fixed copy destination state");
+                d3dcmd->RetainResource(resource.Get());
+            }
+            else if (RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kAccelerationStructure))
+            {
+                if (state != EResourceState::kRaytracingAccelerationStructure)
+                    throw std::invalid_argument("Acceleration structure buffers have fixed native state");
+                d3dcmd->RetainResource(resource.Get());
+            }
+            else d3dcmd->RequireState(resource, state, sub_res);
+        }
         if (_counter_buffer && (state == EResourceState::kUnorderedAccess ||
                                 state == EResourceState::kIndirectArgument))
             d3dcmd->RequireState(_counter_buffer, state, sub_res);
@@ -305,63 +358,23 @@ namespace Ailu::RHI::DX12
 
     void D3DGPUBuffer::ReadBack(u8 *dst, u32 size)
     {
+        if (!dst || RHI::ValidateBufferRange(_resource_desc, 0, size) ||
+            !RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kCopySource))
+            throw std::invalid_argument("Invalid buffer readback destination/range/usage");
         GraphicsContext::Get().ReadBack(this, dst, size);
-        // if (!_desc._is_readable)
-        // {
-        //     return;
-        // }
-        // auto cmd = CommandBufferPool::Get();
-        // auto dxcmd = static_cast<D3DCommandBuffer *>(cmd.get())->NativeCmdList();
-        // dxcmd->CopyResource(_p_d3d_res_readback.Get(), _p_d3d_res.Get());
-        // g_pGfxContext->ExecuteAndWaitCommandBuffer(cmd);
-        // D3D12_RANGE readbackBufferRange{0, _desc._size};
-        // u8 *data;
-        // _p_d3d_res_readback->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&data));
-        // //use data here
-        // if (size != _desc._size)
-        //     LOG_WARNING("D3DGPUBuffer::ReadBack byte_size not equal!");
-        // memcpy(dst, data, std::min<u32>(_desc._size, size));
-        // //end use
-        // D3D12_RANGE emptyRange{0, 0};
-        // _p_d3d_res_readback->Unmap(0, &emptyRange);
-        // CommandBufferPool::Release(cmd);
     }
+
     void D3DGPUBuffer::ReadBackAsync(u8 *dst, u32 size, std::function<void()> on_complete)
     {
-        AL_ASSERT(true);
-        // if (!_desc._is_readable)
-        // {
-        //     LogMgr::Get().LogErrorFormat(std::source_location::current(), "{} not a readable resource", _name);
-        //     return;
-        // }
-        // auto cmd = CommandBufferPool::Get();
-        // auto dxcmd = static_cast<D3DCommandBuffer *>(cmd.get())->NativeCmdList();
-        // dxcmd->CopyResource(_p_d3d_res_readback.Get(), _p_d3d_res.Get());
-        // g_pGfxContext->ExecuteCommandBuffer(cmd);
-
-        // std::async(std::launch::async, [=]()
-        //            {
-        //     g_pGfxContext->WaitForGpu();
-        //     D3D12_RANGE readbackBufferRange{0, _desc._size};
-        //     u8* data;
-        //     _p_d3d_res_readback->Map(0, &readbackBufferRange, reinterpret_cast<void**>(&data));
-
-        //     // Ensure the buffer size matches
-        //     if (size != _desc._size)
-        // 	    LOG_WARNING("D3DGPUBuffer::ReadBack byte_size not equal!");
-
-        //     // Copy the data from GPU to the destination buffer
-        //     memcpy(dst, data, std::min<u32>(_desc._size, size));
-
-        //     // Unmap the buffer
-        //     D3D12_RANGE emptyRange{0, 0};
-        //     _p_d3d_res_readback->Unmap(0, &emptyRange);
-
-        //     if (on_complete)
-        //     {
-        // 	    on_complete();
-        //     } });
-        // CommandBufferPool::Release(cmd);
+        if (!dst || RHI::ValidateBufferRange(_resource_desc, 0, size) ||
+            !RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kCopySource))
+            throw std::invalid_argument("Invalid asynchronous buffer readback destination/range/usage");
+        static_cast<D3DContext &>(GraphicsContext::Get()).ReadBackAsync(this, size,
+            [dst, size, callback = std::move(on_complete)](u8 *mapped)
+            {
+                memcpy(dst, mapped, size);
+                if (callback) callback();
+            });
     }
 
     void D3DGPUBuffer::Name(const String &name)
@@ -374,7 +387,7 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::GetCounter(std::function<void(u32)> callback)
     {
-        if (!_is_ready_for_rendering)
+        if (!_is_ready_for_rendering || !_counter_buffer || !callback)
             return;
         static_cast<D3DContext &>(GraphicsContext::Get()).ReadBackAsync(_counter_buffer, 4u, [=](const u8* data){
             callback(*reinterpret_cast<const u32*>(data));
@@ -382,9 +395,9 @@ namespace Ailu::RHI::DX12
     }
     void D3DGPUBuffer::SetCounter(u32 counter)
     {
-        if (!_is_ready_for_rendering)
-            return;
         GPUBuffer::SetCounter(counter);
+        if (!_is_ready_for_rendering) return;
+        if (!_counter_buffer) throw std::invalid_argument("Buffer has no counter");
         auto cmd = RHICommandBufferPool::Get();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
         d3dcmd->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
@@ -410,19 +423,20 @@ namespace Ailu::RHI::DX12
         auto *d3d_cmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
         if (d3d_cmd == nullptr)
             return;
-        // GPU streams can rotate at a frame boundary without recreating the vertex buffer.
+        // GPU stream versions are selected per recording; never publish a command-local native allocation into shared view storage.
         for (u32 stream = 0u; stream < _vertex_buffers.size(); ++stream)
         {
             if (auto *gpu_stream = GetGpuStream(static_cast<u8>(stream)); gpu_stream != nullptr)
             {
                 auto *d3d_stream = static_cast<D3DGPUBuffer *>(gpu_stream);
-                _vertex_buffers[stream] = d3d_stream->Resource();
-                _buffer_views[stream].BufferLocation = d3d_stream->GetGPUVirtualAddress();
-                _buffer_views[stream].StrideInBytes = _buffer_layout.GetStride(stream);
-                _buffer_views[stream].SizeInBytes = static_cast<u32>(_stream_data[stream]._size);
+                d3d_stream->RequireState(rhi_cmd, state, sub_res);
+                continue;
             }
-            if (_vertex_buffers[stream] && !IsUploadHeapResource(_vertex_buffers[stream].Get()))
-                d3d_cmd->RequireState(_vertex_buffers[stream], state, sub_res);
+            if (_vertex_buffers[stream])
+            {
+                if (!IsUploadHeapResource(_vertex_buffers[stream].Get())) d3d_cmd->RequireState(_vertex_buffers[stream], state, sub_res);
+                else d3d_cmd->RetainResource(_vertex_buffers[stream].Get());
+            }
         }
     }
 
@@ -433,12 +447,23 @@ namespace Ailu::RHI::DX12
 
         const auto &layout = *params._params._vb_binder._layout;
         const auto &resolved = ResolveLayout(layout);
+        const auto resolve_view = [&](u8 stream)
+        {
+            auto view = _buffer_views[stream];
+            if (auto *gpu_stream = static_cast<D3DGPUBuffer *>(GetGpuStream(stream)))
+            {
+                view.BufferLocation = gpu_stream->GetGPUVirtualAddress(d3d_cmd);
+                view.StrideInBytes = _buffer_layout.GetStride(stream);
+                view.SizeInBytes = static_cast<u32>(_stream_data[stream]._size);
+            }
+            return view;
+        };
 
         if (resolved._is_slot_contiguous)
         {
             std::array<D3D12_VERTEX_BUFFER_VIEW, 30> views;
             for (u8 i = 0u; i < resolved._binding_count; ++i)
-                views[i] = _buffer_views[resolved._bindings[i]._stream_index];
+                views[i] = resolve_view(resolved._bindings[i]._stream_index);
             d3d_cmd->SetVertexBuffers(resolved._first_slot, resolved._binding_count, views.data());
             return;
         }
@@ -446,7 +471,8 @@ namespace Ailu::RHI::DX12
         for (u8 i = 0u; i < resolved._binding_count; ++i)
         {
             const auto &binding = resolved._bindings[i];
-            d3d_cmd->SetVertexBuffers(binding._slot, 1u, &_buffer_views[binding._stream_index]);
+            const auto view = resolve_view(binding._stream_index);
+            d3d_cmd->SetVertexBuffers(binding._slot, 1u, &view);
         }
     }
     
@@ -468,57 +494,30 @@ namespace Ailu::RHI::DX12
                 _buffer_layout_indexer.emplace(_buffer_layout[i]._semantic, static_cast<u8>(i));
                 continue;
             }
-            auto heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-            auto res_desc = CD3DX12_RESOURCE_DESC::Buffer(_stream_data[i]._size);
-            u32 stream_index = i;
+            if (_stream_data[i]._size == 0) continue;
+            const u32 stream_index = i;
+            const auto usage = RHI::EBufferUsage::kVertex | RHI::EBufferUsage::kCopySource |
+                (_bindless_srv_enabled ? RHI::EBufferUsage::kShaderResource : RHI::EBufferUsage::kNone);
             if (!_stream_data[i]._is_dynamic)
             {
-                if (_stream_data[i]._data == nullptr)
-                    continue;
-                ComPtr<ID3D12Resource> upload_heap;
-                ThrowIfFailed(d3d_dev->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(upload_heap.GetAddressOf())));
-                NameAndLogResource(upload_heap.Get(), std::format("vb_upload_{}_{}", _name.empty() ? "unnamed" : _name, stream_index));
-                // Copy the triangle data to update heap
-                u8 *pVertexDataBegin;
-                CD3DX12_RANGE readRange(0, 0);// We do not intend to read from this resource on the CPU.
-                ThrowIfFailed(upload_heap->Map(0, &readRange, reinterpret_cast<void **>(&pVertexDataBegin)));
-                memcpy(pVertexDataBegin, _stream_data[i]._data, _stream_data[i]._size);
-                upload_heap->Unmap(0, nullptr);
-                // Create a Default Heap for the vertex buffer
-                _vertex_buffers[stream_index].Reset();
-                heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-                ThrowIfFailed(d3d_dev->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc,
-                                                                D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                                IID_PPV_ARGS(_vertex_buffers[stream_index].GetAddressOf())));
-                NameAndLogResource(_vertex_buffers[stream_index].Get(), std::format("vb_{}_{}", _name.empty() ? "unnamed" : _name, stream_index));
-                auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-                auto cmdlist = d3dcmd->NativeCmdList();
-                _vertex_buffers[stream_index].ResetStateId();
-                d3dcmd->RequireState(_vertex_buffers[stream_index], EResourceState::kCopyDest);
-                cmdlist->CopyBufferRegion(_vertex_buffers[stream_index].Get(), 0, upload_heap.Get(), 0, _stream_data[i]._size);
-                d3dcmd->RequireState(_vertex_buffers[stream_index], EResourceState::kGenericRead);
-                d3d_ctx->TrackResource(upload_heap);
+                if (_stream_data[i]._data == nullptr) continue;
+                const RHI::BufferDesc physical{_stream_data[i]._size, usage | RHI::EBufferUsage::kCopyDestination, RHI::EMemoryUsage::kGpuOnly};
+                CreateOwnedBuffer(d3d_dev, physical, _vertex_buffers[stream_index]);
+                static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(_stream_data[i]._data, _stream_data[i]._size, _vertex_buffers[stream_index]);
             }
             else
             {
-                // Keep the old resource alive until the initial CPU data has been copied.  Skinning
-                // meshes use dynamic position/normal streams, but those streams still need their
-                // bind-pose data before the first animation update.
-                u8 *initial_data = _stream_data[stream_index]._data;
-                ComPtr<ID3D12Resource> dynamic_buffer;
-                ThrowIfFailed(d3d_dev->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc,
-                                                                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
-                                                                IID_PPV_ARGS(dynamic_buffer.GetAddressOf())));
-                NameAndLogResource(dynamic_buffer.Get(), std::format("vb_dynamic_{}_{}",
-                                                                       _name.empty() ? "unnamed" : _name,
-                                                                       stream_index));
-                u8 *mapped_data = nullptr;
-                ThrowIfFailed(dynamic_buffer->Map(0, nullptr, reinterpret_cast<void **>(&mapped_data)));
-                if (initial_data != nullptr)
-                    memcpy(mapped_data, initial_data, _stream_data[stream_index]._size);
-                _vertex_buffers[stream_index] = D3DResource(std::move(dynamic_buffer), 1u);
-                _stream_data[stream_index]._data = mapped_data;
+                const u8 *initial_data = _stream_data[stream_index]._data;
+                const auto previous_resource = _vertex_buffers[stream_index];
+                const RHI::BufferDesc physical{_stream_data[i]._size, usage, RHI::EMemoryUsage::kCpuUpload};
+                CreateOwnedBuffer(d3d_dev, physical, _vertex_buffers[stream_index]);
+                const D3D12_RANGE no_read{0, 0};
+                u8 *mapped = nullptr;
+                ThrowIfFailed(_vertex_buffers[stream_index]->Map(0, &no_read, reinterpret_cast<void **>(&mapped)));
+                if (initial_data) memcpy(mapped, initial_data, _stream_data[i]._size);
+                _stream_data[stream_index]._data = mapped;
             }
+            NameAndLogResource(_vertex_buffers[stream_index].Get(), std::format("vb_{}_{}", _name, stream_index));
             // Initialize the vertex buffer view.
             _buffer_views[stream_index].BufferLocation = _vertex_buffers[stream_index]->GetGPUVirtualAddress();
             _buffer_views[stream_index].StrideInBytes = _buffer_layout.GetStride(stream_index);
@@ -562,35 +561,24 @@ namespace Ailu::RHI::DX12
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
         auto d3d_conetxt = dynamic_cast<D3DContext *>(ctx);
-        auto heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-        auto res_desc = CD3DX12_RESOURCE_DESC::Buffer(_mem_size);
-        if (!_is_dynamic)
+        const u8 *initial_data = _data;
+        const auto previous_resource = _index_buf;
+        const auto usage = RHI::EBufferUsage::kIndex | RHI::EBufferUsage::kCopySource |
+            (_bindless_srv_enabled ? RHI::EBufferUsage::kShaderResource : RHI::EBufferUsage::kNone);
+        const RHI::BufferDesc physical{_mem_size, _is_dynamic ? usage : usage | RHI::EBufferUsage::kCopyDestination,
+            _is_dynamic ? RHI::EMemoryUsage::kCpuUpload : RHI::EMemoryUsage::kGpuOnly};
+        CreateOwnedBuffer(d3d_conetxt->GetDevice(), physical, _index_buf);
+        NameAndLogResource(_index_buf.Get(), DebugResourceName("ib", _name));
+        if (_is_dynamic)
         {
-            ComPtr<ID3D12Resource> temp_buffer = nullptr;
-            ThrowIfFailed(d3d_conetxt->GetDevice()->CreateCommittedResource(
-                    &heap_prop,
-                    D3D12_HEAP_FLAG_NONE,
-                    &res_desc,
-                    D3D12_RESOURCE_STATE_GENERIC_READ,
-                    nullptr,
-                    IID_PPV_ARGS(_index_buf.GetAddressOf())));
-                NameAndLogResource(_index_buf.Get(), DebugResourceName("ib", _name));
+            const D3D12_RANGE no_read{0, 0};
+            ThrowIfFailed(_index_buf->Map(0, &no_read, reinterpret_cast<void **>(&_data)));
+            if (initial_data) memcpy(_data, initial_data, _resize_data.empty() ? _mem_size : _resize_data.size());
+            _resize_data.clear();
+        }
+        else if (initial_data)
+            static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(const_cast<u8 *>(initial_data), _mem_size, _index_buf);
 
-            // Copy the triangle data to the vertex buffer.
-            u8 *pVertexDataBegin;
-            CD3DX12_RANGE readRange(0, 0);// We do not intend to read from this resource on the CPU.
-            ThrowIfFailed(_index_buf->Map(0, &readRange, reinterpret_cast<void **>(&pVertexDataBegin)));
-            memcpy(pVertexDataBegin, _data, _mem_size);
-            _index_buf->Unmap(0, nullptr);
-        }
-        else
-        {
-            ThrowIfFailed(d3d_conetxt->GetDevice()->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(_index_buf.GetAddressOf())));
-            NameAndLogResource(_index_buf.Get(), DebugResourceName("ib_dynamic", _name));
-            _index_buf->Map(0, nullptr, reinterpret_cast<void **>(&_data));
-        }
-        _index_buf._subresource_count = 1u;
-        _index_buf.ResetStateId();
         // Initialize the vertex buffer view.
         _index_buf_view.BufferLocation = _index_buf->GetGPUVirtualAddress();
         _index_buf_view.Format = DXGI_FORMAT_R32_UINT;
@@ -613,8 +601,10 @@ namespace Ailu::RHI::DX12
 
     void D3DIndexBuffer::RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res)
     {
-        if (_index_buf && !IsUploadHeapResource(_index_buf.Get()))
-            static_cast<D3DCommandBuffer *>(rhi_cmd)->RequireState(_index_buf, state, sub_res);
+        if (!_index_buf) return;
+        auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
+        if (IsUploadHeapResource(_index_buf.Get())) command->RetainResource(_index_buf.Get());
+        else command->RequireState(_index_buf, state, sub_res);
     }
 
     void D3DIndexBuffer::Name(const String &name)
@@ -627,10 +617,15 @@ namespace Ailu::RHI::DX12
     {
         if (_capacity == new_size || !_is_dynamic)
             return;
+        if (new_size == 0 || new_size > UINT32_MAX / sizeof(u32)) throw std::invalid_argument("Invalid index buffer capacity");
+        const u64 retained_bytes = (std::min)(_mem_size, static_cast<u64>(new_size) * sizeof(u32));
+        Vector<u8> initial_data(static_cast<size_t>(new_size) * sizeof(u32));
+        if (_data) memcpy(initial_data.data(), _data, retained_bytes);
+        _resize_data = std::move(initial_data);
+        _data = _resize_data.data();
         _capacity = new_size;
         _count = std::min<u32>(new_size, _count);
         _mem_size = sizeof(u32) * new_size;
-        _index_buf.Reset();
         Apply();
     }
 //-----------------------------------------------------------------IndexBuffer---------------------------------------------------------------------
@@ -646,8 +641,11 @@ namespace Ailu::RHI::DX12
 
     D3DConstantBuffer::D3DConstantBuffer(u32 size)
     {
-        size = (u32) AlignTo(size, 256);
+        if (size == 0u || size > UINT32_MAX - 255u) throw std::invalid_argument("Invalid constant buffer byte size");
+        _requested_size = size;
+        size = static_cast<u32>(AlignTo(size, 256));
         _alloc = GpuResourceManager::Get()->Allocate(size);
+        if (_alloc._cpu_ptr == nullptr || _alloc._gpu_ptr == 0u) throw std::runtime_error("Constant buffer suballocation failed");
         _mem_size = size;
         _data = reinterpret_cast<u8 *>(_alloc._cpu_ptr);
         _is_ready_for_rendering = true;

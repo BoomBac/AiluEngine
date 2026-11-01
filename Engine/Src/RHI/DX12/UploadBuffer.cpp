@@ -1,14 +1,25 @@
 #include "RHI/DX12/UploadBuffer.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include "RHI/DX12/D3DBufferFactory.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/dxhelper.h"
 #include "pch.h"
+#include <limits>
+#include <stdexcept>
 using namespace Ailu::Render;
 
 namespace Ailu::RHI::DX12
 {
     namespace
     {
+        bool TryAlignUpload(size_t value, size_t alignment, size_t &aligned)
+        {
+            if (alignment == 0u || (alignment & (alignment - 1u)) != 0u || value > std::numeric_limits<size_t>::max() - (alignment - 1u))
+                return false;
+            aligned = (value + alignment - 1u) & ~(alignment - 1u);
+            return true;
+        }
+
         inline void NameAndLogUploadResource(ID3D12Resource* resource, const String& name)
         {
             if (resource == nullptr)
@@ -21,13 +32,17 @@ namespace Ailu::RHI::DX12
 #pragma region UploadBuffer
     UploadBuffer::UploadBuffer(const String &name, u64 page_size) : m_PageSize(page_size)
     {
+        if (page_size == 0u || page_size > std::numeric_limits<size_t>::max()) throw std::invalid_argument("Invalid upload page size");
         _name = name;
         _is_ready_for_rendering = true;
     }
 
     UploadBuffer::Allocation UploadBuffer::Allocate(size_t sizeInBytes, size_t alignment)
     {
-        if (sizeInBytes > m_PageSize)
+        size_t aligned_size = 0u;
+        if (sizeInBytes == 0u || !TryAlignUpload(sizeInBytes, alignment, aligned_size))
+            throw std::invalid_argument("Invalid or overflowing upload size/alignment");
+        if (aligned_size > m_PageSize)
         {
             auto large_page = CreateLargePage(sizeInBytes, alignment);
             Allocation allocation{};
@@ -75,7 +90,8 @@ namespace Ailu::RHI::DX12
     std::shared_ptr<UploadBuffer::Page> UploadBuffer::CreateLargePage(size_t sizeInBytes, size_t alignment)
     {
         std::lock_guard lock(m_PagePoolMutex);
-        const size_t page_size = AlignTo(sizeInBytes, alignment);
+        size_t page_size = 0u;
+        if (!TryAlignUpload(sizeInBytes, alignment, page_size)) throw std::invalid_argument("Upload page alignment overflows");
         auto page = std::make_shared<Page>(std::format("{}_Large_{}", _name, m_LargePagePool.size()), page_size);
         m_LargePagePool.push_back(page);
         return page;
@@ -126,24 +142,18 @@ namespace Ailu::RHI::DX12
     {
 
         auto device = static_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        auto heap_prop = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-        auto buffer = CD3DX12_RESOURCE_DESC::Buffer(m_PageSize);
-        const HRESULT create_resource_hr = device->CreateCommittedResource(
-            &heap_prop,
-            D3D12_HEAP_FLAG_NONE,
-            &buffer,
-            D3D12_RESOURCE_STATE_GENERIC_READ,
-            nullptr,
-            IID_PPV_ARGS(&m_d3d12Resource));
-        if (FAILED(create_resource_hr))
+        const ::Ailu::RHI::BufferDesc desc{m_PageSize, EBufferUsage::kCopySource, EMemoryUsage::kCpuUpload};
+        const auto result = CreateCommittedBuffer(device, desc, m_d3d12Resource.GetAddressOf());
+        if (!result)
         {
             static_cast<D3DContext *>(g_pGfxContext)->ReportDeviceRemoved(
-                create_resource_hr, "ID3D12Device::CreateCommittedResource(UploadBuffer::Page)");
+                result._native_result, "ID3D12Device::CreateCommittedResource(UploadBuffer::Page)");
+            throw std::runtime_error(result._error != nullptr ? result._error : "Upload page allocation failed");
         }
-        ThrowIfFailed(create_resource_hr);
 
         m_GPUPtr = m_d3d12Resource->GetGPUVirtualAddress();
-        m_d3d12Resource->Map(0, nullptr, &m_CPUPtr);
+        const D3D12_RANGE no_read{0u, 0u};
+        ThrowIfFailed(m_d3d12Resource->Map(0, &no_read, &m_CPUPtr));
         NameAndLogUploadResource(m_d3d12Resource.Get(), name);
     }
     UploadBuffer::Page::~Page()
@@ -154,10 +164,10 @@ namespace Ailu::RHI::DX12
     }
     bool UploadBuffer::Page::HasSpace(size_t sizeInBytes, size_t alignment) const
     {
-        size_t alignedSize = AlignTo(sizeInBytes, alignment);
-        size_t alignedOffset = AlignTo(m_Offset.load(std::memory_order_acquire), alignment);
-
-        return alignedOffset + alignedSize <= m_PageSize;
+        size_t aligned_size = 0u, aligned_offset = 0u;
+        return TryAlignUpload(sizeInBytes, alignment, aligned_size) &&
+               TryAlignUpload(m_Offset.load(std::memory_order_acquire), alignment, aligned_offset) && aligned_offset <= UINT32_MAX &&
+               aligned_offset <= m_PageSize && aligned_size <= m_PageSize - aligned_offset;
     }
     bool UploadBuffer::Page::Allocate(size_t size_in_bytes, size_t alignment, Allocation &allocation)
     {
@@ -172,8 +182,8 @@ namespace Ailu::RHI::DX12
         bool allocated = false;
         for (u32 retry = 0u; retry < kMaxCompareExchangeRetries; ++retry)
         {
-            alignedOffset = AlignTo(alignedOffset, alignment);
-            if (alignedOffset + alignedSize > m_PageSize)
+            if (!TryAlignUpload(alignedOffset, alignment, alignedOffset) || alignedOffset > UINT32_MAX ||
+                alignedOffset > m_PageSize || alignedSize > m_PageSize - alignedOffset)
                 return false;
             if (m_Offset.compare_exchange_strong(alignedOffset, alignedOffset + alignedSize,
                                                  std::memory_order_acq_rel, std::memory_order_relaxed))
@@ -189,7 +199,7 @@ namespace Ailu::RHI::DX12
         allocation.CPU = static_cast<u8 *>(m_CPUPtr) + alignedOffset;
         allocation.GPU = m_GPUPtr + alignedOffset;
         allocation._size = alignedSize;
-        allocation._offset = (u32)alignedOffset;
+        allocation._offset = static_cast<u32>(alignedOffset);
         allocation._page_res = m_d3d12Resource.Get();
         return true;
     }
@@ -202,37 +212,40 @@ namespace Ailu::RHI::DX12
 #pragma region ReadbackBufferPool
     ReadbackBufferPool::ReadbackBufferPool(ID3D12Device *device) : _device(device) ,_total_used(0u){}
 
-    ComPtr<ID3D12Resource> ReadbackBufferPool::Acquire(u64 size, u64 current_frame)
+    ReadbackBufferPool::Lease ReadbackBufferPool::Acquire(u64 size, u64 current_frame)
     {
+        if (size == 0u)
+            throw std::invalid_argument("Readback buffer size must be nonzero");
         std::unique_lock lock(_mutex);
-        size = AlignTo(size, size);
+        auto lease = std::make_shared<char>();
         for (auto &buf: _buffers)
         {
-            if (buf._size >= size && (current_frame - buf._last_used_frame) > kMaxStaleFrameCount)
+            if (buf._size >= size && buf._lease.expired())
             {
                 buf._last_used_frame = current_frame;
-                return buf._resource;
+                buf._lease = lease;
+                return {buf._resource, std::move(lease)};
             }
         }
-        CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_READBACK);
-        CD3DX12_RESOURCE_DESC res_desc = CD3DX12_RESOURCE_DESC::Buffer(size);
         ComPtr<ID3D12Resource> resource;
-        _device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &res_desc,
-                                         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                         IID_PPV_ARGS(resource.GetAddressOf()));
+        const ::Ailu::RHI::BufferDesc desc{size, EBufferUsage::kCopyDestination, EMemoryUsage::kCpuReadback};
+        const auto result = CreateCommittedBuffer(_device, desc, resource.GetAddressOf());
+        if (!result) throw std::runtime_error(result._error != nullptr ? result._error : "Readback buffer allocation failed");
         NameAndLogUploadResource(resource.Get(), std::format("ReadbackBuffer_{}", _buffers.size()));
         _total_used += size;
-        _buffers.push_back({resource, size, current_frame});
-        return resource;
+        _buffers.push_back({resource, size, current_frame, lease});
+        return {resource, std::move(lease)};
     }
 
     void ReadbackBufferPool::Tick(u64 current_frame)
     {
+        std::lock_guard lock(_mutex);
         if (_total_used > kMaxStaleBufferSize)
         {
             u64 old_size = _buffers.size(),old_data_size = _total_used;
             std::erase_if(_buffers, [this,current_frame](const Buffer &buf) {
-                bool should_release = (current_frame - buf._last_used_frame) > kMaxStaleFrameCount;
+                bool should_release = buf._lease.expired() && current_frame >= buf._last_used_frame &&
+                                      (current_frame - buf._last_used_frame) > kMaxStaleFrameCount;
                 if (should_release)
                     _total_used -= buf._size;
                 return should_release;
