@@ -566,6 +566,15 @@ ailu_configure_test_target(GfxCommandLifetimeSmoke)
 add_test(NAME GfxCommandLifetimeSmoke COMMAND GfxCommandLifetimeSmoke)
 add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
 add_executable(RhiValidation RhiValidation.cpp

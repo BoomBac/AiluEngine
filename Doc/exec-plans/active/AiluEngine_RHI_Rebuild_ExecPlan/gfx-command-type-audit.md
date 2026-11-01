@@ -9,7 +9,7 @@
 - `CommandPool::Alloc<T>` 每次从原始payload placement-new一个对象；`DeAlloc` 通过类型switch完成具体析构后归还原始storage。生产代码没有调用命令级 `Reset`，本阶段已删除19个未用Reset及 `SafeResetCommand`，不引入替代Reset体系。
 - 修改前 `GfxCommandTypeName` / `DestroyCommand` 均遗漏 `kBuildAS`、`kDispatchRays`；两者现已补齐。`kCount` 为测试覆盖哨兵，不是可提交命令。
 - 每个类型均被 `kCommandPayloadSize` / `kCommandPayloadAlign` 的最大值计算覆盖；构造期断言比较真实 `_storage` 大小及payload alignment，不将metadata空间误作可用storage。
-- 下表 `C/D` 表示源结构对应的 `is_trivially_copyable` / `is_trivially_destructible`。所有类型通过用户提供的 `TypedGfxCommand` 构造函数初始化type，均不属于trivially-default-constructible。实际size/alignment/traits由CPU smoke逐类输出，运行结果尚待总体验证记录。
+- 下表 `C/D` 表示源结构对应的 `is_trivially_copyable` / `is_trivially_destructible`。所有类型通过用户提供的 `TypedGfxCommand` 构造函数初始化type，均不属于trivially-default-constructible。实际size/alignment/traits由cpu-smoke-acceptance.log逐类输出，最终验收记录见progress.md。
 
 ## Relevant Files / Type Matrix
 
@@ -50,7 +50,7 @@ Debug-only计数记录acquire、construct、destruct、release、构造异常、
 
 ## Validation / Current Milestone / Progress
 
-- 当前仅M4，未验收。
+- 本附件只描述M4；阶段已验收，最终结果以progress.md及validation-summary.json为准。
 - `Test/CheckGfxCommandCoverage.ps1` 静态核对19个enum、具体类型、精确Name和精确析构表达式；本次源码检查PASS，不能替代编译或运行验收。新增枚举时，CPU smoke tuple数量及顺序的static_assert也强制补齐矩阵。
 - `Test/GfxCommandLifetimeSmoke.cpp` 无参数：逐类同槽构造/销毁及pool roundtrip；function取消/立即重复归还；UploadParams派生析构；构造失败slot回收；1000次Vector扩容及回调释放；BuildAS/DispatchRays各10000次；8线程同时占用7200个slot强制增长；空池Shutdown与reinitialize。
 - 构造异常fixture的派生CommandCustom构造函数始终throw，不会将未登记的成功派生对象交给Destroy switch。
@@ -65,4 +65,4 @@ Debug-only计数记录acquire、construct、destruct、release、构造异常、
 
 ## Outcomes / Resume Protocol
 
-审计与实现已形成，尚待M4统一编译、CPU/GPU测试和回归验收。恢复仍按README → progress → M4及本附件，保留单Milestone边界。
+审计与实现已形成；完整Debug、CPU/GPU及回归证据已经记录，M4 PASSED（性能D036延期）。恢复仍按README → progress → M4及本附件，保留单Milestone边界。

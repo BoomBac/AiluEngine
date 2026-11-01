@@ -42,6 +42,9 @@ local-memory usage/budget. GPU timestamps measure queue elapsed time, including 
 The probe adds timestamp submissions and a per-frame readback wait, so these are controlled Debug baselines rather
 than ordinary asynchronous Editor FPS measurements. Golden captures run after measured frames. Statistics-off mode
 leaves unavailable aggregate fields empty. The probe must be destroyed before the context and descriptor allocator.
+Debug CommandPool lifecycle counters are always collected, including when the context/descriptor statistics are disabled. They count packet acquisitions,
+construction/destruction, live/peak packets and payload capacity; they do not count every process heap allocation. Exact totals require quiescent producers and
+consumers. Their per-frame snapshots are observations, not synchronization, and the probe takes them outside its measured CPU scope.
 
 ## PSO canonical description
 
@@ -395,7 +398,8 @@ An explicit array subresource binding retains its single-layer/mip view; UAV sel
 ## Change checklist
 
 Frontend CommandBuffer owns each placement-constructed packet until TakeCommands moves the packet list into a worker group. It may record new packets after that
-transfer; overlapping mutation/submission on the same frontend is unsupported and rejected in Debug. Cancellation and frontend destruction dispatch each concrete
+transfer; overlapping operations on the same frontend are unsupported. Debug guards reject overlapping mutations and protect the synchronous packet traversal.
+Cancellation and frontend destruction dispatch each concrete
 packet destructor before returning its raw payload. Packet objects have no byte-reset operation. Material binding frame data remains borrowed from the existing
 frame slot, so record jobs must join before that slot is reused.
 Immediate synchronous processing borrows the frontend packet list and holds the same Debug mutation guard throughout its traversal.

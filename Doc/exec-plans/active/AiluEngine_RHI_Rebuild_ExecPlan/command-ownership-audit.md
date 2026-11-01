@@ -23,8 +23,8 @@
 1. `CommandBuffer::Impl` 原为默认析构，独立 frontend 未提交即析构时不会归还 `_commands` 中的 packets。
 2. `JobSystem::Wait(handle)` 只轮询 ready，不读取 promise 中保存的异常；Worker 原可能把失败录制当成完成并提交。
 3. 原 `CompleteJob` 先由 `OnComplete` 发布 promise，再由 JobPool 归还时清理 `_function`。
-   等待方可先看到 ready，而 `_function` 捕获的 CommandGroup 尚未析构。这是 shutdown 残留 group 的具体竞态来源；
-   不能只在 late destructor 检查 pool 指针来掩盖它，也不能据源码修复就宣称旧 OIDN 场景已实际复测通过。
+   等待方可先看到 ready，而 `_function` 捕获的 CommandGroup 尚未析构。这是一条可以导致 shutdown 时 group 晚释放的实际竞态；
+   不能据此认定历史 OIDN 崩溃一定来自同一条竞态，也不能只在 late destructor 检查 pool 指针来掩盖它。旧 OIDN 入口的实际复测范围以 progress 为准。
 4. 原 `ReleaseTrackedResources` 只有 descriptor 部分检查 IsReady，state tracker、barrier 与 pipeline 引用仍可提前释放。
 5. 临时 RT lease 原在提交回调归还，group/native 取消路径缺少对应归还。
 

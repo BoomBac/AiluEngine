@@ -1,13 +1,13 @@
 # AiluEngine RHI 全面重构 — Progress / Resume State
 
-> **计划状态**：IN_PROGRESS · **M0–M3**：PASSED · **当前阶段**：M3 / PASSED · **下一阶段**：M4 / TODO（未启动）
+> **计划状态**：IN_PROGRESS · **M0–M4**：PASSED · **当前阶段**：M4 / PASSED · **下一阶段**：M5 / TODO（未启动）
 
 ## Current Milestone
 
-- Milestone：`M3 — Queue State Lifetime & Submission Cost`；M2按D031关闭，不重开其已接受延期的性能问题。
-- Current Subtask：T3.1–T3.4实现、Debug、适用功能与全部采样已完成；原性能比较11项FAIL按用户D036全局决定延期，M3验收关闭。本轮仅更新文档，不开始M4。
-- Implementation Commit/Branch：退役 A=`507ec1b1`，Overlay/失败停止 B=`418fbeb9` / `master`；起点 `f86214d5`，初始主工作树干净。`git status --short --ignore-submodules=all`避开DirectXTex权限限制。
-- Status：`PASSED（功能与Submit通过；性能问题按D036统一后续处理）`。D036适用于当前及后续全部阶段，不再逐阶段申请性能延期；原阈值与实测FAIL保留。profiler ON，只Debug。证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M3/2026-11-01/`。
+- Milestone：`M4 — Command Packet Type Safety & Submission Ownership`；本轮只实施M4，M0–M3保持已验收。
+- Current Subtask：T4.1–T4.4实现与验收全部关闭；M4 PASSED，性能按D036统一延期。M5保持TODO，本轮不实施下一阶段。
+- Implementation Commit/Branch：实现 `1acbeba3` / `master`，起点 `4497a2b9ea42cafefb159ceaf25e0721a49a9b06`；末尾仅补分析器缓存隔离、CPU smoke DLL复制及验收文档，C++ Engine二进制未改变。
+- Status：`PASSED（功能、完整Debug与回归通过；性能按D036延期）`。profiler ON，只Debug；证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M4/2026-11-01/`，汇总 `validation-summary.json`。
 
 ## Progress
 
@@ -17,7 +17,7 @@
 | M1 Descriptor lifetime | PASSED | 功能/模型/核心GBV、完整Debug、16轮运行/图像及8轮前台通过；9文件恢复；用户接受剩余性能延期（D027），原FAIL保留，profiler保持ON | `d872917e`、`1253e555`、`e7daecd3` |
 | M2 Barrier correctness | PASSED | 功能/Debug/GBV/16轮运行图像与恢复通过；用户接受性能延期（D031），原12项FAIL及遗留问题保留 | `5d5353ab` |
 | M3 State lifetime / submit | PASSED | 100k有界、20项功能/Debug、16轮运行图像、32项Submit及实际DXR/多线程通过；原性能11项FAIL按D036全局规则延期 | `507ec1b1`、`418fbeb9`；验证 `4c370dc3` |
-| M4 Packet safety | TODO | `CMD-*` | — |
+| M4 Packet safety | PASSED | 19类/CPU、25项功能、16轮运行图像、真实DXR/RenderThread与9文件恢复通过；性能12项FAIL按D036延期 | `1acbeba3` |
 | M5 Common types / format | TODO | `FMT-*` | — |
 | M6 Sampler | TODO | `SMP-*` | — |
 | M7 Texture | TODO | `TEX-*` | — |
@@ -30,7 +30,14 @@
 | M14 RG & assets | TODO | `RG-*` | — |
 | M15 Closure | TODO | `FINAL-*` | — |
 
-## Current Milestone Checklist
+## Current Milestone Checklist (M4)
+
+- [x] T4.1：19种命令矩阵、Name/Destroy补全；静态RED/GREEN及CPU构析通过，见gfx-command-type-audit.md。
+- [x] T4.2：未使用Reset全部删除；28478次构析、7200峰值并发/扩容、1次构造异常与1次重复归还通过，live=0。
+- [x] T4.3：最终CMD-WORKER Debug/GBV、CMD-POSTSUBMIT及CMD-RESIZE-STOP Debug/GBV均runtime/analysis=0；自动capture取消/同步借用拒绝与恢复通过。
+- [x] T4.4：完整Debug、25项功能、16轮正式运行/黄金图、12帧实际DXR/Compute及恢复通过；录制/分配统计与原阈值比较已记录，12项性能FAIL按D036延期。
+
+### M3 Checklist（已关闭）
 
 - [x] T3.1：Native生命周期与锁序审计；修改前BASE-07增长曲线。
 - [x] T3.2：Native销毁事件 + Fence收集；LIFE-01~05最终独立通过，22项ST/BASE-01 GBV回归通过；checkpoint A（本次提交）。
@@ -67,7 +74,57 @@
 - Resize/Readback：`ResizeSwapChain` → 帧边界 `ApplyPendingSwapChainResizes` → 核对原生 backbuffer 尺寸；`ImageCaptureService` 逐帧 DDS + 独立 Python 全像素 oracle。
 - 运行入口：`Test/RunRhiValidation.ps1`，参数 `-Executable ... -OutputDirectory <fresh F: dir> -Case RG-UAV|RESIZE-CHURN|FRAME-POOL -Seed 17 -Iterations N [-EnableGBV]`；后接 `python Test/AnalyzeRhiValidation.py <output>`。当前只覆盖单线程录制，不据此宣称异步/多 List/Descriptor 在途验收完成。
 
+### M4 最终验收与性能（D038 / D036）
+
+M4 PASSED；M5保持TODO。`validation-summary.json` 是本阶段汇总，完整实现与ownership审计见 `gfx-command-type-audit.md`、`command-ownership-audit.md`。
+
+- 最终完整 `cmake --build --preset build-debug` 退出0（`build-debug-delivery.log`）；定向targets、末尾独立smoke运行与Python路由复核均通过。只Debug，profiler保持ON；未执行Release或ASan，不将Debug计数/GBV冒充ASan覆盖。
+- `formal/formal-performance-suite.json`：Empty/3D/Compute/Resize各3轮统计ON+1轮运行时NoStatistics，共16/16运行与独立图像分析通过；Editor预热120/采样120，Compute/Resize预热30/采样120，分辨率/seed17及M0协议保持。
+- 四组所有native黄金图均与冻结M0字节哈希相同；8次Editor前台/截图检查通过。实际复核Empty与9网格3D截图并对照M3，未见本阶段图像回归。capture transport、像素分析与截图复核分别记录，不宣称新增原生输入/DPI/所有Editor UI验收。
+- `editor-runtime/dxr-state-session`：实际RenderThread开启、9个mesh/11实体，精确DXR→Compute→DXR pass各4帧，共12个原生浮点帧均finite/nonblank；每组engine_frame steps=[1,1,1]。另有6个Debug GI/FinalBlit PNG，已复核三种模式的几何、天空和显示结果；随机采样图不作逐位golden。Node/Editor退出0，无强停，设置/相机及12项source/runtime配置恢复。
+- `recording-pool-comparison.json`：下表为native recording CPU毫秒。after是3轮p50/p95各自的中位数；Editor before来自M3三轮，Compute/Resize before来自本阶段保存旧DLL的单轮。无新阈值，也不把顺序差异直接归因于M4。
+
+| 场景 | Native p50 before→after (ms) | Native p95 before→after (ms) | packet acquire/frame中位数 | packet peak |
+| --- | --- | --- | --- | --- |
+| Empty Editor | 3.20155 → 3.30030 | 3.35894 → 3.52861 | 289 | 594 |
+| 3D | 3.94695 → 3.98425 | 4.11483 → 4.17958 | 342 | 619 |
+| Compute 65 pass | 3.36945 → 3.42240 | 4.23742 → 3.98445 | 391 | 457 |
+| Resize 65 pass | 4.13085 → 3.47730 | 4.72377 → 4.09501 | 391 | 457 |
+
+- 各轮post-warmup packet live=0、capacity=5000、payload增长=0；acquire为逻辑packet分配，capacity为raw payload槽，不代表全进程malloc。旧DLL没有packet专用计数，不伪造before计数为0。NoStatistics只关闭Context/descriptor聚合，Debug packet诊断仍启用。
+- 原冻结比较退出1，完整结果 `formal/performance-comparison.json/.csv` 仍FAIL：Empty/3D descriptor CPU=0.12895/0.14165ms，上界0.08825/0.09000；另10项RSS/peak/private超界。总CPU/GPU queue及其余已冻结项没有新增FAIL。按D036延期，不改阈值、不宣称性能已修复；预热首帧约72s/60s的异常也单独留待调查。
+- 采样前后同一Unity进程存在，未操作用户应用，没有逐帧竞争GPU负载记录或随机化A/B；不把RSS/private差异全部归为驱动或本次改动。历史Type/Material allocator警告保留，packet/state有界不证明全引擎无泄漏。
+- `final-restoration-check.json` 九文件哈希精确一致，`final-runtime-state.json` 无本次遗留进程，`final-profiler-state.txt` 为ON。末尾分析器禁止checkout字节码写入，本轮新pyc移至F盘python-cache；smoke target自行复制所需DLL并直接运行通过，Engine SHA256仍为D40FE726…C438DA0。
+
+### M4 最终功能矩阵（实现1acbeba3）
+
+- `build-tests-acceptance.log`、`build-debug-acceptance.log`：定向targets及完整Debug均退出0；profiler ON，未运行Release。
+- `cpu-smoke-acceptance.log`、`jobgroup-smoke-acceptance.log`：最终Engine二进制复测退出0；pool构析28478/28478、acquire/release28479/28479、live0、peak7200/capacity7304；JobGroup guarded 10000次正常退出。
+- `acceptance-functional-suite.json`：25/25 runtime=0且analysis=0；含CMD-WORKER Debug/GBV、CMD-POSTSUBMIT GBV、CMD-RESIZE-STOP Debug/GBV，及Overlay、提交故障、完整状态正确性、100k Debug + 10k GBV生命周期、BASE01–03、RG/UAV/Import、Resize、FramePool、DESC四项与3轮BASE07。
+- CMD：每个CMD-WORKER运行3轮，串行与反序完成的并行录制依序提交，Python各检查1344原始GPU字；Stop每轮6在读+2排队owner精确销毁，未提交批次异常不增加Fence且可重试。真实capture自动取消为Idle并可重新capture，同步借用中Clear拒绝后恢复，各1次探针析构。
+- 组合Resize/Stop：Debug/GBV各3轮，在旧backbuffer真实GPU in-flight时Stop取消6在读+1排队packet，native引用在未完成Fence前保留，pending Resize等待完成后更新尺寸；各14430旧backbuffer半浮点像素由独立Python检查。
+- 100k结束state_entries/resident=2、pending=0、retired=100000；该结果只证明本阶段状态表及事件有界，不证明全进程无泄漏。
+- `analysis-controls.json`：GPU链字、capture stale writer、同步借用拒绝、postsubmit callback计数及Resize像素五项篡改副本均退出1，原有效样本不改动。
+- `oidn-shutdown/run-summary.json`：旧OidnGpuRenderGraphSmoke退出2（Unsupported），无强制停止/崩溃、保护文件恢复；不再复现M0的late CommandGroup→已释放CommandPool崩溃。仅证明当前未配置GPU denoiser的正常退出路径，GPU denoising功能仍Not Configured。
+- 全部最终GPU结果的Engine SHA256为`D40FE726A164E616CA265D8E75D6D3F17B04CC7EF86D327CEB016E9F8C438DA0`；第一批run-summary的GitSHA仍为4497a2b9（当时dirty实现），随后固定为1acbeba3。`implementation-manifest.json`和runtime binary-manifest对应实际源码/二进制，不能仅以旧GitSHA否认这些运行使用新DLL。
+
+### M4 实施过程 / 初轮证据（保留历史）
+
+- 最终源码审查又确认两项门禁并修复：失败FrameDebugger session原未被生产清理（中间fixture手动Finalize掩盖）；同步GetCommands借用遍历未持mutation scope。现使用原CancelCapture在join后exchange/delete失败session，不发布坏Ready；同步私有helper持完整scope。fixture移除人工Finalize、验证自动Idle/新capture恢复，并在同步callback阻塞时验证Clear被拒绝。完整最终build/运行证据尚待补齐。
+- 中间矩阵已有CMD Debug/GBV、postsubmit、Overlay Debug/GBV、submit故障6项runtime/analysis通过；为验收上述最终修复已停止中间suite，未完成state-gbv仅保留中断产物，不计通过。最终重新用acceptance-*新目录，旧final-*不覆盖。
+
+- `build-debug-01.log`、`build-tests-02.log`、`build-debug-final.log`：完整Debug及定向targets通过；后续仅修测试的非法前置条件，RhiValidation正在补编。
+- `command-coverage-red.log`：基线4497a2b9的实际GfxCommand头/源在静态检查退出1（缺BuildAS分派）；当前19项精确Name/具体析构检查退出0。未宣称原Reset路径已运行复现UB。
+- `cpu-smoke-final.log`：退出0，construct/destruct=28478，acquire/release=28479（含1次throw），live=0，peak=7200，capacity=7304；function/UploadParams/Vector/String实际持有非空状态，DXR两类各10000循环。
+- `jobgroup-smoke-final.log`：guarded 10000次退出0；JobGroup保证未改变，不据此升级其captured state契约。
+- 初轮失败均保留：CPU smoke 0xC0000005因测试未Init LogMgr；JobGroup smoke 0x80000003因测试未Init TimeMgr而profiler ON；均补测试初始化后通过。`cmd-first/crash.log`为测试恢复时在空packet列表调用SetViewport，违反现有前置条件，改为RecordNativeCallback后Clear；并发拒绝已成功，未顺手改viewport业务。本阶段仍等待最终CMD/回归/正常退出。
+- 修改前隔离原DLL的Compute/Resize各30预热+120样本及黄金图分析通过；`baseline-runtime/binary-manifest.json`记录二进制身份，不用当前版本冒充before。
+
 ## Decision Log
+
+- D038（M4，2026-11-01）：功能/ownership门禁、完整Debug、25项矩阵、16轮正式运行/图像、真实DXR/RenderThread及恢复全部通过，M4标记PASSED。12项原冻结性能FAIL与首帧长耗时按既有D036延期，未新增正确性豁免；仅关闭M4，M5未启动。
+
+- D037（M4，2026-11-01）：本轮按用户指令仅实施M4，允许子代理分担packet/pool、Worker ownership和GPU验证，统一集成。保留placement-new/具体析构和现有双级录制；删除无调用Reset，不引入variant/虚命令层。WaitHandle完成包含callable捕获释放，Worker join全批后读取异常；所有list先发布Fence再执行提交回调。D036继续适用，只Debug、profiler ON。
 
 - D036（全局，2026-11-01）：用户明确要求“性能问题不阻塞后续，这个写入文档中，后续阶段也适用，之后统一处理”。本RHI重构计划当前及后续所有Milestone（包括最终收尾）统一执行：性能问题不阻塞阶段验收或推进，之后集中优化/调查，无需逐阶段再次申请延期；仍按要求测量、保留M0冻结阈值、实测PASS/FAIL及环境限制，并汇总Known Follow-ups。CPU/GPU耗时、descriptor CPU和进程RSS/peak/private指标适用；已确认的泄漏、无界生命周期增长、Fence/ownership错误、功能/构建/回归失败仍阻塞。此决定取代D035的性能阻塞和D027/D031仅限单阶段的适用范围；M3功能验收证据齐全，标记PASSED，T3.4关闭，本轮不实施M4。
 
@@ -399,6 +456,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Blockers
 
+- **M4无剩余正确性/功能/构建阻塞**：完整Debug、CPU/25项功能、16轮运行图像、真实DXR/RenderThread及恢复均通过；性能12项FAIL及预热长帧按D036延期。M4 PASSED，M5未启动。以下M0–M3条目为历史关闭记录。
+
 - **M3无剩余阶段阻塞**：实现、完整Debug、20项功能矩阵、16轮运行/图像、32项Submit及真实DXR/多线程与恢复已通过；原冻结比较11项FAIL按D036全局规则延期，明确数值仍见 `formal/performance-comparison.json/.csv`。M3已PASSED，M4保持TODO、未启动；后续纯性能问题同样不阻塞推进。
 
 - M2无剩余阶段阻塞：用户按D031明确接受性能问题延期，阶段PASSED。原冻结比较仍12项FAIL，Resize尾部与环境限制未解决，作为Known Follow-ups保留；这不是性能门禁实测通过，不开始M3。
@@ -412,10 +471,10 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. 停在M3 PASSED：T3.1–T3.4已关闭，M4保持TODO，本轮不实施下一阶段。
-2. 下一次实施指令从README→本progress→M4文件及其明确依赖恢复，只执行M4；profiler ON，只Debug，全部测试产物留在F盘。
-3. D036对后续所有阶段持续有效：性能问题记录后统一处理，不要求再次批准，也不因原性能FAIL重开已验收阶段；功能、正确性、构建和回归仍按各阶段验收。
-4. 后续统一性能优化/调查从各阶段正式证据和下方Known Follow-ups恢复，保持原M0阈值、lifetime/Barrier正确性与采样协议。没有新的生产修改或失败，不重复已通过的20项GPU矩阵。
+1. 停在M4 PASSED，M5保持TODO；本轮不实施下一阶段，不把整个M0–M15计划移入completed。
+2. 下一次实施从README→本progress→M5文件及其明确依赖恢复，只执行M5；先沿源码审查公共类型/format的实际接缝。
+3. 后续统一性能优化从各阶段原始证据和Known Follow-ups恢复；保留原M0阈值、实测FAIL、冷启动异常及环境限制，D036持续有效。
+4. 没有新生产修改或失败，不重复已通过的M4矩阵。profiler ON、只Debug、测试产物F盘。
 
 ### M0 replay（已关闭阶段的历史依据）
 
@@ -424,6 +483,13 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 3. M1 输入为下方 Known Follow-ups、`m0-baseline-tests.md` 的 M0-G 调用链/线程审查与 `remaining/descriptor-callers.csv`。不得将 EXPECTED_FAIL 冒充 M1/M2 已通过。
 
 ## Known Follow-ups
+
+- M4延期的原冻结性能（D036）：2项descriptor CPU+10项进程内存仍FAIL，实际数值/原界见formal/performance-comparison.json/.csv；native/RG录制前后对照、每帧packet计数与容量见recording-pool-comparison.json。未宣称这些差异已优化或全进程无泄漏。
+
+- M4冷启动/PSO性能（D036）：formal Empty前两轮首个warmup CPU/native-record为72.336/60.340s与72.065/60.072s，M3同字段首row约1.350/.155s。稳态与黄金图通过；240行validation_errors=0、packet_live=0，PSO completed255/failed0/canceled0，未发现60s timeout或ownership错误。native录制包含PSO等待，但首帧细Profiler未留存（profile.csv从120开始），根因未定；cache seed/driver内部缓存状态未受控，不归因于M4也不排除M4。独立的RayTraceGI初始化M3已55.929s、M4约62s，不能混作首帧内60s的解释。保存首行与原日志，之后统一调查，不把预热剔除写成冷启动已解决。
+
+- M4极端OOM边界：pool增长/归还仍使用deque-backed ParallelQueue，队列分配失败可能暂时损失可用slot，析构期间OOM可终止进程；storage仍由_owned_payloads持有。当前明确constructor-throw用例通过，不等同于任意进程OOM无损恢复；这是原有边界，本轮不新增通用OOM分配器。
+- M4测试发现的旧前置条件：CommandBuffer::SetViewport假设命令列表已有相应SetTarget，在空列表调用会触发Debug CRT back()断言。fixture已遵守前置条件；未改变viewport业务语义，保留供独立API检查。
 
 - 全局性能待办（D036）：M1/M2/M3及后续阶段性能问题统一在此记录，之后集中优化/调查，不阻塞阶段验收或后续推进；原阈值、实测FAIL和环境限制持续保留。
 - M3接受延期的CPU性能项（D036）：Empty/3D descriptor CPU三轮p50中位数0.12385/0.13745ms，原上界0.08825/0.09000；仍FAIL。M3没有改Descriptor owner/claim算法，延期不代表成本已修复；后续优化须保留M1安全协议。
@@ -446,6 +512,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
+**M4 PASSED（D038 / D036）**：实现1acbeba3，19类构析/Reset安全、Worker异常/Stop、同步借用与FrameDebugger自动取消已闭环。完整Debug、25项功能矩阵、16轮正式运行/黄金图、实际DXR/Compute 12帧及9文件恢复通过；原性能12项FAIL与首帧长耗时延期，不宣称已修复，未进入M5。验证/关闭及测试缓存隔离随本次收尾提交保存。以下M0–M3为已关闭历史。
+
 **M3 PASSED（D036）**：退役A=`507ec1b1`，Overlay B=`418fbeb9`，最终验证记录=`4c370dc3`。100k有界、20项功能、完整Debug、正式16轮运行/图像、32项Submit、真实RenderThread/DXR切换及恢复均通过。原完整性能比较仍11项FAIL（2项descriptor CPU+9项进程内存），按用户全局决定延期统一处理，不改阈值、不宣称已修复。T3.4及阶段验收关闭，M4未启动。M2历史结果如下。
 
 **M2 PASSED（D031）**：实现 `5d5353ab` 修复Queue读兼容缩窄和Barrier批处理顺序，保留Local兼容读与现有ownership/threading/ID协议。完整Debug、22项ST/GBV检查、六组回归、36帧RG像素、16轮正式运行/黄金图、8轮Editor前台/截图、9文件精确恢复通过。用户明确接受性能延期，阶段验收关闭；原性能比较仍12项FAIL，Resize尾部及环境可比性问题保留，未改阈值，不宣称已修复。没有实施M3。
@@ -467,4 +535,8 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-读取README→本progress确认M3已PASSED（D036）、M4尚未启动；下一次实施指令再读取M4及其明确依赖，只执行一个Milestone。D036适用于后续全部阶段，纯性能问题不阻塞验收或推进，之后统一处理，无需重复批准；功能和正确性证据仍须齐全。M3 checkpoint A=`507ec1b1`，B=`418fbeb9`，验证=`4c370dc3`；32项Submit PASS与原全局11项FAIL分别保留。formal-suite-v2.log / final-functional-suite.json / submit-performance-comparison.json / editor-runtime/dxr-state-session/numeric_analysis.json为最终证据，原无效首轮/GBV失败均保留。没有新的生产改动或失败，不重跑已通过矩阵。profiler ON，只Debug，源码/证据高于早期聊天摘要。
+读取README→本progress确认M4已PASSED（实现1acbeba3，D038/D036）、M5尚未启动。下一次实施指令再读取M5及其明确依赖，只执行一个Milestone。
+当前M4证据根F:/AiluEngine/TestArtifacts/RHI_Rebuild/M4/2026-11-01/；validation-summary.json、acceptance-functional-suite.json、formal/performance-comparison.json/.csv、recording-pool-comparison.json、editor-runtime/dxr-state-session/numeric_analysis.json为最终依据。
+初轮CPU/JobGroup初始化错误、cmd-first的测试前置条件失败、停止的final-*中间矩阵和5项篡改控制均保留，不混作最终失败或覆盖原始证据。
+源码C++ Engine二进制D40FE726A164E616CA265D8E75D6D3F17B04CC7EF86D327CEB016E9F8C438DA0与实际运行一致；末尾仅收尾测试缓存/DLL复制和文档，完整build-debug-delivery及最小复核已通过。
+profiler ON，只Debug，源文件/配置恢复与无本次遗留进程已验证。D036适用于后续全部阶段，纯性能FAIL统一后续处理，不要求重复批准；功能、所有权、Fence、资源泄漏与无界增长仍是正确性门禁。没有新修改/失败不重跑本阶段全部测试。

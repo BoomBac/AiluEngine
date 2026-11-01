@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 import math
 
+# Keep task artifacts out of the checkout when dispatching to case-specific analyzers.
+sys.dont_write_bytecode = True
+
 
 def AnalyzeBaseline(directory, result):
     case = result["case_id"]

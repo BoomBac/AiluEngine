@@ -2,7 +2,7 @@
 
 # M4 — Command Packet Type Safety & Submission Ownership
 
-**Status:** TODO　**Prerequisite:** M3 PASSED　**Exit gate:** GfxCommand 构造/Reset/销毁有严格类型安全，Frontend → Recorder → Queue 的所有权可证明。
+**Status:** PASSED（D038；性能按README D036延期）　**Prerequisite:** M3 PASSED　**Exit gate:** GfxCommand 构造/Reset/销毁有严格类型安全，Frontend → Recorder → Queue 的所有权可证明。
 
 ## Purpose
 
@@ -16,7 +16,7 @@
 
 - 不用巨型 std::variant 或虚函数命令层全面替代当前 Packet 架构。
 - 不改变 DrawMesh/Dispatch 等公共渲染调用方式，不删除 RenderGraph CommandBuffer。
-- 不做大规模渲染线程调度器重写；不与 M5 Context 拆分同时进行。
+- 不做大规模渲染线程调度器重写；不与 M13 Context 拆分（旧计划 M5）同时进行。
 
 ## Architecture Constraints
 
@@ -205,26 +205,26 @@ Frontend Thread: CommandBuffer::Impl 录制并拥有 GfxCommand*
 - **Commit A：** 对照 enum、`GfxCommandTypeName`、`DestroyCommand`、`kCommandPayloadSize/Align` 和 Alloc sites，补齐 `kBuildAS`/`kDispatchRays`，加入 CMD-01/05/06。
 - **Commit B：** 删除不安全 `SafeResetCommand` 或替换真实调用者；CMD-02/03/04 通过，禁止新增泛型 `memset` 重置。
 - **Commit C：** 只对通过审计确认的 Worker/Pool 生命周期薄弱点做最小修改；CMD-07/08/09 + M1 Descriptor/GPU Resource 回归通过。
-- **T4.4（Final）：** 对比前后 CPU recording p50/p95、pool blocks peak、每帧分配次数；Debug/Release 全量编译及 CMD-01~09、M1/M2/M3 回归全部通过；若额外 diagnostics 影响性能，使用 Test-only 条件编译而不是删除正确性断言。
+- **T4.4（Final）：** 对比前后 CPU recording p50/p95、pool blocks peak、每帧分配次数；Debug 全量编译（README第13条优先，只Debug）及 CMD-01~09、M1/M2/M3 回归全部通过；若额外 diagnostics 影响性能，使用 Test-only 条件编译而不是删除正确性断言。
 
 阻塞条件：任何命令类型 ownership 不明、析构遗漏导致非平凡对象残留、或者回调从提交误当完成，均不可将 M4 标记 PASSED。
 
 
 ## Acceptance Criteria
 
-- [ ] 非平凡命令类型不再使用 `memset` 风格 Reset；所有活跃 Packet 的 ctor/dtor 对称。
-- [ ] `kBuildAS`、`kDispatchRays` 的 `DestroyCommand` 与 `GfxCommandTypeName` 分支已补全并通过针对性测试；Command 类型表、Destroy 分支、Pool 使用路径完整覆盖。
-- [ ] 录制线程/提交线程/取消录制的所有权与生命周期得到证明；不增加无必要热路径分配。
-- [ ] 单线程与并行录制结果相同；上传、Readback、Resize、FrameDebugger 路径无回归。
-- [ ] CPU 录制 p50/p95 和内存分配数量记录并评估；所有过关证据写入 progress，方可进入 M5。
+- [x] 非平凡命令类型不再使用 `memset` 风格 Reset；所有活跃 Packet 的 ctor/dtor 对称。
+- [x] `kBuildAS`、`kDispatchRays` 的 `DestroyCommand` 与 `GfxCommandTypeName` 分支已补全并通过针对性测试；Command 类型表、Destroy 分支、Pool 使用路径完整覆盖。
+- [x] 录制线程/提交线程/取消录制的所有权与生命周期得到证明；不增加无必要热路径分配。
+- [x] 单线程与并行录制结果相同；上传、Readback、Resize、FrameDebugger 路径无回归。
+- [x] CPU 录制 p50/p95 和内存分配数量记录并评估；所有过关证据写入 progress，方可进入 M5。
 
 ## Decision Log / Surprises / Validation / Progress / Known Follow-ups / Outcomes / Resume Protocol
 
 - Decision: 清除未用 Reset 还是保留并安全重置，依据真实调用链决定。
 - Discovery: 当前命令重置可能未被调用，不能把静态风险夸大成已发生内存破坏。
 - Validation: CMD01-CMD06 / DX12 smoke / Leak checks。
-- Progress: TODO；Next: 建命令类型与手动析构分支映射表。
-- Follow-ups: 不强制迁移到 `std::variant`。Outcomes: 未实施。Resume: README + progress + 本文件。
+- Progress: T4.1–T4.4已关闭；完整Debug、CPU、25项功能、16轮运行图像、实际DXR与恢复通过。原性能12项FAIL按D036延期；详见progress.md及两份审计附件。
+- Follow-ups: 不强制迁移到 `std::variant`。Outcomes: M4 PASSED，M5未启动。Resume: README + progress；新指令再启动下一阶段。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 
@@ -234,3 +234,15 @@ Frontend Thread: CommandBuffer::Impl 录制并拥有 GfxCommand*
 
 实施时记录实际发现。旧计划是按当时的源码快照编写的；实现时必须重新核对 2026-10-31 最新上传源码中的名称、行为和测试环境，不能假定旧代码完全一致。
 
+
+## M4 Implementation / Validation Outcome（2026-11-01）
+
+- 实现commit：`1acbeba3`。完整19类表与payload/traits见 `gfx-command-type-audit.md`，真实owner/线程/异常/FrameDebugger时序见 `command-ownership-audit.md`。
+- 删除所有未用packet Reset及SafeResetCommand，补BuildAS/DispatchRays分派；保留pool placement-new/具体析构，不增加variant或虚命令层。
+- 正确释放未提交frontend、group/native取消与RT leases；WaitHandle完成前释放job captures，join后读取任务错误；同步借用全程guard，所有native list先发布Fence再排空可能抛出的callbacks。
+- 原CancelCapture只在recorder全部join后释放失败metadata session；验证自动Idle、重新capture和native writer复用，不靠测试手工Finalize掩盖生产清理。
+- CMD01–06：19类构析、function/UploadParams/Vector/String非空状态、DXR各1万次、构造异常、重复归还、7200并发/扩容与reinit均通过。CMD07–09：真实乱序record/有序GPU链、Fence gate、Stop/异常/同步借用通过；组合Resize/Stop Debug/GBV各3轮、各14430像素独立oracle通过。
+- M1/M2/M3等25项运行/独立分析、16轮正式场景/黄金图、真实RenderThread下DXR→Compute→DXR及恢复全部通过；四组native golden均等于M0。9文件精确恢复，无本次遗留进程，profiler ON。
+- Native录制p50/p95与packet counts/capacity已记录；原完整性能比较12项FAIL，另保留Editor预热首帧约72s/60s异常，按D036统一延期，不改冻结阈值。旧DLL没有packet专用计数，不伪造before为0。
+- 旧OIDN fixture仅在AILU_WITH_OIDN_GPU=0下正常Unsupported退出2，未再出现历史shutdown崩溃；不宣称GPU denoising功能验收。未执行ASan或Release；极端全进程OOM、旧Type/Material警告及空列表SetViewport前置条件见Known Follow-ups。
+- 证据：`F:/AiluEngine/TestArtifacts/RHI_Rebuild/M4/2026-11-01/validation-summary.json` 和 `progress.md`。本轮仅关闭M4，M5保持TODO。
