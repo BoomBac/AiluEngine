@@ -1,6 +1,6 @@
 # M8 — Buffer Descriptor, Memory & Upload/Readback
 
-> 状态：TODO | 前置门禁：M7 PASSED | 当前文件只供 M8 执行 | 2026-10-31 计划，未运行验证
+> 状态：PASSED（D061/D067） | 前置门禁：M7 PASSED（D060） | 当前文件只供 M8 执行 | 2026-11-01 验收关闭，M9未启动
 
 ## Purpose
 
@@ -80,9 +80,9 @@ RHI Buffer 无“VertexBuffer 子类”和“StructuredBuffer 子类”的物理
 
 ## Acceptance Criteria
 
-- [ ] BUF-01..10 全通过。
-- [ ] BufferDesc 只关心物理资源、用途、内存；Structured/Raw 解释迁移到 View 模型的路径被测试证明可行。
-- [ ] Counter/Fence/Upload 的内存与所有权证据齐全；旧渲染结果保持。
+- [x] BUF-01..10 关键正确性通过：纯CPU222/119、native Debug/GBV各2136/160GPU、生产GBV与最终Resize增量49项；版本边界见progress。
+- [x] BufferDesc 只关心物理资源、用途、内存；相同物理资源在native测试中解释为Typed/Raw/Structured/Counter view，旧包装默认views留M9，未抢跑完整View模型。
+- [x] Counter/Fence/Upload 的内存与所有权证据齐全；最终单次Baseline3D实际Editor与M0 DDS payload逐字节一致，9文件恢复、任务进程退出；不声称全引擎无泄漏或完整性能通过。
 
 ## Progress
 
@@ -102,7 +102,9 @@ M9 完成精确 `BufferViewDesc`；后续 Device Memory allocator 不在本轮�
 
 ## Outcomes
 
-此文档编写时**未实施代码、未跑测试**。阶段结束后由执行者在 `progress.md` 填写实测 Outcome、回退策略与后续影响。
+2026-11-01 **M8 PASSED**，实现 `b4c540ff`。T8.1–T8.4与BUF-01..10关键正确性闭环；CpuUpload command-local版本、显式Readback lease、Constant frame-slot Fence、DrawIndexed ABI及动态重建均有实际GPU证据。
+最终审查修复pending Index Resize容量越界（暂存区分配完整新容量），对应delta-dynamic-gbv49项；最终完整Debug/Player、单次Editor/M0黄金图与恢复通过。原九项矩阵与最终一行生产delta版本边界由严格汇总器验证，不重标旧证据。
+性能仍按D036/D061延期。回退生产实现时revert本提交并保留验收记录和F盘证据；本轮不进入M9，详细结果、限制和恢复入口见progress。
 
 ## Resume Protocol
 
