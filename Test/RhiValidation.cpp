@@ -18,6 +18,7 @@
 #include "RhiSubmissionStress.h"
 #include "RhiStateCorrectnessValidation.h"
 #include "RhiStateLifetimeValidation.h"
+#include "RhiStateOverlayValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -90,7 +91,8 @@ namespace
                         options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE" || options._case == L"DESC-RING" ||
                         options._case == L"DESC-BINDLESS" || options._case == L"DESC-WORKER" || options._case == L"DESC-IMGUI" ||
                         options._case == L"STATE-CORRECTNESS" || options._case == L"STATE-LIFETIME" ||
-                        options._case == L"STATE-NATIVE-CONTROL" || options._case == L"RG-IMPORT",
+                        options._case == L"STATE-NATIVE-CONTROL" || options._case == L"STATE-OVERLAY" ||
+                        options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -335,6 +337,10 @@ int wmain(int argc, wchar_t **argv)
             Tests::RunStateLifetime(options._iterations, options._output);
         else if (options._case == L"STATE-NATIVE-CONTROL")
             Tests::RunNativeStateControl(options._output);
+        else if (options._case == L"STATE-OVERLAY")
+            Tests::RunStateOverlay(options._seed, options._output);
+        else if (options._case == L"STATE-SUBMIT-FAILURE")
+            Tests::RunSubmissionFailure(options._output);
         else if (options._case == L"BASE-04" || options._case == L"BASE-05")
             Tests::RunDescriptorBaseline(options._case == L"BASE-05", options._seed, options._output);
         else if (options._case == L"DESC-RING")
@@ -391,7 +397,11 @@ int wmain(int argc, wchar_t **argv)
     if (initialized)
     {
         // Also drain initialization/exception-path packets before CommandPool is destroyed by Application::Finalize.
-        GraphicsContext::Get().EndFrame();
+        bool drain_packets = true;
+#if defined(_DEBUG)
+        drain_packets = !static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).ValidationSubmissionStopped();
+#endif
+        if (drain_packets) GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
         app.Finalize();
     }

@@ -288,6 +288,14 @@ calling the context. Submission/frame-boundary collection removes those IDs unde
 conservative submission Fence completes. This preserves the command pool's completed-reference release required by
 `ResizeBuffers`; cached pool resources remain live and retain their states.
 
+Batch planning uses a read-through overlay of only touched state IDs under the same submit mutex; the M2 boundary
+and subresource algorithm is shared with ordinary queue tracking. New map capacity is prepared before native
+execution, and a successful queue Fence signal is followed by allocation-free node transfer/move of final states.
+A preparation failure discards the overlay. A failure after command owners enter execution stops further queue
+submissions and keeps those owners pinned; it does not pretend GPU work rolled back or implicitly wait for idle.
+Explicit drain/shutdown remains available. Debug frame metrics distinguish per-list touches from unique per-submit
+state touches, new entries, cumulative retired entries and pending native destruction events.
+
 Barrier batching preserves UAV and aliasing boundaries. Global UAV barriers enter the same ordered cache as
 resource-specific barriers; transition merging never scans across either kind or overlapping whole/partial
 subresource ranges. Aliasing endpoints retain native references in the existing command-buffer Fence lifetime.

@@ -2,7 +2,7 @@
 
 # M3 — Queue State Lifetime & Submission Cost
 
-**Status:** IN_PROGRESS（T3.1/T3.2）　**Prerequisite:** M2 PASSED　**Exit gate:** Queue State 生命周期有界，提交路径不再按历史资源总数无条件复制完整 State Map。
+**Status:** IN_PROGRESS（T3.1–T3.3独立通过，T3.4验收中）　**Prerequisite:** M2 PASSED　**Exit gate:** Queue State 生命周期有界，提交路径不再按历史资源总数无条件复制完整 State Map。
 
 ## Purpose
 
@@ -213,10 +213,10 @@ planned_states.CommitTo(_queue_state_tracker); // 仅触及到的 ID
 
 ## Acceptance Criteria
 
-- [ ] 固定活跃资源数的长时间 churn 后 `StateMap` 有界：停止提交并 WaitForGpu + Collect 之后，表项回落到常驻资源集合（记录对应数量，不用拍脑袋设置固定值）。
-- [ ] 提交过程中没有全表深拷贝，单批 touched-count 统计可靠。
-- [ ] 无早删导致 Common 误判、无漏删增长、无 ABA、无 Fence 之前回收。
-- [ ] 旧/新 Queue 规划算法在测试序列下生成语义一致的 Barrier 和终态。
+- [x] 固定活跃资源数的长时间 churn 后 `StateMap` 有界：100k Debug长跑/10k GBV完整分支，WaitForGpu+Collect后回到实测resident=2。
+- [x] 提交过程中没有全表深拷贝，单批 touched-count 统计可靠；4档×1/4 touches×3轮及64次真实并发提交。
+- [x] 无早删导致 Common 误判、无漏删增长、无 ABA、无 Fence 之前回收；LIFE延迟/在途/取消/raw COM/external COPY queue通过。
+- [x] 旧/新 Queue 规划算法在测试序列下生成语义一致的 Barrier 和终态；133组差分及M2 ST oracle通过。
 - [ ] Submit CPU p50/p95 与 M0 相比在场景噪声外不得恶化；若改变优化复杂度产生短期开销，须附理由与数据批准，否则修正。
 - [ ] Resize、MultiThread、Delayed Readback、DXR 可用时的测试通过；进度和日志完整后才进入 M4。
 
@@ -225,9 +225,9 @@ planned_states.CommitTo(_queue_state_tracker); // 仅触及到的 ID
 - Decision: State 退役到底由 NativeResource wrapper 通知还是由 registry/命令生命周期事件通知，以能正确捕获 Last GPU Use 为准，记录设计选择。
 - Discovery: `GetAddressOf()` 可以令 `_state_id` 为空，须检查所有 native 赋值/重建时 ID 重置流程。
 - Validation: 100k churn + 双命令乱序 + Resize + 提交差分比对。
-- Progress: T3.1已复现10k历史/最多16活跃/10006 Queue entries；T3.2独立验收进行中，详见progress.md及state-lifetime-audit.md。
+- Progress: T3.1–T3.3独立通过；退役checkpoint A=`507ec1b1`，本次提交为Overlay checkpoint B。20项最终矩阵程序/分析均0，完整Debug通过；正式4场景性能及实际Editor DXR/多线程待验收。
 - Follow-ups: StateId 32-bit wrap、真正多队列状态交接单独立项。
-- Outcomes: 未实施。Resume: README + progress + 本文件。
+- Outcomes: 退役和touched-overlay已实现并独立验证，阶段未关闭。Resume: README + progress + 本文件。
 
 ## Milestones / Current Milestone（2026-10-31 综合方案追加）
 

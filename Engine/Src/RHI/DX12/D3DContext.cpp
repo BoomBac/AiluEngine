@@ -1186,6 +1186,16 @@ namespace Ailu::RHI::DX12
     {
         return D3DDescriptorMgr::Get()._gpu_alloc;
     }
+
+    D3DContext::ValidationStatistics D3DContext::ReadValidationStatistics()
+    {
+        std::lock_guard lock(_command_submit_mtx);
+        auto snapshot = _validation_statistics;
+        snapshot._state_entries = _queue_state_tracker.States().size();
+        snapshot._retired_state_count = _queue_state_tracker.RetiredStateCount();
+        snapshot._pending_retire_count = _queue_state_tracker.PendingRetireCount();
+        return snapshot;
+    }
 #endif
 
     void D3DContext::ExecuteCommandBuffer(Ref<CommandBuffer> &cmd)
@@ -1252,7 +1262,11 @@ namespace Ailu::RHI::DX12
             }
         }
         if (d3d_cmds.empty())
+        {
+            std::lock_guard submit_lock(_command_submit_mtx);
+            if (_submission_failed) throw std::runtime_error("Queue submission stopped after an unfenced execution");
             return _fence_value;
+        }
 
         Vector<Ref<RHICommandBuffer>> queue_state_cmds;
         queue_state_cmds.reserve(d3d_cmds.size());
@@ -1261,89 +1275,128 @@ namespace Ailu::RHI::DX12
         {
             PROFILE_BLOCK_CPU("QueueResourceState")
             std::lock_guard submit_lock(_command_submit_mtx);
-#if defined(_DEBUG)
-            const auto validation_resolve_begin = ValidationStatisticsEnabled() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-#endif
-            _queue_state_tracker.CollectRetiredStates(_p_cmd_buffer_fence->GetCompletedValue(), _fence_value);
-            D3DQueueResourceStateTracker planned_queue_states = _queue_state_tracker;
-            for (D3DCommandBuffer *d3dcmd: d3d_cmds)
+            if (_submission_failed) throw std::runtime_error("Queue submission stopped after an unfenced execution");
+            bool execution_started = false;
+            try
             {
-                auto queue_state_cmd = RHICommandBufferPool::Get("QueueResourceState");
-                auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
-                queue_state_d3dcmd->BeginResourceBarrierBatch();
-                const bool has_queue_barriers =
-                    planned_queue_states.ResolveInitialBarriers(*queue_state_d3dcmd, d3dcmd->StateTracker());
-                queue_state_d3dcmd->EndResourceBarrierBatch();
-                planned_queue_states.CommitFinalStates(d3dcmd->StateTracker());
-                if (has_queue_barriers)
+#if defined(_DEBUG)
+                const auto validation_resolve_begin = ValidationStatisticsEnabled() ? std::chrono::steady_clock::now() :
+                    std::chrono::steady_clock::time_point{};
+#endif
+                _queue_state_tracker.CollectRetiredStates(_p_cmd_buffer_fence->GetCompletedValue(), _fence_value);
+                auto planned_queue_states = _queue_state_tracker.CreateOverlay();
+                for (D3DCommandBuffer *d3dcmd: d3d_cmds)
                 {
-                    queue_state_d3dcmd->Close();
-                    native_cmds.emplace_back(queue_state_d3dcmd->NativeCmdList());
-                    queue_state_cmds.emplace_back(std::move(queue_state_cmd));
+                    auto queue_state_cmd = RHICommandBufferPool::Get("QueueResourceState");
+                    try
+                    {
+                        auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
+                        queue_state_d3dcmd->BeginResourceBarrierBatch();
+                        const bool has_queue_barriers =
+                            planned_queue_states.ResolveInitialBarriers(*queue_state_d3dcmd, d3dcmd->StateTracker());
+                        queue_state_d3dcmd->EndResourceBarrierBatch();
+                        planned_queue_states.CommitFinalStates(d3dcmd->StateTracker());
+                        if (has_queue_barriers)
+                        {
+                            queue_state_d3dcmd->Close();
+                            native_cmds.emplace_back(queue_state_d3dcmd->NativeCmdList());
+                            queue_state_cmds.emplace_back(std::move(queue_state_cmd));
+                        }
+                        else
+                        {
+                            queue_state_d3dcmd->Close();
+                            RHICommandBufferPool::Release(queue_state_cmd);
+                        }
+                        native_cmds.emplace_back(d3dcmd->NativeCmdList());
+                    }
+                    catch (...)
+                    {
+                        if (queue_state_cmd) RHICommandBufferPool::Release(queue_state_cmd);
+                        throw;
+                    }
                 }
+                planned_queue_states.PrepareCommit();
+#if defined(_DEBUG)
+                if (ValidationStatisticsEnabled())
+                {
+                    ++_validation_statistics._submits;
+                    _validation_statistics._submitted_lists += native_cmds.size();
+                    _validation_statistics._touched_states += planned_queue_states.States().size();
+                    _validation_statistics._new_state_entries += planned_queue_states.NewStateCount();
+                    _validation_statistics._resolve_cpu_ms += std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - validation_resolve_begin).count();
+                    const auto accumulate_validation = [&](const D3DCommandBuffer *recording)
+                    {
+                        const auto &counts = recording->ValidationBarrierCounts();
+                        _validation_statistics._transition_count += counts[0];
+                        _validation_statistics._uav_count += counts[1];
+                        _validation_statistics._aliasing_count += counts[2];
+                    };
+                    for (const auto *recording : d3d_cmds)
+                    {
+                        _validation_statistics._resource_list_touches += recording->StateTracker().States().size();
+                        accumulate_validation(recording);
+                    }
+                    for (const auto &recording : queue_state_cmds)
+                        accumulate_validation(static_cast<D3DCommandBuffer *>(recording.get()));
+                }
+#endif
+                if (g_engine_config._enable_pix)
+                    PIXBeginEvent(m_commandQueue.Get(), 0u, L"RHICommandBufferBatch");
+                {
+                    PROFILE_BLOCK_CPU("ExecuteCommandLists")
+#if defined(_DEBUG)
+                    if (_validation_submission_fault == EValidationSubmissionFault::kBeforeExecute)
+                    {
+                        _validation_submission_fault = EValidationSubmissionFault::kNone;
+                        throw std::runtime_error("Validation failure before queue execution");
+                    }
+#endif
+                    for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
+                        for (const auto &wait : submitted_cmd->ExternalGpuWaits())
+                            ThrowIfFailed(m_commandQueue->Wait(wait._fence.Get(), wait._value));
+                    execution_started = true;
+                    for (D3DCommandBuffer *submitted_cmd : d3d_cmds) submitted_cmd->MarkSubmissionStarted();
+                    for (const auto &queue_state_cmd : queue_state_cmds)
+                        static_cast<D3DCommandBuffer *>(queue_state_cmd.get())->MarkSubmissionStarted();
+                    m_commandQueue->ExecuteCommandLists(static_cast<UINT>(native_cmds.size()), native_cmds.data());
+#if defined(_DEBUG)
+                    if (_validation_submission_fault == EValidationSubmissionFault::kAfterExecute)
+                    {
+                        _validation_submission_fault = EValidationSubmissionFault::kNone;
+                        throw std::runtime_error("Validation completion signal failure after queue execution");
+                    }
+#endif
+                    for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
+                        for (const auto &signal : submitted_cmd->ExternalGpuSignals())
+                            ThrowIfFailed(m_commandQueue->Signal(signal._fence.Get(), signal._value));
+                    {
+                        std::lock_guard lock(_cmd_fence_mtx);
+                        submitted_fence = ++_fence_value;
+                        const HRESULT signal_hr = m_commandQueue->Signal(_p_cmd_buffer_fence.Get(), submitted_fence);
+                        ThrowIfFailed(signal_hr);
+                    }
+                }
+                planned_queue_states.CommitPrepared();
+                if (g_engine_config._enable_pix)
+                    PIXEndEvent(m_commandQueue.Get());
+#if defined(_DEBUG)
+                if (ValidationStatisticsEnabled())
+                {
+                    _validation_statistics._peak_state_entries = std::max<u64>(_validation_statistics._peak_state_entries, _queue_state_tracker.States().size());
+                    _validation_statistics._submit_cpu_ms += std::chrono::duration<double, std::milli>(
+                        std::chrono::high_resolution_clock::now() - submit_begin_time).count();
+                }
+#endif
+            }
+            catch (...)
+            {
+                if (execution_started)
+                    _submission_failed = true; // Executing owners keep native resources pinned until explicit shutdown/drain.
                 else
-                {
-                    queue_state_d3dcmd->Close();
-                    RHICommandBufferPool::Release(queue_state_cmd);
-                }
-                native_cmds.emplace_back(d3dcmd->NativeCmdList());
+                    for (auto &queue_state_cmd : queue_state_cmds) RHICommandBufferPool::Release(queue_state_cmd);
+                throw;
             }
-#if defined(_DEBUG)
-            if (ValidationStatisticsEnabled())
-            {
-                ++_validation_statistics._submits;
-                _validation_statistics._submitted_lists += native_cmds.size();
-                _validation_statistics._resolve_cpu_ms += std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - validation_resolve_begin).count();
-                const auto accumulate_validation = [&](const D3DCommandBuffer *recording)
-                {
-                    const auto &counts = recording->ValidationBarrierCounts();
-                    _validation_statistics._transition_count += counts[0];
-                    _validation_statistics._uav_count += counts[1];
-                    _validation_statistics._aliasing_count += counts[2];
-                };
-                for (const auto *recording : d3d_cmds)
-                {
-                    _validation_statistics._resource_list_touches += recording->StateTracker().States().size();
-                    accumulate_validation(recording);
-                }
-                for (const auto &recording : queue_state_cmds)
-                    accumulate_validation(static_cast<D3DCommandBuffer *>(recording.get()));
-            }
-#endif
-            if (g_engine_config._enable_pix)
-                PIXBeginEvent(m_commandQueue.Get(), 0u, L"RHICommandBufferBatch");
-            {
-                PROFILE_BLOCK_CPU("ExecuteCommandLists")
-                for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
-                    for (const auto &wait : submitted_cmd->ExternalGpuWaits())
-                        ThrowIfFailed(m_commandQueue->Wait(wait._fence.Get(), wait._value));
-                for (D3DCommandBuffer *submitted_cmd : d3d_cmds) submitted_cmd->MarkSubmissionStarted();
-                for (const auto &queue_state_cmd : queue_state_cmds)
-                    static_cast<D3DCommandBuffer *>(queue_state_cmd.get())->MarkSubmissionStarted();
-                m_commandQueue->ExecuteCommandLists(static_cast<UINT>(native_cmds.size()), native_cmds.data());
-                for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
-                    for (const auto &signal : submitted_cmd->ExternalGpuSignals())
-                        ThrowIfFailed(m_commandQueue->Signal(signal._fence.Get(), signal._value));
-                {
-                    std::lock_guard lock(_cmd_fence_mtx);
-                    submitted_fence = ++_fence_value;
-                    const HRESULT signal_hr = m_commandQueue->Signal(_p_cmd_buffer_fence.Get(), submitted_fence);
-                    ThrowIfFailed(signal_hr);
-                }
-            }
-            for (D3DCommandBuffer *d3dcmd: d3d_cmds)
-                _queue_state_tracker.CommitFinalStates(d3dcmd->StateTracker());
-            if (g_engine_config._enable_pix)
-                PIXEndEvent(m_commandQueue.Get());
-#if defined(_DEBUG)
-            if (ValidationStatisticsEnabled())
-            {
-                _validation_statistics._peak_state_entries = std::max<u64>(_validation_statistics._peak_state_entries, _queue_state_tracker.States().size());
-                _validation_statistics._submit_cpu_ms += std::chrono::duration<double, std::milli>(
-                    std::chrono::high_resolution_clock::now() - submit_begin_time).count();
-            }
-#endif
         }
         auto submit_end_time = std::chrono::high_resolution_clock::now();
         auto &stats = d3d_cmds.front()->RecordingContext().RenderingStatesData();
@@ -1351,21 +1404,30 @@ namespace Ailu::RHI::DX12
         ++stats.CommandSubmitCount;
         ++stats.CommandFenceSignalCount;
         stats.CommandSubmissionTimeMs += std::chrono::duration<f32, std::milli>(submit_end_time - submit_begin_time).count();
+        try
         {
-            PROFILE_BLOCK_CPU("PostExecuteCommandLists")
-            for (D3DCommandBuffer *d3dcmd: d3d_cmds)
             {
-                d3dcmd->MarkSubmitted(submitted_fence);
-                d3dcmd->Finalize();
-                d3dcmd->RunPostSubmitCallbacks(submitted_fence);
+                PROFILE_BLOCK_CPU("PostExecuteCommandLists")
+                for (D3DCommandBuffer *d3dcmd: d3d_cmds)
+                {
+                    d3dcmd->MarkSubmitted(submitted_fence);
+                    d3dcmd->Finalize();
+                    d3dcmd->RunPostSubmitCallbacks(submitted_fence);
+                }
+            }
+            for (auto &queue_state_cmd: queue_state_cmds)
+            {
+                auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
+                queue_state_d3dcmd->MarkSubmitted(submitted_fence);
+                queue_state_d3dcmd->Finalize();
+                RHICommandBufferPool::Release(queue_state_cmd);
             }
         }
-        for (auto &queue_state_cmd: queue_state_cmds)
+        catch (...)
         {
-            auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
-            queue_state_d3dcmd->MarkSubmitted(submitted_fence);
-            queue_state_d3dcmd->Finalize();
-            RHICommandBufferPool::Release(queue_state_cmd);
+            std::lock_guard submit_lock(_command_submit_mtx);
+            _submission_failed = true;
+            throw;
         }
         RHICommandBufferPool::ReleaseCompletedTrackedResources();
         CollectRetiredResourceStates();

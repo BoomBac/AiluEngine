@@ -42,7 +42,8 @@ def Analyze(directory):
                 failures.append("Invalid time/memory sample: " + metric)
         unavailable = ("submits", "submit_cpu_ms", "queue_entries", "descriptor_copies", "ring_used", "ring_peak", "reservations_active",
                        "reservations_submitted_total", "reservations_retired_total", "recordings_canceled_total", "ring_overflow",
-                       "srv_pending", "uav_pending", "bindless_pending_peak", "recording_owners")
+                       "srv_pending", "uav_pending", "bindless_pending_peak", "recording_owners", "unique_state_touches", "new_state_entries",
+                       "retired_states_total", "pending_state_retires")
         if not enabled and any(row[key] != "" for key in unavailable if key in row):
             failures.append("Disabled counters were fabricated as measured values")
         if enabled and "ring_used" in row:
@@ -51,6 +52,12 @@ def Analyze(directory):
             if int(row["ring_overflow"]) or not (0 <= int(row["srv_pending"]) + int(row["srv_active"]) <= 65536
                                                 and 0 <= int(row["uav_pending"]) + int(row["uav_active"]) <= 16384):
                 failures.append("Normal workload exhausted descriptor capacity or exceeded bindless bounds")
+        if enabled and "unique_state_touches" in row:
+            if not (0 <= int(row["new_state_entries"]) <= int(row["unique_state_touches"]) <= int(row["touches"])
+                    and int(row["pending_state_retires"]) >= 0 and int(row["retired_states_total"]) >= 0):
+                failures.append("Invalid touched/new/retired state counters")
+            if index and int(row["retired_states_total"]) < int(rows[index - 1]["retired_states_total"]):
+                failures.append("Cumulative native state retirement counter decreased")
         if index >= warmup:
             sampled.append(row)
     if len(sampled) != samples:
@@ -114,7 +121,8 @@ def Analyze(directory):
             metrics[key] = (dict(p50=statistics.median(values), p95=Percentile(values, .95), maximum=max(values)) if values else None)
         for key in ("draws", "scene_draws", "dispatches", "submits", "lists", "touches", "transition_barriers", "uav_barriers", "queue_entries", "queue_peak",
                     "ring_allocations", "descriptor_copies", "descriptor_hits", "ring_wraps", "srv_active", "uav_active", "pso_lookups", "pso_hits", "pso_misses",
-                    "pso_compiles_total", "pso_compile_failures_total", "native_library_hits_total", "native_library_misses_total"):
+                    "pso_compiles_total", "pso_compile_failures_total", "native_library_hits_total", "native_library_misses_total", "unique_state_touches",
+                    "new_state_entries", "retired_states_total", "pending_state_retires"):
             values = [float(row[key]) for row in sampled if row.get(key) not in (None, "")]
             metrics[key] = dict(minimum=min(values), maximum=max(values), median=statistics.median(values)) if values else None
     profile = None

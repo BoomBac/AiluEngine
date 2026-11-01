@@ -56,7 +56,8 @@ namespace Ailu::RHI::DX12
                     "working_set_bytes,process_peak_working_set_bytes,private_commit_bytes,gpu_usage_bytes,gpu_budget_bytes,submitted,completed,validation_"
                     "errors,native_record_cpu_ms,pso_compiles_total,pso_compile_failures_total,native_library_hits_total,native_library_misses_total,"
                     "ring_used,ring_peak,reservations_active,reservations_submitted_total,reservations_retired_total,recordings_canceled_total,"
-                    "ring_overflow,srv_pending,uav_pending,bindless_pending_peak,recording_owners\n";
+                    "ring_overflow,srv_pending,uav_pending,bindless_pending_peak,recording_owners,"
+                    "unique_state_touches,new_state_entries,retired_states_total,pending_state_retires\n";
             Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_info))), "D3D12 validation callback unavailable");
             Check(SUCCEEDED(_info->RegisterMessageCallback(
                           [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *owner)
@@ -145,6 +146,11 @@ namespace Ailu::RHI::DX12
                      << descriptors._bindless_pending_peak << ',' << descriptors._recording_owners;
             else
                 _csv << ",,,,,,,,,,,";
+            if (_statistics_enabled)
+                _csv << ',' << after._touched_states - _before._touched_states << ',' << after._new_state_entries - _before._new_state_entries
+                     << ',' << after._retired_state_count << ',' << after._pending_retire_count;
+            else
+                _csv << ",,,,";
             _csv << '\n' << std::flush;
             _open = false;
         }

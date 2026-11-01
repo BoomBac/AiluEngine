@@ -190,6 +190,7 @@ namespace Ailu::RHI::DX12
             u64 _submits = 0u, _submitted_lists = 0u, _resource_list_touches = 0u;
             u64 _state_entries = 0u, _peak_state_entries = 0u;
             u64 _retired_state_count = 0u, _pending_retire_count = 0u;
+            u64 _touched_states = 0u, _new_state_entries = 0u;
             u64 _transition_count = 0u, _uav_count = 0u, _aliasing_count = 0u;
             double _resolve_cpu_ms = 0.0, _submit_cpu_ms = 0.0;
         };
@@ -201,19 +202,22 @@ namespace Ailu::RHI::DX12
             _validation_statistics_enabled.store(enabled, std::memory_order_relaxed);
         }
         bool ValidationStatisticsEnabled() const { return _validation_statistics_enabled.load(std::memory_order_relaxed); }
-        ValidationStatistics ReadValidationStatistics()
-        {
-            std::lock_guard lock(_command_submit_mtx);
-            auto snapshot = _validation_statistics;
-            snapshot._state_entries = _queue_state_tracker.States().size();
-            snapshot._retired_state_count = _queue_state_tracker.RetiredStateCount();
-            snapshot._pending_retire_count = _queue_state_tracker.PendingRetireCount();
-            return snapshot;
-        }
+        AILU_API ValidationStatistics ReadValidationStatistics();
         bool ValidationHasResourceState(ResourceStateId id)
         {
             std::lock_guard lock(_command_submit_mtx);
             return _queue_state_tracker.States().contains(id);
+        }
+        enum class EValidationSubmissionFault { kNone, kBeforeExecute, kAfterExecute };
+        void SetValidationSubmissionFault(EValidationSubmissionFault fault)
+        {
+            std::lock_guard lock(_command_submit_mtx);
+            _validation_submission_fault = fault;
+        }
+        bool ValidationSubmissionStopped()
+        {
+            std::lock_guard lock(_command_submit_mtx);
+            return _submission_failed;
         }
 #endif
         void CollectRetiredResourceStates()
@@ -334,6 +338,7 @@ namespace Ailu::RHI::DX12
         ComPtr<ID3D12Fence> _p_cmd_buffer_fence;
         HANDLE _p_cmd_buffer_fence_event = nullptr;
         std::mutex _command_submit_mtx;
+        bool _submission_failed = false; // Submit mutex; an executed batch without a completion fence cannot be rolled back.
         mutable std::mutex _cmd_fence_mtx;
         std::multimap<u64, ComPtr<ID3D12Resource>> _global_tracked_resource;
         std::mutex _resource_task_lock;
@@ -351,6 +356,7 @@ namespace Ailu::RHI::DX12
 #if defined(_DEBUG)
         std::atomic<bool> _validation_statistics_enabled{false};
         ValidationStatistics _validation_statistics;
+        EValidationSubmissionFault _validation_submission_fault = EValidationSubmissionFault::kNone;
 #endif
         struct ExternalGpuLifetime
         {

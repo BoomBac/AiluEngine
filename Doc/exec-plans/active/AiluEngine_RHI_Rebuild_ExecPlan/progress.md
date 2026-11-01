@@ -5,7 +5,7 @@
 ## Current Milestone
 
 - Milestone：`M3 — Queue State Lifetime & Submission Cost`；M2按D031关闭，不重开其已接受延期的性能问题。
-- Current Subtask：T3.1/T3.2独立通过；100k Debug、10k GBV、22项ST及真实多List/跨队列回归均通过，runtime已保存；checkpoint A后实施T3.3。
+- Current Subtask：T3.1–T3.3独立通过，当前T3.4正式性能与实际Editor DXR/多线程回归；全局contract F门禁未通过前不关闭M3。
 - Implementation Commit/Branch：起点 `f86214d5` / `master`，初始主工作树干净；`git status --short --ignore-submodules=all`避开DirectXTex权限限制。
 - Status：`IN_PROGRESS`。本次新实施指令启动M3，M1/M2性能例外不豁免M3门禁；profiler保持ON，只构建Debug。证据根 `F:/AiluEngine/TestArtifacts/RHI_Rebuild/M3/2026-11-01/`。
 
@@ -34,7 +34,7 @@
 
 - [x] T3.1：Native生命周期与锁序审计；修改前BASE-07增长曲线。
 - [x] T3.2：Native销毁事件 + Fence收集；LIFE-01~05最终独立通过，22项ST/BASE-01 GBV回归通过；checkpoint A（本次提交）。
-- [ ] T3.3：只处理touched状态的Overlay、异常停止协议、差分与微基准；提交B。
+- [x] T3.3：只处理touched状态的Overlay、异常停止协议、133组差分、4档微基准及BASE-07原M0的16项比较通过；checkpoint B（本次提交）。
 - [ ] T3.4：Debug、ST/GBV、RG/Readback/Resize/线程/DXR及性能比较；所有门禁通过才关闭M3。
 
 ### M2 Checklist（已关闭）
@@ -70,7 +70,8 @@
 ## Decision Log
 
 - D032（M3，2026-11-01）：本次指令启动且只实施M3。先独立验收退役，再移除深拷贝；采用Native `ID3DDestructionNotifier`，回调仅向无Native强引用的Context-owned共享inbox发布精确ID，在submit锁内以保守已提交Fence收集。复用命令池/registry/SDK原有强引用和完成协议，不新增高层析构回调或每次WaitForGpu；不改M2 Barrier语义。设计/覆盖细节见 `state-lifetime-audit.md`。
-- D033（M3）：100k长跑用完整Debug Layer，全部LIFE分支再以10k GBV执行；两者均程序/独立分析0，errors=0。100k GBV两轮错误838且完全绕过新实现的原生对照亦复现，作为仪器/环境限制保留，不声明已定位SDK/驱动根因，也不把长GBV失败改为PASS。真实100k生命周期有界验收没有缩短，所有原始失败保留；无性能门禁豁免。
+- D033（M3）：100k长跑用完整Debug Layer，全部LIFE分支再以10k GBV执行；两者均程序/独立分析0，errors=0。100k GBV两轮错误838，Engine内原生对照及后续不链接Engine的独立原生对照均复现，作为仪器/环境限制保留，不声明已定位SDK/驱动根因，也不把长GBV失败改为PASS。真实100k生命周期有界验收没有缩短，所有原始失败保留；无性能门禁豁免。
+- D034（M3）：Overlay复用同一Resolve/CommitFinal算法，仅GetOrCreateState读穿基表并复制touched ResourceState；PrepareCommit在GPU执行前预留新node容量，成功Signal后以node transfer/无抛出move提交。Execute/MarkExecuting之后异常停止后续提交，执行中owner保持Native引用；不回滚真实GPU、不隐式WaitForGpu。执行前失败丢弃delta并归还prelude，允许重试。
 
 - D031（M2，2026-11-01）：用户明确指示“性能问题先留待后续优化，M2 可以标记通过，保留实测失败和遗留问题，更新 progress.md，先不要进入 M3”。M2标记PASSED；原12项性能FAIL、冻结阈值、Resize尾部与Unity环境限制保留至Known Follow-ups。此决定关闭D030所记录的M2性能阻塞，不代表实测性能通过或问题已修复，不自动豁免后续阶段，不启动M3。
 
@@ -118,10 +119,15 @@
 
 ### M3 ongoing
 
+- 完整Debug首次在EditorMain链接失败：inline ReadValidationStatistics引用未导出的PendingRetireCount。已把Context统计读取移回Engine DLL并导出既有Context诊断入口，不导出整套tracker；`build-debug-v2.log`及`overlay-final-build.log`完整/target均0。profiler保持ON。
+
+- T3.3首轮build因fixture直接调用私有Close被拒绝，已改用既有Debug FinishValidationRecording，不扩大生产接口；首轮运行在random列表因对committed资源调用有端点AliasingBarrier被debug 528拒绝，已改为合法global null/null Aliasing边界。`overlay-build-01.log`和`overlay-first-state-overlay`原样保留；这两项是测试接缝错误，不作为实现PASS证据。
+
 - 修改前隔离M2二进制 `baseline-base07` 程序/分析均0，最多16活跃资源，末尾10006历史状态。不得把活跃资源池缓存和历史ID泄漏混为一谈。
 - 首版 `lifetime-debug-02` 完整100k+LIFE-02/03/04/05通过且errors=0，1k/10k/100k均回落实测resident=2，retired=1000/10000/100000、pending=0；该早期CLI固定内部100k，result.iterations=1，最终fixture已改为显式参数，须用最终版本复验。
 - `lifetime-gbv-01/03` 两轮在10k之后同样触发debug 838（Execute时列表未关闭）及设备移除；cleanup随后异常退出，不能计通过。
-- `native-control-gbv-01` 绕过QueueTracker/retire observer/RHI pool，直接Native allocator/list/barriers/Execute/Signal/Wait，也在75392创建附近同样debug 838/232；CSV记录所有先前Close HRESULT=0和真实完成Fence。证明此GBV长跑失败不依赖本次退役实现，但不据此断言驱动/SDK具体根因。原生对照两次同资源Transition合批产生1008 warning，后续fixture已分开发出；warning与838错误分开记录。
+- `native-control-gbv-01` 在循环中绕过QueueTracker/retire observer/RHI pool，直接Native allocator/list/barriers/Execute/Signal/Wait，也在75392创建附近同样debug 838/232；该进程仍初始化Engine，单凭它不能完全排除初始化影响。原生对照两次同资源Transition合批产生1008 warning，后续fixture已分开发出；warning与838错误分开记录。
+- 补充 `NativeStateChurnControl`（EXCLUDE_FROM_ALL，不链接Engine或调用任一RHI类型）：`standalone-native-gbv/result.json`记录created=75449、errors=2、engine_loaded=false、GBV=true、device_removed_hr=0x887A0001；debug日志同样只有838/232，此前每批Close=0且真实Fence完成，最后CSV为75440/4714。当前RTX 5070的该GBV长跑错误可在完全独立于M3的进程复现；根因仍未定位。构建 `standalone-control-build.log` 退出0，诊断运行按实际FAIL/退出1保留，没有崩溃或改写为PASS。
 - 独立最终验证拆成100k Debug长跑与10k GBV全部生命周期分支；不把100k GBV改写为PASS。所有失败目录与crash原样保留。首次测试链接失败因对非导出DX12 final方法的静态调用，改由GraphicsContext虚接口调用；生产API未为测试扩大导出。
 
 - `Render/AlgFormat.h` 包含 DXGI 并定义转换；DX12 后端之外不得继承此布局。
@@ -164,6 +170,17 @@
 - `lifetime-final-gbv`：相同case `-Iterations 10000 -EnableGBV`，runtime/独立分析0，19项分支检查。包括真实gate的延迟提交/inflight/cancel、旧新Native/同ptr重包装、零ID拒绝无状态污染、独立Collect fence模型、owner退出后迟到通知、真实COPY queue阻塞与64-u32读回、4次pending readback/resize全像素验证。两轮errors=0；fixture断言和独立数值分析分开保存。
 - 失败GBV：`lifetime-gbv-01/03`、`native-control-gbv-01`，见Surprises/D033；未作为有效PASS样本。
 - 独立退役runtime与SHA256清单：`lifetime-runtime/binary-manifest.json`。`lifetime-regression-state-correctness`为22项ST/38 subresource Transition检查，`lifetime-regression-base-01`为合批/分批/COPY queue真实64-u32 payload；均GBV、runtime/独立分析0、errors=0。protected files哈希保持不变。退役独立验收通过，checkpoint A后进入T3.3。
+
+### M3 / T3.3–T3.4 ongoing
+
+- checkpoint A=`507ec1b1`；Overlay生产路径已移除full-copy及第二次逐List全局Commit，保留旧copy仅供测试差分。新增预执行容量准备、成功Fence后无分配merge及执行失败后的queue stop/pinned owner协议。
+- `overlay-v3-state-overlay`：133组差分、1800个三档微基准样本、两线程64次真实提交，runtime/分析0。`overlay-v3-state-submit-failure`为执行前拒绝且重试成功、执行后无Fence停止/保活、显式drain后64-u32实际GPU读回，runtime/分析0；`overlay-v3-state-correctness`为22项ST及独立Barrier oracle+Overlay差分，runtime/分析0。
+- 最终fixture微基准补齐4/16/1k/10k四档 × touched 1/4 × 3轮 × 100正式样本（每组10预热）；`final-overlay-debug`、`final-overlay-gbv`均runtime/独立分析0，每轮133组差分、2400 timing样本、64次真实并发请求。GBV微基准只作功能/诊断，正式CPU比较用非GBV数据。
+- `final-submit-failure-gbv`的执行前后故障协议及真实64-u32数据通过，errors=0。最终20项串行矩阵执行中：`run-final-functional.ps1`、`final-functional-suite.json`；不得将尚未完成的条目标PASS。`final-runtime/binary-manifest.json`保存实际Engine/Editor/fixture版本。
+- 根contract F仍要求全部适用性能门禁；将跑原4×(3 ON+1 OFF)正式矩阵，保留M0原冻结比较。新增Submit p95和BASE-07边界只从已存在M0三轮噪声导出并在M3正式采样前保存，不凭空宣布百分比PASS，不自动沿用M1/M2例外。
+- 最终20项全部完成，`final-functional-suite.json`中runtime/analysis均0，GBV适用条目errors=0。36帧RG-UAV/RG-IMPORT/Resize全像素通过；Descriptor/Ring/Bindless、64次实际worker Stop、ImGui三轮/secondary windows、4轮FramePool Fence均通过。三轮BASE-07末尾固定4 touched、6 entries、unique_touched=4、new_states=0、pending=0；`base07-performance-comparison.json`对M0的Submit/Resolve p50/p95共16项全部通过。
+- `analysis-controls.json`：注入多1个历史状态/错误overlay cardinality均被独立分析器拒绝（1）；`submit-oracle/expected-pass.json`用原M0输入通过，注入1000ms Submit后拒绝（1）。这些是标明的合成oracle副本，不作真实M3性能样本。
+- 非GBV微基准三轮p50中位数：16状态/touched1 full=0.01570ms→overlay=0.00735ms；1k/touched4 0.51490→0.02010ms；10k/touched4 5.24455→0.02165ms。额外4状态/全部4 touched的极小表 full=0.01635→overlay=0.01880ms，额外约2.45us来自overlay读穿/Prepare查找与node合并的固定元数据工作；不宣称所有负载均更快，也不以该微基准冒充场景收益。实际BASE-07的全部M0界已通过，4场景仍待测。
 
 ### M2 实测检查点（2026-10-31–2026-11-01；D031前阶段状态为IN_PROGRESS）
 
@@ -360,8 +377,8 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Next Step
 
-1. M3 T3.1/T3.2独立验收通过；检查点A保存当前退役实现、runtime与证据，记录commit后实施T3.3。
-2. T3.3 touched-overlay与差分/复杂度基准，保留M2语义、提交锁顺序和GPU执行后失败的停止协议；M4保持TODO。
+1. M3 T3.1–T3.3独立通过；checkpoint A=`507ec1b1`，记录本次checkpoint B后执行T3.4。
+2. `run-formal.ps1`执行4×(3 ON+1 OFF)正式矩阵，随后 `CompareRhiPerformance.py` 原全部阈值及 `CompareRhiSubmission.py` 的32项Submit边界；再执行 `run-dxr-multithread.ps1` 真实RenderThread/graphics jobs与DXR→Compute→DXR捕获。M4保持TODO。
 3. 不因旧性能FAIL自动重开M2，D031不豁免M3 Submit CPU门禁；profiler ON，默认只Debug。
 4. 读取README→本progress→m3-state-lifetime-submit.md及其state-lifetime-audit.md恢复；不得依赖聊天补足阶段状态。
 
@@ -389,7 +406,7 @@ BASE-07 因额外 4 个 hot 资源为 10006；这些是 M3 的旧算法基线，
 
 ## Outcomes
 
-M3 IN_PROGRESS：退役实现与独立验证正在进行；尚未移除full copy，未通过全部阶段门禁，不进入M4。M2历史结果如下。
+M3 IN_PROGRESS：退役和touched-overlay已实现，独立验收、20项功能矩阵、完整Debug通过；尚待正式4场景性能和实际Editor DXR/多线程，未通过全局contract F门禁，不进入M4。M2历史结果如下。
 
 **M2 PASSED（D031）**：实现 `5d5353ab` 修复Queue读兼容缩窄和Barrier批处理顺序，保留Local兼容读与现有ownership/threading/ID协议。完整Debug、22项ST/GBV检查、六组回归、36帧RG像素、16轮正式运行/黄金图、8轮Editor前台/截图、9文件精确恢复通过。用户明确接受性能延期，阶段验收关闭；原性能比较仍12项FAIL，Resize尾部及环境可比性问题保留，未改阈值，不宣称已修复。没有实施M3。
 
@@ -410,4 +427,4 @@ M0 已验收关闭，实现提交 `9b614a91`。P0 Hash/Key Equality/帧槽 Fence
 
 ## Resume Protocol
 
-读取README→本progress→M3文件及state-lifetime-audit.md；M3 T3.1/T3.2已独立通过，checkpoint A后实施T3.3，不得提前进入M4。保留M1/M2原FAIL、阈值与环境限制，profiler ON，只Debug；D031不豁免M3门禁。M3起点 `f86214d5`，当前源码和F盘证据高于早期聊天摘要。
+读取README→本progress→M3文件及state-lifetime-audit.md；M3 T3.1–T3.3独立通过，当前T3.4正式性能/实际Editor DXR与多线程待完成，不得提前进入M4。checkpoint A=`507ec1b1`，Overlay checkpoint B见Git记录。保留M1/M2原FAIL、阈值与环境限制，profiler ON，只Debug；D031不豁免M3门禁。M3起点 `f86214d5`，当前源码和F盘证据高于早期聊天摘要。

@@ -1,4 +1,8 @@
 project (Test)
+add_executable(NativeStateChurnControl EXCLUDE_FROM_ALL NativeStateChurnControl.cpp)
+target_link_libraries(NativeStateChurnControl PRIVATE d3d12 dxgi)
+set_target_properties(NativeStateChurnControl PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_executable(DescriptorLifetimeModelSmoke DescriptorLifetimeModelSmoke.cpp)
 target_include_directories(DescriptorLifetimeModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
 set_target_properties(DescriptorLifetimeModelSmoke PROPERTIES

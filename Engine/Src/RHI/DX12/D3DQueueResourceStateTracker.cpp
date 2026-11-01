@@ -3,6 +3,7 @@
 #include <d3dcommon.h>
 #include <mutex>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_set>
 
 namespace Ailu::RHI::DX12
@@ -43,6 +44,44 @@ namespace Ailu::RHI::DX12
 
     D3DQueueResourceStateTracker::D3DQueueResourceStateTracker() : _retirement_queue(std::make_shared<StateRetirementQueue>()) {}
 
+    D3DQueueResourceStateTracker::D3DQueueResourceStateTracker(D3DQueueResourceStateTracker *base)
+        : _retirement_queue(base->_retirement_queue), _base(base) {}
+
+    D3DQueueResourceStateTracker D3DQueueResourceStateTracker::CreateOverlay()
+    {
+        if (_base != nullptr) throw std::logic_error("Queue state overlays cannot be nested");
+        return D3DQueueResourceStateTracker(this);
+    }
+
+    void D3DQueueResourceStateTracker::PrepareCommit()
+    {
+        if (_base == nullptr) throw std::logic_error("Only a queue state overlay can prepare a commit");
+        _new_state_count = 0u;
+        for (const auto &[id, state] : _states)
+            if (!_base->_states.contains(id)) ++_new_state_count;
+        // All allocation/rehashing happens before ExecuteCommandLists. Existing keys need no extra capacity.
+        const auto required_size = _base->_states.size() + _new_state_count;
+        if (required_size > _base->_states.bucket_count() * _base->_states.max_load_factor())
+            _base->_states.reserve(required_size);
+        _commit_prepared = true;
+    }
+
+    void D3DQueueResourceStateTracker::CommitPrepared() noexcept
+    {
+        if (_base == nullptr || !_commit_prepared) std::terminate();
+        static_assert(std::is_nothrow_move_assignable_v<ResourceState>);
+        while (!_states.empty())
+        {
+            auto node = _states.extract(_states.begin());
+            auto it = _base->_states.find(node.key());
+            if (it == _base->_states.end())
+                _base->_states.insert(std::move(node)); // Preallocated buckets, identical allocator, noexcept ID hash/equality.
+            else
+                it->second = std::move(node.mapped());
+        }
+        _commit_prepared = false;
+    }
+
     void D3DQueueResourceStateTracker::RegisterResource(const D3DResource &resource)
     {
         if (resource._state_id._index == 0u || resource._state_id._generation == 0u)
@@ -67,8 +106,15 @@ namespace Ailu::RHI::DX12
 
     ResourceState &D3DQueueResourceStateTracker::GetOrCreateState(const D3DResource &resource)
     {
+        _commit_prepared = false;
         auto it = _states.find(resource._state_id);
         if (it != _states.end()) return it->second;
+        if (_base != nullptr)
+        {
+            auto base_it = _base->_states.find(resource._state_id);
+            if (base_it != _base->_states.end())
+                return _states.emplace(resource._state_id, base_it->second).first->second;
+        }
         // Failed registration must not publish a fabricated COMMON state.
         RegisterResource(resource);
         return _states.try_emplace(resource._state_id).first->second;

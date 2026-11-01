@@ -16,7 +16,16 @@ namespace Ailu::RHI::DX12
     public:
         D3DQueueResourceStateTracker();
         using StateMap = std::unordered_map<ResourceStateId, ResourceState, ResourceStateIdHash>;
+        // An overlay exposes only touched entries. Its base must remain locked and alive through commit/discard.
+        D3DQueueResourceStateTracker CreateOverlay();
+        void PrepareCommit();
+        void CommitPrepared() noexcept;
+        size_t NewStateCount() const { return _new_state_count; }
         const StateMap &States() const { return _states; }
+#if defined(_DEBUG)
+        // Pure-data history for differential/complexity tests; never imported into the live context.
+        void SetValidationStates(StateMap states) { _states = std::move(states); }
+#endif
 
         bool ResolveInitialBarriers(D3DCommandBuffer &command_buffer,
                                      const D3DResourceStateTracker &command_state_tracker);
@@ -30,11 +39,15 @@ namespace Ailu::RHI::DX12
         size_t PendingRetireCount() const;
 
     private:
+        explicit D3DQueueResourceStateTracker(D3DQueueResourceStateTracker *base);
         void RegisterResource(const D3DResource &resource);
         ResourceState &GetOrCreateState(const D3DResource &resource);
         StateMap _states;
         std::shared_ptr<StateRetirementQueue> _retirement_queue;
         u64 _retired_state_count = 0u;
+        D3DQueueResourceStateTracker *_base = nullptr;
+        size_t _new_state_count = 0u;
+        bool _commit_prepared = false;
     };
 }
 

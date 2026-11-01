@@ -18,7 +18,7 @@ namespace Ailu::RHI::DX12
         u32 _index = 0u;
         u32 _generation = 0u;
 
-        bool operator==(const ResourceStateId &) const = default;
+        bool operator==(const ResourceStateId &) const noexcept = default;
     };
 
     struct ResourceStateIdHash

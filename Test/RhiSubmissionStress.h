@@ -40,7 +40,7 @@ namespace Ailu::Tests
         native_context.EnableValidationStatistics(true);
         std::ofstream csv(directory / "churn.csv"), timing(directory / "submit-samples.csv");
         csv << "created,active_resources,state_entries,peak_entries,submits,touches,resolve_cpu_ms,submit_cpu_ms\n";
-        timing << "history_resources,sample,touched,queue_entries,submit_cpu_ms,resolve_cpu_ms,submitted,completed\n";
+        timing << "history_resources,sample,touched,queue_entries,submit_cpu_ms,resolve_cpu_ms,submitted,completed,unique_touched,new_states,retired,pending\n";
         u32 created = 0u;
         for (const u32 milestone: {1000u, 10000u})
         {
@@ -87,10 +87,13 @@ namespace Ailu::Tests
                         const auto after = native_context.ReadValidationStatistics();
                         context.WaitForFence(submitted);
                         RequirePool(after._resource_list_touches - before._resource_list_touches == touched, "Submit touched count mismatch");
+                        RequirePool(after._touched_states - before._touched_states == touched, "Submit unique touched count mismatch");
                         if (sample >= 10u)
                             timing << milestone << ',' << sample - 10u << ',' << touched << ',' << after._state_entries << ','
                                    << after._submit_cpu_ms - before._submit_cpu_ms << ',' << after._resolve_cpu_ms - before._resolve_cpu_ms << ',' << submitted
-                                   << ',' << context.GetFenceValueGPU() << '\n';
+                                   << ',' << context.GetFenceValueGPU() << ',' << after._touched_states - before._touched_states << ','
+                                   << after._new_state_entries - before._new_state_entries << ',' << after._retired_state_count << ','
+                                   << after._pending_retire_count << '\n';
                         RHICommandBufferPool::Release(commands);
                     }
                 RHICommandBufferPool::ReleaseCompletedTrackedResources();

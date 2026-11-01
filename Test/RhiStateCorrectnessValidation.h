@@ -82,8 +82,17 @@ namespace Ailu::Tests
         cmd->CaptureValidationBarriers(true);
         prelude->CaptureValidationBarriers(true);
         for (const auto &requirement : requirements) cmd->RequireState(resource, requirement._state, requirement._subresource);
+        auto overlay_base = queue;
+        auto overlay = overlay_base.CreateOverlay();
+        auto overlay_boundary = RHICommandBufferPool::Get("M3 ST differential boundary");
+        auto *overlay_cmd = static_cast<D3DCommandBuffer *>(overlay_boundary.get());
+        overlay_cmd->CaptureValidationBarriers(true);
+        overlay.ResolveInitialBarriers(*overlay_cmd, cmd->StateTracker());
+        overlay.CommitFinalStates(cmd->StateTracker());
+        overlay.PrepareCommit();
+        overlay.CommitPrepared();
         queue.ResolveInitialBarriers(*prelude, cmd->StateTracker());
-        bool valid = true;
+        bool valid = EqualQueueBarriers(prelude->ValidationBarriers(), overlay_cmd->ValidationBarriers());
         u32 sequence = 0u;
         const auto replay = [&](const auto &barriers, const auto &expected)
         {
@@ -113,6 +122,7 @@ namespace Ailu::Tests
         replay(prelude->ValidationBarriers(), expected_boundary);
         replay(cmd->ValidationBarriers(), expected_local);
         queue.CommitFinalStates(cmd->StateTracker());
+        valid &= EqualQueueStates(queue.States(), overlay_base.States());
         for (u32 index = 0u; index < resource._subresource_count; ++index)
             valid &= physical[index] == static_cast<D3D12_RESOURCE_STATES>(GetSubresourceState(queue.States().at(resource._state_id), index));
         if (submit)
@@ -123,6 +133,8 @@ namespace Ailu::Tests
         }
         else cmd->FinishValidationRecording();
         prelude->FinishValidationRecording();
+        overlay_cmd->FinishValidationRecording();
+        RHICommandBufferPool::Release(overlay_boundary);
         RHICommandBufferPool::Release(recording);
         RHICommandBufferPool::Release(boundary);
         return valid;

@@ -10,6 +10,38 @@ namespace Ailu::Tests
     struct BaselineExpectedFailure : std::runtime_error
     { using std::runtime_error::runtime_error; };
 
+    inline bool EqualQueueStates(const RHI::DX12::D3DQueueResourceStateTracker::StateMap &a,
+                                 const RHI::DX12::D3DQueueResourceStateTracker::StateMap &b)
+    {
+        if (a.size() != b.size()) return false;
+        for (const auto &[id, state] : a)
+        {
+            const auto it = b.find(id);
+            if (it == b.end() || state._state != it->second._state || state._subresource_states != it->second._subresource_states) return false;
+        }
+        return true;
+    }
+
+    inline bool EqualQueueBarriers(const Vector<D3D12_RESOURCE_BARRIER> &a, const Vector<D3D12_RESOURCE_BARRIER> &b)
+    {
+        if (a.size() != b.size()) return false;
+        for (size_t index = 0u; index < a.size(); ++index)
+        {
+            const auto &left = a[index], &right = b[index];
+            if (left.Type != right.Type || left.Flags != right.Flags) return false;
+            if (left.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION)
+            {
+                if (left.Transition.pResource != right.Transition.pResource || left.Transition.Subresource != right.Transition.Subresource ||
+                    left.Transition.StateBefore != right.Transition.StateBefore || left.Transition.StateAfter != right.Transition.StateAfter) return false;
+            }
+            else if (left.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV)
+            { if (left.UAV.pResource != right.UAV.pResource) return false; }
+            else if (left.Aliasing.pResourceBefore != right.Aliasing.pResourceBefore || left.Aliasing.pResourceAfter != right.Aliasing.pResourceAfter)
+                return false;
+        }
+        return true;
+    }
+
     inline RHI::DX12::D3DResource CreateBaselineResource(ID3D12Device *device, u32 id, bool texture = false,
                                                          D3D12_RESOURCE_STATES initial = D3D12_RESOURCE_STATE_COMMON)
     {
