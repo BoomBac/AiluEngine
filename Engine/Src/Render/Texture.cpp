@@ -355,15 +355,24 @@ namespace Ailu::Render
     }
     u16 Texture::CalculateViewIndex(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
-        u16 idx = _mipmap_count * array_slice + mipmap;
-        return (u16) view_type * 10000u + idx;
+        const u32 type = static_cast<u32>(view_type);
+        const u64 index = static_cast<u64>(_mipmap_count) * array_slice + mipmap;
+        const u64 limit = view_type == ETextureViewType::kSRV ? 9999u : 10000u;
+        if (type > static_cast<u32>(ETextureViewType::kDSV) || mipmap >= _mipmap_count || index >= limit)
+            throw std::invalid_argument("Texture view exceeds the legacy selector range; use a structured ViewHandle");
+        return static_cast<u16>(type * 10000u + index);
     }
     u16 Texture::CalculateViewIndex(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
         if (face == ECubemapFace::kUnknown)
             return CalculateViewIndex(view_type, mipmap, array_slice);
-        u16 idx = 6 * _mipmap_count * array_slice + ((u16) face - 1) * _mipmap_count + mipmap;
-        return (u16) view_type * 10000u + idx;
+        const u32 type = static_cast<u32>(view_type);
+        const u32 face_index = static_cast<u32>(face);
+        const u64 index = static_cast<u64>(_mipmap_count) * (static_cast<u64>(array_slice) * 6u + face_index - 1u) + mipmap;
+        const u64 limit = view_type == ETextureViewType::kSRV ? 9999u : 10000u;
+        if (type > static_cast<u32>(ETextureViewType::kDSV) || face_index < 1u || face_index > 6u || mipmap >= _mipmap_count || index >= limit)
+            throw std::invalid_argument("Cube view exceeds the legacy selector range; use a structured ViewHandle");
+        return static_cast<u16>(type * 10000u + index);
     }
     u16 Texture::CalculateSubResIndex(u16 mipmap, u16 depth_slice) const
     {

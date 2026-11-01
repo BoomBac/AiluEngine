@@ -35,6 +35,104 @@ namespace Ailu::RHI::DX12
 
     }
 
+    static EViewType LegacyTextureViewType(Texture::ETextureViewType type)
+    {
+        switch (type)
+        {
+        case Texture::ETextureViewType::kSRV: return EViewType::kSampled;
+        case Texture::ETextureViewType::kUAV: return EViewType::kStorage;
+        case Texture::ETextureViewType::kRTV: return EViewType::kColorAttachment;
+        case Texture::ETextureViewType::kDSV: return EViewType::kDepthStencil;
+        default: throw std::invalid_argument("Invalid legacy texture view type");
+        }
+    }
+
+    static TextureViewDesc LegacyDefaultTextureViewDesc(const RHI::TextureDesc &resource, Render::ETextureDimension dimension,
+                                                        EViewType type = EViewType::kSampled)
+    {
+        auto desc = DefaultTextureViewDesc(resource, type);
+        if (dimension == Render::ETextureDimension::kTex2DArray) desc._dimension = ETextureViewDimension::k2DArray;
+        if (type == EViewType::kSampled && dimension == Render::ETextureDimension::kCubeArray) desc._dimension = ETextureViewDimension::kCubeArray;
+        return desc;
+    }
+
+    static void BindMipmapOutputs(ComputeShader *shader, ComputeShaderKernelId kernel, Texture *texture, const char *prefix,
+                                  u16 first_mip, u16 mip_count, ECubemapFace face = ECubemapFace::kUnknown)
+    {
+        // All reflected slots need legal views, even when NumMipLevels makes their shader writes inactive.
+        for (u16 output = 0; output < 4; ++output)
+            shader->SetTexture(kernel, String(prefix) + std::to_string(output + 1u), texture, face,
+                               first_mip + std::min<u16>(output, mip_count - 1u));
+    }
+
+    ViewHandle D3DTexture2D::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
+    {
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+    }
+
+    bool D3DTexture2D::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
+    }
+
+    bool D3DTexture2D::IsTextureViewValid(ViewHandle handle) const
+    {
+        return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
+               _view_cache.Find(handle, _p_d3dres) != nullptr;
+    }
+
+    ViewHandle D3DCubeMap::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
+    {
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+    }
+
+    bool D3DCubeMap::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
+    }
+
+    bool D3DCubeMap::IsTextureViewValid(ViewHandle handle) const
+    {
+        return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
+               _view_cache.Find(handle, _p_d3dres) != nullptr;
+    }
+
+    ViewHandle D3DTexture3D::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
+    {
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+    }
+
+    bool D3DTexture3D::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
+    }
+
+    bool D3DTexture3D::IsTextureViewValid(ViewHandle handle) const
+    {
+        return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
+               _view_cache.Find(handle, _p_d3dres) != nullptr;
+    }
+
+    ViewHandle D3DRenderTexture::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
+    {
+        return _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc)->_handle;
+    }
+
+    bool D3DRenderTexture::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        return _view_cache.Bind(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd), slot, compute);
+    }
+
+    bool D3DRenderTexture::IsTextureViewValid(ViewHandle handle) const
+    {
+        return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
+               _view_cache.Find(handle, _p_d3dres) != nullptr;
+    }
+
     static EPixelFormat RequirePixelFormat(EALGFormat legacy_format)
     {
         EPixelFormat format;
@@ -152,7 +250,9 @@ namespace Ailu::RHI::DX12
         }
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
         textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
-        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
+        _views.clear(); // Keep the previous version intact when validation/allocation fails.
+        _view_cache.Clear();
+        _physical_desc = physical_desc;
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("tex2d", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, textureDesc);
         _p_d3dres.ResetStateId();
@@ -207,21 +307,10 @@ namespace Ailu::RHI::DX12
             d3d_ctx->TrackResource(pTextureUpload);
         }
         {
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            _views[kMainSRVIndex] = main_view;
             auto &desc_mgr = D3DDescriptorMgr::Get();
-            D3DTextureViewInfo view_info(ETextureViewType::kSRV, false);
-            GPUVisibleDescriptorAllocation alloc = desc_mgr.AllocGPU(1u);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
-            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            srv_desc.Texture2D.MipLevels = _mipmap_count;
-            srv_desc.Texture2D.MostDetailedMip = 0;
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[kMainSRVIndex] = std::move(view_info);
+            const auto &srv_desc = main_view->_native._srv;
 
             if (_bindless_srv_index >= 0)
             {
@@ -253,6 +342,7 @@ namespace Ailu::RHI::DX12
         Texture2D::Release();
         _p_d3dres.Reset();
         _views.clear();
+        _view_cache.Clear();
         if (_bindless_srv_index >= 0)
         {
             D3DDescriptorMgr::Get().ReleaseBindlessSRVIndex(_bindless_srv_index);
@@ -273,76 +363,33 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams &params)
     {
-        auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
         const auto &bp = params._params._texture_binder;
         if (_views.contains(bp._view_idx))
         {
+            auto *cmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
             GpuResource::BindImpl(rhi_cmd, params);
-            auto view_type = _views[bp._view_idx]._view_type;
-            if (view_type == ETextureViewType::kSRV)
-            {
-                const auto state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(state), bp._sub_res);
-                if (params._is_compute_pipeline) _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-                else _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDraw(d3dcmd, params._slot);
-            }
-            else if (view_type == ETextureViewType::kUAV)
-            {
-                d3dcmd->RequireState(_p_d3dres, EResourceState::kUnorderedAccess, bp._sub_res);
-                _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-            }
-            else { AL_ASSERT(false); }
+            const auto *view = _views[bp._view_idx];
+            const bool compute = params._is_compute_pipeline || view->_desc._type == EViewType::kStorage;
+            if (!_view_cache.Bind(view->_handle, _p_d3dres, cmd, params._slot, compute)) AL_ASSERT(false);
         }
     }
 
     void D3DTexture2D::CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice)
     {
-        if (!_p_d3dres)
-        {
-            LOG_ERROR("Can't create view before it been applied![Texture2d: {}]", _name);
-            return;
-        }
-        if (view_type == kDSV || view_type == kRTV)
-        {
-            LOG_WARNING("Try to create dsv/rtv on a raw texture2d,call is on render texture instead!");
-            return;
-        }
-        u16 view_index = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(view_index) || view_index == kMainSRVIndex) return;
-        D3DTextureViewInfo view_info(view_type, false);
-        auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-        auto [cpu_handle, gpu_handle] = alloc.At(0);
-        if (view_type == ETextureViewType::kSRV)
-        {
-            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
-            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-            srv_desc.Texture2D.MipLevels = 1;
-            srv_desc.Texture2D.MostDetailedMip = mipmap;
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc, cpu_handle);
-            alloc.MarkWritten();
-        }
-        else if (view_type == kUAV)
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-            slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
-            slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-            slice_uav_desc.Texture2D.MipSlice = mipmap;
-            p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &slice_uav_desc, cpu_handle);
-            alloc.MarkWritten();
-        }
-        else { AL_ASSERT(false); }
-        view_info._gpu_handle = gpu_handle;
-        view_info._gpu_alloc = std::move(alloc);
-        _views[view_index] = std::move(view_info);
+        if (!_p_d3dres) return;
+        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        desc._range._base_mip = mipmap;
+        desc._range._mip_count = 1;
+        desc._range._base_layer = array_slice;
+        desc._range._layer_count = 1;
+        const auto index = CalculateViewIndex(view_type, mipmap, array_slice);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
     }
 
     TextureHandle D3DTexture2D::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)->_gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -366,22 +413,21 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture2D::GenerateMipmap()
     {
+        if (_mipmap_count <= 1) return;
         auto cmd = CommandBufferPool::Get("MipmapGen2D");
         auto s_mipmap_gen = ResourceMgr::Get().GetRef<ComputeShader>("Shaders/hlsl/Compute/cs_mipmap_gen.alasset");
         if (s_mipmap_gen == nullptr)
             return;
         static const ComputeShaderKernelId s_mipmap_gen_2d_kernel = s_mipmap_gen->FindKernel("MipmapGen2D");
         s_mipmap_gen->SetInt("SrcMipLevel", 0);
-        s_mipmap_gen->SetInt("NumMipLevels", 4);
+        s_mipmap_gen->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
         s_mipmap_gen->SetBool("IsSRGB", sRGB());
         auto [mip1w, mip1h] = CalculateMipSize(_width, _height, 1);
         s_mipmap_gen->SetInt("SrcDimension", GetTextureSizePower2Info(CalculateMipSize(_width, _height, 0)));
         s_mipmap_gen->SetVector("TexelSize", Vector4f(1.0f / (float) mip1w, 1.0f / (float) mip1h, 0.0f, 0.0f));
         s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "SrcMip", this, ECubemapFace::kUnknown, 0);
-        s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip1", this, ECubemapFace::kUnknown, 1);
-        s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip2", this, ECubemapFace::kUnknown, 2);
-        s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip3", this, ECubemapFace::kUnknown, 3);
-        s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip4", this, ECubemapFace::kUnknown, 4);
+        BindMipmapOutputs(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, this, "OutMip", 1u,
+                          std::min<u16>(_mipmap_count - 1u, 4u));
         //static_cast<D3DComputeShader*>(_p_mipmapgen_cs0.get())->BindImpl(cmd, 32, 32, 1);
         //保证线程数和第一级输出的mipmap像素数一一对应
         cmd->Dispatch(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, mip1w / 8, mip1h / 8, 1);
@@ -394,10 +440,8 @@ namespace Ailu::RHI::DX12
             s_mipmap_gen->SetBool("IsSRGB", sRGB());
             s_mipmap_gen->SetVector("TexelSize", Vector4f(1.0f / (float) mip5w, 1.0f / (float) mip5h, 0.0f, 0.0f));
             s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "SrcMip", this, ECubemapFace::kUnknown, 4);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip1", this, ECubemapFace::kUnknown, 5);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip2", this, ECubemapFace::kUnknown, 6);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip3", this, ECubemapFace::kUnknown, 7);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip4", this, ECubemapFace::kUnknown, 8);
+            BindMipmapOutputs(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, this, "OutMip", 5u,
+                              std::min<u16>(_mipmap_count - 5u, 4u));
             cmd->Dispatch(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, std::max(mip5w / 8, 1), std::max(mip5h / 8, 1), 1);
         }
         if (_mipmap_count > 9)
@@ -409,10 +453,8 @@ namespace Ailu::RHI::DX12
             s_mipmap_gen->SetBool("IsSRGB", sRGB());
             s_mipmap_gen->SetVector("TexelSize", Vector4f(1.0f / (float) mip9w, 1.0f / (float) mip9h, 0.0f, 0.0f));
             s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "SrcMip", this, ECubemapFace::kUnknown, 8);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip1", this, ECubemapFace::kUnknown, 9);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip2", this, ECubemapFace::kUnknown, 10);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip3", this, ECubemapFace::kUnknown, 11);
-            s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip4", this, ECubemapFace::kUnknown, 12);
+            BindMipmapOutputs(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, this, "OutMip", 9u,
+                              std::min<u16>(_mipmap_count - 9u, 4u));
             cmd->Dispatch(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, std::max(mip9w / 8, 1), std::max(mip9h / 8, 1), 1);
         }
         // Leave the generated chain in a shader-resource state for the next caller.
@@ -443,7 +485,9 @@ namespace Ailu::RHI::DX12
         D3D12_RESOURCE_DESC textureDesc = {};
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
         textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
-        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
+        _views.clear(); // Keep the previous version intact when validation/allocation fails.
+        _view_cache.Clear();
+        _physical_desc = physical_desc;
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("cubemap", _name));
         const u32 subresourceCount = textureDesc.DepthOrArraySize * textureDesc.MipLevels;
         const UINT64 uploadBufferSize = GetRequiredIntermediateSize(_p_d3dres.Get(), 0, subresourceCount);
@@ -475,25 +519,8 @@ namespace Ailu::RHI::DX12
         d3d_ctx->TrackResource(pTextureUpload);
         //Main srv
         {
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            D3DTextureViewInfo view_info(ETextureViewType::kSRV, false);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            if (_dimension == Render::ETextureDimension::kCube)
-            {
-                view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-                view_desc.TextureCube.MipLevels = _mipmap_count;
-                view_desc.TextureCube.MostDetailedMip = 0;
-            }
-            else
-                AL_ASSERT(false);
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &view_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[kMainSRVIndex] = std::move(view_info);
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            _views[kMainSRVIndex] = main_view;
         }
         for (u16 face = 1; face <= 6; face++)
         {
@@ -505,57 +532,22 @@ namespace Ailu::RHI::DX12
 
     void D3DCubeMap::CreateView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice)
     {
-        if (!_p_d3dres)
-        {
-            LOG_ERROR("Can't create view before it been applied![Cubemap: {}]", _name);
-            return;
-        }
-        if (view_type == kDSV || view_type == kRTV)
-        {
-            LOG_WARNING("Try to create dsv/rtv on a raw cubemap,call is on render texture instead!");
-            return;
-        }
-        u16 view_index = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(view_index)) return;
-        D3DTextureViewInfo view_info(view_type, false);
-        auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-        auto [cpu_handle, gpu_handle] = alloc.At(0);
-        if (view_type == ETextureViewType::kSRV)
-        {
-            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
-            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-            srv_desc.Texture2DArray.ArraySize = 1;
-            srv_desc.Texture2DArray.FirstArraySlice = ((u16) face - 1) * array_slice;
-            srv_desc.Texture2DArray.MipLevels = 1;
-            srv_desc.Texture2DArray.MostDetailedMip = mipmap;
-
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc, cpu_handle);
-            alloc.MarkWritten();
-        }
-        else if (view_type == kUAV)
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-            slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
-            slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-            slice_uav_desc.Texture2DArray.ArraySize = 1;
-            slice_uav_desc.Texture2DArray.FirstArraySlice = ((u16) face - 1) * array_slice;
-            slice_uav_desc.Texture2DArray.MipSlice = mipmap;
-            p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &slice_uav_desc, cpu_handle);
-            alloc.MarkWritten();
-        }
-        else { AL_ASSERT(false); }
-        view_info._gpu_handle = gpu_handle;
-        view_info._gpu_alloc = std::move(alloc);
-        _views[view_index] = std::move(view_info);
+        if (!_p_d3dres) return;
+        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        desc._range._base_mip = mipmap;
+        desc._range._mip_count = 1;
+        if (face == ECubemapFace::kUnknown) return;
+        desc._dimension = ETextureViewDimension::k2DArray;
+        desc._range._base_layer = array_slice * 6u + static_cast<u16>(face) - 1u;
+        desc._range._layer_count = 1;
+        const auto index = CalculateViewIndex(view_type, face, mipmap, array_slice);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
     }
 
     TextureHandle D3DCubeMap::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
-        u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
+        u16 idx = CalculateViewIndex(view_type, face, mipmap, array_slice);
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)->_gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -576,22 +568,11 @@ namespace Ailu::RHI::DX12
         const auto &bp = params._params._texture_binder;
         if (_views.contains(bp._view_idx))
         {
+            auto *cmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
             GpuResource::BindImpl(rhi_cmd, params);
-            auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
-            auto view_type = _views[bp._view_idx]._view_type;
-            if (view_type == ETextureViewType::kSRV)
-            {
-                const auto state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(state), bp._sub_res);
-                if (params._is_compute_pipeline) _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-                else _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDraw(d3dcmd, params._slot);
-            }
-            else if (view_type == ETextureViewType::kUAV)
-            {
-                d3dcmd->RequireState(_p_d3dres, EResourceState::kUnorderedAccess, bp._sub_res);
-                _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-            }
-            else { AL_ASSERT(false); }
+            const auto *view = _views[bp._view_idx];
+            const bool compute = params._is_compute_pipeline || view->_desc._type == EViewType::kStorage;
+            if (!_view_cache.Bind(view->_handle, _p_d3dres, cmd, params._slot, compute)) AL_ASSERT(false);
         }
     }
 
@@ -633,7 +614,9 @@ namespace Ailu::RHI::DX12
         const bool is_data_filed = std::any_of(_is_data_filled.begin(), _is_data_filled.end(), [](bool filled) { return filled; });
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
         textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
-        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
+        _views.clear(); // Keep the previous version intact when validation/allocation fails.
+        _view_cache.Clear();
+        _physical_desc = physical_desc;
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("tex3d", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, textureDesc);
         _p_d3dres.ResetStateId();
@@ -696,20 +679,8 @@ namespace Ailu::RHI::DX12
             d3d_ctx->TrackResource(uploadBuffer);
         }
         {
-            D3DTextureViewInfo view_info(ETextureViewType::kSRV, false);
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
-            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
-            srv_desc.Texture3D.MipLevels = _mipmap_count;
-            srv_desc.Texture3D.MostDetailedMip = 0;
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[kMainSRVIndex] = std::move(view_info);
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            _views[kMainSRVIndex] = main_view;
         }
         CreateView(ETextureViewType::kSRV, 0, UINT16_MAX);
         if (_is_random_access) CreateView(ETextureViewType::kUAV, 0, UINT16_MAX);
@@ -721,71 +692,29 @@ namespace Ailu::RHI::DX12
         const auto &bp = params._params._texture_binder;
         if (_views.contains(bp._view_idx))
         {
+            auto *cmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
             GpuResource::BindImpl(rhi_cmd, params);
-            auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
-            auto view_type = _views[bp._view_idx]._view_type;
-            if (view_type == ETextureViewType::kSRV)
-            {
-                const auto state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(state), bp._sub_res);
-                if (params._is_compute_pipeline) _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-                else _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDraw(d3dcmd, params._slot);
-            }
-            else if (view_type == ETextureViewType::kUAV)
-            {
-                d3dcmd->RequireState(_p_d3dres, EResourceState::kUnorderedAccess, bp._sub_res);
-                _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-            }
-            else { AL_ASSERT(false); }
+            const auto *view = _views[bp._view_idx];
+            const bool compute = params._is_compute_pipeline || view->_desc._type == EViewType::kStorage;
+            if (!_view_cache.Bind(view->_handle, _p_d3dres, cmd, params._slot, compute)) AL_ASSERT(false);
         }
     }
 
     void D3DTexture3D::CreateView(Texture::ETextureViewType view_type, u16 mipmap, u16 dpeth_slice)
     {
-        if (!_p_d3dres)
+        if (!_p_d3dres) return;
+        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        desc._range._base_mip = mipmap;
+        desc._range._mip_count = 1;
+        if (mipmap >= _physical_desc._mip_levels) throw std::invalid_argument("Texture view mip exceeds resource");
+        if (view_type == ETextureViewType::kUAV)
         {
-            LOG_ERROR("Can't create view before it been applied![Texture3d: {}]", _name);
-            return;
+            const auto mip_depth = std::max(1u, _physical_desc._extent._depth >> mipmap);
+            desc._first_w_slice = dpeth_slice == UINT16_MAX ? 0u : dpeth_slice;
+            desc._w_slice_count = dpeth_slice == UINT16_MAX ? mip_depth : 1u;
         }
-        dpeth_slice = dpeth_slice == UINT16_MAX ? _depth : dpeth_slice;
-        Texture::CreateView(view_type, mipmap, dpeth_slice);
-        if (view_type == kDSV || view_type == kRTV)
-        {
-            LOG_WARNING("Try to create dsv/rtv on a raw texture3d,call is on render texture instead!");
-            return;
-        }
-        u16 view_index = CalculateViewIndex(view_type, mipmap, dpeth_slice);
-        if (_views.contains(view_index) || view_index == kMainSRVIndex) return;
-        D3DTextureViewInfo view_info(view_type, false);
-        auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-        auto [cpu_handle, gpu_handle] = alloc.At(0);
-        if (view_type == ETextureViewType::kSRV)
-        {
-            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
-            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            srv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
-            srv_desc.Texture3D.MipLevels = 1;
-            srv_desc.Texture3D.MostDetailedMip = mipmap;
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &srv_desc, cpu_handle);
-            alloc.MarkWritten();
-        }
-        else if (view_type == kUAV)
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC slice_uav_desc{};
-            slice_uav_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
-            slice_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
-            slice_uav_desc.Texture3D.MipSlice = mipmap;
-            slice_uav_desc.Texture3D.FirstWSlice = 0;
-            slice_uav_desc.Texture3D.WSize = -1;
-            p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &slice_uav_desc, cpu_handle);
-            alloc.MarkWritten();
-        }
-        else { AL_ASSERT(false); }
-        view_info._gpu_handle = gpu_handle;
-        view_info._gpu_alloc = std::move(alloc);
-        _views[view_index] = std::move(view_info);
+        const auto index = CalculateViewIndex(view_type, mipmap, dpeth_slice == UINT16_MAX ? _depth : dpeth_slice);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
     }
 
     void D3DTexture3D::ReleaseView(Texture::ETextureViewType view_type, u16 mipmap, u16 dpeth_slice)
@@ -803,24 +732,23 @@ namespace Ailu::RHI::DX12
 
     void D3DTexture3D::GenerateMipmap()
     {
+        if (_mipmap_count <= 1) return;
         auto cmd = CommandBufferPool::Get("MipmapGen0");
         u16 thread_num_x, thread_num_y, thread_num_z;
         _p_mipmapgen_cs0->GetThreadNum(_mipmap_gen_3d_kernel, thread_num_x, thread_num_y, thread_num_z);
         _p_mipmapgen_cs0->SetInt("SrcMipLevel", 0);
-        _p_mipmapgen_cs0->SetInt("NumMipLevels", 4);
+        _p_mipmapgen_cs0->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
         _p_mipmapgen_cs0->SetInt("SrcDimension", 0);
         _p_mipmapgen_cs0->SetBool("IsSRGB", false);
         auto [mip1w, mip1h, mip1d] = CalculateMipSize(_width, _height, _depth, 1);
         _p_mipmapgen_cs0->SetVector("TexelSize", Vector4f(1.0f / (float) mip1w, 1.0f / (float) mip1h, 1.0f / (f32) mip1d, 0.0f));
         _p_mipmapgen_cs0->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 0);
-        _p_mipmapgen_cs0->SetTexture(_mipmap_gen_3d_kernel, "_OutMip1", this, 1);
-        _p_mipmapgen_cs0->SetTexture(_mipmap_gen_3d_kernel, "_OutMip2", this, 2);
-        _p_mipmapgen_cs0->SetTexture(_mipmap_gen_3d_kernel, "_OutMip3", this, 3);
-        _p_mipmapgen_cs0->SetTexture(_mipmap_gen_3d_kernel, "_OutMip4", this, 4);
+        BindMipmapOutputs(_p_mipmapgen_cs0.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 1u,
+                          std::min<u16>(_mipmap_count - 1u, 4u));
         //保证线程数和第一级输出的mipmap像素数一一对应
         cmd->Dispatch(_p_mipmapgen_cs0.get(), _mipmap_gen_3d_kernel, mip1w / thread_num_x, mip1h / thread_num_y, mip1d / thread_num_z);
         cmd->UavBarrier(this);
-        if (_mipmap_count > 4)
+        if (_mipmap_count > 5)
         {
             auto [mip5w, mip5h, mip5d] = CalculateMipSize(_width, _height, _depth, 5);
             _p_mipmapgen_cs1->SetInt("SrcMipLevel", 4);
@@ -829,10 +757,8 @@ namespace Ailu::RHI::DX12
             _p_mipmapgen_cs1->SetBool("IsSRGB", false);
             _p_mipmapgen_cs1->SetVector("TexelSize", Vector4f(1.0f / (float) mip5w, 1.0f / (float) mip5h, 1.0f / (f32) mip5d, 0.0f));
             _p_mipmapgen_cs1->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 4);
-            _p_mipmapgen_cs1->SetTexture(_mipmap_gen_3d_kernel, "_OutMip1", this, 5);
-            _p_mipmapgen_cs1->SetTexture(_mipmap_gen_3d_kernel, "_OutMip2", this, 6);
-            _p_mipmapgen_cs1->SetTexture(_mipmap_gen_3d_kernel, "_OutMip3", this, 7);
-            _p_mipmapgen_cs1->SetTexture(_mipmap_gen_3d_kernel, "_OutMip4", this, 8);
+            BindMipmapOutputs(_p_mipmapgen_cs1.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 5u,
+                              std::min<u16>(_mipmap_count - 5u, 4u));
             cmd->Dispatch(_p_mipmapgen_cs1.get(), _mipmap_gen_3d_kernel, mip5w / thread_num_x, mip5h / thread_num_y, mip5d / thread_num_z);
             // Kept: the dispatch binds this resource as SRV and UAV views at once, so the tracked state after
             // the dispatch is not guaranteed to still be kUnorderedAccess.  Without that guarantee the
@@ -846,9 +772,9 @@ namespace Ailu::RHI::DX12
 
     TextureHandle D3DTexture3D::GetView(Texture::ETextureViewType view_type, u16 mipmap, u16 dpeth_slice) const
     {
-        dpeth_slice = dpeth_slice == -1 ? _depth : dpeth_slice;
+        dpeth_slice = dpeth_slice == UINT16_MAX ? _depth : dpeth_slice;
         u16 idx = CalculateViewIndex(view_type, mipmap, dpeth_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)->_gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -912,54 +838,17 @@ namespace Ailu::RHI::DX12
             memcpy(clear_value.Color, _clear_color.Data(), sizeof(_clear_color));
         // RenderGraph transient textures are pooled. COMMON is the stable lease boundary for each physical resource.
         _tex_desc = CreateTextureResource(p_device, physical_desc, &clear_value, _p_d3dres);
-        _views.clear(); // Retain the previous physical version and its views when validation/allocation fails.
+        _views.clear(); // Keep the previous version intact when validation/allocation fails.
+        _view_cache.Clear();
+        _physical_desc = physical_desc;
         NameAndLogTextureResource(_p_d3dres.Get(), DebugTextureName("rt", _name));
         _p_d3dres._subresource_count = CalculateSubResourceNum(p_device, _tex_desc);
         _p_d3dres.ResetStateId();
         u16 view_slice_count = std::max<u16>(1, _slice_num);
         //Main srv
         {
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            D3DTextureViewInfo view_info(ETextureViewType::kSRV, false);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            if (_dimension == Render::ETextureDimension::kTex2D)
-            {
-                view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-                view_desc.Texture2D.MostDetailedMip = 0;
-                view_desc.Texture2D.MipLevels = _mipmap_count;
-            }
-            else if (_dimension == Render::ETextureDimension::kTex2DArray)
-            {
-                view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-                view_desc.Texture2DArray.FirstArraySlice = 0;
-                view_desc.Texture2DArray.ArraySize = texture_num;
-                view_desc.Texture2DArray.MipLevels = _mipmap_count;
-                view_desc.Texture2DArray.MostDetailedMip = 0;
-            }
-            else if (_dimension == Render::ETextureDimension::kCube)
-            {
-                view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-                view_desc.TextureCube.MipLevels = _mipmap_count;
-                view_desc.TextureCube.MostDetailedMip = 0;
-            }
-            else if (_dimension == Render::ETextureDimension::kCubeArray)
-            {
-                view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
-                view_desc.TextureCubeArray.MipLevels = _mipmap_count;
-                view_desc.TextureCubeArray.First2DArrayFace = 0;
-                view_desc.TextureCubeArray.MostDetailedMip = 0;
-                view_desc.TextureCubeArray.NumCubes = _slice_num;
-            }
-            else
-                AL_ASSERT(false);
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &view_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[kMainSRVIndex] = std::move(view_info);
+            auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _physical_desc, Handle(), LegacyDefaultTextureViewDesc(_physical_desc, _dimension));
+            _views[kMainSRVIndex] = main_view;
         }
         if (_dimension == Render::ETextureDimension::kTex2D || _dimension == Render::ETextureDimension::kTex2DArray)
         {
@@ -1010,144 +899,36 @@ namespace Ailu::RHI::DX12
         const auto &bp = params._params._texture_binder;
         if (_views.contains(bp._view_idx))
         {
-            auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
-            if (!params._is_compute_pipeline && d3dcmd->IsActiveRenderTarget(this))
+            auto *cmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
+            if (!params._is_compute_pipeline && cmd->IsActiveRenderTarget(this))
             {
                 LOG_WARNING("D3DRenderTexture::BindImpl: try to use a render texture: {} as rt and srv at the same time!", _name);
                 return;
             }
             GpuResource::BindImpl(rhi_cmd, params);
-            auto view_type = _views[bp._view_idx]._view_type;
-            if (view_type == ETextureViewType::kSRV)
-            {
-                const auto state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(state), bp._sub_res);
-                if (params._is_compute_pipeline) _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-                else _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDraw(d3dcmd, params._slot);
-            }
-            else if (view_type == ETextureViewType::kUAV)
-            {
-                d3dcmd->RequireState(_p_d3dres, EResourceState::kUnorderedAccess, bp._sub_res);
-                _views[bp._view_idx]._gpu_alloc.CommitDescriptorsForDispatch(d3dcmd, params._slot);
-            }
-            else { AL_ASSERT(false); }
+            const auto *view = _views[bp._view_idx];
+            const bool compute = params._is_compute_pipeline || view->_desc._type == EViewType::kStorage;
+            if (!_view_cache.Bind(view->_handle, _p_d3dres, cmd, params._slot, compute)) AL_ASSERT(false);
         }
         else { LOG_WARNING("D3DRenderTexture({})::BindImpl: invalid view index", _name); }
     }
 
     void D3DRenderTexture::CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice)
     {
-        if (!_p_d3dres)
-        {
-            LOG_ERROR("Can't create view before it been applied![RenderTexture: {}]", _name);
-            return;
-        }
-        if (_dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray) return;
-        u16 view_index = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(view_index)) return;
-        auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        if (view_type == ETextureViewType::kRTV)
-        {
-            CPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocCPU(1u, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-            D3DTextureViewInfo view_info(view_type, true);
-            auto cpu_handle = alloc.At(0);
-            D3D12_RENDER_TARGET_VIEW_DESC rtv_desc{};
-            rtv_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_RTV_DIMENSION_TEXTURE2DARRAY : D3D12_RTV_DIMENSION_TEXTURE2D;
-            rtv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kRenderTarget);
-            if (_dimension == Render::ETextureDimension::kTex2D)
-            {
-                rtv_desc.Texture2D.MipSlice = mipmap;
-                rtv_desc.Texture2D.PlaneSlice = 0;
-            }
-            else if (_dimension == Render::ETextureDimension::kTex2DArray)
-            {
-                rtv_desc.Texture2DArray.FirstArraySlice = array_slice;
-                rtv_desc.Texture2DArray.MipSlice = mipmap;
-                rtv_desc.Texture2DArray.ArraySize = 1;
-            }
-            else { AL_ASSERT(false); }
-            p_device->CreateRenderTargetView(_p_d3dres.Get(), &rtv_desc, cpu_handle);
-            view_info._cpu_handle = cpu_handle;
-            view_info._cpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
-        else if (view_type == ETextureViewType::kDSV)
-        {
-            CPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocCPU(1u, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-            D3DTextureViewInfo view_info(view_type, true);
-            auto cpu_handle = alloc.At(0);
-            D3D12_DEPTH_STENCIL_VIEW_DESC view_desc{};
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kDepthStencil);
-            view_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_DSV_DIMENSION_TEXTURE2DARRAY : D3D12_DSV_DIMENSION_TEXTURE2D;
-            if (_dimension == Render::ETextureDimension::kTex2D) { view_desc.Texture2D.MipSlice = mipmap; }
-            else if (_dimension == Render::ETextureDimension::kTex2DArray)
-            {
-                view_desc.Texture2DArray.FirstArraySlice = array_slice;
-                view_desc.Texture2DArray.MipSlice = mipmap;
-                view_desc.Texture2DArray.ArraySize = 1;
-            }
-            else { AL_ASSERT(false); }
-            p_device->CreateDepthStencilView(_p_d3dres.Get(), &view_desc, cpu_handle);
-            view_info._cpu_handle = cpu_handle;
-            view_info._cpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
-        else if (view_type == ETextureViewType::kSRV)
-        {
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            D3DTextureViewInfo view_info(view_type, false);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
-            view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            view_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_SRV_DIMENSION_TEXTURE2DARRAY : D3D12_SRV_DIMENSION_TEXTURE2D;
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            if (_dimension == Render::ETextureDimension::kTex2D)
-            {
-                view_desc.Texture2D.MostDetailedMip = mipmap;
-                view_desc.Texture2D.MipLevels = 1;
-            }
-            else if (_dimension == Render::ETextureDimension::kTex2DArray)
-            {
-                view_desc.Texture2DArray.FirstArraySlice = array_slice;
-                view_desc.Texture2DArray.ArraySize = 1;
-                view_desc.Texture2DArray.MipLevels = 1;
-                view_desc.Texture2DArray.MostDetailedMip = mipmap;
-            }
-            else { AL_ASSERT(false); }
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &view_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
-        else//UAV
-        {
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            D3DTextureViewInfo view_info(view_type, false);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc{};
-            view_desc.ViewDimension = _dimension == Render::ETextureDimension::kTex2DArray ? D3D12_UAV_DIMENSION_TEXTURE2DARRAY : D3D12_UAV_DIMENSION_TEXTURE2D;
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
-            if (_dimension == Render::ETextureDimension::kTex2D) { view_desc.Texture2D.MipSlice = mipmap; }
-            else if (_dimension == Render::ETextureDimension::kTex2DArray)
-            {
-                view_desc.Texture2DArray.FirstArraySlice = array_slice;
-                view_desc.Texture2DArray.ArraySize = 1;
-                view_desc.Texture2DArray.MipSlice = mipmap;
-            }
-            else { AL_ASSERT(false); }
-            p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &view_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
+        if (!_p_d3dres) return;
+        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        desc._range._base_mip = mipmap;
+        desc._range._mip_count = 1;
+        desc._range._base_layer = array_slice;
+        desc._range._layer_count = 1;
+        const auto index = CalculateViewIndex(view_type, mipmap, array_slice);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
     }
 
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)->_gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -1159,86 +940,22 @@ namespace Ailu::RHI::DX12
 
     void D3DRenderTexture::CreateView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice)
     {
-        if (_dimension == Render::ETextureDimension::kTex2D || _dimension == Render::ETextureDimension::kTex2DArray) return;
-        u16 view_index = CalculateViewIndex(view_type, face, mipmap, array_slice);
-        if (_views.contains(view_index)) return;
-        auto p_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        u16 face_index = (u16) face - 1;
-        if (view_type == ETextureViewType::kRTV)
-        {
-            CPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocCPU(1u, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-            D3DTextureViewInfo view_info(view_type, true);
-            auto cpu_handle = alloc.At(0);
-            D3D12_RENDER_TARGET_VIEW_DESC rtv_desc{};
-            rtv_desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
-            rtv_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kRenderTarget);
-            rtv_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
-            rtv_desc.Texture2DArray.MipSlice = mipmap;
-            rtv_desc.Texture2DArray.ArraySize = 1;
-            p_device->CreateRenderTargetView(_p_d3dres.Get(), &rtv_desc, cpu_handle);
-            view_info._cpu_handle = cpu_handle;
-            view_info._cpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
-        else if (view_type == ETextureViewType::kDSV)
-        {
-            CPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocCPU(1u, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-            D3DTextureViewInfo view_info(view_type, true);
-            auto cpu_handle = alloc.At(0);
-            D3D12_DEPTH_STENCIL_VIEW_DESC view_desc{};
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kDepthStencil);
-            view_desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
-            view_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
-            view_desc.Texture2DArray.MipSlice = mipmap;
-            view_desc.Texture2DArray.ArraySize = 1;
-            p_device->CreateDepthStencilView(_p_d3dres.Get(), &view_desc, cpu_handle);
-            view_info._cpu_handle = cpu_handle;
-            view_info._cpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
-        else if (view_type == ETextureViewType::kSRV)
-        {
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            D3DTextureViewInfo view_info(view_type, false);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC view_desc{};
-            //view_desc.ViewDimension = _dimension == ETextureDimension::kCube? D3D12_SRV_DIMENSION_TEXTURE2DARRAY : D3D12_SRV_DIMENSION::D3D12_SRV_DIMENSION_TEXTURECUBEARRAY;
-            view_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-            view_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kShaderResource);
-            view_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
-            view_desc.Texture2DArray.ArraySize = 1;
-            view_desc.Texture2DArray.MipLevels = 1;
-            view_desc.Texture2DArray.MostDetailedMip = mipmap;
-            p_device->CreateShaderResourceView(_p_d3dres.Get(), &view_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
-        else//UAV
-        {
-            GPUVisibleDescriptorAllocation alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            D3DTextureViewInfo view_info(view_type, false);
-            auto [cpu_handle, gpu_handle] = alloc.At(0);
-            D3D12_UNORDERED_ACCESS_VIEW_DESC view_desc{};
-            view_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-            view_desc.Format = TextureViewFormat(_pixel_format, EFormatViewKind::kStorage);
-            view_desc.Texture2DArray.FirstArraySlice = array_slice * 6 + face_index;
-            view_desc.Texture2DArray.ArraySize = 1;
-            view_desc.Texture2DArray.MipSlice = mipmap;
-            p_device->CreateUnorderedAccessView(_p_d3dres.Get(), nullptr, &view_desc, cpu_handle);
-            alloc.MarkWritten();
-            view_info._gpu_handle = gpu_handle;
-            view_info._gpu_alloc = std::move(alloc);
-            _views[view_index] = std::move(view_info);
-        }
+        if (!_p_d3dres) return;
+        auto desc = LegacyDefaultTextureViewDesc(_physical_desc, _dimension, LegacyTextureViewType(view_type));
+        desc._range._base_mip = mipmap;
+        desc._range._mip_count = 1;
+        if (face == ECubemapFace::kUnknown) return;
+        desc._dimension = ETextureViewDimension::k2DArray;
+        desc._range._base_layer = array_slice * 6u + static_cast<u16>(face) - 1u;
+        desc._range._layer_count = 1;
+        const auto index = CalculateViewIndex(view_type, face, mipmap, array_slice);
+        _views[index] = _view_cache.GetOrCreate(static_cast<D3DContext *>(g_pGfxContext)->GetDevice(), _p_d3dres, _physical_desc, Handle(), desc);
     }
 
     TextureHandle D3DRenderTexture::GetView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice) const
     {
         u16 idx = CalculateViewIndex(view_type, face, mipmap, array_slice);
-        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)._gpu_alloc, _p_d3dres).ptr; }
+        if (_views.contains(idx)) { return D3DDescriptorMgr::Get().GetImguiHandle(_views.at(idx)->_gpu_alloc, _p_d3dres).ptr; }
         else return 0;
     }
 
@@ -1295,11 +1012,8 @@ namespace Ailu::RHI::DX12
             auto [mip1w, mip1h] = CalculateMipSize(_width, _height, source_mip + 1u);
             s_mipmap_gen->SetVector("TexelSize", Vector4f(1.0f / (float) mip1w, 1.0f / (float) mip1h, 0.0f, 0.0f));
             s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "SrcMip", this, (ECubemapFace) i, source_mip);
-            for (u16 output_mip = 0u; output_mip < output_mip_count; ++output_mip)
-            {
-                s_mipmap_gen->SetTexture(s_mipmap_gen_2d_kernel, "OutMip" + std::to_string(output_mip + 1u), this,
-                                         (ECubemapFace) i, source_mip + output_mip + 1u);
-            }
+            BindMipmapOutputs(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, this, "OutMip", source_mip + 1u, output_mip_count,
+                              static_cast<ECubemapFace>(i));
             //static_cast<D3DComputeShader*>(_p_mipmapgen_cs0.get())->BindImpl(cmd, 32, 32, 1);
             //保证线程数和第一级输出的mipmap像素数一一对应
             cmd->Dispatch(s_mipmap_gen.get(), s_mipmap_gen_2d_kernel, mip1w / 8, mip1h / 8, 1);
@@ -1414,7 +1128,7 @@ namespace Ailu::RHI::DX12
         if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
-        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres).ptr;
+        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]->_gpu_alloc, _p_d3dres).ptr;
     }
 
     TextureHandle D3DRenderTexture::DepthTexture(u16 view_index)
@@ -1424,18 +1138,21 @@ namespace Ailu::RHI::DX12
         if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
-        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]._gpu_alloc, _p_d3dres).ptr;
-        //return _views[view_index]._gpu_handle.ptr;
+        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]->_gpu_alloc, _p_d3dres).ptr;
+        //return _views[view_index]->_gpu_handle.ptr;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE *D3DRenderTexture::TargetCPUHandle(RHICommandBuffer *cmd, ViewHandle handle)
+    {
+        if (!IsTextureViewValid(handle)) return nullptr;
+        return _view_cache.TargetCPUHandle(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd));
     }
 
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DRenderTexture::TargetCPUHandle(RHICommandBuffer *cmd, u16 index)
     {
         if (index == 0) { index = _depth_bit > 0 ? kMainDSVIndex : kMainRTVIndex; }
         if (!_views.contains(index)) return nullptr;
-        const auto state = _depth_bit > 0 ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
-        auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd);
-        d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(state));
-        return &_views[index]._cpu_handle;
+        return _view_cache.TargetCPUHandle(_views[index]->_handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd));
     }
 #pragma endregion
     //----------------------------------------------------------D3DRenderTexture----------------------------------------------------------------------

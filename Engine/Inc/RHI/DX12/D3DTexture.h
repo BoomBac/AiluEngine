@@ -9,6 +9,7 @@
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/DX12/D3DResource.h"
 #include "RHI/DX12/DescriptorManager.h"
+#include "RHI/DX12/D3DTextureView.h"
 #include "Render/Texture.h"
 using Microsoft::WRL::ComPtr;
 
@@ -22,42 +23,6 @@ using Ailu::Render::ComputeShader;
 
 namespace Ailu::RHI::DX12
 {
-    struct D3DTextureViewInfo
-    {
-    public:
-        D3DTextureViewInfo() = default;
-        D3DTextureViewInfo(Texture::ETextureViewType type, bool is_cpu_view, u16 index = 0)
-            : _view_type(type), _alloc_index(index), _is_cpu_view(is_cpu_view) {}
-        D3DTextureViewInfo &operator=(D3DTextureViewInfo &&other) noexcept
-        {
-            if (this == &other) return *this;
-            ReleaseAllocation();
-            _alloc_index = other._alloc_index;
-            _cpu_alloc = std::move(other._cpu_alloc);
-            _gpu_alloc = std::move(other._gpu_alloc);
-            _cpu_handle = other._cpu_handle;
-            _gpu_handle = other._gpu_handle;
-            _view_type = other._view_type;
-            _is_cpu_view = other._is_cpu_view;
-            other._cpu_handle = {};
-            other._gpu_handle = {};
-            return *this;
-        }
-        ~D3DTextureViewInfo() { ReleaseAllocation(); }
-        void ReleaseAllocation()
-        {
-            if (_cpu_alloc.DescriptorNum() != 0u) D3DDescriptorMgr::Get().Free(std::move(_cpu_alloc));
-            if (_gpu_alloc.Page() != nullptr) D3DDescriptorMgr::Get().Free(std::move(_gpu_alloc));
-        }
-        CPUVisibleDescriptorAllocation _cpu_alloc;
-        GPUVisibleDescriptorAllocation _gpu_alloc;
-        D3D12_CPU_DESCRIPTOR_HANDLE _cpu_handle{};
-        D3D12_GPU_DESCRIPTOR_HANDLE _gpu_handle{};
-        u16 _alloc_index = 0u;
-        bool _is_cpu_view = false;
-        Texture::ETextureViewType _view_type = Texture::ETextureViewType::kSRV;
-    };
-
     class D3DTexture2D : public Render::Texture2D
     {
         friend class DDSParser;
@@ -66,6 +31,10 @@ namespace Ailu::RHI::DX12
         D3DTexture2D(const Render::TextureDesc& initializer);
         ~D3DTexture2D();
         void Release() final;
+        RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
+        bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
+        bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;
         //for texture2d(s)
@@ -74,7 +43,7 @@ namespace Ailu::RHI::DX12
         void ReleaseView(ETextureViewType view_type, u16 mipmap, u16 array_slice = 0) final;
         void Name(const String &new_name) final;
         void UavBarrier(RHICommandBuffer* rhi_cmd) final;
-        D3D12_GPU_DESCRIPTOR_HANDLE GetMainGPUSRVHandle() const { return _views.at(0)._gpu_handle; };
+        D3D12_GPU_DESCRIPTOR_HANDLE GetMainGPUSRVHandle() const { return _views.at(kMainSRVIndex)->_gpu_handle; };
         void GenerateMipmap() final;
         
         private:
@@ -82,7 +51,9 @@ namespace Ailu::RHI::DX12
         void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
     private:
         D3DResource _p_d3dres;
-        Map<u16, D3DTextureViewInfo> _views;
+        Map<u16, D3DTextureViewInfo *> _views;
+        D3DTextureViewCache _view_cache;
+        RHI::TextureDesc _physical_desc;
     };
 
     class D3DCubeMap : public Render::CubeMap
@@ -90,6 +61,10 @@ namespace Ailu::RHI::DX12
     public:
         D3DCubeMap(u16 width, bool mipmap_chain = true, ETextureFormat format = ETextureFormat::kRGBA32, bool linear = false, bool random_access = false);
         ~D3DCubeMap();
+        RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
+        bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
+        bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;
         void CreateView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice = 0) final;
@@ -103,7 +78,9 @@ namespace Ailu::RHI::DX12
         void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
     private:
         D3DResource _p_d3dres;
-        Map<u16, D3DTextureViewInfo> _views;
+        Map<u16, D3DTextureViewInfo *> _views;
+        D3DTextureViewCache _view_cache;
+        RHI::TextureDesc _physical_desc;
     };
 
     class D3DTexture3D : public Render::Texture3D
@@ -111,6 +88,10 @@ namespace Ailu::RHI::DX12
     public:
         explicit D3DTexture3D(const Render::TextureDesc &initializer);
         ~D3DTexture3D() override;
+        RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
+        bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
+        bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void CreateView(ETextureViewType view_type, u16 mipmap, u16 dpeth_slice) final;
         [[nodiscard]] TextureHandle GetView(ETextureViewType view_type, u16 mipmap, u16 dpeth_slice) const final;
@@ -125,7 +106,9 @@ namespace Ailu::RHI::DX12
         void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
     private:
         D3DResource _p_d3dres;
-        Map<u16, D3DTextureViewInfo> _views;
+        Map<u16, D3DTextureViewInfo *> _views;
+        D3DTextureViewCache _view_cache;
+        RHI::TextureDesc _physical_desc;
         //gen mipmap for 1~4
         AssetRef<ComputeShader> _p_mipmapgen_cs0;
         //gen mipmap for 5~max
@@ -140,6 +123,10 @@ namespace Ailu::RHI::DX12
     public:
         D3DRenderTexture(const Render::TextureDesc &desc);
         ~D3DRenderTexture() final;
+        RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
+        bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
+        bool IsTextureViewValid(RHI::ViewHandle handle) const final;
+        RHI::TextureDesc GetPhysicalTextureDesc() const final { return _physical_desc; }
         Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _p_d3dres.Get()}; }
         void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes) final;
         //for texture2d(s)
@@ -161,6 +148,7 @@ namespace Ailu::RHI::DX12
         void *ReadBack(u16 mipmap, u16 array_slice = 0, ECubemapFace face = ECubemapFace::kUnknown) final;
         void ReadBackAsync(std::function<void(void *)> callback, u16 mipmap, u16 array_slice = 0, ECubemapFace face = ECubemapFace::kUnknown) final;
         D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(RHICommandBuffer *cmd, u16 index);
+        D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(RHICommandBuffer *cmd, RHI::ViewHandle handle);
         
     private:
         void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
@@ -168,7 +156,9 @@ namespace Ailu::RHI::DX12
     private:
         D3D12_RESOURCE_DESC _tex_desc{};
         D3DResource _p_d3dres;
-        Map<u16, D3DTextureViewInfo> _views;
+        Map<u16, D3DTextureViewInfo *> _views;
+        D3DTextureViewCache _view_cache;
+        RHI::TextureDesc _physical_desc;
     };
 }// namespace Ailu
 

@@ -577,6 +577,19 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiViewTypesSmoke RhiViewTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
+target_include_directories(RhiViewTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(RhiViewTypesSmoke PRIVATE AILU_BUILD_DLL)
+set_target_properties(RhiViewTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiViewTypesSmoke COMMAND RhiViewTypesSmoke)
+add_executable(RhiViewDx12Smoke RhiViewDx12Smoke.cpp)
+ailu_configure_test_target(RhiViewDx12Smoke)
+target_link_libraries(RhiViewDx12Smoke PRIVATE d3d12 dxgi d3dcompiler)
+if(MSVC)
+    target_compile_options(RhiViewTypesSmoke PRIVATE /utf-8)
+endif()
+
 add_executable(RhiBufferTypesSmoke RhiBufferTypesSmoke.cpp)
 target_include_directories(RhiBufferTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 set_target_properties(RhiBufferTypesSmoke PROPERTIES
@@ -636,7 +649,7 @@ add_test(NAME RhiLegacyFormatSmoke COMMAND RhiLegacyFormatSmoke)
 add_executable(RhiFormatDx12Smoke RhiFormatDx12Smoke.cpp)
 ailu_configure_test_target(RhiFormatDx12Smoke)
 target_link_libraries(RhiFormatDx12Smoke PRIVATE d3d12 dxgi)
-foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke RhiBufferDx12Smoke RhiBufferLegacySmoke)
+foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke RhiBufferDx12Smoke RhiBufferLegacySmoke RhiViewDx12Smoke)
     add_custom_command(TARGET ${format_test} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${format_test}>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -779,6 +792,8 @@ endif()
 add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
+    RhiViewTypesSmoke
+    RhiViewDx12Smoke
     RhiTextureTypesSmoke
     RhiBufferTypesSmoke
     RhiBufferDx12Smoke

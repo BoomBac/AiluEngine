@@ -1,6 +1,8 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DBufferFactory.h"
+#include "RHI/DX12/D3DBufferView.h"
+#include "Render/LegacyFormat.h"
 #include "Render/LegacyBuffer.h"
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"
@@ -161,158 +163,268 @@ namespace Ailu::RHI::DX12
     }
     D3DGPUBuffer::~D3DGPUBuffer()
     {
-        D3DDescriptorMgr::Get().Free(std::move(_srv_alloc));
-        D3DDescriptorMgr::Get().Free(std::move(_uav_alloc));
+        ClearBufferViews();
         ReleaseBindlessSrvIndex(_bindless_srv_index);
         ReleaseBindlessUavIndex(_bindless_uav_index);
+    }
+    void D3DGPUBuffer::ClearBufferViews()
+    {
+        std::lock_guard lock(_view_mutex);
+        for (auto &view : _views) D3DDescriptorMgr::Get().Free(std::move(view->_allocation));
+        _views.clear();
+        _view_buckets.clear();
+    }
+    const D3DGPUBuffer::BufferViewEntry *D3DGPUBuffer::FindBufferView(RHI::ViewHandle handle) const
+    {
+        if (!handle.IsValid() || handle._view_index >= _views.size()) return nullptr;
+        const auto *view = _views[handle._view_index].get();
+        if (view->_handle != handle || Handle()._index != handle._resource_index || Handle()._generation != handle._resource_generation) return nullptr;
+        const auto version = (static_cast<u64>(_p_d3d_res._state_id._index) << 32u) | _p_d3d_res._state_id._generation;
+        return version == handle._resource_version ? view : nullptr;
+    }
+    bool D3DGPUBuffer::IsBufferViewValid(RHI::ViewHandle handle) const
+    {
+        std::lock_guard lock(_view_mutex);
+        return FindBufferView(handle) != nullptr;
+    }
+    size_t D3DGPUBuffer::GetBufferViewCount() const
+    {
+        std::lock_guard lock(_view_mutex);
+        return _views.size();
+    }
+#if defined(_DEBUG)
+    void D3DGPUBuffer::DebugForceBufferViewHashCollisions(bool enabled)
+    {
+        std::lock_guard lock(_view_mutex);
+        _force_view_hash_collisions = enabled;
+        _view_buckets.clear();
+        for (size_t index = 0; index < _views.size(); ++index)
+        {
+            const auto &view = *_views[index];
+            const auto hash = enabled ? 0 : RHI::CanonicalBufferViewHash(view._desc);
+            _view_buckets[hash].push_back(index);
+        }
+    }
+#endif
+    const GPUVisibleDescriptorAllocation &D3DGPUBuffer::GetBufferViewDescriptor(RHI::ViewHandle handle) const
+    {
+        std::lock_guard lock(_view_mutex);
+        const auto *view = FindBufferView(handle);
+        if (!view) throw std::invalid_argument("Stale or foreign buffer view handle");
+        // Tooling borrows this staging allocation only while recreation is quiescent.
+        return view->_allocation;
+    }
+    RHI::ViewHandle D3DGPUBuffer::GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter)
+    {
+        auto *native_counter = dynamic_cast<D3DGPUBuffer *>(counter);
+        if (counter && (!native_counter || desc._counter._resource_index != counter->Handle()._index ||
+                        desc._counter._resource_generation != counter->Handle()._generation))
+            throw std::invalid_argument("Counter binding identity does not match its resource");
+        return GetOrCreateBufferViewInternal(desc, native_counter ? native_counter->Resource() : D3DResource{},
+                                             counter ? &counter->GetResourceDesc() : nullptr);
+    }
+    RHI::ViewHandle D3DGPUBuffer::GetOrCreateBufferViewInternal(const RHI::BufferViewDesc &input, const D3DResource &counter,
+                                                              const RHI::BufferDesc *counter_desc)
+    {
+        std::lock_guard lock(_view_mutex);
+        auto *device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
+        if (!Handle().IsValid() || Handle()._generation == 0 || !_p_d3d_res) throw std::logic_error("Buffer view requires a registered native resource");
+        const auto desc = RHI::NormalizeBufferViewDesc(input);
+        auto hash = RHI::CanonicalBufferViewHash(desc);
+#if defined(_DEBUG)
+        if (_force_view_hash_collisions) hash = 0;
+#endif
+        const auto found = _view_buckets.find(hash);
+        size_t replacement_index = SIZE_MAX;
+        if (found != _view_buckets.end()) for (const auto index : found->second)
+        {
+            const auto &view = *_views[index];
+            if (RHI::CanonicalBufferViewEqual(view._desc, desc) && view._resource._state_id == _p_d3d_res._state_id &&
+                view._handle._device_id == reinterpret_cast<uintptr_t>(device) && view._handle._resource_index == Handle()._index &&
+                view._handle._resource_generation == Handle()._generation)
+            {
+                if (view._counter._state_id == counter._state_id) return view._handle;
+                // Recreating an external counter refreshes this logical view, rather than retaining every historical native counter.
+                if (view._handle._view_generation == UINT64_MAX) throw std::length_error("Buffer view generation exhausted");
+                replacement_index = index;
+                break;
+            }
+        }
+        BufferViewNativeDesc native;
+        if (const char *error = BuildBufferViewDesc(device, desc, _resource_desc, _p_d3d_res.Get(), native, counter_desc, counter.Get()))
+            throw std::invalid_argument(error);
+        if (replacement_index == SIZE_MAX && _views.size() >= UINT32_MAX) throw std::length_error("Buffer view cache exhausted");
+        auto &bucket = _view_buckets[hash];
+        auto view = std::make_unique<BufferViewEntry>();
+        view->_desc = desc; view->_resource = _p_d3d_res; view->_counter = counter;
+        view->_handle = {reinterpret_cast<uintptr_t>(device), Handle()._index, Handle()._generation,
+            (static_cast<u64>(_p_d3d_res._state_id._index) << 32u) | _p_d3d_res._state_id._generation,
+            static_cast<u32>(replacement_index == SIZE_MAX ? _views.size() : replacement_index)};
+        if (replacement_index != SIZE_MAX) view->_handle._view_generation = _views[replacement_index]->_handle._view_generation + 1;
+        view->_allocation = D3DDescriptorMgr::Get().AllocGPU(1);
+        const auto [cpu, gpu] = view->_allocation.At(0);
+        if (desc._type == EBufferViewType::kStorage) device->CreateUnorderedAccessView(_p_d3d_res.Get(), counter.Get(), &native._uav, cpu);
+        else if (desc._type == EBufferViewType::kConstant) device->CreateConstantBufferView(&native._cbv, cpu);
+        else device->CreateShaderResourceView(desc._mode == EBufferViewMode::kAccelerationStructure ? nullptr : _p_d3d_res.Get(), &native._srv, cpu);
+        view->_allocation.MarkWritten();
+        const auto handle = view->_handle;
+        if (replacement_index != SIZE_MAX)
+        {
+            auto old_view = std::move(_views[replacement_index]);
+            _views[replacement_index] = std::move(view);
+            D3DDescriptorMgr::Get().Free(std::move(old_view->_allocation));
+            return handle;
+        }
+        try { bucket.push_back(_views.size()); _views.push_back(std::move(view)); }
+        catch (...)
+        {
+            if (!bucket.empty() && bucket.back() == _views.size()) bucket.pop_back();
+            if (view) D3DDescriptorMgr::Get().Free(std::move(view->_allocation));
+            throw;
+        }
+        return handle;
+    }
+    RHI::BufferViewDesc D3DGPUBuffer::LegacyBufferViewDesc(bool storage) const
+    {
+        auto view = RHI::DefaultBufferViewDesc(_resource_desc, storage ? EBufferViewType::kStorage : EBufferViewType::kShaderResource);
+        const bool structured = (_desc._target & (EGPUBufferTarget::kStructured | EGPUBufferTarget::kCounter)) != 0;
+        if (_desc._target & EGPUBufferTarget::kRaytraceAS) view._mode = EBufferViewMode::kAccelerationStructure;
+        else if (structured)
+        {
+            view._mode = EBufferViewMode::kStructured; view._stride = _desc._element_size;
+            view._size = static_cast<u64>(_desc._element_num) * _desc._element_size;
+        }
+        else if (!(_desc._target & EGPUBufferTarget::kRaw))
+        {
+            view._mode = EBufferViewMode::kTyped;
+            if (ToPixelFormat(_desc._format, view._format) != RHI::EFormatStatus::kSuccess)
+                throw std::invalid_argument("Legacy buffer view has no typed format mapping");
+            view._size = static_cast<u64>(_desc._element_num) * RHI::GetFormatInfo(view._format)._bytes_per_block;
+        }
+        // Only the legacy adapter identifies its private counter through the owner's registry identity.
+        // The cache also compares that counter's independent native version; new public requests pass an explicit GPUBuffer owner.
+        if (storage && _counter_buffer) view._counter = {Handle()._index, Handle()._generation, 0};
+        return view;
     }
     void D3DGPUBuffer::UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params)
     {
         GpuResource::UploadImpl(ctx, rhi_cmd, params);
-        auto d3d_conetxt = dynamic_cast<D3DContext *>(ctx);
-        auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-        const bool is_with_counter = (_desc._target & EGPUBufferTarget::kCounter) != 0;
-        const bool is_structured = (_desc._target & EGPUBufferTarget::kStructured) != 0 || is_with_counter;
-        auto p_device = d3d_conetxt->GetDevice();
-        if (!is_structured && !(_desc._target & (EGPUBufferTarget::kRaw | EGPUBufferTarget::kRaytraceAS)) &&
-            (_desc._is_create_srv || _desc._is_create_uav))
-        {
-            D3D12_FEATURE_DATA_FORMAT_SUPPORT support{ConvertToDXGIFormat(_desc._format)};
-            ThrowIfFailed(p_device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)));
-            if (!(support.Support1 & D3D12_FORMAT_SUPPORT1_BUFFER) ||
-                (_desc._is_create_srv && !(support.Support1 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD)) ||
-                (_desc._is_create_uav && !(support.Support1 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW)))
-                throw std::invalid_argument("Typed buffer default views are unsupported by the device");
-        }
-        const auto creation = CreateOwnedBuffer(p_device, _resource_desc, _p_d3d_res);
-        _mem_size = creation._allocated_size;
+        auto *context = static_cast<D3DContext *>(ctx);
+        auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
+        auto *device = context->GetDevice();
+        D3DResource replacement;
+        const auto creation = CreateOwnedBuffer(device, _resource_desc, replacement);
+        ClearBufferViews();
+        _p_d3d_res = std::move(replacement); _counter_buffer.Reset(); _mem_size = creation._allocated_size;
         NameAndLogResource(_p_d3d_res.Get(), DebugResourceName("buffer", _name));
         _gpu_ptr = _p_d3d_res->GetGPUVirtualAddress();
-        if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
+        ReleaseBindlessSrvIndex(_bindless_srv_index); ReleaseBindlessUavIndex(_bindless_uav_index);
+        if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload && _initial_data)
         {
-            if (_initial_data)
-            {
-                const D3D12_RANGE no_read{0, 0};
-                ThrowIfFailed(_p_d3d_res->Map(0, &no_read, &_mapped_data));
-                memcpy(_mapped_data, _initial_data, _initial_data_size);
-                const D3D12_RANGE written{0, _initial_data_size};
-                _p_d3d_res->Unmap(0, &written);
-                _mapped_data = nullptr;
-            }
+            const D3D12_RANGE no_read{0, 0};
+            ThrowIfFailed(_p_d3d_res->Map(0, &no_read, &_mapped_data));
+            memcpy(_mapped_data, _initial_data, _initial_data_size);
+            const D3D12_RANGE written{0, _initial_data_size};
+            _p_d3d_res->Unmap(0, &written); _mapped_data = nullptr;
         }
-        else if (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly)
+        else if (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly && _initial_data)
+            command->UploadDataToBuffer(_initial_data, _initial_data_size, _p_d3d_res);
+        const RHI::BufferDesc counter_desc{sizeof(u32), RHI::EBufferUsage::kStorage | RHI::EBufferUsage::kCopySource |
+            RHI::EBufferUsage::kCopyDestination | RHI::EBufferUsage::kIndirect, RHI::EMemoryUsage::kGpuOnly};
+        if (_desc._target & EGPUBufferTarget::kCounter)
         {
-            if (_initial_data) d3dcmd->UploadDataToBuffer(_initial_data, _initial_data_size, _p_d3d_res);
-            if (_desc._is_random_write)
-            {
-                D3DDescriptorMgr::Get().Free(std::move(_uav_alloc));
-                _uav_alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-                if (is_with_counter)
-                {
-                    const RHI::BufferDesc counter_desc{sizeof(u32), RHI::EBufferUsage::kStorage | RHI::EBufferUsage::kCopySource |
-                        RHI::EBufferUsage::kCopyDestination | RHI::EBufferUsage::kIndirect, RHI::EMemoryUsage::kGpuOnly};
-                    CreateOwnedBuffer(p_device, counter_desc, _counter_buffer);
-                    NameAndLogResource(_counter_buffer.Get(), DebugResourceName("counter", _name));
-                    _counter_buffer._subresource_count = 1u;
-                    _counter_buffer.ResetStateId();
-                    d3dcmd->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
-                    if (_desc._target & EGPUBufferTarget::kIndirectArguments)
-                        d3dcmd->RequireState(_counter_buffer, EResourceState::kIndirectArgument);
-                }
-                if (_desc._is_create_uav)
-                {
-                    auto [cpu_handle, gpu_handle] = _uav_alloc.At(0);
-                    D3D12_UNORDERED_ACCESS_VIEW_DESC uav_desc{};
-                    uav_desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                    uav_desc.Buffer.FirstElement = 0;
-                    if (_desc._target & EGPUBufferTarget::kRaw)
-                    {
-                        uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
-                        uav_desc.Buffer.NumElements = static_cast<UINT>(_resource_desc._size / sizeof(u32));
-                        uav_desc.Buffer.StructureByteStride = 0u;
-                        uav_desc.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                        uav_desc.Buffer.CounterOffsetInBytes = 0u;
-                    }
-                    else
-                    {
-                        uav_desc.Format = is_structured ? DXGI_FORMAT_UNKNOWN : ConvertToDXGIFormat(_desc._format);
-                        uav_desc.Buffer.NumElements = _desc._element_num;
-                        uav_desc.Buffer.StructureByteStride = is_structured || is_with_counter ? _desc._element_size : 0u;
-                        if (is_with_counter)
-                            AL_ASSERT(uav_desc.Buffer.StructureByteStride > 0);
-                    }
-                    p_device->CreateUnorderedAccessView(_p_d3d_res.Get(), is_with_counter ? _counter_buffer.Get() : nullptr, &uav_desc, cpu_handle);
-                    _uav_alloc.MarkWritten();
-                    ReleaseBindlessUavIndex(_bindless_uav_index);
-                    if (_resource_desc._size % sizeof(u32) == 0)
-                        CreateBindlessBufferUav(p_device, _p_d3d_res.Get(), _resource_desc._size, _bindless_uav_index);
-                }
-            }
+            CreateOwnedBuffer(device, counter_desc, _counter_buffer);
+            NameAndLogResource(_counter_buffer.Get(), DebugResourceName("counter", _name));
+            command->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
+            if (_desc._target & EGPUBufferTarget::kIndirectArguments) command->RequireState(_counter_buffer, EResourceState::kIndirectArgument);
+        }
+        if (_desc._is_create_uav)
+        {
+            GetOrCreateBufferViewInternal(LegacyBufferViewDesc(true), _counter_buffer, _counter_buffer ? &counter_desc : nullptr);
+            if (_resource_desc._size % sizeof(u32) == 0) CreateBindlessBufferUav(device, _p_d3d_res.Get(), _resource_desc._size, _bindless_uav_index);
         }
         if (_desc._is_create_srv)
         {
-            D3DDescriptorMgr::Get().Free(std::move(_srv_alloc));
-            _srv_alloc = D3DDescriptorMgr::Get().AllocGPU(1u);
-            auto [cpu_handle, gpu_handle] = _srv_alloc.At(0);
-            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc{};
-            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            const bool is_raytracing_as = _desc._target & EGPUBufferTarget::kRaytraceAS;
-            if (is_raytracing_as)
-            {
-                srv_desc.Format = DXGI_FORMAT_UNKNOWN;
-                srv_desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
-                srv_desc.RaytracingAccelerationStructure.Location = _p_d3d_res->GetGPUVirtualAddress();
-            }
-            else if (_desc._target & EGPUBufferTarget::kRaw)
-            {
-                srv_desc.Format = DXGI_FORMAT_R32_TYPELESS;
-                srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-                srv_desc.Buffer.FirstElement = 0;
-                srv_desc.Buffer.NumElements = static_cast<UINT>(_resource_desc._size / sizeof(u32));
-                srv_desc.Buffer.StructureByteStride = 0u;
-                srv_desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
-            }
-            else
-            {
-                srv_desc.Format = is_structured ? DXGI_FORMAT_UNKNOWN : ConvertToDXGIFormat(_desc._format);
-                srv_desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-                srv_desc.Buffer.FirstElement = 0;
-                srv_desc.Buffer.NumElements = _desc._element_num;
-                srv_desc.Buffer.StructureByteStride = is_structured || is_with_counter ? _desc._element_size : 0u;
-                if (is_with_counter)
-                    AL_ASSERT(srv_desc.Buffer.StructureByteStride > 0);
-            }
-            p_device->CreateShaderResourceView(is_raytracing_as? nullptr : _p_d3d_res.Get(), &srv_desc, cpu_handle);
-            _srv_alloc.MarkWritten();
-
-            if (!is_raytracing_as)
-            {
-                ReleaseBindlessSrvIndex(_bindless_srv_index);
-                if (_resource_desc._size % sizeof(u32) == 0)
-                    CreateBindlessBufferSrv(p_device, _p_d3d_res.Get(), _resource_desc._size, _bindless_srv_index);
-            }
+            GetOrCreateBufferView(LegacyBufferViewDesc(false));
+            if (!(_desc._target & EGPUBufferTarget::kRaytraceAS) && _resource_desc._size % sizeof(u32) == 0)
+                CreateBindlessBufferSrv(device, _p_d3d_res.Get(), _resource_desc._size, _bindless_srv_index);
         }
         if (_initial_data != nullptr && _resource_desc._memory != RHI::EMemoryUsage::kCpuUpload)
         {
-            AL_FREE(_initial_data);
-            _initial_data = nullptr;
-            _initial_data_size = 0u;
+            AL_FREE(_initial_data); _initial_data = nullptr; _initial_data_size = 0;
         }
     }
-    void D3DGPUBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
+    void D3DGPUBuffer::BindBufferView(RHICommandBuffer *rhi_cmd, RHI::ViewHandle handle, const BindParams &params)
+    {
+        auto *command = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
+        if (!command) throw std::invalid_argument("Buffer view binding requires a DX12 command");
+        std::lock_guard lock(_view_mutex);
+        const auto *view = FindBufferView(handle);
+        if (!view) throw std::invalid_argument("Stale or foreign buffer view handle");
+        const auto state = view->_desc._type == EBufferViewType::kStorage ? EResourceState::kUnorderedAccess :
+            view->_desc._type == EBufferViewType::kConstant ? EResourceState::kVertexAndConstantBuffer :
+            view->_desc._mode == EBufferViewMode::kAccelerationStructure ? EResourceState::kRaytracingAccelerationStructure : EResourceState::kAllShaderResource;
+        if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
+        {
+            // Explicit views bind their creation-time native snapshot. SetData is followed automatically only by the legacy current-version bridge.
+            // Do not call wrapper RequireState here: it materializes CurrentDataVersion and would silently replace this explicit selection.
+            if (command->HasBufferVersion(this) && command->ResolveBufferResource(this)._state_id != view->_resource._state_id)
+                throw std::invalid_argument("Buffer view belongs to another immutable upload version");
+            const auto native_state = D3DConvertUtils::FromALResState(state);
+            if ((native_state & D3D12_RESOURCE_STATE_GENERIC_READ) != native_state)
+                throw std::invalid_argument("CPU upload buffer views require a read-only state");
+        }
+        else
+        {
+            if (!command->HasBufferVersion(this)) command->EnsureBufferVersion(this, _current_data_version);
+            if (command->ResolveBufferResource(this)._state_id != view->_resource._state_id)
+                throw std::invalid_argument("Buffer view belongs to another native resource version");
+            if (RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kAccelerationStructure))
+            {
+                if (state != EResourceState::kRaytracingAccelerationStructure)
+                    throw std::invalid_argument("Acceleration structure views require the fixed native state");
+            }
+            else command->RequireState(view->_resource, state);
+        }
+        command->RetainResource(view->_resource.Get());
+        // A view owns the exact counter snapshot. A fresh request after counter recreation refreshes the cache slot and invalidates its old handle;
+        // already recorded work keeps the old immutable descriptor and exact counter alive until its Fence.
+        if (view->_counter) { command->RequireState(view->_counter, EResourceState::kUnorderedAccess); command->RetainResource(view->_counter.Get()); }
+        auto &allocation = const_cast<GPUVisibleDescriptorAllocation &>(view->_allocation);
+        if (params._is_compute_pipeline) allocation.CommitDescriptorsForDispatch(command, params._slot);
+        else allocation.CommitDescriptorsForDraw(command, params._slot);
+    }
+    void D3DGPUBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams &params)
     {
         if ((params._is_random_access && !_desc._is_create_uav) || (!params._is_random_access && !_desc._is_create_srv))
             throw std::invalid_argument("Buffer binding requires an explicit compatible default view");
         GpuResource::BindImpl(rhi_cmd, params);
-        auto d3dcmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-        RequireState(rhi_cmd, params._is_random_access ? EResourceState::kUnorderedAccess :
-                                                          EResourceState::kAllShaderResource);
-        GPUVisibleDescriptorAllocation *alloc = params._is_random_access ? &_uav_alloc : &_srv_alloc;
-        auto [ch, gh] = alloc->At(0);
-        if (params._is_compute_pipeline)
-            alloc->CommitDescriptorsForDispatch(d3dcmd, params._slot);
-        else
-            alloc->CommitDescriptorsForDraw(d3dcmd, params._slot);
+        const auto desc = LegacyBufferViewDesc(params._is_random_access);
+        auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
+        if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
+        {
+            RequireState(rhi_cmd, EResourceState::kAllShaderResource);
+            const auto &resource = command->ResolveBufferResource(this);
+            BufferViewNativeDesc native;
+            auto *device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
+            if (const char *error = BuildBufferViewDesc(device, desc, _resource_desc, resource.Get(), native)) throw std::invalid_argument(error);
+            // Legacy binding explicitly selects a command-local immutable version; a public handle never retargets it.
+            auto allocation = D3DDescriptorMgr::Get().AllocGPU(1);
+            const auto [cpu, gpu] = allocation.At(0);
+            device->CreateShaderResourceView(resource.Get(), &native._srv, cpu); allocation.MarkWritten();
+            try
+            {
+                if (params._is_compute_pipeline) allocation.CommitDescriptorsForDispatch(command, params._slot);
+                else allocation.CommitDescriptorsForDraw(command, params._slot);
+            }
+            catch (...) { D3DDescriptorMgr::Get().Free(std::move(allocation)); throw; }
+            D3DDescriptorMgr::Get().Free(std::move(allocation));
+            return;
+        }
+        const RHI::BufferDesc counter_desc{sizeof(u32), RHI::EBufferUsage::kStorage, RHI::EMemoryUsage::kGpuOnly};
+        const auto handle = GetOrCreateBufferViewInternal(desc, params._is_random_access ? _counter_buffer : D3DResource{},
+            params._is_random_access && _counter_buffer ? &counter_desc : nullptr);
+        BindBufferView(rhi_cmd, handle, params);
     }
     void D3DGPUBuffer::RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res)
     {

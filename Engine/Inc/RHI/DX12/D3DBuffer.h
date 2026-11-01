@@ -7,6 +7,9 @@
 #include "DescriptorManager.h"
 #include "RHI/DX12/GPUResourceManager.h"
 #include <map>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 
 using Microsoft::WRL::ComPtr;
 using Ailu::Render::GPUBuffer;
@@ -33,6 +36,15 @@ namespace Ailu::RHI::DX12
 		void Name(const String &name) final;
 		ID3D12Resource *GetD3DResource() const { return _p_d3d_res.Get(); }
         AILU_API D3D12_GPU_VIRTUAL_ADDRESS GetGPUVirtualAddress(const class D3DCommandBuffer *command = nullptr) const;
+        AILU_API RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr) final;
+        [[nodiscard]] AILU_API bool IsBufferViewValid(RHI::ViewHandle handle) const final;
+        AILU_API void BindBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params) final;
+        AILU_API const GPUVisibleDescriptorAllocation &GetBufferViewDescriptor(RHI::ViewHandle handle) const;
+        [[nodiscard]] AILU_API size_t GetBufferViewCount() const;
+#if defined(_DEBUG)
+        // Test-only: caller must keep resource recreation and GPU recording quiescent.
+        AILU_API void DebugForceBufferViewHashCollisions(bool enabled);
+#endif
 		void ReadBack(u8 *dst, u32 size) final;
 		void ReadBackAsync(u8 *dst, u32 size, std::function<void()> on_complete);
 		void GetCounter(std::function<void(u32)> callback) final;
@@ -53,7 +65,25 @@ namespace Ailu::RHI::DX12
         void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
         void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
     private:
-        GPUVisibleDescriptorAllocation _uav_alloc,_srv_alloc,_counter_uav;
+        struct BufferViewEntry
+        {
+            RHI::BufferViewDesc _desc;
+            RHI::ViewHandle _handle;
+            D3DResource _resource;
+            D3DResource _counter;
+            GPUVisibleDescriptorAllocation _allocation;
+        };
+        RHI::ViewHandle GetOrCreateBufferViewInternal(const RHI::BufferViewDesc &desc, const D3DResource &counter,
+                                                     const RHI::BufferDesc *counter_desc);
+        RHI::BufferViewDesc LegacyBufferViewDesc(bool storage) const;
+        void ClearBufferViews();
+        const BufferViewEntry *FindBufferView(RHI::ViewHandle handle) const;
+        mutable std::mutex _view_mutex;
+        std::vector<std::unique_ptr<BufferViewEntry>> _views;
+        std::unordered_map<size_t, std::vector<size_t>> _view_buckets;
+#if defined(_DEBUG)
+        bool _force_view_hash_collisions = false;
+#endif
         D3D12_GPU_VIRTUAL_ADDRESS _gpu_ptr;
         void *_mapped_data = nullptr;
     };

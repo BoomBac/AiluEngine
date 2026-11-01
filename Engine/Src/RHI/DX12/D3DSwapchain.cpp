@@ -36,6 +36,10 @@ namespace Ailu::RHI::DX12
         _rtvs = initializer._rtvs;
         _back_buffers.resize(initializer._swapchain_desc.BufferCount);
         _pixel_format = initializer._format;
+        if (ToPixelFormat(initializer._format, _physical_desc._format) != EFormatStatus::kSuccess)
+            throw std::invalid_argument("Unsupported swapchain texture format");
+        _physical_desc._extent = {_width, _height, 1};
+        _physical_desc._usage = RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kCopySource | RHI::ETextureUsage::kCopyDestination;
         ComPtr<IDXGISwapChain1> swapChain;
         IDXGIFactory6* creation_factory = initializer._proxy_factory != nullptr
                                                   ? initializer._proxy_factory : initializer._factory;
@@ -84,6 +88,7 @@ namespace Ailu::RHI::DX12
     D3DSwapchainTexture::~D3DSwapchainTexture()
     {
         UnregisterWindowBackBuffer(_window, this);
+        _view_cache.Clear();
         for (u16 i = 0; i < _buffer_num; i++) _back_buffers[i].Reset();
         _native_swapchain.Reset();
         _swapchain.Reset();
@@ -135,11 +140,34 @@ namespace Ailu::RHI::DX12
     }
 
 
+    ViewHandle D3DSwapchainTexture::GetOrCreateTextureView(const RHI::TextureViewDesc &desc)
+    {
+        // The context owns the swapchain RTV heap. Import its descriptor; the view owns only its physical backbuffer reference.
+        return _view_cache.GetOrCreate(_device, _back_buffers[_cur_backbuf_index], _physical_desc, Handle(), desc,
+                                      _rtvs[_cur_backbuf_index])->_handle;
+    }
+
+    bool D3DSwapchainTexture::BindTextureView(RHICommandBuffer *cmd, ViewHandle handle, u16 slot, bool compute)
+    {
+        if (!IsTextureViewValid(handle)) return false;
+        return _view_cache.Bind(handle, _back_buffers[_cur_backbuf_index], static_cast<D3DCommandBuffer *>(cmd), slot, compute);
+    }
+
+    bool D3DSwapchainTexture::IsTextureViewValid(ViewHandle handle) const
+    {
+        return handle._resource_index == Handle()._index && handle._resource_generation == Handle()._generation &&
+               _view_cache.Find(handle, _back_buffers[_cur_backbuf_index]) != nullptr;
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE *D3DSwapchainTexture::TargetCPUHandle(RHICommandBuffer *cmd, ViewHandle handle)
+    {
+        if (!IsTextureViewValid(handle)) return nullptr;
+        return _view_cache.TargetCPUHandle(handle, _back_buffers[_cur_backbuf_index], static_cast<D3DCommandBuffer *>(cmd));
+    }
+
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DSwapchainTexture::TargetCPUHandle(RHICommandBuffer *cmd)
     {
-        auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd);
-        d3dcmd->RequireState(_back_buffers[_cur_backbuf_index], Render::EResourceState::kRenderTarget);
-        return &_rtvs[_cur_backbuf_index];
+        return TargetCPUHandle(cmd, GetOrCreateTextureView(DefaultTextureViewDesc(_physical_desc, EViewType::kColorAttachment)));
     }
 
     void D3DSwapchainTexture::Resize(u16 w, u16 h)
@@ -149,6 +177,7 @@ namespace Ailu::RHI::DX12
         // ResizeBuffers 要求调用时没有任何未释放的后台缓冲引用，否则返回 DXGI_ERROR_INVALID_CALL。
         // 因此 setExternalState/resize 必须发生在帧边界（见 D3DContext::ApplyPendingSwapChainResizes），
         // 此时上一帧的命令缓冲已全部归还到池中、没有任何命令缓冲在录制。
+        _view_cache.Clear(); // ResizeBuffers also requires releasing cached view references to every old backbuffer.
         for (u16 i = 0; i < _buffer_num; i++)
         {
             if (_back_buffers[i].Get() == nullptr)
@@ -162,6 +191,7 @@ namespace Ailu::RHI::DX12
         for (u16 i = 0; i < _buffer_num; i++)
             _back_buffers[i].Reset();
         SwapchainTexture::Resize(w, h);
+        _physical_desc._extent = {w, h, 1};
         DXGI_SWAP_CHAIN_DESC desc = {};
         ThrowIfFailed(_native_swapchain->GetDesc(&desc));
         const HRESULT hr = _swapchain->ResizeBuffers(_buffer_num, w, h, desc.BufferDesc.Format, desc.Flags);

@@ -503,6 +503,35 @@ graphics root signatures that used the previous single-descriptor layout.
 (`_sub_res == UINT32_MAX`), exposing all array layers to shader indexing such as directional CSM.
 An explicit array subresource binding retains its single-layer/mip view; UAV selection is unchanged.
 
+## Resource views
+
+`RHI/Types/{ResourceView,TextureView,BufferView}.h` separate view interpretation from physical resource creation.
+Texture views specify type, dimension, typed format, aspect, mip/layer range and an explicit 3D W-slice window.
+W slices are not array subresources. Defaults are constructed by helpers with concrete counts; the new descriptors have no default-range sentinel.
+Buffer views specify byte offset/size and Raw/Structured/Typed/CBV interpretation; UAV counters name a separate resource and byte offset.
+Validation checks creation permissions, format compatibility, device capabilities, range/overflow and backend alignment before native descriptor creation.
+
+`ViewHandle` is a borrowed identity into a resource-owned cache. Device identity, existing registry index/generation, exact native allocation version and
+view index prevent a stale view from resolving to a recreated resource. It is not serialized and does not own a wrapper or introduce another registry.
+Cache creation and hits are mutex-protected; hash buckets compare complete normalized descriptions. Resource replacement still requires the existing
+owner synchronization boundary; concurrent creation does not authorize concurrent resource recreation.
+
+DX12 texture and buffer cache entries retain their exact native resources, including an optional independent UAV counter.
+Binding retains those resources in the command and copies staging SRV/UAV/CBV descriptors through the existing M1 recording/Fence protocol.
+Clearing a cache invalidates borrowed handles without invalidating already-recorded native references and immutable descriptor copies.
+RTV/DSV CPU descriptors are consumed during native recording; the command retains the resource through GPU completion.
+Legacy texture selectors and ImGui handles remain adapters to these caches; the ImGui bridge still requires an explicit ImGui recording owner.
+Legacy binding and attachment lookup delegate state selection to the cached view's exact mip/layer/aspect range. The old 16-bit selector ABI rejects type-partition
+overflow and the reserved full-SRV value instead of wrapping into another view; larger selector ranges require the structured API.
+
+CPU Upload explicit buffer views refer to the native snapshot captured at creation. Legacy current-data binding selects command-local immutable versions
+and builds temporary staging descriptors through the same converter; it does not accumulate every command version in the resource cache.
+An explicit handle never silently changes native version. Native descriptor borrowing is tooling-only and requires quiescent recreation.
+If a command has already selected a different Upload version, explicit binding rejects it; otherwise it binds the captured snapshot without selecting current data.
+A fresh request after external-counter recreation replaces the matching cached view in place and advances its view generation, invalidating the old borrowed handle.
+Already-recorded commands retain the previous counter snapshot and descriptor copy through their Fence; repeated counter recreation does not retain every historical
+version in the main resource cache. Swapchain attachment views borrow the existing context-owned RTV descriptor; their cache is cleared before `ResizeBuffers` releases backbuffers.
+
 ## Change checklist
 
 Frontend CommandBuffer owns each placement-constructed packet until TakeCommands moves the packet list into a worker group. It may record new packets after that

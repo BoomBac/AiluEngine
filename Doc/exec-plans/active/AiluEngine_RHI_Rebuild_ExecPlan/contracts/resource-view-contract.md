@@ -33,6 +33,12 @@ RenderGraph `RelativeExtentDesc`、Clear/Load/Store 从 `TextureDesc` 移除，�
 - 一个 Texture 的 Subresource Range 使用 aspect+mip+layer；D3D12 subresource 索引转换写在后端，不能假设 3D W-slice 是 mip/array layer。
 - 资源销毁/重建/Handle generation 变化时旧 View 失效；Descriptor 分配由 M1 的 Fence 退役机制控制；不依赖地址重用判定。
 
+M9 实施冻结：`ViewHandle` 是 resource-owned cache 的借用 identity，保存 device、registry index/generation、native resource version、view index/generation。
+命令引用持有精确 native 主资源/counter，M1 recording 持有 immutable descriptor copy；不是 ViewHandle 自身持有另一套 registry owner。
+外部 counter 同一逻辑 View 的 native 版本变化时，在下一次请求原位刷新 entry 并递增 view generation，旧 handle 失效；已录制旧版本继续受 Fence 保护。
+新 Texture View 绑定以 description 的 mip/layer/aspect 决定状态；legacy selector 仅作 alias，跨旧 10000 分区或 reserved main SRV 9999 明确拒绝，不能静默覆盖。
+CpuUpload 的显式 View 绑定创建期 native snapshot；与命令已选 immutable 版本不一致时拒绝，legacy current-data binding 使用同一 converter 的临时 staging descriptor。
+
 ## Copy / upload Footprint
 
 - BC/Depth 的 row pitch、block extent、subresource offset 由 FormatInfo + 后端 copy footprint 计算；涉及 D3D12 对齐必须只存在 DX12 文件；负向测试覆盖非整块尺寸、最后一个 mip、数组、MSAA copy/resolve。

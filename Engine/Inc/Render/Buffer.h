@@ -14,6 +14,7 @@
 #include "Framework/Math/ALMath.hpp"
 #include "Render/ShaderInterop.h"
 #include "RHI/Types/Buffer.h"
+#include "RHI/Types/BufferView.h"
 #include <atomic>
 #include <functional>
 #include <stdexcept>
@@ -163,6 +164,11 @@ namespace Ailu
             [[nodiscard]] bool IsRandomAccess() const { return RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kStorage); }
             [[nodiscard]] const RHI::BufferDesc &GetResourceDesc() const { return _resource_desc; }
             [[nodiscard]] u64 GetRequestedSize() const { return _resource_desc._size; }
+            virtual RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr)
+            { throw std::logic_error("Buffer views are unsupported by this backend"); }
+            [[nodiscard]] virtual bool IsBufferViewValid(RHI::ViewHandle handle) const { return false; }
+            virtual void BindBufferView(RHICommandBuffer *command, RHI::ViewHandle handle, const BindParams &params)
+            { throw std::logic_error("Buffer views are unsupported by this backend"); }
             [[nodiscard]] i32 GetBindlessSRVIndex() const { return _bindless_srv_index; }
             [[nodiscard]] i32 GetBindlessUAVIndex() const { return _bindless_uav_index; }
             /// @brief  异步获取append/consume中元素个数，可能会延迟数帧

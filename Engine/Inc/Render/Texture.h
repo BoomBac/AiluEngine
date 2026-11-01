@@ -7,6 +7,7 @@
 #include "AlgFormat.h"
 #include "Render/LegacyFormat.h"
 #include "RHI/Types/Texture.h"
+#include "RHI/Types/TextureView.h"
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
@@ -681,6 +682,10 @@ namespace Ailu
             Texture();
             virtual void Release();
             virtual ~Texture();
+            virtual RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) { return {}; }
+            virtual bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) { return false; }
+            virtual bool IsTextureViewValid(RHI::ViewHandle handle) const { return false; }
+            virtual RHI::TextureDesc GetPhysicalTextureDesc() const { return {}; }
             virtual TextureHandle GetNativeTextureHandle() const { return 0; };
             //for texture2d/3d(s)
             virtual void CreateView(ETextureViewType view_type, u16 mipmap, u16 array_slice = 0) {};

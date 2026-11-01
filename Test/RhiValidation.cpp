@@ -27,6 +27,8 @@
 #include "RhiBufferReadbackValidation.h"
 #include "RhiBufferPoolValidation.h"
 #include "RhiBufferDynamicValidation.h"
+#include "RhiViewIntegrationValidation.h"
+#include "RhiViewMipmapValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -108,7 +110,8 @@ namespace
                         options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT" || options._case == L"CMD-WORKER" ||
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
-                        options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC",
+                        options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
+                        options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -348,6 +351,8 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
         else if (options._case == L"BUFFER-POOL") Tests::RunBufferPoolValidation(options._output);
         else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
+        else if (options._case == L"VIEW-INTEGRATION") Tests::RunViewIntegrationValidation(options._output);
+        else if (options._case == L"VIEW-MIPMAP") Tests::RunViewMipmapValidation(options._output);
         else if (options._case == L"FORMAT-LEGACY") Tests::RunLegacyFormatGpu(options._output);
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-01")
