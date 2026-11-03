@@ -122,7 +122,7 @@ namespace Ailu
         init_ctx._runtime_project_root = PathUtils::NormalizeDirectoryPath(fs::path(_launch_config_path).parent_path().wstring());
         init_ctx._runtime_engine_root = _engine_root_path;
         init_ctx._runtime_asset_root = _project_root_path;
-        init_ctx._runtime_user_data_root = Application::GetUserHomePath() + L"AiluEngine/Player/";
+        init_ctx._runtime_user_data_root = _user_data_root;
         const auto default_cache_path = PathUtils::NormalizeDirectoryPath(Application::GetWorkingPath() + L"cache/");
         if (PathUtils::NormalizeDirectoryPath(Application::GetAppCachePath()) == default_cache_path)
             Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
@@ -205,6 +205,25 @@ namespace Ailu
         {
             LOG_ERROR("player.json requires integer version 1");
             return false;
+        }
+
+        _user_data_root = Application::GetUserHomePath() + L"AiluEngine/Player/";
+        if (doc.HasMember("userDataRoot"))
+        {
+            if (!doc["userDataRoot"].IsString() || doc["userDataRoot"].GetStringLength() == 0u)
+            {
+                LOG_ERROR("player.json field 'userDataRoot' must be a nonempty absolute directory");
+                std::fprintf(stderr, "player.json field 'userDataRoot' must be a nonempty absolute directory\n");
+                return false;
+            }
+            const fs::path user_data_root(ToWChar(String(doc["userDataRoot"].GetString(), doc["userDataRoot"].GetStringLength())));
+            if (!user_data_root.is_absolute() || HasParentPath(user_data_root))
+            {
+                LOG_ERROR("player.json field 'userDataRoot' must be absolute without '..'");
+                std::fprintf(stderr, "player.json field 'userDataRoot' must be absolute without '..'\n");
+                return false;
+            }
+            _user_data_root = PathUtils::NormalizeDirectoryPath(user_data_root.lexically_normal().wstring());
         }
 
         const fs::path config_dir = fs::path(_launch_config_path).parent_path();

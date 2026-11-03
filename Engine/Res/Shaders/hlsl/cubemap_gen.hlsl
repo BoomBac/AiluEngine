@@ -5,6 +5,8 @@
 //pixel: PSMain
 //Cull: Off
 //Queue: Opaque
+//ZTest: Always
+//ZWrite: Off
 //pass end::
 //Properties
 //{

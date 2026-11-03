@@ -7,6 +7,7 @@
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include "RHI/DX12/D3DGraphicsPipelineState.h"
 #include <d3d12sdklayers.h>
 #include <algorithm>
 #include <atomic>
@@ -260,6 +261,101 @@ static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_pat
             const auto initial_request = GraphicsPipelineStateObject::BuildRequest(pso_state);
             Require(initial_request != nullptr, "Owned canonical request builds from ready snapshot");
             const auto initial_key = initial_request->_key;
+            {
+                const auto explicit_desc = initial_request->_pipeline_desc;
+                const auto equivalent = GraphicsPipelineStateObject::BuildRequest(pso_state, explicit_desc);
+                Require(equivalent != nullptr && equivalent->_key == initial_key &&
+                            equivalent->_canonical_bytes == initial_request->_canonical_bytes,
+                        "M11 public descriptor adapter preserves the legacy native key and canonical bytes");
+                const auto create_changed = [&](const RHI::GraphicsPipelineDesc &pipeline_desc)
+                {
+                    auto request = GraphicsPipelineStateObject::BuildRequest(pso_state, pipeline_desc);
+                    Require(request != nullptr && request->_key != initial_key && request->_canonical_bytes != initial_request->_canonical_bytes,
+                            "M11 explicit static state changes the complete persistent identity");
+                    Require(request->_key == HashPsoBytes(request->_canonical_bytes), "M11 explicit request key hashes its owned complete bytes");
+                    auto pso = GraphicsPipelineStateObject::Create(request);
+                    GraphicsContext::Get().CreateResourceSync(pso.get());
+                    pso->WaitForCompilation();
+                    Require(pso->IsCompilationComplete() && pso->Hash() == request->_key,
+                            "M11 explicit request creates an actual native pipeline without mutating identity");
+                    return std::static_pointer_cast<const D3DGraphicsPsoRequest>(request);
+                };
+                auto changed = explicit_desc;
+                changed._rasterizer._front_face = RHI::EFrontFace::kCounterClockwise;
+                const auto front_face = create_changed(changed);
+                Require(front_face->_native.RasterizerState.FrontCounterClockwise == TRUE,
+                        "M11 explicit front face reaches native raster state");
+                changed = explicit_desc;
+                changed._depth_stencil._stencil_enabled = true;
+                changed._depth_stencil._stencil_read_mask = 0x3cu;
+                changed._depth_stencil._stencil_write_mask = 0x7au;
+                changed._depth_stencil._front = {RHI::ECompareFunc::kEqual, RHI::EStencilOp::kZero,
+                                                RHI::EStencilOp::kReplace, RHI::EStencilOp::kIncrementClamp};
+                changed._depth_stencil._back = {RHI::ECompareFunc::kNotEqual, RHI::EStencilOp::kInvert,
+                                               RHI::EStencilOp::kDecrementClamp, RHI::EStencilOp::kDecrementWrap};
+                const auto stencil = create_changed(changed);
+                const auto &native_stencil = stencil->_native.DepthStencilState;
+                Require(native_stencil.StencilEnable && native_stencil.StencilReadMask == 0x3cu && native_stencil.StencilWriteMask == 0x7au,
+                        "M11 explicit stencil enable and read/write masks reach native state");
+                Require(native_stencil.FrontFace.StencilFunc == D3D12_COMPARISON_FUNC_EQUAL &&
+                            native_stencil.FrontFace.StencilFailOp == D3D12_STENCIL_OP_ZERO &&
+                            native_stencil.FrontFace.StencilDepthFailOp == D3D12_STENCIL_OP_REPLACE &&
+                            native_stencil.FrontFace.StencilPassOp == D3D12_STENCIL_OP_INCR_SAT &&
+                            native_stencil.BackFace.StencilFunc == D3D12_COMPARISON_FUNC_NOT_EQUAL &&
+                            native_stencil.BackFace.StencilFailOp == D3D12_STENCIL_OP_INVERT &&
+                            native_stencil.BackFace.StencilDepthFailOp == D3D12_STENCIL_OP_DECR_SAT &&
+                            native_stencil.BackFace.StencilPassOp == D3D12_STENCIL_OP_DECR,
+                        "M11 all independent front/back stencil operations reach the actual native request");
+                changed = explicit_desc;
+                changed._render_targets._color_count = 2;
+                changed._render_targets._colors[1] = changed._render_targets._colors[0];
+                changed._blend[0]._enabled = true;
+                changed._blend[1]._enabled = true;
+                changed._blend[1]._src_color = changed._blend[1]._dst_color = RHI::EBlendFactor::kOne;
+                changed._blend[1]._color_op = RHI::EBlendOp::kMax;
+                changed._blend[1]._alpha_op = RHI::EBlendOp::kMin;
+                changed._blend[1]._write_mask = RHI::EColorWriteMask::kRed | RHI::EColorWriteMask::kBlue;
+                const auto mrt = create_changed(changed);
+                Require(mrt->_native.NumRenderTargets == 2 && mrt->_native.BlendState.IndependentBlendEnable &&
+                            mrt->_native.BlendState.RenderTarget[0].BlendOp == D3D12_BLEND_OP_ADD &&
+                            mrt->_native.BlendState.RenderTarget[1].BlendOp == D3D12_BLEND_OP_MAX &&
+                            mrt->_native.BlendState.RenderTarget[1].BlendOpAlpha == D3D12_BLEND_OP_MIN &&
+                            mrt->_native.BlendState.RenderTarget[1].RenderTargetWriteMask ==
+                                (D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_BLUE),
+                        "M11 MRT color/alpha blending and arbitrary channel masks reach the actual native request");
+                changed = explicit_desc;
+                changed._multisample._sample_count = 2;
+                changed._multisample._sample_mask = 1;
+                changed._multisample._alpha_to_coverage = true;
+                const auto device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
+                for (const auto format : {initial_request->_description._render_target_formats[0], initial_request->_description._depth_stencil_format})
+                {
+                    D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS support{static_cast<DXGI_FORMAT>(format), 2};
+                    Require(SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &support, sizeof(support))) &&
+                                support.NumQualityLevels > 0, "M11 production smoke requires 2x MSAA support for its HDR/depth fixture");
+                }
+                const auto samples = create_changed(changed);
+                Require(samples->_native.SampleDesc.Count == 2 && samples->_native.SampleDesc.Quality == 0 &&
+                            samples->_native.SampleMask == 1 && samples->_native.BlendState.AlphaToCoverageEnable,
+                        "M11 explicit sample count/mask and alpha-to-coverage reach the actual native request");
+                const auto reject_mismatch = [&](RHI::GraphicsPipelineDesc pipeline_desc)
+                {
+                    bool rejected = false;
+                    try { (void)GraphicsPipelineStateObject::BuildRequest(pso_state, pipeline_desc); }
+                    catch (const std::invalid_argument &) { rejected = true; }
+                    Require(rejected, "M11 explicit descriptor cannot name a stale shader publication or mismatched binding layout");
+                };
+                changed = explicit_desc;
+                ++changed._shaders[0]._revision;
+                reject_mismatch(changed);
+                changed = explicit_desc;
+                changed._shaders[0]._fingerprint_low ^= 1u;
+                reject_mismatch(changed);
+                changed = explicit_desc;
+                changed._layout = {};
+                reject_mismatch(changed);
+                std::cout << "M11 public pipeline requests PASS: legacy equivalence, four actual native pipelines, state/key coverage, shader/layout rejection\n";
+            }
             auto initial_pso = GraphicsPipelineStateObject::Create(initial_request);
             Require(initial_pso->Hash() == initial_key, "PSO has its final key before native upload");
             GraphicsContext::Get().CreateResourceSync(initial_pso.get());

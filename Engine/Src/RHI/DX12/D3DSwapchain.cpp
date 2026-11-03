@@ -96,7 +96,7 @@ namespace Ailu::RHI::DX12
     void D3DSwapchainTexture::PreparePresent(RHICommandBuffer *cmd)
     {
         auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd);
-        d3dcmd->RequireState(_back_buffers[_cur_backbuf_index], Render::EResourceState::kPresent);
+        d3dcmd->RequireAccess(this, {EAccessType::kPresent, EPipelineStage::kNone});
     }
 
     void D3DSwapchainTexture::Present()

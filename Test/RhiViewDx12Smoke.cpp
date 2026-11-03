@@ -1,7 +1,9 @@
 #include "RHI/DX12/D3DTextureFactory.h"
 #include "RHI/DX12/D3DBufferFactory.h"
+#include "RHI/DX12/D3DDebugMessageCapture.h"
 #include "RHI/DX12/D3DTextureView.h"
 #include "RHI/DX12/D3DBufferView.h"
+#include "RHI/DX12/D3DDeviceCaps.h"
 #include <Windows.h>
 #include <d3d12sdklayers.h>
 #include <d3dcompiler.h>
@@ -14,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -302,6 +305,47 @@ namespace
         bv._offset = 4;
         results.Expect(BuildBufferViewDesc(gpu._device, bv, buffer_desc, buffer.Get(), bn) && bn._cbv.SizeInBytes == 0,
             "VIEW-08 unaligned CBV rejects before native creation");
+
+        ComPtr<IDXGIFactory4> factory;
+        ComPtr<IDXGIAdapter> warp_adapter;
+        ComPtr<ID3D12Device> foreign_device;
+        CheckHr(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
+        CheckHr(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp_adapter)));
+        CheckHr(D3D12CreateDevice(warp_adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&foreign_device)));
+        DeviceCaps warp_caps;
+        CheckHr(QueryD3D12DeviceCapabilities(foreign_device.Get(), warp_caps));
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 warp_options{};
+        CheckHr(foreign_device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &warp_options, sizeof(warp_options)));
+        const bool warp_rt = warp_options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+        results._tests << "WARP raytracing_tier=" << warp_options.RaytracingTier << " as=" << warp_caps._supports_acceleration_structure
+                       << " pipeline=" << warp_caps._supports_ray_tracing_pipeline << " inline=" << warp_caps._supports_inline_ray_tracing << '\n';
+        results.Expect(warp_caps._supports_acceleration_structure == warp_rt && warp_caps._supports_ray_tracing_pipeline == warp_rt &&
+            warp_caps._supports_inline_ray_tracing == (warp_options.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1),
+            "BND-08 software adapter capabilities match its actual native DXR query without assuming lack of support");
+        ComPtr<ID3D12Resource> unsupported_as;
+        const auto as_created = CreateCommittedBuffer(foreign_device.Get(), {256, EBufferUsage::kAccelerationStructure, EMemoryUsage::kGpuOnly},
+                                                       unsupported_as.GetAddressOf());
+        results.Expect(warp_rt ? static_cast<bool>(as_created) && unsupported_as != nullptr :
+            !as_created && as_created._error != nullptr && !unsupported_as,
+            "BND-08 software adapter AS allocation follows queried support, with explicit rejection when unsupported");
+        ComPtr<ID3D12Resource> foreign_buffer;
+        const auto foreign_created = CreateCommittedBuffer(foreign_device.Get(), buffer_desc, foreign_buffer.GetAddressOf());
+        if (!foreign_created) throw std::runtime_error(foreign_created._error);
+        bv = DefaultBufferViewDesc(buffer_desc, EBufferViewType::kConstant);
+        const auto *foreign_error = BuildBufferViewDesc(gpu._device, bv, buffer_desc, foreign_buffer.Get(), bn);
+        results.Expect(foreign_error && std::string(foreign_error) == "Buffer view resource belongs to another device" && bn._cbv.SizeInBytes == 0,
+            "VIEW-11 resource from a real second device rejects before descriptor creation");
+        const BufferDesc storage_desc{8192, EBufferUsage::kStorage, EMemoryUsage::kGpuOnly};
+        auto storage = gpu.Buffer(storage_desc._size, storage_desc._memory, storage_desc._usage);
+        ComPtr<ID3D12Resource> foreign_counter;
+        const auto counter_created = CreateCommittedBuffer(foreign_device.Get(), storage_desc, foreign_counter.GetAddressOf());
+        if (!counter_created) throw std::runtime_error(counter_created._error);
+        auto storage_view = DefaultBufferViewDesc(storage_desc, EBufferViewType::kStorage, EBufferViewMode::kStructured);
+        storage_view._stride = 4;
+        storage_view._counter = {3, 7, 4096};
+        foreign_error = BuildBufferViewDesc(gpu._device, storage_view, storage_desc, storage.Get(), bn, &storage_desc, foreign_counter.Get());
+        results.Expect(foreign_error && std::string(foreign_error) == "Counter resource belongs to another device" &&
+            bn._uav.ViewDimension == D3D12_UAV_DIMENSION_UNKNOWN, "VIEW-11 counter from a real second device rejects before descriptor creation");
     }
 
     ComPtr<ID3D12Resource> UploadTexture(GpuFixture &gpu, ID3D12Resource *texture, unsigned subresources)
@@ -706,9 +750,9 @@ int main(int argc, char **argv)
     DebugLog log;
     log._stream.open(output / "debug-messages.log");
     ComPtr<ID3D12Device> device;
-    ComPtr<ID3D12InfoQueue1> info;
-    DWORD cookie = 0;
-    bool registered = false, runtime_failed = false;
+    std::unique_ptr<D3DDebugMessageCapture> message_capture;
+    bool runtime_failed = false, complete_message_evidence = false;
+    const char *message_transport = "unavailable";
     try
     {
         ComPtr<ID3D12Debug1> debug;
@@ -733,9 +777,8 @@ int main(int argc, char **argv)
                 break;
             }
         }
-        CheckHr(device.As(&info));
-        CheckHr(info->RegisterMessageCallback(DebugLog::Message, D3D12_MESSAGE_CALLBACK_FLAG_NONE, &log, &cookie));
-        registered = true;
+        message_capture = std::make_unique<D3DDebugMessageCapture>(device.Get(), std::make_shared<std::atomic_bool>(false), DebugLog::Message, &log);
+        message_transport = message_capture->Transport();
         GpuFixture gpu(device.Get());
         TestNativeMappings(gpu, results);
         TestTextureSampling(gpu, results);
@@ -751,14 +794,27 @@ int main(int argc, char **argv)
         results._tests << "EXCEPTION " << error.what() << '\n';
         std::cerr << error.what() << '\n';
     }
-    if (registered) info->UnregisterMessageCallback(cookie);
-    const bool failed = runtime_failed || results._failures != 0 || log._errors.load() != 0;
+    if (message_capture)
+    {
+        try { message_capture->Finish(); complete_message_evidence = true; }
+        catch (const std::exception &error)
+        {
+            runtime_failed = true;
+            results._tests << "EXCEPTION " << error.what() << '\n';
+            std::cerr << error.what() << '\n';
+        }
+    }
+    const bool failed = runtime_failed || !complete_message_evidence || results._failures != 0 || log._errors.load() != 0;
     std::ofstream(output / "result.json") << "{\"status\":\"" << (failed ? "FAIL" : "PASS") << "\",\"checks\":" << results._checks
-        << ",\"failures\":" << results._failures << ",\"debug_errors\":" << log._errors.load() << ",\"gpu_cases\":" << results._gpu_cases
+        << ",\"failures\":" << results._failures << ",\"debug_errors\":"
+        << (complete_message_evidence ? std::to_string(log._errors.load()) : "null") << ",\"gpu_cases\":" << results._gpu_cases
+        << ",\"complete_message_evidence\":" << (complete_message_evidence ? "true" : "false")
+        << ",\"message_transport\":\"" << message_transport << '"'
         << ",\"runtime_failed\":" << (runtime_failed ? "true" : "false") << ",\"gbv\":" << (gbv ? "true" : "false")
         << ",\"coverage\":[\"VIEW-01\",\"VIEW-02\",\"VIEW-03\",\"VIEW-04\",\"VIEW-05\",\"VIEW-06\",\"VIEW-07\",\"VIEW-08\"],"
         << "\"production_integration_required\":[\"VIEW-09\",\"VIEW-10\",\"VIEW-11\",\"VIEW-12\"]}\n";
     std::cout << (failed ? "FAIL" : "PASS") << " checks=" << results._checks << " failures=" << results._failures
-              << " debug_errors=" << log._errors.load() << " GPU-cases=" << results._gpu_cases << '\n';
+              << " debug_errors=" << (complete_message_evidence ? std::to_string(log._errors.load()) : "unavailable")
+              << " GPU-cases=" << results._gpu_cases << '\n';
     return failed ? 1 : 0;
 }

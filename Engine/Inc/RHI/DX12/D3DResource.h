@@ -121,14 +121,80 @@ namespace Ailu::RHI::DX12
 
     namespace D3DConvertUtils
     {
+        struct ResourceStateMapping
+        {
+            Render::EResourceState _state;
+            D3D12_RESOURCE_STATES _native_state;
+        };
+
+        inline constexpr ResourceStateMapping kResourceStateMappings[] = {
+            {Render::EResourceState::kVertexAndConstantBuffer, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER},
+            {Render::EResourceState::kIndexBuffer, D3D12_RESOURCE_STATE_INDEX_BUFFER},
+            {Render::EResourceState::kRenderTarget, D3D12_RESOURCE_STATE_RENDER_TARGET},
+            {Render::EResourceState::kUnorderedAccess, D3D12_RESOURCE_STATE_UNORDERED_ACCESS},
+            {Render::EResourceState::kDepthWrite, D3D12_RESOURCE_STATE_DEPTH_WRITE},
+            {Render::EResourceState::kDepthRead, D3D12_RESOURCE_STATE_DEPTH_READ},
+            {Render::EResourceState::kNonPixelShaderResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE},
+            {Render::EResourceState::kPixelShaderResource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE},
+            {Render::EResourceState::kStreamOut, D3D12_RESOURCE_STATE_STREAM_OUT},
+            {Render::EResourceState::kIndirectArgument, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT},
+            {Render::EResourceState::kCopyDest, D3D12_RESOURCE_STATE_COPY_DEST},
+            {Render::EResourceState::kCopySource, D3D12_RESOURCE_STATE_COPY_SOURCE},
+            {Render::EResourceState::kResolveDest, D3D12_RESOURCE_STATE_RESOLVE_DEST},
+            {Render::EResourceState::kResolveSource, D3D12_RESOURCE_STATE_RESOLVE_SOURCE},
+            {Render::EResourceState::kRaytracingAccelerationStructure, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE},
+            {Render::EResourceState::kShadingRateSource, D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE},
+            {Render::EResourceState::kVideoDecodeRead, D3D12_RESOURCE_STATE_VIDEO_DECODE_READ},
+            {Render::EResourceState::kVideoDecodeWrite, D3D12_RESOURCE_STATE_VIDEO_DECODE_WRITE},
+            {Render::EResourceState::kVideoProcessRead, D3D12_RESOURCE_STATE_VIDEO_PROCESS_READ},
+            {Render::EResourceState::kVideoProcessWrite, D3D12_RESOURCE_STATE_VIDEO_PROCESS_WRITE},
+            {Render::EResourceState::kVideoEncodeRead, D3D12_RESOURCE_STATE_VIDEO_ENCODE_READ},
+            {Render::EResourceState::kVideoEncodeWrite, D3D12_RESOURCE_STATE_VIDEO_ENCODE_WRITE}};
+
+        inline bool TryFromALResState(Render::EResourceState state, D3D12_RESOURCE_STATES &out_state)
+        {
+            if (!Render::IsValidResourceState(state))
+                return false;
+            u32 native_bits = 0u;
+            for (const auto &mapping : kResourceStateMappings)
+                if (state & mapping._state)
+                    native_bits |= static_cast<u32>(mapping._native_state);
+            out_state = static_cast<D3D12_RESOURCE_STATES>(native_bits);
+            return true;
+        }
+
+        inline bool TryToALResState(D3D12_RESOURCE_STATES state, Render::EResourceState &out_state)
+        {
+            const u32 native_bits = static_cast<u32>(state);
+            u32 remaining_bits = native_bits, public_bits = 0u;
+            for (const auto &mapping : kResourceStateMappings)
+                if ((native_bits & static_cast<u32>(mapping._native_state)) != 0u)
+                {
+                    remaining_bits &= ~static_cast<u32>(mapping._native_state);
+                    public_bits |= static_cast<u32>(mapping._state);
+                }
+            const auto public_state = static_cast<Render::EResourceState>(public_bits);
+            if (remaining_bits != 0u || !Render::IsValidResourceState(public_state))
+                return false;
+            // Native COMMON/PRESENT share zero; only an explicit public request identifies presentation.
+            out_state = public_state;
+            return true;
+        }
+
         inline Render::EResourceState ToALResState(D3D12_RESOURCE_STATES state)
         {
-            return static_cast<Render::EResourceState>(state);
+            Render::EResourceState public_state;
+            if (!TryToALResState(state, public_state))
+                throw std::invalid_argument("Unsupported or invalid DX12 resource state mask");
+            return public_state;
         }
 
         inline D3D12_RESOURCE_STATES FromALResState(Render::EResourceState state)
         {
-            return static_cast<D3D12_RESOURCE_STATES>(state);
+            D3D12_RESOURCE_STATES native_state;
+            if (!TryFromALResState(state, native_state))
+                throw std::invalid_argument("Invalid public resource state mask");
+            return native_state;
         }
 
         inline bool IsStateCompatible(D3D12_RESOURCE_STATES current_state, D3D12_RESOURCE_STATES required_state)

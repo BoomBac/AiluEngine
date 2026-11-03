@@ -60,20 +60,19 @@ namespace Ailu::RHI::DX12
                     "ring_overflow,srv_pending,uav_pending,bindless_pending_peak,recording_owners,"
                     "unique_state_touches,new_state_entries,retired_states_total,pending_state_retires,"
                     "packet_acquires,packet_constructs,packet_destructs,packet_live,packet_peak_live,packet_capacity\n";
-            Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_info))), "D3D12 validation callback unavailable");
-            Check(SUCCEEDED(_info->RegisterMessageCallback(
+            _messages = std::make_unique<D3DDebugMessageCapture>(device, _native.DebugMessagePreservation(),
                           [](D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *owner)
                           {
                               if (severity <= D3D12_MESSAGE_SEVERITY_ERROR) ++static_cast<D3DValidationFrame *>(owner)->_errors;
                           },
-                          D3D12_MESSAGE_CALLBACK_FLAG_NONE, this, &_callback_cookie)),
-                  "D3D12 validation callback registration failed");
+                          this);
+            std::ofstream(path.string() + ".messages.txt") << _messages->Transport() << '\n';
             _native.EnableValidationStatistics(statistics_enabled);
             _descriptors->EnableValidationStatistics(statistics_enabled);
         }
         ~D3DValidationFrame()
         {
-            _info->UnregisterMessageCallback(_callback_cookie);
+            _messages.reset();
             _native.EnableValidationStatistics(false);
             _descriptors->EnableValidationStatistics(false);
         }
@@ -120,6 +119,7 @@ namespace Ailu::RHI::DX12
                   "Process memory query failed");
             DXGI_QUERY_VIDEO_MEMORY_INFO gpu_memory{};
             Check(SUCCEEDED(_adapter->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &gpu_memory)), "GPU budget query failed");
+            _messages->Poll();
             _csv << _frame << ',' << _warmup << ',' << _statistics_enabled << ',' << cpu_ms << ',' << gpu_ms << ',' << rendering.CpuRenderRecordingTimeMs << ','
                  << rendering.DrawCall << ',' << rendering.DispatchCall << ',' << rendering.PsoLookupCount << ',' << rendering.PsoCacheHitCount << ','
                  << rendering.PsoCacheMissCount << ',';
@@ -162,7 +162,7 @@ namespace Ailu::RHI::DX12
             _open = false;
         }
 
-        u32 ErrorCount() const { return _errors.load(); }
+        u32 ErrorCount() { _messages->Poll(); return _errors.load(); }
 
     private:
         static void Check(bool condition, const char *message)
@@ -175,9 +175,8 @@ namespace Ailu::RHI::DX12
         Microsoft::WRL::ComPtr<ID3D12QueryHeap> _queries;
         Microsoft::WRL::ComPtr<ID3D12Resource> _readback;
         Microsoft::WRL::ComPtr<IDXGIAdapter3> _adapter;
-        Microsoft::WRL::ComPtr<ID3D12InfoQueue1> _info;
-        DWORD _callback_cookie = 0u;
         std::atomic<u32> _errors{0u};
+        std::unique_ptr<D3DDebugMessageCapture> _messages;
         D3DContext::ValidationStatistics _before;
         GPUVisibleDescriptorAllocator::ValidationStatistics _descriptor_before;
         Render::CommandPoolStatistics _packet_before;

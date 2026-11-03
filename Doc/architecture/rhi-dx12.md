@@ -1,5 +1,71 @@
 # RHI and DirectX 12 Architecture
 
+## Device, queue, window and tool service boundaries
+
+`GraphicsContext` exposes borrowed `Device()`, `Queue()`, `Swapchains()` and `Services()` references while retaining its existing virtual facade.
+`D3DContext` owns the non-virtual concrete `RHIDevice`, `RHIQueue`, `RHISwapchain` and `Render::GraphicsServices` members;
+each stores only a context reference. The context remains the sole composition owner of the native device, production DIRECT queue,
+submission fence, window contexts, worker, PSO compiler and timer. These services do not introduce a resource registry, scheduler or global owner.
+Their public headers avoid DX12 SDK includes. Device/Queue inputs do not include Material, Scene/ECS or RenderGraph pass objects.
+
+Device creation retains the existing `Render::Texture` / `GPUBuffer` wrappers and immutable owned `GraphicsPsoRequest` as migration seams.
+`CreateTexture` uses the physical `TextureDesc` directly through `D3DDeviceTexture` and `CreateCommittedTexture`, without adding legacy usage
+permissions, a default SRV or bindless slots. Its binding requires an explicit typed view. `CreatePipeline` currently creates Graphics PSOs from
+an owned DX12 request containing shader snapshots, bytecode and root signature; Compute/DXR creation stays on existing paths.
+This does not provide independent shader ownership from a bare public pipeline description or complete Render/Asset separation.
+Resources use `AdoptGpuResource`, the existing registry and `CreateResourceSync`. Synchronous native creation/readiness does not make a pending
+registry handle immediately resolvable: publication still occurs through `GpuResourceRegistry::Sync` at the existing safe synchronization points.
+Legacy Texture2D/CubeMap/Texture3D/RenderTexture wrappers prepare the same canonical physical description in their constructors,
+before asynchronous upload. Texture2D recreation refreshes it after the existing release/construct boundary. This lets graph declaration
+read correct mip/array/dimension metadata before upload; it does not make the native resource ready or change its fence retirement.
+
+Device capabilities are initialized from native feature queries. Optional AS/DXR/inline-ray features default to unsupported, and descriptor
+limits describe supported API/tier guarantees rather than allocator free space. Format/MSAA queries reuse the format/dimension/aspect cache.
+
+`RHIQueue` delegates to the existing context submit/wait implementation in `D3DQueue.cpp`, preserving submit serialization, queue-state overlays,
+descriptor/resource retention and successful submission fences. Only the production Graphics/DIRECT queue is exposed. External SDK queues do not
+imply a public multi-queue implementation. Queue values are actual submission fences, distinct from frame counts, frame slots and per-window fences.
+New `Queue::Wait` rejects an unsubmitted future value; legacy `GraphicsContext::WaitForFence` retains its direct wait implementation and semantics.
+`WaitIdle` drains submitted native work; callers must separately quiesce pending frontend production/recording when the lifecycle operation requires it.
+
+`RHISwapchain` forwards to the existing multi-window collection. Register/unregister require the owner thread and a quiescent frontend.
+`Backbuffer(window)` returns a Ref to the existing wrapper under a borrowed-use contract: callers release their wrapper/view/native references before
+resize or unregister. Recorded native references remain protected by the original submission fence and are reclaimed at the safe point.
+Resize requests only record dimensions; application occurs with no active recording at the existing frame boundary, after per-window GPU completion
+and release of completed command references. Old view/backbuffer references are cleared before ResizeBuffers, then new buffers/RTVs and Present state
+are established. Unregister drains submitted work, releases completed tracked references and removes discovery before window-state retirement.
+Each window has its own backbuffer fence, event and RTV allocation. RenderWindowCtx destruction explicitly returns its RTV allocation and closes
+its event after the lifecycle path drains GPU/recording references; the allocation value itself does not reclaim allocator space automatically.
+
+`GraphicsServices` routes Shader/Compute/DXR compile requests to the existing worker update queue, capture requests to the original native hooks,
+and timer queries to the context-owned timer. Compilation/preprocessing still occurs at the original EndFrame boundary; no additional compiler pool,
+Shader owner or cache is introduced. Returned service references and timer pointers must not outlive their context.
+Native Present records optional ImGui drawing only when a window, ImGui context and finalized DrawData exist; independent RHI presentation does not require a UI frame.
+Packet decoding, readback and frame scheduling remain existing facade orchestration. RenderGraph and immediate recording continue to share
+`D3DCommandBuffer`, state tracking and the same submission path. Native FSR/Streamline and other SDK integrations retain backend escape hatches
+for native device/list and external state/fence handoff; native callbacks must preserve explicit resource access, state and lifetime contracts.
+
+PIX capture ends after all registered windows have presented, so choosing a later focused window does not truncate its presentation.
+Capture uses the focused Engine window when present and otherwise the application's primary window, including requests from diagnostic tools that hold native focus.
+The immutable public capability record is `RHI::DeviceCaps`; its name avoids Win32's `DeviceCapabilities` macro and remains the same with either include order.
+Buffer/Counter and Texture View ownership checks obtain the resource's typed `ID3D12Device` before comparing canonical `IUnknown` identities.
+This keeps real foreign-device rejection while supporting capture wrappers that do not accept `GetDevice(IUnknown)`.
+
+## Public header isolation and maintenance
+
+Run `python Test/CheckRhiPublicHeaders.py` after public RHI/header-boundary changes. It discovers all non-DX12/non-generated public RHI headers,
+checks their local include closure for native SDK/frontend dependencies and native API tokens, and guards exact Render implementation/native include edges.
+Render public headers have no native include exceptions. The implementation allowlist is restricted to existing resource/shader/command/backend factories,
+frame-slot upload and owned PSO snapshot bridges, ImGui platform rendering, DirectXTex DDS encoding and OIDN native interop.
+An additional native include in an allowed implementation still fails, and removal of an edge requires removal of its stale exception.
+These explicit seams do not mean all Render code is independent of DX12. Additions require a caller/ownership/state/fence review; do not broaden to whole files.
+
+For standalone C++20 inclusion, initialize the compiler environment and run
+`python Test/CheckRhiPublicHeaders.py --compile --output-directory <fresh-F:/AiluEngine/TestArtifacts/task-directory>`.
+This compiles each header alone without PCH or Engine/Ext includes; default compiler is `cl`, with `--compiler` for another initialized C++20 toolchain.
+Public SDK-free inclusion still allows the current concrete `D3DContext` service references/friends and opaque sampler backend friends.
+Device/Queue/Swapchain retain their Render wrapper/owned-request migration seams; this guard does not assert a fully backend-independent runtime object model.
+
 ## Public pixel formats and device capabilities
 
 `RHI/Types/Format.h` defines 69 typed `Ailu::RHI::EPixelFormat` identities plus Unknown. Its values are independent of DXGI and asset serialization.
@@ -349,6 +415,26 @@ slot reuse
 
 ## Resource state tracking
 
+`RHI/Types/CommandTypes.h` defines execution Access, Stage and Queue independently of creation Usage and native states.
+It reuses explicit texture mip/layer/aspect ranges and validates buffer byte ranges against requested bytes.
+`CommandBuffer::RequireAccess` records the descriptor in the existing state packet; native recording resolves its stable resource handle,
+validates permissions and ranges, and delegates to resource wrappers so immutable Upload versions and fixed heap states remain intact.
+This context records on the graphics queue; other queue requests fail explicitly. The external OIDN Fence protocol remains an interop boundary,
+not a production multi-queue scheduler. Waits precede all lists in a submission batch and signals follow all lists.
+
+Legacy `EResourceState` now has engine-owned bits. Checked mappings in `DX12/D3DResource.h` reject unknown masks and invalid write/read unions;
+native states are never obtained by casting a public enum. `D3DCommandAccess` converts typed shader stages to Pixel/NonPixel SRV states,
+keeps AS state exclusive, and maps explicit UAV/alias ordering independently of transitions. Common and Present have distinct public identities;
+both map to native zero, and transitions between them emit no empty native barrier. Presentation remains restricted to swapchain ownership.
+View binding keeps its exact immutable resource and subresource range, with the existing full shader read mask for legacy bindings.
+The retained-native access bridge also checks fixed Upload/Readback heap states and retains those resources without inserting transitions.
+BLAS recording updates a command-local geometry descriptor copy when its selected vertex allocation differs from the cached creation address;
+the original geometry metadata remains immutable and the command retains the selected allocation through submission completion.
+
+Public attachment Load/Store/Clear values live in `RHI::RenderPassAttachmentDesc`. `D3DRenderPassAttachment` converts them to native beginning/ending
+access and typed clear values. This converter does not change the existing frontend-generated legacy clears or consume legacy store metadata;
+RenderGraph pass migration remains separate. Clear depth is explicit and renderer reverse-Z policy does not live in the physical TextureDesc.
+
 Queue prelude transitions use exact equality against a command list's first requirement. A wider read mask being
 access-compatible does not change the native state to that first requirement. Local compatible reads keep their
 existing wider state, so subsequent local transitions and committed final states agree with emitted barriers.
@@ -590,6 +676,9 @@ copies and native resource references are retained by the existing command recor
 The set vector itself need not survive native recording. Concurrent mutation of the set or recreation of its resources is unsupported.
 Legacy Material/Compute/Global setters remain adapters with their existing precedence and snapshot behavior; stale resources and
 mistyped bindings fail explicitly rather than retaining a previous draw's root contents.
+Graphics draw replay resolves frame-snapshot handles and buffer versions into recording-context-owned compact binding records.
+These records borrow resource pointers only during recording and omit resource names and compute state. Their vector preserves
+snapshot order, including repeated CBV slots; binding still uses the existing command retain, descriptor and submission Fence protocol.
 Compute/DXR authoring setters and global constant copies check the existing 1024-byte CPU shadow range. A larger reflected
 CBV remains legal when explicitly supplied as an external buffer; attempting a default internal snapshot or an out-of-range
 authoring write fails explicitly. Hot-reload shadow restoration copies only compatible, bounded member ranges.
@@ -619,6 +708,27 @@ records, rather than the total snapshot length (`recipe_seen`).
 
 ## Graphics PSO lookup identities
 
+`RHI/Types/PipelineDesc.h` owns SDK-independent graphics/compute descriptions: shader content identities, resource binding layout,
+rasterization, independent color/alpha blending for eight targets, front/back stencil, vertex attributes/bindings and multisampling.
+Validation rejects malformed raw descriptions before normalization; canonical bytes use explicit fields and exclude publication revisions,
+pointers, viewport/scissor, blend constants and stencil reference. Shader snapshots remain the bytecode/root-signature owners.
+
+Graphics requests adapt legacy state once on a cache miss, normalize/validate the public description, and use `DX12/D3DPipelineDesc`
+to build their owned native input layout and effective native state. The request retains semantic strings and shader snapshots for asynchronous
+creation and command retirement. The existing native field serializer remains the backend persistent key adapter (key schema 2);
+pipeline libraries reject older key schemas. Recipe file/state schema 2 also rejects old records rather than publishing a mismatched PSO.
+Recipe replay restores all native input fields, including instance rate and sparse slots, and checks the complete effective state against the record.
+Vertex buffer stride is dynamic: replay keeps a sufficient current stride or uses the minimum attribute extent, without making it part of the native PSO key.
+
+IA list/strip topology is command-local. Requests sharing one native topology family can share a cached PSO; binding reads the recording context's
+exact current topology, never the first cached request's list/strip choice. Explicit public-description callers configure this command state as well.
+The current shader snapshot adapter supports VS/PS/GS; tessellation and mesh pipelines fail explicitly until their bytecode ownership is supported.
+Unsupported independent constant-alpha color blend factors also fail explicitly. Legacy default reverse-Z/CW/blend behavior is retained;
+explicit front-face, Never depth testing and stencil failure operations now map their requested meaning rather than the old omitted fields.
+Legacy vertex layout authoring still uses bounded byte fields; artifact hydration explicitly selects absolute offsets to avoid adding offsets twice.
+Color-only cubemap generation and irradiance/reflection filter shader passes explicitly declare Always/no-depth-write instead of inheriting Opaque depth defaults.
+An enabled depth/stencil state without the required attachment remains invalid in the public and legacy pipeline validators.
+
 Graphics command recording first looks up a process-local `RuntimePsoKey`: a globally unique published shader
 snapshot ID, pass/variant, topology, blend/raster/depth fields and render-target formats/count. Hashes select buckets; field
 comparison decides equality. The snapshot owns its input layout, so a separate caller vertex-layout ID is not
@@ -633,7 +743,19 @@ the currently captured snapshot rather than the canonical entry's original reque
 destruction, matching the canonical cache lifetime; shutdown rejects new runtime lookups and registrations.
 
 
+## Scoped debug message capture
+
+Debug validation tooling uses an exclusive `D3DDebugMessageCapture` at serialized frame boundaries. It prefers
+`ID3D12InfoQueue1` callbacks and falls back to `ID3D12InfoQueue` polling. A context-owned shared preservation token
+prevents all three normal frame drains from clearing the queue while capture is active. The capture retains the
+queue and token through context teardown; explicit `Finish()` follows GPU/producer completion before results are published.
+Polling reports queue truncation, unexpected clears and retrieval filters as incomplete evidence. Existing storage filters
+remain unchanged. Messages stored before capture construction are outside its scope, matching callback registration semantics.
+Retrieval-filter responses must contain a complete native filter structure. A capture tool's dummy InfoQueue that returns success with zero bytes
+is unavailable validation evidence and is explicitly rejected. Running a tool capture without this probe does not establish zero Debug errors.
+
 ## Native window backbuffer discovery
+
 
 UnregisterWindow removes its backbuffer from RenderTexture discovery before retiring the swapchain GPU resource.
 Resource destruction remains deferred to the registry fence. Deferred swapchain destruction conditionally removes only

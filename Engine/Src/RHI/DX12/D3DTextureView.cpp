@@ -1,5 +1,6 @@
 #include "RHI/DX12/D3DTextureView.h"
 #include "RHI/DX12/D3DFormat.h"
+#include "RHI/DX12/D3DCommandAccess.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include <stdexcept>
 
@@ -225,26 +226,30 @@ namespace Ailu::RHI::DX12
         const auto found = _views_by_index.find(handle._view_index);
         return found != _views_by_index.end() && found->second->_handle == handle ? found->second : nullptr;
     }
-    static void RequireTextureViewState(const D3DTextureViewInfo &entry, const D3DResource &resource, D3DCommandBuffer *cmd, D3D12_RESOURCE_STATES state)
+    static void RequireTextureViewAccess(const D3DResource &resource, D3DCommandBuffer *cmd, const ResourceAccessDesc &access)
     {
+        const auto state = ToTrackedResourceState(access);
         const auto native = resource->GetDesc();
         const auto layers = native.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1u : native.DepthOrArraySize;
-        const auto &range = entry._desc._range;
+        const auto &range = access._texture_range;
         const auto first_plane = range._aspect == EFormatAspect::kStencil ? 1u : 0u;
         const auto plane_count = HasAnyFlags(range._aspect, EFormatAspect::kDepth) && HasAnyFlags(range._aspect, EFormatAspect::kStencil) ? 2u : 1u;
         for (std::uint32_t plane = first_plane; plane < first_plane + plane_count; ++plane)
             for (std::uint32_t layer = range._base_layer; layer < range._base_layer + range._layer_count; ++layer)
                 for (std::uint32_t mip = range._base_mip; mip < range._base_mip + range._mip_count; ++mip)
-                    cmd->RequireState(resource, D3DConvertUtils::ToALResState(state), mip + layer * native.MipLevels + plane * native.MipLevels * layers);
+                    cmd->RequireState(resource, state, mip + layer * native.MipLevels + plane * native.MipLevels * layers);
     }
 
     bool D3DTextureViewCache::Bind(ViewHandle handle, const D3DResource &resource, D3DCommandBuffer *cmd, std::uint16_t slot, bool compute)
     {
         auto *entry = Find(handle, resource);
         if (entry == nullptr || cmd == nullptr || (entry->_desc._type != EViewType::kSampled && entry->_desc._type != EViewType::kStorage)) return false;
-        const auto state = entry->_desc._type == EViewType::kStorage ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS :
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        RequireTextureViewState(*entry, resource, cmd, state);
+        ResourceAccessDesc access;
+        access._access = entry->_desc._type == EViewType::kStorage ? EAccessType::kStorageRead | EAccessType::kStorageWrite : EAccessType::kShaderRead;
+        // Preserve the existing full SRV read state; compute selects binding commands, not a narrower resource state or queue.
+        access._stages = EPipelineStage::kAllShaders;
+        access._texture_range = entry->_desc._range;
+        RequireTextureViewAccess(resource, cmd, access);
         cmd->RetainResource(entry->_resource.Get());
         if (compute) entry->_gpu_alloc.CommitDescriptorsForDispatch(cmd, slot);
         else entry->_gpu_alloc.CommitDescriptorsForDraw(cmd, slot);
@@ -255,8 +260,12 @@ namespace Ailu::RHI::DX12
         auto *entry = Find(handle, resource);
         if (entry == nullptr || cmd == nullptr || (entry->_desc._type != EViewType::kColorAttachment && entry->_desc._type != EViewType::kDepthStencil))
             return nullptr;
-        const auto state = entry->_desc._type == EViewType::kColorAttachment ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_DEPTH_WRITE;
-        RequireTextureViewState(*entry, resource, cmd, state);
+        ResourceAccessDesc access;
+        const bool color = entry->_desc._type == EViewType::kColorAttachment;
+        access._access = color ? EAccessType::kColorAttachmentWrite : EAccessType::kDepthStencilWrite;
+        access._stages = color ? EPipelineStage::kColorAttachment : EPipelineStage::kDepthStencil;
+        access._texture_range = entry->_desc._range;
+        RequireTextureViewAccess(resource, cmd, access);
         cmd->RetainResource(entry->_resource.Get());
         return &entry->_cpu_handle;
     }

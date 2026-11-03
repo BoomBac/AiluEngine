@@ -302,6 +302,14 @@ namespace Ailu
         }
         void Wait();
         void Wait(const WaitHandle &handle);
+        struct WaitStats
+        {
+            f64 _help_time_ms = 0.0;
+            u64 _help_job_count = 0u;
+            u64 _yield_count = 0u;
+        };
+        // Optional caller-owned diagnostics; the help/yield and completion policies are identical to ordinary Wait.
+        void Wait(const WaitHandle &handle, WaitStats &stats);
         void Wait(JobGroup &group);
 
         u32 GetWorkerCount() const { return static_cast<u32>(_queues.size()); }
@@ -331,7 +339,7 @@ namespace Ailu
         }
 
     private:
-        bool WorkOnce();
+        bool WorkOnce(WaitStats *stats = nullptr);
         void WorkerThread(size_t index);
         bool TrySteal(Job *&job, size_t current_index);
         bool HasPendingJob() const;

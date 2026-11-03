@@ -147,7 +147,8 @@ namespace Ailu
             profileIdx = reusable_idx != kInvalidProfileIndex ? reusable_idx : numCPUProfiles;
         if (profileIdx == numCPUProfiles)
         {
-            AL_ASSERT(numCPUProfiles < kMaxProfileNum);
+            if (numCPUProfiles == _cpu_profiles.size())
+                _cpu_profiles.emplace_back();
             ++numCPUProfiles;
         }
         auto &profile_data = _cpu_profiles[profileIdx];

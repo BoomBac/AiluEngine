@@ -95,6 +95,40 @@ namespace
                                        location.function_name()));
     }
 
+    // Keep the concrete Editor teardown ahead of Application/EngineRuntime member destruction on exceptions.
+    class EditorApplicationFinalizer final
+    {
+    public:
+        explicit EditorApplicationFinalizer(Editor::EditorApp &app) : _app(&app) {}
+        EditorApplicationFinalizer(const EditorApplicationFinalizer &) = delete;
+        EditorApplicationFinalizer &operator=(const EditorApplicationFinalizer &) = delete;
+        ~EditorApplicationFinalizer()
+        {
+            try
+            {
+                Finalize();
+            }
+            catch (const std::exception &error)
+            {
+                LogEditorStartupError(L"Editor teardown failed: " + ToWChar(error.what()));
+            }
+            catch (...)
+            {
+                LogEditorStartupError(L"Editor teardown failed with an unknown exception.");
+            }
+        }
+        void Finalize()
+        {
+            if (_app == nullptr) return;
+            auto *app = _app;
+            _app = nullptr; // Finalize is staged and must not be retried after partial teardown.
+            app->Finalize();
+        }
+
+    private:
+        Editor::EditorApp *_app;
+    };
+
     std::string QuoteCsv(const String &value)
     {
         std::string quoted = "\"";
@@ -299,7 +333,7 @@ int WINAPI WinMain(
     _In_ HINSTANCE instance,
     _In_opt_ HINSTANCE previous_instance,
     _In_ PSTR command_line,
-    _In_ int command_show)
+    _In_ int command_show) try
 {
 #ifdef _DEBUG_MEM_LEAK
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
@@ -549,6 +583,7 @@ int WINAPI WinMain(
         PrintBatchError(ToWChar(error_message));
         return is_batch ? 2 : 1;
     }
+    EditorApplicationFinalizer app_finalizer(app);
 
     if (is_batch)
     {
@@ -580,7 +615,7 @@ int WINAPI WinMain(
         ? !app.GetPluginManager()->IsLoaded("com.ailu.test.smoke")
         : !app.GetPluginManager()->LoadPlugin(smoke_plugin_path)))
     {
-        app.Finalize();
+        app_finalizer.Finalize();
         return 1;
     }
     PluginRegistrationHandle smoke_registration;
@@ -602,7 +637,7 @@ int WINAPI WinMain(
         if (app._is_multi_thread_rendering.load())
         {
             LogEditorStartupError(L"RHI baseline requires isMultiThreadRender=false in the isolated runtime config.");
-            app.Finalize();
+            app_finalizer.Finalize();
             return 1;
         }
         auto rhi_path = std::filesystem::path(profile_capture->_output_path);
@@ -623,7 +658,7 @@ int WINAPI WinMain(
         });
     }
 #else
-    if (rhi_baseline) { LogEditorStartupError(L"RHI baseline requires a Debug build."); app.Finalize(); return 1; }
+    if (rhi_baseline) { LogEditorStartupError(L"RHI baseline requires a Debug build."); app_finalizer.Finalize(); return 1; }
 #endif
     u32 observed_frames = 0;
     bool profile_capture_passed = !profile_capture.has_value();
@@ -728,7 +763,7 @@ int WINAPI WinMain(
             && app.GetPluginManager()->HasRegistration(smoke_registration);
         LOG_INFO("[Plugin] Editor smoke activity: ticks={} workers={}", ticks ? ticks() : 0, workers ? workers() : 0);
     }
-    app.Finalize();
+    app_finalizer.Finalize();
     if (!smoke_plugin_path.empty())
         smoke_passed = smoke_passed && GetModuleHandleW(smoke_plugin_path.c_str()) == nullptr;
     UninstallCrashHandler();
@@ -754,4 +789,16 @@ int WINAPI WinMain(
             __FILE__, __LINE__, __FUNCTION__));
     }
     return 0;
+}
+catch (const std::exception &error)
+{
+    LogEditorStartupError(L"Editor execution failed: " + ToWChar(error.what()));
+    UninstallCrashHandler();
+    return 1;
+}
+catch (...)
+{
+    LogEditorStartupError(L"Editor execution failed with an unknown exception.");
+    UninstallCrashHandler();
+    return 1;
 }

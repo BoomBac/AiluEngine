@@ -4,8 +4,8 @@
 //vert: FullscreenVSMain
 //pixel: DeferredLightingPSMain
 //ZTest: Always
+//ZWrite: Off
 //Cull: Back
-//Stencil: {Ref:0,Comp:NotEqual,Pass:Keep}
 //Queue: Opaque
 //multi_compile _ DEBUG_NORMAL DEBUG_ALBEDO DEBUG_WORLDPOS DEBUG_GI
 //multi_compile _ STATIC_DIFFUSE_PROBE_GPU

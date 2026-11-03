@@ -231,13 +231,23 @@ Player owns its RenderPipeline. After stopping render submission, Player waits f
 before deleting that pipeline and its renderers/features. Application's subsequent shutdown wait is
 still retained; it does not authorize releasing Player-owned GPU resources before the earlier wait.
 
+Player's `player.json` optionally accepts `userDataRoot`, a nonempty absolute directory without `..` components.
+It supplies the existing runtime project's user-data root and default cache directory; omitting it retains
+the system-profile `AiluEngine/Player/` default. Invalid overrides are rejected before Application/GPU initialization
+with an explicit stderr diagnostic. This permits isolated runtime validation without writing into the user's profile.
+
 The main Win32 window consumes WM_CLOSE as an application exit request and keeps its HWND alive. Runtime graphics
 shutdown releases GPU/swapchain state before the owned window reaches WinWindow::Shutdown and DestroyWindow.
 WM_DESTROY remains the actual destruction notification/fallback. Application's event-handling gate suppresses repeated
 close notifications during teardown. Secondary windows retain the default WM_CLOSE behavior. Destroying the main HWND
 before GPU drain can stall queue completion when the PIX GPU Capturer is loaded.
 
+After successful initialization, Editor's WinMain owns a local finalizer for the concrete EditorApp. Normal exits and
+handled C++ exceptions run EditorApp::Finalize before Application/EngineRuntime member destruction. Finalization is not
+retried after partial teardown failure. Partial initialization and fatal native exceptions remain separate failure paths.
+
 ## Native window move/size frames
+
 
 WinWindow starts a per-window 16 ms Win32 timer inside WM_ENTERSIZEMOVE and removes it on
 WM_EXITSIZEMOVE or destruction. WM_TIMER emits WindowModalTickEvent through the existing platform event path

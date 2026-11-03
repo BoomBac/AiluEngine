@@ -14,6 +14,10 @@ namespace Ailu::Render
 	}
 	RenderTargetState::RenderTargetState(const std::initializer_list<EALGFormat>& color_rt, EALGFormat depth_rt)
 	{
+		if (color_rt.size() > std::size(_color_rt))
+			throw std::invalid_argument("Graphics pipeline exceeds the 8 color attachment limit");
+		if (color_rt.size() > 1u && std::find(color_rt.begin(), color_rt.end(), EALGFormat::kALGFormatUNKOWN) != color_rt.end())
+			throw std::invalid_argument("Graphics pipeline color attachments cannot contain unknown format holes");
 		for (auto& f : color_rt)
 			_color_rt[_color_rt_num++] = f;
 		if (_color_rt[0] == EALGFormat::kALGFormatUNKOWN)
@@ -80,9 +84,9 @@ namespace Ailu::Render
 		CalculateSizeAndStride();
 		_hash = _s_hash_obj.GenHash(*this);
 	}
-	VertexBufferLayout::VertexBufferLayout(const Vector<VertexBufferLayoutDesc>& desc_list) : _buffer_descs(desc_list)
+	VertexBufferLayout::VertexBufferLayout(const Vector<VertexBufferLayoutDesc>& desc_list, bool absolute_offsets) : _buffer_descs(desc_list)
 	{
-		CalculateSizeAndStride();
+		CalculateSizeAndStride(absolute_offsets);
 		_hash = _s_hash_obj.GenHash(*this);
 	}
 	//------------------------------------------------------------------------------------VertexBufferLayout--------------------------------------------------------------------------------------------------

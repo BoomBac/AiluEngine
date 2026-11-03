@@ -16,9 +16,11 @@ namespace Ailu::RHI::DX12
         const auto physical = resource->GetDesc();
         if (physical.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || physical.Width < resource_desc._size)
             return "Native buffer allocation does not match the physical descriptor";
-        Microsoft::WRL::ComPtr<IUnknown> expected_device, resource_device;
+        Microsoft::WRL::ComPtr<ID3D12Device> resource_device;
+        Microsoft::WRL::ComPtr<IUnknown> expected_device, resource_identity;
         if (FAILED(device->QueryInterface(IID_PPV_ARGS(&expected_device))) ||
-            FAILED(resource->GetDevice(IID_PPV_ARGS(&resource_device))) || resource_device.Get() != expected_device.Get())
+            FAILED(resource->GetDevice(IID_PPV_ARGS(&resource_device))) || FAILED(resource_device.As(&resource_identity)) ||
+            resource_identity.Get() != expected_device.Get())
             return "Buffer view resource belongs to another device";
         if (view._counter.IsValid())
         {
@@ -26,8 +28,10 @@ namespace Ailu::RHI::DX12
             const auto counter_physical = counter->GetDesc();
             if (counter_physical.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || counter_physical.Width < counter_desc->_size ||
                 !(counter_physical.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) return "Native counter allocation is incompatible";
-            Microsoft::WRL::ComPtr<IUnknown> counter_device;
-            if (FAILED(counter->GetDevice(IID_PPV_ARGS(&counter_device))) || counter_device.Get() != expected_device.Get())
+            Microsoft::WRL::ComPtr<ID3D12Device> counter_device;
+            Microsoft::WRL::ComPtr<IUnknown> counter_identity;
+            if (FAILED(counter->GetDevice(IID_PPV_ARGS(&counter_device))) || FAILED(counter_device.As(&counter_identity)) ||
+                counter_identity.Get() != expected_device.Get())
                 return "Counter resource belongs to another device";
         }
         else if (counter) return "Native counter requires an explicit counter binding";

@@ -1,4 +1,5 @@
 #include "RHI/DX12/D3DFormat.h"
+#include "RHI/DX12/D3DDeviceCaps.h"
 #include "RHI/DX12/D3DContext.h"
 #include "Framework/Common/Allocator.hpp"
 //#include "Ext/imgui/backends/imgui_impl_dx12.h"
@@ -550,8 +551,17 @@ namespace Ailu::RHI::DX12
                     const auto wait_record_jobs = [&record_jobs]()
                     {
                         PROFILE_BLOCK_CPU("GpuCommandWorker_WaitRecordJobs");
+                        if (record_jobs.empty()) return;
+                        const auto wait_begin = std::chrono::steady_clock::now();
+                        JobSystem::WaitStats wait_stats;
                         for (const auto& job: record_jobs)
-                            JobSystem::Get().Wait(job);
+                            JobSystem::Get().Wait(job, wait_stats);
+                        auto &stats = Render::RenderingStates::RenderData();
+                        ++stats._record_join_count;
+                        stats._record_wait_ms += std::chrono::duration<f32, std::milli>(std::chrono::steady_clock::now() - wait_begin).count();
+                        stats._record_wait_help_ms += static_cast<f32>(wait_stats._help_time_ms);
+                        stats._record_wait_help_job_count += wait_stats._help_job_count;
+                        stats._record_wait_yield_count += wait_stats._yield_count;
                         auto completed_jobs = std::move(record_jobs);
                         record_jobs.clear();
                         for (const auto& job: completed_jobs)
@@ -592,13 +602,23 @@ namespace Ailu::RHI::DX12
 
                             auto cmd = RHICommandBufferPool::Get(batch_groups.front()->_params._name);
                             recorded_cmds.emplace_back(cmd);
+                            const auto queued_at = std::chrono::steady_clock::now();
                             auto record_job = JobSystem::Get().CreateJob(
                                 "RecordCommandBatch",
-                                [this, groups = std::move(batch_groups), cmd]() mutable
+                                [this, groups = std::move(batch_groups), cmd, queued_at]() mutable
                                 {
                                     PROFILE_BLOCK_CPU("RecordCommandBatch");
+                                    const auto record_begin = std::chrono::steady_clock::now();
                                     for (auto& group: groups)
                                         RecordCommandGroup(*group, cmd);
+                                    const auto elapsed_ms = std::chrono::duration<f32, std::milli>(std::chrono::steady_clock::now() - record_begin).count();
+                                    const auto queue_ms = std::chrono::duration<f32, std::milli>(record_begin - queued_at).count();
+                                    auto &stats = cmd->RecordingContext().RenderingStatesData();
+                                    ++stats._record_batch_count;
+                                    stats._record_batch_time_ms += elapsed_ms;
+                                    stats._record_batch_max_ms = std::max(stats._record_batch_max_ms, elapsed_ms);
+                                    stats._record_batch_queue_ms += queue_ms;
+                                    stats._record_batch_queue_max_ms = std::max(stats._record_batch_queue_max_ms, queue_ms);
                                 });
                             record_jobs.emplace_back(JobSystem::Get().Dispatch(record_job));
                         }
@@ -1132,7 +1152,7 @@ namespace Ailu::RHI::DX12
         Ref<D3DSwapchainTexture> _swapchain;
         DXGI_FORMAT _swapchain_format;
         u32 _width, _height;
-        std::atomic<u32> _new_backbuffer_size;
+        std::atomic<u32> _new_backbuffer_size{0u};
 
         u8 _frame_index = 0u;
         u64 _cur_fence_value = 0;
@@ -1141,6 +1161,12 @@ namespace Ailu::RHI::DX12
         u64 _fence_value[Render::RenderConstants::kFrameCount] = {};
 
         mutable std::mutex _mtx;// 新增：保护 fence/帧索引
+
+        ~RenderWindowCtx()
+        {
+            if (_rtv_allocation.DescriptorNum() != 0u) D3DDescriptorMgr::Get().Free(std::move(_rtv_allocation));
+            if (_fence_event != nullptr) CloseHandle(_fence_event);
+        }
 
         void MoveToNextFrame(ID3D12CommandQueue *queue)
         {
@@ -1235,6 +1261,7 @@ namespace Ailu::RHI::DX12
         _fsr_runtime.Init(m_device.Get());
         log_initialize_stage("fsr");
         LoadAssets();
+        ThrowIfFailed(QueryD3D12DeviceCapabilities(m_device.Get(), _device_capabilities));
         log_initialize_stage("assets");
         _readback_pool = MakeScope<ReadbackBufferPool>(m_device.Get());
         _p_gpu_timer = MakeScope<D3DGPUTimer>(m_device.Get(), m_commandQueue.Get(), RenderConstants::kFrameCount);
@@ -1258,30 +1285,6 @@ namespace Ailu::RHI::DX12
         }
         g_pRenderTexturePool->TryCleanUp();
         if (auto num = D3DDescriptorMgr::Get().ReleaseSpace(); num > 0) { LOG_MODULE_DEBUG(ELogModule::kRHI, "Release GPUVisibleDescriptor at with num {}.", num); }
-    }
-
-    f32 D3DContext::TotalGPUMemeryUsage()
-    {
-        f32 usage = 0.f;
-        if (FAILED(_p_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &_local_video_memory_info)))
-        {
-            LOG_ERROR("Failed to query initial video memory info for local segment group");
-        }
-        else
-        {
-            //When querying video memory budget for GPU upload heaps, MemorySegmentGroup needs to be DXGI_MEMORY_SEGMENT_GROUP_LOCAL.
-            //LOG_INFO("CurrentUsage: {} mb", );
-            usage = (f32) _local_video_memory_info.CurrentUsage * 9.5367431640625E-07f;
-        }
-        return usage;
-        //if (FAILED(_p_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &_non_local_video_memory_info)))
-        //{
-        //	LOG_ERROR("Failed to query initial video memory info for non-local segment group");
-        //}
-        //else
-        //{
-        //	LOG_INFO("CurrentUsage: {} mb", _non_local_video_memory_info.CurrentUsage / 1024 / 1024);
-        //}
     }
 
     void D3DContext::TrackResource(ComPtr<ID3D12Resource> resource)
@@ -1364,204 +1367,6 @@ namespace Ailu::RHI::DX12
         ExecuteRHICommandBuffers(cmds);
     }
 
-    u64 D3DContext::ExecuteRHICommandBuffers(const Vector<RHICommandBuffer *> &cmds)
-    {
-        Vector<ID3D12CommandList *> native_cmds;
-        Vector<D3DCommandBuffer *> d3d_cmds;
-        native_cmds.reserve(cmds.size() * 2u);
-        d3d_cmds.reserve(cmds.size());
-        for (u32 cmd_ordinal = 0u; cmd_ordinal < cmds.size(); ++cmd_ordinal)
-        {
-            RHICommandBuffer *cmd = cmds[cmd_ordinal];
-            if (cmd == nullptr || cmd->IsExecuted())
-                continue;
-            auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd);
-            {
-                PROFILE_BLOCK_CPU("CloseCommandLists");
-                d3dcmd->Close();
-                d3d_cmds.emplace_back(d3dcmd);
-            }
-        }
-        if (d3d_cmds.empty())
-        {
-            std::lock_guard submit_lock(_command_submit_mtx);
-            if (_submission_failed) throw std::runtime_error("Queue submission stopped after an unfenced execution");
-            return _fence_value;
-        }
-
-        Vector<Ref<RHICommandBuffer>> queue_state_cmds;
-        queue_state_cmds.reserve(d3d_cmds.size());
-        u64 submitted_fence = 0u;
-        auto submit_begin_time = std::chrono::high_resolution_clock::now();
-        {
-            PROFILE_BLOCK_CPU("QueueResourceState")
-            std::lock_guard submit_lock(_command_submit_mtx);
-            if (_submission_failed) throw std::runtime_error("Queue submission stopped after an unfenced execution");
-            bool execution_started = false;
-            try
-            {
-#if defined(_DEBUG)
-                const auto validation_resolve_begin = ValidationStatisticsEnabled() ? std::chrono::steady_clock::now() :
-                    std::chrono::steady_clock::time_point{};
-#endif
-                _queue_state_tracker.CollectRetiredStates(_p_cmd_buffer_fence->GetCompletedValue(), _fence_value);
-                auto planned_queue_states = _queue_state_tracker.CreateOverlay();
-                for (D3DCommandBuffer *d3dcmd: d3d_cmds)
-                {
-                    auto queue_state_cmd = RHICommandBufferPool::Get("QueueResourceState");
-                    try
-                    {
-                        auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
-                        queue_state_d3dcmd->BeginResourceBarrierBatch();
-                        const bool has_queue_barriers =
-                            planned_queue_states.ResolveInitialBarriers(*queue_state_d3dcmd, d3dcmd->StateTracker());
-                        queue_state_d3dcmd->EndResourceBarrierBatch();
-                        planned_queue_states.CommitFinalStates(d3dcmd->StateTracker());
-                        if (has_queue_barriers)
-                        {
-                            queue_state_d3dcmd->Close();
-                            native_cmds.emplace_back(queue_state_d3dcmd->NativeCmdList());
-                            queue_state_cmds.emplace_back(std::move(queue_state_cmd));
-                        }
-                        else
-                        {
-                            queue_state_d3dcmd->Close();
-                            RHICommandBufferPool::Release(queue_state_cmd);
-                        }
-                        native_cmds.emplace_back(d3dcmd->NativeCmdList());
-                    }
-                    catch (...)
-                    {
-                        if (queue_state_cmd) RHICommandBufferPool::Release(queue_state_cmd);
-                        throw;
-                    }
-                }
-                planned_queue_states.PrepareCommit();
-#if defined(_DEBUG)
-                if (ValidationStatisticsEnabled())
-                {
-                    ++_validation_statistics._submits;
-                    _validation_statistics._submitted_lists += native_cmds.size();
-                    _validation_statistics._touched_states += planned_queue_states.States().size();
-                    _validation_statistics._new_state_entries += planned_queue_states.NewStateCount();
-                    _validation_statistics._resolve_cpu_ms += std::chrono::duration<double, std::milli>(
-                        std::chrono::steady_clock::now() - validation_resolve_begin).count();
-                    const auto accumulate_validation = [&](const D3DCommandBuffer *recording)
-                    {
-                        const auto &counts = recording->ValidationBarrierCounts();
-                        _validation_statistics._transition_count += counts[0];
-                        _validation_statistics._uav_count += counts[1];
-                        _validation_statistics._aliasing_count += counts[2];
-                    };
-                    for (const auto *recording : d3d_cmds)
-                    {
-                        _validation_statistics._resource_list_touches += recording->StateTracker().States().size();
-                        accumulate_validation(recording);
-                    }
-                    for (const auto &recording : queue_state_cmds)
-                        accumulate_validation(static_cast<D3DCommandBuffer *>(recording.get()));
-                }
-#endif
-                if (g_engine_config._enable_pix)
-                    PIXBeginEvent(m_commandQueue.Get(), 0u, L"RHICommandBufferBatch");
-                {
-                    PROFILE_BLOCK_CPU("ExecuteCommandLists")
-#if defined(_DEBUG)
-                    if (_validation_submission_fault == EValidationSubmissionFault::kBeforeExecute)
-                    {
-                        _validation_submission_fault = EValidationSubmissionFault::kNone;
-                        throw std::runtime_error("Validation failure before queue execution");
-                    }
-#endif
-                    for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
-                        for (const auto &wait : submitted_cmd->ExternalGpuWaits())
-                            ThrowIfFailed(m_commandQueue->Wait(wait._fence.Get(), wait._value));
-                    execution_started = true;
-                    for (D3DCommandBuffer *submitted_cmd : d3d_cmds) submitted_cmd->MarkSubmissionStarted();
-                    for (const auto &queue_state_cmd : queue_state_cmds)
-                        static_cast<D3DCommandBuffer *>(queue_state_cmd.get())->MarkSubmissionStarted();
-                    m_commandQueue->ExecuteCommandLists(static_cast<UINT>(native_cmds.size()), native_cmds.data());
-#if defined(_DEBUG)
-                    if (_validation_submission_fault == EValidationSubmissionFault::kAfterExecute)
-                    {
-                        _validation_submission_fault = EValidationSubmissionFault::kNone;
-                        throw std::runtime_error("Validation completion signal failure after queue execution");
-                    }
-#endif
-                    for (D3DCommandBuffer *submitted_cmd : d3d_cmds)
-                        for (const auto &signal : submitted_cmd->ExternalGpuSignals())
-                            ThrowIfFailed(m_commandQueue->Signal(signal._fence.Get(), signal._value));
-                    {
-                        std::lock_guard lock(_cmd_fence_mtx);
-                        submitted_fence = ++_fence_value;
-                        const HRESULT signal_hr = m_commandQueue->Signal(_p_cmd_buffer_fence.Get(), submitted_fence);
-                        ThrowIfFailed(signal_hr);
-                    }
-                }
-                planned_queue_states.CommitPrepared();
-                if (g_engine_config._enable_pix)
-                    PIXEndEvent(m_commandQueue.Get());
-#if defined(_DEBUG)
-                if (ValidationStatisticsEnabled())
-                {
-                    _validation_statistics._peak_state_entries = std::max<u64>(_validation_statistics._peak_state_entries, _queue_state_tracker.States().size());
-                    _validation_statistics._submit_cpu_ms += std::chrono::duration<double, std::milli>(
-                        std::chrono::high_resolution_clock::now() - submit_begin_time).count();
-                }
-#endif
-            }
-            catch (...)
-            {
-                if (execution_started)
-                    _submission_failed = true; // Executing owners keep native resources pinned until explicit shutdown/drain.
-                else
-                    for (auto &queue_state_cmd : queue_state_cmds) RHICommandBufferPool::Release(queue_state_cmd);
-                throw;
-            }
-        }
-        auto submit_end_time = std::chrono::high_resolution_clock::now();
-        auto &stats = d3d_cmds.front()->RecordingContext().RenderingStatesData();
-        stats.CommandListCount += static_cast<u32>(native_cmds.size());
-        ++stats.CommandSubmitCount;
-        ++stats.CommandFenceSignalCount;
-        stats.CommandSubmissionTimeMs += std::chrono::duration<f32, std::milli>(submit_end_time - submit_begin_time).count();
-        try
-        {
-            {
-                PROFILE_BLOCK_CPU("PostExecuteCommandLists")
-                for (D3DCommandBuffer *d3dcmd: d3d_cmds)
-                {
-                    d3dcmd->MarkSubmitted(submitted_fence);
-                    d3dcmd->Finalize();
-                }
-            }
-            for (auto &queue_state_cmd: queue_state_cmds)
-            {
-                auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
-                queue_state_d3dcmd->MarkSubmitted(submitted_fence);
-                queue_state_d3dcmd->Finalize();
-                RHICommandBufferPool::Release(queue_state_cmd);
-            }
-        }
-        catch (...)
-        {
-            std::lock_guard submit_lock(_command_submit_mtx);
-            _submission_failed = true;
-            throw;
-        }
-        // Callback errors must not prevent other submitted owners from receiving their known fence.
-        std::exception_ptr callback_failure;
-        for (D3DCommandBuffer *d3dcmd: d3d_cmds)
-        {
-            try { d3dcmd->RunPostSubmitCallbacks(submitted_fence); }
-            catch (...) { if (!callback_failure) callback_failure = std::current_exception(); }
-        }
-        RHICommandBufferPool::ReleaseCompletedTrackedResources();
-        CollectRetiredResourceStates();
-        if (callback_failure) std::rethrow_exception(callback_failure);
-        return submitted_fence;
-    }
-
     void D3DContext::RegisterExternalGpuLifetime(std::function<void()> stop, std::function<bool()> retired)
     {
         std::lock_guard lock(_external_gpu_lifetime_mutex);
@@ -1642,14 +1447,15 @@ namespace Ailu::RHI::DX12
             LOG_INFO("DXGI live-object report unavailable after graphics teardown.");
             return;
         }
-        messages->ClearStoredMessages(DXGI_DEBUG_ALL);
+        // DXGI_DEBUG_ALL also covers the D3D12 store retained by a validation capture through teardown.
+        const UINT64 first_message = messages->GetNumStoredMessages(DXGI_DEBUG_ALL);
         const auto flags = static_cast<DXGI_DEBUG_RLO_FLAGS>(
                 DXGI_DEBUG_RLO_SUMMARY | DXGI_DEBUG_RLO_DETAIL | DXGI_DEBUG_RLO_IGNORE_INTERNAL);
         const HRESULT result = debug->ReportLiveObjects(DXGI_DEBUG_ALL, flags);
         const UINT64 count = messages->GetNumStoredMessages(DXGI_DEBUG_ALL);
         LOG_INFO("DXGI live-object report after graphics teardown: hr=0x{:08X}, messages={}",
-                 static_cast<u32>(result), count);
-        for (UINT64 index = 0; index < count; ++index)
+                 static_cast<u32>(result), count - first_message);
+        for (UINT64 index = first_message; index < count; ++index)
         {
             SIZE_T message_size = 0;
             if (FAILED(messages->GetMessage(DXGI_DEBUG_ALL, index, nullptr, &message_size)))
@@ -1981,7 +1787,7 @@ namespace Ailu::RHI::DX12
         return _pso_compiler->IsAsynchronous();
     }
 
-    void D3DContext::Present()
+    void D3DContext::PresentFrameImpl()
     {
         IsAsyncPsoCompilationEnabled();
         ++_present_count;
@@ -1993,7 +1799,7 @@ namespace Ailu::RHI::DX12
         if (!Application::Get()._is_multi_thread_rendering.load()) { _cmd_worker->RunSync(); }
         // Frameboundary drain: the debug layer store is drained here so a state error cannot hide until exit,
         // and so an undrained store cannot grow without bound across the session.
-        DrainD3DDebugLayerMessages();
+        if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }
 
     void D3DContext::EndFrame()
@@ -2013,7 +1819,7 @@ namespace Ailu::RHI::DX12
         _cmd_worker->Push(std::move(cmds), std::move(params));
         if (!Application::Get()._is_multi_thread_rendering.load())
             _cmd_worker->RunSync();
-        DrainD3DDebugLayerMessages();
+        if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }
 
     void D3DContext::EndFrameImpl(D3DCommandBuffer *cmd)
@@ -2053,7 +1859,7 @@ namespace Ailu::RHI::DX12
         render_data.FrameTime = s_timer.GetElapsedSinceLastLocalMark();
         render_data.FrameRate = render_data.FrameTime > 0.0f ? 1000.0f / render_data.FrameTime : 0.0f;
         s_timer.MarkLocal();
-        DrainD3DDebugLayerMessages();
+        if (!_debug_message_preservation->load()) DrainD3DDebugLayerMessages();
     }
 
     void D3DContext::SetMultiThreadRendering(bool enabled)
@@ -2071,9 +1877,20 @@ namespace Ailu::RHI::DX12
 
     u64 D3DContext::GetFenceValueCPU() const { return _fence_value.load(std::memory_order_acquire); }
 
-    void D3DContext::RegisterWindow(Window *window)
+    Ref<Render::Texture> D3DContext::BackbufferImpl(Window &window) const
+    {
+        std::lock_guard lock(_render_windows_mtx);
+        for (const auto &ctx : _render_windows)
+            if (ctx->_window == &window) return ctx->_swapchain;
+        return {};
+    }
+
+    void D3DContext::RegisterWindowImpl(Window *window)
     {
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
+        if (window == nullptr) throw std::invalid_argument("Cannot register a null window");
+        for (const auto &existing : _render_windows)
+            if (existing->_window == window) throw std::invalid_argument("Window already has a swapchain");
         UINT dxgiFactoryFlags = 0;
 
         ComPtr<IDXGIFactory6> factory;
@@ -2133,13 +1950,20 @@ namespace Ailu::RHI::DX12
         ThrowIfFailed(m_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(ctx->_fence.GetAddressOf())));
         ctx->_fence->SetName(std::format(L"{}_fence", ToWChar(ctx->_window->GetTitle())).c_str());
         ctx->_fence_event = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+        if (ctx->_fence_event == nullptr) ThrowIfFailed(HRESULT_FROM_WIN32(GetLastError()));
         //ctx->_swapchain->Name(ToChar(ctx->_window->GetTitle()));
         _render_windows.emplace_back(std::move(ctx));
     }
 
-    void D3DContext::UnRegisterWindow(Window *window)
+    void D3DContext::UnregisterWindowImpl(Window *window)
     {
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
+        const bool registered = std::any_of(_render_windows.begin(), _render_windows.end(),
+            [&](const auto &ctx) { return ctx->_window == window; });
+        if (!registered) return;
+        // The frontend must already be quiescent. Drain submitted owners before returning the window's RTV allocation.
+        WaitForGpuImpl();
+        RHICommandBufferPool::ReleaseCompletedTrackedResources();
         for (const auto &ctx : _render_windows)
             if (ctx->_window == window)
                 RenderTexture::UnregisterWindowBackBuffer(window, ctx->_swapchain.get());
@@ -2147,12 +1971,12 @@ namespace Ailu::RHI::DX12
         std::erase_if(_render_windows, [&](Scope<RenderWindowCtx> &ctx) -> bool { return ctx->_window == window; });
     }
 
-    void D3DContext::TakeCapture()
+    void D3DContext::RequestCaptureImpl()
     {
         TakePixCapture();
     }
 
-    void D3DContext::TakePixCapture(bool open_ui)
+    void D3DContext::RequestPixCaptureImpl(bool open_ui)
     {
         if (!g_engine_config._enable_pix)
         {
@@ -2173,7 +1997,7 @@ namespace Ailu::RHI::DX12
         _is_pix_capture_pending = true;
     }
 
-    void D3DContext::TakeRenderDocCapture()
+    void D3DContext::RequestRenderDocCaptureImpl()
     {
         if (s_rdc_api == nullptr && !RdcLoadLatestRdcGpuCapturerLibrary())
         {
@@ -2192,9 +2016,10 @@ namespace Ailu::RHI::DX12
         }
 
         auto *window = Application::FocusedWindow();
+        if (auto *app = Application::Instance(); window == nullptr && app != nullptr) window = app->GetWindowPtr();
         if (window == nullptr || window->GetNativeWindowPtr() == nullptr)
         {
-            LOG_WARNING("RenderDoc capture requires a focused window.");
+            LOG_WARNING("RenderDoc capture requires an available application window.");
             return;
         }
 
@@ -2206,8 +2031,10 @@ namespace Ailu::RHI::DX12
         LOG_INFO("RenderDoc capture requested for the next frame.");
     }
 
-    void D3DContext::ResizeSwapChain(void *window_handle, const u32 width, const u32 height)
+    void D3DContext::RequestResizeImpl(void *window_handle, const u32 width, const u32 height)
     {
+        if (width == 0u || height == 0u) return;
+        if (width > 16384u || height > 16384u) throw std::invalid_argument("Swapchain resize exceeds supported extent");
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
         auto it = std::find_if(_render_windows.begin(), _render_windows.end(),
                                [&](Scope<RenderWindowCtx> &ctx) -> bool { return ctx->_window->GetNativeWindowPtr() == window_handle; });
@@ -2219,34 +2046,7 @@ namespace Ailu::RHI::DX12
     }
 
 
-    void D3DContext::WaitForGpu()
-    {
-        std::lock_guard submit_lock(_command_submit_mtx);
-        std::lock_guard lock(_cmd_fence_mtx);
-        ++_fence_value;
-        const HRESULT signal_hr = m_commandQueue->Signal(_p_cmd_buffer_fence.Get(), _fence_value);
-        if (FAILED(signal_hr))
-        ThrowIfFailed(signal_hr);
-        if (_p_cmd_buffer_fence->GetCompletedValue() < _fence_value)
-        {
-            const HRESULT event_hr = _p_cmd_buffer_fence->SetEventOnCompletion(_fence_value, _p_cmd_buffer_fence_event);
-            ThrowIfFailed(event_hr);
-            WaitForSingleObjectEx(_p_cmd_buffer_fence_event, INFINITE, FALSE);
-        }
-    }
-
-    void D3DContext::WaitForFence(u64 fence_value)
-    {
-        std::lock_guard lock(_cmd_fence_mtx);
-        if (_p_cmd_buffer_fence->GetCompletedValue() < fence_value)
-        {
-            const HRESULT event_hr = _p_cmd_buffer_fence->SetEventOnCompletion(fence_value, _p_cmd_buffer_fence_event);
-            ThrowIfFailed(event_hr);
-            WaitForSingleObjectEx(_p_cmd_buffer_fence_event, INFINITE, FALSE);
-        }
-    }
-
-    void D3DContext::ApplyPendingSwapChainResizes()
+    void D3DContext::ApplyPendingResizesImpl()
     {
         // 必须在帧边界（上一帧命令缓冲全部归还到池中、且当前没有任何命令缓冲在录制）执行：
         // ResizeBuffers 要求后台缓冲不再被任何对象引用。命令缓冲的状态跟踪器会持有
@@ -2254,11 +2054,10 @@ namespace Ailu::RHI::DX12
         std::lock_guard<std::mutex> lock(_render_windows_mtx);
         for (auto &ctx: _render_windows)
         {
-            const u32 new_pack_size = ctx->_new_backbuffer_size.load();
+            const u32 new_pack_size = ctx->_new_backbuffer_size.exchange(0u);
             if (new_pack_size == 0u)
                 continue;
             // 先清空，避免 resize 期间窗口再次触发事件时把新尺寸覆盖掉
-            ctx->_new_backbuffer_size.store(0u);
             const u32 new_width = (new_pack_size >> 16) & 0xFFFF;
             const u32 new_height = new_pack_size & 0xFFFF;
             ctx->WaitForGpu(m_commandQueue.Get());
@@ -2275,11 +2074,12 @@ namespace Ailu::RHI::DX12
         {
             std::lock_guard<std::mutex> lock(_render_windows_mtx);
 #ifdef DEAR_IMGUI
-            auto rtv_handle = *_render_windows[0]->_swapchain->TargetCPUHandle(cmd);
-            cmd->SetRenderTargets(1u, &rtv_handle, nullptr);
-            //dxcmd->ClearRenderTargetView(rtv_handle, Colors::kBlack, 0, nullptr);
-            if (ImGui::GetCurrentContext() != nullptr)
+            if (!_render_windows.empty() && ImGui::GetCurrentContext() != nullptr && ImGui::GetDrawData() != nullptr)
+            {
+                auto rtv_handle = *_render_windows[0]->_swapchain->TargetCPUHandle(cmd);
+                cmd->SetRenderTargets(1u, &rtv_handle, nullptr);
                 ImGuiRenderer::Get().Render(cmd);
+            }
 #endif// DEAR_IMGUI
             // Present the frame.
             for (auto &ctx: _render_windows)
@@ -2302,8 +2102,8 @@ namespace Ailu::RHI::DX12
                     //if (Application::Get().GetFrameCount() % 60 == 0)
                     Render::RenderingStates::RenderData().GpuLatency = s_timer.GetElapsedSinceLastLocalMark();
                 }
-                if (_is_pix_frame_capturing) { EndPixCapture(); }
             }
+            if (_is_pix_frame_capturing) { EndPixCapture(); }
         }
 
 #ifdef _DIRECT_WRITE
@@ -2393,9 +2193,10 @@ namespace Ailu::RHI::DX12
         LOG_WARNING("Begin PIX capture...");
         static PIXCaptureParameters s_params{};
         auto *window = Application::FocusedWindow();
+        if (auto *app = Application::Instance(); window == nullptr && app != nullptr) window = app->GetWindowPtr();
         if (window == nullptr || window->GetNativeWindowPtr() == nullptr)
         {
-            LOG_WARNING("PIX capture requires a focused window.");
+            LOG_WARNING("PIX capture requires an available application window.");
             return false;
         }
         PIXSetTargetWindow((HWND) window->GetNativeWindowPtr());
@@ -2609,7 +2410,7 @@ namespace Ailu::RHI::DX12
             D3D12_HEAP_PROPERTIES heap{};
             ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
             if (heap.Type != D3D12_HEAP_TYPE_UPLOAD)
-                native_command->RequireState(resource, EResourceState::kCopySource);
+                native_command->RequireAccess(resource, {EAccessType::kCopyRead, EPipelineStage::kCopy});
             native_command->NativeCmdList()->CopyBufferRegion(copy_dst.Get(), 0u, resource.Get(), 0u, size);
             ExecuteRHICommandBuffer(command.get());
             while (_p_cmd_buffer_fence->GetCompletedValue() < native_command->_fence_value) std::this_thread::yield();
@@ -2635,7 +2436,7 @@ namespace Ailu::RHI::DX12
             D3D12_HEAP_PROPERTIES heap{};
             ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
             if (heap.Type != D3D12_HEAP_TYPE_UPLOAD)
-                native_command->RequireState(resource, EResourceState::kCopySource);
+                native_command->RequireAccess(resource, {EAccessType::kCopyRead, EPipelineStage::kCopy});
             native_command->NativeCmdList()->CopyBufferRegion(copy_dst.Get(), 0u, resource.Get(), 0u, size);
             QueueBufferReadback(native_command, _p_cmd_buffer_fence, copy_dst, resource._resource, size,
                                 [callback = std::move(callback)](u8 *mapped) { callback(mapped); });
@@ -2866,7 +2667,11 @@ namespace Ailu::RHI::DX12
         {
             auto state_cmd = static_cast<CommandRequireResourceState *>(cmd);
             if (auto *res = GpuResourceRegistry::Get().Resolve(state_cmd->_res); res != nullptr)
-                res->RequireState(cmd_buffer, state_cmd->_state, state_cmd->_sub_res);
+            {
+                if (state_cmd->_uses_access) static_cast<D3DCommandBuffer *>(cmd_buffer)->RequireAccess(res, state_cmd->_access);
+                else res->RequireState(cmd_buffer, state_cmd->_state, state_cmd->_sub_res);
+            }
+            else if (state_cmd->_uses_access) throw std::invalid_argument("Resource access packet refers to a retired resource");
         }
         else if (cmd->GetCmdType() == EGpuCommandType::kUavBarrier)
         {
@@ -2949,9 +2754,8 @@ namespace Ailu::RHI::DX12
                     if (buffer != nullptr)
                         d3dcmd->EnsureBufferVersion(buffer, binding._data_version);
                 }
-                auto resource = PipelineResource(binding_resource, binding._resource_type, binding._slot, binding._priority);
-                resource._addi_info = binding._addi_info;
-                cmd_buffer->RecordingContext().SubmitBindResource(resource);
+                cmd_buffer->RecordingContext().SubmitBindResource(
+                    {binding_resource, binding._resource_type, binding._slot, binding._priority, binding._addi_info});
             }
 #if AILU_ENABLE_FRAME_DEBUGGER
             const auto hits_before = cmd_buffer->RecordingContext().RenderingStatesData().PsoCacheHitCount;
@@ -3124,7 +2928,10 @@ namespace Ailu::RHI::DX12
                     auto *d3d_buf = dynamic_cast<D3DGPUBuffer *>(arg_buffer);
                     ValidateIndirectBuffer(d3d_buf, draw_cmd->_arg_offset,
                                            is_indexed_draw ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS));
-                    d3d_buf->RequireState(cmd_buffer, EResourceState::kIndirectArgument);
+                    ResourceAccessDesc access{EAccessType::kIndirectRead, EPipelineStage::kDrawIndirect};
+                    access._buffer_range = {draw_cmd->_arg_offset,
+                        is_indexed_draw ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS)};
+                    d3dcmd->RequireAccess(d3d_buf, access);
                     dxcmd->ExecuteIndirect(is_indexed_draw ? _draw_indexed_cmd_sig.Get() : _draw_cmd_sig.Get(), 1u,
                                            d3dcmd->ResolveBufferResource(d3d_buf).Get(), draw_cmd->_arg_offset,
                                            d3d_buf->GetCounterBuffer(), 0u);
@@ -3172,7 +2979,7 @@ namespace Ailu::RHI::DX12
                 !HasAnyFlags(dst_d3d_buf->GetResourceDesc()._usage, EBufferUsage::kCopyDestination) ||
                 ValidateBufferRange(dst_d3d_buf->GetResourceDesc(), cmd_cpc->_dst_offset, sizeof(u32)) != nullptr)
                 throw std::invalid_argument("Counter copy requires a counter resource and an aligned writable destination range");
-            d3dcmd->RequireState(src_d3d_buf->CounterResource(), EResourceState::kCopySource);
+            d3dcmd->RequireAccess(src_d3d_buf->CounterResource(), {EAccessType::kCopyRead, EPipelineStage::kCopy});
             dst_d3d_buf->RequireState(cmd_buffer, EResourceState::kCopyDest);
             dxcmd->CopyBufferRegion(d3dcmd->ResolveBufferResource(dst_d3d_buf).Get(), cmd_cpc->_dst_offset,
                                     src_d3d_buf->CounterResource().Get(), 0u, sizeof(u32));
@@ -3270,7 +3077,9 @@ namespace Ailu::RHI::DX12
             {
                 auto *d3d_buf = dynamic_cast<D3DGPUBuffer *>(dispatch_arg_buffer);
                 ValidateIndirectBuffer(d3d_buf, cmd_disp->_arg_offset, sizeof(D3D12_DISPATCH_ARGUMENTS));
-                d3d_buf->RequireState(cmd_buffer, EResourceState::kIndirectArgument);
+                ResourceAccessDesc access{EAccessType::kIndirectRead, EPipelineStage::kDrawIndirect};
+                access._buffer_range = {cmd_disp->_arg_offset, sizeof(D3D12_DISPATCH_ARGUMENTS)};
+                d3dcmd->RequireAccess(d3d_buf, access);
                 dxcmd->ExecuteIndirect(_dispatch_cmd_sig.Get(), 1u, d3dcmd->ResolveBufferResource(d3d_buf).Get(), cmd_disp->_arg_offset,
                                        d3d_buf->GetCounterBuffer(), 0u);
             }
@@ -3369,7 +3178,7 @@ namespace Ailu::RHI::DX12
                 throw std::invalid_argument("Buffer readback command requires a valid buffer, callback and byte range");
             if (!cmd_rb->_is_counter_value) ValidateBufferReadbackSource(readback_resource, size);
             if (cmd_rb->_is_counter_value)
-                d3dcmd->RequireState(d3dbuffer->CounterResource(), EResourceState::kCopySource);
+                d3dcmd->RequireAccess(d3dbuffer->CounterResource(), {EAccessType::kCopyRead, EPipelineStage::kCopy});
             else
                 readback_resource->RequireState(cmd_buffer, EResourceState::kCopySource);
             const auto &copy_src = cmd_rb->_is_counter_value ? d3dbuffer->CounterResource() : d3dcmd->ResolveBufferResource(d3dbuffer);
@@ -3681,19 +3490,29 @@ namespace Ailu::RHI::DX12
                 auto scratch_res = blas->_scratch_resource.Get();
                 auto blas_res = blas->_blas_resource.Get();
                 AL_ASSERT(scratch_res != nullptr && blas_res != nullptr);
+                Vector<D3D12_RAYTRACING_GEOMETRY_DESC> selected_geometry_descs;
                 if (blas->_desc._vertex_buffer != nullptr)
                 {
                     if (auto *position_buffer = blas->_desc._vertex_buffer->GetGpuStream(0u);
                         auto *d3d_position_buffer = dynamic_cast<D3DGPUBuffer *>(position_buffer))
                     {
                         d3dcmd->EnsureBufferVersion(d3d_position_buffer, d3d_position_buffer->CurrentDataVersion());
-                        d3dcmd->RequireState(d3d_position_buffer->Resource(), EResourceState::kAllShaderResource);
+                        d3dcmd->RequireAccess(d3dcmd->ResolveBufferResource(d3d_position_buffer),
+                            {EAccessType::kAccelerationStructureBuildRead, EPipelineStage::kAccelerationStructureBuild});
+                        const auto selected_address = d3dcmd->ResolveBufferResource(d3d_position_buffer)->GetGPUVirtualAddress();
+                        if (std::any_of(blas->_geometry_descs.begin(), blas->_geometry_descs.end(),
+                            [selected_address](const auto &geometry) { return geometry.Triangles.VertexBuffer.StartAddress != selected_address; }))
+                        {
+                            selected_geometry_descs = blas->_geometry_descs;
+                            for (auto &geometry : selected_geometry_descs) geometry.Triangles.VertexBuffer.StartAddress = selected_address;
+                        }
                     }
                 }
-                d3dcmd->RequireState(blas->_scratch_resource, EResourceState::kUnorderedAccess);
-                d3dcmd->RequireState(blas->_blas_resource, EResourceState::kRaytracingAccelerationStructure);
+                d3dcmd->RequireAccess(blas->_scratch_resource, {EAccessType::kStorageWrite, EPipelineStage::kAccelerationStructureBuild});
+                d3dcmd->RequireAccess(blas->_blas_resource, {EAccessType::kAccelerationStructureWrite, EPipelineStage::kAccelerationStructureBuild});
                 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bottomLevelBuildDesc = {};
                 bottomLevelBuildDesc.Inputs = blas->_inputs;
+                if (!selected_geometry_descs.empty()) bottomLevelBuildDesc.Inputs.pGeometryDescs = selected_geometry_descs.data();
                 bottomLevelBuildDesc.ScratchAccelerationStructureData = scratch_res->GetGPUVirtualAddress();
                 bottomLevelBuildDesc.DestAccelerationStructureData = blas_res->GetGPUVirtualAddress();
                 if (cmd_bas->_is_update)
@@ -3712,9 +3531,9 @@ namespace Ailu::RHI::DX12
                 if (tlas == nullptr)
                     return;
                 if (tlas->_scratch_resource)
-                    d3dcmd->RequireState(tlas->_scratch_resource, EResourceState::kUnorderedAccess);
+                    d3dcmd->RequireAccess(tlas->_scratch_resource, {EAccessType::kStorageWrite, EPipelineStage::kAccelerationStructureBuild});
                 if (tlas->_tlas_resource)
-                    d3dcmd->RequireState(tlas->_tlas_resource, EResourceState::kRaytracingAccelerationStructure);
+                    d3dcmd->RequireAccess(tlas->_tlas_resource, {EAccessType::kAccelerationStructureWrite, EPipelineStage::kAccelerationStructureBuild});
                 d3dcmd->NativeCmdList()->BuildRaytracingAccelerationStructure(&tlas->GetBuildDesc(cmd_bas->_is_update), 0, nullptr);
                 if (tlas->_tlas_resource)
                     d3dcmd->UavBarrier(tlas->_tlas_resource);

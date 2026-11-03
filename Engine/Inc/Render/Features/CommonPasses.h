@@ -97,6 +97,7 @@ namespace Ailu
 
         private:
             void Initialize(Texture *src_tex, Material *source_material, u16 size);
+            u16 ResolveSourcePassIndex() const;
             bool _is_src_cubemap = false;
             bool _is_procedural_source = false;
             Texture *_input_src = nullptr;

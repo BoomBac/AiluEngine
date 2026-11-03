@@ -5,6 +5,7 @@
 
 #include "D3DResource.h"
 #include "D3DResourceStateTracker.h"
+#include "RHI/Types/CommandTypes.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GpuResource.h"
 #include "Render/RenderingStates.h"
@@ -166,6 +167,9 @@ namespace Ailu
             AILU_API void AliasingBarrier(const D3DResource &before, const D3DResource &after);
             AILU_API void RequireState(const D3DResource &resource, Render::EResourceState state,
                               u32 sub_res = Render::kTotalSubRes);
+            AILU_API void RequireAccess(GpuResource *resource, const ResourceAccessDesc &access);
+            // Backend bridge for retained native snapshots; wrapper callers use the descriptor/range-validating overload above.
+            AILU_API void RequireAccess(const D3DResource &resource, const ResourceAccessDesc &access, u32 sub_res = Render::kTotalSubRes);
             AILU_API void RecordQueueTransition(const D3DResource &resource, Render::EResourceState before_state,
                                         Render::EResourceState after_state, u32 sub_res);
             const D3DResourceStateTracker &StateTracker() const { return _state_tracker; }
@@ -380,7 +384,7 @@ namespace Ailu
                 _active_ib_view_version = view_version;
             }
             u64 GraphicsSlotMask() const { return _graphics_state_cache._graphics_root_valid_mask; }
-            bool IsGraphicsSlotUpToDate(u16 slot, const Render::PipelineResource &resource) const
+            bool IsGraphicsSlotUpToDate(u16 slot, const Render::ResolvedPipelineBinding &resource) const
             {
                 if (slot >= 32u)
                     return false;
@@ -393,9 +397,9 @@ namespace Ailu
                        state._resource_type == static_cast<u32>(resource._res_type) &&
                        state._view_index == resource._addi_info._view_index &&
                        state._sub_resource == resource._addi_info._sub_res &&
-                       state._is_compute == resource._is_compute;
+                       !state._is_compute;
             }
-            void UpdateGraphicsSlot(u16 slot, const Render::PipelineResource &resource, bool is_descriptor_table)
+            void UpdateGraphicsSlot(u16 slot, const Render::ResolvedPipelineBinding &resource, bool is_descriptor_table)
             {
                 if (slot >= 32u)
                     return;
@@ -406,7 +410,7 @@ namespace Ailu
                 state._resource_type = static_cast<u32>(resource._res_type);
                 state._view_index = resource._addi_info._view_index;
                 state._sub_resource = resource._addi_info._sub_res;
-                state._is_compute = resource._is_compute;
+                state._is_compute = false;
                 const u64 slot_bit = 1ull << slot;
                 _graphics_state_cache._graphics_root_valid_mask |= slot_bit;
                 if (is_descriptor_table)

@@ -63,6 +63,10 @@ currently the Standard Lit contract, not a general shader naming/reflection conv
 Default Compute 2D/array texture bindings expose all mips (and array slices). Explicit subresource bindings retain a
 single mip/slice. This is necessary for mip bias and explicit LOD to work on ordinary Compute texture bindings.
 
+Physical textures created by `RHIDevice::CreateTexture` bind through explicit typed views and `BindingSetDesc`;
+they do not provide legacy default views. The old Compute texture setters and reflected legacy 3D bindings require
+the `Texture3D` wrapper and explicitly reject a physical 3D texture instead of casting its dimension to a wrapper type.
+
 ## Bias policy
 
 - `Renderer::SetTextureMipBias` / `GetTextureMipBias`: atomic manual offset, default zero, snapshotted into view constants.

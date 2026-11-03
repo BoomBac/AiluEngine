@@ -195,7 +195,9 @@ namespace Ailu::Render::RDG
         RGHandle CreateResource(const TextureDesc &desc, const String &name);
         RGHandle CreateResource(TextureDesc desc, const RelativeExtentDesc &relative, u32 viewport_width, u32 viewport_height, const String &name);
         RGHandle CreateResource(const BufferDesc &desc, const String &name);
+        // Import borrows the wrapper through graph recording. The existing command/registry protocol retains native resources through their fence.
         RGHandle Import(GpuResource *external);
+        // Returns a borrowed physical resource. A transient keeps its graph-owned pool lease until EndFrame; this never transfers ownership.
         GpuResource *Export(RGHandle handle);
 
         RGHandle GetTexture(const String &name);
@@ -284,28 +286,15 @@ namespace Ailu::Render::RDG
         {
         public:
             ResourceNode() {}
-            ResourceNode(StringView name):_name(name) {};
+            ResourceNode(StringView name) : _name(name), _tex_desc(), _extern_raw_res(nullptr), _flag(0u) {};
             ResourceNode(const TextureDesc &desc, StringView name) : _tex_desc(desc), _name(name), _is_transient(true)
             {
                 _is_tex = true;
                 _is_render_output = ((bool) desc._is_color_target) | ((bool) desc._is_depth_target);
                 _is_external = false;
-                _mip_count = std::max<u32>(1u, desc._mip_num);
-                switch (desc._dimension)
-                {
-                case ETextureDimension::kCube:
-                    _array_slice_count = 6u;
-                    break;
-                case ETextureDimension::kCubeArray:
-                    _array_slice_count = std::max<u32>(1u, desc._array_size) * 6u;
-                    break;
-                case ETextureDimension::kTex2DArray:
-                    _array_slice_count = std::max<u32>(1u, desc._array_size);
-                    break;
-                default:
-                    _array_slice_count = 1u;
-                    break;
-                }
+                const auto physical = RequireRhiTextureDesc(desc);
+                _mip_count = physical._mip_levels;
+                _array_slice_count = physical._array_layers;
                 _is_depth_resource = desc._is_depth_target;
             };
             ResourceNode(const BufferDesc &desc, StringView name) :_buffer_desc(desc), _name(name), _is_transient(true)
@@ -350,7 +339,7 @@ namespace Ailu::Render::RDG
                     u32 _is_transient : 1;
                     u32 _is_external : 1;
                 };
-                u32 _flag;
+                u32 _flag = 0u;
             };
             bool _is_allocated = false;//是否创建了物理资源
             RGHandle *_handle_ptr = nullptr;
@@ -361,7 +350,7 @@ namespace Ailu::Render::RDG
             u32 _compile_index = kInvalidCompileIndex;
             Vector<ResourceVersion> _versions;
         };
-        inline static std::atomic<u32> s_next_handle_id = 0u;
+        inline static std::atomic<u32> s_next_handle_id = 1u;
         std::mutex _mutex;
         Vector<RenderPass *> _passes;
         Vector<RenderPass *> _sorted_passes;

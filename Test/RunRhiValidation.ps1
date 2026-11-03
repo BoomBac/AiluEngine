@@ -6,10 +6,12 @@ param(
         'STATE-CORRECTNESS', 'STATE-LIFETIME', 'STATE-NATIVE-CONTROL', 'STATE-OVERLAY', 'STATE-SUBMIT-FAILURE', 'RG-IMPORT',
         'CMD-WORKER', 'CMD-POSTSUBMIT', 'CMD-RESIZE-STOP', 'FORMAT-LEGACY', 'TEXTURE-POOL', 'TEXTURE-INTEGRATION', 'TEXTURE-CPU',
         'BUFFER-READBACK', 'BUFFER-POOL', 'BUFFER-DYNAMIC', 'VIEW-INTEGRATION', 'VIEW-MIPMAP', 'BIND-INTEGRATION', 'BIND-GRAPHICS-UAV',
-        'BIND-LIBRARY')][string]$Case = 'RG-UAV',
+        'BIND-LIBRARY', 'DEVICE-INTEGRATION', 'SKY-CUBEMAP', 'COLOR-ONLY', 'PIX-MULTIWINDOW', 'RG-CONTRACT', 'BUSINESS-BRIDGE',
+        'RG-STATIC')][string]$Case = 'RG-UAV',
     [uint32]$Seed = 17,
     [ValidateRange(1, 100000)][int]$Iterations = 12,
     [ValidateRange(0, 10000)][int]$Warmup = 30,
+    [ValidateRange(1, 3600)][int]$TimeoutSeconds = 180,
     [switch]$EnableGBV,
     [switch]$NoStatistics
 )
@@ -40,11 +42,16 @@ $timed_out = $false
 try {
     $process = Start-Process -FilePath $exe_path -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $output_path) `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout_path -RedirectStandardError $stderr_path
-    $deadline = [DateTime]::UtcNow.AddSeconds(180)
+    $null = $process.Handle # Retain the native handle so Windows PowerShell can still read ExitCode after process exit.
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while (-not $process.WaitForExit(1000)) {
         if ([DateTime]::UtcNow -gt $deadline) { $timed_out = $true; break }
     }
-    if (-not $timed_out) { $process.Refresh(); $exit_code = $process.ExitCode }
+    if (-not $timed_out) {
+        $process.WaitForExit()
+        $exit_code = $process.ExitCode
+        if ($null -eq $exit_code) { throw 'Process exit code unavailable; cannot accept this run.' }
+    }
 } finally {
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
     New-Item -ItemType Directory -Path $output_path -Force | Out-Null
@@ -57,7 +64,7 @@ try {
     Move-Item -LiteralPath $stdout_path -Destination (Join-Path $output_path 'stdout.log') -ErrorAction SilentlyContinue
     Move-Item -LiteralPath $stderr_path -Destination (Join-Path $output_path 'stderr.log') -ErrorAction SilentlyContinue
 }
-@{Executable=$exe_path; Arguments=$arguments; ExitCode=$exit_code; TimedOut=$timed_out;
+@{Executable=$exe_path; Arguments=$arguments; ExitCode=$exit_code; TimedOut=$timed_out; TimeoutSeconds=$TimeoutSeconds;
     ExecutableSHA256=(Get-FileHash -LiteralPath $exe_path).Hash;
     GitSHA=(& git -c "safe.directory=$($repo_path.Replace('\','/'))" -C $repo_path rev-parse HEAD);
     EngineSHA256=(Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $exe_path) 'Engine_d.dll')).Hash;

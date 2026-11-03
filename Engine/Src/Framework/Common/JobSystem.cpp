@@ -221,7 +221,7 @@ namespace Ailu
         return job;
     }
 
-    bool JobSystem::WorkOnce()
+    bool JobSystem::WorkOnce(WaitStats *stats)
     {
         //PROFILE_BLOCK_CPU("JobSystem::WorkOnce");
         Job *job = nullptr;
@@ -229,6 +229,7 @@ namespace Ailu
 
         if (_queues[index]->Dequeue(job) || TrySteal(job, index))//任意队列偷取
         {
+            const auto help_begin = stats != nullptr ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             AL_ASSERT(job->IsValid());
             //LOG_INFO("JobSystem::WorkerThread: job {}-{} executed by {}", job->Index(), job->Name(), _thread_names[std::this_thread::get_id()])
             std::exception_ptr exception = nullptr;
@@ -241,6 +242,11 @@ namespace Ailu
                 exception = std::current_exception();
             }
             CompleteJob(job, exception);
+            if (stats != nullptr)
+            {
+                stats->_help_time_ms += std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - help_begin).count();
+                ++stats->_help_job_count;
+            }
             return true;
         }
         return false;
@@ -345,6 +351,18 @@ namespace Ailu
         {
             if (!WorkOnce())// RunOnePendingJob
                 std::this_thread::yield();
+        }
+    }
+
+    void JobSystem::Wait(const WaitHandle &handle, WaitStats &stats)
+    {
+        while (!handle.IsReady())
+        {
+            if (!WorkOnce(&stats))
+            {
+                ++stats._yield_count;
+                std::this_thread::yield();
+            }
         }
     }
 

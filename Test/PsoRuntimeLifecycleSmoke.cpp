@@ -143,6 +143,24 @@ static void TestShutdownWakesPending()
     Require(!manager.GetOrRequest(request).IsValid(), "Shutdown rejects new PSO requests");
 }
 
+static void TestCommandTopology()
+{
+    CommandRecordingContext context;
+    context.ConfigureTopology(RHI::EPrimitiveTopology::kLineStrip);
+    Require(context._current_topology == ETopology::kLine &&
+            context._current_primitive_topology == RHI::EPrimitiveTopology::kLineStrip, "Line strip retains exact command-local IA topology");
+    context.ConfigureTopology(ETopology::kLine);
+    Require(context._current_primitive_topology == RHI::EPrimitiveTopology::kLineList,
+            "Legacy line setter restores list even when the native PSO family is unchanged");
+    context.ConfigureTopology(RHI::EPrimitiveTopology::kTriangleStrip);
+    context.Clear();
+    Require(context._current_primitive_topology == RHI::EPrimitiveTopology::kTriangleList, "Context reset restores triangle list");
+    bool rejected = false;
+    try { context.ConfigureTopology(RHI::EPrimitiveTopology::kPatchList); }
+    catch (const std::invalid_argument &) { rejected = true; }
+    Require(rejected, "Unsupported tessellation cannot silently bind triangle topology");
+}
+
 int main()
 {
     bool log_initialized = false;
@@ -155,6 +173,7 @@ int main()
         TestFailureAndRetry(manager);
         TestRuntimeAliases();
         TestShutdownWakesPending();
+        TestCommandTopology();
         LogMgr::Shutdown();
         log_initialized = false;
         std::cout << "PsoRuntimeLifecycleSmoke PASS\n";

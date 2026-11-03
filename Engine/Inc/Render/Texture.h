@@ -505,16 +505,6 @@ namespace Ailu
             }
         }
 
-        inline RHI::EFormatStatus ToRhiPixelFormat(ETextureFormat format, RHI::EPixelFormat &pixel_format)
-        {
-            return RHI::ToPixelFormat(ConvertTextureFormatToPixelFormat(format), pixel_format);
-        }
-
-        inline RHI::EFormatStatus ToRhiPixelFormat(ERenderTargetFormat format, bool is_linear, bool random_access, RHI::EPixelFormat &pixel_format)
-        {
-            return RHI::ToPixelFormat(ResolveRenderTexturePixelFormat(format, is_linear, random_access), pixel_format);
-        }
-
         static bool IsDepthFormat(ERenderTargetFormat format)
         {
             return ERenderTargetFormat::kShadowMap == format || ERenderTargetFormat::kDepth == format;
@@ -925,10 +915,6 @@ namespace Ailu
             /// @param view_index
             /// @return
             virtual TextureHandle ColorTexture(u16 view_index) { return 0; };
-            /// @brief 返回深度srv，这里是给imgui使用的，需要找个地方资源状态
-            /// @param view_index
-            /// @return
-            virtual TextureHandle DepthTexture(u16 view_index) { return 0; };
             virtual void GenerateMipmap() override;
             virtual void GenerateMipmap(CommandBuffer *cmd) { GenerateMipmap(); };
             virtual void GenerateMipmap(CommandBuffer *cmd, u16 source_mip, u16 output_mip_count)

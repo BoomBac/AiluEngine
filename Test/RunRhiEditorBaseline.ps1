@@ -134,6 +134,7 @@ $timed_out = $false
 try {
     $process = Start-Process -FilePath (Join-Path $runtime 'Editor.exe') -ArgumentList $arguments -WorkingDirectory $output_path `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output_path 'stdout.log') -RedirectStandardError (Join-Path $output_path 'stderr.log')
+    $null = $process.Handle
     $deadline = [DateTime]::UtcNow.AddSeconds(600)
     while (-not $process.WaitForExit(250)) {
         if ([DateTime]::UtcNow -gt $deadline) { $timed_out = $true; break }
@@ -177,7 +178,11 @@ try {
             }
         }
     }
-    if (-not $timed_out) { $process.Refresh(); $exit_code = $process.ExitCode }
+    if (-not $timed_out) {
+        $process.WaitForExit()
+        $exit_code = $process.ExitCode
+        if ($null -eq $exit_code) { throw 'Process exit code unavailable; cannot accept this run.' }
+    }
 } finally {
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
     [RhiBaselineWindow]::SetForegroundWindow($prior_foreground) | Out-Null

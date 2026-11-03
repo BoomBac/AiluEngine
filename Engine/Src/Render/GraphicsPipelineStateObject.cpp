@@ -1,4 +1,5 @@
 #include "RHI/DX12/D3DFormat.h"
+#include "RHI/DX12/D3DPipelineDesc.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"
@@ -31,6 +32,15 @@ namespace Ailu::Render
         const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash)
     {
         return Create(BuildRequest(initializer, pass_index, variant_hash));
+    }
+
+    Ref<const GraphicsPsoRequest> GraphicsPipelineStateObject::BuildRequest(
+        const GraphicsPipelineStateInitializer &initializer, const RHI::GraphicsPipelineDesc &pipeline_desc,
+        u16 pass_index, ShaderVariantHash variant_hash)
+    {
+        if (Renderer::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
+            return RHI::DX12::D3DGraphicsPipelineState::BuildRequest(initializer, pass_index, variant_hash, nullptr, &pipeline_desc);
+        throw std::runtime_error("Unsupported graphics PSO backend");
     }
 
     Ref<GraphicsPipelineStateObject> GraphicsPipelineStateObject::Create(const Ref<const GraphicsPsoRequest> &request)
@@ -159,164 +169,6 @@ namespace Ailu::Render
             return cache.Capture(recipe);
         }
 
-        EALGFormat RecipeFormat(std::uint32_t dxgi_format)
-        {
-            for (std::uint32_t value = 0; value <= static_cast<std::uint32_t>(EALGFormat::kALGFormatBC7_UNORM_SRGB); ++value)
-            {
-                const auto format = static_cast<EALGFormat>(value);
-                if (static_cast<std::uint32_t>(ConvertToDXGIFormat(format)) == dxgi_format)
-                    return format;
-            }
-            return EALGFormat::kALGFormatUNKOWN;
-        }
-
-        bool RecipeCompare(std::uint32_t value, ECompareFunc &out)
-        {
-            static constexpr ECompareFunc kValues[] = {ECompareFunc::kNever, ECompareFunc::kLess,
-                ECompareFunc::kEqual, ECompareFunc::kLessEqual, ECompareFunc::kGreater,
-                ECompareFunc::kNotEqual, ECompareFunc::kGreaterEqual, ECompareFunc::kAlways};
-            if (value == 0u || value > std::size(kValues))
-                return false;
-            out = kValues[value - 1u];
-            return true;
-        }
-
-        bool RecipeStencilOp(std::uint32_t value, EStencilOp &out)
-        {
-            switch (value)
-            {
-                case 1: out = EStencilOp::kKeep; return true;
-                case 2: out = EStencilOp::kZero; return true;
-                case 3: out = EStencilOp::kReplace; return true;
-                case 4: out = EStencilOp::kIncrementAndClamp; return true;
-                case 5: out = EStencilOp::kDecrementAndClamp; return true;
-                case 6: out = EStencilOp::kInvert; return true;
-                case 7: out = EStencilOp::kIncrement; return true;
-                case 8: out = EStencilOp::kDecrement; return true;
-                default: return false;
-            }
-        }
-
-        bool RecipeBlendState(const GraphicsPsoKeyDesc &desc, BlendState &out)
-        {
-            if (desc._alpha_to_coverage_enable || desc._independent_blend_enable ||
-                desc._blend[0]._logic_op_enable)
-                return false;
-            const auto &blend = desc._blend[0];
-            for (std::uint32_t index = 1; index < desc._render_target_count; ++index)
-            {
-                if (desc._blend[index]._blend_enable != blend._blend_enable ||
-                    desc._blend[index]._source_blend != blend._source_blend ||
-                    desc._blend[index]._destination_blend != blend._destination_blend ||
-                    desc._blend[index]._blend_op != blend._blend_op ||
-                    desc._blend[index]._source_alpha_blend != blend._source_alpha_blend ||
-                    desc._blend[index]._destination_alpha_blend != blend._destination_alpha_blend ||
-                    desc._blend[index]._alpha_blend_op != blend._alpha_blend_op ||
-                    desc._blend[index]._write_mask != blend._write_mask)
-                    return false;
-            }
-            const auto decode_factor = [](std::uint32_t native, EBlendFactor &out)
-            {
-                for (u32 value = 0; value <= static_cast<u32>(EBlendFactor::kOneMinusSrc1Alpha); ++value)
-                {
-                    const auto factor = static_cast<EBlendFactor>(value);
-                    if (static_cast<u32>(RHI::DX12::D3DConvertUtils::ConvertToD3D12BlendFactor(factor)) == native)
-                    {
-                        out = factor;
-                        return true;
-                    }
-                }
-                return false;
-            };
-            EBlendFactor source, destination, source_alpha, destination_alpha;
-            if (!decode_factor(blend._source_blend, source) || !decode_factor(blend._destination_blend, destination) ||
-                !decode_factor(blend._source_alpha_blend, source_alpha) ||
-                !decode_factor(blend._destination_alpha_blend, destination_alpha) ||
-                blend._blend_op == 0u || blend._blend_op > 5u || blend._alpha_blend_op == 0u ||
-                blend._alpha_blend_op > 5u)
-                return false;
-            out = BlendState(blend._blend_enable, source, destination, source_alpha, destination_alpha,
-                             static_cast<EBlendOp>(blend._blend_op - 1u),
-                             static_cast<EBlendOp>(blend._alpha_blend_op - 1u),
-                             static_cast<EColorMask>(blend._write_mask));
-            return true;
-        }
-
-        bool BuildRecipeGraphicsState(const GraphicsPsoKeyDesc &desc, GraphicsPipelineStateInitializer &state)
-        {
-            if (desc._alpha_to_coverage_enable || desc._independent_blend_enable || desc._sample_mask != UINT32_MAX ||
-                desc._strip_cut_value != 0u || desc._sample_count != 1u || desc._sample_quality != 0u ||
-                desc._node_mask != 0u || desc._flags != 0u || !RecipeBlendState(desc, state._blend_state))
-                return false;
-            switch (desc._topology_type)
-            {
-                case 1: state._topology = ETopology::kPoint; break;
-                case 2: state._topology = ETopology::kLine; break;
-                case 3: state._topology = ETopology::kTriangle; break;
-                case 4: state._topology = ETopology::kPatch; break;
-                default: return false;
-            }
-            if (desc._rasterizer._depth_bias != 0 || desc._rasterizer._depth_bias_clamp != 0.0f ||
-                desc._rasterizer._slope_scaled_depth_bias != 0.0f || !desc._rasterizer._depth_clip_enable ||
-                desc._rasterizer._multisample_enable || desc._rasterizer._antialiased_line_enable ||
-                desc._rasterizer._forced_sample_count != 0u || desc._rasterizer._front_counter_clockwise)
-                return false;
-            const auto cull = desc._rasterizer._cull_mode == 2u ? ECullMode::kFront :
-                desc._rasterizer._cull_mode == 1u ? ECullMode::kNone :
-                desc._rasterizer._cull_mode == 3u ? ECullMode::kBack : ECullMode::kNone;
-            if (desc._rasterizer._cull_mode < 1u || desc._rasterizer._cull_mode > 3u ||
-                desc._rasterizer._fill_mode < 2u || desc._rasterizer._fill_mode > 3u)
-                return false;
-            state._raster_state = RasterizerState(cull, desc._rasterizer._fill_mode == 2u ? EFillMode::kWireframe :
-                                                   EFillMode::kSolid);
-            state._raster_state._is_conservative = desc._rasterizer._conservative_raster != 0u;
-
-            ECompareFunc depth_compare;
-            if (!RecipeCompare(desc._depth_stencil._depth_function, depth_compare))
-                return false;
-            const bool depth_write = desc._depth_stencil._depth_write_mask != 0u;
-            const bool expected_depth_enable = depth_write ||
-                (depth_compare != ECompareFunc::kAlways && depth_compare != ECompareFunc::kNever);
-            if (desc._depth_stencil._depth_enable != expected_depth_enable ||
-                desc._depth_stencil._depth_write_mask > 1u || desc._depth_stencil._stencil_read_mask != 255u ||
-                desc._depth_stencil._stencil_write_mask != 255u)
-                return false;
-            ECompareFunc stencil_compare = ECompareFunc::kAlways;
-            EStencilOp stencil_fail = EStencilOp::kKeep;
-            EStencilOp stencil_depth_fail = EStencilOp::kKeep;
-            EStencilOp stencil_pass = EStencilOp::kKeep;
-            if (desc._depth_stencil._stencil_enable)
-            {
-                if (desc._depth_stencil._front._function != desc._depth_stencil._back._function ||
-                    desc._depth_stencil._front._fail_op != desc._depth_stencil._back._fail_op ||
-                    desc._depth_stencil._front._depth_fail_op != desc._depth_stencil._back._depth_fail_op ||
-                    desc._depth_stencil._front._pass_op != desc._depth_stencil._back._pass_op ||
-                    !RecipeCompare(desc._depth_stencil._front._function, stencil_compare) ||
-                    !RecipeStencilOp(desc._depth_stencil._front._fail_op, stencil_fail) ||
-                    !RecipeStencilOp(desc._depth_stencil._front._depth_fail_op, stencil_depth_fail) ||
-                    !RecipeStencilOp(desc._depth_stencil._front._pass_op, stencil_pass))
-                    return false;
-            }
-            state._depth_stencil_state = DepthStencilState(depth_write, depth_compare,
-                desc._depth_stencil._stencil_enable, stencil_compare, stencil_fail, stencil_depth_fail, stencil_pass);
-            state._rt_state = RenderTargetState();
-            state._rt_state._depth_rt = EALGFormat::kALGFormatUNKOWN;
-            state._rt_state._color_rt_num = static_cast<u8>(desc._render_target_count);
-            for (std::uint32_t index = 0; index < desc._render_target_count; ++index)
-            {
-                state._rt_state._color_rt[index] = RecipeFormat(desc._render_target_formats[index]);
-                if (state._rt_state._color_rt[index] == EALGFormat::kALGFormatUNKOWN)
-                    return false;
-            }
-            if (desc._depth_stencil_format != 0u)
-            {
-                state._rt_state._depth_rt = RecipeFormat(desc._depth_stencil_format);
-                if (state._rt_state._depth_rt == EALGFormat::kALGFormatUNKOWN)
-                    return false;
-            }
-            return true;
-        }
-
         bool BuildRecipeGraphicsRequest(const PsoRecipeArtifact &recipe, Ref<const GraphicsPsoRequest> &request,
                                         String *failure_reason = nullptr)
         {
@@ -341,8 +193,6 @@ namespace Ailu::Render
             if (pass_index < 0)
                 return stale("pass reference");
             GraphicsPipelineStateInitializer state;
-            if (!BuildRecipeGraphicsState(description, state))
-                return stale("state conversion");
             state._input_layout = shader->PipelineInputLayout(static_cast<u16>(pass_index),
                                                                static_cast<ShaderVariantHash>(recipe._variant_identity));
             state._p_vertex_shader = shader;
@@ -351,6 +201,19 @@ namespace Ailu::Render
                                                                   static_cast<ShaderVariantHash>(recipe._variant_identity));
             if (request == nullptr)
                 return stale("request build");
+            auto pipeline_desc = request->_pipeline_desc;
+            try
+            {
+                RHI::DX12::AdaptCanonicalGraphicsPsoState(description, pipeline_desc);
+                request = GraphicsPipelineStateObject::BuildRequest(state, pipeline_desc, static_cast<u16>(pass_index),
+                                                                     static_cast<ShaderVariantHash>(recipe._variant_identity));
+            }
+            catch (const std::invalid_argument &)
+            {
+                return stale("state conversion");
+            }
+            if (request == nullptr)
+                return stale("request rebuild");
             // Editor and packaged Player can use different shader compile modes and artifact keys.
             // The current shader snapshot above owns the package-specific identity; only the
             // portable native render state must match the captured recipe.
@@ -361,7 +224,6 @@ namespace Ailu::Render
                 value._geometry_shader = {};
                 value._root_signature = {};
                 value._binding_layout = {};
-                value._input_layout.clear();
                 return SerializeCanonicalGraphicsPsoKeyDesc(value);
             };
             if (portable_state(request->_description) != portable_state(description))
@@ -1130,6 +992,7 @@ namespace Ailu::Render
         _rendering_states_data = {};
         _stencil_ref = 0;
         _current_topology = ETopology::kTriangle;
+        _current_primitive_topology = RHI::EPrimitiveTopology::kTriangleList;
     }
 
     GraphicsPipelineStateObject *CommandRecordingContext::FindMatchPSO()
@@ -1227,8 +1090,30 @@ namespace Ailu::Render
 
     void CommandRecordingContext::ConfigureTopology(ETopology topology)
     {
-        if (topology == _current_topology) return;
-        _current_topology = topology;
+        switch (topology)
+        {
+        case ETopology::kPoint: return ConfigureTopology(RHI::EPrimitiveTopology::kPointList);
+        case ETopology::kLine: return ConfigureTopology(RHI::EPrimitiveTopology::kLineList);
+        case ETopology::kTriangle: return ConfigureTopology(RHI::EPrimitiveTopology::kTriangleList);
+        case ETopology::kTriangleStrip: return ConfigureTopology(RHI::EPrimitiveTopology::kTriangleStrip);
+        default: throw std::invalid_argument("Patch or invalid topology requires an unsupported tessellation adapter");
+        }
+    }
+
+    void CommandRecordingContext::ConfigureTopology(RHI::EPrimitiveTopology topology)
+    {
+        ETopology legacy_topology;
+        switch (topology)
+        {
+        case RHI::EPrimitiveTopology::kPointList: legacy_topology = ETopology::kPoint; break;
+        case RHI::EPrimitiveTopology::kLineList: case RHI::EPrimitiveTopology::kLineStrip: legacy_topology = ETopology::kLine; break;
+        case RHI::EPrimitiveTopology::kTriangleList: legacy_topology = ETopology::kTriangle; break;
+        case RHI::EPrimitiveTopology::kTriangleStrip: legacy_topology = ETopology::kTriangleStrip; break;
+        default: throw std::invalid_argument("Patch or invalid topology requires an unsupported tessellation adapter");
+        }
+        _current_primitive_topology = topology;
+        if (legacy_topology == _current_topology) return;
+        _current_topology = legacy_topology;
         MarkPSODirty(FrameDebugger::EPsoDirtyReason::kTopologyChanged);
     }
 

@@ -20,6 +20,18 @@
 
 namespace Ailu::Render
 {
+    namespace
+    {
+        u16 LegacyComputeTextureDepth(const Texture &texture)
+        {
+            if (texture.Dimension() != ETextureDimension::kTex3D) return static_cast<u16>(-1);
+            const auto *texture_3d = dynamic_cast<const Texture3D *>(&texture);
+            if (texture_3d == nullptr)
+                throw std::invalid_argument("Physical 3D textures require an explicit typed ViewHandle binding");
+            return texture_3d->Depth();
+        }
+    }
+
     bool IsShaderResourceTypeCompatible(const GpuResource *resource, EBindResDescType type)
     {
         if (!resource) return false;
@@ -38,7 +50,8 @@ namespace Ailu::Render
             const auto *texture = dynamic_cast<const Texture *>(resource);
             if (!texture) return false;
             const auto dimension = texture->Dimension();
-            if (type == EBindResDescType::kTexture3D || type == EBindResDescType::kRWTexture3D) return dimension == ETextureDimension::kTex3D;
+            if (type == EBindResDescType::kTexture3D || type == EBindResDescType::kRWTexture3D)
+                return dimension == ETextureDimension::kTex3D && dynamic_cast<const Texture3D *>(texture) != nullptr;
             if (type == EBindResDescType::kCubeMap) return dimension == ETextureDimension::kCube || dimension == ETextureDimension::kCubeArray;
             return dimension != ETextureDimension::kTex3D;
         }
@@ -1209,9 +1222,7 @@ namespace Ailu::Render
     {
         if (texture == nullptr)
             return;
-        u16 depth_slice = static_cast<u16>(-1);
-        if (texture->Dimension() == ETextureDimension::kTex3D)
-            depth_slice = dynamic_cast<Texture3D *>(texture)->Depth();
+        const u16 depth_slice = LegacyComputeTextureDepth(*texture);
         const ComputeBindParams params{static_cast<u16>(ECubemapFace::kUnknown), 0u, depth_slice, UINT32_MAX};
         for (const auto &kernel : _kernels)
             SetResourceBinding(kernel._id, property_id, texture, params);
@@ -1223,9 +1234,7 @@ namespace Ailu::Render
             return;
         const u32 sub_res = face == ECubemapFace::kUnknown ? texture->CalculateSubResIndex(mipmap, 0u) :
                                                              texture->CalculateSubResIndex(face, mipmap, 0u);
-        u16 depth_slice = static_cast<u16>(-1);
-        if (texture->Dimension() == ETextureDimension::kTex3D)
-            depth_slice = dynamic_cast<Texture3D *>(texture)->Depth();
+        const u16 depth_slice = LegacyComputeTextureDepth(*texture);
         const ComputeBindParams params{static_cast<u16>(face), mipmap, depth_slice, sub_res};
         for (const auto &kernel : _kernels)
             SetResourceBinding(kernel._id, property_id, texture, params);
@@ -1240,9 +1249,7 @@ namespace Ailu::Render
     {
         if (texture == nullptr || !IsKernelValid(kernel))
             return;
-        u16 depth_slice = static_cast<u16>(-1);
-        if (texture->Dimension() == ETextureDimension::kTex3D)
-            depth_slice = dynamic_cast<Texture3D *>(texture)->Depth();
+        const u16 depth_slice = LegacyComputeTextureDepth(*texture);
         SetResourceBinding(kernel, property_id, texture,
                            ComputeBindParams{static_cast<u16>(ECubemapFace::kUnknown), 0u, depth_slice, UINT32_MAX});
     }
@@ -1254,9 +1261,7 @@ namespace Ailu::Render
             return;
         const u32 sub_res = face == ECubemapFace::kUnknown ? texture->CalculateSubResIndex(mipmap, 0u) :
                                                              texture->CalculateSubResIndex(face, mipmap, 0u);
-        u16 depth_slice = static_cast<u16>(-1);
-        if (texture->Dimension() == ETextureDimension::kTex3D)
-            depth_slice = dynamic_cast<Texture3D *>(texture)->Depth();
+        const u16 depth_slice = LegacyComputeTextureDepth(*texture);
         SetResourceBinding(kernel, property_id, texture,
                            ComputeBindParams{static_cast<u16>(face), mipmap, depth_slice, sub_res});
     }
@@ -1288,9 +1293,7 @@ namespace Ailu::Render
     {
         if (texture == nullptr)
             return;
-        u16 depth_slice = static_cast<u16>(-1);
-        if (texture->Dimension() == ETextureDimension::kTex3D)
-            depth_slice = dynamic_cast<Texture3D *>(texture)->Depth();
+        const u16 depth_slice = LegacyComputeTextureDepth(*texture);
         const ComputeBindParams params{static_cast<u16>(ECubemapFace::kUnknown), 0u, depth_slice, UINT32_MAX};
         for (auto &cs_ele: _kernels)
         {

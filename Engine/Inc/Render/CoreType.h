@@ -58,32 +58,33 @@ namespace Ailu
         enum class EResourceState
         {
             kCommon = 0,
-            kVertexAndConstantBuffer = 0x1,
-            kIndexBuffer = 0x2,
-            kRenderTarget = 0x4,
-            kUnorderedAccess = 0x8,
-            kDepthWrite = 0x10,
-            kDepthRead = 0x20,
-            kNonPixelShaderResource = 0x40,
-            kPixelShaderResource = 0x80,
-            kStreamOut = 0x100,
-            kIndirectArgument = 0x200,
-            kCopyDest = 0x400,
-            kCopySource = 0x800,
-            kResolveDest = 0x1000,
-            kResolveSource = 0x2000,
-            kRaytracingAccelerationStructure = 0x400000,
-            kShadingRateSource = 0x1000000,
-            kGenericRead = ((((0x1 | 0x2) | 0x40) | 0x80) | 0x200) | 0x800,
-            kAllShaderResource = (0x40 | 0x80),
-            kPresent = 0,
-            kPredication = 0x200,
-            kVideoDecodeRead = 0x10000,
-            kVideoDecodeWrite = 0x20000,
-            kVideoProcessRead = 0x40000,
-            kVideoProcessWrite = 0x80000,
-            kVideoEncodeRead = 0x200000,
-            kVideoEncodeWrite = 0x800000
+            // Compatibility states use engine-owned bits. Backend conversion must be explicit.
+            kPresent = 1 << 0,
+            kVertexAndConstantBuffer = 1 << 1,
+            kIndexBuffer = 1 << 2,
+            kRenderTarget = 1 << 3,
+            kUnorderedAccess = 1 << 4,
+            kDepthWrite = 1 << 5,
+            kDepthRead = 1 << 6,
+            kNonPixelShaderResource = 1 << 7,
+            kPixelShaderResource = 1 << 8,
+            kStreamOut = 1 << 9,
+            kIndirectArgument = 1 << 10,
+            kCopyDest = 1 << 11,
+            kCopySource = 1 << 12,
+            kResolveDest = 1 << 13,
+            kResolveSource = 1 << 14,
+            kRaytracingAccelerationStructure = 1 << 15,
+            kShadingRateSource = 1 << 16,
+            kGenericRead = kVertexAndConstantBuffer | kIndexBuffer | kNonPixelShaderResource | kPixelShaderResource | kIndirectArgument | kCopySource,
+            kAllShaderResource = kNonPixelShaderResource | kPixelShaderResource,
+            kPredication = kIndirectArgument,
+            kVideoDecodeRead = 1 << 17,
+            kVideoDecodeWrite = 1 << 18,
+            kVideoProcessRead = 1 << 19,
+            kVideoProcessWrite = 1 << 20,
+            kVideoEncodeRead = 1 << 21,
+            kVideoEncodeWrite = 1 << 22
         };
 
         inline bool operator&(EResourceState a, EResourceState b)
@@ -91,23 +92,35 @@ namespace Ailu
             return (static_cast<u32>(a) & static_cast<u32>(b)) != 0;
         }
 
-        // States that may still have writes in flight.  Everything outside this mask is a pure read state,
-        // whose numeric value is a bit set of the read capabilities the resource currently offers.
+        // Exclusive write states cannot be combined with another access state.
         inline constexpr u32 kWriteResourceStateMask =
             static_cast<u32>(EResourceState::kRenderTarget) |
             static_cast<u32>(EResourceState::kUnorderedAccess) |
             static_cast<u32>(EResourceState::kDepthWrite) |
+            static_cast<u32>(EResourceState::kStreamOut) |
             static_cast<u32>(EResourceState::kCopyDest) |
             static_cast<u32>(EResourceState::kResolveDest) |
             static_cast<u32>(EResourceState::kVideoDecodeWrite) |
             static_cast<u32>(EResourceState::kVideoProcessWrite) |
             static_cast<u32>(EResourceState::kVideoEncodeWrite);
 
-        // kCommon (0) is deliberately not a read-only state: D3D12 requires an explicit transition out of it.
+        inline constexpr u32 kKnownResourceStateMask = (1u << 23) - 1u;
+
+        inline bool IsValidResourceState(EResourceState state)
+        {
+            const u32 bits = static_cast<u32>(state);
+            if ((bits & ~kKnownResourceStateMask) != 0u)
+                return false;
+            const u32 exclusive_bits = kWriteResourceStateMask | static_cast<u32>(EResourceState::kPresent) |
+                                       static_cast<u32>(EResourceState::kRaytracingAccelerationStructure);
+            return (bits & exclusive_bits) == 0u || (bits & (bits - 1u)) == 0u;
+        }
+
+        // Common and Present require an explicit transition; neither grants read capabilities.
         inline bool IsReadOnlyResourceState(EResourceState state)
         {
             const u32 bits = static_cast<u32>(state);
-            return bits != 0u && (bits & kWriteResourceStateMask) == 0u;
+            return IsValidResourceState(state) && bits != 0u && state != EResourceState::kPresent && (bits & kWriteResourceStateMask) == 0u;
         }
 
         // A read-only state is a superset of the read capabilities it grants, so a resource already sitting in a
@@ -116,6 +129,8 @@ namespace Ailu
         // kept as the tracked state: narrowing it just forces the mirrored transition on the next access.
         inline bool IsResourceStateCompatible(EResourceState current_state, EResourceState required_state)
         {
+            if (!IsValidResourceState(current_state) || !IsValidResourceState(required_state))
+                return false;
             if (current_state == required_state)
                 return true;
             if (!IsReadOnlyResourceState(current_state) || !IsReadOnlyResourceState(required_state))

@@ -1,5 +1,6 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DGraphicsPipelineState.h"
+#include "RHI/DX12/D3DPipelineDesc.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
@@ -112,7 +113,7 @@ namespace Ailu::RHI::DX12
 
     Ref<const GraphicsPsoRequest> D3DGraphicsPipelineState::BuildRequest(
         const GraphicsPipelineStateInitializer &initializer, u16 pass_index, ShaderVariantHash variant_hash,
-        Ref<const D3DGraphicsShaderSnapshot> snapshot)
+        Ref<const D3DGraphicsShaderSnapshot> snapshot, const RHI::GraphicsPipelineDesc *pipeline_desc) try
     {
         if (initializer._p_vertex_shader == nullptr || initializer._p_pixel_shader == nullptr) return nullptr;
         auto request = MakeRef<D3DGraphicsPsoRequest>();
@@ -121,10 +122,40 @@ namespace Ailu::RHI::DX12
         request->_pixel = initializer._p_vertex_shader == initializer._p_pixel_shader ? request->_vertex :
             static_cast<D3DShader *>(initializer._p_pixel_shader)->CaptureGraphicsSnapshot(pass_index, variant_hash);
         if (request->_vertex == nullptr || request->_pixel == nullptr) return nullptr;
+        if (request->_vertex->_content._root_signature != request->_pixel->_content._root_signature ||
+            request->_vertex->_content._binding_layout != request->_pixel->_content._binding_layout)
+            throw std::invalid_argument("Graphics shader snapshots have incompatible root signature or binding-layout content");
         if (initializer._rt_state._color_rt_num > 8)
             throw std::invalid_argument("Graphics PSO has too many render targets");
         request->_state = initializer;
         request->_state._input_layout = request->_vertex->_vertex_layout;
+        auto reflected_desc = AdaptLegacyGraphicsPipelineDesc(request->_state);
+        reflected_desc._layout = BuildResourceBindingLayout(request->_vertex->_bindings);
+        const auto add_stage = [&reflected_desc](RHI::EShaderStage stage, const PsoKey &key, u64 revision)
+        { reflected_desc._shaders.push_back({stage, key._low, key._high, revision}); };
+        add_stage(RHI::EShaderStage::kVertex, request->_vertex->_content._vertex_shader, request->_vertex->_revision);
+        if (request->_pixel->_pixel_shader != nullptr)
+            add_stage(RHI::EShaderStage::kPixel, request->_pixel->_content._pixel_shader, request->_pixel->_revision);
+        if (request->_pixel->_geometry_shader != nullptr)
+            add_stage(RHI::EShaderStage::kGeometry, request->_pixel->_content._geometry_shader, request->_pixel->_revision);
+        request->_pipeline_desc = pipeline_desc ? *pipeline_desc : reflected_desc;
+        if (const char *error = RHI::ValidatePipelineDesc(request->_pipeline_desc)) throw std::invalid_argument(error);
+        request->_pipeline_desc = RHI::NormalizePipelineDesc(std::move(request->_pipeline_desc));
+        if (pipeline_desc)
+        {
+            reflected_desc = RHI::NormalizePipelineDesc(std::move(reflected_desc));
+            if (!RHI::CanonicalBindingLayoutEqual(request->_pipeline_desc._layout, reflected_desc._layout) ||
+                request->_pipeline_desc._shaders.size() != reflected_desc._shaders.size())
+                throw std::invalid_argument("Explicit pipeline layout/stages do not match retained shader snapshots");
+            for (std::size_t index = 0; index < reflected_desc._shaders.size(); ++index)
+            {
+                const auto &declared = request->_pipeline_desc._shaders[index];
+                const auto &actual = reflected_desc._shaders[index];
+                if (declared._stage != actual._stage || declared._fingerprint_low != actual._fingerprint_low ||
+                    declared._fingerprint_high != actual._fingerprint_high || (declared._revision != 0 && declared._revision != actual._revision))
+                    throw std::invalid_argument("Explicit pipeline shader identity does not match retained bytecode");
+            }
+        }
         request->_shader_id = initializer._p_vertex_shader->ID();
         request->_pixel_shader_id = initializer._p_pixel_shader->ID();
         request->_shader_name = initializer._p_vertex_shader->Name();
@@ -139,33 +170,28 @@ namespace Ailu::RHI::DX12
         request->_state._p_vertex_shader = nullptr;
         request->_state._p_pixel_shader = nullptr;
         auto &native = request->_native;
-        native.InputLayout = {request->_vertex->_input_layout.data(),
-                              static_cast<UINT>(request->_vertex->_input_layout.size())};
         native.pRootSignature = request->_vertex->_root_signature.Get();
         native.VS = CD3DX12_SHADER_BYTECODE(request->_vertex->_vertex_shader.Get());
         native.PS = request->_pixel->_pixel_shader == nullptr ? D3D12_SHADER_BYTECODE{} :
             CD3DX12_SHADER_BYTECODE(request->_pixel->_pixel_shader.Get());
         native.GS = request->_pixel->_geometry_shader == nullptr ? D3D12_SHADER_BYTECODE{} :
             CD3DX12_SHADER_BYTECODE(request->_pixel->_geometry_shader.Get());
-        native.RasterizerState = D3DConvertUtils::ConvertToD3D12RasterizerDesc(initializer._raster_state);
-        native.BlendState = D3DConvertUtils::ConvertToD3D12BlendDesc(
-            initializer._blend_state, initializer._rt_state._color_rt_num);
-        native.DepthStencilState = D3DConvertUtils::ConvertToD3D12DepthStencilDesc(initializer._depth_stencil_state);
-        native.SampleMask = UINT_MAX;
-        native.PrimitiveTopologyType = D3DConvertUtils::ConvertToDXTopologyType(initializer._topology);
-        native.NumRenderTargets = initializer._rt_state._color_rt[0] == EALGFormat::kALGFormatUNKOWN ? 0 :
-            initializer._rt_state._color_rt_num;
-        if (initializer._depth_stencil_state._b_depth_write ||
-            initializer._depth_stencil_state._depth_test_func != ECompareFunc::kAlways ||
-            initializer._depth_stencil_state._b_front_stencil)
-            native.DSVFormat = ConvertToDXGIFormat(initializer._rt_state._depth_rt);
-        for (u32 index = 0; index < native.NumRenderTargets; ++index)
-            native.RTVFormats[index] = ConvertToDXGIFormat(initializer._rt_state._color_rt[index]);
-        native.SampleDesc.Count = 1;
+        ConvertGraphicsPipelineDesc(request->_pipeline_desc, native, request->_input_elements);
         request->_description = DescribeNativePso(*request, native, false);
         request->_canonical_bytes = SerializeCanonicalGraphicsPsoKeyDesc(request->_description);
         request->_key = HashPsoBytes(request->_canonical_bytes);
         return request;
+    }
+    catch (const std::invalid_argument &error)
+    {
+        const auto &depth = initializer._depth_stencil_state;
+        throw std::invalid_argument(std::format(
+            "Graphics pipeline shader={} pixel_shader={} pass={} variant={} colors={} color0={} depth={} write={} compare={} stencil={} explicit={}: {}",
+            initializer._p_vertex_shader ? initializer._p_vertex_shader->Name() : "<null>",
+            initializer._p_pixel_shader ? initializer._p_pixel_shader->Name() : "<null>", pass_index, variant_hash,
+            initializer._rt_state._color_rt_num, static_cast<u32>(initializer._rt_state._color_rt[0]),
+            static_cast<u32>(initializer._rt_state._depth_rt), depth._b_depth_write, static_cast<u32>(depth._depth_test_func),
+            depth._b_front_stencil, pipeline_desc != nullptr, error.what()));
     }
 
     D3DGraphicsPipelineState::D3DGraphicsPipelineState(const Ref<const GraphicsPsoRequest> &request)
@@ -253,7 +279,8 @@ namespace Ailu::RHI::DX12
         auto& recording_ctx = d3dcmd->RecordingContext();
         const bool is_root_signature_changed = d3dcmd->SetGraphicsRootSignature(_p_sig.Get());
         const bool is_pso_changed = d3dcmd->SetGraphicsPipelineState(this, _pso_future.Get().Get());
-        d3dcmd->SetPrimitiveTopology(D3DConvertUtils::ConvertToDXTopology(recording_ctx._current_topology));
+        // List/strip are IA command state; wrappers sharing one native topology-family key must not capture the first request's IA mode.
+        d3dcmd->SetPrimitiveTopology(ToD3DPrimitiveTopology(recording_ctx._current_primitive_topology));
         if (_d3d_pso_desc.DepthStencilState.StencilEnable)
             d3dcmd->SetStencilReference(recording_ctx._stencil_ref);
         if (is_pso_changed)
@@ -311,7 +338,7 @@ namespace Ailu::RHI::DX12
                 default: break;
                 }
                 Render::FrameDebugger::PipelineBindingKey key;
-                const String resource_name = res._p_resource != nullptr ? res._p_resource->Name() : res._name;
+                const String resource_name = res._p_resource != nullptr ? res._p_resource->Name() : String{};
                 key._resource_id = capture_writer->RegisterObject(res._p_resource, cap_type, capture_writer->InternString(resource_name));
                 key._resource_type = (u32)res._res_type;
                 key._gpu_handle = res._addi_info._gpu_handle;
@@ -436,7 +463,7 @@ namespace Ailu::RHI::DX12
 #endif
     }
 
-    void D3DGraphicsPipelineState::BindResource(RHICommandBuffer *cmd, const PipelineResource &res)
+    void D3DGraphicsPipelineState::BindResource(RHICommandBuffer *cmd, const ResolvedPipelineBinding &res)
     {
         if (res._p_resource == nullptr)
             return;

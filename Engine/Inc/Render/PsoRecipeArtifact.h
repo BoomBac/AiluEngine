@@ -10,8 +10,8 @@
 namespace Ailu::Render
 {
     inline constexpr std::size_t kPsoRecipeMaxFileBytes = 64u * 1024u * 1024u;
-    inline constexpr std::uint32_t kPsoRecipeSchemaVersion = 1;
-    inline constexpr std::uint32_t kPsoRecipeStateSchemaVersion = 1;
+    inline constexpr std::uint32_t kPsoRecipeSchemaVersion = 2;
+    inline constexpr std::uint32_t kPsoRecipeStateSchemaVersion = 2;
     inline constexpr std::uint32_t kPsoRecipeBackendDx12 = 1;
 
     enum class EPsoRecipePipelineType : std::uint8_t

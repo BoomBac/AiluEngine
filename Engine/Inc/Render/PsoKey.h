@@ -9,7 +9,7 @@
 
 namespace Ailu::Render
 {
-    inline constexpr std::uint32_t kPsoKeySchemaVersion = 1;
+    inline constexpr std::uint32_t kPsoKeySchemaVersion = 2;
 
     struct PsoKey
     {
@@ -90,7 +90,8 @@ namespace Ailu::Render
 
     // Owned, CPU-only description of effective native fields and wrapper binding ABI.
     // No IA topology, stencil reference, pointers, padding, cached driver blob or runtime IDs.
-    // HS/DS and StreamOutput are fixed absent/zero in schema 1, matching current UploadImpl.
+    // Schema 2 is generated from the validated public PipelineDesc by the DX12 converter.
+    // HS/DS and StreamOutput remain fixed absent/zero in the current snapshot adapter.
     struct GraphicsPsoKeyDesc
     {
         PsoKey _vertex_shader;

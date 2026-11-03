@@ -7,6 +7,15 @@
 //Queue: Opaque
 //Stencil: {Ref:0,Comp:Equal,Pass:Keep}
 //pass end::
+//pass begin::
+//name: SkyAtmosphereCubemap
+//vert: VSMain
+//pixel: PSMain
+//Cull: Front
+//Queue: Opaque
+//ZTest: Always
+//ZWrite: Off
+//pass end::
 //Properties
 //{
 //	color("Color",Color) = (1,1,1,1)

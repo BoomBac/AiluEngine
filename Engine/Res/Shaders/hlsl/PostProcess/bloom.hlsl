@@ -24,6 +24,7 @@
 //vert: FullscreenVSMain
 //pixel: UpSamplePS
 //Cull: Back
+//ZTest: Always
 //ZWrite: Off
 //Queue: Transparent
 //Blend: Src,OneMinusSrc

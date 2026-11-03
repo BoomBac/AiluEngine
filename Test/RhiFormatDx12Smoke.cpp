@@ -1,5 +1,6 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "Render/LegacyFormat.h"
+#include "RHI/DX12/D3DDebugMessageCapture.h"
 #include <Windows.h>
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
@@ -741,9 +742,9 @@ int wmain(int argc, wchar_t **argv)
     DebugLog log;
     log._stream.open(output / "debug-messages.log");
     ComPtr<ID3D12Device> device;
-    ComPtr<ID3D12InfoQueue1> info;
-    DWORD cookie = 0;
-    bool registered = false;
+    std::unique_ptr<D3DDebugMessageCapture> message_capture;
+    std::string message_transport = "unavailable";
+    bool complete_message_evidence = false;
     bool runtime_failed = false;
     try
     {
@@ -773,11 +774,13 @@ int wmain(int argc, wchar_t **argv)
                 break;
             }
         }
+        ComPtr<ID3D12InfoQueue> info;
         CheckHr(device.As(&info));
         info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, FALSE);
         info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, FALSE);
-        CheckHr(info->RegisterMessageCallback(DebugLog::Message, D3D12_MESSAGE_CALLBACK_FLAG_NONE, &log, &cookie));
-        registered = true;
+        message_capture = std::make_unique<D3DDebugMessageCapture>(
+            device.Get(), std::make_shared<std::atomic_bool>(false), DebugLog::Message, &log);
+        message_transport = message_capture->Transport();
         TestMappings(results);
         WriteFormatTable(output);
         TestNegative(results);
@@ -793,16 +796,32 @@ int wmain(int argc, wchar_t **argv)
         results._tests << "EXCEPTION " << error.what() << '\n';
         std::cerr << error.what() << '\n';
     }
-    if (registered) info->UnregisterMessageCallback(cookie);
-    const bool failed = runtime_failed || results._failures != 0 || log._errors.load() != 0;
+    if (message_capture)
+    {
+        try
+        {
+            message_capture->Finish();
+            complete_message_evidence = true;
+        }
+        catch (const std::exception &error)
+        {
+            runtime_failed = true;
+            results._tests << "MESSAGE_CAPTURE_EXCEPTION " << error.what() << '\n';
+            std::cerr << error.what() << '\n';
+        }
+    }
+    const bool failed = runtime_failed || !complete_message_evidence || results._failures != 0 || log._errors.load() != 0;
     std::ofstream(output / "result.json")
         << "{\"status\":\"" << (failed ? "FAIL" : "PASS") << "\",\"checks\":" << results._checks << ",\"failures\":" << results._failures
-        << ",\"debug_errors\":" << log._errors.load() << ",\"capability_rows\":" << results._capability_rows
+        << ",\"debug_errors\":" << (complete_message_evidence ? std::to_string(log._errors.load()) : "null")
+        << ",\"observed_debug_errors\":" << log._errors.load()
+        << ",\"message_transport\":\"" << message_transport << "\",\"complete_message_evidence\":"
+        << (complete_message_evidence ? "true" : "false") << ",\"capability_rows\":" << results._capability_rows
         << ",\"hardware_unsupported_dimension_rows\":" << results._unsupported << ",\"depth_resources_created\":" << results._depth_created
         << ",\"hardware_unsupported_depth_formats\":" << results._depth_unsupported
         << ",\"readback_pixels\":" << results._readback_pixels << ",\"runtime_failed\":" << (runtime_failed ? "true" : "false")
         << ",\"gbv\":" << (gbv ? "true" : "false") << "}\n";
     std::cout << (failed ? "FAIL" : "PASS") << " checks=" << results._checks << " failures=" << results._failures
-              << " debug_errors=" << log._errors.load() << '\n';
+              << " debug_errors=" << (complete_message_evidence ? std::to_string(log._errors.load()) : "unavailable") << '\n';
     return failed ? 1 : 0;
 }

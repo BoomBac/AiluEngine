@@ -21,6 +21,7 @@ namespace Ailu
         WString _engine_root_path;
         WString _project_root_path;
         WString _manifest_path;
+        WString _user_data_root;
         u32 _window_width = 1600u;
         u32 _window_height = 900u;
         bool _development_mode = false;

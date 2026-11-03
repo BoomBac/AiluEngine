@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/TimeMgr.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Denoiser/PathTracingDenoiser.h"
 #include "Render/RenderGraph/RenderGraph.h"
@@ -8,6 +10,22 @@ using namespace Ailu;
 using namespace Ailu::Render;
 namespace
 {
+    struct CpuFixtureRuntime
+    {
+        CpuFixtureRuntime()
+        {
+            LogMgr::Init();
+            TimeMgr::Init();
+            TimeMgr::Get().Initialize();
+        }
+        ~CpuFixtureRuntime()
+        {
+            TimeMgr::Get().Finalize();
+            TimeMgr::Shutdown();
+            LogMgr::Shutdown();
+        }
+    };
+
     void Require(bool condition, const char *message)
     {
         if (!condition) throw std::runtime_error(message);
@@ -51,6 +69,8 @@ int main()
 {
     try
     {
+        // RenderGraph CPU profiling uses TimeMgr even though this fixture never initializes a graphics device.
+        CpuFixtureRuntime runtime;
         PathTracingDenoiserHost none;
         none.Configure(EPathTracingDenoiser::kNone, true, false);
         Require(none.Status() == EDenoiserStatus::kDisabled, "None must bypass");
@@ -69,9 +89,8 @@ int main()
         input._sample_count = 4u;
         input._valid_radiance = true;
         RDG::RenderGraph graph;
-        // RG reserves id zero as invalid; renderer normally creates its frame targets first.
-        graph.CreateResource(TextureDesc(1, 1, ERenderTargetFormat::kRGBAFloat), "Reserved Handle");
         input._radiance = graph.CreateResource(TextureDesc(16, 16, ERenderTargetFormat::kRGBAFloat), "History");
+        Require(input._radiance.IsValid(), "The first graph resource must have a valid handle");
         auto output = host.Record(graph, input);
         if (!PathTracingDenoiserHost::CanDisplay(input, output))
             std::cerr << "Synthetic output: valid=" << output._valid << " handle=" << output._display_texture._id

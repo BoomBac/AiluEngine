@@ -1,8 +1,27 @@
 project (Test)
+add_executable(RhiDeviceCapsSmoke RhiDeviceCapsSmoke.cpp)
+target_include_directories(RhiDeviceCapsSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_features(RhiDeviceCapsSmoke PRIVATE cxx_std_20)
+set_target_properties(RhiDeviceCapsSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiDeviceCapsSmoke COMMAND RhiDeviceCapsSmoke)
+if(MSVC)
+    target_compile_options(RhiDeviceCapsSmoke PRIVATE /utf-8)
+endif()
 add_executable(NativeStateChurnControl EXCLUDE_FROM_ALL NativeStateChurnControl.cpp)
 target_link_libraries(NativeStateChurnControl PRIVATE d3d12 dxgi)
 set_target_properties(NativeStateChurnControl PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_executable(D3DDebugMessageCaptureSmoke D3DDebugMessageCaptureSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/RHI/DX12/D3DDebugMessageCapture.cpp")
+target_include_directories(D3DDebugMessageCaptureSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(D3DDebugMessageCaptureSmoke PRIVATE AILU_BUILD_DLL)
+target_link_libraries(D3DDebugMessageCaptureSmoke PRIVATE d3d12 dxgi)
+set_target_properties(D3DDebugMessageCaptureSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(D3DDebugMessageCaptureSmoke PRIVATE /utf-8)
+endif()
 add_executable(DescriptorLifetimeModelSmoke DescriptorLifetimeModelSmoke.cpp)
 target_include_directories(DescriptorLifetimeModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
 set_target_properties(DescriptorLifetimeModelSmoke PROPERTIES
@@ -194,6 +213,13 @@ endif()
 add_custom_command(TARGET LogSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LogSmoke>"
     VERBATIM)
+
+add_executable(ProfilerCapacitySmoke ProfilerCapacitySmoke.cpp)
+ailu_configure_test_target(ProfilerCapacitySmoke)
+add_custom_command(TARGET ProfilerCapacitySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ProfilerCapacitySmoke>"
+    VERBATIM)
+add_test(NAME ProfilerCapacitySmoke COMMAND ProfilerCapacitySmoke)
 
 add_executable(StringEncodingSmoke StringEncodingSmoke.cpp)
 target_link_libraries(StringEncodingSmoke PRIVATE Engine)
@@ -513,6 +539,10 @@ add_custom_command(TARGET StreamlineDx12BridgeSmoke POST_BUILD
 
 add_executable(D3DDepthStencilSmoke D3DDepthStencilSmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/PipelineState.cpp")
 
+add_executable(RhiPipelineLegacySmoke RhiPipelineLegacySmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/PipelineState.cpp")
+ailu_configure_test_target(RhiPipelineLegacySmoke)
+add_test(NAME RhiPipelineLegacySmoke COMMAND RhiPipelineLegacySmoke)
+
 add_executable(PathTracingDenoiserSmoke PathTracingDenoiserSmoke.cpp)
 add_executable(OidnGpuRenderGraphSmoke OidnGpuRenderGraphSmoke.cpp)
 ailu_configure_test_target(OidnGpuRenderGraphSmoke)
@@ -577,6 +607,41 @@ add_custom_command(TARGET GfxCommandLifetimeSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GfxCommandLifetimeSmoke>"
     VERBATIM)
 
+add_executable(RhiPipelineTypesSmoke RhiPipelineTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
+add_executable(RhiCommandTypesSmoke RhiCommandTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
+target_include_directories(RhiCommandTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(RhiCommandTypesSmoke PRIVATE AILU_BUILD_DLL)
+target_compile_features(RhiCommandTypesSmoke PRIVATE cxx_std_20)
+set_target_properties(RhiCommandTypesSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiCommandTypesSmoke COMMAND RhiCommandTypesSmoke)
+add_executable(RhiStateMappingSmoke RhiStateMappingSmoke.cpp)
+ailu_configure_test_target(RhiStateMappingSmoke)
+add_test(NAME RhiStateMappingSmoke COMMAND RhiStateMappingSmoke)
+add_executable(RhiCommandSyncNativeSmoke RhiCommandSyncNativeSmoke.cpp)
+ailu_configure_test_target(RhiCommandSyncNativeSmoke)
+target_compile_features(RhiCommandSyncNativeSmoke PRIVATE cxx_std_20)
+target_link_libraries(RhiCommandSyncNativeSmoke PRIVATE d3d12 dxgi d3dcompiler)
+set_target_properties(RhiCommandSyncNativeSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(RhiCommandTypesSmoke PRIVATE /utf-8)
+    target_compile_options(RhiCommandSyncNativeSmoke PRIVATE /utf-8)
+endif()
+target_include_directories(RhiPipelineTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(RhiPipelineTypesSmoke PRIVATE AILU_BUILD_DLL)
+target_compile_features(RhiPipelineTypesSmoke PRIVATE cxx_std_20)
+set_target_properties(RhiPipelineTypesSmoke PROPERTIES EXCLUDE_FROM_ALL TRUE
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RhiPipelineTypesSmoke COMMAND RhiPipelineTypesSmoke)
+if(MSVC)
+    target_compile_options(RhiPipelineTypesSmoke PRIVATE /utf-8)
+endif()
+
+add_executable(RhiPipelineNativeSmoke EXCLUDE_FROM_ALL RhiPipelineNativeSmoke.cpp)
+ailu_configure_test_target(RhiPipelineNativeSmoke)
+target_link_libraries(RhiPipelineNativeSmoke PRIVATE d3d12 dxgi d3dcompiler)
+
 add_executable(RhiBindingTypesSmoke RhiBindingTypesSmoke.cpp)
 target_include_directories(RhiBindingTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 set_target_properties(RhiBindingTypesSmoke PROPERTIES
@@ -624,6 +689,9 @@ add_test(NAME RhiTextureTypesSmoke COMMAND RhiTextureTypesSmoke)
 add_executable(RhiTextureDx12Smoke RhiTextureDx12Smoke.cpp)
 ailu_configure_test_target(RhiTextureDx12Smoke)
 target_link_libraries(RhiTextureDx12Smoke PRIVATE d3d12 dxgi)
+add_executable(RhiTextureCreationLifetimeSmoke RhiTextureCreationLifetimeSmoke.cpp)
+ailu_configure_test_target(RhiTextureCreationLifetimeSmoke)
+target_link_libraries(RhiTextureCreationLifetimeSmoke PRIVATE d3d12 dxgi)
 if(MSVC)
     target_compile_options(RhiTextureTypesSmoke PRIVATE /utf-8)
 endif()
@@ -634,8 +702,10 @@ set_target_properties(RhiSamplerTypesSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME RhiSamplerTypesSmoke COMMAND RhiSamplerTypesSmoke)
 
-add_executable(RhiSamplerDx12Smoke RhiSamplerDx12Smoke.cpp)
+add_executable(RhiSamplerDx12Smoke RhiSamplerDx12Smoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/RHI/DX12/D3DDebugMessageCapture.cpp")
 target_include_directories(RhiSamplerDx12Smoke PRIVATE "${ENGINE_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Ext")
+target_compile_definitions(RhiSamplerDx12Smoke PRIVATE AILU_BUILD_DLL)
 target_link_libraries(RhiSamplerDx12Smoke PRIVATE d3d12 dxgi d3dcompiler)
 set_target_properties(RhiSamplerDx12Smoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
@@ -658,7 +728,8 @@ add_test(NAME RhiLegacyFormatSmoke COMMAND RhiLegacyFormatSmoke)
 add_executable(RhiFormatDx12Smoke RhiFormatDx12Smoke.cpp)
 ailu_configure_test_target(RhiFormatDx12Smoke)
 target_link_libraries(RhiFormatDx12Smoke PRIVATE d3d12 dxgi)
-foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke RhiBufferDx12Smoke RhiBufferLegacySmoke RhiViewDx12Smoke)
+foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke RhiBufferDx12Smoke RhiBufferLegacySmoke RhiViewDx12Smoke
+                    RhiPipelineNativeSmoke)
     add_custom_command(TARGET ${format_test} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${format_test}>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -720,6 +791,11 @@ ailu_configure_test_target(RayTraceGIPsoCacheGpuAcceptance)
 target_link_libraries(RayTraceGIPsoCacheGpuAcceptance PRIVATE Engine d3d12 dxgi)
 
 add_executable(ShaderCookSmoke ShaderCookSmoke.cpp)
+add_executable(RhiHistoricalShaderSmoke EXCLUDE_FROM_ALL RhiHistoricalShaderSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/ShaderArtifact.cpp")
+ailu_configure_test_target(RhiHistoricalShaderSmoke)
+target_link_libraries(RhiHistoricalShaderSmoke PRIVATE Engine)
+
 ailu_configure_test_target(ShaderCookSmoke)
 target_link_libraries(ShaderCookSmoke PRIVATE Engine)
 add_custom_command(TARGET ShaderCookSmoke POST_BUILD
@@ -801,10 +877,15 @@ endif()
 add_test(NAME PsoCompilerSmoke COMMAND PsoCompilerSmoke)
 
 set(AILU_TEST_TARGETS
+    D3DDebugMessageCaptureSmoke
+    RhiPipelineNativeSmoke
+    RhiPipelineTypesSmoke
+    RhiPipelineLegacySmoke
     RhiBindingTypesSmoke
     RhiViewTypesSmoke
     RhiViewDx12Smoke
     RhiTextureTypesSmoke
+    RhiTextureCreationLifetimeSmoke
     RhiBufferTypesSmoke
     RhiBufferDx12Smoke
     RhiBufferLegacySmoke
@@ -831,6 +912,7 @@ set(AILU_TEST_TARGETS
     ScriptRegression
     DynamicLibrarySmoke
     LogSmoke
+    ProfilerCapacitySmoke
     StringEncodingSmoke
     UnicodeTextSmoke
     AssetMigrationSmoke

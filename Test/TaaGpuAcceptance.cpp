@@ -352,6 +352,12 @@ public:
 
 int wmain(int argc, wchar_t **argv)
 {
+    WString engine_res_root;
+    if (argc >= 6 && WString(argv[argc - 2]) == L"--engine-res-root")
+    {
+        engine_res_root = argv[argc - 1];
+        argc -= 2;
+    }
     if (argc != 4 && argc != 5) return 2;
     const bool render_graph = argc == 5 && WString(argv[4]) == L"--rg";
     const bool control_mode = argc == 5 && WString(argv[4]) == L"--scene-controls";
@@ -388,6 +394,7 @@ int wmain(int argc, wchar_t **argv)
     AcceptanceApplication app;
     ApplicationInitContext init;
     init._project_file_path = argv[1]; init._enable_audio = false;
+    init._runtime_engine_root = engine_res_root;
     ApplicationDesc desc;
     desc._window_width = desc._gameview_width = 320;
     desc._window_height = desc._gameview_height = 180;
@@ -513,6 +520,15 @@ int wmain(int argc, wchar_t **argv)
         }
     }
     Scope<TaaAcceptanceFeature> feature;
+    if (cloud_mode)
+    {
+        // BeginFrame updates TimeMgr after _before_update; freeze shader time at the last point before RenderFrame instead.
+        app._prepare_render = []
+        {
+            TimeMgr::TickTimeSinceLoad = 0.f;
+            TimeMgr::s_delta_time = TimeMgr::s_smooth_delta_time = 1.f / 60.f;
+        };
+    }
     u32 frame = 0u;
     bool failed = false;
     app._before_update += [&]()

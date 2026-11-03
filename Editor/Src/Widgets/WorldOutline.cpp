@@ -280,6 +280,7 @@ namespace Ailu
         WorldOutline::WorldOutline() : DockWindow("WorldOutline")
         {
             _data_source = MakeScope<SceneTreeDataSource>();
+            _icon_atlases = {LoadEditorIconAtlas(), UI::LoadUIIconAtlas()};
             BuildUI();
             BindTreeEvents();
 
@@ -516,6 +517,7 @@ namespace Ailu
         void WorldOutline::Update(f32 dt)
         {
             DockWindow::Update(dt);
+            _content_widget->SetTextureCacheStaticImages(_icon_atlases);
             if (auto *theme = UIManager::Get() != nullptr ? UIManager::Get()->GetTheme() : nullptr;
                 theme != nullptr && theme->Revision() != _observed_theme_revision)
             {

@@ -243,7 +243,7 @@ namespace Ailu
         }
         void UIElement::Update(f32 dt)
         {
-            PROFILE_BLOCK_CPU("UIElement::Update")
+            //PROFILE_BLOCK_CPU("UIElement::Update")
             if (!_is_visible)
                 return;
             if (_parent == nullptr)

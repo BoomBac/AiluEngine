@@ -25,6 +25,7 @@
 
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 /* 模版说明
 0 = 天空，大气和体积云绘制时会与其进行相等判断
@@ -773,12 +774,26 @@ namespace Ailu::Render
         }
     }
 
+    u16 CubeMapGenPass::ResolveSourcePassIndex() const
+    {
+        if (!_is_procedural_source) return 0u;
+        auto *shader = _p_gen_material->GetActiveShader();
+        if (shader == nullptr || shader->PassCount() == 0u) throw std::invalid_argument("Cubemap source material has no shader pass");
+        const i16 named_pass = shader->FindPass("SkyAtmosphereCubemap");
+        const u16 pass_index = named_pass >= 0 ? static_cast<u16>(named_pass) : 0u;
+        const auto &depth = shader->PipelineDepthStencilState(pass_index);
+        if (depth._b_depth_write || depth._depth_test_func != ECompareFunc::kAlways || depth._b_front_stencil)
+            throw std::invalid_argument("Cubemap source requires a color-only pass: use SkyAtmosphereCubemap with ZTest Always, ZWrite Off and no stencil");
+        return pass_index;
+    }
+
     void Ailu::Render::CubeMapGenPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
         Texture *src_tex = _input_src ? _input_src : _src_cubemap.get();
         const bool source_uses_graph_handle = !_is_src_cubemap;
         if(!_is_src_cubemap)
         {
+            const u16 source_pass_index = ResolveSourcePassIndex();
             graph.AddPass("GenCubeMap",RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder) { 
                 _src_map_handle = builder.Import(_src_cubemap.get());
                 _src_map_handle = builder.WriteRange(_src_map_handle, EResourceUsage::kWriteRTV, 0, 1, 0, 6);
@@ -787,7 +802,7 @@ namespace Ailu::Render
                     builder.Read(rendering_data._rg_handles._sky_view_lut);
                     builder.Read(rendering_data._rg_handles._environment_transmittance_lut);
                 }
-            }, [this, src_tex](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data) {
+            }, [this, src_tex, source_pass_index](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data) {
                         //image tp cubemap
                 auto *dst_cubemap = graph.Resolve<RenderTexture>(_src_map_handle);
                 if (src_tex == nullptr || dst_cubemap == nullptr)
@@ -810,7 +825,7 @@ namespace Ailu::Render
                     cmd->SetRenderTarget(dst_cubemap, rt_index);
                     cmd->ClearRenderTarget(Colors::kBlack);
                     cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                    cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_gen_material, _per_obj_cb.get(), 0, 0, 1);
+                    cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
                 }
             });
         }
@@ -879,6 +894,7 @@ namespace Ailu::Render
     }
     void CubeMapGenPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
     {
+        const u16 source_pass_index = _is_src_cubemap ? 0u : ResolveSourcePassIndex();
         auto cmd = CommandBufferPool::Get("LightProbeGen");
         cmd->Clear();
         Texture *src_tex = _input_src ? _input_src : _src_cubemap.get();
@@ -902,7 +918,7 @@ namespace Ailu::Render
                 cmd->SetRenderTarget(_src_cubemap.get(), rt_index);
                 cmd->ClearRenderTarget(Colors::kBlack);
                 cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_gen_material, _per_obj_cb.get(), 0, 0, 1);
+                cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
             }
             context->ExecuteCommandBuffer(cmd);
             cmd->Clear();
@@ -1520,7 +1536,10 @@ namespace Ailu::Render
 
                     Matrix4x4f grid_plane_pos = GetGridPlaneMatrix(rendering_data);
                     SetGridPlaneAxisMode(mat_gird_plane, rendering_data);
-                    cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane, grid_plane_pos);
+                    const i16 grid_pass_index = is_2d_grid ? mat_gird_plane->GetActiveShader()->FindPass("plane_grid_2d") : 0;
+                    if (grid_pass_index < 0)
+                        throw std::invalid_argument("2D grid requires the color-only plane_grid_2d pass");
+                    cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane, grid_plane_pos, 0, static_cast<u16>(grid_pass_index), 1);
                     if (is_2d_grid)
                         cmd->SetRenderTarget(rendering_data.FinalColorHandle(), rendering_data.FinalDepthHandle());
                     u16 entity_index = 0;
@@ -1610,7 +1629,10 @@ namespace Ailu::Render
 
             Matrix4x4f grid_plane_pos = GetGridPlaneMatrix(rendering_data);
             SetGridPlaneAxisMode(mat_gird_plane, rendering_data);
-            cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane, grid_plane_pos);
+            const i16 grid_pass_index = is_2d_grid ? mat_gird_plane->GetActiveShader()->FindPass("plane_grid_2d") : 0;
+            if (grid_pass_index < 0)
+                throw std::invalid_argument("2D grid requires the color-only plane_grid_2d pass");
+            cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane, grid_plane_pos, 0, static_cast<u16>(grid_pass_index), 1);
             if (is_2d_grid)
                 cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
             u16 entity_index = 0;
@@ -1977,7 +1999,8 @@ namespace Ailu::Render
                       });
         graph.AddPass("DynamicMotion", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       {
-                            builder.Read(rendering_data._rg_handles._motion_vector_tex);
+                            // Preserve StaticMotion contents as an RTV load dependency; this pass never samples the motion target.
+                            builder.Read(rendering_data._rg_handles._motion_vector_tex, EResourceUsage::kWriteRTV);
                             builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                             rendering_data._rg_handles._motion_vector_tex = builder.Write(
                                 rendering_data._rg_handles._motion_vector_tex);
@@ -2101,9 +2124,10 @@ namespace Ailu::Render
                             {
                                 _hzb_gen->SetInt("NumMipLevels", first_dispatch_mip_num);
                                 _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 0);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, 1);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, 2);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, 3);
+                                // The shader skips unused outputs, but all reflected UAV slots still need valid views.
+                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(1u, mip - 1u));
+                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(2u, mip - 1u));
+                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(3u, mip - 1u));
                                 auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, w, h, 1);
                                 cmd->Dispatch(_hzb_gen.get(), _hzb_kernel, x, y);
                             }
@@ -2121,9 +2145,9 @@ namespace Ailu::Render
                                 auto *hzb_tex = graph.Resolve<Texture>(rendering_data._rg_handles._hzb);
                                 _hzb_gen->SetTexture(_hzb_kernel, "_DepthInput", hzb_tex, ECubemapFace::kUnknown, 3);
                                 _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 4);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, 5);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, 6);
-                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, 7);
+                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(5u, mip - 1u));
+                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(6u, mip - 1u));
+                                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(7u, mip - 1u));
                                 //u16 base_w = w, base_h = h;
                                 auto [base_w, base_h] = Texture::CalculateMipSize(w, h, 4);
                                 auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, base_w, base_h, 1);
@@ -2148,9 +2172,9 @@ namespace Ailu::Render
             {
                 _hzb_gen->SetInt("NumMipLevels", first_dispatch_mip_num);
                 _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_rt, ECubemapFace::kUnknown, 0);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_rt, ECubemapFace::kUnknown, 1);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_rt, ECubemapFace::kUnknown, 2);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_rt, ECubemapFace::kUnknown, 3);
+                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(1u, mip - 1u));
+                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(2u, mip - 1u));
+                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(3u, mip - 1u));
                 auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, w, h, 1);
                 cmd->Dispatch(_hzb_gen.get(), _hzb_kernel, x, y);
             }
@@ -2159,9 +2183,9 @@ namespace Ailu::Render
                 _hzb_gen->SetInt("NumMipLevels", second_dispatch_mip_num);
                 _hzb_gen->SetTexture(_hzb_kernel, "_DepthInput", hzb_rt, ECubemapFace::kUnknown, 3);
                 _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_rt, ECubemapFace::kUnknown, 4);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_rt, ECubemapFace::kUnknown, 5);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_rt, ECubemapFace::kUnknown, 6);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_rt, ECubemapFace::kUnknown, 7);
+                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(5u, mip - 1u));
+                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(6u, mip - 1u));
+                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(7u, mip - 1u));
                 //u16 base_w = w, base_h = h;
                 auto [base_w, base_h] = Texture::CalculateMipSize(w, h, 4);
                 auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, base_w, base_h, 1);

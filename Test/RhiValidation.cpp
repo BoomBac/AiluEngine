@@ -17,10 +17,12 @@
 #include "RhiPerformanceValidation.h"
 #include "RhiSubmissionStress.h"
 #include "RhiStateCorrectnessValidation.h"
+#include "RhiDxrSyncValidation.h"
 #include "RhiStateLifetimeValidation.h"
 #include "RhiStateOverlayValidation.h"
 #include "RhiCommandPacketValidation.h"
 #include "RhiLegacyFormatGpuValidation.h"
+#include "RhiHistoricalTextureValidation.h"
 #include "RhiTexturePoolValidation.h"
 #include "RhiTextureIntegrationValidation.h"
 #include "RhiTextureCpuValidation.h"
@@ -32,6 +34,13 @@
 #include "RhiBindingIntegrationValidation.h"
 #include "RhiBindingGraphicsUavValidation.h"
 #include "RhiBindingLibraryValidation.h"
+#include "RhiDeviceValidation.h"
+#include "RhiSkyCubemapValidation.h"
+#include "RhiColorOnlyValidation.h"
+#include "RhiCloudCompositeValidation.h"
+#include "RhiPixWindowValidation.h"
+#include "RhiRenderGraphValidation.h"
+#include "RhiBusinessBridgeValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -115,7 +124,9 @@ namespace
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
                         options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
                         options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP" || options._case == L"BIND-INTEGRATION" ||
-                        options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY",
+                        options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY" || options._case == L"DEVICE-INTEGRATION" ||
+                        options._case == L"SKY-CUBEMAP" || options._case == L"COLOR-ONLY" || options._case == L"PIX-MULTIWINDOW" ||
+                        options._case == L"RG-CONTRACT" || options._case == L"BUSINESS-BRIDGE" || options._case == L"RG-STATIC",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -127,7 +138,7 @@ namespace
         return options;
     }
 
-    // The context drains ID3D12InfoQueue every frame. A callback retains errors from the entire run, including teardown.
+    // A scoped capture preserves errors through frame drains and teardown on callback and polling runtimes.
     struct ValidationLog
     {
         std::atomic<u32> _errors{0u};
@@ -148,6 +159,7 @@ namespace
     public:
         using Application::BeginFrame;
         using Application::EndFrame;
+        using Application::OnEvent;
     };
 
     void WaitForCapture(ImageCaptureSessionId session)
@@ -302,7 +314,7 @@ int wmain(int argc, wchar_t **argv)
     std::ofstream(project) << R"({"_file_version":1,"_project_name":"RHI Validation","_project_guid":"68625c12-eec4-4afc-a5d3-5861b4c0b00b"})";
     std::ofstream(config) << R"({"None":0,"Default":1,"ShadowCaster":2,"All":4294967295,
         "isMultiThreadRender":false,"enable_graphics_job":false,"_enable_d3d12_debug_layer":true,
-        "_enable_rdc":false,"_enable_pix":false})";
+        "_enable_rdc":false,"_enable_pix":)" << (options._case == L"PIX-MULTIWINDOW" ? "true}" : "false}");
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     LogMgr::Init();
     pow2::Assert::SetLoggingHandler();
@@ -311,11 +323,13 @@ int wmain(int argc, wchar_t **argv)
     ValidationApplication app;
     ValidationLog validation;
     validation._stream.open(options._output / "debug_messages.log");
-    Microsoft::WRL::ComPtr<ID3D12InfoQueue1> info_queue;
-    DWORD callback_cookie = 0u;
-    bool initialized = false, callback_registered = false, failed = false, expected_failure = false;
+    std::unique_ptr<RHI::DX12::D3DDebugMessageCapture> message_capture;
+    bool initialized = false, callback_registered = false, complete_message_evidence = false, failed = false, expected_failure = false;
+    std::string message_transport = "unavailable";
     try
     {
+        if (options._case == L"PIX-MULTIWINDOW")
+            Require(PIXLoadLatestWinPixGpuCapturerLibrary() != nullptr, "PIX capturer unavailable before D3D12 debug initialization");
         Microsoft::WRL::ComPtr<ID3D12Debug> debug;
         Require(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))), "D3D12 debug layer unavailable");
         debug->EnableDebugLayer();
@@ -342,14 +356,19 @@ int wmain(int argc, wchar_t **argv)
         initialized = true;
         Profiler::Initialize();
         app.SetMultiThreadRendering(false);
-        auto *device = static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).GetDevice();
-        Require(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&info_queue))), "D3D12 validation callback unavailable");
+        auto &native = static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get());
+        Microsoft::WRL::ComPtr<ID3D12InfoQueue> info_queue;
+        Require(SUCCEEDED(native.GetDevice()->QueryInterface(IID_PPV_ARGS(&info_queue))), "D3D12 debug message queue unavailable");
         info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, false);
         info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, false);
-        Require(SUCCEEDED(info_queue->RegisterMessageCallback(ValidationLog::OnMessage, D3D12_MESSAGE_CALLBACK_FLAG_NONE, &validation, &callback_cookie)),
-                "D3D12 callback registration failed");
-        callback_registered = true;
-        if (options._case == L"TEXTURE-POOL") Tests::RunTexturePoolValidation(options._output);
+        message_capture = std::make_unique<RHI::DX12::D3DDebugMessageCapture>(
+                native.GetDevice(), native.DebugMessagePreservation(), ValidationLog::OnMessage, &validation);
+        callback_registered = message_capture->UsesCallback();
+        message_transport = message_capture->Transport();
+        if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
+        else if (options._case == L"RG-STATIC") Tests::RunRenderGraphStaticValidation(options._output, options._iterations);
+        else if (options._case == L"BUSINESS-BRIDGE") Tests::RunBusinessBridgeValidation(options._output);
+        else if (options._case == L"TEXTURE-POOL") Tests::RunTexturePoolValidation(options._output);
         else if (options._case == L"TEXTURE-CPU") Tests::RunTextureCpuValidation(options._output);
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);
         else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
@@ -360,14 +379,29 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"BIND-INTEGRATION") Tests::RunBindingIntegrationValidation(options._output);
         else if (options._case == L"BIND-GRAPHICS-UAV") Tests::RunBindingGraphicsUavValidation(options._output);
         else if (options._case == L"BIND-LIBRARY") Tests::RunBindingLibraryValidation(options._output);
-        else if (options._case == L"FORMAT-LEGACY") Tests::RunLegacyFormatGpu(options._output);
+        else if (options._case == L"DEVICE-INTEGRATION") Tests::RunDeviceValidation(app, options._output, options._iterations);
+        else if (options._case == L"PIX-MULTIWINDOW") Tests::RunPixWindowValidation(app, options._output);
+        else if (options._case == L"SKY-CUBEMAP") Tests::RunSkyCubemapValidation(app, options._output);
+        else if (options._case == L"COLOR-ONLY")
+        {
+            Tests::RunColorOnlyValidation(app, options._output);
+            Tests::RunCloudCompositeValidation(options._output);
+        }
+        else if (options._case == L"FORMAT-LEGACY")
+        {
+            Tests::RunLegacyFormatGpu(options._output);
+            Tests::RunHistoricalTextureValidation(options._output);
+        }
         else if (options._case == L"FRAME-POOL") Tests::RunFramePool(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-01")
             Tests::RunSubmissionBaseline(options._seed, options._iterations, options._output);
         else if (options._case == L"BASE-02" || options._case == L"BASE-03")
             Tests::RunStateBaseline(options._case == L"BASE-03", options._output);
         else if (options._case == L"STATE-CORRECTNESS")
+        {
             Tests::RunStateCorrectness(options._output);
+            Tests::RunDxrSyncValidation(options._output);
+        }
         else if (options._case == L"STATE-LIFETIME")
             Tests::RunStateLifetime(options._iterations, options._output);
         else if (options._case == L"STATE-NATIVE-CONTROL")
@@ -417,9 +451,16 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"CREATE-SCENES")
             Tests::CreatePerformanceScenes(options._output);
         else if (options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE")
+        {
+            // The per-frame probe owns the exclusive capture. Whole-process evidence remains incomplete after this handoff.
+            message_capture->Finish();
+            message_capture.reset();
+            callback_registered = false;
+            message_transport = "initialization_and_performance_frame_probe";
             Tests::RunComputePerformance(
                     options._seed, options._iterations, options._warmup, options._statistics, options._case == L"PERF-RESIZE", options._output,
                     [&] { app.BeginFrame(); }, [&] { app.EndFrame(); });
+        }
         else
             RunGraph(app, options);
     }
@@ -446,7 +487,16 @@ int wmain(int argc, wchar_t **argv)
         GraphicsContext::Get().WaitForGpu();
         app.Finalize();
     }
-    if (callback_registered) info_queue->UnregisterMessageCallback(callback_cookie);
+    if (message_capture)
+    {
+        try { message_capture->Finish(); complete_message_evidence = true; }
+        catch (const std::exception &error)
+        {
+            std::cerr << error.what() << '\n';
+            std::ofstream(options._output / "failure.txt") << error.what() << '\n';
+            failed = true;
+        }
+    }
     failed |= validation._errors.load() != 0u;
     std::string case_name;
     for (const auto character: options._case) case_name.push_back(static_cast<char>(character));
@@ -459,7 +509,10 @@ int wmain(int argc, wchar_t **argv)
                                                    << ",\"status\":\"" << status << "\",\"seed\":" << options._seed
                                                    << ",\"iterations\":" << options._iterations
                                                    << ",\"build_config\":\"Debug\",\"validation\":{\"debug_layer\":true,\"gpu_based_validation\":"
-                                                   << (options._gbv ? "true" : "false") << ",\"errors\":" << validation._errors.load() << "}}\n";
+                                                   << (options._gbv ? "true" : "false") << ",\"errors\":" << validation._errors.load()
+                                                   << ",\"complete_callback_evidence\":" << (callback_registered ? "true" : "false")
+                                                   << ",\"complete_message_evidence\":" << (complete_message_evidence ? "true" : "false")
+                                                   << ",\"message_transport\":\"" << message_transport << "\"}}\n";
     std::cout << "RhiValidation " << status << " errors=" << validation._errors.load() << '\n';
     return failed ? 1 : expected_failure ? 3 : 0;
 }

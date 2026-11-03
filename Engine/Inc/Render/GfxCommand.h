@@ -9,6 +9,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Array.h"
 #include "CoreType.h"
+#include "RHI/Types/CommandTypes.h"
 #include "GpuResource.h"
 #include "ImageCapture/ImageCaptureTypes.h"
 #include "MaterialDrawState.h"
@@ -150,6 +151,8 @@ namespace Ailu::Render
         GpuResourceHandle _res;
         EResourceState _state;
         u32 _sub_res;
+        RHI::ResourceAccessDesc _access;
+        bool _uses_access = false;
         CommandRequireResourceState() : _res{}, _state(EResourceState::kCommon), _sub_res(kTotalSubRes) {}
         CommandRequireResourceState(GpuResource *res, EResourceState state, u32 sub_res = kTotalSubRes)
             : _res(res != nullptr ? res->Handle() : GpuResourceHandle{}), _state(state), _sub_res(sub_res) {}

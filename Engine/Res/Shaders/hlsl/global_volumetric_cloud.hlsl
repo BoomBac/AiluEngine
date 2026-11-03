@@ -12,9 +12,9 @@
 //vert: FullscreenVSMain
 //pixel: BlitPSMain
 //Cull: Back
+//ZTest: Always
 //ZWrite: Off
 //Queue: Transparent
-//Stencil: {Ref:0,Comp:Equal,Pass:Keep}
 //Blend: One,Src
 //pass end::
 //info end

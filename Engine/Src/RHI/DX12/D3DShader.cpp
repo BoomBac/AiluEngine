@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "RHI/DX12/D3DStaticSamplers.h"
+#include "RHI/Types/PipelineDesc.h"
 //#include <atlcomcli.h>
 
 #include "Framework/Common/Log.h"
@@ -30,8 +31,15 @@ namespace Ailu::RHI::DX12
     {
         Render::PsoCompileFuture<ComPtr<ID3D12PipelineState>> QueueComputePso(
             D3DContext &context, ComPtr<ID3DBlob> bytecode, ComPtr<ID3D12RootSignature> signature,
-            Render::PsoKey key, WString source, String kernel, ShaderVariantHash variant)
+            Render::PsoKey key, WString source, String kernel, ShaderVariantHash variant,
+            const Render::ShaderReflectionResourceMap &bindings)
         {
+            const auto content = Render::HashPsoBytes({static_cast<const u8 *>(bytecode->GetBufferPointer()), bytecode->GetBufferSize()});
+            ComputePipelineDesc pipeline;
+            pipeline._shader = {EShaderStage::kCompute, content._low, content._high};
+            pipeline._layout = Render::BuildResourceBindingLayout(bindings);
+            if (const char *error = ValidatePipelineDesc(pipeline))
+                throw std::invalid_argument(String("Invalid compute pipeline: ") + error);
             ComPtr<ID3D12Device> device = context.GetDevice();
             auto *cache = context.GetPipelineCache();
             const bool asynchronous = context.IsAsyncPsoCompilationEnabled();
@@ -981,7 +989,7 @@ namespace Ailu::RHI::DX12
         for (const auto &dependency : artifact._dependencies)
             pass._source_files.insert(Render::NormalizeShaderDependencyPath(dependency._path));
         pass_variant._vertex_input_num = static_cast<u8>(artifact._vertex_input_layout.size());
-        pass_variant._pipeline_input_layout = VertexBufferLayout(artifact._vertex_input_layout);
+        pass_variant._pipeline_input_layout = VertexBufferLayout(artifact._vertex_input_layout, true);
         for (u32 index = 0u; index < artifact._vertex_input_layout.size() && index < RenderConstants::kMaxVertexAttrNum; ++index)
         {
             const auto &layout = artifact._vertex_input_layout[index];
@@ -1759,7 +1767,7 @@ namespace Ailu::RHI::DX12
         const auto compute_key = D3DPipelineCache::MakeComputeKey(artifact._root_signature_blob,
             artifact._compute_shader._byte_code, pso_desc.NodeMask, pso_desc.Flags);
         d3d_variant._pso_future = QueueComputePso(context, d3d_variant._p_blob, d3d_variant._p_sig,
-            compute_key, _src_file_path, _kernels[kernel_index]._name, variant_hash);
+            compute_key, _src_file_path, _kernels[kernel_index]._name, variant_hash, kernel_variant._bind_res_infos);
         _is_valid = true;
         d3d_variant._capture_recipe = [uri = ResolveComputeRecipeUri(_src_file_path, this), name = _kernels[kernel_index]._name,
             kernel_index, variant_hash, keywords = kernel_variant._active_keywords, artifact, compute_key]
@@ -1925,7 +1933,7 @@ namespace Ailu::RHI::DX12
                 std::memcpy(bytecode.data(), d3d_ele._p_blob->GetBufferPointer(), bytecode.size());
                 compute_key = D3DPipelineCache::MakeComputeKey(signature_bytes, bytecode, pso_desc.NodeMask, pso_desc.Flags);
                 d3d_ele._pso_future = QueueComputePso(static_cast<D3DContext &>(GraphicsContext::Get()),
-                    d3d_ele._p_blob, sig, compute_key, _src_file_path, _kernels[kernel_index]._name, variant_hash);
+                    d3d_ele._p_blob, sig, compute_key, _src_file_path, _kernels[kernel_index]._name, variant_hash, cs_ele._temp_bind_res_infos);
                 pso_succeeded = true;
             }
             if (pso_succeeded)

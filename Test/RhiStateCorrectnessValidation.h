@@ -1,4 +1,5 @@
 #pragma once
+#include "RhiAccessValidation.h"
 #include "RhiBaselineValidation.h"
 #include "RhiSubmissionStress.h"
 #include "RHI/DX12/D3DBuffer.h"
@@ -104,8 +105,8 @@ namespace Ailu::Tests
                 const auto &transition = barrier.Transition;
                 if (index < expected.size())
                     valid &= transition.pResource == resource.Get() && transition.Subresource == expected[index]._subresource &&
-                        transition.StateBefore == static_cast<D3D12_RESOURCE_STATES>(expected[index]._before) &&
-                        transition.StateAfter == static_cast<D3D12_RESOURCE_STATES>(expected[index]._after);
+                        transition.StateBefore == D3DConvertUtils::FromALResState(expected[index]._before) &&
+                        transition.StateAfter == D3DConvertUtils::FromALResState(expected[index]._after);
                 const u32 begin = transition.Subresource == kTotalSubRes ? 0u : transition.Subresource;
                 const u32 end = transition.Subresource == kTotalSubRes ? resource._subresource_count : begin + 1u;
                 RequirePool(end <= resource._subresource_count, "State oracle: out-of-range native barrier");
@@ -124,7 +125,7 @@ namespace Ailu::Tests
         queue.CommitFinalStates(cmd->StateTracker());
         valid &= EqualQueueStates(queue.States(), overlay_base.States());
         for (u32 index = 0u; index < resource._subresource_count; ++index)
-            valid &= physical[index] == static_cast<D3D12_RESOURCE_STATES>(GetSubresourceState(queue.States().at(resource._state_id), index));
+            valid &= physical[index] == D3DConvertUtils::FromALResState(GetSubresourceState(queue.States().at(resource._state_id), index));
         if (submit)
         {
             RequirePool(valid, "Refusing to submit barriers that failed the independent state oracle");
@@ -143,6 +144,7 @@ namespace Ailu::Tests
     // These probes replay emitted native barriers, never infer physical state from the tracker being tested.
     inline void RunStateCorrectness(const std::filesystem::path &directory)
     {
+        RunAccessValidation(directory);
         using namespace Render;
         using namespace RHI::DX12;
         auto *device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
@@ -185,7 +187,7 @@ namespace Ailu::Tests
                         actual = transition.StateAfter;
                     }
                 queue.CommitFinalStates(cmd->StateTracker());
-                valid &= static_cast<D3D12_RESOURCE_STATES>(queue.States().at(resource._state_id)._state) == actual;
+                valid &= D3DConvertUtils::FromALResState(queue.States().at(resource._state_id)._state) == actual;
                 // Logical GenericRead oracle: deliberately not submitted, so implicit buffer decay cannot mask a mismatch.
                 cmd->FinishValidationRecording();
                 prelude->FinishValidationRecording();
@@ -337,21 +339,6 @@ namespace Ailu::Tests
             RHICommandBufferPool::Release(recording);
         }
         {
-            // Acceleration structures keep their immutable creation state; equality must never introduce a transition.
-            D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
-            RequirePool(SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
-                options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "ST-AS requires a DXR-capable device");
-            auto acceleration = CreateBaselineResource(device, 207u, false, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-            auto &context = GraphicsContext::Get();
-            static_cast<D3DContext &>(context).SetExternalState(acceleration, S::kRaytracingAccelerationStructure);
-            D3DQueueResourceStateTracker queue;
-            queue.SetExternalState(acceleration, S::kRaytracingAccelerationStructure);
-            std::array<D3D12_RESOURCE_STATES, 4> physical;
-            physical.fill(D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-            check("ST-AS", CheckStateList("ST-AS", 0u, queue, acceleration, physical,
-                {{S::kRaytracingAccelerationStructure}, {S::kRaytracingAccelerationStructure}}, {}, {}, trace, true));
-        }
-        {
             D3DResourceStateTracker local;
             D3DQueueResourceStateTracker queue;
             local.RequireState({}, S::kCopyDest, kTotalSubRes);
@@ -368,7 +355,7 @@ namespace Ailu::Tests
             auto &context = GraphicsContext::Get();
             auto *window = Application::Get().GetWindowPtr();
             ResourceStateId previous{};
-            bool valid = S::kCommon == S::kPresent;
+            bool valid = S::kCommon != S::kPresent && D3DConvertUtils::FromALResState(S::kPresent) == D3D12_RESOURCE_STATE_COMMON;
             for (u32 iteration = 0u; iteration < 2u; ++iteration)
             {
                 auto recording = RHICommandBufferPool::Get("ST06 Present and resize");
@@ -405,6 +392,22 @@ namespace Ailu::Tests
             check("ST08", true);
         }
         RequirePool(passed, "State correctness oracle failed; see state-cases.csv and ordered-barriers.csv");
+        {
+            // Keep the DXR gate strict, after independent supported probes so missing hardware does not hide their evidence.
+            D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
+            RequirePool(SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
+                options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED, "ST-AS requires a DXR-capable device");
+            auto acceleration = CreateBaselineResource(device, 207u, false, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+            auto &context = GraphicsContext::Get();
+            static_cast<D3DContext &>(context).SetExternalState(acceleration, S::kRaytracingAccelerationStructure);
+            D3DQueueResourceStateTracker queue;
+            queue.SetExternalState(acceleration, S::kRaytracingAccelerationStructure);
+            std::array<D3D12_RESOURCE_STATES, 4> physical;
+            physical.fill(D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+            check("ST-AS", CheckStateList("ST-AS", 0u, queue, acceleration, physical,
+                {{S::kRaytracingAccelerationStructure}, {S::kRaytracingAccelerationStructure}}, {}, {}, trace, true));
+            RequirePool(passed, "Acceleration structure state oracle failed");
+        }
     }
 #endif
 }

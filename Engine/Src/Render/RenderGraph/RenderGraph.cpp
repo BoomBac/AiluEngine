@@ -420,10 +420,6 @@ namespace Ailu
                 return it->second;
 
             const RGHandle handle(s_next_handle_id++);
-            auto [imported_it, inserted] = _imported_resource_handles.emplace(external, handle);
-            if (!inserted)
-                return imported_it->second;
-
             const auto update_external_metadata = [&](ResourceNode &node)
             {
                 node._extern_raw_res = external;
@@ -437,39 +433,36 @@ namespace Ailu
 
                 if (auto *texture = dynamic_cast<Texture *>(external); texture != nullptr)
                 {
-                    node._mip_count = std::max<u32>(1u, texture->MipmapLevel());
-                    switch (texture->Dimension())
-                    {
-                    case ETextureDimension::kCube:
-                        node._array_slice_count = 6u;
-                        break;
-                    case ETextureDimension::kCubeArray:
-                        if (auto *render_texture = dynamic_cast<RenderTexture *>(texture); render_texture != nullptr)
-                            node._array_slice_count = std::max<u32>(1u, render_texture->ArraySlice()) * 6u;
-                        break;
-                    case ETextureDimension::kTex2DArray:
-                        if (auto *render_texture = dynamic_cast<RenderTexture *>(texture); render_texture != nullptr)
-                            node._array_slice_count = std::max<u32>(1u, render_texture->ArraySlice());
-                        break;
-                    default:
-                        break;
-                    }
-
-                    switch (texture->PixelFormat())
-                    {
-                    case EALGFormat::kALGFormatD16_UNORM:
-                    case EALGFormat::kALGFormatD24S8_UINT:
-                    case EALGFormat::kALGFormatD32_FLOAT:
-                    case EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT:
-                        node._is_depth_resource = true;
-                        break;
-                    default:
-                        break;
-                    }
+                    const auto physical = texture->GetPhysicalTextureDesc();
+                    node._mip_count = physical._mip_levels;
+                    // W slices of a 3D mip are not array subresources.
+                    node._array_slice_count = physical._array_layers;
+                    node._is_depth_resource = RHI::HasAnyFlags(RHI::GetFormatInfo(physical._format)._aspects, RHI::EFormatAspect::kDepth);
+                    auto &desc = node._tex_desc;
+                    desc._width = physical._extent._width;
+                    desc._height = physical._extent._height;
+                    desc._depth = static_cast<u16>(physical._extent._depth);
+                    desc._mip_num = static_cast<u16>(physical._mip_levels);
+                    desc._array_size = static_cast<u16>(physical._cube_compatible ? physical._array_layers / 6u : physical._array_layers);
+                    if (RHI::FromPixelFormat(physical._format, desc._format) != RHI::EFormatStatus::kSuccess)
+                        throw std::invalid_argument("Imported texture format cannot be represented by the legacy RenderGraph description");
+                    desc._dimension = physical._dimension == RHI::ETextureDimension::k3D ? ETextureDimension::kTex3D :
+                        physical._cube_compatible ? (physical._array_layers == 6u ? ETextureDimension::kCube : ETextureDimension::kCubeArray) :
+                        (physical._array_layers > 1u ? ETextureDimension::kTex2DArray : ETextureDimension::kTex2D);
+                    desc._is_color_target = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kColorAttachment);
+                    desc._is_depth_target = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kDepthStencilAttachment);
+                    desc._is_random_access = RHI::HasAnyFlags(physical._usage, RHI::ETextureUsage::kStorage);
+                    desc._is_linear = !RHI::GetFormatInfo(physical._format)._is_srgb;
+                    desc._fixed_size = true;
+                    node._is_render_output = desc._is_color_target || desc._is_depth_target;
                 }
             };
             ResourceNode node(external->Name());
             update_external_metadata(node);
+            // Validate/convert metadata before publishing a handle; exceptions must not leave an import without its resource node.
+            auto [imported_it, inserted] = _imported_resource_handles.emplace(external, handle);
+            if (!inserted)
+                return imported_it->second;
             node._handle_ptr = &imported_it->second;
             ResetResourceNodeVersions(node);
             _external_resources[handle._id] = node;
@@ -478,20 +471,12 @@ namespace Ailu
 
         GpuResource* RenderGraph::Export(RGHandle handle)
         {
-            GpuResource *out_res{nullptr};
-            if (auto it = _external_resources.find(handle._id); it != _external_resources.end())
-                return it->second._extern_raw_res;
-            if (auto it = _transient_resources.find(handle._id); it != _transient_resources.end())
-            {
-                out_res = it->second._is_tex ? (GpuResource*)CreatePhysicsTexture(handle) : CreatePhysicsBuffer(handle);
-                it->second._is_transient = false;
-                it->second._is_external = true;
-                auto &&old_handle = std::move(_transient_resources[handle._id]);
-                _external_resources[handle._id] = old_handle;
-                _transient_resources.erase(it);
-                return out_res;
-            }
-            return out_res;
+            auto *node = GetResourceNode(handle);
+            if (node == nullptr || handle._version >= node->_versions.size())
+                return nullptr;
+            if (node->_is_transient)
+                CreatePhysicalResources(handle);
+            return node->GetResource();
         }
 
         RGHandle RenderGraph::GetTexture(const String &name)
@@ -652,7 +637,8 @@ namespace Ailu
             const auto validate_access_pair = [&](const RenderPass *pass, const ResourceAccessRecord &lhs,
                                                   const ResourceAccessRecord &rhs)
             {
-                if (lhs._handle._id != rhs._handle._id || lhs._handle._version != rhs._handle._version ||
+                // Versions share one physical allocation; overlapping incompatible states are illegal even across logical versions.
+                if (lhs._handle._id != rhs._handle._id ||
                     !ranges_overlap(lhs._access, rhs._access))
                     return;
 
@@ -725,9 +711,7 @@ namespace Ailu
                     return;
                 }
 
-                const bool is_depth_access = node->_is_tex &&
-                    (node->_is_depth_resource || HasUsage(access._usage, EResourceUsage::kDSV));
-                if (is_depth_access || access._all_sub_resources || !node->_is_tex)
+                if (access._all_sub_resources || !node->_is_tex)
                 {
                     compiled_pass._resource_usages.push_back({handle, required_state, kTotalSubRes});
                     return;
@@ -735,14 +719,21 @@ namespace Ailu
 
                 const u32 mip_count = std::max<u32>(1u, access._mip_count);
                 const u32 slice_count = std::max<u32>(1u, access._array_slice_count);
-                for (u32 slice = 0u; slice < slice_count; ++slice)
+                RHI::EPixelFormat format = RHI::EPixelFormat::kUnknown;
+                RHI::ToPixelFormat(node->_tex_desc._format, format);
+                // This compatibility range addresses both depth/stencil aspects, but only the declared mips and layers.
+                const u32 plane_count = RHI::HasAnyFlags(RHI::GetFormatInfo(format)._aspects, RHI::EFormatAspect::kStencil) ? 2u : 1u;
+                for (u32 plane = 0; plane < plane_count; ++plane)
                 {
-                    const u32 array_slice = access._array_slice + slice;
-                    for (u32 mip = 0u; mip < mip_count; ++mip)
+                    for (u32 slice = 0u; slice < slice_count; ++slice)
                     {
-                        const u32 mip_level = access._mip_level + mip;
-                        compiled_pass._resource_usages.push_back(
-                            {handle, required_state, array_slice * node->_mip_count + mip_level});
+                        const u32 array_slice = access._array_slice + slice;
+                        for (u32 mip = 0u; mip < mip_count; ++mip)
+                        {
+                            const u32 mip_level = access._mip_level + mip;
+                            const u32 subresource = plane * node->_array_slice_count * node->_mip_count + array_slice * node->_mip_count + mip_level;
+                            compiled_pass._resource_usages.push_back({handle, required_state, subresource});
+                        }
                     }
                 }
             };
@@ -990,7 +981,15 @@ namespace Ailu
         TextureDesc RenderGraph::GetTextureDesc(RGHandle handle) const
         {
             if (auto *node = const_cast<RenderGraph *>(this)->GetResourceNode(handle); node != nullptr && node->_is_tex)
+            {
+                if (node->_is_external)
+                {
+                    const auto physical = static_cast<Texture *>(node->_extern_raw_res)->GetPhysicalTextureDesc();
+                    if (physical._dimension == RHI::ETextureDimension::k1D || physical._sample_count != 1)
+                        throw std::invalid_argument("The legacy RenderGraph TextureDesc cannot represent physical 1D or multisampled textures");
+                }
                 return node->_tex_desc;
+            }
             return TextureDesc{};
         }
 

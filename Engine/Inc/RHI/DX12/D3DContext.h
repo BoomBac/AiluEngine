@@ -22,9 +22,14 @@
 
 #include "Render/RenderConstants.h"
 #include "Render/GraphicsContext.h"
+#include "RHI/Device.h"
+#include "RHI/Queue.h"
+#include "RHI/Swapchain.h"
+#include "Render/GraphicsServices.h"
 #include "Render/GfxCommand.h"
 #include "D3DResource.h"
 #include "RHI/DX12/D3DFormat.h"
+#include "RHI/DX12/D3DDebugMessageCapture.h"
 #include "RHI/DX12/FsrRuntime.h"
 #include "RHI/DX12/StreamlineRuntime.h"
 #include "RHI/DX12/D3DPipelineCache.h"
@@ -159,10 +164,18 @@ namespace Ailu::RHI::DX12
     class D3DContext : public Render::GraphicsContext
     {
         friend class D3DCommandBuffer;
+        friend class RHI::RHIDevice;
+        friend class RHI::RHIQueue;
+        friend class RHI::RHISwapchain;
+        friend class Render::GraphicsServices;
     public:
         D3DContext();
         ~D3DContext();
         void Init() final;
+        RHIDevice &Device() final { return _device_service; }
+        RHIQueue &Queue() final { return _queue_service; }
+        RHISwapchain &Swapchains() final { return _swapchain_service; }
+        Render::GraphicsServices &Services() final { return _graphics_services; }
             u32 GetSamplerIndex(const Render::SamplerDesc &desc) override { return D3DDescriptorMgr::Get().GetSamplerIndex(desc); }
             SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) override { return D3DDescriptorMgr::Get().GetOrCreateSampler(desc); }
             const SamplerCapabilities &GetSamplerCapabilities() const override { return D3DDescriptorMgr::Get().GetSamplerCapabilities(); }
@@ -183,11 +196,11 @@ namespace Ailu::RHI::DX12
         /// @brief 在帧边界（无命令缓冲在录制）应用待处理的交换链 resize 请求
         void ApplyPendingSwapChainResizes() final;
         virtual u64 GetFrameCount() const final { return _frame_count.load(std::memory_order_acquire); };
-        IGPUTimer* GetTimer() final { return _p_gpu_timer.get(); }
+        IGPUTimer* GetTimer() final { return _graphics_services.Timer(); }
         void TryReleaseUnusedResources() final;
-        f32 TotalGPUMemeryUsage() final;
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
+        D3DDebugMessagePreservation DebugMessagePreservation() const { return _debug_message_preservation; }
         D3DFormatCapabilitiesCache &FormatCapabilities() { return _format_capabilities; }
 #if defined(_DEBUG)
         // Exclusive Debug fixtures may gate this queue with a fence; ordinary submissions still use the context.
@@ -260,9 +273,9 @@ namespace Ailu::RHI::DX12
         void CreateResource(GpuResource* res,UploadParams* params) final;
         void ProcessGpuCommand(GfxCommand * cmd,RHICommandBuffer* cmd_buffer) final;
         void SubmitGpuCommandSync(GfxCommand * cmd) final;
-        void CompileShaderAsync(Shader* shader) final {_cmd_worker->SubmitUpdateShader(shader);};
-        void CompileShaderAsync(Render::ComputeShader* shader) {_cmd_worker->SubmitUpdateShader(shader);};
-        void CompileShaderAsync(Render::RayTracingShader* shader) final {_cmd_worker->SubmitUpdateShader(shader);};
+        void CompileShaderAsync(Shader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
+        void CompileShaderAsync(Render::ComputeShader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
+        void CompileShaderAsync(Render::RayTracingShader *shader) final { _graphics_services.CompileShaderAsync(*shader); }
         const u32 CurBackbufIndex() const;
         void ExecuteCommandBuffer(Ref<CommandBuffer>& cmd) final;
         void ExecuteCommandBufferSync(Ref<CommandBuffer> &cmd) final;
@@ -278,6 +291,19 @@ namespace Ailu::RHI::DX12
         void ReportDeviceRemoved(HRESULT operation_hr, const char *operation);
         static void ReportLiveObjects();
     private:
+        u64 SubmitCommandBuffersImpl(std::span<RHICommandBuffer *const> cmds);
+        void WaitForGpuImpl();
+        void WaitForFenceImpl(u64 fence_value);
+        void RegisterWindowImpl(Window *window);
+        void UnregisterWindowImpl(Window *window);
+        void RequestResizeImpl(void *window_handle, u32 width, u32 height);
+        void ApplyPendingResizesImpl();
+        void PresentFrameImpl();
+        void RequestCaptureImpl();
+        void RequestPixCaptureImpl(bool open_ui);
+        void RequestRenderDocCaptureImpl();
+        void RequireActiveDevice() const;
+        Ref<Render::Texture> BackbufferImpl(Window &window) const;
         void Destroy();
         void SyncGpuResourcesForImmediateRecording();
         void LoadPipeline();
@@ -295,6 +321,11 @@ namespace Ailu::RHI::DX12
     private:
         struct RenderWindowCtx;
     private:
+        RHIDevice _device_service{*this};
+        RHIQueue _queue_service{*this};
+        RHISwapchain _swapchain_service{*this};
+        Render::GraphicsServices _graphics_services{*this};
+        DeviceCaps _device_capabilities;
         inline static const u32 kResourceCleanupIntervalTick = 8000u;
         //1600 * 900 * 4 * 20
         inline static constexpr u64 kMaxRenderTextureMemorySize = 115200000u;
@@ -307,6 +338,7 @@ namespace Ailu::RHI::DX12
         // Pipeline objects.
         ComPtr<ID3D12Device5> m_device;
         D3DFormatCapabilitiesCache _format_capabilities;
+        D3DDebugMessagePreservation _debug_message_preservation = std::make_shared<std::atomic_bool>(false);
         Scope<D3DPipelineCache> _pipeline_cache;
         Scope<Render::PsoCompiler> _pso_compiler;
         ComPtr<ID3D12CommandQueue> m_commandQueue;

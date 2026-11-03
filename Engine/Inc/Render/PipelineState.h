@@ -10,6 +10,7 @@
 #include "CoreType.h"
 #include "RHI/Types/Sampler.h"
 #include <mutex>
+#include <stdexcept>
 
 
 namespace Ailu
@@ -283,7 +284,7 @@ namespace Ailu
         public:
             VertexBufferLayout() { _hash = _s_hash_obj.GenHash(*this); }
             VertexBufferLayout(const std::initializer_list<VertexBufferLayoutDesc> &desc_list);
-            VertexBufferLayout(const Vector<VertexBufferLayoutDesc> &desc_list);
+            VertexBufferLayout(const Vector<VertexBufferLayoutDesc> &desc_list, bool absolute_offsets = false);
             inline const u8 GetStreamCount() const { return _stream_count; }
             inline const std::vector<VertexBufferLayoutDesc> &GetBufferDesc() const { return _buffer_descs; }
             inline const u8 GetDescCount() const { return static_cast<u8>(_buffer_descs.size()); };
@@ -318,19 +319,21 @@ namespace Ailu
             }
 
         private:
-            void CalculateSizeAndStride()
+            void CalculateSizeAndStride(bool absolute_offsets = false)
             {
-                u8 offset[kMaxStreamCount] = {};
+                u32 offset[kMaxStreamCount] = {};
                 for (auto &desc: _buffer_descs)
                 {
                     if (desc.Stream >= kMaxStreamCount)
-                    {
-                        AL_ASSERT_MSG(false, "Stream count must less than kMaxStreamCount");
-                        return;
-                    }
-                    desc.Offset += offset[std::min<u8>(desc.Stream, kMaxStreamCount)];
+                        throw std::invalid_argument("Vertex input stream exceeds the legacy stream limit");
+                    const u32 attribute_offset = desc.Offset + (absolute_offsets ? 0u : offset[desc.Stream]);
+                    const u32 stride = absolute_offsets ? std::max<u32>(_stride[desc.Stream], attribute_offset + desc.Size) :
+                                                         static_cast<u32>(_stride[desc.Stream]) + desc.Size;
+                    if (attribute_offset > UINT8_MAX || stride > UINT8_MAX || attribute_offset + desc.Size > UINT8_MAX)
+                        throw std::invalid_argument("Vertex input offset or stride exceeds the legacy 255-byte limit");
+                    desc.Offset = static_cast<u8>(attribute_offset);
                     offset[desc.Stream] += desc.Size;
-                    _stride[desc.Stream] += desc.Size;
+                    _stride[desc.Stream] = static_cast<u8>(stride);
                 }
                 for (size_t i = 0; i < kMaxStreamCount; i++) { if (_stride[i] != 0) ++_stream_count; }
             }

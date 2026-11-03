@@ -119,6 +119,40 @@ namespace Ailu
         {
             {
                 AutomationMethodDesc desc;
+                desc._name = "render.capture_gpu";
+                desc._description = "Request a native GPU capture through the legacy GraphicsContext facade; this does not confirm file completion.";
+                desc._permission = EAutomationPermission::kExternalEffect;
+                desc._input_schema.AddParam("backend", "pix or renderdoc; the selected capturer must be loaded before device creation.",
+                                            EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("open_ui", "Open PIX UI after capture (default false). The legacy RenderDoc entry always opens its UI.",
+                                            EAutomationValueType::kBool);
+                registry.Register("render.capture_gpu", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const auto backend_it = arguments.find("backend");
+                        if (backend_it == arguments.end() || !backend_it->second.IsString())
+                            return AutomationResult::Fail(AutomationError::Make(AutomationErrors::kInvalidArgument, "backend must be pix or renderdoc"));
+                        const String backend = backend_it->second.AsString();
+                        if (backend != "pix" && backend != "renderdoc")
+                            return AutomationResult::Fail(AutomationError::Make(AutomationErrors::kInvalidArgument, "backend must be pix or renderdoc"));
+                        const auto ui_it = arguments.find("open_ui");
+                        if (ui_it != arguments.end() && !ui_it->second.IsBool())
+                            return AutomationResult::Fail(AutomationError::Make(AutomationErrors::kInvalidArgument, "open_ui must be boolean"));
+                        const bool open_ui = ui_it != arguments.end() && ui_it->second.AsBool();
+                        if (g_pGfxContext == nullptr)
+                            return AutomationResult::Fail(AutomationError::Make(AutomationErrors::kCommandFailed, "graphics context is unavailable"));
+                        if (backend == "pix")
+                            GraphicsContext::Get().TakePixCapture(open_ui);
+                        else
+                            GraphicsContext::Get().TakeRenderDocCapture();
+                        return AutomationResult::Ok(AutomationValue(AutomationObject{
+                            {"state", AutomationValue("requested")}, {"backend", AutomationValue(backend)},
+                            {"open_ui", AutomationValue(backend == "renderdoc" || open_ui)},
+                            {"entry", AutomationValue("GraphicsContext legacy facade")}}));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
                 desc._name = "render.capture_window";
                 desc._description = "Capture the main window after native UI composition, including dock panels.";
                 desc._permission = EAutomationPermission::kExternalEffect;
@@ -286,6 +320,22 @@ namespace Ailu
                             {"draw_instanced_primitive_count", counter(ds.DrawInstancedPrimitiveCount)},
                             {"draw_non_contiguous_batch_count", counter(ds.DrawNonContiguousBatchCount)},
                             {"pipeline_resource_override_count", counter(ds.PipelineResourceOverrideCount)},
+                            {"pipeline_resource_submit_count", counter(ds.PipelineResourceSubmitCount)},
+                            {"actual_root_slot_bind_count", counter(ds.ActualRootSlotBindCount)},
+                            {"skipped_root_slot_bind_count", counter(ds.SkippedRootSlotBindCount)},
+                            {"command_group_count", counter(ds.CommandGroupCount)},
+                            {"command_list_count", counter(ds.CommandListCount)},
+                            {"command_recording_total_ms", AutomationValue(static_cast<double>(ds.CommandRecordingTimeMs))},
+                            {"record_batch_count", counter(ds._record_batch_count)},
+                            {"record_batch_total_ms", AutomationValue(static_cast<double>(ds._record_batch_time_ms))},
+                            {"record_batch_max_ms", AutomationValue(static_cast<double>(ds._record_batch_max_ms))},
+                            {"record_batch_queue_total_ms", AutomationValue(static_cast<double>(ds._record_batch_queue_ms))},
+                            {"record_batch_queue_max_ms", AutomationValue(static_cast<double>(ds._record_batch_queue_max_ms))},
+                            {"record_join_count", counter(ds._record_join_count)},
+                            {"record_wait_ms", AutomationValue(static_cast<double>(ds._record_wait_ms))},
+                            {"record_wait_help_ms", AutomationValue(static_cast<double>(ds._record_wait_help_ms))},
+                            {"record_wait_help_job_count", counter(ds._record_wait_help_job_count)},
+                            {"record_wait_yield_count", counter(ds._record_wait_yield_count)},
                             {"gpu_resource_resolve_count", counter(gpu_resolve._total_resolve_count)},
                             {"gpu_resource_resolve_invalid_count", counter(gpu_resolve._invalid_handle_resolve_count)},
                             {"gpu_resource_resolve_locked_count", counter(gpu_resolve._locked_resolve_count)},
@@ -564,7 +614,7 @@ namespace Ailu
                 desc._input_schema.AddParam("enable_environment_nee", "Use Environment NEE/MIS; false selects the BSDF-only baseline.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("debug_target", "0 final, 1 raw, 2 prev, 3 curr, 4 validity, 5 length.",
                                             EAutomationValueType::kInteger);
-                desc._input_schema.AddParam("output_size", "SceneView render dimensions [width,height], each 16 to 4095.", EAutomationValueType::kVector);
+                desc._input_schema.AddParam("output_size", "SceneView render dimensions [width,height], each 8 to 4095.", EAutomationValueType::kVector);
                 registry.Register("render.path_tracer_settings", std::move(desc), [](EditorAutomationContext &, const AutomationObject &arguments)
                 {
                     auto *pipeline = RenderPipeline::Instance();
@@ -599,9 +649,9 @@ namespace Ailu
                                                           "output_size must be [width,height]");
                         const auto &values = it->second.AsArray();
                         for (const auto &value : values)
-                            if (!value.IsInt() || value.AsInt() < 16 || value.AsInt() > 4095)
+                            if (!value.IsInt() || value.AsInt() < 8 || value.AsInt() > 4095)
                                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                                          "output dimensions must be integers from 16 to 4095");
+                                                          "output dimensions must be integers from 8 to 4095");
                         output_size = {static_cast<u32>(values[0].AsInt()), static_cast<u32>(values[1].AsInt())};
                     }
                     const bool hardware_supported = GraphicsContext::Get().IsHardwareRayTracingSupported();

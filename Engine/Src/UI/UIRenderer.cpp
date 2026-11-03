@@ -14,6 +14,7 @@
 #include <Framework/Common/ResourceMgr.h>
 #include "Render/Shader.h"
 #include "Render/GraphicsContext.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -179,7 +180,6 @@ namespace Ailu
             visible_widgets.reserve(widgets.size());
             for (auto &widget: widgets)
             {
-                PROFILE_BLOCK_CPU("UIRenderer::VisibleWidgetCollect")
                 auto *canvas = widget.get();
                 if (canvas->_visibility == EVisibility::kVisible)
                     visible_widgets.push_back(canvas);
@@ -237,13 +237,11 @@ namespace Ailu
                 }
                 canvas->_is_update_dirty = false;
                 ++_stats._ui_widget_update_executed_count;
-                PROFILE_BLOCK_CPU("UIRenderer::WidgetPreUpdate")
                 canvas->PreUpdate(dt);
                 widgets_to_update.push_back(canvas);
             }
             for (auto *canvas: widgets_to_update)
             {
-                PROFILE_BLOCK_CPU("UIRenderer::WidgetUpdate")
                 SetCurrentContentScale(canvas->ContentScale());
                 canvas->Update(dt);
             }
@@ -253,14 +251,12 @@ namespace Ailu
             visible_widgets.reserve(widgets.size());
             for (auto &widget: widgets)
             {
-                PROFILE_BLOCK_CPU("UIRenderer::VisibleWidgetCollect")
                 auto *canvas = widget.get();
                 if (canvas->_visibility == EVisibility::kVisible)
                     visible_widgets.push_back(canvas);
             }
             for (auto *canvas: visible_widgets)
             {
-                PROFILE_BLOCK_CPU("UIRenderer::LateWidgetUpdate")
                 if (std::find(updated_widgets.begin(), updated_widgets.end(), canvas) != updated_widgets.end())
                     continue;
                 updated_widgets.push_back(canvas);
@@ -296,7 +292,6 @@ namespace Ailu
 
                 if (canvas->IsPaintCacheDirty(_frame_index) || !entry->_cache_built)
                 {
-                    PROFILE_BLOCK_CPU("UIRenderer::WidgetPaintBuild")
                     for (auto *block: cpu_blocks)
                     {
                         if (block != nullptr)
@@ -334,7 +329,6 @@ namespace Ailu
                         DrawDirtyStateOverlay(canvas->Root());
                     ++_stats._ui_cache_hit_count;
                 }
-                PROFILE_BLOCK_CPU("UIRenderer::WidgetSync")
                 SyncWidgetFrameBlocks(canvas);
                 auto &blocks = GetWidgetFrameBlocks(canvas);
                 bool has_nodes = false;
@@ -395,8 +389,9 @@ namespace Ailu
                                 (node._main_tex != nullptr && !node._main_tex->IsReady()) ||
                                 (node._mat != _default_material.get() && node._mat->GetActiveShader() != _text_block->_mat->GetActiveShader()) ||
                                 (node._mat == _default_material.get() && node._main_tex != nullptr &&
-                                    node._main_tex != Texture::s_p_default_white && node._main_tex != canvas->_texture_cache_static_image.get() &&
-                                    !canvas->_has_texture_cache_image_revision))
+                                    node._main_tex != Texture::s_p_default_white && !canvas->_has_texture_cache_image_revision &&
+                                    std::none_of(canvas->_texture_cache_static_images.begin(), canvas->_texture_cache_static_images.end(),
+                                        [&](const auto &texture) { return texture.get() == node._main_tex; })))
                                 is_texture_cache_supported = false;
                         }
                     }
@@ -1372,7 +1367,6 @@ namespace Ailu
 
         void UIRenderer::SubmitBlock(DrawerBlock *b, CommandBuffer *cmd,RenderTexture* color,RenderTexture* depth, Vector2f origin, bool use_cache_materials)
         {
-            PROFILE_BLOCK_CPU("UIRenderer::SubmitBlock")
             if (color == nullptr)
                 return;
             if (b == nullptr || b->_nodes.empty())

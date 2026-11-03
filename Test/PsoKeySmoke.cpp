@@ -33,10 +33,14 @@ int main(int argc, char **argv)
         GraphicsPsoKeyDesc decoded;
         Require(DeserializeCanonicalGraphicsPsoKeyDesc(bytes, decoded), "Canonical descriptor decode");
         Require(SerializeCanonicalGraphicsPsoKeyDesc(decoded) == bytes, "Canonical descriptor decode roundtrip");
-        Require(bytes[0] == 1 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 1,
+        auto old_schema_bytes = bytes;
+        old_schema_bytes[0] = 1u;
+        Require(!DeserializeCanonicalGraphicsPsoKeyDesc(old_schema_bytes, decoded), "Schema 1 canonical keys must be rejected");
+        Require(bytes[0] == 2 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 1,
                 "Fixed little-endian schema/backend prefix");
+        // Independently calculated by ReferenceRhiPsoSchema.py, including its schema 1 compatibility oracle.
         const std::string golden_bytes =
-            "010000000100000000000000000000000000000000000000010000000000000000000000000000000000000000000000"
+            "020000000100000000000000000000000000000000000000010000000000000000000000000000000000000000000000"
             "000000000000000000000000000000000000000000000000000000000000000000000000000000000100000008000000"
             "504f534954494f4e00000000060000000000000000000000000000000000000000000000020000000100000001000000"
             "020000000100000001000000050000000f0000020000000100000001000000020000000100000001000000050000000f"
@@ -54,8 +58,8 @@ int main(int argc, char **argv)
             actual_bytes += kHex[byte >> 4];
             actual_bytes += kHex[byte & 15];
         }
-        Require(actual_bytes == golden_bytes, "Schema 1 canonical byte golden");
-        Require(key == PsoKey{0xb44f5bc44077d482ull, 0x612b79e2b981d16eull}, "Schema 1 key golden");
+        Require(actual_bytes == golden_bytes, "Schema 2 canonical byte golden");
+        Require(key == PsoKey{0x4edffa7dd5576ea9ull, 0xd4619d8efa07f1a3ull}, "Schema 2 key golden");
         const auto mutate = [&](const std::function<void(GraphicsPsoKeyDesc &)> &change)
         {
             auto changed = base;

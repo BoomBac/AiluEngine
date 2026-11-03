@@ -960,6 +960,16 @@ namespace Ailu::Render
             cmd->_sub_res = sub_res;
             _commands.emplace_back(cmd);
         }
+        void RequireAccess(GpuResource *res, const RHI::ResourceAccessDesc &access)
+        {
+            if (!res) throw std::invalid_argument("Resource access requires a resource");
+            if (const auto *error = RHI::ValidateAccess(access)) throw std::invalid_argument(error);
+            auto *cmd = CommandPool::Get().Alloc<CommandRequireResourceState>();
+            cmd->_res = GetResourceHandle(res);
+            cmd->_access = access;
+            cmd->_uses_access = true;
+            _commands.emplace_back(cmd);
+        }
 
         void UavBarrier(GpuResource *res)
         {
@@ -1400,6 +1410,11 @@ namespace Ailu::Render
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->RequireState(res, state, sub_res);
+    }
+    void CommandBuffer::RequireAccess(GpuResource *res, const RHI::ResourceAccessDesc &access)
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        _impl->RequireAccess(res, access);
     }
 
     void CommandBuffer::UavBarrier(GpuResource *res)

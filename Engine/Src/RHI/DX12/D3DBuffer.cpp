@@ -1,5 +1,6 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DBuffer.h"
+#include "RHI/DX12/D3DCommandAccess.h"
 #include "RHI/DX12/D3DBufferFactory.h"
 #include "RHI/DX12/D3DBufferView.h"
 #include "Render/LegacyFormat.h"
@@ -379,9 +380,12 @@ namespace Ailu::RHI::DX12
         if (!view) throw std::invalid_argument("Stale or foreign buffer view handle");
         if (root_constant_buffer && view->_desc._type != EBufferViewType::kConstant)
             throw std::invalid_argument("Root CBV requires a constant buffer view");
-        const auto state = view->_desc._type == EBufferViewType::kStorage ? EResourceState::kUnorderedAccess :
-            view->_desc._type == EBufferViewType::kConstant ? EResourceState::kVertexAndConstantBuffer :
-            view->_desc._mode == EBufferViewMode::kAccelerationStructure ? EResourceState::kRaytracingAccelerationStructure : EResourceState::kAllShaderResource;
+        ResourceAccessDesc access;
+        access._access = view->_desc._type == EBufferViewType::kStorage ? EAccessType::kStorageRead | EAccessType::kStorageWrite :
+            view->_desc._type == EBufferViewType::kConstant ? EAccessType::kUniformRead :
+            view->_desc._mode == EBufferViewMode::kAccelerationStructure ? EAccessType::kAccelerationStructureRead : EAccessType::kShaderRead;
+        access._stages = EPipelineStage::kAllShaders;
+        const auto state = ToTrackedResourceState(access);
         if (_resource_desc._memory == RHI::EMemoryUsage::kCpuUpload)
         {
             // Explicit views bind their creation-time native snapshot. SetData is followed automatically only by the legacy current-version bridge.

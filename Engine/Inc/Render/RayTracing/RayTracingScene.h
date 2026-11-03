@@ -18,7 +18,7 @@ namespace Ailu::Render
         u8  _mask = 0xFF;
     };
 
-    class RayTracingScene : public GpuResource
+    class AILU_API RayTracingScene : public GpuResource
     {
     public:
         static Ref<RayTracingScene> Create();

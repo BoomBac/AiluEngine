@@ -3,6 +3,7 @@
 #include "Framework/Common/RenderDebugConfig.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "RHI/DX12/D3DBuffer.h"
+#include "RHI/DX12/D3DCommandAccess.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "RHI/DX12/dxhelper.h"
@@ -296,7 +297,8 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::UavBarrier()
     {
-        _barrier_cache.emplace_back(CD3DX12_RESOURCE_BARRIER::UAV(nullptr));
+        const ResourceAccessDesc access{EAccessType::kStorageWrite, EPipelineStage::kAllShaders};
+        _barrier_cache.emplace_back(BuildD3DOrderingBarrier({EResourceBarrierType::kUavOrdering, access, access}, nullptr, nullptr));
         if (!_is_batching_barriers)
             FlushResourceBarriers();
     }
@@ -306,7 +308,8 @@ namespace Ailu::RHI::DX12
         if (!resource)
             return;
         _barrier_resources.emplace_back(resource._resource);
-        _barrier_cache.emplace_back(CD3DX12_RESOURCE_BARRIER::UAV(resource.Get()));
+        const ResourceAccessDesc access{EAccessType::kStorageWrite, EPipelineStage::kAllShaders};
+        _barrier_cache.emplace_back(BuildD3DOrderingBarrier({EResourceBarrierType::kUavOrdering, access, access}, resource.Get(), resource.Get()));
         if (!_is_batching_barriers)
             FlushResourceBarriers();
     }
@@ -385,7 +388,7 @@ namespace Ailu::RHI::DX12
     {
         if (before) _barrier_resources.emplace_back(before._resource);
         if (after) _barrier_resources.emplace_back(after._resource);
-        _barrier_cache.emplace_back(CD3DX12_RESOURCE_BARRIER::Aliasing(before.Get(), after.Get()));
+        _barrier_cache.emplace_back(BuildD3DOrderingBarrier({EResourceBarrierType::kAliasing, {}, {}}, before.Get(), after.Get()));
         if (!_is_batching_barriers)
             FlushResourceBarriers();
     }
@@ -395,11 +398,12 @@ namespace Ailu::RHI::DX12
     {
         if (!resource)
             return;
-        if (before_state == after_state)
+        const auto before_native = D3DConvertUtils::FromALResState(before_state);
+        const auto after_native = D3DConvertUtils::FromALResState(after_state);
+        if (before_native == after_native)
             return;
         _barrier_cache.emplace_back(CD3DX12_RESOURCE_BARRIER::Transition(
-            resource.Get(), D3DConvertUtils::FromALResState(before_state),
-            D3DConvertUtils::FromALResState(after_state), sub_res));
+            resource.Get(), before_native, after_native, sub_res));
         if (!_is_batching_barriers)
             FlushResourceBarriers();
     }
@@ -408,11 +412,78 @@ namespace Ailu::RHI::DX12
     {
         if (!resource)
             return;
+        D3DConvertUtils::FromALResState(state);
         _state_tracker.RequireState(resource, state, sub_res);
         BeginResourceBarrierBatch();
         for (const auto &transition: _state_tracker.Transitions())
             RecordQueueTransition(resource, transition._before, transition._after, transition._subresource);
         EndResourceBarrierBatch();
+    }
+
+    void D3DCommandBuffer::RequireAccess(GpuResource *resource, const ResourceAccessDesc &access)
+    {
+        if (!resource) throw std::invalid_argument("Resource access requires a live resource");
+        if (access._queue != EQueueType::kGraphics)
+            throw std::invalid_argument("This context records on the graphics queue; other queues require an explicit native interop owner");
+        const auto state = ToTrackedResourceState(access);
+        if (auto *buffer = dynamic_cast<Render::GPUBuffer *>(resource))
+        {
+            if (const auto *error = ValidateAccess(access, buffer->GetResourceDesc())) throw std::invalid_argument(error);
+            // The wrapper selects command-local Upload snapshots and preserves fixed Upload/Readback heap states.
+            buffer->RequireState(this, state);
+        }
+        else if (auto *texture = dynamic_cast<Render::Texture *>(resource))
+        {
+            const auto physical = texture->GetPhysicalTextureDesc();
+            if (const auto *error = ValidateAccess(access, physical)) throw std::invalid_argument(error);
+            if (access._access == EAccessType::kPresent)
+            {
+                const auto *target = dynamic_cast<Render::RenderTexture *>(texture);
+                if (!target || !target->IsSwapChain()) throw std::invalid_argument("Present access requires a context-owned swapchain backbuffer");
+            }
+            const auto &range = access._texture_range;
+            const auto aspects = GetFormatInfo(physical._format)._aspects;
+            const bool stencil = HasAnyFlags(aspects, EFormatAspect::kStencil);
+            for (u32 plane = 0; plane < (stencil ? 2u : 1u); ++plane)
+            {
+                const auto aspect = stencil ? (plane == 0 ? EFormatAspect::kDepth : EFormatAspect::kStencil) : aspects;
+                if (!HasAnyFlags(range._aspect, aspect)) continue;
+                for (u32 layer = range._base_layer; layer < range._base_layer + range._layer_count; ++layer)
+                    for (u32 mip = range._base_mip; mip < range._base_mip + range._mip_count; ++mip)
+                        texture->RequireState(this, state, mip + layer * physical._mip_levels + plane * physical._mip_levels * physical._array_layers);
+            }
+        }
+        else throw std::invalid_argument("Typed access requires a texture or buffer wrapper");
+    }
+
+    void D3DCommandBuffer::RequireAccess(const D3DResource &resource, const ResourceAccessDesc &access, u32 sub_res)
+    {
+        if (!resource || (sub_res != Render::kTotalSubRes && sub_res >= resource._subresource_count))
+            throw std::invalid_argument("Native access requires a live resource and an in-bounds subresource");
+        if (access._queue != EQueueType::kGraphics) throw std::invalid_argument("Native recording belongs to the graphics queue");
+        const auto state = ToTrackedResourceState(access);
+        const auto native = resource->GetDesc();
+        if ((HasAnyFlags(access._access, EAccessType::kStorageWrite | EAccessType::kStorageRead) &&
+             !(native.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) ||
+            (HasAnyFlags(access._access, EAccessType::kColorAttachmentRead | EAccessType::kColorAttachmentWrite) &&
+             !(native.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) ||
+            (HasAnyFlags(access._access, EAccessType::kDepthStencilRead | EAccessType::kDepthStencilWrite) &&
+             !(native.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) ||
+            (HasAnyFlags(access._access, EAccessType::kShaderRead) && !HasAnyFlags(access._access, EAccessType::kStorageWrite) &&
+             (native.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)))
+            throw std::invalid_argument("Native creation flags do not authorize access");
+        D3D12_HEAP_PROPERTIES heap{};
+        ThrowIfFailed(resource->GetHeapProperties(&heap, nullptr));
+        if (heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK)
+        {
+            const auto requested = D3DConvertUtils::FromALResState(state);
+            if ((heap.Type == D3D12_HEAP_TYPE_UPLOAD && (requested & D3D12_RESOURCE_STATE_GENERIC_READ) != requested) ||
+                (heap.Type == D3D12_HEAP_TYPE_READBACK && requested != D3D12_RESOURCE_STATE_COPY_DEST))
+                throw std::invalid_argument("Access is incompatible with the native heap's fixed resource state");
+            RetainResource(resource.Get());
+            return;
+        }
+        RequireState(resource, state, sub_res);
     }
 
     void D3DCommandBuffer::UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource)
@@ -426,7 +497,7 @@ namespace Ailu::RHI::DX12
             throw std::invalid_argument("Buffer copy upload requires a GPUOnly destination and an in-bounds byte range");
         auto alloc = _upload_buf->Allocate(src_size,256);
         alloc.SetData(src,src_size);
-        RequireState(resource, Render::EResourceState::kCopyDest);
+        RequireAccess(resource, {EAccessType::kCopyWrite, EPipelineStage::kCopy});
         _p_cmd->CopyBufferRegion(resource.Get(), 0u, alloc._page_res, alloc._offset, src_size);
     }
 
@@ -506,7 +577,7 @@ namespace Ailu::RHI::DX12
         if (!RHI::HasAnyFlags(buffer->GetResourceDesc()._usage, RHI::EBufferUsage::kCopyDestination) ||
             buffer->GetResourceDesc()._memory != RHI::EMemoryUsage::kGpuOnly)
             throw std::invalid_argument("Buffer data version requires copy destination usage");
-        RequireState(buffer->Resource(), Render::EResourceState::kCopyDest);
+        RequireAccess(buffer->Resource(), {EAccessType::kCopyWrite, EPipelineStage::kCopy});
         RetainResource(upload_page);
         _p_cmd->CopyBufferRegion(buffer->Resource().Get(), 0u, upload_page, version._upload._offset, version._size);
     }

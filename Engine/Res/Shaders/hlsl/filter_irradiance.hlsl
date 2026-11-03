@@ -5,6 +5,8 @@
 //pixel: PSMain
 //Cull: Front
 //Queue: Opaque
+//ZTest: Always
+//ZWrite: Off
 //pass end::
 //pass begin::
 //name: filter_reflection
@@ -12,6 +14,8 @@
 //pixel: PSMainReflection
 //Cull: Front
 //Queue: Opaque
+//ZTest: Always
+//ZWrite: Off
 //pass end::
 //info end
 

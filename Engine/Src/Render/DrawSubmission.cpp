@@ -8,8 +8,8 @@ namespace Ailu::Render
     {
         size_t CombineHash(size_t seed, u64 value)
         {
-            const size_t hashed = std::hash<u64>{}(value);
-            return seed ^ (hashed + static_cast<size_t>(0x9e3779b9u) + (seed << 6u) + (seed >> 2u));
+            // These process-local IDs are already integers; avoid MSVC's byte-by-byte FNV hash for every field.
+            return seed ^ (static_cast<size_t>(value) + static_cast<size_t>(0x9e3779b9u) + (seed << 6u) + (seed >> 2u));
         }
 
         template<typename key_t>

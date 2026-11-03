@@ -70,6 +70,11 @@ GPU queues
 `handle.Get()`（一次性消费 future 结果）。GPU Worker 先 join 整批录制任务，再读取各任务结果；任何录制异常都会取消尚未提交的整批 native lists。
 这项捕获释放保证针对 WaitHandle；JobGroup 的计数完成不等于所有 callable 捕获对象已经析构。
 
+`Wait(handle, stats)` uses the same help/yield policy and reports caller-owned help-job count, help execution wall time and yield count.
+The async GPU recording owner publishes join wall time and these observations through the existing frame statistics snapshot.
+Help time includes callable execution and completion; remaining join time includes queue search, yields and OS scheduling, rather than measuring pure CPU spin.
+Per-command recording statistics also retain parallel batch wall-time/queue-delay sums and individual maxima. Their sum is not a frame critical-path duration.
+
 当前内部名为 `LockFreeJobQueue` 的队列实现实际上仍使用 mutex；不要根据类型名假设它是 lock-free。
 
 ### JobSystem usage principles

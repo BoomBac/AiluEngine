@@ -9,6 +9,17 @@
 //Blend: Src,OneMinusSrc
 //Fill: Solid
 //pass end::
+//pass begin::
+//name: plane_grid_2d
+//vert: VSMain
+//pixel: PSMain
+//Cull: Off
+//ZTest: Always
+//ZWrite: Off
+//Queue: Transparent
+//Blend: Src,OneMinusSrc
+//Fill: Solid
+//pass end::
 //info end
 
 #include "cbuffer.hlsli"

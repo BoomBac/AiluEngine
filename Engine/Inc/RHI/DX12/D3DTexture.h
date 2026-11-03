@@ -30,6 +30,7 @@ namespace Ailu::RHI::DX12
     public:
         D3DTexture2D(const Render::TextureDesc& initializer);
         ~D3DTexture2D();
+        void ReCreate(const Render::TextureDesc &initializer) final;
         void Release() final;
         RHI::ViewHandle GetOrCreateTextureView(const RHI::TextureViewDesc &desc) final;
         bool BindTextureView(RHICommandBuffer *cmd, RHI::ViewHandle handle, u16 slot, bool compute) final;
@@ -44,7 +45,6 @@ namespace Ailu::RHI::DX12
         void ReleaseView(ETextureViewType view_type, u16 mipmap, u16 array_slice = 0) final;
         void Name(const String &new_name) final;
         void UavBarrier(RHICommandBuffer* rhi_cmd) final;
-        D3D12_GPU_DESCRIPTOR_HANDLE GetMainGPUSRVHandle() const { return _views.at(kMainSRVIndex)->_gpu_handle; };
         void GenerateMipmap() final;
         
         private:
@@ -143,7 +143,6 @@ namespace Ailu::RHI::DX12
         void ReleaseView(ETextureViewType view_type, ECubemapFace face, u16 mipmap, u16 array_slice = 0) final;
         void Name(const String &value) final;
         TextureHandle ColorTexture(u16 view_index = kMainSRVIndex) final;
-        TextureHandle DepthTexture(u16 view_index = kMainSRVIndex) final;
         void GenerateMipmap() final;
         void GenerateMipmap(CommandBuffer *cmd) final;
         void GenerateMipmap(CommandBuffer *cmd, u16 source_mip, u16 output_mip_count) final;

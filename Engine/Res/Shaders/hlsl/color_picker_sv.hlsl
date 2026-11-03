@@ -7,7 +7,7 @@
 //Queue: Transparent
 //Blend: Src,OneMinusSrc
 //ZWrite: Off
-//ZTest: LEqual
+//ZTest: Always
 //pass end::
 //info end
 

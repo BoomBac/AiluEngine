@@ -25,6 +25,7 @@
 //pixel: VoxelPSMain
 //Cull: Off
 //ZTest: Always
+//ZWrite: Off
 //Conservative: On
 //Queue: Opaque
 //multi_compile _ ALPHA_TEST

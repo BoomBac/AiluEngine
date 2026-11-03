@@ -237,7 +237,13 @@ def Analyze(directory):
         if any(int(row["fence"]) <= 0 or int(row["bytes"]) <= 0 for row in artifacts + ordinary):
             failures.append("Missing submitted legacy readback/payload")
         accounting = list(csv.DictReader((directory / "format-rejection-accounting.csv").open()))
-        expected_accounting = {(0, "sampled"): 4, (27, "sampled"): 4, (29, "storage"): 64,
+        staged_rejection = bool(accounting) and all("rejection_stage" in row for row in accounting)
+        recreated = [row for row in rows if row["kind"] == "recreate-negative"]
+        if staged_rejection and (len(recreated) != 4 or {int(row["legacy_format"]) for row in recreated} != {49, 50, 51, 52}
+                or any(row["result"] != "PASS" or row["rejection_stage"] != "recreate" or int(row["bytes"]) != 70
+                       or int(row["fence"]) <= 0 for row in recreated)):
+            failures.append("Missing live RG8 invalid-ReCreate preservation coverage")
+        expected_accounting = {(0, "sampled"): 0 if staged_rejection else 4, (27, "sampled"): 0 if staged_rejection else 4, (29, "storage"): 64,
                                (71, "storage"): 4, (71, "attachment"): 4}
         if len(accounting) != 5 or {(int(row["format"]), row["usage"]) for row in accounting} != set(expected_accounting):
             failures.append("Missing rejected-format base bookkeeping coverage")
@@ -245,13 +251,18 @@ def Analyze(directory):
             expected = expected_accounting.get((int(row["format"]), row["usage"]))
             if int(row["after"]) - int(row["before"]) != expected or int(row["expected_delta"]) != expected:
                 failures.append("Rejected-format base bookkeeping delta mismatch")
+            if staged_rejection:
+                expected_stage = "constructor" if int(row["format"]) in (0, 27) else "factory" if row["usage"] == "attachment" else "upload"
+                if row["rejection_stage"] != expected_stage:
+                    failures.append("Rejected-format creation stage mismatch")
         if result["status"] != "PASS" or result["validation"]["errors"]:
             failures.append("Runtime/native validation failed")
         analysis = dict(status="FAIL" if failures else "PASS", artifact_uploads=len(artifacts), ordinary_uploads=len(ordinary),
                         artifact_mip_readbacks=sum(int(row["mips"]) for row in artifacts),
                         ordinary_mip_readbacks=sum(int(row["mips"]) for row in ordinary),
                         mip_readbacks=sum(int(row["mips"]) for row in artifacts + ordinary),
-                        depth_resources=len(depth), rejected_creates=len(negative), rejection_accounting_checks=len(accounting), failures=failures)
+                        depth_resources=len(depth), rejected_creates=len(negative), rejection_accounting_checks=len(accounting),
+                        invalid_recreates_preserved=len(recreated), failures=failures)
         (directory / "numeric_analysis.json").write_text(json.dumps(analysis, indent=2))
         print(json.dumps(analysis))
         return 1 if failures else 0

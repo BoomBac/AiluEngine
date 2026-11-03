@@ -237,7 +237,7 @@ namespace Ailu
             VertexBuffer(VertexBufferLayout layout);
             virtual ~VertexBuffer() = default;
             AILU_API void SetStream(u8 *data, u32 size, u8 stream_index, bool is_dynamic);
-            void SetGpuStream(GPUBuffer *buffer, u32 size, u8 stream_index);
+            AILU_API void SetGpuStream(GPUBuffer *buffer, u32 size, u8 stream_index);
             void SetData(u8 *data, u32 size, u8 stream_index, u32 offset);
             u8 *GetStream(u8 index) { return _stream_data[index]._data; };
             [[nodiscard]] GPUBuffer *GetGpuStream(u8 index) const noexcept

@@ -191,14 +191,15 @@ namespace Ailu::Tests
         using namespace RHI::DX12;
         auto &context = GraphicsContext::Get();
         auto *device = static_cast<D3DContext &>(context).GetDevice();
-        RequirePool(EResourceState::kPresent == EResourceState::kCommon, "Present/Common alias contract changed");
+        RequirePool(EResourceState::kPresent != EResourceState::kCommon &&
+                    D3DConvertUtils::FromALResState(EResourceState::kPresent) == D3D12_RESOURCE_STATE_COMMON, "Present/Common mapping changed");
         auto resource = CreateBaselineResource(device, generic_read ? 3u : 2u, !generic_read,
                                                generic_read ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COMMON);
         D3DQueueResourceStateTracker queue;
         const auto initial = generic_read ? EResourceState::kGenericRead : EResourceState::kCommon;
         queue.SetExternalState(resource, initial);
         std::array<D3D12_RESOURCE_STATES, 4> physical;
-        physical.fill(static_cast<D3D12_RESOURCE_STATES>(initial));
+        physical.fill(D3DConvertUtils::FromALResState(initial));
         std::ofstream csv(directory / "barriers.csv");
         csv << "list,phase,subresource,oracle_before,emitted_before,emitted_after,matches\n";
         bool valid = true;
@@ -252,7 +253,7 @@ namespace Ailu::Tests
             queue.CommitFinalStates(local->StateTracker());
             for (u32 subresource = 0u; subresource < resource._subresource_count; ++subresource)
             {
-                const auto committed = static_cast<D3D12_RESOURCE_STATES>(GetSubresourceState(queue.States().at(resource._state_id), subresource));
+                const auto committed = D3DConvertUtils::FromALResState(GetSubresourceState(queue.States().at(resource._state_id), subresource));
                 const bool matches = committed == physical[subresource];
                 csv << list << ",commit," << subresource << ',' << physical[subresource] << ',' << committed << ',' << committed << ',' << matches << '\n';
                 valid &= matches;

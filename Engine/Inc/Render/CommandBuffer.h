@@ -6,6 +6,7 @@
 #include "GraphicsPipelineStateObject.h"
 #include "RendererAPI.h"
 #include "Texture.h"
+#include "RHI/Types/CommandTypes.h"
 #include "ImageCapture/ImageCaptureTypes.h"
 #include <mutex>
 #include <tuple>
@@ -218,6 +219,7 @@ namespace Ailu
         void CopyCounterValue(GPUBuffer *src, GPUBuffer *dst, u32 dst_offset);
 
         void RequireState(GpuResource *res, EResourceState state, u32 sub_res = kTotalSubRes);
+        void RequireAccess(GpuResource *res, const RHI::ResourceAccessDesc &access);
         void UavBarrier(GpuResource *res = nullptr);
 
         void ReadbackBuffer(GPUBuffer* buffer,bool is_counter,u32 size,ReadbackCallback callback);

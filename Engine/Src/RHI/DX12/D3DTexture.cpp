@@ -177,6 +177,18 @@ namespace Ailu::RHI::DX12
         return format;
     }
 
+    static const Render::TextureDesc &RequireLegacyTextureFormat(const Render::TextureDesc &desc)
+    {
+        RequirePixelFormat(desc._format);
+        return desc;
+    }
+
+    static ETextureFormat RequireLegacyTextureFormat(ETextureFormat format)
+    {
+        RequirePixelFormat(ConvertTextureFormatToPixelFormat(format));
+        return format;
+    }
+
     static DXGI_FORMAT TextureViewFormat(EALGFormat legacy_format, EFormatViewKind kind)
     {
         const auto format = RequirePixelFormat(legacy_format);
@@ -256,7 +268,17 @@ namespace Ailu::RHI::DX12
     }
 #pragma region D3DTexture2D
     //----------------------------------------------------------------------------D3DTexture2DNew-----------------------------------------------------------------------
-    D3DTexture2D::D3DTexture2D(const Render::TextureDesc &initializer) : Texture2D(initializer) {}
+    D3DTexture2D::D3DTexture2D(const Render::TextureDesc &initializer) : Texture2D(RequireLegacyTextureFormat(initializer))
+    {
+        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, 1, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access);
+    }
+
+    void D3DTexture2D::ReCreate(const Render::TextureDesc &initializer)
+    {
+        RequireLegacyTextureFormat(initializer);
+        Texture2D::ReCreate(initializer);
+        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, 1, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access);
+    }
 
     D3DTexture2D::~D3DTexture2D() { Release(); }
 
@@ -500,7 +522,10 @@ namespace Ailu::RHI::DX12
 #pragma region D3DCubeMap
     //----------------------------------------------------------------------------D3DCubeMap----------------------------------------------------------------------------
     D3DCubeMap::D3DCubeMap(u16 width, bool mipmap_chain, ETextureFormat format, bool linear, bool random_access)
-        : CubeMap(width, mipmap_chain, format, linear, random_access) {}
+        : CubeMap(width, mipmap_chain, RequireLegacyTextureFormat(format), linear, random_access)
+    {
+        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _width, 1, 6, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access, true);
+    }
 
     D3DCubeMap::~D3DCubeMap() = default;
 
@@ -618,8 +643,9 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DTexture3D
     //----------------------------------------------------------------------------D3D3DTexture-----------------------------------------------------------------------------
-    D3DTexture3D::D3DTexture3D(const Render::TextureDesc &initializer) : Texture3D(initializer)
+    D3DTexture3D::D3DTexture3D(const Render::TextureDesc &initializer) : Texture3D(RequireLegacyTextureFormat(initializer))
     {
+        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, _depth, 1, _mipmap_count, RHI::ETextureDimension::k3D, _is_random_access);
         if (_p_mipmapgen_cs0 == nullptr)
         {
             _p_mipmapgen_cs0 =
@@ -826,7 +852,14 @@ namespace Ailu::RHI::DX12
 
 #pragma region D3DRenderTexture
     //--------------------------------------------------------------------------D3DRenderTexture---------------------------------------------------------------------------
-    D3DRenderTexture::D3DRenderTexture(const Render::TextureDesc &desc) : RenderTexture(desc) {}
+    D3DRenderTexture::D3DRenderTexture(const Render::TextureDesc &desc) : RenderTexture(RequireLegacyTextureFormat(desc))
+    {
+        const bool cube = _dimension == Render::ETextureDimension::kCube || _dimension == Render::ETextureDimension::kCubeArray;
+        const u32 layers = cube ? (_dimension == Render::ETextureDimension::kCube ? 6u : _slice_num * 6u) :
+            (_dimension == Render::ETextureDimension::kTex2DArray ? _slice_num : 1u);
+        _physical_desc = PhysicalTextureDesc(_pixel_format, _width, _height, 1, layers, _mipmap_count,
+            RHI::ETextureDimension::k2D, _is_random_access, cube, true, _depth_bit > 0);
+    }
 
     D3DRenderTexture::~D3DRenderTexture() 
     { 
@@ -1161,17 +1194,6 @@ namespace Ailu::RHI::DX12
             ImGuiRenderer::Get().RecordImguiUsedTexture(this);
 #endif
         return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]->_gpu_alloc, _p_d3dres).ptr;
-    }
-
-    TextureHandle D3DRenderTexture::DepthTexture(u16 view_index)
-    {
-        if (!_views.contains(view_index)) return 0;
-#if defined(DEAR_IMGUI)
-        if (!Application::Get().IsOffscreen() && ImGui::GetCurrentContext() != nullptr)
-            ImGuiRenderer::Get().RecordImguiUsedTexture(this);
-#endif
-        return D3DDescriptorMgr::Get().GetImguiHandle(_views[view_index]->_gpu_alloc, _p_d3dres).ptr;
-        //return _views[view_index]->_gpu_handle.ptr;
     }
 
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DRenderTexture::TargetCPUHandle(RHICommandBuffer *cmd, ViewHandle handle)

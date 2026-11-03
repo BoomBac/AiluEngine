@@ -635,6 +635,9 @@ history contract. GPU vertex-stream changes invalidate view versions and refresh
 
 Material resource bindings and frame constant blocks resolve against the actual draw variant. Global slot caches rebuild
 on variant/layout changes; constant blocks include variant/layout versions and canonical material values.
+Draw capture reads the recording-thread-owned binding cache through a draw-local command override table, then copies resolved
+values into the immutable frame snapshot. Command overrides never mutate that cache. Passes without a per-material CBV skip
+material constant-block preparation; command/global CBVs retain their existing snapshot order and priority.
 Standard Lit's uploaded `_SamplerMask` comes from the current texture-use state. Its uploaded `_MaterialID` keeps the
 existing mapping (checker = 2, otherwise = 0), after canonical/serialized values are copied into the variant layout.
 
@@ -762,6 +765,20 @@ and declares both imports through RenderGraph. Existing empty background GUIDs r
 background samples latlong with longitude wrap and latitude clamp, independently of diffuse/specular IBL selection.
 Texture sky preserves existing color/depth and draws only at far depth with depth writes disabled.
 Both texture GUIDs participate in scene serialization, prefab restoration and runtime asset dependencies.
+
+Procedural sky display and environment baking use separate shader passes. `sky_atmosphere.hlsl` retains the main
+`SkyAtmosphere` pass at index zero with its depth/stencil contract, and appends `SkyAtmosphereCubemap` using the same
+VS/PS with Always comparison, no depth writes and no stencil. Cubemap generation binds color attachments only.
+Both RenderGraph and immediate generation resolve the named source pass for each recording rather than caching its
+index across shader reloads. A custom material without that named pass can use pass zero only when its state is
+color-only; invalid source states are rejected before recording. This does not alter the main sky's stencil masking
+or relax RHI attachment validation.
+
+UI paint/cache shaders, deferred lighting, Bloom upsampling and voxelization explicitly use Always comparison with depth writes disabled.
+Depth sampled as an SRV does not require a DSV. CloudBlit also uses a color-only attachment; its pixel shader filters foreground using logical
+depth and blends only the sky contribution. Both cloud composition paths bind their depth SRV explicitly, and RenderGraph declares that read.
+The grid keeps its depth-tested `plane_grid` pass for 3D and selects `plane_grid_2d` for the color-only 2D branch in both recording paths.
+Main sky, geometry, shadow, picking and the `SV_Depth` postprocess copy retain their actual depth/stencil attachment contracts.
 
 The Blender exporter evaluates two World branches on temporary CPU scenes with Raw, exposure zero and Gamma one.
 It supports Is Camera Ray branching; other linked Light Path outputs and World Volume report an unsupported diagnostic.

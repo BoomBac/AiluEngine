@@ -428,9 +428,10 @@ namespace Ailu::Render
         cache._global_res_layout_version = global_res_registry._layout_version;
         cache._global_res_binding_version = global_res_registry._binding_version;
 
-        // 复制一份本 draw 的绑定状态，再合并 command 级覆盖；命令级资源属于当前 draw，
-        // 不能写回材质的跨 draw 缓存。
-        BindState cur_state = cache._state;
+        // Command overrides belong to this draw; reference the cached state without copying its 32-slot arrays.
+        const BindState &state = cache._state;
+        Array<const ResolvedCommandBinding *, 32u> command_overrides{};
+        u16 max_bind_slot = state._max_bind_slot;
         if (command_resources != nullptr && !command_resources->empty())
         {
             for (const auto &resolved: *command_resources)
@@ -444,41 +445,32 @@ namespace Ailu::Render
                 if ((raw_constant_buffer && declaration_type != EBindResDescType::kConstBuffer) ||
                     (!raw_constant_buffer && !IsShaderResourceTypeCompatible(resolved._binding._resource, declaration_type)))
                     throw std::invalid_argument("Material command resource type does not match shader reflection");
-                if (cur_state._bind_res_priority[slot] > PipelineResource::kPriorityCmd)
+                if (state._bind_res_priority[slot] > PipelineResource::kPriorityCmd)
                     continue;
-                if (cur_state._bind_res[slot] != nullptr && statistics != nullptr)
+                if ((command_overrides[slot] != nullptr || state._bind_res[slot] != nullptr) && statistics != nullptr)
                     ++statistics->PipelineResourceOverrideCount;
-                cur_state._bind_res[slot] = resolved._binding._resource;
-                // Only raw frame-upload CBVs override the declared type. Ordinary resources follow reflection, not their creation capabilities.
-                cur_state._bind_res_type[slot] = raw_constant_buffer ? EBindResDescType::kConstBufferRaw : declaration_type;
-                cur_state._bind_res_priority[slot] = PipelineResource::kPriorityCmd;
-                cur_state._bind_addi_info[slot] = resolved._binding._addi_info;
-                cur_state._max_bind_slot = std::max<u16>(cur_state._max_bind_slot, slot);
+                command_overrides[slot] = &resolved;
+                max_bind_slot = std::max<u16>(max_bind_slot, slot);
             }
         }
 
-        // _is_ready: kReady is terminal — once true, cached permanently.
-        // If false, re-check in case variant transitioned from compiling → ready.
-        if (!cur_state._is_ready)
-        {
-            if (_p_active_shader->GetVariantState(pass_index, variant_hash) == EShaderVariantState::kReady)
-                cur_state._is_ready = true;
-        }
+        const bool is_ready = state._is_ready || _p_active_shader->GetVariantState(pass_index, variant_hash) == EShaderVariantState::kReady;
         const auto &pass_variant = _p_active_shader->_passes[pass_index]._variants.at(variant_hash);
         // 材质属性块走已有的帧缓存：同材质 + 同 pass + 同帧 + 属性版本未变化时
         // 复用 CPU block 与 GPU 上传，不再每个 Draw 重新分配并 memcpy。
         // has_mat_slot 语义与修复前保持一致：只由 shader 的 per-material cbuffer 槽位决定，
         // 材质块始终最后写入 snapshot（与 command cbuffer 的先后顺序不变）。
         const bool has_mat_slot = cache._cbuf_bind_slot >= 0;
-        const PropertyBlockView block = GetPropertyBlockForFrame(pass_index, frame_slot, frame_count, allocator,
-                                                                 has_mat_slot, statistics, variant_hash);
+        const PropertyBlockView block = has_mat_slot
+            ? GetPropertyBlockForFrame(pass_index, frame_slot, frame_count, allocator, true, statistics, variant_hash)
+            : PropertyBlockView{};
         const bool has_material_block = has_mat_slot && block._size > 0u && block._gpu_handle != 0u;
 
         u16 entry_count = 0u;
-        for (u16 slot = 0u; slot <= cur_state._max_bind_slot; ++slot)
+        for (u16 slot = 0u; slot <= max_bind_slot; ++slot)
         {
             // 必须与下面的写入循环使用完全相同的判定条件，否则 entries 容量会算少并越界写。
-            if (cur_state._bind_res[slot] != nullptr)
+            if (command_overrides[slot] != nullptr || state._bind_res[slot] != nullptr)
                 ++entry_count;
         }
         u16 cbuf_entry_count = 0u;
@@ -496,7 +488,7 @@ namespace Ailu::Render
         draw_state._shader = _p_active_shader->TypedHandle<ShaderTag>();
         draw_state._pass_index = pass_index;
         draw_state._variant_hash = variant_hash;
-        draw_state._is_ready = cur_state._is_ready;
+        draw_state._is_ready = is_ready;
         draw_state._pipeline_shader_hash = pass_variant._shader_hash;
         RasterizerState raster_state = _p_active_shader->PipelineRasterizerState(pass_index);
         raster_state._cull_mode = _cull_mode;
@@ -515,13 +507,17 @@ namespace Ailu::Render
         draw_state._bindings._entries = entries;
         draw_state._bindings._entry_count = static_cast<u16>(entry_count + cbuf_entry_count + (has_material_block ? 1u : 0u));
         u16 entry_index = 0u;
-        for (u16 slot = 0u; slot <= cur_state._max_bind_slot; ++slot)
+        for (u16 slot = 0u; slot <= max_bind_slot; ++slot)
         {
-            GpuResource *res = cur_state._bind_res[slot];
+            const auto *override_binding = command_overrides[slot];
+            GpuResource *res = override_binding != nullptr ? override_binding->_binding._resource : state._bind_res[slot];
             if (res == nullptr)
                 continue;
             auto &binding = entries[entry_index++];
-            auto res_type = cur_state._bind_res_type[slot];
+            // Only raw frame-upload CBVs override the declared type; ordinary resources follow reflection.
+            const auto res_type = override_binding == nullptr ? state._bind_res_type[slot] :
+                override_binding->_binding._resource_type == EBindResDescType::kConstBufferRaw ? EBindResDescType::kConstBufferRaw :
+                static_cast<EBindResDescType>(override_binding->_layout_type);
             AL_ASSERT_MSG(res_type != EBindResDescType::kUnknown, "Unknown resource type");
             binding._resource = res->Handle();
             binding._data_version = {};
@@ -529,8 +525,8 @@ namespace Ailu::Render
                 binding._data_version = *data_version;
             binding._resource_type = res_type;
             binding._slot = slot;
-            binding._priority = cur_state._bind_res_priority[slot];
-            binding._addi_info = cur_state._bind_addi_info[slot];
+            binding._priority = override_binding != nullptr ? PipelineResource::kPriorityCmd : state._bind_res_priority[slot];
+            binding._addi_info = override_binding != nullptr ? override_binding->_binding._addi_info : state._bind_addi_info[slot];
             draw_state._bindings._max_slot = slot;
             draw_state._bindings._binding_mask |= 1u << slot;
         }

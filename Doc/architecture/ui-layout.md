@@ -165,13 +165,16 @@ edges cancel. Border quads apply this coverage once, while filled rounded brushe
 
 ## Static images in Widget texture caches
 
-A Widget may retain one audited `Texture2D` atlas through `SetTextureCacheStaticImage`. Only draw nodes referencing that
-exact texture gain eligibility; readiness, shader/material and backdrop restrictions still apply. Existing per-node
-UploadRevision hashing repaints the cache after an atlas upload. Replacing/removing the declaration dirties the texture cache.
+A Widget may retain audited `Texture2D` atlases through `SetTextureCacheStaticImages`. Only draw nodes referencing those
+exact textures gain eligibility; readiness, shader/material and backdrop restrictions still apply. Existing per-node
+UploadRevision hashing repaints the cache after any used atlas upload. Replacing/removing the declarations dirties the texture cache.
+`SetTextureCacheStaticImage` replaces the list with one atlas, or clears it for null, preserving the single-atlas API.
 The declaration is runtime-only and separate from `SetTextureCacheImageRevision`, which is the stronger owner contract
 for versioned images and published preview RTs. Static-atlas registration does not authorize other images or RenderTextures.
 ObjectDetail retains the shared Editor icon atlas and reapplies this declaration to its current content Widget during Update,
 including after layout deserialization. Engine UI does not load or recognize Editor resource paths.
+WorldOutline likewise retains and reapplies both the Editor B1Controls atlas and Engine UIControls atlas, covering entity/action
+icons and native TreeView disclosure arrows without authorizing other images or preview RTs.
 Debug `editor.chrome` includes each visible Widget's latest Prepare cache status (Geometry/Repaint/Hit) and invalidation count.
 These diagnostics are sampled on the main thread; cache status is not a claim of native-input or visual acceptance.
 
@@ -218,7 +221,7 @@ ScrollView arranges children at its padding origin, matching its content scissor
 Engine UI owns `Icons/UIControls.alasset` and transient `UI::Icon` / `UI::IconButton` helpers in `UI/Icon.h`.
 Controls retain ResourceMgr texture references and tint white atlas geometry with the current visual foreground.
 Tree disclosure, submenu arrows and table sorting use this atlas without an Editor dependency.
-Editor may reuse these helpers; ObjectDetail keeps its existing Editor atlas button to preserve its single-atlas texture cache contract.
+Editor may reuse these helpers; texture-cached Widgets must explicitly declare every static atlas they use.
 The SVG source and offline rasterizer are documented in `Engine/Res/Icons/UIControls.README.md`.
 
 

@@ -253,7 +253,8 @@ namespace Ailu::Render
         {
             graph.AddPass("VolumetricClouds_TileReproject", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
             {
-                builder.Read(_cloud_cur_handle);
+                // Preserve the generated tile through the same UAV; reprojection does not sample this allocation as an SRV.
+                builder.Read(_cloud_cur_handle, EResourceUsage::kWriteUAV);
                 builder.Read(_cloud_history_handle);
                 builder.Read(motion_handle);
                 _cloud_cur_handle = builder.Write(_cloud_cur_handle, EResourceUsage::kWriteUAV);
@@ -283,13 +284,14 @@ namespace Ailu::Render
             builder.Read(_cloud_cur_handle);
             if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
                 builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
+            builder.Read(depth_handle, EResourceUsage::kReadSRV);
             builder.Read(rendering_data._rg_handles._color_target, EResourceUsage::kWriteRTV);
             rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
         }, [this, camera_hash, frame_index, current_uv_jitter, current_position, current_forward, current_up,
             current_height, current_thickness, current_density_multiplier, current_threshold, current_type_offset,
             current_speed, current_exposure, current_base_pos, current_absorption, current_scattering,
             current_high_quality, current_fov, current_aspect, current_near, current_far, current_projection_type,
-            tile_render, can_reproject]
+            tile_render, can_reproject, depth_handle]
            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
         {
             auto *cur_rt = graph.Resolve<RenderTexture>(_cloud_cur_handle);
@@ -303,6 +305,7 @@ namespace Ailu::Render
             cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kLoad);
             cmd->SetRenderTarget(data._rg_handles._color_target);
             _global_cloud->SetTexture("_CloudTex", cur_rt);
+            _global_cloud->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(depth_handle));
             cmd->DrawFullScreenQuad(_global_cloud.get(), 1);
             if (_history_write_executed && (!tile_render || !can_reproject || _reprojection_executed))
             {
@@ -397,6 +400,7 @@ namespace Ailu::Render
             cmd->SetRenderTargetLoadAction(rendering_data._camera_color_target_handle,ELoadStoreAction::kNotCare);
             cmd->SetRenderTarget(rendering_data._camera_color_target_handle);
             _global_cloud->SetTexture("_CloudTex", cur_rt);
+            _global_cloud->SetTexture("_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
             cmd->DrawFullScreenQuad(_global_cloud.get(), 1);
         }
         context->ExecuteCommandBuffer(cmd);

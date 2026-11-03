@@ -61,6 +61,18 @@ namespace Ailu::Render
         u32 LastCommandSubmissionIndex = 0u;
         f32 CommandRecordingTimeMs = 0.0f;
         f32 CommandSubmissionTimeMs = 0.0f;
+        // Batch wall times sum across parallel jobs; maxima describe individual batches in this frame.
+        u32 _record_batch_count = 0u;
+        f32 _record_batch_time_ms = 0.0f;
+        f32 _record_batch_max_ms = 0.0f;
+        f32 _record_batch_queue_ms = 0.0f;
+        f32 _record_batch_queue_max_ms = 0.0f;
+        // Non-help wait time includes queue search, yield and OS scheduling, not just CPU spin.
+        u32 _record_join_count = 0u;
+        f32 _record_wait_ms = 0.0f;
+        f32 _record_wait_help_ms = 0.0f;
+        u64 _record_wait_help_job_count = 0u;
+        u64 _record_wait_yield_count = 0u;
         // CPU 命令录制（RenderGraph pass 循环）的累计耗时与图执行次数，用于热路径优化验收。
         f32 CpuRenderRecordingTimeMs = 0.0f;
         u32 CpuRenderRecordingFrameCount = 0u;
@@ -129,6 +141,11 @@ namespace Ailu::Render
         u32 LastCommandSubmissionIndex = 0u;
         f32 CommandRecordingTimeMs = 0.0f;
         f32 CommandSubmissionTimeMs = 0.0f;
+        u32 _record_batch_count = 0u;
+        f32 _record_batch_time_ms = 0.0f;
+        f32 _record_batch_max_ms = 0.0f;
+        f32 _record_batch_queue_ms = 0.0f;
+        f32 _record_batch_queue_max_ms = 0.0f;
         // CPU 命令录制（RenderGraph pass 循环）的累计耗时与图执行次数，用于热路径优化验收。
         f32 CpuRenderRecordingTimeMs = 0.0f;
         u32 CpuRenderRecordingFrameCount = 0u;
@@ -194,6 +211,11 @@ namespace Ailu::Render
                 ? other.LastCommandSubmissionIndex : LastCommandSubmissionIndex;
             CommandRecordingTimeMs += other.CommandRecordingTimeMs;
             CommandSubmissionTimeMs += other.CommandSubmissionTimeMs;
+            _record_batch_count += other._record_batch_count;
+            _record_batch_time_ms += other._record_batch_time_ms;
+            _record_batch_max_ms = std::max(_record_batch_max_ms, other._record_batch_max_ms);
+            _record_batch_queue_ms += other._record_batch_queue_ms;
+            _record_batch_queue_max_ms = std::max(_record_batch_queue_max_ms, other._record_batch_queue_max_ms);
             CpuRenderRecordingTimeMs += other.CpuRenderRecordingTimeMs;
             CpuRenderRecordingFrameCount += other.CpuRenderRecordingFrameCount;
         }
@@ -256,6 +278,11 @@ namespace Ailu::Render
                 ? LastCommandSubmissionIndex : data.LastCommandSubmissionIndex;
             data.CommandRecordingTimeMs += CommandRecordingTimeMs;
             data.CommandSubmissionTimeMs += CommandSubmissionTimeMs;
+            data._record_batch_count += _record_batch_count;
+            data._record_batch_time_ms += _record_batch_time_ms;
+            data._record_batch_max_ms = std::max(data._record_batch_max_ms, _record_batch_max_ms);
+            data._record_batch_queue_ms += _record_batch_queue_ms;
+            data._record_batch_queue_max_ms = std::max(data._record_batch_queue_max_ms, _record_batch_queue_max_ms);
             data.CpuRenderRecordingTimeMs += CpuRenderRecordingTimeMs;
             data.CpuRenderRecordingFrameCount += CpuRenderRecordingFrameCount;
         }

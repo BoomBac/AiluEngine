@@ -117,26 +117,6 @@ namespace Ailu
 
     AILU_API i8 GetFormatChannel(const EALGFormat &format);
 
-    static bool IsShadowMapFormat(const EALGFormat &format)
-    {
-        switch (format)
-        {
-            case EALGFormat::kALGFormatR8G8B8A8_UNORM:
-                return false;
-            case EALGFormat::kALGFormatD24S8_UINT:
-                return true;
-            case EALGFormat::kALGFormatD32_FLOAT_S8X24_UINT:
-                return true;
-            case EALGFormat::kALGFormatR24G8_TYPELESS:
-                return true;
-            case EALGFormat::kALGFormatR32_FLOAT:
-                return true;
-            case EALGFormat::kALGFormatD32_FLOAT:
-                return true;
-        }
-        return false;
-    }
-
     // Zero denotes compressed, unknown or unsupported pixel size; native-only RGB10A2 keeps its legacy four-byte result.
     AILU_API u16 GetPixelByteSize(const EALGFormat &format);
 

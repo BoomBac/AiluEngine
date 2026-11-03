@@ -359,12 +359,15 @@ namespace Ailu
                     TextureDesc desc(_color->Width(), _color->Height(),ERenderTargetFormat::kDefault);
                     select_buf = builder.AllocTexture(desc,"select_buffer");
                     select_buf = builder.Write(select_buf);
+                    // The second selected-mesh pass tests occlusion against the existing final scene depth.
+                    builder.Read(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
                     read_sprite_resources(builder);
                 }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
                           {
                 if (auto &selected = Selection::SelectedEntities(); selected.size() > 0)
                 {
-                    cmd->SetRenderTarget(select_buf);
+                    cmd->SetRenderTargetLoadAction(rendering_data.FinalDepthHandle(), ELoadStoreAction::kLoad);
+                    cmd->SetRenderTarget(select_buf, rendering_data.FinalDepthHandle());
                     RecordSpriteSelection(cmd, rendering_data);
                     ECS::Register &r = SceneMgr::Get().ActiveScene()->GetRegister();
                     for (auto entity: selected)
@@ -415,7 +418,8 @@ namespace Ailu
             graph.AddPass("ApplyOutline", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                           {
                     builder.Read(select_buf);
-                    builder.Read(rendering_data.FinalColorHandle());
+                    // The outline blends into the loaded color attachment and samples only select_buf.
+                    builder.Read(rendering_data.FinalColorHandle(), EResourceUsage::kWriteRTV);
                     rendering_data.FinalColorHandle() = builder.Write(rendering_data.FinalColorHandle());
                 }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
                           { 

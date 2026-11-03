@@ -28,7 +28,7 @@ namespace Ailu::Render
         RayTracingGeometryDesc(Mesh* mesh, bool opaque);
     };
 
-    class RayTracingGeometry : public GpuResource
+    class AILU_API RayTracingGeometry : public GpuResource
     {
     public:
         static Ref<RayTracingGeometry> Create(const RayTracingGeometryDesc& desc,const String& name);

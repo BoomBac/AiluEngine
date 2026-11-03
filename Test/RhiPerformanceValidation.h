@@ -152,6 +152,8 @@ namespace Ailu::Tests
             graph.EndFrame();
             FrameResourceManager::Get().FrameCleanup();
         }
+        context.WaitForGpu();
+        RequirePool(metrics.ErrorCount() == 0u, "Performance probe reported D3D12 validation errors");
 #endif
     }
 }// namespace Ailu::Tests

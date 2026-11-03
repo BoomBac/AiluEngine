@@ -6,6 +6,8 @@
 //Cull: Off
 //Queue: Transparent
 //Blend: Src,OneMinusSrc
+//ZTest: Always
+//ZWrite: Off
 //pass end::
 //info end
 

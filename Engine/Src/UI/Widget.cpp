@@ -166,9 +166,16 @@ namespace Ailu
         }
         void Widget::SetTextureCacheStaticImage(Ref<Render::Texture2D> texture)
         {
-            if (_texture_cache_static_image == texture)
+            if (texture == nullptr)
+                SetTextureCacheStaticImages({});
+            else if (_texture_cache_static_images.size() != 1u || _texture_cache_static_images.front() != texture)
+                SetTextureCacheStaticImages({std::move(texture)});
+        }
+        void Widget::SetTextureCacheStaticImages(const Vector<Ref<Render::Texture2D>> &textures)
+        {
+            if (_texture_cache_static_images == textures)
                 return;
-            _texture_cache_static_image = std::move(texture);
+            _texture_cache_static_images = textures;
             _texture_cache_dirty = true;
         }
         void Widget::SetTextureCacheImageRevision(u64 revision)

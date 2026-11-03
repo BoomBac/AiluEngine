@@ -7,6 +7,7 @@
 //Queue: Transparent
 //Blend: Src,OneMinusSrc
 //ZTest: Always
+//ZWrite: Off
 //multi_compile _ _MSDF
 //ColorMask: RGB
 //pass end::

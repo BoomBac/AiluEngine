@@ -1,5 +1,6 @@
 #include "RHI/DX12/D3DTextureFactory.h"
 #include "RHI/DX12/D3DFormat.h"
+#include "RHI/DX12/D3DDebugMessageCapture.h"
 #include <Windows.h>
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
@@ -407,9 +408,10 @@ int main(int argc, char **argv)
     DebugLog log;
     log._stream.open(output / "debug-messages.log");
     ComPtr<ID3D12Device> device;
-    ComPtr<ID3D12InfoQueue1> info;
-    DWORD cookie = 0;
-    bool registered = false, runtime_failed = false;
+    std::unique_ptr<D3DDebugMessageCapture> message_capture;
+    std::string message_transport = "unavailable";
+    bool complete_message_evidence = false;
+    bool runtime_failed = false;
     try
     {
         ComPtr<ID3D12Debug1> debug;
@@ -434,9 +436,9 @@ int main(int argc, char **argv)
                 break;
             }
         }
-        CheckHr(device.As(&info));
-        CheckHr(info->RegisterMessageCallback(DebugLog::Message, D3D12_MESSAGE_CALLBACK_FLAG_NONE, &log, &cookie));
-        registered = true;
+        message_capture = std::make_unique<D3DDebugMessageCapture>(
+            device.Get(), std::make_shared<std::atomic_bool>(false), DebugLog::Message, &log);
+        message_transport = message_capture->Transport();
         TestCreation(device.Get(), results);
         GpuFixture gpu(device.Get());
         TextureDesc desc;
@@ -476,12 +478,29 @@ int main(int argc, char **argv)
         results._tests << "EXCEPTION " << error.what() << '\n';
         std::cerr << error.what() << '\n';
     }
-    if (registered) info->UnregisterMessageCallback(cookie);
-    const bool failed = runtime_failed || results._failures != 0 || log._errors.load() != 0;
+    if (message_capture)
+    {
+        try
+        {
+            message_capture->Finish();
+            complete_message_evidence = true;
+        }
+        catch (const std::exception &error)
+        {
+            runtime_failed = true;
+            results._tests << "MESSAGE_CAPTURE_EXCEPTION " << error.what() << '\n';
+            std::cerr << error.what() << '\n';
+        }
+    }
+    const bool failed = runtime_failed || !complete_message_evidence || results._failures != 0 || log._errors.load() != 0;
     std::ofstream(output / "result.json") << "{\"status\":\"" << (failed ? "FAIL" : "PASS") << "\",\"checks\":" << results._checks
-        << ",\"failures\":" << results._failures << ",\"debug_errors\":" << log._errors.load() << ",\"gpu_subresources\":" << results._gpu_subresources
+        << ",\"failures\":" << results._failures << ",\"debug_errors\":" << (complete_message_evidence ? std::to_string(log._errors.load()) : "null")
+        << ",\"observed_debug_errors\":" << log._errors.load()
+        << ",\"message_transport\":\"" << message_transport << "\",\"complete_message_evidence\":"
+        << (complete_message_evidence ? "true" : "false") << ",\"gpu_subresources\":" << results._gpu_subresources
         << ",\"runtime_failed\":" << (runtime_failed ? "true" : "false") << ",\"gbv\":" << (gbv ? "true" : "false") << "}\n";
     std::cout << (failed ? "FAIL" : "PASS") << " checks=" << results._checks << " failures=" << results._failures
-              << " debug_errors=" << log._errors.load() << " GPU-subresources=" << results._gpu_subresources << '\n';
+              << " debug_errors=" << (complete_message_evidence ? std::to_string(log._errors.load()) : "unavailable")
+              << " GPU-subresources=" << results._gpu_subresources << '\n';
     return failed ? 1 : 0;
 }

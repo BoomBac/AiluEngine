@@ -106,6 +106,7 @@ namespace Ailu::RHI::DX12
     {
         Ref<const D3DGraphicsShaderSnapshot> _vertex;
         Ref<const D3DGraphicsShaderSnapshot> _pixel;
+        std::vector<D3D12_INPUT_ELEMENT_DESC> _input_elements;
         D3D12_GRAPHICS_PIPELINE_STATE_DESC _native{};
     };
 
@@ -115,7 +116,8 @@ namespace Ailu::RHI::DX12
         static Ref<const Render::GraphicsPsoRequest> BuildRequest(
             const GraphicsPipelineStateInitializer &initializer, u16 pass_index,
             Render::ShaderVariantHash variant_hash,
-            Ref<const D3DGraphicsShaderSnapshot> snapshot = nullptr);
+            Ref<const D3DGraphicsShaderSnapshot> snapshot = nullptr,
+            const RHI::GraphicsPipelineDesc *pipeline_desc = nullptr);
         D3DGraphicsPipelineState(const Ref<const Render::GraphicsPsoRequest> &request);
         ~D3DGraphicsPipelineState();
         bool IsCompilationComplete() const final
@@ -129,7 +131,7 @@ namespace Ailu::RHI::DX12
     private:
         void BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params) final;
         void UploadImpl(GraphicsContext *ctx, RHICommandBuffer *rhi_cmd, UploadParams *params) final;
-        void BindResource(RHICommandBuffer *cmd, const PipelineResource &res);
+        void BindResource(RHICommandBuffer *cmd, const Render::ResolvedPipelineBinding &res);
 
     private:
         D3D12_GRAPHICS_PIPELINE_STATE_DESC _d3d_pso_desc;

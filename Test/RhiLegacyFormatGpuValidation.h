@@ -132,7 +132,7 @@ namespace Ailu::Tests
             readback->Unmap(0, &no_write);
             RequirePool(matches, "Legacy GPU bytes differ from independent original payload");
             csv << "artifact," << test._name << ',' << static_cast<u32>(test._format) << ',' << test._native_format << ','
-                << desc.MipLevels << ',' << artifact._pixel_data.size() << ',' << fence << ",PASS\n";
+                << desc.MipLevels << ',' << artifact._pixel_data.size() << ',' << fence << ",PASS,none\n";
             RHICommandBufferPool::Release(recording);
         }
         catch (...)
@@ -207,7 +207,42 @@ namespace Ailu::Tests
                                        payload.data() + row * 14u, 14u) == 0;
             readback->Unmap(0, &no_write);
             RequirePool(matches, "Ordinary RG8 GPU bytes differ from independent payload");
-            csv << "ordinary," << test._name << ',' << static_cast<u32>(test._format) << ',' << test._native_format << ",1,70," << fence << ",PASS\n";
+            csv << "ordinary," << test._name << ',' << static_cast<u32>(test._format) << ',' << test._native_format << ",1,70," << fence << ",PASS,none\n";
+            const auto physical_before = texture->GetPhysicalTextureDesc();
+            const auto view_desc_before = RHI::DefaultTextureViewDesc(physical_before);
+            const auto view_before = texture->GetOrCreateTextureView(view_desc_before);
+            RequirePool(texture->IsTextureViewValid(view_before), "Ordinary RG8 typed view must be live before invalid recreation");
+            const u64 size_before = texture->GetSize(), memory_before = GpuResource::TotalMemSize();
+            const auto format_before = texture->PixelFormat();
+            const u16 width_before = texture->Width(), height_before = texture->Height();
+            std::array<u8, 70> cpu_before{};
+            RequirePool(texture->GetPixelData(0) != nullptr, "Ordinary RG8 readable CPU payload must survive upload");
+            std::memcpy(cpu_before.data(), texture->GetPixelData(0), cpu_before.size());
+            auto invalid_desc = desc;
+            invalid_desc._format = EALGFormat::kALGFormatUNKOWN;
+            invalid_desc._width = 11;
+            invalid_desc._height = 13;
+            bool recreate_rejected = false;
+            try { texture->ReCreate(invalid_desc); }
+            catch (const std::invalid_argument &) { recreate_rejected = true; }
+            RequirePool(recreate_rejected && texture->NativeResource().As<ID3D12Resource>() == native,
+                        "Invalid RG8 recreation must reject before releasing the existing native resource");
+            RHI::TextureViewDesc retained_view;
+            RequirePool(texture->IsTextureViewValid(view_before) && texture->TryGetTextureViewDesc(view_before, retained_view) &&
+                        retained_view == view_desc_before, "Invalid RG8 recreation must preserve the existing typed view and generation");
+            const auto retained_desc = native->GetDesc();
+            RequirePool(retained_desc.Format == native_desc.Format && retained_desc.Width == native_desc.Width &&
+                        retained_desc.Height == native_desc.Height && retained_desc.MipLevels == native_desc.MipLevels &&
+                        texture->PixelFormat() == format_before && texture->Width() == width_before && texture->Height() == height_before &&
+                        RHI::CanonicalTextureEqual(texture->GetPhysicalTextureDesc(), physical_before),
+                        "Invalid RG8 recreation must preserve native and physical texture metadata");
+            RequirePool(texture->GetSize() == size_before && GpuResource::TotalMemSize() == memory_before &&
+                        texture->GetPixelData(0) != nullptr &&
+                        std::memcmp(texture->GetPixelData(0), cpu_before.data(), cpu_before.size()) == 0 &&
+                        std::memcmp(texture->GetPixelData(0), payload.data(), payload.size()) == 0,
+                        "Invalid RG8 recreation must preserve readable CPU bytes and resource bookkeeping");
+            csv << "recreate-negative," << test._name << ',' << static_cast<u32>(test._format) << ',' << test._native_format
+                << ",1,70," << fence << ",PASS,recreate\n";
             RHICommandBufferPool::Release(recording);
         }
         catch (...)
@@ -227,7 +262,7 @@ namespace Ailu::Tests
         device->QueryInterface(IID_PPV_ARGS(&diagnostics));
         const u64 diagnostic_start = diagnostics ? diagnostics->GetNumStoredMessagesAllowedByRetrievalFilter() : 0;
         std::ofstream csv(output / "legacy-format-gpu.csv");
-        csv << "kind,name,legacy_format,native_format,mips,bytes,fence,result\n";
+        csv << "kind,name,legacy_format,native_format,mips,bytes,fence,result,rejection_stage\n";
         constexpr LegacyFormatGpuCase kOrdinaryCases[] = {
             {"RG8-Unorm", EALGFormat::kALGFormatR8G8_UNORM, DXGI_FORMAT_R8G8_UNORM, 2, false},
             {"RG8-Uint", EALGFormat::kALGFormatR8G8_UINT, DXGI_FORMAT_R8G8_UINT, 2, false},
@@ -268,7 +303,7 @@ namespace Ailu::Tests
             auto *native = texture->NativeResource().As<ID3D12Resource>();
             RequirePool(native != nullptr && native->GetDesc().Format == native_format &&
                         (native->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) != 0, "Legacy depth resource/DSV creation");
-            csv << "depth,DSV," << static_cast<u32>(format) << ',' << native_format << ",1,0,0,PASS\n";
+            csv << "depth,DSV," << static_cast<u32>(format) << ',' << native_format << ",1,0,0,PASS,none\n";
         }
         const std::array<std::pair<EALGFormat, bool>, 4> rejected_cases{{
             {EALGFormat::kALGFormatUNKOWN, false},
@@ -277,28 +312,40 @@ namespace Ailu::Tests
             {EALGFormat::kALGFormatBC1_UNORM, true},
         }};
         std::ofstream accounting(output / "format-rejection-accounting.csv");
-        accounting << "format,usage,before,after,expected_delta\n";
+        accounting << "format,usage,before,after,expected_delta,rejection_stage\n";
         for (const auto &[format, storage] : rejected_cases)
         {
             TextureDesc desc;
             desc._width = desc._height = 4;
             desc._format = format;
             desc._is_random_access = storage;
-            auto texture = Texture2D::Create(desc);
-            auto recording = RHICommandBufferPool::Get("FMT rejected production texture");
             const u64 memory_before = GpuResource::TotalMemSize();
+            Ref<Texture2D> texture;
+            const char *rejection_stage = "constructor";
             bool rejected = false;
-            try { texture->Upload(&context, recording.get(), nullptr); }
+            try
+            {
+                texture = Texture2D::Create(desc);
+                rejection_stage = "upload";
+                auto recording = RHICommandBufferPool::Get("FMT rejected production texture");
+                try { texture->Upload(&context, recording.get(), nullptr); }
+                catch (...) { RHICommandBufferPool::Release(recording); throw; }
+                RHICommandBufferPool::Release(recording);
+            }
             catch (const std::invalid_argument &) { rejected = true; }
-            catch (...) { RHICommandBufferPool::Release(recording); throw; }
-            const bool native_absent = texture->NativeResource()._res == nullptr;
-            RHICommandBufferPool::Release(recording);
+            const bool native_absent = !texture || texture->NativeResource()._res == nullptr;
+            const u64 expected_delta = texture ? texture->GetSize() : 0;
+            const u64 memory_after = GpuResource::TotalMemSize();
+            const bool passed = rejected && native_absent && memory_after == memory_before + expected_delta;
+            accounting << static_cast<u32>(format) << (storage ? ",storage," : ",sampled,") << memory_before << ','
+                       << memory_after << ',' << expected_delta << ',' << rejection_stage << '\n';
+            csv << "negative,2D," << static_cast<u32>(format) << ",0,0,0,0," << (passed ? "PASS" : "FAIL") << ',' << rejection_stage << '\n';
+            accounting.flush();
+            csv.flush();
             RequirePool(rejected && native_absent, "Legacy invalid format/usage must reject before native creation");
-            RequirePool(GpuResource::TotalMemSize() == memory_before + texture->GetSize(),
-                        "Rejected upload must retain base bookkeeping paired with the resource destructor");
-            accounting << static_cast<u32>(format) << (storage ? ",storage," : ",sampled,") << memory_before << ","
-                       << GpuResource::TotalMemSize() << "," << texture->GetSize() << "\n";
-            csv << "negative,2D," << static_cast<u32>(format) << ",0,0,0,0,PASS\n";
+            // Constructor unwind must leave no bookkeeping delta. Upload rejection retains the original live resource accounting;
+            // registry/Fence retirement remains deferred and is not claimed to be an immediate-destructor check here.
+            RequirePool(memory_after == memory_before + expected_delta, "Rejected texture constructor/upload bookkeeping mismatch");
         }
         {
             TextureDesc desc;
@@ -312,8 +359,9 @@ namespace Ailu::Tests
             catch (const std::invalid_argument &) { rejected = true; }
             RequirePool(rejected, "Legacy BC render target must reject in production upload");
             RequirePool(GpuResource::TotalMemSize() == memory_before + 4u, "Rejected render target must retain base bookkeeping");
-            accounting << static_cast<u32>(desc._format) << ",attachment," << memory_before << "," << GpuResource::TotalMemSize() << ",4\n";
-            csv << "negative,BC-RTV," << static_cast<u32>(desc._format) << ",0,0,0,0,PASS\n";
+            accounting << static_cast<u32>(desc._format) << ",attachment," << memory_before << ',' << GpuResource::TotalMemSize()
+                       << ",4,factory\n";
+            csv << "negative,BC-RTV," << static_cast<u32>(desc._format) << ",0,0,0,0,PASS,factory\n";
         }
         accounting.flush();
         RequirePool(accounting.good(), "Legacy format accounting evidence write");

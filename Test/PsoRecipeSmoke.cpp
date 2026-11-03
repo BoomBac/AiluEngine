@@ -1,4 +1,6 @@
 #include "Render/PsoRecipeArtifact.h"
+#include <algorithm>
+#include <array>
 #include <iostream>
 #include <stdexcept>
 
@@ -57,7 +59,8 @@ int main()
         Require(first_bytes.size() > 36u, "recipe must contain an explicit header and payload");
         Require(first_bytes[0] == 'P' && first_bytes[1] == 'S' && first_bytes[2] == 'O' && first_bytes[3] == 'R',
                 "recipe magic");
-        Require(HashPsoBytes(first_bytes) == PsoKey{0x4007d557a0e1fc27ull, 0x46b513d8cbec8659ull},
+        // Independent schema 2 fixture/FNV128 reference: ReferenceRhiPsoSchema.py.
+        Require(HashPsoBytes(first_bytes) == PsoKey{0x16c0b25f31b47bafull, 0xb4d902141f18aa31ull},
                 "recipe golden serialization");
 
         PsoRecipeSet decoded;
@@ -76,8 +79,26 @@ int main()
                                          decoded, &error),
                 "truncated recipe must be rejected");
         auto bad_version = first_bytes;
-        bad_version[4] = 2u;
-        Require(!DeserializePsoRecipeSet(bad_version, decoded, &error), "schema mismatch must be rejected");
+        bad_version[4] = 1u;
+        Require(!DeserializePsoRecipeSet(bad_version, decoded, &error), "Schema 1 recipe header must be rejected with valid checksum");
+        auto old_state = MakeGraphicsRecipe();
+        old_state._state._schema_version = 1u;
+        PsoRecipeSet old_state_set{{old_state}};
+        std::vector<std::uint8_t> old_state_bytes;
+        Require(!SerializePsoRecipeSet(old_state_set, old_state_bytes, &error), "Schema 1 recipe state cannot be serialized as current");
+        Require(!CanonicalizePsoRecipeSet(old_state_set, &error), "Schema 1 recipe state must be rejected before prewarm");
+        auto old_state_file = first_bytes;
+        constexpr std::array<std::uint8_t, 16> kStateMarker{2, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0x10, 0x20, 0x30, 0x40};
+        const auto state_position = std::search(old_state_file.begin() + 36, old_state_file.end(), kStateMarker.begin(), kStateMarker.end());
+        Require(state_position != old_state_file.end(), "Current-schema graphics record fixture must be found");
+        *state_position = 1u;
+        const auto checksum = HashPsoBytes(std::span<const std::uint8_t>(old_state_file).subspan(36));
+        for (unsigned index = 0; index < 8u; ++index)
+        {
+            old_state_file[20u + index] = static_cast<std::uint8_t>(checksum._low >> (index * 8u));
+            old_state_file[28u + index] = static_cast<std::uint8_t>(checksum._high >> (index * 8u));
+        }
+        Require(!DeserializePsoRecipeSet(old_state_file, decoded, &error), "Schema 1 record with valid schema 2 header/checksum must be rejected");
         std::cout << "PsoRecipeSmoke PASS\n";
         return 0;
     }

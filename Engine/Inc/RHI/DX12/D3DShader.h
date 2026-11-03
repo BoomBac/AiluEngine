@@ -113,72 +113,72 @@ namespace Ailu::RHI::DX12
         static D3D12_RASTERIZER_DESC ConvertToD3D12RasterizerDesc(const RasterizerState &state)
         {
             auto raster_state = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
-            if (state._cull_mode == ECullMode::kFront) raster_state.CullMode = D3D12_CULL_MODE_FRONT;
-            else if (state._cull_mode == ECullMode::kNone)
+            if (state._cull_mode == Render::ECullMode::kFront) raster_state.CullMode = D3D12_CULL_MODE_FRONT;
+            else if (state._cull_mode == Render::ECullMode::kNone)
                 raster_state.CullMode = D3D12_CULL_MODE_NONE;
             else
                 raster_state.CullMode = D3D12_CULL_MODE_BACK;
-            if (state._fill_mode == EFillMode::kWireframe) raster_state.FillMode = D3D12_FILL_MODE_WIREFRAME;
+            if (state._fill_mode == Render::EFillMode::kWireframe) raster_state.FillMode = D3D12_FILL_MODE_WIREFRAME;
             else
                 raster_state.FillMode = D3D12_FILL_MODE_SOLID;
             raster_state.ConservativeRaster = state._is_conservative ? D3D12_CONSERVATIVE_RASTERIZATION_MODE::D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON : D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF;
             return raster_state;
         }
 
-        static D3D12_BLEND ConvertToD3D12BlendFactor(const EBlendFactor &factor)
+        static D3D12_BLEND ConvertToD3D12BlendFactor(const Render::EBlendFactor &factor)
         {
             switch (factor)
             {
-                case EBlendFactor::kZero:
+                case Render::EBlendFactor::kZero:
                     return D3D12_BLEND_ZERO;
-                case EBlendFactor::kOne:
+                case Render::EBlendFactor::kOne:
                     return D3D12_BLEND_ONE;
-                case EBlendFactor::kSrcColor:
+                case Render::EBlendFactor::kSrcColor:
                     return D3D12_BLEND_SRC_COLOR;
-                case EBlendFactor::kOneMinusSrcColor:
+                case Render::EBlendFactor::kOneMinusSrcColor:
                     return D3D12_BLEND_INV_SRC_COLOR;
-                case EBlendFactor::kDstColor:
+                case Render::EBlendFactor::kDstColor:
                     return D3D12_BLEND_DEST_COLOR;
-                case EBlendFactor::kOneMinusDstColor:
+                case Render::EBlendFactor::kOneMinusDstColor:
                     return D3D12_BLEND_INV_DEST_COLOR;
-                case EBlendFactor::kSrcAlpha:
+                case Render::EBlendFactor::kSrcAlpha:
                     return D3D12_BLEND_SRC_ALPHA;
-                case EBlendFactor::kOneMinusSrcAlpha:
+                case Render::EBlendFactor::kOneMinusSrcAlpha:
                     return D3D12_BLEND_INV_SRC_ALPHA;
-                case EBlendFactor::kDstAlpha:
+                case Render::EBlendFactor::kDstAlpha:
                     return D3D12_BLEND_DEST_ALPHA;
-                case EBlendFactor::kOneMinusDstAlpha:
+                case Render::EBlendFactor::kOneMinusDstAlpha:
                     return D3D12_BLEND_INV_DEST_ALPHA;
-                    //case EBlendFactor::kConstantColor:          return
-                    //case EBlendFactor::kOneMinusConstantColor:  return
-                    //case EBlendFactor::kConstantAlpha:          return
-                    //case EBlendFactor::kOneMinusConstantAlpha:  return
-                    //case EBlendFactor::kSrcAlphaSaturate:       return
-                case EBlendFactor::kSrc1Color:
+                    //case Render::EBlendFactor::kConstantColor:          return
+                    //case Render::EBlendFactor::kOneMinusConstantColor:  return
+                    //case Render::EBlendFactor::kConstantAlpha:          return
+                    //case Render::EBlendFactor::kOneMinusConstantAlpha:  return
+                    //case Render::EBlendFactor::kSrcAlphaSaturate:       return
+                case Render::EBlendFactor::kSrc1Color:
                     return D3D12_BLEND_SRC1_COLOR;
-                case EBlendFactor::kOneMinusSrc1Color:
+                case Render::EBlendFactor::kOneMinusSrc1Color:
                     return D3D12_BLEND_INV_SRC1_COLOR;
-                case EBlendFactor::kSrc1Alpha:
+                case Render::EBlendFactor::kSrc1Alpha:
                     return D3D12_BLEND_SRC1_ALPHA;
-                case EBlendFactor::kOneMinusSrc1Alpha:
+                case Render::EBlendFactor::kOneMinusSrc1Alpha:
                     return D3D12_BLEND_INV_SRC1_ALPHA;
             }
             return D3D12_BLEND_ZERO;
         }
 
-        static D3D12_BLEND_OP ConvertToD3D12BlendOp(const EBlendOp &op)
+        static D3D12_BLEND_OP ConvertToD3D12BlendOp(const Render::EBlendOp &op)
         {
             switch (op)
             {
-                case EBlendOp::kAdd:
+                case Render::EBlendOp::kAdd:
                     return D3D12_BLEND_OP_ADD;
-                case EBlendOp::kMax:
+                case Render::EBlendOp::kMax:
                     return D3D12_BLEND_OP_MAX;
-                case EBlendOp::kMin:
+                case Render::EBlendOp::kMin:
                     return D3D12_BLEND_OP_MIN;
-                case EBlendOp::kReverseSubtract:
+                case Render::EBlendOp::kReverseSubtract:
                     return D3D12_BLEND_OP_REV_SUBTRACT;
-                case EBlendOp::kSubtract:
+                case Render::EBlendOp::kSubtract:
                     return D3D12_BLEND_OP_SUBTRACT;
             }
             return D3D12_BLEND_OP_ADD;
@@ -256,25 +256,25 @@ namespace Ailu::RHI::DX12
             return D3D12_COMPARISON_FUNC_LESS;
         }
 
-        static D3D12_STENCIL_OP ConvertToD3D12StencilOp(const EStencilOp &op)
+        static D3D12_STENCIL_OP ConvertToD3D12StencilOp(const Render::EStencilOp &op)
         {
             switch (op)
             {
-                case EStencilOp::kKeep:
+                case Render::EStencilOp::kKeep:
                     return D3D12_STENCIL_OP_KEEP;
-                case EStencilOp::kZero:
+                case Render::EStencilOp::kZero:
                     return D3D12_STENCIL_OP_ZERO;
-                case EStencilOp::kReplace:
+                case Render::EStencilOp::kReplace:
                     return D3D12_STENCIL_OP_REPLACE;
-                case EStencilOp::kIncrementAndClamp:
+                case Render::EStencilOp::kIncrementAndClamp:
                     return D3D12_STENCIL_OP_INCR_SAT;
-                case EStencilOp::kDecrementAndClamp:
+                case Render::EStencilOp::kDecrementAndClamp:
                     return D3D12_STENCIL_OP_DECR_SAT;
-                case EStencilOp::kInvert:
+                case Render::EStencilOp::kInvert:
                     return D3D12_STENCIL_OP_INVERT;
-                case EStencilOp::kIncrement:
+                case Render::EStencilOp::kIncrement:
                     return D3D12_STENCIL_OP_INCR;
-                case EStencilOp::kDecrement:
+                case Render::EStencilOp::kDecrement:
                     return D3D12_STENCIL_OP_DECR;
             }
             return D3D12_STENCIL_OP_KEEP;

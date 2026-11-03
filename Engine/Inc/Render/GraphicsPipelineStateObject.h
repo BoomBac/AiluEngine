@@ -22,6 +22,7 @@
 #include "Shader.h"
 #include "PsoKey.h"
 #include "PsoRecipeCache.h"
+#include "RHI/Types/PipelineDesc.h"
 #include "Render/FrameDebugger/FrameCaptureReason.h"
 
 
@@ -80,6 +81,7 @@ namespace Ailu::Render
     {
         virtual ~GraphicsPsoRequest() = default;
         GraphicsPipelineStateInitializer _state;
+        RHI::GraphicsPipelineDesc _pipeline_desc;
         GraphicsPsoKeyDesc _description;
         PsoKey _key;
         std::vector<std::uint8_t> _canonical_bytes;
@@ -184,6 +186,9 @@ namespace Ailu::Render
         AILU_API static Ref<const GraphicsPsoRequest> BuildRequest(
             const GraphicsPipelineStateInitializer &initializer, u16 pass_index = 0,
             ShaderVariantHash variant_hash = 0);
+        AILU_API static Ref<const GraphicsPsoRequest> BuildRequest(
+            const GraphicsPipelineStateInitializer &initializer, const RHI::GraphicsPipelineDesc &pipeline_desc,
+            u16 pass_index = 0, ShaderVariantHash variant_hash = 0);
         AILU_API static Ref<GraphicsPipelineStateObject> Create(const GraphicsPipelineStateInitializer &initializer,
                                                                u16 pass_index = 0, ShaderVariantHash variant_hash = 0);
         AILU_API static Ref<GraphicsPipelineStateObject> Create(const Ref<const GraphicsPsoRequest> &request);
@@ -315,6 +320,16 @@ namespace Ailu::Render
         Core::LockFreeQueue<ShaderCompiledInfo, 256> _shader_compiled_queue;
     };
 
+    // Recording-local graphics replay record. Names and compute state have already been resolved in the frame snapshot.
+    struct ResolvedPipelineBinding
+    {
+        GpuResource *_p_resource;
+        EBindResDescType _res_type;
+        u16 _slot;
+        u16 _priority;
+        PipelineResource::AddiInfo _addi_info;
+    };
+
     class AILU_API CommandRecordingContext
     {
     public:
@@ -325,6 +340,8 @@ namespace Ailu::Render
         void ConfigureShader(Shader* shader, const u64 &shader_hash);
         void ConfigureVertexInputLayout(const u8 &hash);
         void ConfigureTopology(ETopology topology);
+        // IA list/strip selection is command-local, including when two requests share the same native PSO family.
+        void ConfigureTopology(RHI::EPrimitiveTopology topology);
         void ConfigureStencilReference(u8 reference) { _stencil_ref = reference; }
         void ConfigureBlendState(const u8 &hash);
         void ConfigureRasterizerState(const u8 &hash);
@@ -332,7 +349,7 @@ namespace Ailu::Render
         void SetRenderTargetState(EALGFormat color_format, EALGFormat depth_format, u8 color_rt_id = 0);
         void SetRenderTargetState(EALGFormat color_format, u8 color_rt_id = 0);
         void ResetRenderTargetState();
-        void SubmitBindResource(const PipelineResource& resource)
+        void SubmitBindResource(const ResolvedPipelineBinding &resource)
         {
             ++_rendering_states_data.PipelineResourceSubmitCount;
             _resolved_bind_res.emplace_back(resource);
@@ -340,7 +357,7 @@ namespace Ailu::Render
         GraphicsPipelineStateObject *FindMatchPSO();
         CommandRenderingStatesData& RenderingStatesData() { return _rendering_states_data; }
         void AccumulateRenderingStatesData(const CommandRenderingStatesData &data) { _rendering_states_data.Accumulate(data); }
-        const Vector<PipelineResource>& ResolvedBindResources() { return _resolved_bind_res; }
+        const Vector<ResolvedPipelineBinding>& ResolvedBindResources() { return _resolved_bind_res; }
         void ClearResolvedBindResources() { _resolved_bind_res.clear(); }
     private:
         void MarkPSODirty()
@@ -373,7 +390,7 @@ namespace Ailu::Render
             return r;
         }
 #endif
-        Vector<PipelineResource> _resolved_bind_res;
+        Vector<ResolvedPipelineBinding> _resolved_bind_res;
         RenderTargetState _render_target_state;
         inline static std::atomic<u64> s_pso_miss_count{0u};
         PsoKey _current_key{};
@@ -386,6 +403,7 @@ namespace Ailu::Render
         u8 _hash_input_layout = 0u;
         Ref<GraphicsPipelineStateObject> _current_pso;
         ETopology _current_topology = ETopology::kTriangle;
+        RHI::EPrimitiveTopology _current_primitive_topology = RHI::EPrimitiveTopology::kTriangleList;
         u8 _stencil_ref = 0u;
         bool _is_pso_dirty = true;
         bool _pso_creation_attempted = false;

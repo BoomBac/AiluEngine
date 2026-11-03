@@ -45,6 +45,7 @@ namespace Ailu
 
             class SceneTreeDataSource;
             Scope<SceneTreeDataSource> _data_source;
+            Vector<Ref<Render::Texture2D>> _icon_atlases;
 
             SceneManagement::Scene* _observed_scene = nullptr;
             u64 _observed_structure_revision = 0;

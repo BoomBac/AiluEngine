@@ -12,6 +12,7 @@
 #include "Framework/Common/Container.hpp"
 #include "Render/RenderConstants.h"
 #include "TimeMgr.h"
+#include <deque>
 #include <optional>
 #include <queue>
 
@@ -136,7 +137,8 @@ namespace Ailu
         void CollectGPUTimeData();
     private:
         Array<ProfileData, kMaxProfileNum> _gpu_profiles;
-        Array<ProfileData, kMaxProfileNum> _cpu_profiles;
+        // CPU scopes have no GPU query limit. Keep profile addresses stable when growing during a long frame.
+        std::deque<ProfileData> _cpu_profiles{kMaxProfileNum};
         u32 numProfiles = 0;
         u32 numCPUProfiles = 0;
         TimeMgr _cpu_timer;
@@ -151,7 +153,7 @@ namespace Ailu
 
         Queue<BlockMark> _gpu_profiler_queue;
         HashMap<String, f32> _gpu_time;//用于主线程面板显示
-        u64 _cur_frame;
+        u64 _cur_frame = 0u;
     };
 
     namespace Render

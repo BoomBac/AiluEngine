@@ -6,6 +6,7 @@
 #include "RHI/Types/Sampler.h"
 #include <functional>
 
+namespace Ailu::RHI { class RHIDevice; class RHIQueue; class RHISwapchain; }
 
 namespace Ailu
 {
@@ -20,6 +21,7 @@ namespace Ailu
         class ComputeShader;
         class RayTracingShader;
         class RHICommandBuffer;
+        class GraphicsServices;
         struct SamplerDesc;
         struct GfxCommand;
         struct UploadParams;
@@ -32,6 +34,10 @@ namespace Ailu
             static void FinalizeGlobalContext();
             static GraphicsContext &Get();
             virtual ~GraphicsContext() = default;
+            virtual RHI::RHIDevice &Device() = 0;
+            virtual RHI::RHIQueue &Queue() = 0;
+            virtual RHI::RHISwapchain &Swapchains() = 0;
+            virtual GraphicsServices &Services() = 0;
             virtual u32 GetSamplerIndex(const SamplerDesc &desc) = 0;
             virtual RHI::SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) = 0;
             virtual const RHI::SamplerCapabilities &GetSamplerCapabilities() const = 0;
@@ -85,8 +91,6 @@ namespace Ailu
             //主窗口的后缓index
             virtual const u32 CurBackbufIndex() const = 0;
             virtual void TryReleaseUnusedResources() = 0;
-            //return mb byte/1024/1024
-            virtual f32 TotalGPUMemeryUsage() = 0;
             virtual void ExecuteRHICommandBuffer(RHICommandBuffer *cmd) = 0;
             virtual u64 ExecuteRHICommandBuffers(const Vector<RHICommandBuffer *> &cmds) = 0;
 

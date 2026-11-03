@@ -113,6 +113,19 @@ actual GpuResource pointer/handle
 
 同名 external resource 在不同 frame 可能重新绑定到不同实际对象。
 
+`Import` uses the actual wrapper identity, and texture mip/array/depth metadata comes from `GetPhysicalTextureDesc`,
+including physical textures created by the RHI Device. A 3D mip has one array subresource; W slices are not array layers.
+Logical versions of one graph handle share a physical allocation, so overlapping incompatible accesses in a single pass
+are rejected even when their logical versions differ. Non-overlapping mip/array accesses remain valid.
+`Builder.Read` declares a logical input version. Preserving RTV/UAV contents uses the matching `kWriteRTV`/`kWriteUAV` access;
+it must not claim an SRV sample merely to retain a producer dependency. Passes performing occlusion depth tests also declare
+and bind the actual depth attachment, with a command-local Load override when its existing contents must survive.
+
+`Export` returns a borrowed physical resource; it does not transfer ownership. Exporting a transient keeps its existing
+graph/frame-pool lease until `EndFrame`. The caller cannot retain that borrow across pool reuse. Imported wrappers must
+survive graph recording; native command references use the existing submission fence. Query the physical description
+when a legacy `TextureDesc` cannot represent a resource, such as 1D or multisampled textures.
+
 因此 compile/cache 逻辑必须明确区分：
 
 - graph topology/configuration 是否改变；
