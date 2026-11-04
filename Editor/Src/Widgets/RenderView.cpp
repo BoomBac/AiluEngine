@@ -1611,8 +1611,8 @@ namespace Ailu
             const bool has_main_camera = main_camera != nullptr;
             if (!is_playing)
                 Camera::sCurrent = has_main_camera ? main_camera : Camera::sScene;
-            _source->_visibility = has_main_camera ? UI::EVisibility::kVisible : UI::EVisibility::kHide;
-            _no_main_camera_text->_visibility = has_main_camera ? UI::EVisibility::kHide : UI::EVisibility::kVisible;
+            _source->SetVisible(has_main_camera);
+            _no_main_camera_text->SetVisible(!has_main_camera);
             if (!has_main_camera)
                 return;
 

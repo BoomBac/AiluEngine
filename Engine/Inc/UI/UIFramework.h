@@ -25,6 +25,15 @@ namespace Ailu
         class UITheme;
         class FontAtlasCache;
         enum class EUIFontRole : u32;
+        // Runtime opt-in. Modal popups retain their immediate lifecycle.
+        struct UIPopupTransition
+        {
+            f32 _enter_duration = 0.0f;
+            f32 _exit_duration = 0.0f;
+            f32 _enter_offset = 6.0f;
+            f32 _exit_offset = 4.0f;
+            EUIEase _ease = EUIEase::kOutCubic;
+        };
         class AILU_API UIManager
         {
         private:
@@ -64,10 +73,13 @@ namespace Ailu
             //弹出一个popup widget,位置基于当前窗口左上角，root则会被添加到popup widget的root(canvas)进行显示
             void ShowPopupAt(f32 x, f32 y, Ref<UIElement> root, std::function<void()> on_close = nullptr,
                              Window *win = nullptr, bool is_modal = false, bool render_backdrop = true,
-                             u64 popup_group_id = 0u);
+                             u64 popup_group_id = 0u, const UIPopupTransition &transition = {});
             u64 CreatePopupGroup() { return _next_popup_group_id++; }
             void HidePopup();
             void HidePopupGroup(u64 popup_group_id);
+            // Synchronous teardown, including on_close; null closes every popup. Reopening is blocked during teardown.
+            void ClosePopups(Window *window = nullptr);
+            Ref<Widget> OnWidgetDestroying(Widget *widget);
             Widget *GetPopupWidget() const;
             Widget *GetModalPopupWidget() const;
             u64 GetPopupGroupId(const Widget *widget) const;
@@ -107,6 +119,10 @@ namespace Ailu
             void ApplyFocusChange(UIElement *old_f, UIElement *new_f);
             bool IsElementInWidget(UIElement *element, Widget *widget) const;
             void CleanupWidgetState(Widget *widget);
+            void RequestPopupClose(u64 popup_id);
+            void FinalizePopupClose(u64 popup_id);
+            void FinalizeCompletedPopupExits();
+            void DeactivatePopup(const Ref<Widget> &widget, bool notify_focus_lost = true);
 
         private:
             UILayer *_ui_layer;
@@ -121,15 +137,25 @@ namespace Ailu
             struct PopupEntry
             {
                 Ref<Widget> _widget;
+                Weak<UIElement> _content;
                 std::function<void()> _on_close;
                 bool _is_modal = false;
                 bool _render_backdrop = true;
                 u64 _group_id = 0u;
+                enum class State : u8 { kOpening, kOpen, kClosing };
+                State _state = State::kOpen;
+                u64 _id = 0u;
+                UIPopupTransition _transition;
+                UIAnimationHandle _offset_animation;
+                UIAnimationHandle _opacity_animation;
             };
             Vector<PopupEntry> _popup_stack;
             Vector<Ref<Widget>> _pending_popup_destroy;
             Vector<Ref<UIElement>> _pending_destroy;
             u64 _next_popup_group_id = 1u;
+            u64 _next_popup_id = 1u;
+            bool _is_shutting_down = false;
+            bool _is_force_closing_popups = false;
 
             Vector<InteractionZone> _interaction_zones;
             Vector<u32> _free_indices;

@@ -122,7 +122,7 @@ namespace Ailu
                     for (i32 i = (i32) s_mgr->_widgets.size() - 1; i >= 0; --i)
                     {
                         Widget *widget = s_mgr->_widgets[i].get();
-                        if (widget->_visibility != EVisibility::kVisible || widget->Parent() != e._window ||
+                        if (widget->_visibility != EVisibility::kVisible || !widget->_is_receive_event || widget->Parent() != e._window ||
                             (modal_widget != nullptr && widget != modal_widget))
                             continue;
                         UIElement *node = focused;

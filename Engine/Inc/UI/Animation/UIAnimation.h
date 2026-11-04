@@ -49,5 +49,7 @@ namespace Ailu::UI
         size_t _active_count = 0u;
         size_t _evaluated_count = 0u;
         f64 _tick_time_ms = 0.0;
+        size_t _sample_count = 0u;
+        size_t _widget_wake_count = 0u;
     };
 }

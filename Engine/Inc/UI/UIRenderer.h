@@ -65,6 +65,11 @@ namespace Ailu
 
         struct UIRenderStats
         {
+            u64 _ui_animation_active_count = 0u;
+            u64 _ui_animation_evaluated_count = 0u;
+            u64 _ui_animation_sample_count = 0u;
+            u64 _ui_animation_widget_wake_count = 0u;
+            f64 _ui_animation_tick_time = 0.0;
             u64 _ui_widget_update_executed_count = 0u;
             u64 _ui_widget_update_skipped_count = 0u;
             u64 _ui_texture_cache_hit_count = 0u;

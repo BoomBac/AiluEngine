@@ -526,6 +526,7 @@ namespace Ailu
     }
     bool Application::OnWindowClose(WindowCloseEvent &e)
     {
+        if (auto *manager = UI::UIManager::Get()) manager->ClosePopups(e._window);
         if (e._window == s_focus_window)
             s_focus_window = nullptr;
         if (e._window == _p_window.get())

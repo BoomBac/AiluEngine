@@ -2,18 +2,26 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Framework/Common/Window.h"
+#include "Framework/Events/KeyEvent.h"
+#include "Framework/Events/MouseEvent.h"
 #include "Framework/Math/TransformMath.h"
 #include "Objects/JsonArchive.h"
 #include "UI/Animation/UIAnimationSystem.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/Icon.h"
+#include "UI/Menu.h"
 #include "UI/Style/UITheme.h"
+#include "UI/TextRenderer.h"
+#include "UI/FontAtlasCache.h"
 #include "UI/UIFramework.h"
+#include "UI/UILayer.h"
 #include "UI/UIRenderer.h"
 #include "UI/Widget.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
+#include "Render/Texture.h"
 #include "Scene/Scene.h"
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
@@ -21,7 +29,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -1185,6 +1195,412 @@ namespace
         }
     };
 
+    void CheckRuntimePopupLifecycle()
+    {
+        auto *manager = UIManager::Get();
+        auto &animations = manager->Animations();
+        const size_t initial_widgets = manager->_widgets.size();
+        Require(manager->GetPopupWidget() == nullptr && animations.ActiveCount() == 0u, "Popup fixture starts without live popups or animations");
+        UIPopupTransition transition;
+        transition._enter_duration = 0.2f;
+        transition._exit_duration = 0.1f;
+        transition._ease = EUIEase::kLinear;
+        auto content = []
+        {
+            auto root = MakeRef<Border>();
+            root->GetSlot()->Size({160.0f, 80.0f});
+            return root;
+        };
+        auto show = [&](Ref<UIElement> root, std::function<void()> closed, u64 group = 0u, bool modal = false)
+        {
+            manager->ShowPopupAt(20.0f, 20.0f, root, std::move(closed), nullptr, modal, false, group, transition);
+            auto *widget = manager->GetPopupWidget();
+            Require(widget != nullptr, "Show creates a registered popup");
+            widget->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+            return widget;
+        };
+        auto drain = [&]
+        {
+            animations.Tick(1.0f);
+            manager->Update(0.0f);
+            Require(manager->GetPopupWidget() == nullptr && animations.ActiveCount() == 0u && manager->_widgets.size() == initial_widgets,
+                    "closed popup returns stack, widget ownership and animations to baseline");
+        };
+        u32 callbacks = 0u;
+        std::vector<u32> order;
+        try
+        {
+            auto legacy_root = content();
+            auto *legacy_button = legacy_root->AddChild<Button>("Legacy focus");
+            u32 legacy_focus_lost = 0u;
+            legacy_button->_on_focus_lost += [&] { ++legacy_focus_lost; };
+            manager->ShowPopupAt(20.0f, 20.0f, legacy_root, [&] { ++callbacks; });
+            manager->SetFocus(legacy_button);
+            manager->HidePopup();
+            Require(callbacks == 1u && manager->GetPopupWidget() == nullptr, "legacy Popup close and callback remain synchronous");
+            Require(legacy_focus_lost == 0u && !legacy_button->IsFocused() && manager->GetFocusedElement() == nullptr,
+                    "legacy close clears focus state without adding a previously absent FocusLost callback");
+            manager->Update(0.0f);
+
+            auto root = content();
+            auto *button = root->AddChild<Button>("Close guard");
+            auto *popup = show(root, [&] { ++callbacks; });
+            Weak<Widget> weak_popup;
+            for (const auto &widget : manager->_widgets)
+                if (widget.get() == popup) weak_popup = widget;
+            auto *presentation = popup->Root();
+            Require(Near(presentation->GetAnimatedOpacityMultiplier(), 0.0f) &&
+                            Near(presentation->GetAnimatedTranslationOffset(), {0.0f, transition._enter_offset}),
+                    "enter starting opacity and offset are present before the first render");
+            animations.Tick(0.1f);
+            Require(Near(presentation->GetAnimatedOpacityMultiplier(), 0.5f) &&
+                            Near(presentation->GetAnimatedTranslationOffset(), {0.0f, transition._enter_offset * 0.5f}),
+                    "enter midpoint follows independent linear opacity and offset oracle");
+            popup->Update(0.0f);
+            manager->SetFocus(button);
+            manager->_capture_target = button;
+            manager->_hover_target = button;
+            button->SetHovered(true);
+            button->SetPressed(true);
+            u32 clicks = 0u;
+            button->OnMouseClick() += [&](UIEvent &) { ++clicks; };
+            manager->HidePopup();
+            manager->HidePopup();
+            manager->HidePopup();
+            Require(manager->GetPopupWidget() == popup && !popup->_is_receive_event && callbacks == 1u &&
+                            manager->_capture_target == nullptr && manager->_focus_target == nullptr && manager->_hover_target == nullptr,
+                    "Closing remains drawable, gates input, releases interaction state and defers exactly one callback");
+            Require(!button->IsHovered() && !button->IsPressed() && !button->IsFocused(),
+                    "Closing clears actual retained element Hovered, Pressed and Focused flags, not just Manager pointers");
+            Require(Near(presentation->GetAnimatedOpacityMultiplier(), 0.5f) &&
+                            Near(presentation->GetAnimatedTranslationOffset().y, transition._enter_offset * 0.5f),
+                    "close at enter midpoint replaces from current presentation without jumping");
+            UIEvent released;
+            released._type = UIEvent::EType::kMouseUp;
+            released._key_code = EKey::kLBUTTON;
+            released._mouse_position = {30.0f, 30.0f};
+            popup->OnEvent(released);
+            Require(clicks == 0u && !released._is_handled, "Closing Widget refuses direct event dispatch as well as layer hit testing");
+            animations.Tick(0.05f);
+            Require(Near(presentation->GetAnimatedOpacityMultiplier(), 0.25f) &&
+                            Near(presentation->GetAnimatedTranslationOffset().y, (transition._enter_offset * 0.5f + transition._exit_offset) * 0.5f),
+                    "exit midpoint continues from interrupted enter values");
+            animations.Tick(0.1f);
+            Require(callbacks == 2u && manager->GetPopupWidget() == nullptr, "repeated Hide finalizes and calls back exactly once");
+            manager->Update(0.0f);
+            Require(weak_popup.expired() && root->GetOwningWidget() == nullptr, "deferred destroy releases widget and detaches externally retained content");
+            drain();
+
+            const u64 group = manager->CreatePopupGroup();
+            show(content(), [&] { order.push_back(1u); }, group);
+            show(content(), [&] { order.push_back(2u); }, group);
+            auto *child_popup = manager->GetPopupWidget();
+            Require(manager->IsPointInsidePopupGroup(group, {25.0f, 25.0f}), "popup group retains parent/child hit region");
+            manager->HidePopupGroup(group);
+            manager->HidePopupGroup(group);
+            Require(order.empty() && !child_popup->_is_receive_event, "group close requests are idempotent and defer animated callbacks");
+            drain();
+            Require(order == std::vector<u32>({2u, 1u}), "equal-duration group exits preserve topmost-first callback order");
+
+            order.clear();
+            auto *parent_popup = show(content(), [&] { order.push_back(1u); }, group);
+            show(content(), [&] { order.push_back(2u); }, group);
+            manager->HidePopup();
+            auto *closing_child = manager->GetPopupWidget();
+            manager->HidePopup();
+            manager->HidePopup();
+            Require(manager->GetPopupWidget() == closing_child && !closing_child->_is_receive_event && parent_popup->_is_receive_event,
+                    "repeated Hide on the same Closing submenu cannot close the still-interactive parent below it");
+            animations.Tick(1.0f);
+            manager->Update(0.0f);
+            Require(manager->GetPopupWidget() == parent_popup && order == std::vector<u32>({2u}) &&
+                            manager->IsPointInsidePopupGroup(group, {25.0f, 25.0f}),
+                    "closing the top submenu preserves its parent and group hit region");
+            manager->HidePopupGroup(group);
+            drain();
+            Require(order == std::vector<u32>({2u, 1u}), "remaining parent closes once after its submenu");
+
+            for (u32 cancellation_mode = 0u; cancellation_mode < 6u; ++cancellation_mode)
+            {
+                auto *cancelled = show(content(), nullptr);
+                if (cancellation_mode % 2u != 0u) manager->HidePopup();
+                if (cancellation_mode / 2u == 0u) animations.CancelWidget(cancelled);
+                else if (cancellation_mode / 2u == 1u) animations.CancelAll(cancelled->Root());
+                else cancelled->AddToWidget(MakeRef<Canvas>()); // Replacing the owning root detaches and cancels the old presentation target.
+                manager->Update(0.0f);
+                Require(manager->GetPopupWidget() == nullptr && animations.ActiveCount() == 0u,
+                        "CancelWidget, CancelAll and root replacement during opening/closing finalize without orphan entries");
+                drain();
+            }
+
+            show(content(), [&] { ++callbacks; }, 0u, true);
+            Require(manager->GetModalPopupWidget() == manager->GetPopupWidget() && animations.ActiveCount() == 0u,
+                    "Modal retains legacy blocking and ignores opt-in animation");
+            manager->HidePopup();
+            Require(callbacks == 3u && manager->GetModalPopupWidget() == nullptr, "Modal close remains synchronous");
+            drain();
+
+            for (u32 close_mode = 0u; close_mode < 3u; ++close_mode)
+            {
+                auto retained = content();
+                auto *closing = show(retained, [&] { ++callbacks; });
+                if (close_mode == 0u) manager->UnRegisterWidget(closing);
+                else if (close_mode == 1u) closing->Destory();
+                else manager->ClosePopups(&Application::Get().GetWindow());
+                Require(callbacks == 4u + close_mode && animations.ActiveCount() == 0u && manager->GetPopupWidget() == nullptr,
+                        "unregister, Widget destruction and host-window close synchronously finalize without future frames");
+                drain();
+            }
+
+            show(content(), [&]
+            {
+                ++callbacks;
+                manager->ShowPopupAt(20.0f, 20.0f, content(), [&] { ++callbacks; });
+                manager->HidePopup();
+            });
+            manager->HidePopup();
+            drain();
+            Require(callbacks == 8u, "final close callback may reenter Show and Hide without stale entry or double callback");
+
+            show(content(), [&]
+            {
+                ++callbacks;
+                manager->ShowPopupAt(20.0f, 20.0f, content(), [&] { ++callbacks; });
+            });
+            manager->ClosePopups(&Application::Get().GetWindow());
+            Require(callbacks == 9u, "forced host close rejects callback reopen rather than orphaning a popup");
+            drain();
+
+            // Exercise the actual menu ESC delegate, which is independent of popup transition configuration.
+            MenuEntry entry;
+            entry._label = "ESC regression";
+            Menu::ShowAt(Vector2f(20.0f, 20.0f), Vector<MenuEntry>{entry});
+            auto *menu = manager->GetPopupWidget();
+            Require(menu != nullptr && manager->GetFocusedElement() != nullptr, "Menu requests keyboard focus");
+            menu->Update(0.0f);
+            KeyPressedEvent escape(EKey::kESCAPE, 0);
+            escape._window = &Application::Get().GetWindow();
+            UILayer layer;
+            layer.OnEvent(escape);
+            Require(escape.Handled() && manager->GetPopupWidget() == nullptr, "real UILayer/Menu ESC route synchronously closes the default menu group");
+            drain();
+            std::cout << "Popup legacy/enter/interrupted-exit/Hide x3/group/modal/input/reentry/forced-close/Menu ESC lifecycle PASS\n";
+        }
+        catch (...) { manager->ClosePopups(); manager->Update(0.0f); throw; }
+    }
+
+    void CheckRuntimePopupRoutes()
+    {
+        auto *manager = UIManager::Get();
+        auto &animations = manager->Animations();
+        auto *main_window = &Application::Get().GetWindow();
+        const size_t initial_widgets = manager->_widgets.size();
+        Scope<Window> host;
+        u32 outside_callbacks = 0u;
+        u32 main_callbacks = 0u;
+        u32 host_callbacks = 0u;
+        u32 group_callbacks = 0u;
+        u64 group = 0u;
+        Widget *reopened = nullptr;
+        auto content = []
+        {
+            auto root = MakeRef<Border>();
+            root->GetSlot()->Size({160.0f, 80.0f});
+            root->AddChild<Button>("Route target");
+            return root;
+        };
+        try
+        {
+            host = WindowFactory::Create("UI Popup routing hidden host", 800u, 400u, kWindow_Hidden);
+            Require(host != nullptr, "hidden native host creation succeeds");
+            // Keep the native cursor outside this test-owned client area without moving the user's pointer.
+            host->SetPosition(-30000, -30000);
+            Require(Render::RenderTexture::WindowBackBuffer(host.get()) == nullptr, "routing-only host must not create a GPU swapchain");
+            UILayer layer;
+            Require(!InputRouteState::Get().IsMouseCaptured(), "outside route fixture starts without unrelated input-layer capture");
+            for (u32 animated = 0u; animated < 2u; ++animated)
+            {
+                UIPopupTransition transition;
+                if (animated != 0u) transition._enter_duration = transition._exit_duration = 0.1f;
+                auto root = content();
+                auto *target = root->ChildAt(0u);
+                manager->ShowPopupAt(20.0f, 20.0f, root, [&] { ++outside_callbacks; }, host.get(), false, false, 0u, transition);
+                auto *popup = manager->GetPopupWidget();
+                animations.Tick(1.0f);
+                popup->Update(0.0f);
+                const auto target_rect = target->GetArrangeRect();
+                const Vector2f inside{target_rect.x + target_rect.z * 0.5f, target_rect.y + target_rect.w * 0.5f};
+                for (const auto type : {UIEvent::EType::kMouseMove, UIEvent::EType::kMouseDown})
+                {
+                    UIEvent event;
+                    event._type = type;
+                    event._key_code = EKey::kLBUTTON;
+                    event._mouse_position = inside;
+                    popup->OnEvent(event);
+                }
+                Require(target->IsHovered() && target->IsPressed() && manager->_capture_target == target,
+                        "production Widget hit/capture routing establishes actual hovered and pressed flags");
+                const auto outside_position = Input::GetMousePosAccurate(host.get());
+                Require(!popup->IsHover(outside_position), "actual platform mouse position is outside the hidden popup");
+                MouseButtonReleasedEvent release(EKey::kLBUTTON);
+                release._window = host.get();
+                layer.OnEvent(release); // Real external-click close branch, including its stale capture snapshot handling.
+                Require(manager->_capture_target == nullptr && manager->_focus_target == nullptr && manager->_hover_target == nullptr &&
+                                !target->IsHovered() && !target->IsPressed() && !target->IsFocused(),
+                        "UILayer external release closes popup and clears actual retained input state");
+                if (animated != 0u)
+                    Require(manager->GetPopupWidget() == popup && !popup->_is_receive_event && outside_callbacks == 1u,
+                            "external release begins opt-in exit while preserving its drawable widget");
+                else Require(manager->GetPopupWidget() == nullptr && outside_callbacks == 1u,
+                             "default external release retains synchronous close/callback behavior");
+                animations.Tick(1.0f);
+                manager->Update(0.0f);
+                Require(manager->GetPopupWidget() == nullptr && outside_callbacks == animated + 1u,
+                        "default and animated external-click paths each invoke callback once");
+            }
+
+            manager->ShowPopupAt(20.0f, 20.0f, content(), [&] { ++main_callbacks; }, main_window);
+            auto *main_popup = manager->GetPopupWidget();
+            manager->ShowPopupAt(20.0f, 20.0f, content(), [&] { ++host_callbacks; }, host.get());
+            manager->ClosePopups(host.get());
+            Require(host_callbacks == 1u && main_callbacks == 0u && manager->GetPopupWidget() == main_popup &&
+                            main_popup->_is_receive_event && main_popup->Parent() == main_window,
+                    "forced close selects only its host and preserves the other window's interactive popup");
+            host.reset();
+            Require(manager->GetPopupWidget() == main_popup && main_callbacks == 0u,
+                    "destroying the closed hidden native host leaves the main-window popup intact");
+            manager->ClosePopups(main_window);
+            Require(main_callbacks == 1u && manager->GetPopupWidget() == nullptr, "remaining main-window popup closes once");
+
+            group = manager->CreatePopupGroup();
+            manager->ShowPopupAt(20.0f, 20.0f, content(), [&] { ++group_callbacks; }, nullptr, false, false, group);
+            manager->ShowPopupAt(20.0f, 20.0f, content(), [&]
+            {
+                ++group_callbacks;
+                manager->ShowPopupAt(20.0f, 20.0f, content(), [&] { ++group_callbacks; }, nullptr, false, false, group);
+                reopened = manager->GetPopupWidget();
+            }, nullptr, false, false, group);
+            manager->HidePopupGroup(group);
+            Require(group_callbacks == 2u && reopened != nullptr && manager->GetPopupWidget() == reopened && reopened->_is_receive_event,
+                    "group close snapshots original identities and preserves a same-group popup reopened by a synchronous callback");
+            manager->HidePopupGroup(group);
+            Require(group_callbacks == 3u && manager->GetPopupWidget() == nullptr, "reopened group member closes once on the next explicit request");
+            manager->Update(0.0f);
+            Require(animations.ActiveCount() == 0u && manager->_widgets.size() == initial_widgets,
+                    "external routes, native host teardown and callback reopen leave no widgets or animations");
+            std::cout << "UILayer default/animated outside release, selective cross-window close and group callback reopen snapshot PASS\n";
+        }
+        catch (...) { manager->ClosePopups(); manager->Update(0.0f); host.reset(); throw; }
+    }
+
+    void CheckRuntimePopupReentrancy()
+    {
+        auto *manager = UIManager::Get();
+        auto &animations = manager->Animations();
+        const size_t initial_widgets = manager->_widgets.size();
+        u32 focus_lost = 0u;
+        u32 callbacks = 0u;
+        u32 releases = 0u;
+        u32 clicks = 0u;
+        auto preview = MakeRef<Widget>();
+        auto cleanup = [&]
+        {
+            manager->ClosePopups();
+            manager->Update(0.0f);
+            manager->UnRegisterWidget(preview.get());
+        };
+        try
+        {
+            auto preview_root = MakeRef<Canvas>();
+            auto *preview_button = preview_root->AddChild<Button>("Designer forwarding");
+            preview_button->GetSlotAs<CanvasSlot>().Position({20.0f, 20.0f}).Size({160.0f, 40.0f});
+            preview_button->OnMouseClick() += [&](UIEvent &) { ++clicks; };
+            preview->SetSize({240.0f, 100.0f});
+            preview->AddToWidget(preview_root);
+            preview->_is_receive_event = false;
+            manager->RegisterWidget(preview);
+            preview->Update(0.0f);
+            for (const auto type : {UIEvent::EType::kMouseMove, UIEvent::EType::kMouseDown, UIEvent::EType::kMouseUp})
+            {
+                UIEvent event;
+                event._type = type;
+                event._key_code = EKey::kLBUTTON;
+                event._mouse_position = {60.0f, 36.0f};
+                preview->OnEvent(event);
+            }
+            Require(clicks == 1u, "normal Widget with global routing disabled still accepts explicit designer-style OnEvent forwarding");
+            manager->UnRegisterWidget(preview.get());
+
+            for (u32 mutation = 0u; mutation < 3u; ++mutation)
+            {
+                focus_lost = callbacks = 0u;
+                auto root = MakeRef<Border>();
+                root->GetSlot()->Size({160.0f, 80.0f});
+                auto *target = root->AddChild<Button>("Focus lost mutation");
+                auto *content_ptr = root.get();
+                UIPopupTransition transition;
+                transition._exit_duration = 0.1f;
+                manager->ShowPopupAt(20.0f, 20.0f, root, [&] { ++callbacks; }, nullptr, false, false, 0u, transition);
+                auto *popup = manager->GetPopupWidget();
+                target->_on_focus_lost += [&, popup, content_ptr, mutation]
+                {
+                    ++focus_lost;
+                    if (mutation == 0u) popup->Destory();
+                    else if (mutation == 1u) popup->Root()->RemoveChild(content_ptr);
+                    else popup->AddToWidget(MakeRef<Canvas>());
+                };
+                manager->SetFocus(target);
+                root.reset(); // Only the popup owns this tree when FocusLost mutates or destroys it.
+                manager->HidePopup();
+                animations.Tick(1.0f);
+                manager->Update(0.0f);
+                Require(focus_lost == 1u && callbacks == 1u && manager->GetPopupWidget() == nullptr && animations.ActiveCount() == 0u,
+                        "FocusLost may destroy Widget, detach content or replace its root during Closing without double callback or orphan animation");
+            }
+
+            for (u32 mutation = 0u; mutation < 2u; ++mutation)
+            {
+                callbacks = releases = 0u;
+                const u64 first_group = manager->CreatePopupGroup();
+                auto first = MakeRef<Border>();
+                first->GetSlot()->Size({160.0f, 80.0f});
+                auto probe = MakeRef<ReleaseProbe>();
+                probe->_on_release = [&, mutation]
+                {
+                    ++releases;
+                    if (mutation == 0u) manager->HidePopup();
+                    else manager->ClosePopups();
+                };
+                first->OnMouseClick() += [probe](UIEvent &) {};
+                manager->ShowPopupAt(20.0f, 20.0f, first, [&] { ++callbacks; }, nullptr, false, false, first_group);
+                Weak<Widget> first_widget;
+                for (const auto &widget : manager->_widgets)
+                    if (widget.get() == manager->GetPopupWidget()) first_widget = widget;
+                auto second = MakeRef<Border>();
+                second->GetSlot()->Size({160.0f, 80.0f});
+                manager->ShowPopupAt(200.0f, 20.0f, second, [&] { ++callbacks; });
+                Weak<Widget> second_widget;
+                for (const auto &widget : manager->_widgets)
+                    if (widget.get() == manager->GetPopupWidget()) second_widget = widget;
+                first.reset();
+                second.reset();
+                probe.reset();
+                manager->HidePopupGroup(first_group);
+                Require(callbacks == 1u && releases == 0u && !first_widget.expired(),
+                        "first popup is pending destruction and its delegate capture stays owned until Manager Update");
+                manager->Update(0.0f); // Root/delegate destruction reenters Hide or force-close and changes the pending queue.
+                Require(releases == 1u && callbacks == 2u && manager->GetPopupWidget() == nullptr && first_widget.expired(),
+                        "pending root capture destruction may reenter popup close and finalize both widgets exactly once");
+                manager->Update(0.0f);
+                Require(second_widget.expired() && animations.ActiveCount() == 0u && manager->_widgets.size() == initial_widgets,
+                        "reentrant deferred destroy queues fully drain without residual ownership or handles");
+            }
+            cleanup();
+            std::cout << "Designer manual forwarding, FocusLost tree mutations and pending delegate-release close reentry PASS\n";
+        }
+        catch (...) { cleanup(); throw; }
+    }
+
     struct RenderSamples
     {
         std::vector<double> _frame_wall;
@@ -1194,6 +1610,12 @@ namespace
         std::vector<double> _cache_misses;
         std::vector<double> _paint_build;
         std::vector<double> _animation_tick;
+        std::vector<double> _animation_active;
+        std::vector<double> _animation_evaluated;
+        std::vector<double> _animation_samples;
+        std::vector<double> _animation_wakes;
+        std::vector<double> _texture_hits;
+        std::vector<double> _texture_misses;
 
         void Add(double elapsed, const UIRenderStats &stats, const UIAnimationStats &animation_stats)
         {
@@ -1204,6 +1626,14 @@ namespace
             _cache_misses.push_back(static_cast<double>(stats._ui_cache_miss_count));
             _paint_build.push_back(stats._ui_paint_build_time);
             _animation_tick.push_back(animation_stats._tick_time_ms);
+            _animation_active.push_back(static_cast<double>(animation_stats._active_count));
+            _animation_evaluated.push_back(static_cast<double>(animation_stats._evaluated_count));
+            _animation_samples.push_back(static_cast<double>(stats._ui_animation_sample_count));
+            _animation_wakes.push_back(static_cast<double>(stats._ui_animation_widget_wake_count));
+            Require(stats._ui_animation_sample_count == 1u && stats._ui_animation_evaluated_count == animation_stats._evaluated_count,
+                    "renderer samples the animation clock once per UI frame and exposes matching evaluation stats");
+            _texture_hits.push_back(static_cast<double>(stats._ui_texture_cache_hit_count));
+            _texture_misses.push_back(static_cast<double>(stats._ui_texture_cache_miss_count));
         }
 
         void Print(const String &label)
@@ -1215,6 +1645,12 @@ namespace
             PrintSamples((label + " cache_miss").c_str(), std::move(_cache_misses), "count");
             PrintSamples((label + " paint_build_ms").c_str(), std::move(_paint_build));
             PrintSamples((label + " animation_tick_ms").c_str(), std::move(_animation_tick));
+            PrintSamples((label + " animation_active").c_str(), std::move(_animation_active), "count");
+            PrintSamples((label + " animation_evaluated").c_str(), std::move(_animation_evaluated), "count");
+            PrintSamples((label + " animation_samples").c_str(), std::move(_animation_samples), "count");
+            PrintSamples((label + " animation_widget_wakes").c_str(), std::move(_animation_wakes), "count");
+            PrintSamples((label + " texture_cache_hit").c_str(), std::move(_texture_hits), "count");
+            PrintSamples((label + " texture_cache_miss").c_str(), std::move(_texture_misses), "count");
         }
     };
 
@@ -1362,6 +1798,269 @@ namespace
         cleanup();
     }
 
+    void CheckRuntimeCacheModes(SmokeApplication &app)
+    {
+        auto *manager = UIManager::Get();
+        auto *renderer = UIRenderer::Get();
+        auto &animations = manager->Animations();
+        constexpr EWidgetTextureCacheMode kModes[] = {EWidgetTextureCacheMode::kGeometry, EWidgetTextureCacheMode::kOpaqueTexture,
+                                                     EWidgetTextureCacheMode::kTexture};
+        constexpr const char *kLabels[] = {"geometry", "opaque_texture", "texture"};
+        for (size_t mode_index = 0u; mode_index < std::size(kModes); ++mode_index)
+        {
+            auto widget = MakeRef<Widget>();
+            // The existing opaque cache explicitly supports the toolbar at the backbuffer origin only.
+            widget->Name(mode_index == 1u ? "EditorToolbar" : "UIAnimationCacheSmoke");
+            widget->SetSize({300.0f, 100.0f});
+            widget->SetPosition(Vector2f::kZero);
+            widget->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+            widget->SetTextureCacheMode(kModes[mode_index]);
+            auto root = MakeRef<Canvas>();
+            // Opaque cache owners must retain a fully opaque surface while child controls fade.
+            const Color surface_color(0.031f, 0.047f, 0.059f, 1.0f);
+            auto *surface = root->AddChild<Border>();
+            surface->GetSlotAs<CanvasSlot>().Size({300.0f, 100.0f});
+            UIBrush surface_brush;
+            surface_brush._tint = surface_color;
+            surface->GetStyleOverride().SetBackground(surface_brush);
+            surface->GetStyleOverride().SetBorderWidth(0.0f);
+            surface->GetStyleOverride().SetCornerRadius(0.0f);
+            auto *target = root->AddChild<Button>("Cache refresh");
+            target->GetSlotAs<CanvasSlot>().Position({20.0f, 20.0f}).Size({180.0f, 36.0f});
+            widget->AddToWidget(root);
+            manager->RegisterWidget(widget);
+            auto cleanup = [&] { manager->UnRegisterWidget(widget.get()); };
+            try
+            {
+                for (u32 frame_index = 0u; frame_index < 12u; ++frame_index) app.RenderUI();
+                if (mode_index != 0u)
+                {
+                    u32 ready_frames = 0u;
+                    while (renderer->GetWidgetTextureCacheStatus(widget.get()) == EWidgetTextureCacheStatus::kGeometry && ready_frames++ < 240u)
+                        app.RenderUI();
+                    Require(renderer->GetWidgetTextureCacheStatus(widget.get()) != EWidgetTextureCacheStatus::kGeometry,
+                            "requested representative texture cache must actually become supported; geometry fallback is not texture coverage");
+                }
+                auto sample = [&](const char *phase, bool active)
+                {
+                    RenderSamples samples;
+                    f32 previous_alpha = -1.0f;
+                    for (u32 frame_index = 0u; frame_index < 60u; ++frame_index)
+                    {
+                        const auto start = std::chrono::steady_clock::now();
+                        app.RenderUI();
+                        const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+                        const auto &stats = renderer->GetFrameStats();
+                        Require(stats._ui_layout_count == 0u && stats._ui_widget_update_executed_count == 0u,
+                                "cache opacity playback and idle never run layout or Widget Update");
+                        Require(stats._ui_cache_miss_count == (active ? 1u : 0u) && stats._ui_cache_hit_count == (active ? 0u : 1u),
+                                "all cache modes repaint active opacity and recover geometry cache hits at idle");
+                        const auto status = renderer->GetWidgetTextureCacheStatus(widget.get());
+                        if (mode_index == 0u) Require(status == EWidgetTextureCacheStatus::kGeometry, "geometry mode stays on geometry path");
+                        else Require(status == (active ? EWidgetTextureCacheStatus::kRepaint : EWidgetTextureCacheStatus::kHit) &&
+                                             stats._ui_texture_cache_miss_count == (active ? 1u : 0u) &&
+                                             stats._ui_texture_cache_hit_count == (active ? 0u : 1u),
+                                     "texture modes invalidate pixels during playback and retain actual RT cache hits afterward");
+                        if (active)
+                        {
+                            f32 alpha = -1.0f;
+                            for (const auto *block : renderer->GetPreparedWidgetBlocks(widget.get()))
+                                for (u32 vertex_index = 0u; vertex_index < block->CurrentVertNum(); ++vertex_index)
+                                {
+                                    const auto color = block->_color_buf[vertex_index];
+                                    if (!Near(color.r, surface_color.r) || !Near(color.g, surface_color.g) || !Near(color.b, surface_color.b))
+                                        alpha = std::max(alpha, color.a);
+                                }
+                            Require(alpha >= 0.0f && (previous_alpha < 0.0f || alpha < previous_alpha),
+                                    "opacity playback changes actual source geometry every sampled frame rather than showing stale cached content");
+                            previous_alpha = alpha;
+                        }
+                        else Require(animations.ActiveCount() == 0u && stats._ui_paint_build_time == 0.0f,
+                                     "idle cache fixture has no live animation or paint build");
+                        samples.Add(elapsed, stats, animations.Stats());
+                    }
+                    samples.Print(String("Runtime cache_") + kLabels[mode_index] + "_" + phase);
+                };
+                sample("idle", false);
+                const auto handle = animations.To(target, EUIAnimProperty::kOpacityMultiplier, 0.2f, 100.0f);
+                sample("active_opacity", true);
+                Require(animations.Complete(handle), "cache opacity benchmark completes its live instance");
+                for (u32 frame_index = 0u; frame_index < 12u; ++frame_index) app.RenderUI();
+                sample("completed_idle", false);
+                if (mode_index == 1u)
+                {
+                    animations.To(root.get(), EUIAnimProperty::kOpacityMultiplier, 0.5f, 0.0f);
+                    for (u32 frame_index = 0u; frame_index < 6u; ++frame_index)
+                    {
+                        app.RenderUI();
+                        Require(renderer->GetWidgetTextureCacheStatus(widget.get()) == EWidgetTextureCacheStatus::kGeometry,
+                                "faded root cannot use an opaque composite; geometry fallback preserves its alpha even after tween completion");
+                    }
+                    root->ResetPresentation(EUIAnimProperty::kOpacityMultiplier);
+                    for (u32 frame_index = 0u; frame_index < 12u; ++frame_index) app.RenderUI();
+                    Require(renderer->GetWidgetTextureCacheStatus(widget.get()) == EWidgetTextureCacheStatus::kHit,
+                            "restoring an opaque root rebuilds then recovers its real texture cache");
+                }
+            }
+            catch (...) { cleanup(); throw; }
+            cleanup();
+        }
+        std::cout << "Geometry/OpaqueTexture/Texture actual cache playback, vertex refresh and OnDemand recovery PASS\n";
+    }
+
+    void CheckRuntimePopupRendering(SmokeApplication &app)
+    {
+        auto *manager = UIManager::Get();
+        auto *renderer = UIRenderer::Get();
+        auto &animations = manager->Animations();
+        const size_t initial_widgets = manager->_widgets.size();
+        UIPopupTransition transition;
+        transition._enter_duration = 0.15f;
+        transition._exit_duration = 0.1f;
+        u32 callbacks = 0u;
+        RenderSamples active_samples;
+        RenderSamples completed_samples;
+        constexpr EWidgetTextureCacheMode kModes[] = {EWidgetTextureCacheMode::kGeometry, EWidgetTextureCacheMode::kOpaqueTexture,
+                                                     EWidgetTextureCacheMode::kTexture};
+        try
+        {
+            for (u32 iteration = 0u; iteration < 10u; ++iteration)
+            {
+                auto root = MakeRef<Border>();
+                root->GetSlot()->Size({180.0f, 80.0f});
+                root->AddChild<Button>("Animated Popup");
+                manager->ShowPopupAt(30.0f, 30.0f, root, [&] { ++callbacks; }, nullptr, false, false, 0u, transition);
+                auto *popup = manager->GetPopupWidget();
+                popup->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+                popup->SetTextureCacheMode(kModes[iteration % std::size(kModes)]);
+                Weak<Widget> weak_popup;
+                for (const auto &widget : manager->_widgets) if (widget.get() == popup) weak_popup = widget;
+                for (u32 frame_index = 0u; frame_index < 30u; ++frame_index)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    app.RenderUI();
+                    Require(renderer->GetWidgetTextureCacheStatus(popup) == EWidgetTextureCacheStatus::kGeometry,
+                            "Popup texture-cache requests use the documented geometry fallback");
+                    active_samples.Add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+                                       renderer->GetFrameStats(), animations.Stats());
+                }
+                Require(animations.ActiveCount() == 0u && !popup->NeedsUpdate() && renderer->GetFrameStats()._ui_cache_hit_count == 1u,
+                        "opened Popup settles to OnDemand sleep and geometry cache hits in all requested modes");
+                manager->HidePopup();
+                manager->HidePopup();
+                manager->HidePopup();
+                for (u32 frame_index = 0u; frame_index < 20u; ++frame_index) app.RenderUI();
+                manager->Update(0.0f);
+                Require(callbacks == iteration + 1u && weak_popup.expired() && manager->GetPopupWidget() == nullptr &&
+                                animations.ActiveCount() == 0u && manager->_widgets.size() == initial_widgets,
+                        "each rendered Popup exits once, releases widget/pending ownership and leaves no live handles");
+                for (u32 frame_index = 0u; frame_index < 6u; ++frame_index)
+                {
+                    const auto start = std::chrono::steady_clock::now();
+                    app.RenderUI();
+                    const auto &stats = renderer->GetFrameStats();
+                    Require(stats._ui_layout_count == 0u && stats._ui_widget_update_executed_count == 0u && stats._ui_paint_build_time == 0.0f,
+                            "completed Popup leaves no continuing layout, Widget Update or paint build");
+                    completed_samples.Add(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(),
+                                          stats, animations.Stats());
+                }
+            }
+            active_samples.Print("Runtime popup_10_enter_and_open");
+            completed_samples.Print("Runtime popup_10_completed_idle");
+            std::cout << "10 rendered Popup Enter/Exit, three requested cache modes, callback once and complete ownership recovery PASS\n";
+        }
+        catch (...) { manager->ClosePopups(); manager->Update(0.0f); throw; }
+    }
+
+    class ScaleTextDrawElement final : public UIElement
+    {
+    public:
+        Render::TextLayoutResult _layout;
+        Render::Font *_font = nullptr;
+        Matrix4x4f _draw_matrix = Matrix4x4f::Identity();
+        Vector2f _draw_position{13.37f, 21.63f};
+        void RenderImpl(UIRenderer &renderer) override
+        {
+            renderer.DrawTextLayout(_layout, _draw_position, _draw_matrix, 12.0f, Colors::kWhite, Vector2f::kOne, _font);
+        }
+    };
+
+    void CheckRuntimeTextScaleRendering(SmokeApplication &app)
+    {
+        auto *manager = UIManager::Get();
+        Render::Font font{};
+        font._raster_face = manager->RasterFonts().LoadFace(std::filesystem::path(__FILE__).parent_path().parent_path() /
+            "Editor/Res/Fonts/IBMPlexSans/IBMPlexSans-Regular.ttf");
+        auto widget = MakeRef<Widget>();
+        widget->SetSize({400.0f, 180.0f});
+        widget->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+        auto root = MakeRef<Canvas>();
+        auto *draw = root->AddChild<ScaleTextDrawElement>();
+        draw->GetSlotAs<CanvasSlot>().Size({400.0f, 180.0f});
+        draw->_font = &font;
+        widget->AddToWidget(root);
+        manager->RegisterWidget(widget);
+        struct WidgetGuard
+        {
+            Widget *_widget;
+            ~WidgetGuard() { UIManager::Get()->UnRegisterWidget(_widget); }
+        } guard{widget.get()};
+        const Vector2f position = draw->_draw_position;
+        for (f32 ratio : {1.0f, 1.25f, 1.5f, 2.0f})
+        {
+            const auto layout = TextRenderer::BuildLayout("Scale AVATAR 0123", Vector2f::kZero, 12.0f, &font, Vector2f::kOne, ratio);
+            Require(layout._raster_size && layout._glyphs.size() > 10u, "scale regression must use real hinted raster glyphs");
+            draw->_layout = layout;
+            draw->InvalidatePaint();
+            for (u32 frame = 0u; frame < 12u; ++frame)
+            {
+                manager->Update(0.0f); // Match the normal UI update point that publishes immutable atlas pages.
+                app.RenderUI();
+            }
+            const auto rasterized = layout._raster_size->RasterizedGlyphCount();
+            auto verify = [&](const Matrix4x4f &matrix, bool expect_snap)
+            {
+                draw->_draw_matrix = matrix;
+                draw->InvalidatePaint();
+                app.RenderUI();
+                std::vector<Vector3f> vertices;
+                for (const auto *block : UIRenderer::Get()->GetPreparedWidgetBlocks(widget.get()))
+                    vertices.insert(vertices.end(), block->_pos_buf.begin(), block->_pos_buf.begin() + block->CurrentVertNum());
+                Require(vertices.size() == layout._glyphs.size() * 4u, "every raster glyph must have a published atlas and real draw vertices");
+                Require(UIRenderer::Get()->GetFrameStats()._ui_text_layout_count == 0u, "scale-only repaint must not rebuild text layout");
+                for (size_t glyph_index = 0u; glyph_index < layout._glyphs.size(); ++glyph_index)
+                {
+                    const auto &glyph = layout._glyphs[glyph_index];
+                    const Vector2f origin = glyph._pos + position;
+                    Vector3f corners[4] = {{origin, 1.0f}, {origin.x + glyph._size.x, origin.y, 1.0f},
+                        {origin.x, origin.y + glyph._size.y, 1.0f}, {origin.x + glyph._size.x, origin.y + glyph._size.y, 1.0f}};
+                    for (auto &corner : corners) TransformCoord(corner, matrix);
+                    const Vector2f snap_delta = expect_snap ? Vector2f(std::round(corners[0].x * ratio) / ratio - corners[0].x,
+                        std::round(corners[0].y * ratio) / ratio - corners[0].y) : Vector2f::kZero;
+                    for (u32 corner = 0u; corner < 4u; ++corner)
+                        Require(Near(vertices[glyph_index * 4u + corner].xy, corners[corner].xy + snap_delta),
+                            "scaled raster text must follow the continuous affine transform without per-glyph pixel jumps");
+                }
+            };
+            auto matrix = Matrix4x4f::Identity();
+            matrix[3][0] = 8.25f;
+            matrix[3][1] = 4.75f;
+            verify(matrix, true); // Preserve the existing static, unit-scale hinted text alignment.
+            for (u32 sample = 0u; sample < 60u; ++sample)
+            {
+                const f32 scale = 0.81f + 0.009f * sample;
+                matrix[0][0] = matrix[1][1] = scale;
+                verify(matrix, false);
+                matrix[1][1] = 1.17f;
+                verify(matrix, false);
+            }
+            matrix[0][0] = -1.1f;
+            verify(matrix, false);
+            Require(layout._raster_size->RasterizedGlyphCount() == rasterized, "scale-only drawing reuses the same layout and raster atlas");
+        }
+        std::cout << "Raster text scale continuity: 60 uniform/nonuniform samples, four DPI ratios, reflection, static snap and atlas reuse PASS\n";
+    }
+
     void CheckRuntimeRendering(SmokeApplication &app)
     {
         auto *manager = UIManager::Get();
@@ -1402,6 +2101,9 @@ namespace
         };
         try
         {
+            widget->_visibility = EVisibility::kHide;
+            CheckRuntimeTextScaleRendering(app);
+            widget->_visibility = EVisibility::kVisible;
             std::cout << "Runtime benchmark Debug 800x400 fixed_ui_dt=1/60 warmup=12 samples=60 1000 Buttons, 100 transforms then 100 colors\n";
             for (u32 frame_index = 0u; frame_index < 12u; ++frame_index)
                 app.RenderUI();
@@ -1419,6 +2121,8 @@ namespace
                     {
                         Require(animations.Stats()._evaluated_count == 100u && stats._ui_widget_update_executed_count == (expect_update ? 1u : 0u),
                                 "active animations evaluate only 100 instances; paint-only colors skip Widget Update");
+                        Require(stats._ui_animation_widget_wake_count == (expect_update ? 1u : 0u),
+                                "100 transform tweens wake their sleeping widget once; paint-only animations do not wake Widget Update");
                         Require(stats._ui_cache_miss_count == 1u && stats._ui_paint_build_time > 0.0f,
                                 "active animations rebuild real geometry in the same frame");
                     }
@@ -1462,9 +2166,20 @@ namespace
             for (u32 frame_index = 0u; frame_index < 12u; ++frame_index)
                 app.RenderUI();
             sample("Runtime completed_color_idle_1000", false);
+            handles.clear();
+            for (u32 button_index = 0u; button_index < 100u; ++button_index)
+                handles.push_back(animations.To(buttons[button_index], EUIAnimProperty::kOpacityMultiplier, 0.2f, 100.0f));
+            for (u32 frame_index = 0u; frame_index < 12u; ++frame_index) app.RenderUI();
+            sample("Runtime active_100_opacity", true, false);
+            for (const auto handle : handles) Require(animations.Complete(handle), "opacity benchmark instance remains alive until completion");
+            for (u32 frame_index = 0u; frame_index < 12u; ++frame_index) app.RenderUI();
+            Require(animations.ActiveCount() == 0u, "opacity benchmark retires all 100 instances");
+            sample("Runtime completed_opacity_idle_1000", false);
             std::cout << "Runtime Renderer layout, OnDemand wake, cache recovery benchmark PASS\n";
             manager->UnRegisterWidget(widget.get());
             CheckRuntimeOpacityRendering(app);
+            CheckRuntimeCacheModes(app);
+            CheckRuntimePopupRendering(app);
         }
         catch (...) { cleanup(); throw; }
         cleanup();
@@ -1505,6 +2220,9 @@ int wmain(int argc, wchar_t **argv)
             desc._window_height = desc._gameview_height = 400u;
             Require(app.Initialize(desc, init) == 0, "runtime initialization failed");
             ShowWindow(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), SW_HIDE);
+            bool app_finalized = false;
+            u32 shutdown_callbacks = 0u;
+            Weak<Widget> shutdown_popup;
             try
             {
                 CheckRuntimeLifecycle();
@@ -1512,10 +2230,36 @@ int wmain(int argc, wchar_t **argv)
                 CheckRuntimePointerRelease();
                 CheckThemeAnimationSerialization();
                 CheckRuntimeVisualTransitions();
+                CheckRuntimePopupLifecycle();
+                CheckRuntimePopupRoutes();
+                CheckRuntimePopupReentrancy();
                 CheckRuntimeRendering(app);
+                auto root = MakeRef<Border>();
+                root->GetSlot()->Size({160.0f, 80.0f});
+                root->AddChild<Button>("Shutdown while closing");
+                UIPopupTransition transition;
+                transition._enter_duration = 0.2f;
+                transition._exit_duration = 0.1f;
+                auto *manager = UIManager::Get();
+                manager->ShowPopupAt(20.0f, 20.0f, root, [&] { ++shutdown_callbacks; }, nullptr, false, false, 0u, transition);
+                auto *popup = manager->GetPopupWidget();
+                for (const auto &widget : manager->_widgets) if (widget.get() == popup) shutdown_popup = widget;
+                root.reset();
+                manager->HidePopup();
+                Require(popup != nullptr && manager->GetPopupWidget() == popup && !popup->_is_receive_event &&
+                                manager->Animations().ActiveCount() == 2u && shutdown_callbacks == 0u && !shutdown_popup.expired(),
+                        "shutdown oracle starts with a retained Closing popup and unfinished exit handles");
+                app_finalized = true; // Mark before calling so an exception or failed postcondition cannot finalize twice.
+                app.Finalize();
+                Require(shutdown_callbacks == 1u && shutdown_popup.expired() && UIManager::Get() == nullptr,
+                        "actual application shutdown finalizes the Closing popup once, releases its widget and clears the Manager singleton");
+                std::cout << "Application shutdown with unfinished Popup Exit: callback once, Weak released and UIManager null PASS\n";
             }
-            catch (...) { app.Finalize(); throw; }
-            app.Finalize();
+            catch (...)
+            {
+                if (!app_finalized) { app_finalized = true; app.Finalize(); }
+                throw;
+            }
         }
         else if (argc != 1)
         {

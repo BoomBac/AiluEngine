@@ -11,6 +11,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Render/FontRasterCache.h"
 #include "UI/FontAtlasCache.h"
+#include <cmath>
 
 namespace Ailu::UI
 {
@@ -22,8 +23,12 @@ namespace Ailu::UI
     }
     void UIManager::Shutdown()
     {
+        g_pUIManager->_is_shutting_down = true;
+        g_pUIManager->ClosePopups();
+        g_pUIManager->_animations.Shutdown();
         UIRenderer::Shutdown();
         AL_DELETE(g_pUIManager);
+        g_pUIManager = nullptr;
     }
     UIManager *UIManager::Get()
     {
@@ -43,12 +48,15 @@ namespace Ailu::UI
     }
     UIManager::~UIManager()
     {
+        _is_shutting_down = true;
+        ClosePopups();
         _animations.Shutdown();
-        for (auto& it : _widgets)
+        Vector<Ref<Widget>> widgets;
+        widgets.swap(_widgets);
+        for (auto& it : widgets)
         {
             it->Destory();
         }
-        _widgets.clear();
         _pending_popup_destroy.clear();
         _pending_destroy.clear();
         _popup_stack.clear();
@@ -56,23 +64,43 @@ namespace Ailu::UI
 
     void UIManager::Update(f32 dt)
     {
+        // Detach, root replacement or explicit cancellation may suppress the animation's completion callback.
+        Vector<u64> abandoned_popups;
+        for (auto it = _popup_stack.rbegin(); it != _popup_stack.rend(); ++it)
+        {
+            const auto &entry = *it;
+            const auto content = entry._content.lock();
+            if (!content || !entry._widget || !entry._widget->Root() || content->GetOwningWidget() != entry._widget.get() ||
+                (entry._state != PopupEntry::State::kOpen &&
+                 !_animations.IsPlaying(entry._offset_animation) && !_animations.IsPlaying(entry._opacity_animation)))
+                abandoned_popups.push_back(entry._id);
+        }
+        for (u64 popup_id : abandoned_popups)
+        {
+            auto it = std::find_if(_popup_stack.begin(), _popup_stack.end(),
+                                   [popup_id](const PopupEntry &entry) { return entry._id == popup_id; });
+            if (it == _popup_stack.end()) continue;
+            // A cancelled opening also closes: an orphaned/detached visual must not retain a live popup entry.
+            FinalizePopupClose(popup_id);
+        }
         if (_font_atlas_cache->Tick())
             for (const auto &widget : _widgets)
                 if (widget) widget->InvalidatePaint(EUIInvalidationReason::kPaint);
-        for (auto &widget: _pending_popup_destroy)
+        Vector<Ref<Widget>> pending_popups;
+        pending_popups.swap(_pending_popup_destroy);
+        for (auto &widget: pending_popups)
         {
             if (widget)
                 widget->Destory();
             widget.reset();
         }
-        _pending_popup_destroy.clear();
-
         // 处理待销毁的元素
-        for (auto &e: _pending_destroy)
+        Vector<Ref<UIElement>> pending_elements;
+        pending_elements.swap(_pending_destroy);
+        for (auto &e: pending_elements)
         {
             e.reset();
         }
-        _pending_destroy.clear();
     }
 
     void UIManager::RegisterWidget(Ref<Widget> w)
@@ -90,6 +118,13 @@ namespace Ailu::UI
 
     void UIManager::UnRegisterWidget(Widget *w)
     {
+        auto popup = std::find_if(_popup_stack.begin(), _popup_stack.end(),
+                                  [w](const PopupEntry &entry) { return entry._widget.get() == w; });
+        if (popup != _popup_stack.end())
+        {
+            FinalizePopupClose(popup->_id);
+            return;
+        }
         // Releasing animation callback captures can recursively unregister the manager's last Widget owner.
         Ref<Widget> retained_widget;
         for (const auto &widget : _widgets)
@@ -210,9 +245,9 @@ namespace Ailu::UI
         ApplyFocusChange(old, nullptr);
     }
     void UIManager::ShowPopupAt(f32 x, f32 y, Ref<UIElement> root, std::function<void()> on_close, Window *win,
-                                bool is_modal, bool render_backdrop, u64 popup_group_id)
+                                bool is_modal, bool render_backdrop, u64 popup_group_id, const UIPopupTransition &transition)
     {
-        if (!root)
+        if (!root || _is_shutting_down || _is_force_closing_popups || _next_popup_id == 0u)
             return;
 
         Window *target_window = win ? win : &Application::Get().GetWindow();
@@ -297,73 +332,171 @@ namespace Ailu::UI
         popup_widget->AddToWidget(popup_root);
         popup_widget->_visibility = EVisibility::kVisible;
         RegisterWidget(popup_widget);
+        PopupEntry entry;
+        entry._widget = popup_widget;
+        entry._content = root;
+        entry._on_close = std::move(on_close);
+        entry._is_modal = is_modal;
+        entry._render_backdrop = render_backdrop;
+        entry._group_id = popup_group_id;
+        entry._id = _next_popup_id++;
+        entry._transition = is_modal ? UIPopupTransition{} : transition;
+        auto &config = entry._transition;
+        if (!std::isfinite(config._enter_duration) || config._enter_duration < 0.0f) config._enter_duration = 0.0f;
+        if (!std::isfinite(config._exit_duration) || config._exit_duration < 0.0f) config._exit_duration = 0.0f;
+        if (!std::isfinite(config._enter_offset)) config._enter_offset = 0.0f;
+        if (!std::isfinite(config._exit_offset)) config._exit_offset = 0.0f;
+        if (config._enter_duration > 0.0f)
+        {
+            entry._state = PopupEntry::State::kOpening;
+            // Set the starting pose before the first Prepare; the manager-created Canvas owns these channels.
+            _animations.To(popup_root.get(), EUIAnimProperty::kTranslationOffset, Vector2f(0.0f, config._enter_offset), 0.0f);
+            _animations.To(popup_root.get(), EUIAnimProperty::kOpacityMultiplier, 0.0f, 0.0f);
+            entry._offset_animation = _animations.To(popup_root.get(), EUIAnimProperty::kTranslationOffset,
+                                                      Vector2f::kZero, config._enter_duration, config._ease);
+            entry._opacity_animation = _animations.To(popup_root.get(), EUIAnimProperty::kOpacityMultiplier,
+                                                       1.0f, config._enter_duration, config._ease, [this, popup_id = entry._id]
+            {
+                for (auto &popup : _popup_stack)
+                    if (popup._id == popup_id && popup._state == PopupEntry::State::kOpening)
+                        popup._state = PopupEntry::State::kOpen;
+            });
+        }
+        _popup_stack.push_back(std::move(entry));
         BringToFront(popup_widget.get());
-        _popup_stack.push_back({popup_widget, on_close, is_modal, render_backdrop, popup_group_id});
     }
     void UIManager::HidePopup()
     {
         if (_popup_stack.empty())
             return;
+        RequestPopupClose(_popup_stack.back()._id);
+    }
 
-        PopupEntry entry = std::move(_popup_stack.back());
-        _popup_stack.pop_back();
+    void UIManager::RequestPopupClose(u64 popup_id)
+    {
+        auto it = std::find_if(_popup_stack.begin(), _popup_stack.end(),
+                               [popup_id](const PopupEntry &entry) { return entry._id == popup_id; });
+        if (it == _popup_stack.end() || it->_state == PopupEntry::State::kClosing) return;
+        if (!it->_widget || !it->_widget->Root() || it->_transition._exit_duration <= 0.0f)
+        {
+            FinalizePopupClose(popup_id);
+            return;
+        }
+        it->_state = PopupEntry::State::kClosing;
+        // Retain the entry and its z-order while painting the exit, but retire input immediately.
+        const auto widget = it->_widget;
+        const auto config = it->_transition;
+        DeactivatePopup(widget);
+        if (!widget->Root() || std::none_of(_popup_stack.begin(), _popup_stack.end(),
+            [popup_id](const PopupEntry &entry) { return entry._id == popup_id; })) return;
+        const auto offset = _animations.To(widget->Root(), EUIAnimProperty::kTranslationOffset,
+                                           Vector2f(0.0f, config._exit_offset), config._exit_duration, config._ease);
+        const auto opacity = _animations.To(widget->Root(), EUIAnimProperty::kOpacityMultiplier,
+                                            0.0f, config._exit_duration, config._ease, [this, popup_id]
+        {
+            if (std::any_of(_popup_stack.begin(), _popup_stack.end(),
+                [popup_id](const PopupEntry &entry) { return entry._id == popup_id && entry._state == PopupEntry::State::kClosing; }))
+                FinalizeCompletedPopupExits();
+        });
+        // Never retain a vector iterator across cancellation: callback captures can release other popups.
+        for (auto &entry : _popup_stack)
+            if (entry._id == popup_id)
+            {
+                entry._offset_animation = offset;
+                entry._opacity_animation = opacity;
+                break;
+            }
+    }
+
+    void UIManager::DeactivatePopup(const Ref<Widget> &widget, bool notify_focus_lost)
+    {
+        widget->_is_receive_event = false;
+        Vector<Ref<UIElement>> elements;
+        auto collect = [&](auto &&self, const Ref<UIElement> &element) -> void
+        {
+            if (!element) return;
+            elements.push_back(element);
+            for (const auto &child : element->GetChildren()) self(self, child);
+        };
+        collect(collect, widget->_root);
+        CleanupWidgetState(widget.get());
+        for (const auto &element : elements)
+        {
+            element->SetHovered(false);
+            element->SetPressed(false);
+            if (notify_focus_lost) element->SetFocusedInternal(false);
+            else element->SetFocused(false); // Legacy immediate close never dispatched a FocusLost delegate.
+        }
+        _animations.CancelWidget(widget.get());
+    }
+
+    void UIManager::FinalizePopupClose(u64 popup_id)
+    {
+        const auto it = std::find_if(_popup_stack.begin(), _popup_stack.end(),
+                                     [popup_id](const PopupEntry &entry) { return entry._id == popup_id; });
+        if (it == _popup_stack.end()) return;
+        PopupEntry entry = std::move(*it);
+        _popup_stack.erase(it); // Retire identity before any cancellation, ownership release or user callback.
         if (entry._widget)
         {
+            DeactivatePopup(entry._widget, entry._transition._enter_duration > 0.0f || entry._transition._exit_duration > 0.0f);
             entry._widget->_visibility = EVisibility::kHide;
-            if (entry._widget->Root() && !entry._widget->Root()->GetChildren().empty())
-                LOG_INFO("UIManager::HidePopup: destory element {}", entry._widget->Root()->ChildAt(0u)->Name())
             UnRegisterWidget(entry._widget.get());
-            if (_pre_hover_widget == entry._widget.get())
-                _pre_hover_widget = nullptr;
-            if (_capture_target != nullptr && entry._widget->Root() != nullptr)
-            {
-                UIElement *node = _capture_target;
-                while (node != nullptr)
-                {
-                    if (node == entry._widget->Root())
-                    {
-                        _capture_target = nullptr;
-                        break;
-                    }
-                    node = node->GetParent();
-                }
-            }
             _pending_popup_destroy.push_back(entry._widget);
         }
         if (entry._on_close)
             entry._on_close();
+    }
+
+    void UIManager::FinalizeCompletedPopupExits()
+    {
+        // All animation evaluation precedes callbacks. Snapshot ready exits in z-order rather than slot/reuse order.
+        Vector<u64> popup_ids;
+        for (auto it = _popup_stack.rbegin(); it != _popup_stack.rend(); ++it)
+            if (it->_state == PopupEntry::State::kClosing && !_animations.IsPlaying(it->_offset_animation) &&
+                !_animations.IsPlaying(it->_opacity_animation)) popup_ids.push_back(it->_id);
+        for (u64 popup_id : popup_ids) FinalizePopupClose(popup_id);
     }
     void UIManager::HidePopupGroup(u64 popup_group_id)
     {
         if (popup_group_id == 0u)
             return;
 
-        while (true)
+        Vector<u64> popup_ids;
+        for (auto it = _popup_stack.rbegin(); it != _popup_stack.rend(); ++it)
+            if (it->_group_id == popup_group_id) popup_ids.push_back(it->_id);
+        for (u64 popup_id : popup_ids) RequestPopupClose(popup_id);
+    }
+
+    void UIManager::ClosePopups(Window *window)
+    {
+        const bool was_closing = _is_force_closing_popups;
+        _is_force_closing_popups = true;
+        struct CloseGuard
         {
-            auto it = std::find_if(_popup_stack.rbegin(), _popup_stack.rend(),
-                                   [popup_group_id](const PopupEntry &entry)
-                                   { return entry._group_id == popup_group_id; });
-            if (it == _popup_stack.rend())
-                break;
+            bool &_flag;
+            bool _previous;
+            ~CloseGuard() { _flag = _previous; }
+        } guard{_is_force_closing_popups, was_closing};
+        Vector<u64> popup_ids;
+        for (auto it = _popup_stack.rbegin(); it != _popup_stack.rend(); ++it)
+            if (!window || (it->_widget && it->_widget->Parent() == window)) popup_ids.push_back(it->_id);
+        for (u64 popup_id : popup_ids) FinalizePopupClose(popup_id);
+        // Forced teardown cannot leave widget roots/resources awaiting a future UI frame.
+        Vector<Ref<Widget>> pending;
+        pending.swap(_pending_popup_destroy);
+        for (auto &widget : pending)
+            if (widget) widget->Destory();
+    }
 
-            const size_t index = static_cast<size_t>(std::distance(_popup_stack.begin(), it.base()) - 1);
-            if (index == _popup_stack.size() - 1u)
-            {
-                HidePopup();
-                continue;
-            }
-
-            PopupEntry entry = std::move(_popup_stack[index]);
-            _popup_stack.erase(_popup_stack.begin() + static_cast<std::ptrdiff_t>(index));
-            if (entry._widget)
-            {
-                entry._widget->_visibility = EVisibility::kHide;
-                UnRegisterWidget(entry._widget.get());
-                _pending_popup_destroy.push_back(entry._widget);
-            }
-            if (entry._on_close)
-                entry._on_close();
-        }
+    Ref<Widget> UIManager::OnWidgetDestroying(Widget *widget)
+    {
+        const auto it = std::find_if(_popup_stack.begin(), _popup_stack.end(),
+                                     [widget](const PopupEntry &entry) { return entry._widget.get() == widget; });
+        if (it == _popup_stack.end()) return {};
+        const auto retained_widget = it->_widget;
+        FinalizePopupClose(it->_id);
+        return retained_widget;
     }
     Widget *UIManager::GetPopupWidget() const
     {
@@ -397,7 +530,8 @@ namespace Ailu::UI
             return false;
         for (const auto &entry: _popup_stack)
         {
-            if (entry._group_id == popup_group_id && entry._widget != nullptr && entry._widget->IsHover(position))
+            if (entry._state != PopupEntry::State::kClosing && entry._group_id == popup_group_id &&
+                entry._widget != nullptr && entry._widget->IsHover(position))
                 return true;
         }
         return false;
@@ -465,7 +599,7 @@ namespace Ailu::UI
     }
     void UIManager::Destroy(Ref<UIElement> element)
     {
-        if (element)
+        if (element && !_is_shutting_down)
         {
             _pending_destroy.push_back(element);
         }

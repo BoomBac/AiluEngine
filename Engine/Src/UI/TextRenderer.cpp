@@ -97,6 +97,9 @@ namespace Ailu
         {
             if (layout._glyphs.empty())
                 return;
+            // Snap hinted glyphs only at unit scale. Per-glyph snapping after scale makes spacing jump during a tween.
+            const bool snap_raster_origins = layout._raster_size && std::abs(matrix[0][0] - 1.0f) < 0.000001f &&
+                std::abs(matrix[1][1] - 1.0f) < 0.000001f && std::abs(matrix[0][1]) < 0.000001f && std::abs(matrix[1][0]) < 0.000001f;
             for (auto &g: layout._glyphs)
             {
                 if (!block->CanAppend(4, 6)) break;
@@ -132,18 +135,13 @@ namespace Ailu
                 TransformCoord(block->_pos_buf[v_base + 1], matrix);
                 TransformCoord(block->_pos_buf[v_base + 2], matrix);
                 TransformCoord(block->_pos_buf[v_base + 3], matrix);
-                if (layout._raster_size)
+                if (snap_raster_origins)
                 {
-                    const auto right = block->_pos_buf[v_base + 1] - block->_pos_buf[v_base];
-                    const auto down = block->_pos_buf[v_base + 2] - block->_pos_buf[v_base];
-                    if (std::abs(right.y) < 0.0001f && std::abs(down.x) < 0.0001f)
-                    {
-                        const f32 ratio = layout._raster_pixel_ratio;
-                        const auto origin = block->_pos_buf[v_base];
-                        const Vector3f delta{std::round(origin.x * ratio) / ratio - origin.x,
-                                             std::round(origin.y * ratio) / ratio - origin.y, 0.0f};
-                        for (u32 vertex = 0; vertex < 4; ++vertex) block->_pos_buf[v_base + vertex] += delta;
-                    }
+                    const f32 ratio = layout._raster_pixel_ratio;
+                    const auto origin = block->_pos_buf[v_base];
+                    const Vector3f delta{std::round(origin.x * ratio) / ratio - origin.x,
+                                         std::round(origin.y * ratio) / ratio - origin.y, 0.0f};
+                    for (u32 vertex = 0; vertex < 4; ++vertex) block->_pos_buf[v_base + vertex] += delta;
                 }
                 block->_color_buf[v_base] = color;
                 block->_color_buf[v_base + 1] = color;

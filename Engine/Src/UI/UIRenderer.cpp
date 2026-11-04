@@ -208,6 +208,12 @@ namespace Ailu
             //DrawDebugPannel();
             const f32 dt = TimeMgr::s_delta_time;
             UIManager::Get()->Animations().TickFrame(Application::Get().GetFrameCount(), dt);
+            const auto &animation_stats = UIManager::Get()->Animations().Stats();
+            _stats._ui_animation_active_count = animation_stats._active_count;
+            _stats._ui_animation_evaluated_count = animation_stats._evaluated_count;
+            _stats._ui_animation_sample_count = animation_stats._sample_count;
+            _stats._ui_animation_widget_wake_count = animation_stats._widget_wake_count;
+            _stats._ui_animation_tick_time = animation_stats._tick_time_ms;
             UI::UIManager::Get()->EnsurePopupWidgetsOnTop();
             auto& widgets = UI::UIManager::Get()->_widgets;
             Vector<Widget *> visible_widgets;
@@ -435,9 +441,13 @@ namespace Ailu
                     entry->_texture_cache_upload_revision = image_upload_revision;
                 }
                 // Retain the original opaque toolbar trial; all expanded candidates require alpha composition.
+                const auto *root_visual = is_texture_cache_supported && !use_cache_materials && canvas->Root() ?
+                    canvas->Root()->GetPresentedVisual() : nullptr;
                 is_texture_cache_supported = is_texture_cache_supported && first_block != nullptr &&
                     (use_cache_materials || (canvas->Name() == "EditorToolbar" && cache_origin.x == 0.0f && cache_origin.y == 0.0f &&
-                        canvas->_external_color == RenderTexture::s_backbuffer));
+                        canvas->_external_color == RenderTexture::s_backbuffer && canvas->Root() != nullptr &&
+                        canvas->Root()->GetOpacity() * canvas->Root()->GetAnimatedOpacityMultiplier() *
+                            (root_visual ? root_visual->_opacity : 1.0f) >= 1.0f));
                 // Geometry may change during fallback; never resume with the previous RT contents.
                 if (!is_texture_cache_supported)
                     entry->_texture_cache_valid = false;
@@ -1398,6 +1408,7 @@ namespace Ailu
             brush._type = EUIBrushType::kBackdropBlur;
             brush._texture = color;
             brush._tint = Color(1.0f, 1.0f, 1.0f, 0.92f);
+            if (!is_modal) brush._tint.a *= widget->Root()->GetAnimatedOpacityMultiplier();
             brush._uv_rect = {rect.x / w, rect.y / h, rect.z / w, rect.w / h};
             AppendQuadToBlock(backdrop_block, rect, kIdentityMatrix, brush,
                               is_modal ? Vector4f(0.0f) : Vector4f(10.0f), 0.0f);

@@ -25,7 +25,7 @@ namespace Ailu::Editor
             {
                 _popup_group_id = popup_group_id;
                 Name("UIAnimationDemoCanvas");
-                auto *title = AddChild<UI::Text>("UI Animation / Transform Presentation");
+                auto *title = AddChild<UI::Text>("UI Animation / Transform, Style and Popup");
                 title->SetFontRole(UI::EUIFontRole::kEmphasis);
                 PlaceAnimationDemoElement(title, 16, 12, 528, 24);
                 auto *description = AddChild<UI::Text>("Move, scale and rotate without changing layout or base transforms.");
@@ -37,12 +37,29 @@ namespace Ailu::Editor
                     auto target = MakeRef<UI::Button>(kTargetNames[index]);
                     target->Name(String("UIAnimationDemo") + kTargetNames[index]);
                     target->SetStyleId("Primary");
+                    UI::UITransitionStyle transition;
+                    transition._duration = 0.12f;
+                    transition._ease = static_cast<u32>(UI::EUIEase::kOutCubic);
+                    transition._property_mask = (1u << static_cast<u32>(UI::EUIAnimProperty::kBackgroundTint)) |
+                        (1u << static_cast<u32>(UI::EUIAnimProperty::kContentColor)) |
+                        (1u << static_cast<u32>(UI::EUIAnimProperty::kBorderColor));
+                    target->GetStyleOverride().SetTransition(transition);
                     auto *host = AddChild<UI::Canvas>();
                     PlaceAnimationDemoElement(host, kTargetPositions[index], 108, 84, 32);
                     host->AddChild(target);
                     PlaceAnimationDemoElement(target.get(), 0, 0, 84, 32);
                     _targets[index] = target;
                 }
+                auto *fade = AddChild<UI::Button>("Fade targets");
+                fade->Name("UIAnimationDemoFade");
+                PlaceAnimationDemoElement(fade, 16, 150, 100, 26);
+                fade->OnMouseClick() += [weak_demo](UI::UIEvent &event)
+                {
+                    if (auto demo = weak_demo.lock(); demo && demo->IsOpen()) demo->Fade();
+                    event._is_handled = true;
+                };
+                auto *fade_hint = AddChild<UI::Text>("Hover targets for style transitions.");
+                PlaceAnimationDemoElement(fade_hint, 124, 152, 280, 22);
                 auto *hint = AddChild<UI::Text>("Reverse while moving. Remove targets tests cancellation on detach.");
                 PlaceAnimationDemoElement(hint, 16, 180, 528, 22);
                 auto *restore_hint = AddChild<UI::Text>("Reopen this demo to restore removed targets. Close cancels all three.");
@@ -92,8 +109,10 @@ namespace Ailu::Editor
                         target->ResetPresentation(UI::EUIAnimProperty::kTranslationOffset);
                         target->ResetPresentation(UI::EUIAnimProperty::kScaleMultiplier);
                         target->ResetPresentation(UI::EUIAnimProperty::kRotationOffset);
+                        target->ResetPresentation(UI::EUIAnimProperty::kOpacityMultiplier);
                     }
                 }
+                _is_faded = false;
                 _is_forward = true;
                 return PlayToEndpoint();
             }
@@ -102,6 +121,22 @@ namespace Ailu::Editor
             {
                 _is_forward = !_is_forward;
                 return PlayToEndpoint();
+            }
+
+            bool Fade()
+            {
+                _is_faded = !_is_faded;
+                bool started = false;
+                for (auto &weak_target : _targets)
+                {
+                    if (auto target = weak_target.lock())
+                    {
+                        UI::UIManager::Get()->Animations().To(target.get(), UI::EUIAnimProperty::kOpacityMultiplier,
+                            _is_faded ? 0.25f : 1.0f, 0.6f, UI::EUIEase::kOutCubic);
+                        started = true;
+                    }
+                }
+                return started;
             }
 
             void RemoveTargets()
@@ -153,6 +188,7 @@ namespace Ailu::Editor
             std::array<Weak<UI::Button>, 3u> _targets;
             u64 _popup_group_id = 0u;
             bool _is_forward = true;
+            bool _is_faded = false;
             bool _is_open = true;
         };
 
@@ -291,33 +327,43 @@ namespace Ailu::Editor
             s_ui_visual_animation_demo = demo;
             demo->Configure(0.12f);
         }
+        void ShowUIAnimationDemoPopup(bool animate_popup)
+        {
+            auto *manager = UI::UIManager::Get();
+            if (!manager) return;
+            if (auto previous = s_ui_animation_demo.lock(); previous && previous->IsOpen()) previous->Close();
+            auto frame = MakeRef<UI::Border>();
+            frame->Name("UIAnimationDemoFrame");
+            frame->GetSlot()->Size({560.0f, 288.0f});
+            auto demo = MakeRef<UIAnimationDemoCanvas>();
+            const u64 popup_group_id = manager->CreatePopupGroup();
+            demo->Initialize(demo, popup_group_id);
+            frame->AddChild(demo);
+            demo->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            const Weak<UIAnimationDemoCanvas> weak_demo = demo;
+            UI::UIPopupTransition popup_transition;
+            if (animate_popup)
+            {
+                popup_transition._enter_duration = 0.18f;
+                popup_transition._exit_duration = 0.12f;
+            }
+            manager->ShowPopupAt(96.0f, 100.0f, frame, [weak_demo]()
+            {
+                if (auto current = weak_demo.lock()) current->MarkClosed();
+            }, nullptr, false, false, popup_group_id, popup_transition);
+            if (auto *widget = manager->GetPopupWidget())
+            {
+                widget->Name("UIAnimationDemo");
+                widget->SetUpdateMode(UI::EWidgetUpdateMode::kOnDemand);
+            }
+            s_ui_animation_demo = demo;
+            demo->Start();
+        }
     }
 
     void ShowUIAnimationDemo()
     {
-        auto *manager = UI::UIManager::Get();
-        if (!manager) return;
-        if (auto previous = s_ui_animation_demo.lock(); previous && previous->IsOpen()) previous->Close();
-        auto frame = MakeRef<UI::Border>();
-        frame->Name("UIAnimationDemoFrame");
-        frame->GetSlot()->Size({560.0f, 288.0f});
-        auto demo = MakeRef<UIAnimationDemoCanvas>();
-        const u64 popup_group_id = manager->CreatePopupGroup();
-        demo->Initialize(demo, popup_group_id);
-        frame->AddChild(demo);
-        demo->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-        const Weak<UIAnimationDemoCanvas> weak_demo = demo;
-        manager->ShowPopupAt(96.0f, 100.0f, frame, [weak_demo]()
-        {
-            if (auto current = weak_demo.lock()) current->MarkClosed();
-        }, nullptr, false, false, popup_group_id);
-        if (auto *widget = manager->GetPopupWidget())
-        {
-            widget->Name("UIAnimationDemo");
-            widget->SetUpdateMode(UI::EWidgetUpdateMode::kOnDemand);
-        }
-        s_ui_animation_demo = demo;
-        demo->Start();
+        ShowUIAnimationDemoPopup(true);
     }
 
     bool RunUIAnimationDemoAction(const String &action)
@@ -329,15 +375,17 @@ namespace Ailu::Editor
             if (action == "visual_close" && (!visual_demo || !visual_demo->IsOpen())) return true;
             return visual_demo && visual_demo->Action(action);
         }
-        if (action == "show") ShowUIAnimationDemo();
+        // Keep the original automation clock/geometry baselines free of Popup enter/exit animation.
+        if (action == "show" || action == "popup_show") ShowUIAnimationDemoPopup(action == "popup_show");
         auto demo = s_ui_animation_demo.lock();
-        if (action == "close" && (!demo || !demo->IsOpen())) return true;
+        if ((action == "close" || action == "popup_close") && (!demo || !demo->IsOpen())) return true;
         if (!demo || !demo->IsOpen()) return false;
-        if (action == "show") return true;
+        if (action == "show" || action == "popup_show") return true;
         if (action == "start") return demo->Start();
         if (action == "reverse") return demo->Reverse();
+        if (action == "fade") return demo->Fade();
         if (action == "remove") { demo->RemoveTargets(); return true; }
-        if (action == "close") { demo->Close(); return true; }
+        if (action == "close" || action == "popup_close") { demo->Close(); return true; }
         return false;
     }
 }

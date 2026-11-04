@@ -105,8 +105,8 @@ namespace Ailu
             animation_demo_desc._name = "editor.ui_animation_demo";
             animation_demo_desc._description = "Control temporary native UI transform/style animation demos (Debug only).";
             animation_demo_desc._permission = EAutomationPermission::kSafeWrite;
-            animation_demo_desc._input_schema.AddParam("action", "show (default), start, reverse, remove or close.", EAutomationValueType::kString);
-            animation_demo_desc._input_schema._params.back()._enum_values = {"show", "start", "reverse", "remove", "close",
+            animation_demo_desc._input_schema.AddParam("action", "Transform, fade, style and opt-in Popup demo actions.", EAutomationValueType::kString);
+            animation_demo_desc._input_schema._params.back()._enum_values = {"show", "start", "reverse", "remove", "close", "fade", "popup_show", "popup_close",
                 "visual_show", "visual_close", "visual_normal", "visual_hover", "visual_pressed", "visual_focused", "visual_fade",
                 "visual_slow", "visual_fast"};
             _registry.Register("editor.ui_animation_demo", std::move(animation_demo_desc),

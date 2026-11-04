@@ -51,7 +51,44 @@ not resume. Same-widget reparent preserves the tween. Hidden/disabled mounted ta
 Manager shutdown stops accepting animations and cancels before releasing widget owners. Callbacks should capture
 weak references or stable handles. Empty Tick returns in constant time without traversing elements or dirtying UI;
 statistics report active instances, evaluations and Tick wall time. Existing axis-aligned clipping and transform
-limitations still apply; Popup enter/exit lifecycle transitions are not implemented.
+limitations still apply. Animation stats expose one clock sample per UI frame (including an idle early return), active/evaluated
+instances, Tick wall time, and sleeping-to-dirty Widget update transitions caused during animation evaluation. Paint-only changes
+do not count as Widget update wakes. UIRenderStats mirrors these counters; sampling is distinct from evaluating an active tween.
+
+## Popup transitions and teardown
+
+`ShowPopupAt` accepts runtime-only `UIPopupTransition` as its last optional argument. Enter/exit durations default to zero;
+existing calls retain synchronous stack removal/unregister/on_close, followed by deferred root destruction in Manager Update.
+Modal popups ignore transition configuration and retain their immediate lifecycle and input blocking.
+
+Opt-in non-modal popups animate the manager-created Canvas's Y translation offset and opacity multiplier. Initial enter values
+are written before first Prepare; widget position, size and serialized content remain base values. Opening can be interrupted
+from its current presentation. Closing entries retain registration, z-order and GetPopupWidget identity until finalization;
+repeated top-level Hide is a no-op while that top entry closes. Closing entries are excluded from popup-group hit regions and
+receive no mouse or keyboard events. Capture/focus/hover/click state and element interaction flags clear immediately. Ordinary
+widgets with global input routing disabled still support direct event forwarding, as required by Widget Designer previews.
+The separate non-modal backdrop draw uses the root's already-transformed arranged rect and applies its opacity multiplier
+once, retaining backdrop ordering through exit. This remains per-draw alpha rather than isolated group composition.
+
+Manager-owned entries carry monotonic IDs, weak content identity and animation handles; completion callbacks capture IDs,
+not Widget pointers. Finalization retires identity before cancellation/unregister or user callbacks. Ready exits finalize top
+to bottom independently of animation slot order; group close snapshots current IDs, so callback-created popups belong to the
+next request. Equal-duration group exits thus preserve top-first callbacks. Different-duration exits finish when ready.
+Destroyed/replaced roots, detached content, and externally cancelled transitions are finalized by the next Manager Update.
+An on_close callback is delayed only when exit is enabled; callers must keep callback captures valid through finalization.
+The coordinate-based API has no anchor-owner relationship: destroying an unrelated anchor does not itself close a popup.
+
+`ClosePopups(window)` synchronously finalizes that host's entries and drains deferred popup roots; null targets all hosts.
+It rejects reopening during forced teardown. Application window-close and Editor floating-host reclamation call it before
+host/swapchain removal. Dock layout clearing and explicit floating-host close finalize popups before releasing their controls,
+since existing close callbacks can refer to those controls. Manager shutdown blocks new popups and finalizes callbacks before renderer shutdown. Direct Widget
+Destory/unregister also finalizes its popup; strong references protect the active call from callback reentry. State clearing
+snapshots strong element references, and deferred destruction consumes local queues so focus/delegate destructors can reenter.
+
+Popup texture-cache requests retain the existing Geometry fallback. Ordinary widgets still use Geometry/OpaqueTexture/Texture
+under their existing eligibility restrictions; animation invalidation rebuilds geometry and cached pixels, then idle reuses them.
+OpaqueTexture owners retain an opaque surface while animating children. A nonopaque root (base, multiplier or visual opacity)
+falls back to Geometry because the opaque composite forces alpha to one; restoring an opaque root rebuilds and resumes caching.
 
 ## Runtime style and opacity animation
 
@@ -134,6 +171,11 @@ old versions retire through the GPU resource registry after the submit fence. A 
 revision is not published is skipped and repainted after publication, so no live atlas is edited in place.
 Failing glyph rasterization increments a diagnostic counter and leaves a question-mark fallback rather than
 permanently caching a missing glyph.
+
+Raster layouts keep the same font size, local glyph positions and atlas through presentation scale/rotation.
+Draw-time physical-pixel origin snapping applies only to translation with an identity 2D linear transform;
+scaled, reflected, rotated or sheared text retains continuous transformed vertices instead of rounding each glyph separately.
+This preserves static hinted text alignment without introducing per-glyph spacing jumps during scale animation.
 
 `EditorStyle` selects `_ui_font_mode` (`atlas` or `dynamic_hinted`), `_ui_font_hinting` (`native` or
 `auto_light`) and per-role TTF fields. The three roles load transactionally; a failed TTF or metrics load

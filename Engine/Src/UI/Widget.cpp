@@ -41,6 +41,8 @@ namespace Ailu
         }
         void Widget::Destory()
         {
+            auto *manager = UIManager::Get();
+            const auto retained_widget = manager ? manager->OnWidgetDestroying(this) : Ref<Widget>{};
             if (_root)
             {
                 _root->SetOwningWidgetRecursive(nullptr);
@@ -198,7 +200,7 @@ namespace Ailu
         }
         void Widget::InvalidatePaint(EUIInvalidationReason reason, UIElement *source)
         {
-            PROFILE_BLOCK_CPU("Widget::InvalidatePaint")
+            //PROFILE_BLOCK_CPU("Widget::InvalidatePaint")
             if (HasInvalidation(reason, EUIInvalidationReason::kLayout) ||
                 HasInvalidation(reason, EUIInvalidationReason::kTransform) ||
                 HasInvalidation(reason, EUIInvalidationReason::kHierarchy) ||
@@ -283,6 +285,8 @@ namespace Ailu
 
         bool Widget::OnEvent(UIEvent &event)
         {
+            // Designer previews deliberately disable global routing and still forward events directly.
+            if (IsPopup() && !_is_receive_event) return false;
             RequestUpdate();
             bool is_event_gen = false;
             if (event._type == UIEvent::EType::kMouseExitWindow)

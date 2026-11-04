@@ -2051,6 +2051,8 @@ namespace Ailu
 
         void DockManager::ClearLayoutTree()
         {
+            // Popup close callbacks may still refer to controls owned by the layout being released.
+            if (auto *manager = UI::UIManager::Get()) manager->ClosePopups();
             CancelFloatWindow();
             ReleaseMouseCapture();
             while (!_float_windows.empty())
@@ -3857,6 +3859,7 @@ namespace Ailu
                 const bool restore_render_thread = app._is_multi_thread_rendering.load();
                 app.SetMultiThreadRendering(false);
                 Render::GraphicsContext::Get().WaitForGpu();
+                if (auto *manager = UI::UIManager::Get()) manager->ClosePopups(window);
                 Render::GraphicsContext::Get().UnRegisterWindow(window);
                 (*window_it)->SetEventHandler([](Event &) {});
                 _float_windows.erase(window_it);
@@ -4032,6 +4035,7 @@ namespace Ailu
             if (window_it == _float_windows.end())
                 return;
 
+            if (auto *manager = UI::UIManager::Get()) manager->ClosePopups(window);
             CancelFloatWindow();
             ReleaseMouseCapture();
             std::function<void(DockNode *)> release_node = [&](DockNode *node)

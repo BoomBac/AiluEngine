@@ -1,5 +1,6 @@
 #include "UI/Animation/UIAnimationSystem.h"
 #include "UI/UIElement.h"
+#include "UI/Widget.h"
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -127,7 +128,10 @@ namespace Ailu::UI
 
     void UIAnimationSystem::Present(const Instance &instance, Vector4f value)
     {
+        auto *widget = instance._target->GetOwningWidget();
+        const bool was_asleep = widget && !widget->NeedsUpdate();
         instance._target->PresentAnimationProperty(instance._property, value, instance._channel);
+        if (_is_ticking && was_asleep && widget->NeedsUpdate()) ++_stats._widget_wake_count;
     }
 
     void UIAnimationSystem::CancelChannel(UIElement *target, EUIAnimProperty property, EUIAnimChannel channel)
@@ -300,6 +304,7 @@ namespace Ailu::UI
         if (_is_ticking)
             return;
         _stats = {_active_slots.size(), 0u, 0.0};
+        _stats._sample_count = 1u;
         if (_active_slots.empty() && _completions.empty())
             return;
         const auto start = std::chrono::steady_clock::now();
