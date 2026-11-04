@@ -4,6 +4,7 @@
 
 #include "Inc/UI/UIRenderer.h"
 #include "Framework/Common/Profiler.h"
+#include "Framework/Common/Application.h"
 #include "Render/CommandBuffer.h"
 #include "UI/TextRenderer.h"
 #include "UI/Widget.h"
@@ -60,6 +61,22 @@ namespace Ailu
             f32 ElapsedMs(UIClock::time_point start)
             {
                 return std::chrono::duration<f32, std::milli>(UIClock::now() - start).count();
+            }
+
+            void SetQuadShapeRects(DrawerBlock *block, u32 first_vertex)
+            {
+                const auto &origin = block->_pos_buf[first_vertex];
+                const Vector2f size{Magnitude(block->_pos_buf[first_vertex + 1u] - origin),
+                                    Magnitude(block->_pos_buf[first_vertex + 2u] - origin)};
+                for (u32 vertex = 0u; vertex < 4u; ++vertex)
+                {
+                    const auto &position = block->_pos_buf[first_vertex + vertex];
+                    // The shader derives local UV from (position - rect.xy) / rect.zw. Per-vertex origins
+                    // preserve the existing vertex format while keeping rounded shapes local under rotation.
+                    block->_rect_buf[first_vertex + vertex] = {
+                        position.x - ((vertex & 1u) ? size.x : 0.0f),
+                        position.y - ((vertex & 2u) ? size.y : 0.0f), size.x, size.y};
+                }
             }
         }
 
@@ -174,6 +191,7 @@ namespace Ailu
             }
             //DrawDebugPannel();
             const f32 dt = TimeMgr::s_delta_time;
+            UIManager::Get()->Animations().TickFrame(Application::Get().GetFrameCount(), dt);
             UI::UIManager::Get()->EnsurePopupWidgetsOnTop();
             auto& widgets = UI::UIManager::Get()->_widgets;
             Vector<Widget *> visible_widgets;
@@ -818,12 +836,6 @@ namespace Ailu
             TransformCoord(cb->_pos_buf[cur_vert_num + 1], matrix);
             TransformCoord(cb->_pos_buf[cur_vert_num + 2], matrix);
             TransformCoord(cb->_pos_buf[cur_vert_num + 3], matrix);
-            const Vector3f &top_left = cb->_pos_buf[cur_vert_num];
-            const Vector3f &top_right = cb->_pos_buf[cur_vert_num + 1];
-            const Vector3f &bottom_left = cb->_pos_buf[cur_vert_num + 2];
-            const Vector4f transformed_rect = {top_left.x, top_left.y,
-                                               std::abs(top_right.x - top_left.x),
-                                               std::abs(bottom_left.y - top_left.y)};
             cb->_uv_buf[cur_vert_num] = brush._uv_rect.xy;
             cb->_uv_buf[cur_vert_num + 1] = {brush._uv_rect.x + brush._uv_rect.z, brush._uv_rect.y};
             cb->_uv_buf[cur_vert_num + 2] = {brush._uv_rect.x, brush._uv_rect.y + brush._uv_rect.w};
@@ -832,10 +844,7 @@ namespace Ailu
             cb->_color_buf[cur_vert_num + 1] = color;
             cb->_color_buf[cur_vert_num + 2] = color;
             cb->_color_buf[cur_vert_num + 3] = color;
-            cb->_rect_buf[cur_vert_num] = transformed_rect;
-            cb->_rect_buf[cur_vert_num + 1] = transformed_rect;
-            cb->_rect_buf[cur_vert_num + 2] = transformed_rect;
-            cb->_rect_buf[cur_vert_num + 3] = transformed_rect;
+            SetQuadShapeRects(cb, cur_vert_num);
             cb->_corner_radius_buf[cur_vert_num] = corner_radius;
             cb->_corner_radius_buf[cur_vert_num + 1] = corner_radius;
             cb->_corner_radius_buf[cur_vert_num + 2] = corner_radius;
@@ -922,12 +931,6 @@ namespace Ailu
             TransformCoord(cb->_pos_buf[cur_vert_num + 1], opts._transform);
             TransformCoord(cb->_pos_buf[cur_vert_num + 2], opts._transform);
             TransformCoord(cb->_pos_buf[cur_vert_num + 3], opts._transform);
-            const Vector3f &top_left = cb->_pos_buf[cur_vert_num];
-            const Vector3f &top_right = cb->_pos_buf[cur_vert_num + 1];
-            const Vector3f &bottom_left = cb->_pos_buf[cur_vert_num + 2];
-            const Vector4f transformed_rect = {top_left.x, top_left.y,
-                                               std::abs(top_right.x - top_left.x),
-                                               std::abs(bottom_left.y - top_left.y)};
             const Vector4f uv_rect = opts._uv_rect;
             cb->_uv_buf[cur_vert_num] = {uv_rect.x, uv_rect.y};
             cb->_uv_buf[cur_vert_num + 1] = {uv_rect.x + uv_rect.z, uv_rect.y};
@@ -937,10 +940,7 @@ namespace Ailu
             cb->_color_buf[cur_vert_num + 1] = opts._tint;
             cb->_color_buf[cur_vert_num + 2] = opts._tint;
             cb->_color_buf[cur_vert_num + 3] = opts._tint;
-            cb->_rect_buf[cur_vert_num] = transformed_rect;
-            cb->_rect_buf[cur_vert_num + 1] = transformed_rect;
-            cb->_rect_buf[cur_vert_num + 2] = transformed_rect;
-            cb->_rect_buf[cur_vert_num + 3] = transformed_rect;
+            SetQuadShapeRects(cb, cur_vert_num);
               cb->_corner_radius_buf[cur_vert_num] = opts._corner_radius;
               cb->_corner_radius_buf[cur_vert_num + 1] = opts._corner_radius;
               cb->_corner_radius_buf[cur_vert_num + 2] = opts._corner_radius;

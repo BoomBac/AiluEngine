@@ -34,10 +34,18 @@ namespace Ailu
             if (Application *application = Application::Instance(); application != nullptr)
                 _parent = application->GetWindowPtr();
         }
+        Widget::~Widget()
+        {
+            if (_root)
+                _root->SetOwningWidgetRecursive(nullptr);
+        }
         void Widget::Destory()
         {
             if (_root)
+            {
+                _root->SetOwningWidgetRecursive(nullptr);
                 _root.reset();
+            }
             _prev_hover_path.clear();
             ResetClickState();
             if (UIManager::Get()->_pre_hover_widget == this)
@@ -60,6 +68,8 @@ namespace Ailu
         }
         void Widget::Deserialize(FArchive &ar)
         {
+            if (_root)
+                _root->SetOwningWidgetRecursive(nullptr);
             SerializeObject::Deserialize(ar);
             if (auto sar = dynamic_cast<FStructedArchive *>(&ar); sar != nullptr)
             {

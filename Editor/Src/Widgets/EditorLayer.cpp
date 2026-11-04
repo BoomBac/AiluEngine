@@ -68,6 +68,7 @@
 
 #include "Widgets/CommonView.h"
 #include "Widgets/AllocatorDebugPanel.h"
+#include "Widgets/UIAnimationDemo.h"
 #include "Widgets/RenderView.h"
 #include "Widgets/ResourceBrowser.h"
 
@@ -1995,6 +1996,7 @@ namespace Ailu
                 entries.push_back({"Window", {}, false, std::move(window_entries)});
 #ifdef _DEBUG
                 entries.push_back({"Progress Demo", []() { EditorApp::GetEditor()->StartProgressDemo(); }});
+                entries.push_back({"UI Animation Demo", []() { ShowUIAnimationDemo(); }});
 #endif
                 UI::Menu::ShowAt(menu_button, entries);
                 e._is_handled = true;

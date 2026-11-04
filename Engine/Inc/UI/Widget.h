@@ -61,6 +61,7 @@ namespace Ailu
             friend class UIRenderer;
         public:
             Widget();
+            ~Widget();
             void Destory();
             void Serialize(FArchive &ar) final;
             void Deserialize(FArchive &ar) final;

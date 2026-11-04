@@ -7,6 +7,7 @@
 #include "Framework/Common/Profiler.h"
 #include "UI/TextRenderer.h"
 #include "UI/UIFramework.h"
+#include "UI/Animation/UIAnimationSystem.h"
 #include "UI/Widget.h"
 #include "UI/Style/UIStyles.h"
 #include "UI/Style/UITheme.h"
@@ -69,11 +70,20 @@ namespace Ailu
         }
         UIElement::~UIElement()
         {
+            if (_owning_widget != nullptr)
+                SetOwningWidgetRecursive(nullptr);
             if (_slot_obj != nullptr)
                 _slot_obj->SetOwner(nullptr);
             if (UIManager *ui_manager = UIManager::Get(); ui_manager != nullptr)
                 ui_manager->OnElementDestroying(this);
             _property_observers.clear();
+            for (auto &child : _children)
+            {
+                child->_parent = nullptr;
+                child->_transform._p_parent = nullptr;
+                child->_hierarchy_depth = 0u;
+                child->InvalidateTransform();
+            }
             _children.clear();
         }
         UIElement *UIElement::AddChild(Ref<UIElement> child)
@@ -269,9 +279,7 @@ namespace Ailu
             };
             if (_is_transf_dirty)
             {
-                _transform._position = _transition;
-                _transform._scale = _scale;
-                _transform._rotation = _rotation * k2Radius;
+                ApplyTransform();
             }
             if (_is_layout_dirty)
             {
@@ -456,9 +464,7 @@ namespace Ailu
             // 已是新值，且元素不再 dirty，问题会一直保持到整棵子树被重建。
             if (_is_transf_dirty)
             {
-                _transform._position = _transition;
-                _transform._scale = _scale;
-                _transform._rotation = _rotation * k2Radius;
+                ApplyTransform();
             }
             auto mat = CalculateWorldMatrix(true);
             _matrix = mat;
@@ -518,10 +524,11 @@ namespace Ailu
         Vector4f UIElement::GetContentRect() const
         {
             Vector4f rect = _abs_rect;
-            rect.x += _padding._l * _scale.x;
-            rect.y += _padding._t * _scale.y;
-            rect.z = std::max(0.0f, rect.z - (_padding._l + _padding._r) * _scale.x);
-            rect.w = std::max(0.0f, rect.w - (_padding._t + _padding._b) * _scale.y);
+            const Vector2f effective_scale = _scale * GetAnimatedScaleMultiplier();
+            rect.x += _padding._l * effective_scale.x;
+            rect.y += _padding._t * effective_scale.y;
+            rect.z = std::max(0.0f, rect.z - (_padding._l + _padding._r) * effective_scale.x);
+            rect.w = std::max(0.0f, rect.w - (_padding._t + _padding._b) * effective_scale.y);
             return rect;
         }
         void UIElement::SetPadding(const Padding &padding)
@@ -622,6 +629,19 @@ namespace Ailu
         }
         void UIElement::Deserialize(FArchive &ar)
         {
+            if (UIManager *ui_manager = UIManager::Get(); ui_manager != nullptr)
+                ui_manager->Animations().CancelAll(this);
+            _presentation.reset();
+            for (auto &child : _children)
+            {
+                child->SetOwningWidgetRecursive(nullptr);
+                child->_parent = nullptr;
+                child->_transform._p_parent = nullptr;
+                child->_hierarchy_depth = 0u;
+                child->InvalidateTransform();
+            }
+            _children.clear();
+            InvalidateTransform();
             SerializeObject::Deserialize(ar);
             if (_slot_obj != nullptr)
                 _slot_obj->SetOwner(this);
@@ -779,8 +799,63 @@ namespace Ailu
             for (auto &child: _children)
                 child->SnapshotPaintDirtyToDebugRecursive();
         }
+        Vector2f UIElement::GetAnimatedTranslationOffset() const
+        {
+            return _presentation != nullptr ? _presentation->_translation_offset : Vector2f::kZero;
+        }
+        Vector2f UIElement::GetAnimatedScaleMultiplier() const
+        {
+            return _presentation != nullptr ? _presentation->_scale_multiplier : Vector2f::kOne;
+        }
+        f32 UIElement::GetAnimatedRotationOffset() const
+        {
+            return _presentation != nullptr ? _presentation->_rotation_offset : 0.0f;
+        }
+        void UIElement::SetAnimatedTranslationOffset(Vector2f offset)
+        {
+            const Vector2f current = GetAnimatedTranslationOffset();
+            if (current.x == offset.x && current.y == offset.y)
+                return;
+            if (_presentation == nullptr)
+                _presentation = MakeScope<UITransformPresentation>();
+            _presentation->_translation_offset = offset;
+            InvalidateTransform();
+        }
+        void UIElement::SetAnimatedScaleMultiplier(Vector2f multiplier)
+        {
+            const Vector2f current = GetAnimatedScaleMultiplier();
+            if (current.x == multiplier.x && current.y == multiplier.y)
+                return;
+            if (_presentation == nullptr)
+                _presentation = MakeScope<UITransformPresentation>();
+            _presentation->_scale_multiplier = multiplier;
+            InvalidateTransform();
+        }
+        void UIElement::SetAnimatedRotationOffset(f32 offset)
+        {
+            if (GetAnimatedRotationOffset() == offset)
+                return;
+            if (_presentation == nullptr)
+                _presentation = MakeScope<UITransformPresentation>();
+            _presentation->_rotation_offset = offset;
+            InvalidateTransform();
+        }
+        void UIElement::ResetPresentation(EUIAnimProperty property)
+        {
+            if (UIManager *ui_manager = UIManager::Get(); ui_manager != nullptr)
+                ui_manager->Animations().CancelProperty(this, property);
+            switch (property)
+            {
+                case EUIAnimProperty::kTranslationOffset: SetAnimatedTranslationOffset(Vector2f::kZero); break;
+                case EUIAnimProperty::kScaleMultiplier: SetAnimatedScaleMultiplier(Vector2f::kOne); break;
+                case EUIAnimProperty::kRotationOffset: SetAnimatedRotationOffset(0.0f); break;
+            }
+        }
         void UIElement::SetOwningWidgetRecursive(Widget *widget)
         {
+            if (_owning_widget != nullptr && _owning_widget != widget)
+                if (UIManager *ui_manager = UIManager::Get(); ui_manager != nullptr)
+                    ui_manager->Animations().CancelAll(this);
             _owning_widget = widget;
             for (auto &child: _children)
                 child->SetOwningWidgetRecursive(widget);
@@ -848,7 +923,8 @@ namespace Ailu
         // ── Style 解析 ──────────────────────────────────────────────────
         const UITheme *UIElement::GetTheme() const
         {
-            return UIManager::Get()->GetTheme();
+            const auto *ui_manager = UIManager::Get();
+            return ui_manager != nullptr ? ui_manager->GetTheme() : nullptr;
         }
 
         UIStyleContext UIElement::BuildStyleContext() const
@@ -911,7 +987,9 @@ namespace Ailu
         }
         void UIElement::ApplyTransform()
         {
-            
+            _transform._position = _transition + GetAnimatedTranslationOffset();
+            _transform._scale = _scale * GetAnimatedScaleMultiplier();
+            _transform._rotation = (_rotation + GetAnimatedRotationOffset()) * k2Radius;
         }
         Vector2f UIElement::MeasureDesiredSize()
         {
@@ -941,7 +1019,8 @@ namespace Ailu
             Matrix4x4f mat = Math::Transform2D::ToMatrix(tmp);
             if (_parent)
             {
-                mat = _parent->CalculateWorldMatrix(false) * mat;
+                // TransformCoord applies row vectors: local must precede the parent's world transform.
+                mat = mat * _parent->CalculateWorldMatrix(false);
             }
             return mat;
         }

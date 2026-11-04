@@ -482,6 +482,23 @@ add_custom_command(TARGET TaaGpuAcceptance POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TaaGpuAcceptance>"
     VERBATIM)
 
+# Animation logic runs without a graphics runtime; --runtime also checks automatic lifecycle hooks.
+add_executable(UIAnimationSmoke UIAnimationSmoke.cpp)
+ailu_configure_test_target(UIAnimationSmoke)
+add_test(NAME UIAnimationSmoke COMMAND UIAnimationSmoke)
+add_custom_command(TARGET UIAnimationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:UIAnimationSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:UIAnimationSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:UIAnimationSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:UIAnimationSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:UIAnimationSmoke>"
+    VERBATIM)
+
 # UI interaction smoke uses an isolated initialized graphics runtime.
 add_executable(UISliderHoverSmoke UISliderHoverSmoke.cpp)
 ailu_configure_test_target(UISliderHoverSmoke)

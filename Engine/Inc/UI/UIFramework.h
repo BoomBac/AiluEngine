@@ -9,6 +9,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "InteractionZone.h"
+#include "UI/Animation/UIAnimationSystem.h"
 #include <span>
 
 namespace Ailu
@@ -26,6 +27,9 @@ namespace Ailu
         enum class EUIFontRole : u32;
         class AILU_API UIManager
         {
+        private:
+            // Declared before widget owners so destruction hooks can still cancel their instances.
+            UIAnimationSystem _animations;
         public:
             static void Init();
             static void Shutdown();
@@ -35,6 +39,7 @@ namespace Ailu
             UIManager();
             ~UIManager();
             void Update(f32 dt);
+            UIAnimationSystem &Animations() { return _animations; }
             void RegisterWidget(Ref<Widget> w);
             void UnRegisterWidget(Widget *w);
             void BringToFront(Widget *w);

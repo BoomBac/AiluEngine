@@ -15,6 +15,44 @@ Layout invalidation propagates towards ancestors; an allocation change also inva
 invalidation propagates downwards. Use `SetPadding` to change padding so the content rectangle and layout are
 invalidated; `SlotPadding` is read-only. Slot setters and reflected property changes invalidate their owning element.
 
+## Runtime transform animation
+
+`UIManager` owns `UIAnimationSystem`; it references elements without owning them. `UIRenderer::Prepare` calls
+`Animations().TickFrame(Application::Get().GetFrameCount(), TimeMgr::s_delta_time)` before collecting widgets or
+testing `NeedsUpdate`. The application frame ID suppresses repeated Prepare calls, including callback reentry;
+it is separate from the cyclic GPU frame slot. Evaluation and callbacks use the same thread as Widget updates,
+before asynchronous command recording. No worker thread mutates UI elements.
+
+`UIElement` allocates a runtime-only transform presentation on first non-neutral use. Update and Arrange compose
+base translation plus offset, base scale times multiplier, and base rotation plus offset (degrees). Base reflected
+fields and serialized widget data remain unchanged. Equal presentation values do not invalidate; changed values
+use the existing recursive Transform/Paint invalidation and wake OnDemand widgets without Layout invalidation.
+World matrices compose local times parent world for the math library's row-vector convention, so a child's scale
+or rotation does not transform its parent's window/layout translation. Existing self-slot pivot semantics remain:
+draw input includes the element's own arranged rect. A positioned container with a child at local (0,0) provides
+a local origin for control scale/rotation without changing the shared layout contract.
+UIRenderer encodes each quad vertex's shape-UV anchor in `rect.xy` and transformed edge lengths in `rect.zw`.
+The existing vertex shader reconstructs local UV from `(position.xy - rect.xy) / rect.zw`, preserving rounded
+brushes and borders under rotation without a new vertex attribute or shader format. Axis-aligned positive-scale
+quads retain their previous anchors; uniform window-preview scale/translation preserves this encoding as well.
+`ResetPresentation(property)` cancels that property's active tween and restores its neutral value. Presentation
+storage adds one pointer to a static element; animated elements retain the small allocation after returning to neutral.
+
+Explicit tweens replace the same target/property from its currently presented value. Different properties run
+independently. Finish holds the exact endpoint; cancel holds the current value. Handles use slot plus generation,
+survive vector growth, and cannot address reused slots. Completion callbacks are queued, handles retire before
+delivery, and Tick dispatches after evaluation. Zero/negative duration writes the endpoint immediately and queues
+completion for the next dispatch; callback-created animations advance on the next Tick. Non-finite inputs and
+unmounted targets are rejected; non-positive or non-finite dt does not advance time.
+
+Owner changes, unregister, root replacement, Widget destruction, element destruction and deserialization cancel
+affected animations, including pending completion delivery. Detach preserves current presentation; remount does
+not resume. Same-widget reparent preserves the tween. Hidden/disabled mounted targets continue on the UI clock.
+Manager shutdown stops accepting animations and cancels before releasing widget owners. Callbacks should capture
+weak references or stable handles. Empty Tick returns in constant time without traversing elements or dirtying UI;
+statistics report active instances, evaluations and Tick wall time. There is no opacity/style/popup transition in
+this transform-only API, and existing axis-aligned clipping and transform limitations still apply.
+
 ## Visibility
 
 `kVisible` participates in layout, drawing and hit testing. `kHide` retains layout space but is not drawn or hit

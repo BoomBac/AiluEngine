@@ -13,6 +13,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "DragDrop.h"
 #include "UISlot.h"
+#include "UI/Animation/UIAnimation.h"
 #include "generated/UIElement.gen.h"
 
 namespace Ailu
@@ -191,6 +192,7 @@ namespace Ailu
             DECLARE_DELEGATE(on_focus_gained);
             DECLARE_DELEGATE(on_focus_lost);
             friend class UIManager;
+            friend class UIAnimationSystem;
         public:
             static bool IsPointInside(Vector2f point,Vector4f rect)
             {
@@ -387,6 +389,10 @@ namespace Ailu
                 _scale = {s.x, s.y};
                 InvalidateTransform();
             }
+            Vector2f GetAnimatedTranslationOffset() const;
+            Vector2f GetAnimatedScaleMultiplier() const;
+            f32 GetAnimatedRotationOffset() const;
+            void ResetPresentation(EUIAnimProperty property);
             Math::Transform2D GetTransform() const { return _transform; }
             void SetDropHandler(DropHandler handler) { _drop_handler = std::move(handler); }
             DropHandler *GetDropHandler() { return _drop_handler ? &_drop_handler.value() : nullptr; }
@@ -401,6 +407,9 @@ namespace Ailu
         private:
             void SetFocusedInternal(bool v);// 仅 UIManager 使用
             void ApplyTransform();
+            void SetAnimatedTranslationOffset(Vector2f offset);
+            void SetAnimatedScaleMultiplier(Vector2f multiplier);
+            void SetAnimatedRotationOffset(f32 offset);
             Ref<UISlot> &EnsureSlotObject() const;
             void EnsureStyleResolvedRecursive();
             void RestorePropertyVisualOverrides();
@@ -445,6 +454,7 @@ namespace Ailu
             f32 _rotation = 0.f;// in degree
             APROPERTY()
             Vector2f _scale = Vector2f::kOne;
+            Scope<UITransformPresentation> _presentation;
             Math::Transform2D _transform;
             Matrix4x4f _matrix,_inv_matrix;
             /*

@@ -43,11 +43,15 @@ namespace Ailu::UI
     }
     UIManager::~UIManager()
     {
+        _animations.Shutdown();
         for (auto& it : _widgets)
         {
             it->Destory();
         }
         _widgets.clear();
+        _pending_popup_destroy.clear();
+        _pending_destroy.clear();
+        _popup_stack.clear();
     }
 
     void UIManager::Update(f32 dt)
@@ -73,16 +77,30 @@ namespace Ailu::UI
 
     void UIManager::RegisterWidget(Ref<Widget> w)
     {
-
+        if (w == nullptr)
+            return;
         if (auto it = std::find_if(_widgets.begin(), _widgets.end(), [&](Ref<Widget> e) -> bool
                                    { return e.get() == w.get(); });
             it != _widgets.end())
             return;
+        if (w->Root() != nullptr)
+            w->Root()->SetOwningWidgetRecursive(w.get());
         _widgets.push_back(w);
     }
 
     void UIManager::UnRegisterWidget(Widget *w)
     {
+        // Releasing animation callback captures can recursively unregister the manager's last Widget owner.
+        Ref<Widget> retained_widget;
+        for (const auto &widget : _widgets)
+            if (widget.get() == w)
+            {
+                retained_widget = widget;
+                break;
+            }
+        _animations.CancelWidget(w);
+        if (w != nullptr && w->Root() != nullptr)
+            w->Root()->SetOwningWidgetRecursive(nullptr);
         CleanupWidgetState(w);
         std::erase_if(_widgets, [&](Ref<Widget> e) -> bool
                       { return e.get() == w; });
@@ -454,6 +472,7 @@ namespace Ailu::UI
     }
     void UIManager::OnElementDestroying(UIElement *element)
     {
+        _animations.CancelAll(element);
         if (_capture_target == element)
             _capture_target = nullptr;
         if (_focus_target == element)

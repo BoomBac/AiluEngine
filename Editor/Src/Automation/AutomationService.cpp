@@ -2,6 +2,7 @@
 
 #include "Automation/AutomationReadModel.h"
 #include "Widgets/StyleThemeEditor.h"
+#include "Widgets/UIAnimationDemo.h"
 #include "Common/EditorStyle.h"
 #include "EditorApp.h"
 #include "UI/Style/UITheme.h"
@@ -100,6 +101,24 @@ namespace Ailu
                                });
 
 #ifdef _DEBUG
+            AutomationMethodDesc animation_demo_desc;
+            animation_demo_desc._name = "editor.ui_animation_demo";
+            animation_demo_desc._description = "Control the temporary native UI transform animation demo (Debug only).";
+            animation_demo_desc._permission = EAutomationPermission::kSafeWrite;
+            animation_demo_desc._input_schema.AddParam("action", "show (default), start, reverse, remove or close.", EAutomationValueType::kString);
+            animation_demo_desc._input_schema._params.back()._enum_values = {"show", "start", "reverse", "remove", "close"};
+            _registry.Register("editor.ui_animation_demo", std::move(animation_demo_desc),
+                [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                {
+                    if (!UI::UIManager::Get())
+                        return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "UIManager unavailable");
+                    const auto action_it = arguments.find("action");
+                    const String action = action_it == arguments.end() ? "show" : action_it->second.AsString();
+                    if (!RunUIAnimationDemoAction(action))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Invalid action, demo closed, or animation targets removed");
+                    return AutomationResult::Ok(AutomationValue(true));
+                });
+
             AutomationMethodDesc chrome_desc;
             chrome_desc._name = "editor.chrome";
             chrome_desc._description = "Inspect actual arranged chrome and Dock widget geometry (Debug only).";
@@ -133,6 +152,11 @@ namespace Ailu
                             AutomationObject item;
                             item.emplace("name", AutomationValue(element->Name()));
                             item.emplace("rect", rect_value(element->GetArrangeRect()));
+                            const auto transform = element->GetTransform();
+                            item.emplace("presented_transform", AutomationValue(AutomationArray{
+                                AutomationValue((double)transform._position.x), AutomationValue((double)transform._position.y),
+                                AutomationValue((double)transform._scale.x), AutomationValue((double)transform._scale.y),
+                                AutomationValue((double)transform._rotation)}));
                             if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
                             if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));
                             if (auto *split = dynamic_cast<UI::SplitView *>(element))
@@ -153,6 +177,10 @@ namespace Ailu
                     }
                     AutomationObject result;
                     result.emplace("widgets", AutomationValue(std::move(widgets)));
+                    const auto &animation_stats = UI::UIManager::Get()->Animations().Stats();
+                    result.emplace("animation_active_count", AutomationValue(UI::UIManager::Get()->Animations().ActiveCount()));
+                    result.emplace("animation_evaluated_count", AutomationValue(animation_stats._evaluated_count));
+                    result.emplace("animation_tick_ms", AutomationValue(animation_stats._tick_time_ms));
                     AutomationArray dock_nodes;
                     auto &dock_manager = DockManager::Get();
                     for (const auto &node : dock_manager.GetDebugNodes())
