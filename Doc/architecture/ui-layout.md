@@ -50,8 +50,39 @@ affected animations, including pending completion delivery. Detach preserves cur
 not resume. Same-widget reparent preserves the tween. Hidden/disabled mounted targets continue on the UI clock.
 Manager shutdown stops accepting animations and cancels before releasing widget owners. Callbacks should capture
 weak references or stable handles. Empty Tick returns in constant time without traversing elements or dirtying UI;
-statistics report active instances, evaluations and Tick wall time. There is no opacity/style/popup transition in
-this transform-only API, and existing axis-aligned clipping and transform limitations still apply.
+statistics report active instances, evaluations and Tick wall time. Existing axis-aligned clipping and transform
+limitations still apply; Popup enter/exit lifecycle transitions are not implemented.
+
+## Runtime style and opacity animation
+
+`UIButtonStyle::_transition` stores opt-in duration, easing and property mask; missing fields default to zero duration
+and mask. Theme/local overrides remain target data. Button and native IconButton draw stable runtime presentation
+colors, and Button assigns the same presented foreground to its Text child in that paint. State priority and input
+change immediately. State changes and Theme revision resolve once and retarget from the current visible value;
+animation evaluation itself only invalidates Paint and never resolves style or layout each frame.
+
+Widget hit paths own Hovered through Enter/Exit. Mouse capture continues delivering Move outside an element for
+dragging, so a Move alone must not infer Hovered. Releasing outside clears Pressed/capture without clicking;
+retained keyboard focus can still select the focused visual state.
+
+Explicit background/content/border color tweens are supported for the Button family. Custom Button subclasses that
+override painting must consume `GetPresentedVisual()` to opt into these colors; existing Editor toolbar subclasses
+with custom state mapping retain their immediate rendering and default-disabled transitions. Non-Button color Tween
+requests are rejected. Color interpolation uses runtime linear RGBA. Brush identity, texture, UV and slice fields
+switch immediately; tint interpolates only when those fields match. Border dimensions and corner radii switch with
+the target and are not tweened. Explicit color channels take priority over Theme channels, which retain the latest
+resolved target. Completion refreshes revision and returns to that target; a return tween created in Tick first
+advances on the following Tick. Cancellation holds the current value and releases priority for the next state or
+revision change. Owner changes cancel and snap visual presentation to the latest resolved style.
+
+Elements serialize base opacity (default one); runtime `kOpacityMultiplier` is nonserialized and defaults to one.
+`UIControlVisual::_opacity` also defaults to one, including old themes; its local override is applied. Element Render
+enters an RAII opacity scope with base opacity times multiplier times presented visual opacity. The renderer multiplies
+the parent scope and applies the result once to new vertex alpha at `AppendNode`; RGB, blend modes and scissor are
+unchanged. Text, images/icons, quads, borders, lines and window draw routes share that point. Geometry cache/preview
+copy the already composed alpha, and texture-cache composition keeps its existing premultiplied-RT blend. Alpha zero
+does not change input, visibility or layout. This is per-draw alpha, not isolated Group Opacity; overlapping children
+still blend independently. Custom shaders must consume vertex alpha to participate.
 
 ## Visibility
 
@@ -134,6 +165,11 @@ actual bar height; close buttons keep a 22px hit region. An Editor-local header 
 using the shell focus color, without changing the general Border SDF shader or Widget cache modes.
 Dock workspace/restore and close actions are atlas icon buttons rather than text placeholders; The Workspace
 Reset Layout uses the outlined toolbar style and legacy themes fall back to the flat toolbar style.
+
+Explicit AddDock and ActivateDock recover floating root positions against the owning host: the main host uses its Dock
+area, and auxiliary hosts use their local window bounds. Recovery preserves size and positions already inside the area;
+oversized roots align to the area origin on the affected axis. Docked children and full-size roots are excluded.
+This runs when opening or activating a panel, without changing live drag or resize behavior.
 
 
 Borderless main-window drag hit testing supports multiple disjoint client rectangles. EditorLayer derives the Toolbar gaps from the arranged left, centered playback and right groups, so playback and window-control buttons stay interactive.

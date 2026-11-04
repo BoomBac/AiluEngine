@@ -1,4 +1,5 @@
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Math/TransformMath.h"
@@ -6,6 +7,7 @@
 #include "UI/Animation/UIAnimationSystem.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/Icon.h"
 #include "UI/Style/UITheme.h"
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
@@ -13,6 +15,9 @@
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
 #include "Scene/Scene.h"
+#include <Ext/rapidjson/inc/document.h>
+#include <Ext/rapidjson/inc/stringbuffer.h>
+#include <Ext/rapidjson/inc/writer.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -36,6 +41,10 @@ namespace
 
     bool Near(f32 actual, f32 expected) { return std::abs(actual - expected) < 0.0001f; }
     bool Near(Vector2f actual, Vector2f expected) { return Near(actual.x, expected.x) && Near(actual.y, expected.y); }
+    bool Near(Color actual, Color expected)
+    {
+        return Near(actual.r, expected.r) && Near(actual.g, expected.g) && Near(actual.b, expected.b) && Near(actual.a, expected.a);
+    }
 
     struct Fixture
     {
@@ -571,6 +580,536 @@ namespace
         std::cout << "Runtime detach, parent removal, unregister, destroy and hidden time PASS\n";
     }
 
+    void CheckOpacityPresentation()
+    {
+        Fixture fixture;
+        auto *element = fixture.AddElement();
+        fixture.Update();
+        auto &animations = fixture._animations;
+        Require(element->GetOpacity() == 1.0f && element->GetAnimatedOpacityMultiplier() == 1.0f, "opacity defaults are neutral");
+        element->SetOpacity(-0.25f);
+        Require(element->GetOpacity() == 0.0f, "finite negative base opacity clamps to zero");
+        element->SetOpacity(1.25f);
+        Require(element->GetOpacity() == 1.0f, "base opacity above one clamps to one");
+        animations.To(element, EUIAnimProperty::kOpacityMultiplier, -0.5f, 0.0f);
+        Require(element->GetAnimatedOpacityMultiplier() == 0.0f, "finite negative opacity multiplier endpoint clamps to zero");
+        element->ResetPresentation(EUIAnimProperty::kOpacityMultiplier);
+        element->SetOpacity(0.5f);
+        Require(Near(element->GetOpacity(), 0.5f) && !element->IsLayoutDirty() && !element->IsTransformDirty(), "base opacity only invalidates paint");
+        const auto first = animations.To(element, EUIAnimProperty::kOpacityMultiplier, 0.0f, 1.0f);
+        animations.Tick(0.4f);
+        Require(Near(element->GetAnimatedOpacityMultiplier(), 0.6f) && Near(element->GetOpacity(), 0.5f), "opacity Tween is a multiplier preserving base opacity");
+        const auto second = animations.To(element, EUIAnimProperty::kOpacityMultiplier, 1.0f, 1.0f);
+        Require(!animations.IsPlaying(first) && animations.IsPlaying(second) && Near(element->GetAnimatedOpacityMultiplier(), 0.6f),
+                "opacity interruption preserves current presentation");
+        animations.Tick(0.5f);
+        Require(Near(element->GetAnimatedOpacityMultiplier(), 0.8f) && element->IsPaintDirty() &&
+                        !element->IsLayoutDirty() && !element->IsTransformDirty(), "opacity interpolation never dirties transform or layout");
+        animations.Tick(0.5f);
+        Require(element->GetAnimatedOpacityMultiplier() == 1.0f && animations.ActiveCount() == 0u, "opacity exact endpoint retires instance");
+        animations.To(element, EUIAnimProperty::kOpacityMultiplier, 0.0f, 0.0f);
+        Require(element->HitTest({20.0f, 10.0f}) == element && element->IsInteractiveEnabled() && element->IsVisible(),
+                "opacity zero does not change hit testing, input, or visibility");
+        element->ResetPresentation(EUIAnimProperty::kOpacityMultiplier);
+        Require(element->GetAnimatedOpacityMultiplier() == 1.0f && Near(element->GetOpacity(), 0.5f), "opacity reset preserves base value");
+        fixture.Update();
+        const auto invalidations = fixture._widget.GetInvalidationCount();
+        animations.Tick(0.25f);
+        Require(fixture._widget.GetInvalidationCount() == invalidations, "completed opacity produces no subsequent dirty");
+        std::cout << "Opacity defaults, multiplier, interruption, paint-only dirty, zero-alpha interaction and completion PASS\n";
+    }
+
+    UIControlVisual MakeAnimationVisual(f32 value)
+    {
+        UIControlVisual visual;
+        visual._background._tint = Color(value, 0.2f, 0.4f, 0.8f);
+        visual._content_color = Color(0.1f, value, 0.3f, 0.9f);
+        visual._border_color = Color(0.3f, 0.4f, value, 0.7f);
+        visual._opacity = 1.0f;
+        return visual;
+    }
+
+    UITransitionStyle MakeAnimationTransition(f32 duration)
+    {
+        UITransitionStyle transition;
+        transition._duration = duration;
+        transition._ease = static_cast<u32>(EUIEase::kLinear);
+        transition._property_mask = (1u << static_cast<u32>(EUIAnimProperty::kBackgroundTint)) |
+                                    (1u << static_cast<u32>(EUIAnimProperty::kContentColor)) |
+                                    (1u << static_cast<u32>(EUIAnimProperty::kBorderColor)) |
+                                    (1u << static_cast<u32>(EUIAnimProperty::kVisualOpacity));
+        return transition;
+    }
+
+    class StyleCountingButton final : public Button
+    {
+    public:
+        explicit StyleCountingButton(const String &text) : Button(text) {}
+        u32 _resolve_count = 0u;
+    protected:
+        void ResolveStyle(const UIStyleContext &context) override
+        {
+            ++_resolve_count;
+            Button::ResolveStyle(context);
+        }
+    };
+
+    void CheckRuntimeVisualTransitions()
+    {
+        auto *manager = UIManager::Get();
+        auto &animations = manager->Animations();
+        UITheme theme = UITheme::DefaultDark();
+        auto &style = theme._button_style;
+        style._normal = MakeAnimationVisual(0.1f);
+        style._hovered = MakeAnimationVisual(0.9f);
+        style._hovered._opacity = 0.6f;
+        style._pressed = MakeAnimationVisual(0.3f);
+        style._focused = MakeAnimationVisual(0.7f);
+        style._disabled = MakeAnimationVisual(0.2f);
+        style._transition = MakeAnimationTransition(1.0f);
+        manager->SetTheme(&theme);
+        auto widget = MakeRef<Widget>();
+        widget->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+        widget->SetSize({300.0f, 200.0f});
+        auto root = MakeRef<Canvas>();
+        auto *button = root->AddChild<StyleCountingButton>("Transition");
+        button->GetSlotAs<CanvasSlot>().Size({120.0f, 30.0f});
+        widget->AddToWidget(root);
+        manager->RegisterWidget(widget);
+        auto cleanup = [&] { manager->UnRegisterWidget(widget.get()); manager->SetTheme(nullptr); };
+        try
+        {
+            button->EnsureStyleResolved();
+            widget->Update(0.0f);
+            root->ClearPaintDirtyRecursive();
+            widget->ClearPaintInvalidation(0u);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.1f), "initial Button target must snap without entry transition");
+            const u32 initial_resolves = button->_resolve_count;
+            button->SetHovered(true);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.1f), "hover transition begins at current presented value");
+            animations.Tick(0.25f);
+            auto visual = *button->GetPresentedVisual();
+            Require(Near(visual._background._tint.r, 0.3f) && Near(visual._content_color.g, 0.3f) && Near(visual._border_color.b, 0.3f) &&
+                            Near(visual._opacity, 0.9f), "linear colors and visual opacity interpolate in runtime linear space");
+            Require(!button->IsLayoutDirty() && !button->IsTransformDirty() && button->IsPaintDirty(), "visual animation is paint-only dirty");
+            Require(button->_resolve_count == initial_resolves, "visual sampling and animation Tick do not resolve style every frame");
+            button->SetPressed(true);
+            Require(button->GetVisualState() == EUIVisualState::kPressed && Near(button->GetPresentedVisual()->_background._tint.r, 0.3f),
+                    "pressed logical state changes immediately without a visual discontinuity");
+            animations.Tick(0.2f);
+            button->SetPressed(false);
+            const Color reversal = button->GetPresentedVisual()->_background._tint;
+            button->SetHovered(false);
+            Require(Near(button->GetPresentedVisual()->_background._tint, reversal), "rapid hover/pressed reversals preserve current color");
+            animations.Tick(1.0f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.1f), "reversal converges to newest normal target");
+
+            button->SetFocused(true);
+            Require(button->GetVisualState() == EUIVisualState::kFocused, "focused state remains reachable");
+            button->SetHovered(true);
+            Require(button->GetVisualState() == EUIVisualState::kHovered, "hover takes priority over focus");
+            button->SetPressed(true);
+            button->SetInteractiveEnabled(false);
+            Require(!button->IsInteractiveEnabled() && button->GetVisualState() == EUIVisualState::kDisabled,
+                    "disabled input state and highest visual priority take effect before transition completion");
+            animations.Tick(1.0f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.2f), "disabled transition target");
+            button->SetPressed(false);
+            button->SetHovered(false);
+            button->SetInteractiveEnabled(true);
+            animations.Tick(1.0f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.7f), "re-enabled focused target");
+            button->SetFocused(false);
+            animations.Tick(1.0f);
+            button->SetHovered(true);
+            animations.Tick(0.25f);
+            const Color before_revision = button->GetPresentedVisual()->_background._tint;
+            style._hovered = MakeAnimationVisual(0.5f);
+            theme.BumpRevision();
+            button->EnsureStyleResolved();
+            Require(Near(button->GetPresentedVisual()->_background._tint, before_revision), "Theme revision retargets without a snap");
+            animations.Tick(0.5f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.4f), "Theme revision converges from current value to newest target");
+            animations.Tick(0.5f);
+
+            const auto explicit_handle = animations.To(button, EUIAnimProperty::kBackgroundTint, Color(1.0f, 0.2f, 0.4f, 0.8f), 1.0f);
+            animations.Tick(0.25f);
+            const Color explicit_current = button->GetPresentedVisual()->_background._tint;
+            button->SetHovered(false);
+            style._normal = MakeAnimationVisual(0.4f);
+            theme.BumpRevision();
+            button->EnsureStyleResolved();
+            Require(Near(button->GetPresentedVisual()->_background._tint, explicit_current), "Theme update cannot overwrite an explicit color Tween");
+            animations.Tick(0.75f);
+            Require(!animations.IsPlaying(explicit_handle) && Near(button->GetPresentedVisual()->_background._tint.r, 1.0f),
+                    "explicit endpoint is presented before returning to latest Theme state");
+            animations.Tick(0.5f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.7f), "explicit completion returns smoothly to the latest Theme target");
+            animations.Tick(0.5f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.4f), "explicit completion must not return to stale hovered target");
+            const auto canceled_color = animations.To(button, EUIAnimProperty::kBackgroundTint, Colors::kWhite, 1.0f);
+            animations.Tick(0.25f);
+            Require(animations.Cancel(canceled_color), "explicit color cancellation succeeds");
+            button->SetHovered(true);
+            animations.Tick(1.0f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.5f), "canceled explicit color never blocks the next Theme state");
+            button->SetHovered(false);
+            animations.Tick(1.0f);
+
+            const auto replaced = animations.To(button, EUIAnimProperty::kContentColor, Color(0.9f, 0.9f, 0.9f, 0.5f), 1.0f);
+            animations.Tick(0.4f);
+            const Color replacement_from = button->GetPresentedVisual()->_content_color;
+            Require(Near(replacement_from.a, 0.74f), "Color Tween interpolates alpha together with linear RGB");
+            const auto replacement = animations.To(button, EUIAnimProperty::kContentColor, Color(0.2f, 0.2f, 0.2f, 0.9f), 1.0f);
+            Require(!animations.IsPlaying(replaced) && animations.IsPlaying(replacement) &&
+                            Near(button->GetPresentedVisual()->_content_color, replacement_from), "explicit Color replacement samples current value");
+            animations.Tick(0.5f);
+            Require(Near(button->GetPresentedVisual()->_content_color.r, (replacement_from.r + 0.2f) * 0.5f) &&
+                            Near(button->GetPresentedVisual()->_content_color.a, 0.82f), "Color replacement midpoint includes source alpha");
+            animations.Complete(replacement);
+            animations.Tick(1.0f);
+            const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+            Require(!animations.IsPlaying(animations.To(button, EUIAnimProperty::kContentColor, Color(nan, 0.0f, 0.0f, 1.0f), 1.0f)),
+                    "nonfinite Color targets are rejected");
+            Require(!animations.IsPlaying(animations.To(button, EUIAnimProperty::kTranslationOffset, Colors::kWhite, 1.0f)),
+                    "Color targets are rejected for transform properties");
+            auto *unsupported_element = root->AddChild<UIElement>();
+            auto *unsupported_text = root->AddChild<Text>("No color transition integration");
+            Require(!animations.IsPlaying(animations.To(unsupported_element, EUIAnimProperty::kBackgroundTint, Colors::kRed, 1.0f)) &&
+                            !animations.IsPlaying(animations.To(unsupported_text, EUIAnimProperty::kContentColor, Colors::kRed, 1.0f)),
+                    "M2 RGB Tween rejects controls without presented-color rendering support");
+
+            // Old/no-transition styles must still switch immediately and clear stale transitions.
+            style._transition = MakeAnimationTransition(0.0f);
+            theme.BumpRevision();
+            button->EnsureStyleResolved();
+            button->SetHovered(true);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.5f), "zero duration style preserves immediate state switching");
+            Require(animations.ActiveCount() == 0u, "zero duration style clears all stale transition instances");
+            widget->Update(0.0f);
+            root->ClearPaintDirtyRecursive();
+            widget->ClearPaintInvalidation(0u);
+            const u64 invalidations = widget->GetInvalidationCount();
+            for (u32 frame_index = 0u; frame_index < 10u; ++frame_index)
+                animations.Tick(1.0f / 60.0f);
+            Require(widget->GetInvalidationCount() == invalidations, "completed visual animations must stop invalidating");
+
+            auto invalid_transition_snaps = [&](f32 duration, u32 ease)
+            {
+                style._transition = MakeAnimationTransition(0.0f);
+                theme.BumpRevision();
+                button->EnsureStyleResolved();
+                button->SetHovered(false);
+                style._transition = MakeAnimationTransition(duration);
+                style._transition._ease = ease;
+                theme.BumpRevision();
+                button->EnsureStyleResolved();
+                button->SetHovered(true);
+                Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.5f) && animations.ActiveCount() == 0u,
+                        "invalid transition settings snap safely without orphan animation instances");
+            };
+            invalid_transition_snaps(-1.0f, static_cast<u32>(EUIEase::kLinear));
+            invalid_transition_snaps(std::numeric_limits<f32>::quiet_NaN(), static_cast<u32>(EUIEase::kLinear));
+            invalid_transition_snaps(std::numeric_limits<f32>::infinity(), static_cast<u32>(EUIEase::kLinear));
+            invalid_transition_snaps(1.0f, ~0u);
+
+            auto reset_brush_case = [&](const UIBrush &from, const UIBrush &to)
+            {
+                button->SetHovered(false);
+                style._transition = MakeAnimationTransition(0.0f);
+                style._normal._background = from;
+                style._hovered._background = to;
+                theme.BumpRevision();
+                button->EnsureStyleResolved();
+                style._transition = MakeAnimationTransition(1.0f);
+                theme.BumpRevision();
+                button->EnsureStyleResolved();
+                button->SetHovered(true);
+            };
+            UIBrush from;
+            from._type = EUIBrushType::kTexture;
+            from._texture_guid = "m2-texture-a";
+            from._tint = Colors::kBlack;
+            UIBrush to = from;
+            to._tint = Colors::kWhite;
+            reset_brush_case(from, to);
+            animations.Tick(0.5f);
+            Require(Near(button->GetPresentedVisual()->_background._tint.r, 0.5f) &&
+                            button->GetPresentedVisual()->_background._texture_guid == to._texture_guid, "compatible texture brush interpolates only tint");
+            to._texture_guid = "m2-texture-b";
+            reset_brush_case(from, to);
+            Require(button->GetPresentedVisual()->_background._texture_guid == to._texture_guid &&
+                            Near(button->GetPresentedVisual()->_background._tint, to._tint), "different texture identity switches immediately");
+            to = from;
+            to._tint = Colors::kWhite;
+            to._uv_rect = Vector4f(0.25f, 0.25f, 0.5f, 0.5f);
+            reset_brush_case(from, to);
+            Require(button->GetPresentedVisual()->_background._uv_rect == to._uv_rect &&
+                            Near(button->GetPresentedVisual()->_background._tint, to._tint), "incompatible UV switches brush discretely");
+            from._type = to._type = EUIBrushType::kNineSlice;
+            to._uv_rect = from._uv_rect;
+            to._slice_margin = Padding(4.0f);
+            reset_brush_case(from, to);
+            Require(Near(button->GetPresentedVisual()->_background._tint, to._tint), "incompatible nine-slice margins switch discretely");
+            from._type = EUIBrushType::kColor;
+            to._type = EUIBrushType::kBackdropBlur;
+            reset_brush_case(from, to);
+            Require(button->GetPresentedVisual()->_background._type == EUIBrushType::kBackdropBlur &&
+                            Near(button->GetPresentedVisual()->_background._tint, to._tint), "different brush type never interpolates resource identity");
+            animations.CancelAll(button);
+            auto retained_button = MakeRef<Button>("Lifetime");
+            root->AddChild(retained_button);
+            retained_button->EnsureStyleResolved();
+            u32 callbacks = 0u;
+            const auto detached_color = animations.To(retained_button.get(), EUIAnimProperty::kContentColor, Colors::kRed, 1.0f,
+                                                       EUIEase::kLinear, [&] { ++callbacks; });
+            const auto detached_opacity = animations.To(retained_button.get(), EUIAnimProperty::kOpacityMultiplier, 0.0f, 1.0f);
+            root->RemoveChild(retained_button.get());
+            Require(!animations.IsPlaying(detached_color) && !animations.IsPlaying(detached_opacity), "detach cancels color and opacity channels even if retained");
+            animations.Tick(2.0f);
+            Require(callbacks == 0u, "detached color animation never sends completion callback");
+            style._hovered = MakeAnimationVisual(0.25f);
+            theme.BumpRevision();
+            retained_button->SetHovered(true);
+            root->AddChild(retained_button);
+            retained_button->EnsureStyleResolved();
+            Require(Near(retained_button->GetPresentedVisual()->_background._tint.r, 0.25f) &&
+                            Near(retained_button->GetPresentedVisual()->_content_color.g, 0.25f) && animations.ActiveCount() == 0u,
+                    "remount snaps to latest resolved Theme state without a stale explicit channel or orphan transition");
+            std::cout << "Runtime color interpolation/replacement, state priority, revision, explicit/latest target and brush compatibility PASS\n";
+        }
+        catch (...) { cleanup(); throw; }
+        cleanup();
+    }
+
+    void CheckRuntimePointerRelease()
+    {
+        auto *manager = UIManager::Get();
+        auto &animations = manager->Animations();
+        UITheme *previous_theme = manager->GetTheme();
+        for (u32 theme_index = 0u; theme_index < 2u; ++theme_index)
+        {
+            UITheme theme = theme_index == 0u ? UITheme::DefaultLight() : UITheme::DefaultDark();
+            theme._button_style._normal = MakeAnimationVisual(0.1f);
+            theme._button_style._hovered = MakeAnimationVisual(0.9f);
+            theme._button_style._pressed = MakeAnimationVisual(0.3f);
+            theme._button_style._focused = MakeAnimationVisual(0.7f);
+            for (u32 case_index = 0u; case_index < 4u; ++case_index)
+            {
+                theme._button_style._transition = MakeAnimationTransition(case_index < 2u ? 0.0f : 0.12f);
+                manager->SetTheme(&theme);
+                auto widget = MakeRef<Widget>();
+                widget->SetSize({400.0f, 160.0f});
+                widget->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+                auto root = MakeRef<Canvas>();
+                Ref<Button> button = case_index % 2u == 0u ? MakeRef<Button>("Pointer") : MakeRef<IconButton>(EUIIcon::Plus, "Pointer");
+                root->AddChild(button);
+                button->GetSlotAs<CanvasSlot>().Position({20.0f, 20.0f}).Size({120.0f, 36.0f});
+                auto *other = root->AddChild<Button>("Other");
+                other->GetSlotAs<CanvasSlot>().Position({220.0f, 20.0f}).Size({120.0f, 36.0f});
+                widget->AddToWidget(root);
+                manager->RegisterWidget(widget);
+                auto cleanup = [&] { manager->UnRegisterWidget(widget.get()); manager->SetTheme(previous_theme); };
+                try
+                {
+                    widget->Update(0.0f);
+                    u32 activations = 0u;
+                    u32 outside_moves = 0u;
+                    button->OnMouseClick() += [&](UIEvent &) { ++activations; };
+                    button->OnMouseDoubleClick() += [&](UIEvent &) { ++activations; };
+                    button->OnMouseMove() += [&](UIEvent &event) { if (event._mouse_position.x > 140.0f) ++outside_moves; };
+                    auto send = [&](UIEvent::EType type, Vector2f position)
+                    {
+                        UIEvent event;
+                        event._type = type;
+                        event._key_code = EKey::kLBUTTON;
+                        event._mouse_position = position;
+                        widget->OnEvent(event); // Exercise production HitTest/Enter/Exit/capture/Up/Click routing, not state setters.
+                    };
+                    const Vector2f inside{60.0f, 36.0f};
+                    const Vector2f blank{175.0f, 36.0f};
+                    send(UIEvent::EType::kMouseMove, inside);
+                    send(UIEvent::EType::kMouseDown, inside);
+                    animations.Tick(0.04f);
+                    Require(button->IsHovered() && button->IsPressed() && manager->_capture_target == button.get(), "pointer down captures button");
+                    send(UIEvent::EType::kMouseMove, blank);
+                    const bool hover_after_exit = button->IsHovered();
+                    send(UIEvent::EType::kMouseUp, blank);
+                    animations.Tick(0.2f);
+                    std::cout << "Pointer release theme=" << theme_index << " case=" << case_index << " hover_after_exit=" << hover_after_exit
+                              << " hover_after_up=" << button->IsHovered() << " pressed_after_up=" << button->IsPressed() << '\n';
+                    Require(!button->IsHovered() && !button->IsPressed(), "captured move outside then release must clear Hovered and Pressed");
+                    Require(outside_moves == 1u && activations == 0u && manager->_capture_target == nullptr,
+                            "outside move retains drag delivery; outside release cancels click and releases capture");
+                    Require(button->GetVisualState() == EUIVisualState::kFocused && Near(button->GetPresentedVisual()->_background._tint.r, 0.7f),
+                            "outside release returns to retained focus style instead of stale hover or pressed color");
+                    for (u32 repeat = 0u; repeat < 5u; ++repeat)
+                    {
+                        send(UIEvent::EType::kMouseMove, inside);
+                        send(UIEvent::EType::kMouseDown, inside);
+                        send(UIEvent::EType::kMouseMove, {240.0f, 36.0f});
+                        Require(!button->IsHovered() && button->IsPressed() && other->IsHovered() && !other->IsPressed(),
+                                "capture preserves pressed owner while hover moves to the hit sibling");
+                        send(UIEvent::EType::kMouseUp, {240.0f, 36.0f});
+                        Require(!button->IsPressed() && activations == repeat && manager->_capture_target == nullptr,
+                                "release over another button never activates the original button");
+                        send(UIEvent::EType::kMouseMove, inside);
+                        send(UIEvent::EType::kMouseDown, inside);
+                        send(UIEvent::EType::kMouseMove, blank);
+                        send(UIEvent::EType::kMouseMove, inside);
+                        send(UIEvent::EType::kMouseUp, inside);
+                        Require(button->IsHovered() && !button->IsPressed() && activations == repeat + 1u,
+                                "drag out and back in then release activates once and preserves hover");
+                        send(UIEvent::EType::kMouseMove, blank);
+                    }
+                    send(UIEvent::EType::kMouseMove, inside);
+                    send(UIEvent::EType::kMouseDown, inside);
+                    send(UIEvent::EType::kMouseMove, {450.0f, 200.0f});
+                    send(UIEvent::EType::kMouseUp, {450.0f, 200.0f});
+                    Require(!button->IsHovered() && !button->IsPressed() && activations == 5u && manager->_capture_target == nullptr,
+                            "release without any hit target clears capture and never clicks");
+                    auto *slider = root->AddChild<Slider>();
+                    slider->GetSlotAs<CanvasSlot>().Position({20.0f, 100.0f}).Size({120.0f, 24.0f});
+                    widget->Update(0.0f);
+                    send(UIEvent::EType::kMouseMove, {60.0f, 112.0f});
+                    send(UIEvent::EType::kMouseDown, {60.0f, 112.0f});
+                    send(UIEvent::EType::kMouseMove, {175.0f, 112.0f});
+                    Require(slider->IsPressed() && !slider->IsHovered() && Near(slider->GetValue(), 1.0f),
+                            "Slider keeps captured dragging outside its bounds without becoming hovered");
+                    send(UIEvent::EType::kMouseMove, {0.0f, 112.0f});
+                    Require(Near(slider->GetValue(), 0.0f), "captured Slider still clamps at the opposite endpoint");
+                    send(UIEvent::EType::kMouseUp, {0.0f, 112.0f});
+                    Require(!slider->IsPressed() && !slider->IsHovered() && manager->_capture_target == nullptr,
+                            "Slider releases capture and interaction state outside its bounds");
+                    animations.Tick(0.2f);
+                }
+                catch (...) { cleanup(); throw; }
+                cleanup();
+            }
+        }
+        std::cout << "Widget pointer routing Light/Dark Button/IconButton instant/transition, cancel/reenter/sibling/outside-root PASS\n";
+    }
+
+    void RemoveM2ThemeFields(rapidjson::Value &node)
+    {
+        if (node.IsObject())
+        {
+            for (auto member = node.MemberBegin(); member != node.MemberEnd();)
+            {
+                const String key(member->name.GetString(), member->name.GetStringLength());
+                if (key == "_transition" || key == "_opacity")
+                    member = node.EraseMember(member);
+                else
+                {
+                    RemoveM2ThemeFields(member->value);
+                    ++member;
+                }
+            }
+        }
+        else if (node.IsArray())
+            for (auto &item : node.GetArray())
+                RemoveM2ThemeFields(item);
+    }
+
+    Color ThemeColorStorageOracle(Color original, const rapidjson::Value &stored, u32 theme_index)
+    {
+        Require(stored.IsArray() && stored.Size() == 4u, "Theme color JSON must contain four sRGB components");
+        // JsonArchive.cpp Save/SaveToString explicitly limits its writer to four decimal places.
+        // Decode the actual stored numbers with an independent double-precision transfer function;
+        // do not apply the animation's linear-space tolerance across this lossy sRGB codec.
+        constexpr f64 kStorageStep = 0.0001;
+        constexpr f64 kFloatRounding = 8.0 * std::numeric_limits<f32>::epsilon();
+        Color expected;
+        const auto previous_precision = std::cout.precision(9);
+        std::cout << "Theme color codec theme=" << theme_index;
+        for (u32 component = 0u; component < 4u; ++component)
+        {
+            Require(stored[component].IsNumber(), "Theme color storage component must be numeric");
+            const f64 source = original[component];
+            const f64 encoded = stored[component].GetDouble();
+            const f64 srgb = component == 3u ? source : source <= 0.0031308 ? source * 12.92 :
+                                                                            1.055 * std::pow(source, 1.0 / 2.4) - 0.055;
+            Require(std::abs(encoded - srgb) <= kStorageStep + kFloatRounding, "sRGB storage error exceeds four-decimal codec precision");
+            const f64 linear = component == 3u ? encoded : encoded <= 0.04045 ? encoded / 12.92 :
+                                                                                std::pow((encoded + 0.055) / 1.055, 2.4);
+            expected[component] = static_cast<f32>(linear);
+            std::cout << " c" << component << "(original=" << source << ",stored=" << encoded << ",decoded=" << linear << ')';
+        }
+        std::cout << '\n';
+        std::cout.precision(previous_precision);
+        return expected;
+    }
+
+    void RequireStoredThemeColor(Color actual, Color expected, u32 theme_index)
+    {
+        constexpr f32 kFloatRounding = 8.0f * std::numeric_limits<f32>::epsilon();
+        const auto previous_precision = std::cout.precision(9);
+        std::cout << "Theme restored color theme=" << theme_index << " rgba=" << actual.r << ',' << actual.g << ',' << actual.b << ',' << actual.a << '\n';
+        std::cout.precision(previous_precision);
+        for (u32 component = 0u; component < 4u; ++component)
+        {
+            if (std::abs(actual[component] - expected[component]) > kFloatRounding)
+                std::cerr << "Theme color decode mismatch theme=" << theme_index << " component=" << component <<
+                             " actual=" << actual[component] << " independent_expected=" << expected[component] << '\n';
+            Require(std::abs(actual[component] - expected[component]) <= kFloatRounding,
+                    "Theme Color decode must match independent inverse transfer of stored sRGB values");
+        }
+    }
+
+    void CheckThemeAnimationSerialization()
+    {
+        const String name = "theme";
+        for (u32 theme_index = 0u; theme_index < 2u; ++theme_index)
+        {
+            UITheme theme = theme_index == 0u ? UITheme::DefaultDark() : UITheme::DefaultLight();
+            theme._button_style._transition = MakeAnimationTransition(0.135f);
+            theme._button_style._hovered._opacity = 0.65f;
+            const Color original = theme._button_style._hovered._content_color;
+            JsonArchive writer;
+            SerializerWrapper<UITheme>::Serialize(&theme, writer, &name);
+            const String serialized = writer.SaveToString();
+            rapidjson::Document stored_theme;
+            stored_theme.Parse(serialized.data(), serialized.size());
+            Require(!stored_theme.HasParseError() && stored_theme.HasMember("theme"), "serialized Theme JSON must expose root object");
+            const auto &stored_color = stored_theme["theme"]["_button_style"]["_hovered"]["_content_color"];
+            const Color expected_color = ThemeColorStorageOracle(original, stored_color, theme_index);
+            JsonArchive reader;
+            Require(reader.LoadFromString(serialized), "M2 Theme JSON must parse");
+            UITheme restored;
+            SerializerWrapper<UITheme>::Deserialize(&restored, reader, &name);
+            const auto &transition = restored._button_style._transition;
+            Require(Near(transition._duration, 0.135f) && transition._ease == static_cast<u32>(EUIEase::kLinear) &&
+                            transition._property_mask == theme._button_style._transition._property_mask &&
+                            Near(restored._button_style._hovered._opacity, 0.65f), "Theme transition fields and opacity roundtrip through generated serialization");
+            RequireStoredThemeColor(restored._button_style._hovered._content_color, expected_color, theme_index);
+
+            rapidjson::Document old_theme;
+            old_theme.Parse(serialized.data(), serialized.size());
+            Require(!old_theme.HasParseError(), "old Theme fixture must parse");
+            RemoveM2ThemeFields(old_theme);
+            rapidjson::StringBuffer old_json;
+            rapidjson::Writer<rapidjson::StringBuffer> old_writer(old_json);
+            Require(old_theme.Accept(old_writer), "old Theme fixture must serialize");
+            const String old_serialized(old_json.GetString(), old_json.GetSize());
+            Require(old_serialized.find("\"_transition\"") == String::npos && old_serialized.find("\"_opacity\"") == String::npos,
+                    "old Theme fixture excludes all newly introduced M2 fields");
+            JsonArchive old_reader;
+            Require(old_reader.LoadFromString(old_serialized), "old Theme compatibility JSON must parse");
+            UITheme old_restored;
+            SerializerWrapper<UITheme>::Deserialize(&old_restored, old_reader, &name);
+            Require(old_restored._button_style._transition._duration == 0.0f && old_restored._button_style._transition._property_mask == 0u &&
+                            old_restored._button_style._normal._opacity == 1.0f && old_restored._button_style._hovered._opacity == 1.0f,
+                    "old Light/Dark Theme defaults to disabled transitions and opacity one");
+            RequireStoredThemeColor(old_restored._button_style._hovered._content_color, expected_color, theme_index);
+        }
+        UIControlVisual visual;
+        UIControlVisualOverride local;
+        local.SetOpacity(0.35f);
+        local.ApplyTo(visual);
+        Require(Near(visual._opacity, 0.35f), "visual local opacity override reaches resolved visual");
+        std::cout << "Light/Dark Theme transition/opacity roundtrip, old Theme defaults and linear color storage PASS\n";
+    }
+
     void CheckRuntimeSerialization()
     {
         auto &animations = UIManager::Get()->Animations();
@@ -583,30 +1122,39 @@ namespace
         root->Translate({80.0f, 40.0f});
         root->Scale({2.0f, 3.0f});
         root->Rotate(15.0f);
+        root->SetOpacity(0.6f);
         retained_child->Translate({30.0f, 20.0f});
         retained_child->Scale({1.5f, 0.5f});
         retained_child->Rotate(10.0f);
+        retained_child->SetOpacity(0.4f);
         const auto root_handle = animations.To(root.get(), EUIAnimProperty::kTranslationOffset, Vector2f(20.0f, 10.0f), 1.0f);
         const auto child_handle = animations.To(retained_child.get(), EUIAnimProperty::kScaleMultiplier, Vector2f(2.0f, 3.0f), 1.0f);
+        const auto opacity_handle = animations.To(root.get(), EUIAnimProperty::kOpacityMultiplier, 0.0f, 1.0f);
         animations.Tick(0.5f);
         Require(Near(root->GetAnimatedTranslationOffset(), {10.0f, 5.0f}) &&
-                        Near(retained_child->GetAnimatedScaleMultiplier(), {1.5f, 2.0f}), "serialization fixture must contain active nonneutral presentation");
+                        Near(retained_child->GetAnimatedScaleMultiplier(), {1.5f, 2.0f}) && Near(root->GetAnimatedOpacityMultiplier(), 0.5f),
+                "serialization fixture must contain active nonneutral presentation");
         const String name = "root";
         JsonArchive writer;
         SerializerWrapper<Canvas>::Serialize(root.get(), writer, &name);
         const String serialized = writer.SaveToString();
         Require(serialized.find("_presentation") == String::npos && serialized.find("_translation_offset") == String::npos &&
-                        serialized.find("_scale_multiplier") == String::npos, "runtime presentation must be absent from serialized fields");
+                        serialized.find("_scale_multiplier") == String::npos && serialized.find("_opacity_multiplier") == String::npos,
+                "runtime presentation must be absent from serialized fields");
         JsonArchive reader;
         Require(reader.LoadFromString(serialized), "animated root JSON must parse");
         SerializerWrapper<Canvas>::Deserialize(root.get(), reader, &name);
         widget.PostDeserialize();
-        Require(!animations.IsPlaying(root_handle) && !animations.IsPlaying(child_handle) && animations.ActiveCount() == 0u,
+        Require(!animations.IsPlaying(root_handle) && !animations.IsPlaying(child_handle) && !animations.IsPlaying(opacity_handle) &&
+                        animations.ActiveCount() == 0u,
                 "same object reload must cancel root and old subtree animation handles");
         Require(retained_child->GetParent() == nullptr && retained_child->GetOwningWidget() == nullptr,
                 "same object reload must detach externally retained old children");
         Require(root->GetChildren().size() == 1u && root->ChildAt(0u) != retained_child.get(), "reload must create a fresh serialized child");
         auto *restored_child = root->ChildAt(0u);
+        Require(Near(root->GetOpacity(), 0.6f) && Near(restored_child->GetOpacity(), 0.4f) &&
+                        root->GetAnimatedOpacityMultiplier() == 1.0f && restored_child->GetAnimatedOpacityMultiplier() == 1.0f,
+                "reload preserves base opacity and resets runtime multiplier");
         Require(root->GetAnimatedTranslationOffset() == Vector2f::kZero && root->GetAnimatedScaleMultiplier() == Vector2f::kOne &&
                         root->GetAnimatedRotationOffset() == 0.0f && restored_child->GetAnimatedTranslationOffset() == Vector2f::kZero &&
                         restored_child->GetAnimatedScaleMultiplier() == Vector2f::kOne && restored_child->GetAnimatedRotationOffset() == 0.0f,
@@ -670,6 +1218,150 @@ namespace
         }
     };
 
+    class AlphaDrawElement final : public UIElement
+    {
+    public:
+        std::vector<u64> _path_vertices;
+    private:
+        void RenderImpl(UIRenderer &renderer) override
+        {
+            renderer.PushScissor({10.0f, 10.0f, 140.0f, 110.0f});
+            _path_vertices.clear();
+            auto draw = [&](auto operation)
+            {
+                const u64 before = renderer.GetFrameStats()._ui_generated_vertex_count;
+                operation();
+                _path_vertices.push_back(renderer.GetFrameStats()._ui_generated_vertex_count - before);
+            };
+            UIBrush brush;
+            brush._tint = Colors::kWhite;
+            draw([&] { renderer.DrawQuad({20.0f, 20.0f, 20.0f, 20.0f}, brush); });
+            draw([&] { renderer.DrawBorder({45.0f, 20.0f, 20.0f, 20.0f}, Matrix4x4f::Identity(), Vector4f(2.0f), Vector4f(2.0f)); });
+            draw([&] { renderer.DrawLine({20.0f, 45.0f}, {65.0f, 45.0f}, 2.0f); });
+            ImageDrawOptions options;
+            draw([&] { renderer.DrawImage(Render::Texture::s_p_default_white, {20.0f, 50.0f, 20.0f, 20.0f}, options); });
+            draw([&] { renderer.DrawText("Alpha", {20.0f, 75.0f}, 14.0f); });
+            renderer.PopScissor();
+        }
+    };
+
+    void CheckRuntimeOpacityRendering(SmokeApplication &app)
+    {
+        auto *manager = UIManager::Get();
+        auto *renderer = UIRenderer::Get();
+        auto widget = MakeRef<Widget>();
+        widget->SetSize({300.0f, 200.0f});
+        widget->SetUpdateMode(EWidgetUpdateMode::kOnDemand);
+        auto root = MakeRef<Canvas>();
+        root->SetOpacity(0.5f);
+        auto *draw_element = root->AddChild<AlphaDrawElement>();
+        draw_element->SetOpacity(0.5f);
+        draw_element->GetSlotAs<CanvasSlot>().Size({150.0f, 120.0f});
+        widget->AddToWidget(root);
+        manager->RegisterWidget(widget);
+        auto cleanup = [&] { manager->UnRegisterWidget(widget.get()); };
+        try
+        {
+            auto verify_alpha = [&](f32 alpha)
+            {
+                u64 vertices = 0u;
+                bool clipped = false;
+                for (const auto *block : renderer->GetPreparedWidgetBlocks(widget.get()))
+                {
+                    for (u32 vertex_index = 0u; vertex_index < block->CurrentVertNum(); ++vertex_index)
+                    {
+                        Require(Near(block->_color_buf[vertex_index].a, alpha), "draw vertices contain parent*child alpha exactly once");
+                        ++vertices;
+                    }
+                    for (const auto &node : block->_nodes)
+                        clipped |= node._is_custom_scissor;
+                }
+                Require(vertices > 0u && clipped, "alpha fixture generates actual clipped geometry");
+                Require(draw_element->_path_vertices.size() == 5u &&
+                                std::all_of(draw_element->_path_vertices.begin(), draw_element->_path_vertices.end(), [](u64 count) { return count > 0u; }),
+                        "Quad, Border, Line, Image and Text each generate real vertices");
+                return vertices;
+            };
+            for (u32 frame_index = 0u; frame_index < 12u; ++frame_index)
+                app.RenderUI();
+            const u64 initial_vertices = verify_alpha(0.25f);
+            for (u32 frame_index = 0u; frame_index < 6u; ++frame_index)
+            {
+                app.RenderUI();
+                Require(verify_alpha(0.25f) == initial_vertices && renderer->GetFrameStats()._ui_cache_hit_count >= 1u,
+                        "cached geometry replays without multiplying alpha again");
+            }
+            draw_element->SetOpacity(0.8f);
+            app.RenderUI();
+            verify_alpha(0.4f);
+            Require(renderer->GetFrameStats()._ui_layout_count == 0u, "opacity repaint does not run layout");
+            draw_element->SetOpacity(0.0f);
+            app.RenderUI();
+            verify_alpha(0.0f);
+            draw_element->SetOpacity(0.5f);
+            app.RenderUI();
+            verify_alpha(0.25f);
+
+            // A Button's visual opacity must affect both its own draw and inherited Text/Icon draws once.
+            root->RemoveChild(draw_element);
+            auto *button = root->AddChild<Button>("Shared");
+            button->GetSlotAs<CanvasSlot>().Size({160.0f, 40.0f});
+            button->SetTexture(Render::Texture::s_p_default_white);
+            button->SetOpacity(0.5f);
+            auto visual = MakeAnimationVisual(0.6f);
+            visual._opacity = 0.5f;
+            visual._border_width = Vector4f(1.0f);
+            button->GetStyleOverride().SetNormal(visual);
+            button->InvalidateStyle();
+            const Color icon_color(0.8f, 0.7f, 0.6f, 0.55f);
+            for (const auto &child : button->GetChildren())
+                if (auto *image = dynamic_cast<Image *>(child.get()))
+                {
+                    image->GetStyleOverride().SetContentColor(icon_color);
+                    image->InvalidateStyle(EStyleInvalidation::kPaintOnly);
+                }
+            app.RenderUI();
+            bool found_background = false;
+            bool found_content = false;
+            bool found_border = false;
+            bool found_icon = false;
+            for (const auto *block : renderer->GetPreparedWidgetBlocks(widget.get()))
+                for (u32 vertex_index = 0u; vertex_index < block->CurrentVertNum(); ++vertex_index)
+                {
+                    const auto color = block->_color_buf[vertex_index];
+                    if (Near(color.r, visual._background._tint.r) && Near(color.g, visual._background._tint.g))
+                    {
+                        found_background = true;
+                        Require(Near(color.a, visual._background._tint.a * 0.125f), "Button background uses parent*element*visual opacity");
+                    }
+                    if (Near(color.r, visual._content_color.r) && Near(color.g, visual._content_color.g))
+                    {
+                        found_content = true;
+                        Require(Near(color.a, visual._content_color.a * 0.125f), "Button Text/Icon inherit visual opacity once");
+                    }
+                    if (Near(color.r, visual._border_color.r) && Near(color.g, visual._border_color.g))
+                    {
+                        found_border = true;
+                        Require(Near(color.a, visual._border_color.a * 0.125f), "Button border inherits visual opacity once");
+                    }
+                    if (Near(color.r, icon_color.r) && Near(color.g, icon_color.g))
+                    {
+                        found_icon = true;
+                        Require(Near(color.a, icon_color.a * 0.125f), "Button Image icon inherits parent visual opacity once");
+                    }
+                }
+            Require(found_background && found_content && found_border && found_icon,
+                    "Button fixture must contain background, Text, Image icon and border vertices");
+            for (const auto &child : button->GetChildren())
+                if (const auto *text = dynamic_cast<const Text *>(child.get()))
+                    Require(Near(text->_color.a, visual._content_color.a), "render scope never bakes opacity permanently into child Text color");
+            manager->Update(0.0f);
+            std::cout << "Actual Renderer vertex alpha: nested .5*.5, Quad/Border/Line/Image/Text, clipped/cache replay and Button Text/Icon scope PASS\n";
+        }
+        catch (...) { cleanup(); throw; }
+        cleanup();
+    }
+
     void CheckRuntimeRendering(SmokeApplication &app)
     {
         auto *manager = UIManager::Get();
@@ -710,10 +1402,10 @@ namespace
         };
         try
         {
-            std::cout << "Runtime benchmark Debug 800x400 fixed_ui_dt=1/60 warmup=12 samples=60 1000 Buttons, 100 active transforms\n";
+            std::cout << "Runtime benchmark Debug 800x400 fixed_ui_dt=1/60 warmup=12 samples=60 1000 Buttons, 100 transforms then 100 colors\n";
             for (u32 frame_index = 0u; frame_index < 12u; ++frame_index)
                 app.RenderUI();
-            auto sample = [&](const char *label, bool expect_active)
+            auto sample = [&](const char *label, bool expect_active, bool expect_update = true)
             {
                 RenderSamples samples;
                 for (u32 frame_index = 0u; frame_index < 60u; ++frame_index)
@@ -722,11 +1414,13 @@ namespace
                     app.RenderUI();
                     const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
                     const auto &stats = renderer->GetFrameStats();
-                    Require(stats._ui_layout_count == 0u, "stable static and transform benchmark must never reflow layout");
+                    Require(stats._ui_layout_count == 0u, "stable static, transform and color benchmarks must never reflow layout");
                     if (expect_active)
                     {
-                        Require(animations.Stats()._evaluated_count == 100u && stats._ui_widget_update_executed_count == 1u,
-                                "active transforms must evaluate and wake the one on demand widget in the same frame");
+                        Require(animations.Stats()._evaluated_count == 100u && stats._ui_widget_update_executed_count == (expect_update ? 1u : 0u),
+                                "active animations evaluate only 100 instances; paint-only colors skip Widget Update");
+                        Require(stats._ui_cache_miss_count == 1u && stats._ui_paint_build_time > 0.0f,
+                                "active animations rebuild real geometry in the same frame");
                     }
                     else
                     {
@@ -752,7 +1446,25 @@ namespace
                 app.RenderUI();
             Require(animations.ActiveCount() == 0u, "completed benchmark must retire every instance");
             sample("Runtime completed_idle_1000", false);
+            theme._button_style._transition = MakeAnimationTransition(100.0f);
+            theme._button_style._transition._property_mask = 1u << static_cast<u32>(EUIAnimProperty::kBackgroundTint);
+            theme.BumpRevision();
+            for (auto *button : buttons)
+                button->EnsureStyleResolved();
+            for (u32 button_index = 0u; button_index < 100u; ++button_index)
+                buttons[button_index]->SetHovered(true);
+            Require(animations.ActiveCount() == 100u, "100 hovered Buttons create 100 color Theme transitions");
+            for (u32 frame_index = 0u; frame_index < 12u; ++frame_index)
+                app.RenderUI();
+            sample("Runtime active_100_color_transitions", true, false);
+            animations.Tick(100.0f);
+            Require(animations.ActiveCount() == 0u, "color benchmark transitions finish naturally at endpoint");
+            for (u32 frame_index = 0u; frame_index < 12u; ++frame_index)
+                app.RenderUI();
+            sample("Runtime completed_color_idle_1000", false);
             std::cout << "Runtime Renderer layout, OnDemand wake, cache recovery benchmark PASS\n";
+            manager->UnRegisterWidget(widget.get());
+            CheckRuntimeOpacityRendering(app);
         }
         catch (...) { cleanup(); throw; }
         cleanup();
@@ -776,6 +1488,7 @@ int wmain(int argc, wchar_t **argv)
         CheckCallbacksAndFrameGuard();
         CheckPresentation();
         CheckHierarchicalScaleAndRotation();
+        CheckOpacityPresentation();
         CheckCpuBenchmark();
         TimeMgr::Get().Finalize();
         TimeMgr::Shutdown();
@@ -792,7 +1505,15 @@ int wmain(int argc, wchar_t **argv)
             desc._window_height = desc._gameview_height = 400u;
             Require(app.Initialize(desc, init) == 0, "runtime initialization failed");
             ShowWindow(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), SW_HIDE);
-            try { CheckRuntimeLifecycle(); CheckRuntimeSerialization(); CheckRuntimeRendering(app); }
+            try
+            {
+                CheckRuntimeLifecycle();
+                CheckRuntimeSerialization();
+                CheckRuntimePointerRelease();
+                CheckThemeAnimationSerialization();
+                CheckRuntimeVisualTransitions();
+                CheckRuntimeRendering(app);
+            }
             catch (...) { app.Finalize(); throw; }
             app.Finalize();
         }

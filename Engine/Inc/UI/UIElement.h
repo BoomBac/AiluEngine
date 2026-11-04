@@ -114,6 +114,8 @@ namespace Ailu
         class UITheme;
         struct UIControlVisual;
         struct UIControlVisualOverride;
+        struct UITransitionStyle;
+        struct UIVisualPresentation;
 
         enum class EUIInvalidationReason : u32
         {
@@ -221,6 +223,10 @@ namespace Ailu
             // ── Style 解析（惰性触发，由 Measure / Render 入口驱动）────
             void EnsureStyleResolved();
             void InvalidateStyle(EStyleInvalidation invalidation = EStyleInvalidation::kLayoutAndPaint);
+            const UIControlVisual *GetPresentedVisual();
+            void SetOpacity(f32 opacity);
+            f32 GetOpacity() const { return _opacity; }
+            f32 GetAnimatedOpacityMultiplier() const;
 
         protected:
             /// 子控件覆写：根据 Theme + Local Override 生成 resolved style
@@ -229,6 +235,7 @@ namespace Ailu
             const UITheme *GetTheme() const;
             const UIControlVisual *GetCurrentVisual() const { return GetVisual(GetVisualState()); }
             virtual const UIControlVisual *GetVisual(EUIVisualState state) const { return nullptr; }
+            virtual const UITransitionStyle *GetVisualTransition() const { return nullptr; }
 
         private:
             bool _is_style_dirty = true;
@@ -405,6 +412,14 @@ namespace Ailu
             EVisibility _visibility = EVisibility::kVisible;
             u32 _state_flags = (u32)EUIElementState::kEnabled | (u32)EUIElementState::kVisible | (u32)EUIElementState::kMouseEvents;
         private:
+            void OnVisualStateChanged(EUIVisualState old_state);
+            void SynchronizeVisual(const UIControlVisual *from = nullptr, bool animate = true);
+            void RetargetVisualProperty(EUIAnimProperty property, UIAnimationSystem *animations);
+            Vector4f ReadAnimationProperty(EUIAnimProperty property) const;
+            void PresentAnimationProperty(EUIAnimProperty property, Vector4f value, EUIAnimChannel channel);
+            void BeginExplicitVisual(EUIAnimProperty property);
+            void ReleaseExplicitVisual(EUIAnimProperty property);
+            void EndExplicitVisual(EUIAnimProperty property, UIAnimationSystem &animations);
             void SetFocusedInternal(bool v);// 仅 UIManager 使用
             void ApplyTransform();
             void SetAnimatedTranslationOffset(Vector2f offset);
@@ -455,6 +470,9 @@ namespace Ailu
             APROPERTY()
             Vector2f _scale = Vector2f::kOne;
             Scope<UITransformPresentation> _presentation;
+            Scope<UIVisualPresentation> _visual_presentation;
+            APROPERTY()
+            f32 _opacity = 1.0f;
             Math::Transform2D _transform;
             Matrix4x4f _matrix,_inv_matrix;
             /*

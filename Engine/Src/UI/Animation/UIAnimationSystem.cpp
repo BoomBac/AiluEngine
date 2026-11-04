@@ -20,9 +20,9 @@ namespace Ailu::UI
             }
         }
 
-        bool IsFinite(Vector2f value)
+        bool IsFinite(Vector4f value)
         {
-            return std::isfinite(value.x) && std::isfinite(value.y);
+            return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
         }
     }
 
@@ -36,35 +36,34 @@ namespace Ailu::UI
     {
         if (property != EUIAnimProperty::kTranslationOffset && property != EUIAnimProperty::kScaleMultiplier)
             return {};
-        return Start(target, property, to, duration, ease, std::move(completed));
+        return Start(target, property, {to.x, to.y, 0.0f, 0.0f}, duration, ease, std::move(completed));
     }
 
     UIAnimationHandle UIAnimationSystem::To(UIElement *target, EUIAnimProperty property, f32 to, f32 duration,
                                              EUIEase ease, std::function<void()> completed)
     {
-        if (property != EUIAnimProperty::kRotationOffset)
+        if (property != EUIAnimProperty::kRotationOffset && property != EUIAnimProperty::kOpacityMultiplier && property != EUIAnimProperty::kVisualOpacity)
             return {};
-        return Start(target, property, {to, 0.0f}, duration, ease, std::move(completed));
+        return Start(target, property, {to, 0.0f, 0.0f, 0.0f}, duration, ease, std::move(completed));
     }
 
-    UIAnimationHandle UIAnimationSystem::Start(UIElement *target, EUIAnimProperty property, Vector2f to, f32 duration,
-                                                EUIEase ease, std::function<void()> completed)
+    UIAnimationHandle UIAnimationSystem::Start(UIElement *target, EUIAnimProperty property, Vector4f to, f32 duration,
+                                                EUIEase ease, std::function<void()> completed, EUIAnimChannel channel)
     {
         if (_is_shutdown || _is_clearing || target == nullptr || target->GetOwningWidget() == nullptr || !IsFinite(to) || !std::isfinite(duration) ||
             static_cast<u8>(ease) > static_cast<u8>(EUIEase::kInOutCubic))
             return {};
-        Vector2f from;
-        switch (property)
-        {
-            case EUIAnimProperty::kTranslationOffset: from = target->GetAnimatedTranslationOffset(); break;
-            case EUIAnimProperty::kScaleMultiplier: from = target->GetAnimatedScaleMultiplier(); break;
-            default: from = {target->GetAnimatedRotationOffset(), 0.0f}; break;
-        }
+        if (channel == EUIAnimChannel::kExplicit)
+            target->EnsureStyleResolved();
+        if (property >= EUIAnimProperty::kBackgroundTint && property <= EUIAnimProperty::kBorderColor &&
+            target->GetVisualTransition() == nullptr)
+            return {}; // M2 color presentation is consumed by Button; other controls retain their existing render paths.
+        const Vector4f from = target->ReadAnimationProperty(property);
         UIAnimationHandle replaced;
         for (const u32 active_slot : _active_slots)
         {
             const auto &active = _slots[active_slot];
-            if (active._target == target && active._property == property)
+            if (active._target == target && active._property == property && active._channel == channel)
             {
                 replaced = {active_slot, active._generation};
                 break;
@@ -86,10 +85,12 @@ namespace Ailu::UI
         auto &instance = _slots[slot];
         instance._target = target;
         instance._property = property;
+        instance._channel = channel;
         instance._ease = ease;
         instance._from = from;
         instance._to = to;
         instance._elapsed = 0.0;
+        instance._created_tick = _tick_serial;
         instance._duration = std::max(0.0, static_cast<f64>(duration));
         instance._completed = std::move(completed);
         instance._active_index = _active_slots.size();
@@ -97,6 +98,11 @@ namespace Ailu::UI
         const UIAnimationHandle handle{slot, instance._generation};
         // Track the replacement before releasing captures: their destructors may detach/destroy the target,
         // clear the system, or replace this new instance again. The lifetime hooks can then retire it safely.
+        if (channel == EUIAnimChannel::kExplicit && property >= EUIAnimProperty::kBackgroundTint)
+        {
+            target->BeginExplicitVisual(property);
+            CancelChannel(target, property, EUIAnimChannel::kTheme);
+        }
         Cancel(replaced);
         if (!IsPlaying(handle))
             return handle;
@@ -111,13 +117,29 @@ namespace Ailu::UI
                _slots[handle._slot]._generation == handle._generation;
     }
 
-    void UIAnimationSystem::Present(const Instance &instance, Vector2f value)
+    UIAnimationHandle UIAnimationSystem::To(UIElement *target, EUIAnimProperty property, Color to, f32 duration,
+                                             EUIEase ease, std::function<void()> completed)
     {
-        switch (instance._property)
+        if (property != EUIAnimProperty::kBackgroundTint && property != EUIAnimProperty::kContentColor && property != EUIAnimProperty::kBorderColor)
+            return {};
+        return Start(target, property, to, duration, ease, std::move(completed));
+    }
+
+    void UIAnimationSystem::Present(const Instance &instance, Vector4f value)
+    {
+        instance._target->PresentAnimationProperty(instance._property, value, instance._channel);
+    }
+
+    void UIAnimationSystem::CancelChannel(UIElement *target, EUIAnimProperty property, EUIAnimChannel channel)
+    {
+        for (size_t i = 0u; i < _active_slots.size();)
         {
-            case EUIAnimProperty::kTranslationOffset: instance._target->SetAnimatedTranslationOffset(value); break;
-            case EUIAnimProperty::kScaleMultiplier: instance._target->SetAnimatedScaleMultiplier(value); break;
-            case EUIAnimProperty::kRotationOffset: instance._target->SetAnimatedRotationOffset(value.x); break;
+            const u32 slot = _active_slots[i];
+            const auto &instance = _slots[slot];
+            if (instance._target == target && instance._property == property && instance._channel == channel)
+                Release(slot, false);
+            else
+                ++i;
         }
     }
 
@@ -144,6 +166,17 @@ namespace Ailu::UI
     {
         if (!IsPlaying(handle))
             return false;
+        const auto &instance = _slots[handle._slot];
+        if (instance._channel == EUIAnimChannel::kExplicit && instance._property >= EUIAnimProperty::kBackgroundTint)
+        {
+            bool replaced = false;
+            for (const u32 slot : _active_slots)
+                if (slot != handle._slot && _slots[slot]._target == instance._target && _slots[slot]._property == instance._property &&
+                    _slots[slot]._channel == EUIAnimChannel::kExplicit)
+                    replaced = true;
+            if (!replaced)
+                instance._target->ReleaseExplicitVisual(instance._property);
+        }
         Release(handle._slot, false);
         return true;
     }
@@ -152,13 +185,20 @@ namespace Ailu::UI
     {
         if (!IsPlaying(handle))
             return false;
+        const auto property = _slots[handle._slot]._property;
+        const auto channel = _slots[handle._slot]._channel;
+        UIElement *target = _slots[handle._slot]._target;
         Present(_slots[handle._slot], _slots[handle._slot]._to);
         Release(handle._slot, true);
+        if (channel == EUIAnimChannel::kExplicit && property >= EUIAnimProperty::kBackgroundTint)
+            target->EndExplicitVisual(property, *this);
         return true;
     }
 
     void UIAnimationSystem::CancelProperty(UIElement *target, EUIAnimProperty property)
     {
+        if (target != nullptr)
+            target->ReleaseExplicitVisual(property);
         for (size_t i = 0u; i < _active_slots.size();)
         {
             const u32 slot = _active_slots[i];
@@ -171,6 +211,10 @@ namespace Ailu::UI
 
     void UIAnimationSystem::CancelAll(UIElement *target)
     {
+        if (target != nullptr)
+            for (auto property : {EUIAnimProperty::kBackgroundTint, EUIAnimProperty::kContentColor,
+                                  EUIAnimProperty::kBorderColor, EUIAnimProperty::kVisualOpacity})
+                target->ReleaseExplicitVisual(property);
         for (size_t i = 0u; i < _active_slots.size();)
         {
             const u32 slot = _active_slots[i];
@@ -192,7 +236,10 @@ namespace Ailu::UI
         {
             const u32 slot = _active_slots[i];
             if (_slots[slot]._target->GetOwningWidget() == widget)
+            {
+                _slots[slot]._target->ReleaseExplicitVisual(_slots[slot]._property);
                 Release(slot, false);
+            }
             else
                 ++i;
         }
@@ -212,7 +259,11 @@ namespace Ailu::UI
             ~ClearGuard() { _flag = false; }
         } guard{_is_clearing};
         while (!_active_slots.empty())
+        {
+            const auto &instance = _slots[_active_slots.back()];
+            instance._target->ReleaseExplicitVisual(instance._property);
             Release(_active_slots.back(), false);
+        }
         // Keep dispatch indices stable if Clear is called by a completion callback.
         for (auto &completion : _completions)
             completion._target = nullptr;
@@ -253,6 +304,7 @@ namespace Ailu::UI
             return;
         const auto start = std::chrono::steady_clock::now();
         _is_ticking = true;
+        ++_tick_serial;
         struct TickGuard
         {
             bool &_flag;
@@ -264,6 +316,12 @@ namespace Ailu::UI
             {
                 const u32 slot = _active_slots[i];
                 auto &instance = _slots[slot];
+                // Completion handoff may append a theme tween; its first sample belongs to the next Tick.
+                if (instance._created_tick == _tick_serial)
+                {
+                    ++i;
+                    continue;
+                }
                 ++_stats._evaluated_count;
                 instance._elapsed = std::min(instance._duration, instance._elapsed + static_cast<f64>(dt));
                 if (instance._elapsed >= instance._duration)
@@ -273,8 +331,9 @@ namespace Ailu::UI
                 }
                 const f64 t = Ease(instance._elapsed / instance._duration, instance._ease);
                 // Double precision avoids overflow in (to - from) for otherwise finite float endpoints.
-                Vector2f value{static_cast<f32>((1.0 - t) * instance._from.x + t * instance._to.x),
-                               static_cast<f32>((1.0 - t) * instance._from.y + t * instance._to.y)};
+                Vector4f value;
+                for (u32 component = 0u; component < 4u; ++component)
+                    value[component] = static_cast<f32>((1.0 - t) * instance._from[component] + t * instance._to[component]);
                 Present(instance, value);
                 ++i;
             }

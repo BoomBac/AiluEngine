@@ -103,10 +103,12 @@ namespace Ailu
 #ifdef _DEBUG
             AutomationMethodDesc animation_demo_desc;
             animation_demo_desc._name = "editor.ui_animation_demo";
-            animation_demo_desc._description = "Control the temporary native UI transform animation demo (Debug only).";
+            animation_demo_desc._description = "Control temporary native UI transform/style animation demos (Debug only).";
             animation_demo_desc._permission = EAutomationPermission::kSafeWrite;
             animation_demo_desc._input_schema.AddParam("action", "show (default), start, reverse, remove or close.", EAutomationValueType::kString);
-            animation_demo_desc._input_schema._params.back()._enum_values = {"show", "start", "reverse", "remove", "close"};
+            animation_demo_desc._input_schema._params.back()._enum_values = {"show", "start", "reverse", "remove", "close",
+                "visual_show", "visual_close", "visual_normal", "visual_hover", "visual_pressed", "visual_focused", "visual_fade",
+                "visual_slow", "visual_fast"};
             _registry.Register("editor.ui_animation_demo", std::move(animation_demo_desc),
                 [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
                 {
@@ -157,6 +159,23 @@ namespace Ailu
                                 AutomationValue((double)transform._position.x), AutomationValue((double)transform._position.y),
                                 AutomationValue((double)transform._scale.x), AutomationValue((double)transform._scale.y),
                                 AutomationValue((double)transform._rotation)}));
+                            if (element->Name().starts_with("UIVisualAnimation"))
+                            {
+                                item.emplace("opacity", AutomationValue((double)element->GetOpacity()));
+                                item.emplace("opacity_multiplier", AutomationValue((double)element->GetAnimatedOpacityMultiplier()));
+                                if (const auto *visual = element->GetPresentedVisual())
+                                {
+                                    auto color_value = [](Color color)
+                                    {
+                                        return AutomationValue(AutomationArray{AutomationValue((double)color.r), AutomationValue((double)color.g),
+                                            AutomationValue((double)color.b), AutomationValue((double)color.a)});
+                                    };
+                                    item.emplace("background", color_value(visual->_background._tint));
+                                    item.emplace("content", color_value(visual->_content_color));
+                                    item.emplace("border", color_value(visual->_border_color));
+                                    item.emplace("visual_opacity", AutomationValue((double)visual->_opacity));
+                                }
+                            }
                             if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
                             if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));
                             if (auto *split = dynamic_cast<UI::SplitView *>(element))

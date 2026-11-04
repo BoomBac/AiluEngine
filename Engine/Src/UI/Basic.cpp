@@ -256,7 +256,7 @@ namespace Ailu
         }
         void Button::RenderImpl(UIRenderer &r)
         {
-            if (const UIControlVisual *visual = GetCurrentVisual())
+            if (const UIControlVisual *visual = GetPresentedVisual())
             {
                 // State changes invalidate paint, not style. Resolve the child first, then use this frame's state foreground.
                 if (_text != nullptr)

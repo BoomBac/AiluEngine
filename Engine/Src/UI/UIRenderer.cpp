@@ -80,6 +80,21 @@ namespace Ailu
             }
         }
 
+        UIRenderer::OpacityScope::OpacityScope(UIRenderer *renderer, f32 local_opacity) : _renderer(renderer)
+        {
+            if (_renderer == nullptr)
+                return;
+            _previous_opacity = _renderer->_current_opacity;
+            const f32 opacity = std::isfinite(local_opacity) ? std::clamp(local_opacity, 0.0f, 1.0f) : 1.0f;
+            _renderer->_current_opacity *= opacity;
+        }
+
+        UIRenderer::OpacityScope::~OpacityScope()
+        {
+            if (_renderer != nullptr)
+                _renderer->_current_opacity = _previous_opacity;
+        }
+
         void UIRenderer::Init()
         {
             s_Renderer = AL_NEW(UIRenderer);
@@ -170,6 +185,7 @@ namespace Ailu
             _window_block_indices.clear();
             _window_draw_transform = Matrix4x4f::Identity();
             _window_draw_group = 0u;
+            _current_opacity = 1.0f;
             for (auto *block: _drawer_blocks[_frame_index])
             {
                 if (block != nullptr)
@@ -1120,6 +1136,14 @@ namespace Ailu
         void UIRenderer::AppendNode(DrawerBlock *block, u32 vert_num, u32 index_num, Render::Material *mat, Render::Texture *tex,
                                     f32 msdf_px_range, bool is_backdrop_blur)
         {
+            // Bake inherited draw opacity once into new straight-alpha vertices. Geometry/cache replay copies
+            // this result; it must not apply the element scope again or change RGB/premultiply the vertex color.
+            if (_current_opacity != 1.0f)
+            {
+                const u32 first_vertex = block->CurrentVertNum();
+                for (u32 vertex = 0u; vertex < vert_num; ++vertex)
+                    block->_color_buf[first_vertex + vertex].a *= _current_opacity;
+            }
             if (mat != nullptr && !mat->IsReadyForDraw())
                 _cache_build_pending_resource = true;
             if (tex != nullptr && !tex->IsReady())
@@ -1178,6 +1202,21 @@ namespace Ailu
                 frame_blocks.push_back(AL_NEW(DrawerBlock, _default_material, 8092u * 4));
             _widget_drawer_blocks.push_back(entry);
             return &_widget_drawer_blocks.back();
+        }
+
+        Vector<const DrawerBlock *> UIRenderer::GetPreparedWidgetBlocks(const Widget *widget) const
+        {
+            Vector<const DrawerBlock *> blocks;
+            for (const auto &entry: _widget_drawer_blocks)
+            {
+                if (entry._widget != widget)
+                    continue;
+                blocks.reserve(entry._cpu_blocks.size());
+                for (const auto *block: entry._cpu_blocks)
+                    blocks.push_back(block);
+                break;
+            }
+            return blocks;
         }
 
         Vector<DrawerBlock *> &UIRenderer::GetWidgetCpuBlocks(Widget *widget)

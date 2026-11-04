@@ -12,12 +12,20 @@
 #include "UI/Style/UIStyles.h"
 #include "UI/Style/UITheme.h"
 #include <memory>
+#include <cmath>
 
 namespace Ailu
 {
     using namespace Render;
     namespace UI
     {
+        struct UIVisualPresentation
+        {
+            UIControlVisual _visual;
+            UIControlVisual _target;
+            u32 _explicit_mask = 0u;
+        };
+
         namespace
         {
             constexpr u32 kPropertyVisualOverrideBackground = 1u << 0u;
@@ -317,6 +325,9 @@ namespace Ailu
                 return;
             ++r.MutableStats()._ui_element_visit_count;
             EnsureStyleResolved();
+            const UIControlVisual *visual = GetPresentedVisual();
+            const f32 visual_opacity = visual != nullptr ? visual->_opacity : 1.0f;
+            UIRenderer::OpacityScope opacity_scope(&r, _opacity * GetAnimatedOpacityMultiplier() * visual_opacity);
             ++r.MutableStats()._ui_render_impl_count;
             RenderImpl(r);
         }
@@ -366,9 +377,7 @@ namespace Ailu
                     break;
 
                 case UIEvent::EType::kMouseMove:
-                    // 如果鼠标在控件内部且不是 hover，则更新 hover 状态
-                    if (!IsHovered())
-                        SetHovered(true);
+                    // Widget's hit path owns hover via Enter/Exit. Captured moves also arrive outside this element.
                     _eventmap[UIEvent::EType::kMouseMove].Invoke(e);
                     break;
                 case UIEvent::EType::kKeyDown:
@@ -602,6 +611,11 @@ namespace Ailu
             {
                 InvalidateTransform();
             }
+            else if (name == "_opacity")
+            {
+                _opacity = std::isfinite(_opacity) ? std::clamp(_opacity, 0.0f, 1.0f) : 1.0f;
+                InvalidatePaint();
+            }
             else if (name == "_visibility")
             {
                 _is_visible = (_visibility == EVisibility::kVisible);
@@ -632,6 +646,8 @@ namespace Ailu
             if (UIManager *ui_manager = UIManager::Get(); ui_manager != nullptr)
                 ui_manager->Animations().CancelAll(this);
             _presentation.reset();
+            _visual_presentation.reset();
+            _opacity = 1.0f;
             for (auto &child : _children)
             {
                 child->SetOwningWidgetRecursive(nullptr);
@@ -849,14 +865,212 @@ namespace Ailu
                 case EUIAnimProperty::kTranslationOffset: SetAnimatedTranslationOffset(Vector2f::kZero); break;
                 case EUIAnimProperty::kScaleMultiplier: SetAnimatedScaleMultiplier(Vector2f::kOne); break;
                 case EUIAnimProperty::kRotationOffset: SetAnimatedRotationOffset(0.0f); break;
+                case EUIAnimProperty::kOpacityMultiplier:
+                    PresentAnimationProperty(property, Vector4f(1.0f, 0.0f, 0.0f, 0.0f), EUIAnimChannel::kExplicit);
+                    break;
+                default:
+                    if (_visual_presentation != nullptr)
+                    {
+                        _visual_presentation->_explicit_mask &= ~UIAnimationPropertyMask(property);
+                        RetargetVisualProperty(property, nullptr);
+                    }
+                    break;
             }
         }
+        f32 UIElement::GetAnimatedOpacityMultiplier() const
+        {
+            return _presentation != nullptr ? _presentation->_opacity_multiplier : 1.0f;
+        }
+
+        void UIElement::SetOpacity(f32 opacity)
+        {
+            if (!std::isfinite(opacity))
+                return;
+            opacity = std::clamp(opacity, 0.0f, 1.0f);
+            if (_opacity == opacity)
+                return;
+            _opacity = opacity;
+            InvalidatePaint();
+        }
+
+        const UIControlVisual *UIElement::GetPresentedVisual()
+        {
+            EnsureStyleResolved();
+            return _visual_presentation != nullptr ? &_visual_presentation->_visual : GetCurrentVisual();
+        }
+
+        Vector4f UIElement::ReadAnimationProperty(EUIAnimProperty property) const
+        {
+            const UIControlVisual *visual = _visual_presentation != nullptr ? &_visual_presentation->_visual : GetCurrentVisual();
+            switch (property)
+            {
+                case EUIAnimProperty::kTranslationOffset: return Vector4f(GetAnimatedTranslationOffset(), 0.0f, 0.0f);
+                case EUIAnimProperty::kScaleMultiplier: return Vector4f(GetAnimatedScaleMultiplier(), 0.0f, 0.0f);
+                case EUIAnimProperty::kRotationOffset: return {GetAnimatedRotationOffset(), 0.0f, 0.0f, 0.0f};
+                case EUIAnimProperty::kOpacityMultiplier: return {GetAnimatedOpacityMultiplier(), 0.0f, 0.0f, 0.0f};
+                case EUIAnimProperty::kBackgroundTint: return visual != nullptr ? visual->_background._tint : Colors::kWhite;
+                case EUIAnimProperty::kContentColor: return visual != nullptr ? visual->_content_color : Colors::kWhite;
+                case EUIAnimProperty::kBorderColor: return visual != nullptr ? visual->_border_color : Colors::kTransparent;
+                default: return {visual != nullptr ? visual->_opacity : 1.0f, 0.0f, 0.0f, 0.0f};
+            }
+        }
+
+        void UIElement::PresentAnimationProperty(EUIAnimProperty property, Vector4f value, EUIAnimChannel channel)
+        {
+            switch (property)
+            {
+                case EUIAnimProperty::kTranslationOffset: SetAnimatedTranslationOffset(value.xy); return;
+                case EUIAnimProperty::kScaleMultiplier: SetAnimatedScaleMultiplier(value.xy); return;
+                case EUIAnimProperty::kRotationOffset: SetAnimatedRotationOffset(value.x); return;
+                case EUIAnimProperty::kOpacityMultiplier:
+                    value.x = std::clamp(value.x, 0.0f, 1.0f);
+                    if (GetAnimatedOpacityMultiplier() != value.x)
+                    {
+                        if (_presentation == nullptr)
+                            _presentation = MakeScope<UITransformPresentation>();
+                        _presentation->_opacity_multiplier = value.x;
+                        InvalidatePaint();
+                    }
+                    return;
+                default: break;
+            }
+            if (_visual_presentation == nullptr)
+                BeginExplicitVisual(property);
+            if (channel == EUIAnimChannel::kTheme && (_visual_presentation->_explicit_mask & UIAnimationPropertyMask(property)) != 0u)
+                return;
+            if (property == EUIAnimProperty::kVisualOpacity)
+                value.x = std::clamp(value.x, 0.0f, 1.0f);
+            const Vector4f current = ReadAnimationProperty(property);
+            if (current.x == value.x && current.y == value.y && current.z == value.z && current.w == value.w)
+                return;
+            auto &visual = _visual_presentation->_visual;
+            switch (property)
+            {
+                case EUIAnimProperty::kBackgroundTint: visual._background._tint = value; break;
+                case EUIAnimProperty::kContentColor: visual._content_color = value; break;
+                case EUIAnimProperty::kBorderColor: visual._border_color = value; break;
+                case EUIAnimProperty::kVisualOpacity: visual._opacity = value.x; break;
+                default: return;
+            }
+            InvalidatePaint();
+        }
+
+        void UIElement::BeginExplicitVisual(EUIAnimProperty property)
+        {
+            if (_visual_presentation == nullptr)
+            {
+                _visual_presentation = MakeScope<UIVisualPresentation>();
+                if (const auto *visual = GetCurrentVisual())
+                    _visual_presentation->_visual = _visual_presentation->_target = *visual;
+            }
+            _visual_presentation->_explicit_mask |= UIAnimationPropertyMask(property);
+        }
+
+        void UIElement::ReleaseExplicitVisual(EUIAnimProperty property)
+        {
+            if (_visual_presentation != nullptr)
+                _visual_presentation->_explicit_mask &= ~UIAnimationPropertyMask(property);
+        }
+
+        void UIElement::EndExplicitVisual(EUIAnimProperty property, UIAnimationSystem &animations)
+        {
+            EnsureStyleResolved();
+            if (_visual_presentation == nullptr || GetCurrentVisual() == nullptr)
+                return;
+            _visual_presentation->_explicit_mask &= ~UIAnimationPropertyMask(property);
+            RetargetVisualProperty(property, &animations);
+        }
+
+        void UIElement::RetargetVisualProperty(EUIAnimProperty property, UIAnimationSystem *animations)
+        {
+            if (_visual_presentation == nullptr || (_visual_presentation->_explicit_mask & UIAnimationPropertyMask(property)) != 0u)
+                return;
+            const auto &target = _visual_presentation->_target;
+            Vector4f to;
+            switch (property)
+            {
+                case EUIAnimProperty::kBackgroundTint: to = target._background._tint; break;
+                case EUIAnimProperty::kContentColor: to = target._content_color; break;
+                case EUIAnimProperty::kBorderColor: to = target._border_color; break;
+                case EUIAnimProperty::kVisualOpacity: to = {target._opacity, 0.0f, 0.0f, 0.0f}; break;
+                default: return;
+            }
+            if (animations != nullptr)
+                animations->CancelChannel(this, property, EUIAnimChannel::kTheme);
+            const auto *transition = GetVisualTransition();
+            const Vector4f from = ReadAnimationProperty(property);
+            const bool changed = from.x != to.x || from.y != to.y || from.z != to.z || from.w != to.w;
+            if (changed && animations != nullptr && transition != nullptr && transition->_duration > 0.0f &&
+                std::isfinite(transition->_duration) && (transition->_property_mask & UIAnimationPropertyMask(property)) != 0u &&
+                transition->_ease <= static_cast<u32>(EUIEase::kInOutCubic) && _owning_widget != nullptr)
+                animations->Start(this, property, to, transition->_duration, static_cast<EUIEase>(transition->_ease), {}, EUIAnimChannel::kTheme);
+            else
+                PresentAnimationProperty(property, to, EUIAnimChannel::kTheme);
+        }
+
+        void UIElement::SynchronizeVisual(const UIControlVisual *from, bool animate)
+        {
+            const auto *target = GetCurrentVisual();
+            if (target == nullptr)
+                return;
+            const auto *transition = GetVisualTransition();
+            if (_visual_presentation == nullptr)
+            {
+                if (from == nullptr || transition == nullptr || transition->_duration <= 0.0f || transition->_property_mask == 0u)
+                    return;
+                _visual_presentation = MakeScope<UIVisualPresentation>();
+                _visual_presentation->_visual = *from;
+            }
+            auto &present = _visual_presentation->_visual;
+            const auto &old_brush = present._background;
+            const auto &new_brush = target->_background;
+            const bool compatible_brush = old_brush._type == new_brush._type &&
+                old_brush._texture == new_brush._texture && old_brush._texture_guid == new_brush._texture_guid &&
+                old_brush._uv_rect == new_brush._uv_rect && old_brush._slice_margin._l == new_brush._slice_margin._l &&
+                old_brush._slice_margin._t == new_brush._slice_margin._t && old_brush._slice_margin._r == new_brush._slice_margin._r &&
+                old_brush._slice_margin._b == new_brush._slice_margin._b;
+            const Color tint = present._background._tint;
+            present._background = new_brush;
+            present._background._tint = tint;
+            present._border_width = target->_border_width;
+            present._corner_radius = target->_corner_radius;
+            _visual_presentation->_target = *target;
+            UIAnimationSystem *animations = animate && UIManager::Get() != nullptr ? &UIManager::Get()->Animations() : nullptr;
+            for (auto property : {EUIAnimProperty::kBackgroundTint, EUIAnimProperty::kContentColor,
+                                  EUIAnimProperty::kBorderColor, EUIAnimProperty::kVisualOpacity})
+            {
+                if (property == EUIAnimProperty::kBackgroundTint && !compatible_brush)
+                {
+                    if (animations != nullptr)
+                        animations->CancelChannel(this, property, EUIAnimChannel::kTheme);
+                    PresentAnimationProperty(property, target->_background._tint, EUIAnimChannel::kTheme);
+                }
+                else
+                    RetargetVisualProperty(property, animations);
+            }
+        }
+
+        void UIElement::OnVisualStateChanged(EUIVisualState old_state)
+        {
+            if (old_state != GetVisualState())
+                SynchronizeVisual(GetVisual(old_state));
+        }
+
         void UIElement::SetOwningWidgetRecursive(Widget *widget)
         {
             if (_owning_widget != nullptr && _owning_widget != widget)
                 if (UIManager *ui_manager = UIManager::Get(); ui_manager != nullptr)
                     ui_manager->Animations().CancelAll(this);
+            const bool changed_owner = _owning_widget != widget;
+            if (changed_owner && _visual_presentation != nullptr)
+            {
+                // Resolve a pending theme revision while detached so remount cannot start a new transition.
+                _owning_widget = nullptr;
+                EnsureStyleResolved();
+            }
             _owning_widget = widget;
+            if (changed_owner && _visual_presentation != nullptr)
+                SynchronizeVisual(nullptr, false);
             for (auto &child: _children)
                 child->SetOwningWidgetRecursive(widget);
         }
@@ -872,21 +1086,30 @@ namespace Ailu
         {
             if (IsHovered() == v)
                 return;
+            EnsureStyleResolved();
+            const EUIVisualState old_state = GetVisualState();
             v ? (_state_flags |= (u32)EUIElementState::kHovered) : (_state_flags &= ~(u32)EUIElementState::kHovered);
+            OnVisualStateChanged(old_state);
             InvalidatePaint();
         }
         void UIElement::SetPressed(bool v)
         {
             if (IsPressed() == v)
                 return;
+            EnsureStyleResolved();
+            const EUIVisualState old_state = GetVisualState();
             v ? (_state_flags |= (u32)EUIElementState::kPressed) : (_state_flags &= ~(u32)EUIElementState::kPressed);
+            OnVisualStateChanged(old_state);
             InvalidatePaint();
         }
         void UIElement::SetInteractiveEnabled(bool v)
         {
             if (IsInteractiveEnabled() == v)
                 return;
+            EnsureStyleResolved();
+            const EUIVisualState old_state = GetVisualState();
             v ? (_state_flags |= (u32)EUIElementState::kEnabled) : (_state_flags &= ~(u32)EUIElementState::kEnabled);
+            OnVisualStateChanged(old_state);
             InvalidatePaint();
         }
         void UIElement::SetStateVisible(bool v)
@@ -907,7 +1130,10 @@ namespace Ailu
         {
             if (IsFocused() == v)
                 return;
+            EnsureStyleResolved();
+            const EUIVisualState old_state = GetVisualState();
             v ? (_state_flags |= (u32)EUIElementState::kFocused) : (_state_flags &= ~(u32)EUIElementState::kFocused);
+            OnVisualStateChanged(old_state);
             InvalidatePaint();
         }
 
@@ -952,6 +1178,7 @@ namespace Ailu
 
             _resolved_theme_revision = context._theme_revision;
             _is_style_dirty = false;
+            SynchronizeVisual();
         }
 
         void UIElement::EnsureStyleResolvedRecursive()
@@ -1026,6 +1253,7 @@ namespace Ailu
         }
         void UIElement::PostDeserialize()
         {
+            _opacity = std::isfinite(_opacity) ? std::clamp(_opacity, 0.0f, 1.0f) : 1.0f;
             InvalidateLayout();
         }
 

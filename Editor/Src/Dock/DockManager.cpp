@@ -599,6 +599,19 @@ namespace Ailu
             return node->_tab ? node->_tab->ActivePrimaryWindow() : nullptr;
         }
 
+        static void RecoverFloatingNodePosition(DockNode *node, Vector4f area)
+        {
+            if (node == nullptr || node->_parent != nullptr || (node->_flags & EDockWindowFlag::kFullSize) != 0u ||
+                area.z <= 0.0f || area.w <= 0.0f)
+                return;
+            const Vector2f position{std::clamp(node->_position.x, area.x, area.x + std::max(0.0f, area.z - node->_size.x)),
+                                    std::clamp(node->_position.y, area.y, area.y + std::max(0.0f, area.w - node->_size.y))};
+            if (position == node->_position)
+                return;
+            node->_position = position;
+            node->UpdateLayout(0.0f);
+        }
+
         static void SetNodeSubtreeVisibility(DockNode *node, bool is_visible)
         {
             if (node == nullptr)
@@ -2381,6 +2394,12 @@ namespace Ailu
                 //LOG_INFO("Focused dock node changed!");
             };
             TryAddFloatNode(leaf_node);
+            if (Window *window = leaf_node->_own_window; window != nullptr)
+            {
+                const Vector4f area = window == Application::Get().GetWindowPtr() ? MainDockArea() :
+                    Vector4f{Vector2f::kZero, Vector2f{static_cast<f32>(window->GetWidth()), static_cast<f32>(window->GetHeight())}};
+                RecoverFloatingNodePosition(leaf_node.get(), area);
+            }
         }
 
         void DockManager::RemoveDock(DockWindow *dock)
@@ -2509,6 +2528,12 @@ namespace Ailu
                 {
                     if (!find_window(node.get()))
                         continue;
+                    if (window != nullptr)
+                    {
+                        const Vector4f area = window == Application::Get().GetWindowPtr() ? MainDockArea() :
+                            Vector4f{Vector2f::kZero, Vector2f{static_cast<f32>(window->GetWidth()), static_cast<f32>(window->GetHeight())}};
+                        RecoverFloatingNodePosition(node.get(), area);
+                    }
                     RequestFocus(target_window);
                     return true;
                 }

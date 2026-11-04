@@ -22,6 +22,8 @@ namespace Ailu::UI
                              EUIEase ease = EUIEase::kLinear, std::function<void()> completed = {});
         UIAnimationHandle To(UIElement *target, EUIAnimProperty property, f32 to, f32 duration,
                              EUIEase ease = EUIEase::kLinear, std::function<void()> completed = {});
+        UIAnimationHandle To(UIElement *target, EUIAnimProperty property, Math::Color to, f32 duration,
+                             EUIEase ease = EUIEase::kLinear, std::function<void()> completed = {});
         bool Cancel(UIAnimationHandle handle);
         bool Complete(UIAnimationHandle handle);
         bool IsPlaying(UIAnimationHandle handle) const;
@@ -36,17 +38,20 @@ namespace Ailu::UI
         const UIAnimationStats &Stats() const { return _stats; }
 
     private:
+        friend class UIElement;
         struct Instance
         {
             UIElement *_target = nullptr;
             EUIAnimProperty _property = EUIAnimProperty::kTranslationOffset;
+            EUIAnimChannel _channel = EUIAnimChannel::kExplicit;
             EUIEase _ease = EUIEase::kLinear;
-            Math::Vector2f _from = Math::Vector2f::kZero;
-            Math::Vector2f _to = Math::Vector2f::kZero;
+            Math::Vector4f _from = Math::Vector4f::kZero;
+            Math::Vector4f _to = Math::Vector4f::kZero;
             f64 _elapsed = 0.0;
             f64 _duration = 0.0;
             std::function<void()> _completed;
             u64 _generation = 1u;
+            u64 _created_tick = 0u;
             size_t _active_index = 0u;
         };
         struct Completion
@@ -56,10 +61,11 @@ namespace Ailu::UI
             std::function<void()> _callback;
         };
 
-        UIAnimationHandle Start(UIElement *target, EUIAnimProperty property, Math::Vector2f to, f32 duration,
-                                EUIEase ease, std::function<void()> completed);
+        UIAnimationHandle Start(UIElement *target, EUIAnimProperty property, Math::Vector4f to, f32 duration,
+                                EUIEase ease, std::function<void()> completed, EUIAnimChannel channel = EUIAnimChannel::kExplicit);
         void Release(u32 slot, bool completed);
-        void Present(const Instance &instance, Math::Vector2f value);
+        void Present(const Instance &instance, Math::Vector4f value);
+        void CancelChannel(UIElement *target, EUIAnimProperty property, EUIAnimChannel channel);
         void DispatchCompletions();
         std::vector<Instance> _slots;
         std::vector<u32> _active_slots;
@@ -67,6 +73,7 @@ namespace Ailu::UI
         std::vector<Completion> _completions;
         UIAnimationStats _stats;
         u64 _last_frame = 0u;
+        u64 _tick_serial = 0u;
         bool _has_frame = false;
         bool _is_ticking = false;
         bool _is_clearing = false;

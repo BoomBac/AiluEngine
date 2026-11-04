@@ -92,6 +92,17 @@ namespace Ailu
         class AILU_API UIRenderer
         {
         public:
+            class AILU_API OpacityScope
+            {
+            public:
+                OpacityScope(UIRenderer *renderer, f32 local_opacity);
+                ~OpacityScope();
+                OpacityScope(const OpacityScope &) = delete;
+                OpacityScope &operator=(const OpacityScope &) = delete;
+            private:
+                UIRenderer *_renderer = nullptr;
+                f32 _previous_opacity = 1.0f;
+            };
             static void Init();
             static void Shutdown();
             static UIRenderer* Get();
@@ -147,6 +158,8 @@ namespace Ailu
             // Read the latest Prepare result; intended for main-thread diagnostics.
             EWidgetTextureCacheStatus GetWidgetTextureCacheStatus(const Widget *widget) const;
             const Vector<UIWidgetDrawStats> &GetWidgetDrawStats() const { return _widget_draw_stats; }
+            // Main-thread diagnostics only; pointers remain owned by this renderer and are invalidated by Prepare.
+            Vector<const DrawerBlock *> GetPreparedWidgetBlocks(const Widget *widget) const;
         private:
             void SetCurrentContentScale(f32 scale);
             void DrawDebugPannel();
@@ -184,6 +197,7 @@ namespace Ailu
             inline static const Matrix4x4f kIdentityMatrix = Matrix4x4f::Identity();
             u16 _frame_index = 0u;
             f32 _current_content_scale = 1.0f;
+            f32 _current_opacity = 1.0f;
             Ref<ConstantBuffer> _obj_cb;
             Scope<TextRenderer> _text_renderer;
             Array<Vector<DrawerBlock *>, Render::FrameResourceManager::kFrameResourceSlotCount> _drawer_blocks;

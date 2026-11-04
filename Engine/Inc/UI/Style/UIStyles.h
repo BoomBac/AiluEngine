@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UIStyleBasic.h"
+#include "UI/Animation/UIAnimation.h"
 #include "generated/UIStyles.gen.h"
 
 namespace Ailu
@@ -37,6 +38,9 @@ namespace Ailu
 
             APROPERTY()
             Vector4f _corner_radius = Vector4f::kZero;
+
+            APROPERTY()
+            f32 _opacity = 1.0f;
         };
 
         ASTRUCT()
@@ -248,6 +252,18 @@ namespace Ailu
             EUIFontRole _font_role = EUIFontRole::kBody;
         };
 
+        ASTRUCT()
+        struct AILU_API UITransitionStyle
+        {
+            GENERATED_BODY()
+            APROPERTY()
+            f32 _duration = 0.0f;
+            APROPERTY()
+            u32 _ease = static_cast<u32>(EUIEase::kOutCubic);
+            APROPERTY()
+            u32 _property_mask = 0u;
+        };
+
         // ================================================================
         // UIButtonStyle - button style
         // ================================================================
@@ -258,6 +274,9 @@ namespace Ailu
 
             APROPERTY()
             UIControlVisual _normal;
+
+            APROPERTY()
+            UITransitionStyle _transition;
 
             APROPERTY()
             UIControlVisual _hovered;
@@ -297,6 +316,7 @@ namespace Ailu
             kMinSize = 1u << 6u,
             kFontSize = 1u << 7u,
             kFontRole = 1u << 8u,
+            kTransition = 1u << 9u,
         };
 
         ASTRUCT()
@@ -304,6 +324,7 @@ namespace Ailu
         {
             GENERATED_BODY()
         public:
+            void SetTransition(const UITransitionStyle &transition);
             void SetNormal(const UIControlVisual &v);
             void SetHovered(const UIControlVisual &v);
             void SetPressed(const UIControlVisual &v);
@@ -324,6 +345,8 @@ namespace Ailu
         public:
             APROPERTY()
             u32 _override_mask = 0u;
+            APROPERTY()
+            UITransitionStyle _transition;
 
             APROPERTY()
             UIControlVisual _normal;

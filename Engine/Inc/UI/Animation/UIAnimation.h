@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Color.h"
 
 namespace Ailu::UI
 {
@@ -8,7 +9,12 @@ namespace Ailu::UI
     {
         kTranslationOffset,
         kScaleMultiplier,
-        kRotationOffset
+        kRotationOffset,
+        kOpacityMultiplier,
+        kBackgroundTint,
+        kContentColor,
+        kBorderColor,
+        kVisualOpacity
     };
 
     enum class EUIEase : u8
@@ -18,6 +24,10 @@ namespace Ailu::UI
         kOutCubic,
         kInOutCubic
     };
+
+    constexpr u32 UIAnimationPropertyMask(EUIAnimProperty property) { return 1u << static_cast<u32>(property); }
+
+    enum class EUIAnimChannel : u8 { kExplicit, kTheme };
 
     struct UIAnimationHandle
     {
@@ -31,6 +41,7 @@ namespace Ailu::UI
         Math::Vector2f _translation_offset = Math::Vector2f::kZero;
         Math::Vector2f _scale_multiplier = Math::Vector2f::kOne;
         f32 _rotation_offset = 0.0f;
+        f32 _opacity_multiplier = 1.0f;
     };
 
     struct UIAnimationStats

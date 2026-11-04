@@ -6,6 +6,7 @@
 #include "UI/Container.h"
 #include "UI/UIFramework.h"
 #include "UI/Widget.h"
+#include "UI/Icon.h"
 #include <array>
 
 namespace Ailu::Editor
@@ -155,7 +156,141 @@ namespace Ailu::Editor
             bool _is_open = true;
         };
 
+        // Uses the same native Button/Theme/Render paths as production controls; configuration is demo-local.
+        class UIVisualAnimationDemoCanvas final : public UI::Canvas
+        {
+        public:
+            void Initialize(u64 popup_group_id)
+            {
+                _popup_group_id = popup_group_id;
+                Name("UIVisualAnimationDemoCanvas");
+                auto *title = AddChild<UI::Text>("UI Animation / Style and Opacity");
+                title->SetFontRole(UI::EUIFontRole::kEmphasis);
+                PlaceAnimationDemoElement(title, 16, 12, 608, 24);
+                auto *hint = AddChild<UI::Text>("Hover / press the native buttons. Colors and opacity preserve layout.");
+                PlaceAnimationDemoElement(hint, 16, 40, 608, 24);
+                auto *host = AddChild<UI::Canvas>();
+                PlaceAnimationDemoElement(host, 16, 92, 608, 52);
+                constexpr const char *kLabels[] = {"Plain", "Nested", "Icon", "Disabled"};
+                for (size_t index = 0u; index < _targets.size(); ++index)
+                {
+                    Ref<UI::Button> target = index == 2u ? MakeRef<UI::IconButton>(UI::EUIIcon::Plus, "Icon") : MakeRef<UI::Button>(kLabels[index]);
+                    target->Name(String("UIVisualAnimation") + kLabels[index]);
+                    target->SetStyleId("Primary");
+                    if (index == 1u)
+                    {
+                        auto *nested = host->AddChild<UI::Canvas>();
+                        PlaceAnimationDemoElement(nested, 148, 0, 132, 36);
+                        nested->AddChild(target);
+                        PlaceAnimationDemoElement(target.get(), 0, 0, 132, 36);
+                    }
+                    else
+                    {
+                        host->AddChild(target);
+                        PlaceAnimationDemoElement(target.get(), static_cast<f32>(index) * 148.0f, 0, 132, 36);
+                    }
+                    _targets[index] = target;
+                }
+                if (auto target = _targets[3].lock()) target->SetInteractiveEnabled(false);
+                auto *alpha_hint = AddChild<UI::Text>("Nested opacity: parent 0.5 x child 0.5 = draw alpha 0.25 (not group opacity)");
+                PlaceAnimationDemoElement(alpha_hint, 16, 158, 608, 24);
+                auto *alpha_parent = AddChild<UI::Canvas>();
+                alpha_parent->SetOpacity(0.5f);
+                PlaceAnimationDemoElement(alpha_parent, 16, 196, 280, 42);
+                auto *alpha_child = alpha_parent->AddChild<UI::Button>("Text / border / background");
+                alpha_child->Name("UIVisualAnimationAlpha");
+                alpha_child->SetStyleId("Primary");
+                alpha_child->SetOpacity(0.5f);
+                PlaceAnimationDemoElement(alpha_child, 0, 0, 264, 36);
+                auto *reference = AddChild<UI::Button>("Opaque reference");
+                reference->Name("UIVisualAnimationReference");
+                reference->SetStyleId("Primary");
+                PlaceAnimationDemoElement(reference, 328, 196, 264, 36);
+                auto *footer = AddChild<UI::Text>("Default themes stay instant. This demo explicitly enables transitions only here.");
+                PlaceAnimationDemoElement(footer, 16, 258, 608, 24);
+            }
+
+            void Configure(f32 duration)
+            {
+                for (auto &weak_target : _targets)
+                {
+                    if (auto target = weak_target.lock())
+                    {
+                        target->EnsureStyleResolved();
+                        UI::UITransitionStyle transition;
+                        transition._duration = duration;
+                        transition._ease = static_cast<u32>(UI::EUIEase::kLinear);
+                        transition._property_mask = (1u << static_cast<u32>(UI::EUIAnimProperty::kBackgroundTint)) |
+                            (1u << static_cast<u32>(UI::EUIAnimProperty::kContentColor)) |
+                            (1u << static_cast<u32>(UI::EUIAnimProperty::kBorderColor));
+                        target->GetStyleOverride().SetTransition(transition);
+                        target->InvalidateStyle(UI::EStyleInvalidation::kPaintOnly);
+                    }
+                }
+            }
+
+            bool Action(const String &action)
+            {
+                if (!_is_open) return false;
+                if (action == "visual_close") { Close(); return true; }
+                if (action == "visual_slow") { Configure(4.0f); return true; }
+                if (action == "visual_fast") { Configure(0.12f); return true; }
+                for (size_t index = 0u; index < _targets.size(); ++index)
+                {
+                    if (auto target = _targets[index].lock())
+                    {
+                        if (index == 3u) continue;
+                        target->SetPressed(action == "visual_pressed");
+                        target->SetHovered(action == "visual_hover" || action == "visual_pressed");
+                        target->SetFocused(action == "visual_focused");
+                        if (action == "visual_fade")
+                            UI::UIManager::Get()->Animations().To(target.get(), UI::EUIAnimProperty::kOpacityMultiplier,
+                                0.25f, 1.2f, UI::EUIEase::kLinear);
+                        if (action == "visual_normal") target->ResetPresentation(UI::EUIAnimProperty::kOpacityMultiplier);
+                    }
+                }
+                return action == "visual_hover" || action == "visual_pressed" || action == "visual_focused" ||
+                    action == "visual_normal" || action == "visual_fade";
+            }
+            void Close() { _is_open = false; UI::UIManager::Get()->HidePopupGroup(_popup_group_id); }
+            void MarkClosed() { _is_open = false; }
+            bool IsOpen() const { return _is_open; }
+
+        private:
+            std::array<Weak<UI::Button>, 4u> _targets;
+            u64 _popup_group_id = 0u;
+            bool _is_open = true;
+        };
+
         Weak<UIAnimationDemoCanvas> s_ui_animation_demo;
+        Weak<UIVisualAnimationDemoCanvas> s_ui_visual_animation_demo;
+
+        void ShowUIVisualAnimationDemo()
+        {
+            auto *manager = UI::UIManager::Get();
+            if (!manager) return;
+            if (auto previous = s_ui_visual_animation_demo.lock(); previous && previous->IsOpen()) previous->Close();
+            auto frame = MakeRef<UI::Border>();
+            frame->Name("UIVisualAnimationDemoFrame");
+            frame->GetSlot()->Size({640.0f, 304.0f});
+            auto demo = MakeRef<UIVisualAnimationDemoCanvas>();
+            const u64 popup_group_id = manager->CreatePopupGroup();
+            demo->Initialize(popup_group_id);
+            frame->AddChild(demo);
+            demo->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            const Weak<UIVisualAnimationDemoCanvas> weak_demo = demo;
+            manager->ShowPopupAt(96.0f, 100.0f, frame, [weak_demo]()
+            {
+                if (auto current = weak_demo.lock()) current->MarkClosed();
+            }, nullptr, false, false, popup_group_id);
+            if (auto *widget = manager->GetPopupWidget())
+            {
+                widget->Name("UIVisualAnimationDemo");
+                widget->SetUpdateMode(UI::EWidgetUpdateMode::kOnDemand);
+            }
+            s_ui_visual_animation_demo = demo;
+            demo->Configure(0.12f);
+        }
     }
 
     void ShowUIAnimationDemo()
@@ -187,6 +322,13 @@ namespace Ailu::Editor
 
     bool RunUIAnimationDemoAction(const String &action)
     {
+        if (action == "visual_show") { ShowUIVisualAnimationDemo(); return true; }
+        if (action.starts_with("visual_"))
+        {
+            auto visual_demo = s_ui_visual_animation_demo.lock();
+            if (action == "visual_close" && (!visual_demo || !visual_demo->IsOpen())) return true;
+            return visual_demo && visual_demo->Action(action);
+        }
         if (action == "show") ShowUIAnimationDemo();
         auto demo = s_ui_animation_demo.lock();
         if (action == "close" && (!demo || !demo->IsOpen())) return true;

@@ -1997,6 +1997,7 @@ namespace Ailu
 #ifdef _DEBUG
                 entries.push_back({"Progress Demo", []() { EditorApp::GetEditor()->StartProgressDemo(); }});
                 entries.push_back({"UI Animation Demo", []() { ShowUIAnimationDemo(); }});
+                entries.push_back({"UI Style Animation Demo", []() { RunUIAnimationDemoAction("visual_show"); }});
 #endif
                 UI::Menu::ShowAt(menu_button, entries);
                 e._is_handled = true;

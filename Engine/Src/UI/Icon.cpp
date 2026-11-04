@@ -78,7 +78,7 @@ namespace Ailu::UI
 
     void IconButton::RenderImpl(UIRenderer &renderer)
     {
-        const auto *visual = GetCurrentVisual();
+        const auto *visual = GetPresentedVisual();
         renderer.DrawVisual(_arrange_rect, _matrix, *visual, this);
         const String text = GetText();
         const f32 icon_size = std::min(14.0f, std::min(_arrange_rect.z, _arrange_rect.w));

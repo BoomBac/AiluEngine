@@ -125,6 +125,27 @@ builder_corner_radius._meta = meta_corner_radius;
 builder_corner_radius._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector4f>);
 builder_corner_radius._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector4f>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_corner_radius));
+Meta meta_opacity;
+meta_opacity.Set("Category","");
+meta_opacity.Set("IsColor",false);
+meta_opacity.Set("IsRange",false);
+meta_opacity.Set("IsFloatRange",true);
+meta_opacity.Set("RangeMin",(f32)0);
+meta_opacity.Set("RangeMax",(f32)1);
+MemberBuilder builder_opacity;
+builder_opacity._name = "_opacity";
+builder_opacity._type_name = "f32";
+builder_opacity._offset = offsetof(UIControlVisual,_opacity);
+builder_opacity._is_const = false;
+builder_opacity._is_static = false;
+builder_opacity._is_public = false;
+builder_opacity._is_pointer = false;
+builder_opacity._is_ref = false;
+builder_opacity._is_template = false;
+builder_opacity._meta = meta_opacity;
+builder_opacity._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_opacity._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_opacity));
 cur_type = std::make_unique<Ailu::Type>(initializer);
 Ailu::Type::RegisterType(cur_type.get());
 }
@@ -1098,6 +1119,104 @@ return Ailu::UI::UIControlVisualOverride::StaticType();
 return Ailu::UI::UIControlVisualOverride::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_UIControlVisualOverride(&Ailu::UI::UIControlVisualOverride::StaticType, "Ailu::UI::UIControlVisualOverride");
+const Ailu::Type* Ailu::UI::Z_Construct_UITransitionStyle_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "UITransitionStyle";
+initializer._size = sizeof(Ailu::UI::UITransitionStyle);
+initializer._full_name = "Ailu::UI::UITransitionStyle";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::UI";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::UI::UITransitionStyle* {return new Ailu::UI::UITransitionStyle;};
+Meta meta_duration;
+meta_duration.Set("Category","");
+meta_duration.Set("IsColor",false);
+meta_duration.Set("IsRange",false);
+meta_duration.Set("IsFloatRange",true);
+meta_duration.Set("RangeMin",(f32)0);
+meta_duration.Set("RangeMax",(f32)1);
+MemberBuilder builder_duration;
+builder_duration._name = "_duration";
+builder_duration._type_name = "f32";
+builder_duration._offset = offsetof(UITransitionStyle,_duration);
+builder_duration._is_const = false;
+builder_duration._is_static = false;
+builder_duration._is_public = true;
+builder_duration._is_pointer = false;
+builder_duration._is_ref = false;
+builder_duration._is_template = false;
+builder_duration._meta = meta_duration;
+builder_duration._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_duration._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_duration));
+Meta meta_ease;
+meta_ease.Set("Category","");
+meta_ease.Set("IsColor",false);
+meta_ease.Set("IsRange",false);
+meta_ease.Set("IsFloatRange",true);
+meta_ease.Set("RangeMin",(f32)0);
+meta_ease.Set("RangeMax",(f32)1);
+MemberBuilder builder_ease;
+builder_ease._name = "_ease";
+builder_ease._type_name = "u32";
+builder_ease._offset = offsetof(UITransitionStyle,_ease);
+builder_ease._is_const = false;
+builder_ease._is_static = false;
+builder_ease._is_public = true;
+builder_ease._is_pointer = false;
+builder_ease._is_ref = false;
+builder_ease._is_template = false;
+builder_ease._meta = meta_ease;
+builder_ease._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
+builder_ease._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_ease));
+Meta meta_property_mask;
+meta_property_mask.Set("Category","");
+meta_property_mask.Set("IsColor",false);
+meta_property_mask.Set("IsRange",false);
+meta_property_mask.Set("IsFloatRange",true);
+meta_property_mask.Set("RangeMin",(f32)0);
+meta_property_mask.Set("RangeMax",(f32)1);
+MemberBuilder builder_property_mask;
+builder_property_mask._name = "_property_mask";
+builder_property_mask._type_name = "u32";
+builder_property_mask._offset = offsetof(UITransitionStyle,_property_mask);
+builder_property_mask._is_const = false;
+builder_property_mask._is_static = false;
+builder_property_mask._is_public = true;
+builder_property_mask._is_pointer = false;
+builder_property_mask._is_ref = false;
+builder_property_mask._is_template = false;
+builder_property_mask._meta = meta_property_mask;
+builder_property_mask._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
+builder_property_mask._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_property_mask));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::UI::UITransitionStyle::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_UITransitionStyle_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::UI::UITransitionStyle>()
+{
+return Ailu::UI::UITransitionStyle::StaticType();
+}
+    const Type *Ailu::UI::UITransitionStyle::GetType()
+{
+return Ailu::UI::UITransitionStyle::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_UITransitionStyle(&Ailu::UI::UITransitionStyle::StaticType, "Ailu::UI::UITransitionStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIButtonStyle_Type()
 {
 static std::unique_ptr<Ailu::Type> cur_type = nullptr;
@@ -1133,6 +1252,27 @@ builder_normal._meta = meta_normal;
 builder_normal._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<UIControlVisual>);
 builder_normal._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<UIControlVisual>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_normal));
+Meta meta_transition;
+meta_transition.Set("Category","");
+meta_transition.Set("IsColor",false);
+meta_transition.Set("IsRange",false);
+meta_transition.Set("IsFloatRange",true);
+meta_transition.Set("RangeMin",(f32)0);
+meta_transition.Set("RangeMax",(f32)1);
+MemberBuilder builder_transition;
+builder_transition._name = "_transition";
+builder_transition._type_name = "Ailu::UI::UITransitionStyle";
+builder_transition._offset = offsetof(UIButtonStyle,_transition);
+builder_transition._is_const = false;
+builder_transition._is_static = false;
+builder_transition._is_public = true;
+builder_transition._is_pointer = false;
+builder_transition._is_ref = false;
+builder_transition._is_template = false;
+builder_transition._meta = meta_transition;
+builder_transition._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<UITransitionStyle>);
+builder_transition._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<UITransitionStyle>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_transition));
 Meta meta_hovered;
 meta_hovered.Set("Category","");
 meta_hovered.Set("IsColor",false);
@@ -1357,6 +1497,27 @@ builder_override_mask._meta = meta_override_mask;
 builder_override_mask._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
 builder_override_mask._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_override_mask));
+Meta meta_transition;
+meta_transition.Set("Category","");
+meta_transition.Set("IsColor",false);
+meta_transition.Set("IsRange",false);
+meta_transition.Set("IsFloatRange",true);
+meta_transition.Set("RangeMin",(f32)0);
+meta_transition.Set("RangeMax",(f32)1);
+MemberBuilder builder_transition;
+builder_transition._name = "_transition";
+builder_transition._type_name = "Ailu::UI::UITransitionStyle";
+builder_transition._offset = offsetof(UIButtonStyleOverride,_transition);
+builder_transition._is_const = false;
+builder_transition._is_static = false;
+builder_transition._is_public = true;
+builder_transition._is_pointer = false;
+builder_transition._is_ref = false;
+builder_transition._is_template = false;
+builder_transition._meta = meta_transition;
+builder_transition._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<UITransitionStyle>);
+builder_transition._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<UITransitionStyle>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_transition));
 Meta meta_normal;
 meta_normal.Set("Category","");
 meta_normal.Set("IsColor",false);
@@ -6667,6 +6828,7 @@ initializer._str_to_enum_lut["kPadding"] = 32;
 initializer._str_to_enum_lut["kMinSize"] = 64;
 initializer._str_to_enum_lut["kFontSize"] = 128;
 initializer._str_to_enum_lut["kFontRole"] = 256;
+initializer._str_to_enum_lut["kTransition"] = 512;
 s_enum_type_EUIButtonStyleOverride = std::make_unique<Ailu::Enum>(initializer);
 Ailu::Enum::RegisterEnum(s_enum_type_EUIButtonStyleOverride.get());
 }

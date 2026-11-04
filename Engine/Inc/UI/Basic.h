@@ -38,6 +38,7 @@ namespace Ailu
             UIButtonStyleOverride &GetStyleOverride() { return _style_override; }
 
         protected:
+            const UITransitionStyle *GetVisualTransition() const override { return &_resolved_style._transition; }
             void ResolveStyle(const UIStyleContext &context) override;
             const UIControlVisual *GetVisual(EUIVisualState state) const override;
 

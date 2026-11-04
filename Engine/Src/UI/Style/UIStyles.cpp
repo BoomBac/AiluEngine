@@ -86,6 +86,8 @@ namespace Ailu
 
         void UIControlVisualOverride::ApplyTo(UIControlVisual &visual) const
         {
+            if (HasOverride(EUIControlVisualOverride::kOpacity))
+                visual._opacity = _opacity;
             if (HasOverride(EUIControlVisualOverride::kBackground))
                 visual._background = _background;
             if (HasOverride(EUIControlVisualOverride::kTextColor))
@@ -101,6 +103,12 @@ namespace Ailu
         // ================================================================
         // UIButtonStyleOverride
         // ================================================================
+
+        void UIButtonStyleOverride::SetTransition(const UITransitionStyle &transition)
+        {
+            _transition = transition;
+            _override_mask |= (u32)EUIButtonStyleOverride::kTransition;
+        }
 
         void UIButtonStyleOverride::SetNormal(const UIControlVisual &v)       { _normal = v;   _override_mask |= (u32)EUIButtonStyleOverride::kNormal; }
         void UIButtonStyleOverride::SetHovered(const UIControlVisual &v)      { _hovered = v;  _override_mask |= (u32)EUIButtonStyleOverride::kHovered; }
@@ -122,6 +130,7 @@ namespace Ailu
 
         void UIButtonStyleOverride::ApplyTo(UIButtonStyle &style) const
         {
+            if (HasOverride(EUIButtonStyleOverride::kTransition)) style._transition = _transition;
             if (HasOverride(EUIButtonStyleOverride::kNormal))   style._normal = _normal;
             if (HasOverride(EUIButtonStyleOverride::kHovered))  style._hovered = _hovered;
             if (HasOverride(EUIButtonStyleOverride::kPressed))  style._pressed = _pressed;
