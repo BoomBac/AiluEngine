@@ -4,6 +4,13 @@
 
 本文档描述 AiluEngine 当前主要 rendering data flow，并明确新旧路径。
 
+Environment cubemap generation initializes its six camera constant buffers with no exposure-history texture and scalar
+pre-exposure 1: generated radiance is independent of the active view exposure. SSAO bilateral blur kernels each bind/read
+the normal GBuffer explicitly; the Gizmo billboard pass declares and binds fog accumulation when available. These reads
+must remain in RenderGraph so resource lifetime and transitions cover the actual shader accesses.
+The cubemap generation pass owns a validated builtin cube mesh Ref throughout recording/execution; callbacks do not
+depend on locking a mutable global weak mesh snapshot at draw time.
+
 ### Standalone window presentation
 
 `RenderPipeline::SetWindowPresentation(true)` opts into presenting the primary camera output to the main Application
@@ -295,7 +302,14 @@ fallback before native SDK evaluation. Scene View's camera settings expose FSR b
 The camera stores a shared super-resolution mode (Off, DLSS or FSR) and quality (Quality, Balanced, Performance
 or Ultra Performance). DLSS maps the shared quality to its supported modes; FSR supports all four qualities. The
 selected FSR quality drives the SDK render-resolution query and resulting dispatch dimensions.
-FSR SDK dispatch, motion-vector/depth conventions, and DX12 state restoration still require runtime validation.
+When a SceneView temporal upscaler changes resolution, its postprocess overlay depth is rasterized at presentation
+resolution with a command-local stable camera snapshot, using the existing opaque/alpha-test DepthOnly passes.
+The original camera binding is restored after recording. This keeps stable grid/gizmo occlusion independent of
+jittered low-resolution silhouette coverage; merely offsetting a point-sampled depth copy cannot remove that quantization.
+Views containing opaque materials without DepthOnly retain the depth-copy fallback, sampled with the UV jitter offset.
+This extra depth work is limited to the eligible SceneView SR path; it does not add TAA or change the vendor color input.
+Current validation includes actual FSR/DLSS dispatch, a controlled camera/object MV direction fixture and a native FSR
+capture/replay boundary check. Full camera/material coverage, independent GBV and live Editor selector acceptance remain open.
 
 适合：
 

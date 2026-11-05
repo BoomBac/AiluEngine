@@ -127,6 +127,7 @@ namespace Ailu::Render
 
         using RenderEvent = std::function<void>();
         RenderPipeline();
+        virtual ~RenderPipeline() = default;
         void Initialize();
         void Destory();
         void Render();

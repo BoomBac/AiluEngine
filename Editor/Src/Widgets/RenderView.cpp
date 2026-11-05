@@ -1488,15 +1488,8 @@ namespace Ailu
                 const Vector4f panel_rect = _camera_settings_panel->GetArrangeRect();
                 if (panel_rect.z > 1.0f && panel_rect.w > 1.0f)
                 {
-                    backdrop_brush._tint = g_editor_ui_theme._colors._surface;
-                    backdrop_brush._tint.a = 0.98f;
-                    backdrop_brush._uv_rect = {
-                            (panel_rect.x - source_rect.x) / source_rect.z,
-                            (panel_rect.y - source_rect.y) / source_rect.w,
-                            panel_rect.z / source_rect.z,
-                            panel_rect.w / source_rect.w};
                     auto &panel_style = _camera_settings_panel->GetStyleOverride();
-                    panel_style.SetBackground(backdrop_brush);
+                    panel_style.SetBackground(MakeSceneToolbarBrush(g_editor_ui_theme._colors._surface));
                     panel_style.SetBorderColor(g_editor_ui_theme._colors._border);
                     _camera_settings_panel->InvalidateStyle(EStyleInvalidation::kPaintOnly);
                 }

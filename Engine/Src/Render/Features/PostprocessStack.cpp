@@ -6,6 +6,8 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Material.h"
 #include "Render/Camera.h"
+#include "Render/Buffer.h"
+#include "Render/Shader.h"
 
 namespace Ailu::Render
 {
@@ -83,17 +85,82 @@ namespace Ailu::Render
                 _overlay_depth_material = MakeRef<Material>(_overlay_depth_shader.get(), "PostprocessOverlayDepth");
             }
             TextureDesc desc(color_desc._width, color_desc._height, ERenderTargetFormat::kDepth);
+            desc._format = depth_desc._format;
             desc._load = ELoadStoreAction::kNotCare;
             const RDG::RGHandle overlay_depth = graph.CreateResource(desc, "PostprocessOverlayDepth");
-            graph.AddPass("PostprocessOverlayDepth", RDG::PassDesc(),
-                [scene_depth, overlay_depth](RDG::RenderGraphBuilder &builder)
+            bool stable_overlay_depth = camera != nullptr && camera->_is_scene_camera && camera->IsTemporalUpscalingActive() &&
+                                        rendering_data._cull_results != nullptr && rendering_data._p_per_camera_cbuf != nullptr &&
+                                        rendering_data._scene_primitive_buffer != nullptr;
+            const auto get_overlay_depth_pass = [](Material *material) -> i16
+            {
+                auto *shader = material != nullptr ? material->GetActiveShader() : nullptr;
+                if (shader == nullptr || shader->PassCount() == 0u)
+                    return -1;
+                const i16 depth_pass = shader->FindPass("DepthOnly");
+                if (depth_pass >= 0 && shader->PipelineDepthStencilState(depth_pass)._b_depth_write)
+                    return depth_pass;
+                // The opaque GBuffer pass preserves custom vertex deformation/clip when no depth pass exists.
+                // Its color outputs are intentionally discarded by the depth-only target binding.
+                return shader->PipelineDepthStencilState(0u)._b_depth_write ? 0 : -1;
+            };
+            if (stable_overlay_depth)
+            {
+                for (const auto &[queue, objects] : *rendering_data._cull_results)
                 {
-                    builder.Read(scene_depth);
+                    if (queue >= Shader::kRenderQueueTransparent)
+                        continue;
+                    for (const auto &object : objects)
+                        if (get_overlay_depth_pass(object._material) < 0)
+                            stable_overlay_depth = false;
+                }
+            }
+            graph.AddPass("PostprocessOverlayDepth", RDG::PassDesc(),
+                [scene_depth, overlay_depth, stable_overlay_depth, &graph, &rendering_data](RDG::RenderGraphBuilder &builder)
+                {
+                    if (stable_overlay_depth)
+                    {
+                        builder.Read(builder.Import(rendering_data._scene_primitive_buffer));
+                        if (rendering_data._rg_handles._environment_sh.IsValid())
+                            builder.Read(rendering_data._rg_handles._environment_sh);
+                    }
+                    else
+                        builder.Read(scene_depth);
                     (void) builder.Write(overlay_depth, EResourceUsage::kDSV);
-                }, [this, scene_depth, overlay_depth](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+                }, [this, scene_depth, overlay_depth, stable_overlay_depth, get_overlay_depth_pass]
+                (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
                 {
                     auto *depth = graph.Resolve<RenderTexture>(overlay_depth);
                     cmd->SetRenderTarget(static_cast<RenderTexture *>(nullptr), depth);
+                    if (stable_overlay_depth)
+                    {
+                        // Re-rasterize the existing depth passes at presentation resolution. Sampling jittered low-res
+                        // silhouettes cannot provide stable occlusion for the no-jitter grid and gizmos.
+                        CBufferPerCameraData stable_camera = *ConstantBuffer::As<CBufferPerCameraData>(data._p_per_camera_cbuf);
+                        stable_camera._MatrixP = data._camera->GetProjNoJitter();
+                        stable_camera._MatrixVP = stable_camera._MatrixVP_NoJitter;
+                        stable_camera._MatrixIVP = MatrixInverse(stable_camera._MatrixVP);
+                        stable_camera._matrix_jitter_x = stable_camera._matrix_jitter_y = 0.0f;
+                        stable_camera._uv_jitter_x = stable_camera._uv_jitter_y = 0.0f;
+                        stable_camera._ScreenParams = Vector4f(1.0f / depth->Width(), 1.0f / depth->Height(), depth->Width(), depth->Height());
+                        cmd->SetViewport(Rect(0, 0, depth->Width(), depth->Height()));
+                        cmd->SetScissorRect(Rect(0, 0, depth->Width(), depth->Height()));
+                        cmd->ClearRenderTarget(kZFar, 0u);
+                        cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &stable_camera, sizeof(stable_camera));
+                        for (const auto &[queue, objects] : *data._cull_results)
+                        {
+                            if (queue >= Shader::kRenderQueueTransparent)
+                                continue;
+                            for (const auto &object : objects)
+                            {
+                                const i16 pass = get_overlay_depth_pass(object._material);
+                                cmd->DrawSceneMesh(object._vertex_buffer, object._index_buffer, object._material,
+                                                   object._submesh_index, static_cast<u16>(pass),
+                                                   CBufferPrimitiveDrawData{object._primitive_index}, 1u);
+                            }
+                        }
+                        cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, data._p_per_camera_cbuf);
+                        return;
+                    }
                     cmd->SetGlobalTexture("_BlitSourceTex", graph.Resolve<Texture>(scene_depth));
                     cmd->DrawFullScreenQuad(_overlay_depth_material.get(), 0u);
                 });

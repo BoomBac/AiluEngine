@@ -6,6 +6,7 @@
 #include "Framework/Common/SystemInfo.h"
 
 #include <type_traits>
+#include <cstdlib>
 #include <unordered_map>
 #include <vector>
 
@@ -447,10 +448,11 @@ namespace Ailu::RHI::DX12
         ffxDispatchDescUpscale dispatch{};
         dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
         dispatch.commandList = command_list;
-        dispatch.color = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(color), FFX_API_RESOURCE_STATE_COMPUTE_READ);
-        dispatch.depth = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(depth), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        // RenderGraph kReadSRV uses both shader-read bits; the SDK must restore the same state on unregister.
+        dispatch.color = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(color), FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+        dispatch.depth = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(depth), FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
         dispatch.motionVectors = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(motion_vectors),
-                                                       FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                                                       FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
         dispatch.output = ffxApiGetResourceDX12(static_cast<ID3D12Resource*>(output),
                                                 FFX_API_RESOURCE_STATE_UNORDERED_ACCESS,
                                                 FFX_API_RESOURCE_USAGE_UAV);
@@ -465,7 +467,23 @@ namespace Ailu::RHI::DX12
         dispatch.cameraFar = camera_far;
         dispatch.cameraFovAngleVertical = camera_fov_vertical;
         dispatch.viewSpaceToMetersFactor = 1.0f;
-        const auto dispatch_result = _impl->_dispatch(&context._context, &dispatch.header);
+        ffxReturnCode_t dispatch_result;
+#if defined(_DEBUG)
+        if (const char *inject_failure = std::getenv("AILU_FSR_INJECT_DISPATCH_FAILURE");
+            inject_failure != nullptr && std::string_view(inject_failure) == "1")
+        {
+            LOG_WARNING("FSR: injected pre-dispatch failure for camera {}; SDK dispatch skipped.", camera_id);
+            dispatch_result = FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+        }
+        else
+#endif
+            dispatch_result = _impl->_dispatch(&context._context, &dispatch.header);
+#if defined(_DEBUG)
+        if (std::getenv("AILU_FSR_DISPATCH_DIAGNOSTICS") != nullptr)
+            LOG_INFO("FsrDispatch camera={} revision={} reset={} render={}x{} output={}x{} jitter=({}, {}) result={}",
+                     camera_id, reset_revision, dispatch.reset, render_width, render_height, output_width, output_height,
+                     jitter_x, jitter_y, dispatch_result);
+#endif
         if (dispatch_result != FFX_API_RETURN_OK)
         {
             LOG_WARNING("FSR: dispatch failed for camera {} ({}).", camera_id, ReturnCodeName(dispatch_result));

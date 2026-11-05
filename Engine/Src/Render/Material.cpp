@@ -10,6 +10,7 @@
 #include "Render/RenderingStates.h"
 #include "pch.h"
 #include <iosfwd>
+#include <cstdlib>
 
 namespace Ailu::Render
 {
@@ -217,6 +218,10 @@ namespace Ailu::Render
 
     Material::~Material()
     {
+#if defined(_DEBUG)
+        if (std::getenv("AILU_MATERIAL_LIFETIME_DIAGNOSTICS") != nullptr)
+            LOG_INFO("MaterialLifetime destroy name={} object={}", _name, static_cast<void*>(this));
+#endif
         if (_asset_listener_id != 0u)
             ResourceMgr::Get().GetMutableAssetRegistry().RemovePublishedListener(_asset_listener_id);
         if (_p_active_shader != nullptr)
@@ -1317,6 +1322,11 @@ namespace Ailu::Render
             _mat_cbuf_per_pass_size[i] = static_cast<u16>(cbuf_size_per_passes[i]);
             _property_blocks[i]._size = cbuf_size_per_passes[i];
             _property_blocks[i]._data = AL_ALLOC_TAG(EMemoryTag::kRenderer, u8, cbuf_size_per_passes[i]);
+#if defined(_DEBUG)
+            if (std::getenv("AILU_MATERIAL_LIFETIME_DIAGNOSTICS") != nullptr)
+                LOG_INFO("MaterialLifetime block name={} object={} pass={} data={}", _name, static_cast<void*>(this), i,
+                         static_cast<void*>(_property_blocks[i]._data));
+#endif
             memset(_property_blocks[i]._data, 0, cbuf_size_per_passes[i]);
             //处理纹理和属性
             auto &bind_info = _p_active_shader->GetBindResInfo(i, _pass_variants[i]._variant_hash);

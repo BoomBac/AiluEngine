@@ -2,7 +2,11 @@
 #include "RHI/DX12/StreamlineRuntime.h"
 #include "RHI/DX12/D3DGPUTimer.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Script/ScriptSystem.h"
 #include "Render/GpuResource.h"
+#include "Render/Camera.h"
+#include "Render/StreamlineSR.h"
+#include <cmath>
 #include <wrl/client.h>
 #include <iostream>
 #include <memory>
@@ -31,6 +35,23 @@ namespace
 int main()
 {
     Ailu::LogMgr::Init();
+    Ailu::ScriptSystem::Init();
+    for (const float aspect : {16.0f / 9.0f, 9.0f / 16.0f})
+    {
+        Ailu::Render::Camera camera(aspect, 0.1f, 1000.0f, Ailu::Render::ECameraType::kPerspective);
+        camera.VerticalFov(60.0f);
+        camera.RecalculateMatrix(true);
+        const auto snapshot = Ailu::Render::SuperResolution::Snapshot(
+            camera, 17u, 1.0f, Ailu::Render::ESuperResolutionColorDomain::kSceneLinear);
+        const float projection_fov = 2.0f * std::atan(1.0f / camera.GetProjNoJitter()[1][1]);
+        if (std::abs(snapshot._camera_fov_vertical - projection_fov) > 1.0e-5f || snapshot._frame_index != 17u)
+        {
+            std::cerr << "FAIL: SR vertical FOV does not match the actual projection\n";
+            return 13;
+        }
+    }
+    std::cout << "PASS: SR snapshot vertical FOV matches landscape and portrait projection matrices\n";
+    Ailu::ScriptSystem::Shutdown();
     ID3D12Resource* native_resource = nullptr;
     if (StreamlineDx12Bridge::GetNativeResource(nullptr, &native_resource) || native_resource ||
         StreamlineDx12Bridge::GetNativeResource(nullptr, nullptr))

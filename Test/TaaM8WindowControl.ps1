@@ -1,5 +1,5 @@
-param([int]$TargetPid, [ValidateSet('inspect','resize','click','key')][string]$Action = 'inspect',
-    [int]$X = 0, [int]$Y = 0)
+param([int]$TargetPid, [ValidateSet('inspect','resize','click','key','wheel')][string]$Action = 'inspect',
+    [int]$X = 0, [int]$Y = 0, [int]$Delta = -120)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
@@ -51,6 +51,20 @@ if ($Action -eq 'click') {
 if ($Action -eq 'key') {
     [void][TaaWindow]::SendMessage($handle, 0x100, [IntPtr]$X, [IntPtr]1)
     [void][TaaWindow]::SendMessage($handle, 0x101, [IntPtr]$X, [IntPtr]0xc0000001L)
+}
+if ($Action -eq 'wheel') {
+    $original_cursor = New-Object TaaWindow+Point
+    [void][TaaWindow]::GetCursorPos([ref]$original_cursor)
+    $point = New-Object TaaWindow+Point
+    $point.x = $X; $point.y = $Y
+    [void][TaaWindow]::ClientToScreen($handle, [ref]$point)
+    [void][TaaWindow]::SetCursorPos($point.x, $point.y)
+    $coordinates = [IntPtr](($point.y -shl 16) -bor ($point.x -band 0xffff))
+    try {
+        [void][TaaWindow]::SendMessage($handle, 0x200, [IntPtr]::Zero, [IntPtr](($Y -shl 16) -bor ($X -band 0xffff)))
+        [void][TaaWindow]::SendMessage($handle, 0x20a, [IntPtr]($Delta -shl 16), $coordinates)
+        Start-Sleep -Milliseconds 150
+    } finally { [void][TaaWindow]::SetCursorPos($original_cursor.x, $original_cursor.y) }
 }
 $rect = New-Object TaaWindow+Rect
 [void][TaaWindow]::GetClientRect($handle, [ref]$rect)

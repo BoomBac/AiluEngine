@@ -17,5 +17,7 @@ TEXTURE2D(_BlitSourceTex)
 
 float PSMainCopyDepth(FullScreenPSInput input) : SV_Depth
 {
-    return SAMPLE_TEXTURE2D_LOD(_BlitSourceTex, g_PointClampSampler, input.uv, 0).r;
+    // Overlay geometry uses the stable projection; sample the matching ray in the jittered scene depth.
+    float2 source_uv = input.uv + float2(_uv_jitter_x, _uv_jitter_y);
+    return SAMPLE_TEXTURE2D_LOD(_BlitSourceTex, g_PointClampSampler, source_uv, 0).r;
 }

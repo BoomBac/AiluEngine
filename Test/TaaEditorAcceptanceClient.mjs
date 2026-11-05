@@ -13,7 +13,7 @@ async function Attempt(method, arguments_ = {}) {
   return await new Promise((resolve, reject) => {
     const socket = net.createConnection('\\\\.\\pipe\\' + session.session_id);
     let received = Buffer.alloc(0);
-    socket.setTimeout(15000, () => socket.destroy(Error('RPC timeout: ' + method)));
+    socket.setTimeout(Number(process.env.AILU_ACCEPTANCE_RPC_TIMEOUT_MS || 15000), () => socket.destroy(Error('RPC timeout: ' + method)));
     socket.on('error', reject);
     socket.on('connect', () => {
       const body = Buffer.from(JSON.stringify({request_id: ++request_id, method, arguments: arguments_,
@@ -35,7 +35,12 @@ async function Rpc(method, arguments_ = {}) {
   for (let retry = 0; retry < 8; ++retry) {
     try { return await Attempt(method, arguments_); }
     catch (error) {
-      if (retry === 7 || error.message.startsWith('{')) throw error;
+      const read_only = method.startsWith('editor.get_') || method.startsWith('scene.query_') || method.startsWith('scene.inspect_')
+        || method === 'render.capture_status' || method === 'render.list_features'
+        || ((method === 'editor.theme' || method === 'editor.main_camera') && Object.keys(arguments_).length === 0);
+      const startup_read_timeout = read_only && error.message.startsWith('{')
+        && JSON.parse(error.message).error?.code === 'editor_not_ready';
+      if (retry === 7 || (error.message.startsWith('{') && !startup_read_timeout)) throw error;
       await Delay(100);
     }
   }
@@ -44,7 +49,8 @@ async function Capture(name, pass, count = 8, extra = {}) {
   const start = Date.now();
   await Rpc('render.capture_pass', {pass_name: pass, frame_count: count,
     output_directory: path.join(output, name), file_prefix: name, output_format: 'dds_native', ...extra});
-  for (let attempt = 0; attempt < 120; ++attempt) {
+  const deadline = Date.now() + Number(process.env.AILU_ACCEPTANCE_CAPTURE_TIMEOUT_MS || 24000);
+  while (Date.now() < deadline) {
     const status = await Rpc('render.capture_status');
     if (status.state === 'failed') throw Error(JSON.stringify(status));
     if (status.state === 'completed') {

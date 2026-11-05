@@ -160,6 +160,18 @@ representative serialization
 
 Reflection/codegen 与 source tree、CMake、serialization 有较紧密耦合。
 
+Built-in Type metadata is currently allocated once by `Type::InitBaseTypeInfo()` through the tracked Allocator and
+held as raw pointers in the process registry. There is no corresponding built-in release stage before Allocator shutdown;
+the current 22 entries account for 9,680 retained bytes in the Debug shutdown report. Generated types have separate
+function-static `unique_ptr<Type>` owners, and `StaticClass<T>()` caches borrowed pointers. A blanket delete of the
+registry is invalid; cleanup requires a coordinated registry/cache/generated-owner lifecycle contract.
+
+Built-in Type metadata is currently allocated once by `Type::InitBaseTypeInfo()` through the tracked Allocator and
+held as raw pointers in the process registry. There is no corresponding built-in release stage before Allocator shutdown;
+the current 22 entries account for 9,680 retained bytes in the Debug shutdown report. Generated types have separate
+function-static `unique_ptr<Type>` owners, and `StaticClass<T>()` caches borrowed pointers. A blanket delete of the
+registry is invalid; cleanup requires a coordinated registry/cache/generated-owner lifecycle contract.
+
 在进行未来 module/plugin boundary 设计时，需要明确：
 
 - plugin reflected type 是否需要 build-time generation；

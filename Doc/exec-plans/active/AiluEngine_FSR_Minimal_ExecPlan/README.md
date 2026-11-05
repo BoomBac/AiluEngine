@@ -92,7 +92,7 @@
 
 ## Progress
 
-总状态：`NOT STARTED`。唯一进度真相为 `progress.md`，本文件不重复保存逐条完成进度。
+总状态：M1 完成，M2 验收进行中。唯一进度真相为 `progress.md`，本文件不重复保存逐条完成进度。
 
 ## Decision Log
 
@@ -118,6 +118,7 @@
 
 ## Known Follow-ups
 
+- 基础反射 Type registry 的进程期分配收尾：22 个 Type / 9,680 tracked bytes，FSR-off 也存在；generated Type 有独立静态 owner 和缓存借用指针，需独立生命周期方案。
 - FSR Reactive Mask/T&C Mask；透明粒子/水体 Motion Vector；Mip LOD Bias；sharpness 策略。
 - 质量升级至 FSR 4 或 FG，单独开计划；不在本包顺手接入。
 - 相机/场景配置序列化 SR 选择与质量档位，待工程格式确定后再单独评估兼容性。
@@ -125,7 +126,7 @@
 
 ## Outcomes
 
-交付结果以实际实施为准：代码变更、编译与运行记录、稳定性测试；当前尚未实施，禁止提前填写“完成”。
+M1 已通过，M2 已实现并有运行/捕获证据，尚未完成整体验收；具体交付与验证边界见 `progress.md`。
 
 ## Resume Protocol
 

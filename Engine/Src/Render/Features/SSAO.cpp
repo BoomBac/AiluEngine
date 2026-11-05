@@ -91,6 +91,8 @@ namespace Ailu::Render
                     {
                         blur_temp = builder.AllocTexture(desc, "AO_BlurTemp");
                         builder.Read(rendering_data._rg_handles._ao_tex);
+                        builder.Read(rendering_data._rg_handles._gbuffers[0]);
+                        builder.Read(rendering_data._rg_handles._gbuffers[0]);
                         blur_temp = builder.Write(blur_temp, EResourceUsage::kWriteUAV); 
                     }, [params, w, h, this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
                       { 
@@ -103,6 +105,10 @@ namespace Ailu::Render
                     auto [x,y,z] = _ssao_computer->CalculateDispatchNum(_ssao_blur_x_kernel, w, h, 1);
                     _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_SourceTex",
                                                graph.Resolve<Texture>(data._rg_handles._ao_tex));
+                    _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
+                                               graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
+                    _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
+                                               graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                     _ssao_computer->SetTexture(_ssao_blur_x_kernel, "_DenoiseResult",
                                                graph.Resolve<Texture>(blur_temp));
                     cmd->Dispatch(_ssao_computer.get(), _ssao_blur_x_kernel, x, y, 1);
@@ -111,6 +117,8 @@ namespace Ailu::Render
         graph.AddPass("SSAO Final", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
                       {
                     builder.Read(blur_temp);
+                    builder.Read(rendering_data._rg_handles._gbuffers[0]);
+                    builder.Read(rendering_data._rg_handles._gbuffers[0]);
                     rendering_data._rg_handles._ao_tex = builder.Write(rendering_data._rg_handles._ao_tex, EResourceUsage::kWriteUAV);
                      }, [params, w, h, this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
                       { 
@@ -122,6 +130,10 @@ namespace Ailu::Render
                 {
                     auto [x,y,z] = _ssao_computer->CalculateDispatchNum(_ssao_blur_y_kernel, w, h, 1);
                     _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_SourceTex", graph.Resolve<Texture>(blur_temp));
+                    _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
+                                               graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
+                    _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
+                                               graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                     _ssao_computer->SetTexture(_ssao_blur_y_kernel, "_DenoiseResult",
                                                graph.Resolve<Texture>(data._rg_handles._ao_tex));
                     cmd->Dispatch(_ssao_computer.get(), _ssao_blur_y_kernel, x, y, 1);

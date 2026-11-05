@@ -246,9 +246,7 @@ namespace Ailu::Render
         data._camera_far = camera.Far();
         data._pre_exposure = std::isfinite(pre_exposure) && pre_exposure > 0.0f ? pre_exposure : 1.0f;
         data._input_color_domain = input_color_domain;
-        const float fov_horizontal = camera.FovH() * k2Radius;
-        data._camera_fov_vertical =
-            2.0f * std::atan(std::tan(fov_horizontal * 0.5f) / std::max(camera.Aspect(), 0.001f));
+        data._camera_fov_vertical = camera.VerticalFov() * k2Radius;
         return data;
     }
 

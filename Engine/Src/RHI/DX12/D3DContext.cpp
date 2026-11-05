@@ -36,6 +36,8 @@
 #endif
 #include "pch.h"
 #include <cstring>
+#include <cstdlib>
+#include <fstream>
 #include <dxgidebug.h>
 #include <limits>
 #include <memory>
@@ -1218,6 +1220,45 @@ namespace Ailu::RHI::DX12
         }
     };
 
+    struct D3DContext::NativeValidation
+    {
+        std::ofstream _messages;
+        std::string _report_path;
+        std::mutex _mutex;
+        u64 _errors = 0u, _warnings = 0u, _message_count = 0u;
+        bool _gbv = false;
+        Scope<D3DDebugMessageCapture> _capture;
+
+        NativeValidation(ID3D12Device *device, D3DDebugMessagePreservation preservation, const char *report_path, bool gbv)
+            : _messages(std::string(report_path) + ".messages.log"), _report_path(report_path), _gbv(gbv)
+        {
+            if (!_messages) throw std::runtime_error("Cannot open native validation message log");
+            _capture = MakeScope<D3DDebugMessageCapture>(device, std::move(preservation), Message, this);
+        }
+
+        static void CALLBACK Message(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id,
+                                     LPCSTR description, void *owner)
+        {
+            auto &session = *static_cast<NativeValidation *>(owner);
+            std::lock_guard lock(session._mutex);
+            ++session._message_count;
+            if (severity <= D3D12_MESSAGE_SEVERITY_ERROR) ++session._errors;
+            if (severity == D3D12_MESSAGE_SEVERITY_WARNING) ++session._warnings;
+            session._messages << "severity=" << severity << " id=" << id << " " << description << std::endl;
+        }
+
+        void Finish(u64 frame_count)
+        {
+            _capture->Finish();
+            _messages.flush();
+            std::ofstream report(_report_path);
+            report << "{\"completed\":true,\"transport\":\"" << _capture->Transport() << "\",\"gbv\":"
+                   << (_gbv ? "true" : "false") << ",\"frames\":" << frame_count << ",\"errors\":" << _errors
+                   << ",\"warnings\":" << _warnings << ",\"messages\":" << _message_count << "}\n";
+            if (!report) throw std::runtime_error("Cannot write native validation report");
+        }
+    };
+
     D3DContext::D3DContext()
     {
         if (g_engine_config._enable_pix)
@@ -1435,6 +1476,11 @@ namespace Ailu::RHI::DX12
         //在这里析构分配器应该会有问题，纹理实际在在这之后还需要归还之前的分配
         D3DDescriptorMgr::Shutdown();
         _format_capabilities.Reset(nullptr);
+        if (_native_validation)
+        {
+            _native_validation->Finish(GetFrameCount());
+            _native_validation.reset();
+        }
     }
 
     void D3DContext::ReportLiveObjects()
@@ -1615,7 +1661,16 @@ namespace Ailu::RHI::DX12
                 }
             }
             //https://learn.microsoft.com/zh-cn/windows/win32/direct3d12/using-d3d12-debug-layer-gpu-based-validation
-            //EnableShaderBasedValidation();
+#if defined(_DEBUG)
+            const char *gbv_value = std::getenv("AILU_D3D12_GBV");
+            if (gbv_value != nullptr && std::strcmp(gbv_value, "1") == 0)
+            {
+                if (g_engine_config._enable_rdc || g_engine_config._enable_pix)
+                    throw std::runtime_error("Native GBV acceptance requires capture backends disabled");
+                EnableShaderBasedValidation();
+                LOG_INFO("D3D12 native GPU-based validation enabled before device creation.");
+            }
+#endif
 #if defined(CLSID_D3D12DeviceConfiguration)
             ComPtr<ID3D12DeviceConfiguration> config;
             if (SUCCEEDED(D3D12GetInterface(CLSID_D3D12DeviceConfiguration, IID_PPV_ARGS(&config))) && config)
@@ -1669,6 +1724,18 @@ namespace Ailu::RHI::DX12
             infoQueue->AddStorageFilterEntries(&filter);
         }
 
+#if defined(_DEBUG)
+        if (const char *report_path = std::getenv("AILU_D3D12_VALIDATION_REPORT"); report_path != nullptr && report_path[0] != '\0')
+        {
+            if (!g_engine_config._enable_d3d12_debug_layer || g_engine_config._enable_rdc || g_engine_config._enable_pix)
+                throw std::runtime_error("Native validation requires the debug layer and no capture backend");
+            const char *gbv_value = std::getenv("AILU_D3D12_GBV");
+            _native_validation = MakeScope<NativeValidation>(native_device.Get(), _debug_message_preservation,
+                                                            report_path, gbv_value != nullptr && std::strcmp(gbv_value, "1") == 0);
+            infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, FALSE);
+            infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, FALSE);
+        }
+#endif
         D3DDescriptorMgr::Init();
         _descriptor_preparation = D3DDescriptorMgr::Get().GpuAllocator().BeginRecording();
         // Describe and create the command queue.

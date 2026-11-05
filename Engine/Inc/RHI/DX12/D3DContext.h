@@ -339,6 +339,8 @@ namespace Ailu::RHI::DX12
         ComPtr<ID3D12Device5> m_device;
         D3DFormatCapabilitiesCache _format_capabilities;
         D3DDebugMessagePreservation _debug_message_preservation = std::make_shared<std::atomic_bool>(false);
+        struct NativeValidation;
+        Scope<NativeValidation> _native_validation;
         Scope<D3DPipelineCache> _pipeline_cache;
         Scope<Render::PsoCompiler> _pso_compiler;
         ComPtr<ID3D12CommandQueue> m_commandQueue;

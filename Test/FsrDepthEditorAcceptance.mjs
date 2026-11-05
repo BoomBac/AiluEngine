@@ -35,6 +35,7 @@ try {
   await Rpc('editor.set_scene_camera', {...start, fsr_enabled: false});
   await Delay(2500);
   await Capture('off_final', 'FinalBlit', 3, {output_format: 'png'});
+  await Capture('off_stationary', 'FinalBlit', 32, {output_format: 'png'});
   await Capture('off_depth', 'CopyDepthPass', 3);
   await Motion('off_motion');
   await Rpc('editor.set_scene_camera', {...start, fsr_enabled: true});
@@ -45,6 +46,7 @@ try {
   Write('fsr_timings.json', await Rpc('render.gpu_timings'));
   Write('fsr_features.json', await Rpc('render.list_features'));
   await Capture('fsr_final', 'FinalBlit', 3, {output_format: 'png'});
+  await Capture('fsr_stationary', 'FinalBlit', 32, {output_format: 'png'});
   await Capture('fsr_depth', 'CopyDepthPass', 3);
   await Capture('fsr_color_before_overlay', 'SuperResolutionEvaluate', 3);
   await Motion('fsr_motion');
@@ -60,6 +62,6 @@ try {
 } finally {
   await Rpc('editor.set_scene_camera', {position: camera.target_position, pitch_degrees: camera.pitch_degrees,
     yaw_degrees: camera.yaw_degrees, fov_degrees: camera.fov_degrees, aa_mode: camera.aa_mode,
-    fsr_enabled: camera.fsr_enabled, snap: true});
+    ...(Number.isInteger(camera.sr_mode) ? {sr_mode: camera.sr_mode} : {fsr_enabled: camera.fsr_enabled}), snap: true});
   Write('restored_camera.json', await Rpc('editor.get_scene_camera'));
 }

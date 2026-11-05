@@ -53,6 +53,14 @@ This keeps real foreign-device rejection while supporting capture wrappers that 
 
 ## Public header isolation and maintenance
 
+Debug-only native acceptance can set `AILU_D3D12_VALIDATION_REPORT` to an absolute report file and `AILU_D3D12_GBV=1`
+to enable GPU-based validation before device creation. The context owns a `D3DDebugMessageCapture` scope from device
+initialization through quiescent teardown, preserving messages against the ordinary per-frame drain. It records all
+messages and publishes counts only after GPU completion and capture Finish. PIX/RenderDoc are rejected in this scope;
+missing/incomplete reports do not mean zero errors. GBV startup and shader instrumentation require longer tool timeouts.
+`AILU_FSR_INJECT_DISPATCH_FAILURE=1` is a Debug-only pre-dispatch fault: it skips the SDK call and returns its runtime-error
+result through the ordinary backend failure path. It validates next-frame fallback, not a vendor failure after partial output writes.
+
 Run `python Test/CheckRhiPublicHeaders.py` after public RHI/header-boundary changes. It discovers all non-DX12/non-generated public RHI headers,
 checks their local include closure for native SDK/frontend dependencies and native API tokens, and guards exact Render implementation/native include edges.
 Render public headers have no native include exceptions. The implementation allowlist is restricted to existing resource/shader/command/backend factories,
@@ -374,6 +382,11 @@ the report is copied to the engine log and is distinct from process-exit success
 DLLs from the `FSR` directory beside the Engine module and queries providers using the native DX12 device; it does
 not proxy the device, factory or swapchain. Shutdown follows the GPU idle wait and precedes native device teardown.
 FSR context creation declares inverted depth when `SystemInfo::kReverseZ` is enabled; the camera uses a finite far plane.
+The RG SR pass declares its color/depth/motion inputs as `kReadSRV` (`kAllShaderResource`). FSR registers these inputs
+with `FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ`, matching both native shader-read bits at the SDK boundary. Output
+remains UAV. This declaration does not replace capture/replay verification of the SDK's internal transitions.
+The shared SR frame snapshot takes radians from `Camera::VerticalFov()` directly. The legacy `FovH()` accessor now
+aliases vertical FOV; converting it from horizontal using aspect would disagree with the actual projection matrix.
 
 DX12 depth-stencil conversion keeps `DepthEnable` enabled whenever depth writes are requested, including
 `ZTest: Always` / `ZWrite: On`. Unconditional depth-copy passes must still enable the depth stage to write `SV_Depth`;

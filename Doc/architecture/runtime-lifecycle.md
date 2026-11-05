@@ -43,6 +43,11 @@ Editor 通过 `EditorApp : Application` 在基础 runtime 上增加 Editor-only 
 - automation pipe server。
 - PluginManager（EditorApp owns; before-update Tick; unload before other Editor services and Application teardown）。
 
+`RenderPipeline` has a virtual destructor. Editor owns `CommonRenderPipeline` through a `RenderPipeline*` and destroys
+it before Application/runtime teardown; its embedded PickFeature, PickPass and SpriteBatcher must release their
+materials while ResourceMgr, the graphics context and Allocator are still alive. Destroying only the base subobject
+would leave the derived feature's property blocks allocated through allocator shutdown.
+
 The Editor manager scans Engine/Project Plugins roots after base initialization and explicitly loads autoload
 manifests. Each module owns an Engine-side registration scope. Shutdown stops Tick/new registration entry,
 releases host records, calls OnUnload (including worker/job drain), destroys the plugin instance, clears exports

@@ -107,7 +107,7 @@ M2；M1 已通过之后执行。
 | `renderSize` | 当前 Camera resolved render size |
 | `frameTimeDelta` | 引擎当前帧间隔换算毫秒（具体 TimeMgr API 实测） |
 | `reset` | 首帧 / `GetTemporalHistoryResetRevision()` 改变 / 相机切换、尺寸改变后第一帧 true |
-| `cameraNear`, `cameraFar`, `cameraFovAngleVertical` 等 | 按锁定 SDK 的结构和相机投影填写；`FovH()` 命名代表水平 FOV，若 SDK 需要**垂直 FOV**须按 Aspect 转换，不可直接照抄 |
+| `cameraNear`, `cameraFar`, `cameraFovAngleVertical` 等 | 按锁定 SDK 的结构和实际投影填写；当前 `FovH()` 已兼容映射为垂直 FOV，使用 `VerticalFov()` 弧度值，不再按 Aspect 二次转换 |
 | `preExposure` | 无 pre-exposure 时 1.0f；根据 SDK 当前结构确认 |
 | `exposure` / `reactive` / `transparencyAndComposition` | 第一阶段可省略/空资源（使用自动曝光） |
 
@@ -127,22 +127,24 @@ M2；M1 已通过之后执行。
 
 ## Acceptance Criteria
 
-- [x] 通过 M1；M1 smoke 确认 provider 为 **FSR 3.1.5**，非 FSR4。本阶段 FSR SDK-on dispatch 尚未运行。
+- [x] 通过 M1；provider 为 **FSR 3.1.5**，已有实际 SDK-on dispatch/native replay。
 - [ ] Scene View Upsampling selector 的 FSR 选项及质量/状态行已实现并编译；仍需 Editor 交互确认切换、fallback 与 active 尺寸显示。
-- [ ] 可以用一个开发期开关激活 Scene/Main Camera 的 FSR Quality；输出分辨率正确，render width/height 比 output 小。
-- [ ] FSR 与 TAA 不同时运行；Spatial/TAA/DLSS 可以恢复，Camera Jitter 不跨模式污染。
+- [ ] 可以用一个开发期开关激活 Scene/Main Camera 的 FSR Quality；SceneView 469x256→704x384 PASS，Main Camera 尚待独立覆盖。
+- [x] FSR 与 TAA 互斥；实际 DLSS 出图、TAA 恢复与 Spatial 零 jitter 通过（mode_mv_final_01）。
 - [ ] 静止场景无持续明显闪烁、相机左右旋转不出现整屏拖影/方向相反的鬼影；移动物体有正确 MV 方向（必要时输出日志/截图验证 MV 解码）。
 - [ ] 断言、DX12 Debug Layer、资源状态验证无外部资源状态错误；后续 Bloom/Tonemap/FinalBlit 正常。
-- [ ] Camera Cut/`MarkTemporalHistoryReset()` 使 FSR reset 一次且只在该次突变帧生效。
+- [x] 显式 Camera Cut/`MarkTemporalHistoryReset()` revision 增加一次，对应 95 次 dispatch 中 reset 恰好一次。
 - [ ] 取消 FSR 或故意制造不可用情况，不再提交对应 SDK Dispatch，并正确回退。
-- [ ] 完成 `progress.md` 中的详细设备/运行/截图/日志/PIX 记录。
+- [x] 设备、驱动、二进制 SHA、图像、MV/reset、正常退出和 RenderDoc capture/replay 记录已写入 progress.md；未测覆盖明确保留。
 
 ## Progress
 
-M2 implementation and the SDK-enabled full Debug preset build are present. The local Editor loaded the SDK and found
-FSR 3.1.5 provider `17700776140660019205`, then crashed on its first rendered frame in
-`Register::View<PostprocessVolumeComponent>()` before FSR dispatch. Image/GPU acceptance remains pending; see
-`progress.md` for evidence and the blocker.
+M2 implementation and SDK-enabled Debug build are present. The 2026-11-04 RTX 5070 isolated fixture completes actual
+FSR 3.1.5 dispatch, Off/FSR continuous FinalBlit capture, TAA and camera restoration. The old first-frame ECS crash
+does not block this fixture. Current-source FFX input read-state and vertical FOV snapshot mismatches were corrected;
+the projection-matrix smoke passes. Overlay depth and polymorphic pipeline teardown were subsequently fixed. Basic
+MV directions, explicit Cut/reset, DLSS/TAA/Spatial restoration and a native FSR state-boundary replay pass; broader
+camera/material/motion/UI coverage, independent GBV and built-in Type lifetime cleanup remain open. See `progress.md`.
 
 ## Decision Log
 
@@ -150,7 +152,9 @@ M2 使用较薄的非多态分发入口；M3 再增加 UI 和多档位管理。�
 
 ## Surprises & Discoveries
 
-待填：真实 `ffxDispatchDescUpscale` 结构和 RG barrier 协议必须通过 SDK headers 与 GPU capture 核验，不能用文档推测行为。
+2026-11-04：当前 Camera 的 legacy `FovH()` 已表示垂直 FOV，snapshot 应直接读取 `VerticalFov()`，不能照旧基线再换算。
+RG `kReadSRV` 使用 AllShaderResource，FFX 输入声明包含 Pixel/Compute 两个位；本轮 native capture 已验证 SDK 输入读状态及 output UAV→SRV。
+输入最后使用后按 RG epilogue 转 COMMON，不应将其误判为 SDK 状态损坏。
 
 ## Validation
 
@@ -159,7 +163,14 @@ M2 使用较薄的非多态分发入口；M3 再增加 UI 和多档位管理。�
 - 图形：用 RenderDoc / PIX 检查颜色/深度/MV 的实际尺寸、格式、Barrier/资源状态、输出是否正确进入后处理。
 - 记录：在 `progress.md` 写明每个测试结果，截图/日志路径和 FPS 只是观察值，勿在无数据时声明性能收益。
 
-本次补充验证：`AILU_WITH_FSR=ON` 的 `cmake --build --preset build-debug` 全量构建通过；Editor 启动日志确认 SDK 2.3.0 与 FSR 3.1.5 provider 可用。首帧在 `Register::View<PostprocessVolumeComponent>()` 崩溃，故 FSR dispatch、画面、资源状态、MV 方向与历史 reset 尚未验证。
+2026-11-04：FSR/Streamline 同时 ON 的 `build-debug` 全量构建、SR projection smoke 通过；最终 SceneView FSR 输入 469x256、输出 704x384，
+Off/FSR 各 128 帧连续捕获与 TAA/相机恢复通过。图像抽查未见旧的偏移深度遮挡；FSR stationary tail 不足，native-state/MV/reset/DLSS/UI 验收未完成。
+后续 `depth_final_02` 使用同一二进制补齐 Off/FSR 各 32 静止帧并正常退出；FSR 物体边缘变化高于 Off，allocator 32 条 CPU leak warnings 未归因。
+最终的正常退出与 DXGI report 不是完整 temporal/leak/InfoQueue 验收。workspace dock 已精确恢复；所有证据与二进制哈希见 `progress.md`。
+
+后续 `fsr_m2_diagnose_20261104` 已定位并修复该静止 overlay 回归（ROI RMS 3.33→0.141），通过 virtual RenderPipeline 析构释放 10 个材质块，
+明确剩余 22 个基础 Type 的进程 registry 所有权缺口。另完成三组各 64 帧的 MV 符号 oracle、显式 Cut 单次 SDK reset、实际 DLSS 出图及 TAA/Spatial 恢复，
+并完成 RenderDoc capture/replay 五项边界状态 gate。仍不声明全场景、独立 InfoQueue/GBV、原生 selector 或全局 leak-free 验收完成。
 
 ## Known Follow-ups
 
@@ -167,7 +178,7 @@ M2 使用较薄的非多态分发入口；M3 再增加 UI 和多档位管理。�
 
 ## Outcomes
 
-SDK-on 编译和 provider 初始化通过；首帧 ECS 崩溃阻止 FSR dispatch；FSR 场景与 GPU 验收待完成。
+SDK-on 构建、provider 初始化和 SceneView FSR dispatch/capture 已通过；完整 M2 acceptance 仍为 PARTIAL，不进入 M3。
 
 ## Resume Protocol
 

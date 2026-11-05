@@ -702,6 +702,9 @@ namespace Ailu::Render
 
     void CubeMapGenPass::Initialize(Texture *src_tex, Material *source_material, u16 size)
     {
+        _cube_mesh = ResourceMgr::Get().Load<Mesh>("Meshs/src_res/cube.alasset");
+        if (_cube_mesh == nullptr)
+            throw std::runtime_error("Cubemap generation requires the builtin cube mesh");
         _is_procedural_source = source_material != nullptr;
         _is_src_cubemap = !_is_procedural_source && src_tex->Dimension() == ETextureDimension::kCube;
         _cubemap_rect = Rect{0, 0, size, size};
@@ -756,6 +759,10 @@ namespace Ailu::Render
         for (u16 i = 0; i < 6; i++)
         {
             BuildViewMatrixLookToLH(view, center, targets[i], ups[i]);
+            // Environment generation stores canonical radiance, independently of the view exposure history.
+            _camera_data[i] = {};
+            _camera_data[i]._pre_exposure_ev_texture_index = RenderConstants::kInvalidBindlessHandle;
+            _camera_data[i]._pre_exposure = 1.0f;
             _camera_data[i]._MatrixVP = view * proj;
             _camera_data[i]._CameraPos = {0.0f, 0.f, 0.f, 0.f};
             _per_camera_cb[i] = ConstantBuffer::Create(RenderConstants::kPerCameraDataSize);
@@ -825,7 +832,7 @@ namespace Ailu::Render
                     cmd->SetRenderTarget(dst_cubemap, rt_index);
                     cmd->ClearRenderTarget(Colors::kBlack);
                     cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                    cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
+                    cmd->DrawMesh(_cube_mesh.get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
                 }
             });
         }
@@ -850,7 +857,7 @@ namespace Ailu::Render
             cmd->SetRenderTarget(radiance_map, rt_index);
             //cmd->ClearRenderTarget(_radiance_map.get(), Colors::kBlack, rt_index);
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-            cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_filter_material, _per_obj_cb.get());
+            cmd->DrawMesh(_cube_mesh.get(), _p_filter_material, _per_obj_cb.get());
         }
         });
         //filter envmap
@@ -885,7 +892,7 @@ namespace Ailu::Render
                 cmd->SetViewport(Rect{0, 0, static_cast<u16>(std::max<u32>(1u, _prefilter_cubemap->Width() >> j)),
                                       static_cast<u16>(std::max<u32>(1u, _prefilter_cubemap->Height() >> j))});
                 cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(Mesh::s_cube.lock().get(), _reflection_prefilter_mateirals[j].get(), _per_obj_cb.get(), 0, 1, 1);
+                cmd->DrawMesh(_cube_mesh.get(), _reflection_prefilter_mateirals[j].get(), _per_obj_cb.get(), 0, 1, 1);
             }
         }
         });
@@ -918,7 +925,7 @@ namespace Ailu::Render
                 cmd->SetRenderTarget(_src_cubemap.get(), rt_index);
                 cmd->ClearRenderTarget(Colors::kBlack);
                 cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
+                cmd->DrawMesh(_cube_mesh.get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
             }
             context->ExecuteCommandBuffer(cmd);
             cmd->Clear();
@@ -932,7 +939,7 @@ namespace Ailu::Render
             cmd->SetRenderTarget(_radiance_map.get(), rt_index);
             //cmd->ClearRenderTarget(_radiance_map.get(), Colors::kBlack, rt_index);
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-            cmd->DrawMesh(Mesh::s_cube.lock().get(), _p_filter_material, _per_obj_cb.get());
+            cmd->DrawMesh(_cube_mesh.get(), _p_filter_material, _per_obj_cb.get());
         }
         //filter envmap
         mipmap_level = _prefilter_cubemap->MipmapLevel();
@@ -950,7 +957,7 @@ namespace Ailu::Render
                 cmd->SetRenderTarget(_prefilter_cubemap.get(), rt_index);
                 //cmd->ClearRenderTarget(_prefilter_cubemap.get(), Colors::kBlack, rt_index);
                 cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(Mesh::s_cube.lock().get(), _reflection_prefilter_mateirals[j].get(), _per_obj_cb.get(), 0, 1, 1);
+                cmd->DrawMesh(_cube_mesh.get(), _reflection_prefilter_mateirals[j].get(), _per_obj_cb.get(), 0, 1, 1);
             }
         }
 
@@ -1510,6 +1517,8 @@ namespace Ailu::Render
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                 { 
                     // Gizmo 叠加在后处理结果之上，不再读写场景颜色。
+                    if (rendering_data._rg_handles._volumetric_fog_accum.IsValid())
+                        builder.Read(rendering_data._rg_handles._volumetric_fog_accum, EResourceUsage::kReadSRV);
                     RDG::RGHandle &color_target = rendering_data.FinalColorHandle();
                     builder.Read(color_target, EResourceUsage::kWriteRTV);
                     builder.Read(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
@@ -1518,6 +1527,8 @@ namespace Ailu::Render
                 },[this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
                 {
                     Vector4f axis[3];
+                    if (rendering_data._rg_handles._volumetric_fog_accum.IsValid())
+                        cmd->SetGlobalTexture("_VolumetricFogAccum", graph.Resolve<Texture>(rendering_data._rg_handles._volumetric_fog_accum));
                     GetScreenAxis(rendering_data, axis);
                     Gizmo::DrawLine(axis[0].xy, axis[0].zw, Colors::kGreen);
                     Gizmo::DrawLine(axis[1].xy, axis[1].zw, Colors::kRed);
