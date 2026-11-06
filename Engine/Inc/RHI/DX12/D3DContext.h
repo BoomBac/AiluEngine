@@ -202,9 +202,11 @@ namespace Ailu::RHI::DX12
         ID3D12Device5* GetDevice() { return m_device.Get(); };
         D3DDebugMessagePreservation DebugMessagePreservation() const { return _debug_message_preservation; }
         D3DFormatCapabilitiesCache &FormatCapabilities() { return _format_capabilities; }
-#if defined(_DEBUG)
-        // Exclusive Debug fixtures may gate this queue with a fence; ordinary submissions still use the context.
+        // Borrowed native tooling seam: timestamp frequency/markers in exclusive serialized benchmark processes.
+        // Tool markers own their query/list/fence lifetime; ordinary submissions still use the context.
+        // Exclusive Debug fixtures may also gate this queue.
         ID3D12CommandQueue *GetValidationQueue() const { return m_commandQueue.Get(); }
+#if defined(_DEBUG)
         AILU_API GPUVisibleDescriptorAllocator *ValidationDescriptorAllocator();
         struct ValidationStatistics
         {

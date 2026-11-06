@@ -180,6 +180,12 @@ Command buffers count emitted native barriers only when statistics were enabled 
 barrier capture is separate and disabled by default. Neither observer changes state resolution or descriptor retirement.
 The Debug ring-capacity override requires an exclusive, idle test allocator; normal capacity remains unchanged.
 
+`D3DContext::GetValidationQueue()` is a borrowed native tooling seam available in optimized builds for timestamp-frequency queries.
+The production context still owns queue submission and Fence/resource retirement. `Test/BenchmarkGpuQueries.h` owns only its bounded
+query/readback ring, requires an actual completed submission Fence before mapping, and preserves frame/slot/query identity.
+The immediate `ExecuteCommandBufferSync` path does not add to the worker's `CommandRecordingTimeMs`; benchmark callbacks measure that
+specific replay wall interval separately. Do not interpret the absent worker measurement as a measured zero-cost immediate recording.
+
 `D3DValidationFrame` is a caller-owned tooling probe for serialized recording. It uses native timestamp queries and
 completed fences, reports CPU frame time separately from submit/resolve time, and samples process memory and DXGI
 local-memory usage/budget. GPU timestamps measure queue elapsed time, including idle gaps; they are not GPU busy time.

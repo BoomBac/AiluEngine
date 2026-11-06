@@ -106,7 +106,7 @@ M3（本项目最终强制阶段）。后续画质改进必须单独计划，不
 
 ## Progress
 
-`BLOCKED BY M2`；验收结果由 `progress.md` 跟踪。
+`IN PROGRESS`；M2 COMPLETE / PASS_WITH_BASELINE，用户已授权继续 M3。验收结果由 `progress.md` 跟踪。
 
 ## Decision Log
 

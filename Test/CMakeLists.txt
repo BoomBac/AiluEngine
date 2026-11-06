@@ -1,4 +1,12 @@
 project (Test)
+add_executable(GpuTimestampValidation EXCLUDE_FROM_ALL GpuTimestampValidation.cpp)
+target_compile_features(GpuTimestampValidation PRIVATE cxx_std_20)
+target_link_libraries(GpuTimestampValidation PRIVATE d3d12 dxgi)
+set_target_properties(GpuTimestampValidation PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(GpuTimestampValidation PRIVATE /utf-8 /W4)
+endif()
 add_executable(RhiDeviceCapsSmoke RhiDeviceCapsSmoke.cpp)
 target_include_directories(RhiDeviceCapsSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
 target_compile_features(RhiDeviceCapsSmoke PRIVATE cxx_std_20)
@@ -150,6 +158,42 @@ function(ailu_configure_test_target target_name)
 
     target_link_libraries(${target_name} PRIVATE ${AILU_FBXSDK_LINK_LIB})
 endfunction()
+add_executable(GpuWorkloadBenchmark EXCLUDE_FROM_ALL GpuWorkloadBenchmark.cpp)
+ailu_configure_test_target(GpuWorkloadBenchmark)
+target_compile_features(GpuWorkloadBenchmark PRIVATE cxx_std_20)
+target_link_libraries(GpuWorkloadBenchmark PRIVATE d3d12 dxgi)
+set_target_properties(GpuWorkloadBenchmark PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET GpuWorkloadBenchmark POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:GpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll"
+        "$<TARGET_FILE_DIR:GpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GpuWorkloadBenchmark>"
+    VERBATIM)
+add_executable(CpuWorkloadBenchmark CpuWorkloadBenchmark.cpp "${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp")
+ailu_configure_test_target(CpuWorkloadBenchmark)
+target_compile_features(CpuWorkloadBenchmark PRIVATE cxx_std_20)
+target_link_libraries(CpuWorkloadBenchmark PRIVATE psapi)
+set_target_properties(CpuWorkloadBenchmark PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET CpuWorkloadBenchmark POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:CpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:CpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:CpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll" "$<TARGET_FILE_DIR:CpuWorkloadBenchmark>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:CpuWorkloadBenchmark>"
+    VERBATIM)
 add_executable(Test
     "Test.cpp"
     "Test.h"

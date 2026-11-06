@@ -899,6 +899,7 @@ namespace Ailu
     void Application::PrepareRender()
     {
         PROFILE_BLOCK_CPU("Application::PreRender")
+        _before_render_delegate.Invoke();
     }
 
     void Application::RenderFrame()

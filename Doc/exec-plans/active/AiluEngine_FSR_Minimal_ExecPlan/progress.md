@@ -35,12 +35,12 @@ M1 SDK Bootstrap → M2 SR Render Path → M3 UX & Robustness。
 | 阶段 | 状态 | 验收结果 |
 | --- | --- | --- |
 | M1 SDK Bootstrap | COMPLETE | PASS |
-| M2 SR Render Path | IMPLEMENTED; ACCEPTANCE PENDING | PARTIAL |
-| M3 UX & Robustness | BLOCKED BY M2 ACCEPTANCE | NOT RUN |
+| M2 SR Render Path | COMPLETE | PASS_WITH_BASELINE |
+| M3 UX & Robustness | IN PROGRESS | PENDING |
 
 ## Current Milestone
 
-`M2` SR Render Path；M1 SDK Bootstrap 已完成。
+`M3` UX & Robustness；M1/M2 已完成，保留 M2 PASS_WITH_BASELINE。
 
 ## Progress
 
@@ -48,12 +48,94 @@ M1 SDK Bootstrap → M2 SR Render Path → M3 UX & Robustness。
 - [x] M1 编译与运行时探测
 - [x] M2 Camera 解析、共享 RenderGraph Pass 与 DX12 dispatch implementation
 - [x] Scene View 相机面板 FSR 选择、Quality 行与 active/inactive 状态更新已实现
-- [ ] M2 FSR Quality 场景出图与 GPU 验收
+- [x] M2 FSR Quality 场景出图与 GPU 验收（固定 final pair；非 FSR 基线见下）
 - [ ] M3 配置、切换、回归验收
 
-### M2 Acceptance Matrix (2026-11-05, in progress)
+### M3 Implementation and Acceptance (2026-11-05, IN PROGRESS)
 
-当前 binary pair：Engine `7C00E0B801AB8184BAB26EAFBFED9C75EBCA9B3EF29FEB40FFF3FA4EF081AE5C`，
+- 用户已授权继续 M3。先完成 native Context fence 回收、运行时 camera identity、质量/UI 状态与失败反馈，再执行当前阶段压力/画质/时序/GPU 验收。
+- 起始工作区含独立 benchmark dirty changes；原始 diff 保存于 `F:/AiluEngine/TestArtifacts/fsr_m3_20261105/initial-worktree.patch`，不重置或覆盖。
+  本阶段需要重构建；M3 的源码清单和新 binary SHA 单独记录，不沿用 M2 二进制的验收结论。
+- 已实现：真实 queue post-submit callback 持有 context lease，未提交引用 + last submitted fence 双门禁回收；120 idle frames 后回收不再使用的 camera context。
+  SDK query/evaluation/retirement 由同一 runtime mutex 串行；device removed 的 UINT64_MAX 不视为完成。Debug lifetime 日志包含真实 fence、created/destroyed、active/retired 和本进程 adapter local memory。
+- Camera 新增非序列化 RuntimeId：process-local atomic allocator，copy/assignment 替换状态时分配新 temporal generation，self-assignment 保留 ID；FSR key/failure 状态改用 RuntimeId，旧资产/schema 不变。
+- UI 已有四档 SDK query；M3 增加 provider/实际尺寸、TAA/Spatial fallback 与具体不可用/失败原因，反向同步 AA/algorithm/quality；不复制质量行。
+- build_01 的 Editor C3861（误用未定义 TryReadNumber）已改用已有 TryReadFloat；build_02/03 Debug PASS，三个相关 smoke exit 0，含 camera identity oracle（最终扩展 assignment generation/self-assignment）。
+- 第一 candidate：Engine 4519E8... / Editor 01C5D7...；加 memory diagnostics 后第二 candidate Engine 53C45D... / Editor B9887B...，均封存保留。
+  `core_gbv_threaded_01` FAIL：过早执行 native/write input，2 frames、0 errors、forced close，原异常被 finally resize 超时遮盖；后续 driver 增加 frame warm-up 和原异常单独记录，不推断 deadlock。
+  `core_threaded_02` 完成 40 轮及四档输出后 FAIL 于 Main capture ordinal=1（实际 primary-only 应为0），12,810 frames / errors0，正常退出。
+  `core_gbv_threaded_03` driver/runtime/image PASS，6,478 GBV frames / errors0，静止 RMS Q/B/P/UP `0.14407 / 0.13214 / 0.12343 / 0.14030`，roundtrip `0.14592`。
+  但 allocator 暴露 1 Scene + 46 x256 material blocks，共新增13,120 bytes，故整体验收仍 FAIL，不能用 GPU/driver PASS 掩盖生命周期问题。
+- 已定位 SceneMgr::ReleaseRetiredRuntimeScene 在 caller 已 WaitForRender 后仅置空 raw pointer；改用 AL_DELETE，保持现有 GPU native fence ownership。
+  `build_scene_retirement_04.log` Debug PASS；第三 candidate Engine `987C4F7F4E828FEB306F1FFB4D7AD8F8524AF0B063632862155DE05AD71079FC` / Editor `B9887B21B87F4BFE0C959A26695A0D2A2FB9E8D7B3C1615D2CBC02EC1546940C`，封存 `sealed-runtime-03/`，当前矩阵只认此 pair。
+- `ui_normal_01` FAIL：冷启动 native camera panel 未打开；保留截图。增加帧 warm-up 与真实截图 panel surface oracle 后，第二 pair `ui_normal_02` native 两主题/三档及回切 PASS（2,036 frames / errors0）；第三 pair 正在复验。
+- 第三 pair：`core_gbv_threaded_04` **PASS**，8,013 GBV frames / errors0，全部40轮/四档/Main/idle恢复，allocator 恢复为22 Type /9,680 bytes。
+  `timing_1080p_02` **PASS**，实际 Main output `1920x1080`，native/Q/B/P input `1920x1080 / 1280x720 /1129x635 /960x540`；窗口1966x1211、foreground=false匹配，350 warm-up frames +每档12个 rolling-average pass samples，7,796 frames/errors0。
+  `ui_normal_03` **PASS** 两主题原生选择/三档/反向AA同步，2,024 frames/errors0。
+  `views_gbv_threaded_01` 完成10次 Scene/Main Play/Stop，5,255 GBV frames/errors0；water/grass、mode/MV和missing loader也已完成driver，待原始分析。
+- 最终收尾：SDK destroy 返回值现在显式检查；失败不计入 destroyed，保留 context 到 GPU-idle Shutdown、阻止新 context，并给出 cleanup reason，避免诊断计数冒充成功释放。
+  Camera assignment 的完整状态替换同样换 temporal generation，避免相同 reset revision 的两台相机赋值后复用旧历史；self-assignment 不变。
+  新 Debug build 与最终 binary pair 的复验进行中；上述第三 pair 的结果保留，不自动冒充后续 pair。
+- `timing_1080p_01` FAIL：SceneView RT 64 对齐，且 native window 最大 2580x1460，不能构造精确 Scene output 1920x1080；未生成有效性能比较。
+  改用现有 native Workspace promotion 的 GameView/Main Camera，匹配实际 output=1920x1080 后才采样。
+- Source确认 RenderPipeline::Setup 仅 current primary + dirty preview，preview target 不支持 FSR；不为 M3 引入多 viewport renderer。
+  Scene/Main 分别出图与10次 Play/Stop history identity/camera/context回收按真实 primary switching 验收，不声称两个 SR viewport 同时渲染。
+- F 盘起始仅 4.59 GB；仅对已退出 M2 runtime 的字节相同内容寻址 shader cache 去重硬链接，保留全部原文件路径和内容。
+  `shader-cache-deduplication.json` 记录 25,124 个文件、9,943,641,950 bytes；恢复到约 14 GB，不删除任何 capture/log/图像。
+
+### M2 Final Acceptance (2026-11-05, COMPLETE / PASS_WITH_BASELINE)
+
+- 当前 candidate Engine SHA `559BAE6726B4501E23672E128037F198DBD2D90D6CC9E847BF398372DF4D48A5`，
+  Editor SHA `9FEEE5C3789D77E90D24318C0DDD3C7AC593F22D9DC1DB0C64D4C1EB2EE81297`。
+  `build_opaque_depth_fallback_final.log` 全量 Debug PASS；前一构建仅有 Shader::FindPass 的 const API 错误，已修正。
+- 已修复最后一项已确认的自定义材质闪烁：优先 DepthOnly，缺失时重放实际写深度的 opaque GBuffer pass，绑定 0 个颜色目标，保留材质原 VS/clip。
+  同时保留原 depth/stencil format，stable camera 使用输出尺寸 ScreenParams，并声明与 GBuffer 一致的 primitive/SH 读取。
+  不添加默认深度材质或时间历史，不假定自定义顶点变形；没有任何可写深度 pass 时才保留复制。
+- `material_no_depth_raster_01` **PASS**：GBV=true，808 frames / errors 0 / warnings 284，正常 exit 0，恢复全部通过。
+  static/settled ROI RMS `0.173256 / 0.131220`，P99 `1 / 0`；512 帧完整覆盖控制与 tail；最差帧对已查看。
+  对照 point-copy RMS `2.73671`、3x3 dilation `2.70613`、linear-copy `2.43216` 均为 visual FAIL，两个采样试验只改 clone，未合入引擎。
+- 中断后的工作区已包含 FSR 提交 `49e71394`，另有独立 benchmark dirty changes。未覆盖这些修改、未用它们重构建 FSR。
+  candidate 封存于 `sealed-runtime-final/`，`sealed-runtime-hashes.json` 记录完整 DLL SHA；最终验收均从封存包复制。
+  下方 7C/4F 表保留为前一 binary pair 的证据，不与最终 pair 混用。
+- `final_core_gbv_01` **PASS**：GBV=true，3,169 frames / errors 0 / warnings 284；Off/FSR 左右各 512 连续帧，均覆盖控制与 >32 帧 tail。
+  FSR static / left-settled / right-settled ROI RMS `0.16420 / 0.14851 / 0.14492`，P99 均 1。
+  Main camera ID 948，`479x241 -> 719x362`，vendor/Bloom/final 输出尺寸、finite HDR、原生 Play/Stop 恢复和正常 exit 0 均通过；review/worst 图已检查。
+- `final_alpha_02` **PASS**：checker alpha-test/HDR/Bloom，512 连续旋转覆盖完整控制与 tail；static/settled RMS `0.23127 / 0.23476`，P99 1。
+  vendor/Bloom max RGB `1.28003 / 1.5625`，平均 RGB 能量增加 `0.0361145`；972 frames / errors 0 / warnings 284，图像已检查，正常退出并恢复。
+- `final_modes_01` **PASS**：三组各 64 帧 MV，camera-right/up/object-right 信号像素 `58,490 / 69,022 / 3,142`，期望符号全部 100%。
+  Cut revision 4->5，对应 95 次 dispatch reset 恰一次；实际 DLSS 32 PNG、TAA 8 DDS、Spatial 零 jitter、相机/实体恢复通过；2,694 frames / errors 0 / warnings 280。
+- final pair 的三个相关 smoke 均 exit 0，记录于 `final-smoke-results.json`；运行位置为 sealed runtime，Engine SHA 559BAE...，不重构建 benchmark dirty tree。
+- `final_alpha_01` 在 SDK 文件 staging 阶段因 F 盘满而终止，未启动 Editor，不计为渲染失败或通过；保留目录。
+  `runtime-deduplication.json` 记录 901 个任务内字节相同 DLL 的 SHA 验证/硬链接去重，保留所有原路径、截图和 capture。
+  runner 后续只从 sealed package 硬链接不可变 DLL，配置与新生成缓存独立；不再复制历史 shader/PSO cache。不同 cache 条件不用于性能比较。
+- `final_ui_01` **PASS**：真实 native click/wheel/resize，Dark/Light 均显示 FSR Quality、Active `469x384 -> 704x576`；
+  Light 点击 Bilinear 回切，actual temporal TAA；7 项 SR state assertions 通过，1,115 frames / errors 0 / warnings 280，正常退出并恢复。
+  本项仅验收 SR 控件；非 SR AA 下拉在外部 RPC 后未刷新、camera button 文本空白仍按 UI follow-up 保留。
+- `final_missing_01` **driver FAIL**：第一次 native wheel 未滚至 SR 控件，后续坐标点中 Near 而非 Upsampling；截图证明 FSR 从未选中，故不能称 fallback PASS。
+  Native 786 frames / errors 0 / warnings 278，Editor 正常退出并恢复。仅增强 UI driver：在面板 label 区连续三次原生滚轮到下端，保留每步 observation；不改产品或绕过 selector。
+- `final_missing_02` **PASS**：两主题 native selector 实际选中 FSR 并清楚显示 inactive；真实 FSR 目录缺失、SDK dispatch 0，Spatial/TAA 按 AA 请求回退，render=output `704x576`。
+  1,328 frames / errors 0 / warnings 278，7 项 SR assertions、正常 exit 0、恢复均通过；两主题图片已查看。
+- `final_rdc_01` capture/replay **PASS**：45,055,447 bytes，SHA `6c29cb5ec6ee4b75caaa1dae34336dc20c3897163e769be40117d232a5a34e8b`；五项 native state gates 全通过，正常退出并恢复，capture 后 PNG 已查看。
+- `final_fault_01` runtime/transport **PASS**：注入恰一次、仅一次非零 attempt、实际 SDK call skipped；后续 TAA=1 与 Spatial=0/zero jitter，462 frames / errors 0 / warnings 280，正常退出并恢复。
+  补充 fallback static 数值检查后，TAA 的 ROI RMS `2.77630` / P99 `3` 为 **visual FAIL**；Spatial `0.09500` / P99 `0` PASS。
+  最差帧变化集中在 gizmo 轮廓。随后启动 FSR 从未启用的同 binary / pose / resolution / AA 对照 `final_taa_baseline_01`；对照完成前未将其认定为既有基线，结果见下一条。
+  `taa-baseline-comparison-contract.json` 在 control 启动前固定比对要求：相同 camera settings/native sizes、control dispatch 0，RMS 不高于 control 1.10 倍、P99 不高于 control+1；原 FSR 静止阈值保持不变。
+- `final_taa_baseline_01` 对照完成：FSR 从未请求、dispatch 0，同 binary/pose/AA/native sizes；TAA static RMS `2.83906` / P99 `3`，Spatial `0.09500` / P99 `0`。
+  对应 fault TAA `2.77630` / P99 `3`，符合提前固定的 control 1.10 倍 / P99+1 比对；两者的原始 static visual FAIL 均保留。
+  control 456 frames / errors 0 / warnings 278，正常退出和恢复均通过。最差帧对定位到同样的 gizmo 轮廓；该 TAA 既有波动列独立 follow-up，不能说 TAA 全局无闪烁。
+- 最终 `final-acceptance-matrix.json` 合并 **7 PASS + 1 PASS_WITH_BASELINE + 1 BASELINE**；总 contract PASS，M2 COMPLETE / PASS_WITH_BASELINE。
+  fault 是 runtime/fallback PASS + TAA baseline equivalence，不是 static visual PASS。所有 9 个进程 driver/editor exit 0、无强制结束、workspace integrity 全 true，22 Type / 9,680 bytes 基线无新类型。
+  `final-image-review.json` 记录 agent PNG 抽查；它与 native input/state assertions、finite HDR、capture transport、replay、InfoQueue/GBV 分开，不冒充用户现场视觉签收。
+  `final-environment.json` 记录 RTX 5070 / driver `32.0.16.1742`；GBV 两用例共 `3,169 + 808` frames / errors 0，warnings 保留，非 warning-free。
+  M3 未启动。
+- 收尾核对：`final-validation-summary.json` 记录 3,934 captured frames、11,004 native frames（8 个独立 InfoQueue 用例）及三项 smoke；
+  `final-analysis-tools/` 与 SHA manifest 固定最终分析脚本，scoped diff/syntax 检查通过，sealed binary manifest 重验无漂移。
+  RenderDoc capture 自动打开的 UI helper（parent 为本次 Editor PID 13132）未响应正常关闭，核对原 capture SHA 后只终止该 helper；
+  `replay-ui-cleanup.json` 与 Editor 正常 exit / independent Python replay 分开记录，未将 helper cleanup 冒充 graceful exit。测试 Editor/replay 进程已清理，benchmark dirty work 保留。
+
+### M2 Acceptance Matrix (2026-11-05, previous binary pair)
+
+本表 binary pair：Engine `7C00E0B801AB8184BAB26EAFBFED9C75EBCA9B3EF29FEB40FFF3FA4EF081AE5C`，
 Editor `4F37D6FA7027DB59EE15645EFA4BACA85C96FD17E22681B53EA3B23B3261AE67`。
 所有下表证据位于 `F:/AiluEngine/TestArtifacts/fsr_m2_acceptance_20261104/`。M2 尚未完成，M3 未启动。
 
@@ -77,7 +159,8 @@ Editor `4F37D6FA7027DB59EE15645EFA4BACA85C96FD17E22681B53EA3B23B3261AE67`。
 Main fixture 修正：原 `BaselineCamera` 只有 CCamera、tag=Untagged；`Scene::FindMainCamera()` 要求 tag=MainCamera。
 runner 仅改自己的 cloned scene，保存 `main-camera-fixture.json`，原 fixture 不变。早期 128 帧旋转只覆盖部分控制，保留事实；完整覆盖以 `rotation_full_01` 为准。
 
-当前唯一确认的画质缺口是无 DepthOnly 的复制 fallback；`material_no_depth_linear_01` 正在仅修改 clone 的线性采样对照中。
+本表记录时的最后画质缺口为无 DepthOnly 的复制 fallback；后续 linear-copy clone 的 static RMS `2.43216`、settled `2.21070` 仍为 visual FAIL。
+该缺口已由上方 final candidate 的材质 GBuffer depth 重放修复并复验，不能将本表旧 pair 的失败抹除或把其余 PASS 自动转移到新 pair。
 无新 CPU leak 类型：完成的本轮运行仍为既有 22 个基础 Type 分配；不声称全局 leak-free。更广的动画/透明 reactive 和长期 context/resize 仍按原范围留待后续。
 
 ### M2 Acceptance Closure (2026-11-04, historical trials)
@@ -275,20 +358,18 @@ runner 仅改自己的 cloned scene，保存 `main-camera-fixture.json`，原 fi
 
 ## Blockers
 
-- 旧 ECS 首帧 crash、SDK context 创建失败和基本 SceneView FSR dispatch 不再阻塞当前 fixture。静止 overlay、派生 pipeline 材质销毁、基本 MV 方向、显式 Cut/reset、DLSS 回切和单帧 native state 本轮已有证据。
-- 未验收范围仍包括 Main Camera、原生 selector/fallback UI、完整旋转/运动画质、更多材质/变形/Bloom、缺失 runtime/dispatch-failure 注入与独立 InfoQueue/GBV。
-- 22 个基础 Type / 9,680 bytes 的原有 registry 生命周期已定位但未清理；不声明全局 leak-free。M2 仍 PARTIAL，M3 不启动。
+M2 的限定 FSR Quality 路径无剩余阻塞。Debug/GBV errors 为 0；warning 原始消息、既有 Type 分配、独立 TAA 轮廓波动仍保留，不能声明全局 warning/leak/temporal-free。
+无 SDK、pre-dispatch failure、Scene/Main、native selector、完整旋转、MV/Cut、Bloom/alpha-test、无 DepthOnly 材质 fallback 已在 final pair 分层验收。
+更广动画/透明材质、SDK 部分写入后失败、长期 resize/context 回收、多档 Quality/全 UI 与性能属于 M3 或独立后续，不扩展本次 M2 结论。
 
 ## Next Step
 
-继续 M2 的剩余验收：Main Camera、原生 selector/fallback 状态显示、当前二进制的旋转/运动画质序列、Bloom/alpha-test/变形及自定义无 DepthOnly 回退覆盖、不可用/dispatch-failure 注入、独立 InfoQueue/GBV。
-静止 overlay、CPU 材质生命周期、基本 camera/object MV 方向、显式 Cut reset、DLSS/TAA/Spatial 回切和单帧 native state 已有本轮证据，不应重复标为未运行。
-22 个基础 Type 的进程期 registry 分配需要独立反射生命周期方案，不能通过全 registry delete 或隐藏告警处理。M2 仍 PARTIAL，M3 不启动。
-RTX 5070 启动日志已确认 DLSS_SR supported，不再以旧 GTX 1050 限制跳过 DLSS。只在 M2 全部通过后进入 M3。
+M2 已关闭；M3 READY / NOT STARTED。本次用户范围到 M2，未启动 M3 实施或验收。
+后续明确继续 M3 时读取 README + 本文件 + m3 文件，保留本次 final pair 和所有 baseline/FAIL 证据；不要将独立 benchmark dirty work 当作已验收 FSR 二进制。
 
-复验入口（使用全新 OutputDirectory）：`Test/RunFsrM2EditorAcceptance.ps1 -EditorExecutable F:/AiluEngine/artifacts/out/editor/bin/x64/debug/Editor.exe
--SceneFixtureRoot F:/AiluEngine/TestArtifacts/RHI_Rebuild/M14/2026-11-02/scene-fixture -OutputDirectory F:/AiluEngine/TestArtifacts/<fresh-task-directory>`；
-随后 `py Test/AnalyzeFsrM2EditorAcceptance.py <output-directory>`。driver 已包含 Off/FSR 各 32 帧静止对照；运动 driver 仍仅 128 帧，不能保证 stationary tail，须按实际 camera observations 判断。
+复核入口：`py -B Test/AnalyzeFsrM2AcceptanceMatrix.py F:/AiluEngine/TestArtifacts/fsr_m2_acceptance_20261104`。
+运行时复验须用全新目录，从 `sealed-runtime-final/Editor.exe` 启动 `Test/RunFsrM2EditorAcceptance.ps1`；driver/SDK/scenario、cache 条件以每次 artifacts 为准。
+最终摘要为 `final-acceptance-matrix.json`，图像抽查为 `final-image-review.json`，原生报告、运行/恢复、replay 与 smoke 仍保持独立文件。
 
 ## Known Follow-ups
 
@@ -296,9 +377,10 @@ RTX 5070 启动日志已确认 DLSS_SR supported，不再以旧 GTX 1050 限制�
 
 ## Outcomes
 
-M1 的历史验收保留。M2 已实现并在当前 RTX 5070 / SDK-on Debug 二进制上完成真实 FSR dispatch、Off/FSR 连续捕获、TAA 与相机恢复；旧 ECS 首帧 crash 未在当前 fixture 复现。
-已修复 RG/FFX 输入读状态、vertical FOV、SceneView SR overlay depth 及 RenderPipeline 多态销毁，完成对应图像/分配归因和回归证据。
-基本 MV方向、Cut reset、DLSS/TAA/Spatial 和单帧 native state 通过；其余覆盖与 22 个基础 Type 生命周期仍保留，M2 PARTIAL，M3 未启动。
+M1 历史验收保留。M2 在 FSR 提交 `49e71394` 对应封存 Engine 559BAE... / Editor 9FEEE5... 上完成，结果 **COMPLETE / PASS_WITH_BASELINE**，M3 未启动。
+修复 FFX/RG 输入状态、vertical FOV、SR SceneView stable depth（含缺失 DepthOnly 的实际 opaque pass）、pipeline 材质销毁，以及验收发现的 cubemap CB/mesh owner、SSAO/Gizmo 读取契约。
+Main/Scene Quality、左右连续旋转、独立 MV/Cut、DLSS/TAA/Spatial、HDR Bloom/alpha-test、两主题原生 SR UI、missing/failure fallback、native replay 和独立 InfoQueue/GBV 均有 final-pair 证据。
+保留 22 个基础 Type 分配、FSR-off TAA 局部轮廓波动、native warnings 及非 SR UI 已知问题；不声称全局 leak-free、零 warning、全材质/动画/性能或用户现场视觉验收。
 
 ## Resume Protocol
 

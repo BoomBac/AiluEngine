@@ -151,6 +151,7 @@ namespace Ailu
     {
         DECLARE_DELEGATE(before_update);
         DECLARE_DELEGATE(after_update);
+        DECLARE_DELEGATE(before_render);
         DECLARE_DELEGATE(on_window_resize,Window*,Vector2f);
     public:
         Application();

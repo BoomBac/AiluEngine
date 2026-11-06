@@ -107,6 +107,24 @@ namespace Ailu
         class AILU_API Camera : public Object
         {
             friend struct CCamera;
+            static u64 NextRuntimeId();
+            struct RuntimeIdentity
+            {
+                RuntimeIdentity() : _value(Camera::NextRuntimeId()) {}
+                RuntimeIdentity(const RuntimeIdentity &) : RuntimeIdentity() {}
+                RuntimeIdentity &operator=(const RuntimeIdentity &other)
+                {
+                    if (this != &other) _value = Camera::NextRuntimeId();
+                    return *this;
+                }
+                u64 _value;
+            };
+            RuntimeIdentity _runtime_identity;
+            String _sr_status_reason;
+            public:
+                u64 RuntimeId() const { return _runtime_identity._value; }
+                const String &SuperResolutionStatusReason() const { return _sr_status_reason; }
+                void SuperResolutionStatusReason(const String &reason) { if (_sr_status_reason != reason) _sr_status_reason = reason; }
             public:
                 void Type(const ECameraType &value)
                 {

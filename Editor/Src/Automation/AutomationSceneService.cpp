@@ -307,6 +307,7 @@ namespace Ailu
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("sr_mode", "0 Off, 1 DLSS, 2 FSR.", EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("aa_mode", "0 None, 1 FXAA, 2 TAA.", EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("sr_quality", "0 Quality, 1 Balanced, 2 Performance, 3 Ultra Performance.", EAutomationValueType::kInteger);
                 registry.Register("editor.main_camera", std::move(desc),
                     [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
                     {
@@ -317,13 +318,21 @@ namespace Ailu
                             if (const auto it = arguments.find(name); it != arguments.end() &&
                                 (!it->second.IsInt() || it->second.AsInt() < 0 || it->second.AsInt() > 2))
                                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Camera modes must be integers from 0 to 2");
+                        if (const auto it = arguments.find("sr_quality"); it != arguments.end())
+                        {
+                            if (!it->second.IsInt() || it->second.AsInt() < 0 || it->second.AsInt() > 3)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "sr_quality must be an integer from 0 to 3");
+                            camera->SuperResolutionQuality(static_cast<Render::ESuperResolutionQuality>(it->second.AsInt()));
+                        }
                         if (const auto it = arguments.find("sr_mode"); it != arguments.end())
                             camera->SuperResolutionMode(static_cast<Render::ESuperResolutionMode>(it->second.AsInt()));
                         if (const auto it = arguments.find("aa_mode"); it != arguments.end())
                             camera->_anti_aliasing = static_cast<Render::EAntiAliasing>(it->second.AsInt());
                         const auto render_size = camera->RenderSize(), output_size = camera->OutputSize();
                         return AutomationResult::Ok(AutomationValue(AutomationObject{
-                            {"camera_id", AutomationValue(static_cast<i64>(camera->HashCode()))},
+                            {"camera_id", AutomationValue(static_cast<i64>(camera->RuntimeId()))},
+                            {"sr_quality", AutomationValue(static_cast<i32>(camera->SuperResolutionQuality()))},
+                            {"status_reason", AutomationValue(camera->SuperResolutionStatusReason())},
                             {"frame", AutomationValue(static_cast<i64>(Render::GraphicsContext::Get().GetFrameCount()))},
                             {"sr_mode", AutomationValue(static_cast<i32>(camera->SuperResolutionMode()))},
                             {"temporal_mode", AutomationValue(static_cast<i32>(camera->ResolvedTemporalMode()))},
@@ -361,6 +370,8 @@ namespace Ailu
                 desc._input_schema.AddParam("sr_mode", "Runtime super resolution: 0 Off, 1 DLSS, 2 FSR. Exclusive with fsr_enabled.",
                                             EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("reset_history", "Explicitly reset temporal history after a camera cut.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("sr_quality", "0 Quality, 1 Balanced, 2 Performance, 3 Ultra Performance.", EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("render_scale", "Manual scale (0.1 to 2), ignored by an active temporal upscaler.", EAutomationValueType::kFloat);
                 desc._input_schema.AddParam("projection_type", "Runtime projection: 0 orthographic, 1 perspective.",
                                             EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("orthographic_size", "Positive orthographic width in world units.",
@@ -486,6 +497,10 @@ namespace Ailu
                     camera.SuperResolutionMode() == Render::ESuperResolutionMode::kFsr));
             result.emplace("fsr_active", AutomationValue(camera.IsFsrSRActive()));
             result.emplace("sr_mode", AutomationValue(static_cast<i32>(camera.SuperResolutionMode())));
+            result.emplace("camera_id", AutomationValue(static_cast<i64>(camera.RuntimeId())));
+            result.emplace("sr_quality", AutomationValue(static_cast<i32>(camera.SuperResolutionQuality())));
+            result.emplace("status_reason", AutomationValue(camera.SuperResolutionStatusReason()));
+            result.emplace("render_scale", AutomationValue(camera.RenderScale()));
             result.emplace("dlss_active", AutomationValue(camera.IsDlssSRActive()));
             result.emplace("temporal_mode", AutomationValue(static_cast<i32>(camera.ResolvedTemporalMode())));
             result.emplace("history_reset_revision", AutomationValue(camera.GetTemporalHistoryResetRevision()));
@@ -567,13 +582,20 @@ namespace Ailu
             i64 aa_mode = static_cast<i32>(camera->_anti_aliasing);
             i64 projection_type = static_cast<i32>(camera->Type());
             i64 sr_mode = static_cast<i32>(camera->SuperResolutionMode());
+            i64 sr_quality = static_cast<i32>(camera->SuperResolutionQuality());
+            f32 render_scale = camera->RenderScale();
+            if (const auto it = arguments.find("render_scale"); it != arguments.end())
+            {
+                if (!TryReadFloat(arguments, "render_scale", render_scale) || render_scale < 0.1 || render_scale > 2.0)
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "render_scale must be finite from 0.1 to 2");
+            }
             Render::PhysicalCameraSettings physical_settings = camera->PhysicalSettings();
             String physical_settings_error;
             if (const auto it = arguments.find("physical_settings"); it != arguments.end() &&
                 !TryReadPhysicalSettings(it->second, physical_settings, physical_settings_error))
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, physical_settings_error);
             for (const auto &[name, maximum, value] :
-                 {std::tuple{"aa_mode", 2, &aa_mode}, std::tuple{"projection_type", 1, &projection_type}, std::tuple{"sr_mode", 2, &sr_mode}})
+                 {std::tuple{"aa_mode", 2, &aa_mode}, std::tuple{"projection_type", 1, &projection_type}, std::tuple{"sr_mode", 2, &sr_mode}, std::tuple{"sr_quality", 3, &sr_quality}})
             {
                 const auto it = arguments.find(name);
                 if (it == arguments.end())
@@ -591,7 +613,7 @@ namespace Ailu
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "reset_history must be a boolean");
             bool has_update = arguments.contains("aa_mode") || arguments.contains("projection_type") ||
                               arguments.contains("fsr_enabled") || arguments.contains("physical_settings") ||
-                              arguments.contains("sr_mode") || arguments.contains("reset_history");
+                              arguments.contains("sr_mode") || arguments.contains("reset_history") || arguments.contains("sr_quality") || arguments.contains("render_scale");
 
             if (const auto it = arguments.find("position"); it != arguments.end())
             {
@@ -666,6 +688,8 @@ namespace Ailu
             camera->Type(static_cast<Render::ECameraType>(projection_type));
             if (arguments.contains("sr_mode"))
                 camera->SuperResolutionMode(static_cast<Render::ESuperResolutionMode>(sr_mode));
+            if (arguments.contains("sr_quality")) camera->SuperResolutionQuality(static_cast<Render::ESuperResolutionQuality>(sr_quality));
+            if (arguments.contains("render_scale")) camera->RenderScale(static_cast<f32>(render_scale));
             if (const auto it = arguments.find("reset_history"); it != arguments.end() && it->second.AsBool())
                 camera->MarkTemporalHistoryReset();
             if (arguments.contains("orthographic_size"))

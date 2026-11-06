@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ailu Performance Profiling"
+  short_description: "Profile Ailu CPU with VS and verify gains with runner"
+  default_prompt: "Use $ailu-performance-profiling to profile the target AiluEngine workload with Visual Studio CPU Usage and verify improvements with the Release runner."

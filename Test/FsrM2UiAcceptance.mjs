@@ -32,7 +32,8 @@ try {
   const action_path = path.join(output, 'ui-actions.json');
   if (!fs.existsSync(action_path)) {
     Write('ui-actions.json', [
-      {resize: [1280, 1000]}, {click: [880, 140]}, {wheel: [900, 450, -960]},
+      {resize: [1280, 1000]}, {click: [880, 140]},
+      {wheel: [750, 450, -960]}, {wheel: [750, 450, -960]}, {wheel: [750, 450, -960]},
       {click: [850, 456], capture: 'native_options'}, {click: [803, 526]}, {wheel: [900, 450, -960]},
       {capture: 'dark_fsr_status', expect: {sr_mode: 2, fsr_active: options.Scenario === 'Normal'}},
       {rpc: 'editor.set_scene_camera', arguments: {aa_mode: 2}},

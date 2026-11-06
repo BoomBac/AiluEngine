@@ -1160,6 +1160,8 @@ namespace Ailu
                 return;
             if (enabled == (_camera_sr_row != nullptr))
             {
+                if (!enabled || _camera_sr_is_fsr == fsr_selected) return;
+                _camera_sr_is_fsr = fsr_selected;
                 if (enabled)
                 {
                     auto *label = _camera_sr_row->ChildAt(0)->As<UI::Text>();
@@ -1177,14 +1179,18 @@ namespace Ailu
             {
                 UI::HorizontalBox *sr_row = _camera_sr_row;
                 UI::Text *sr_status = _camera_sr_status;
+                UI::Text *sr_reason = _camera_sr_reason;
                 _camera_sr_row = nullptr;
                 _camera_sr_quality_dropdown = nullptr;
                 _camera_sr_status = nullptr;
+                _camera_sr_reason = nullptr;
                 content->RemoveChild(sr_row);
                 content->RemoveChild(sr_status);
+                content->RemoveChild(sr_reason);
                 return;
             }
 
+            _camera_sr_is_fsr = fsr_selected;
             _camera_sr_row = content->AddChild<UI::HorizontalBox>();
             _camera_sr_row->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 28.0f});
@@ -1206,9 +1212,12 @@ namespace Ailu
             };
             _camera_sr_status = content->AddChild<UI::Text>(
                     fsr_selected ? "FSR inactive; standard rendering" : "DLSS inactive; standard rendering");
+            _camera_sr_reason = content->AddChild<UI::Text>("");
+            _camera_sr_reason->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 0.0f});
             const u32 insert_index = static_cast<u32>(content->IndexOf(_camera_upsampling_row) + 1);
             content->MoveChild(_camera_sr_row, insert_index);
             content->MoveChild(_camera_sr_status, insert_index + 1);
+            content->MoveChild(_camera_sr_reason, insert_index + 2);
         }
 
         void SceneView::UpdateSceneCameraSettings()
@@ -1389,8 +1398,20 @@ namespace Ailu
         void SceneView::UpdateSuperResolutionStatus()
         {
             Camera *camera = Camera::sCurrent;
-            if (camera == nullptr || _camera_sr_status == nullptr)
-                return;
+            if (camera == nullptr || _camera_upsampling_dropdown == nullptr) return;
+            const auto mode = camera->SuperResolutionMode();
+            const i32 selected = mode == Render::ESuperResolutionMode::kFsr ? 3 : mode == Render::ESuperResolutionMode::kDlss ? 2
+                    : static_cast<i32>(camera->UpsamplingFilter());
+            _camera_upsampling_dropdown->SetSelectedIndex(selected, false);
+            if (_camera_aa_dropdown != nullptr) _camera_aa_dropdown->SetSelectedIndex(static_cast<i32>(camera->_anti_aliasing), false);
+            SetSuperResolutionControls(selected >= 2, selected == 3);
+            if (_camera_sr_status == nullptr) return;
+            if (_camera_sr_quality_dropdown != nullptr)
+                _camera_sr_quality_dropdown->SetSelectedIndex(static_cast<i32>(camera->SuperResolutionQuality()), false);
+            const bool show_reason = mode == Render::ESuperResolutionMode::kFsr && !camera->IsFsrSRActive();
+            _camera_sr_reason->SetVisible(show_reason);
+            _camera_sr_reason->GetSlotAs<UI::LinearSlot>().Size({0.0f, show_reason ? 22.0f : 0.0f});
+            if (show_reason) _camera_sr_reason->SetText(camera->SuperResolutionStatusReason());
 
             if (camera->IsDlssSRActive())
             {
@@ -1404,13 +1425,13 @@ namespace Ailu
             {
                 const Vector2D<u32> render_size = camera->RenderSize();
                 const Vector2D<u32> output_size = camera->OutputSize();
-                _camera_sr_status->SetText(std::format("Active FSR: {}x{} -> {}x{}",
+                _camera_sr_status->SetText(std::format("FSR 3.1.5 active: {}x{} -> {}x{}",
                                                        render_size.x, render_size.y, output_size.x,
                                                        output_size.y));
             }
             else
-                _camera_sr_status->SetText(camera->SuperResolutionMode() == Render::ESuperResolutionMode::kFsr
-                        ? "FSR inactive; standard rendering" : "DLSS inactive; standard rendering");
+                _camera_sr_status->SetText(std::format("{} inactive; {} fallback", mode == Render::ESuperResolutionMode::kFsr ? "FSR" : "DLSS",
+                        camera->ResolvedTemporalMode() == Render::EResolvedTemporalMode::kTAA ? "TAA" : "Spatial"));
         }
 
         void SceneView::UpdateSceneToolbarLayout()

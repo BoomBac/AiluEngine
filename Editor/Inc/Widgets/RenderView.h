@@ -154,6 +154,8 @@ namespace Ailu
             UI::HorizontalBox *_camera_sr_row = nullptr;
             UI::Dropdown *_camera_sr_quality_dropdown = nullptr;
             UI::Text *_camera_sr_status = nullptr;
+            UI::Text *_camera_sr_reason = nullptr;
+            bool _camera_sr_is_fsr = false;
             UI::CheckBox *_camera_postprocess_checkbox = nullptr;
             UI::Border *_camera_preview_frame = nullptr;
             UI::Image *_camera_preview = nullptr;

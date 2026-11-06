@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "milestone": "M4",
+  "warmup_frames": 120,
+  "sample_frames": 300,
+  "repeats": 3,
+  "seed": 17,
+  "cases": {
+    "editor.idle": {
+      "version": 2,
+      "host": "Editor",
+      "scene": "EmptyEditor",
+      "window_width": 1280,
+      "window_height": 720,
+      "camera": "fixed_config_pose",
+      "window_mode": "foreground_window",
+      "vsync": false,
+      "frame_limit": null,
+      "worker_mode": "serialized_main",
+      "golden_comparison_policy": {
+        "mode": "r11g11b10_ulp",
+        "max_channel_ulp": 1,
+        "authorization": "user-2026-11-06"
+      }
+    },
+    "editor.scene_dynamic": {
+      "version": 2,
+      "dynamic": true,
+      "host": "Editor",
+      "scene": "Baseline3D",
+      "window_width": 1280,
+      "window_height": 720,
+      "camera": "fixed_frame_index_path",
+      "window_mode": "foreground_window",
+      "vsync": false,
+      "frame_limit": null,
+      "worker_mode": "serialized_main",
+      "workload_note": "Small existing RHI raster fixture; not a complex production scene.",
+      "golden_comparison_policy": {
+        "mode": "r11g11b10_ulp",
+        "max_channel_ulp": 1,
+        "authorization": "user-2026-11-06"
+      }
+    },
+    "player.raster": {
+      "version": 2,
+      "host": "Player",
+      "scene": "Baseline3D",
+      "window_width": 704,
+      "window_height": 384,
+      "camera": "scene_camera",
+      "window_mode": "foreground_window",
+      "vsync": false,
+      "frame_limit": null,
+      "worker_mode": "serialized_main",
+      "workload_note": "Same small raster fixture; Editor UI and final composition differ, so whole-frame times cannot be subtracted.",
+      "golden_comparison_policy": {
+        "mode": "r11g11b10_ulp",
+        "max_channel_ulp": 1,
+        "authorization": "user-2026-11-06"
+      }
+    }
+  }
+}

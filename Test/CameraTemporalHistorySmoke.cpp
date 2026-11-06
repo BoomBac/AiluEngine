@@ -300,6 +300,15 @@ int main()
 {
     try
     {
+        Camera first;
+        Camera second(first);
+        const auto second_id = second.RuntimeId();
+        second = first;
+        Require(first.RuntimeId() != second.RuntimeId() && second.RuntimeId() != second_id,
+                "camera copy/assignment must start an independent temporal generation");
+        const auto assigned_id = second.RuntimeId();
+        second = second;
+        Require(second.RuntimeId() == assigned_id, "camera self-assignment must preserve its temporal generation");
         CheckFirstFrameHandles();
         CheckPhysicalCameraOracles();
         CheckPhotometricCalibration();

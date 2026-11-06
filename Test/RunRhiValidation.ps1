@@ -13,12 +13,13 @@ param(
     [ValidateRange(0, 10000)][int]$Warmup = 30,
     [ValidateRange(1, 3600)][int]$TimeoutSeconds = 180,
     [switch]$EnableGBV,
-    [switch]$NoStatistics
+    [switch]$NoStatistics,
+    [string]$ArtifactRoot = 'F:\AiluEngine\TestArtifacts'
 )
 $ErrorActionPreference = 'Stop'
 $output_path = [IO.Path]::GetFullPath($OutputDirectory)
-$artifact_root = [IO.Path]::GetFullPath('F:\AiluEngine\TestArtifacts\')
-if (-not $output_path.StartsWith($artifact_root, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under F:\AiluEngine\TestArtifacts\' }
+$artifact_root = [IO.Path]::GetFullPath($ArtifactRoot).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+if (-not $output_path.StartsWith($artifact_root, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under ArtifactRoot.' }
 if (Test-Path -LiteralPath $output_path) { throw 'Use a fresh output directory.' }
 $exe_path = (Resolve-Path -LiteralPath $Executable).Path
 $repo_path = Split-Path -Parent $PSScriptRoot
@@ -43,6 +44,8 @@ try {
     $process = Start-Process -FilePath $exe_path -ArgumentList $arguments -WorkingDirectory (Split-Path -Parent $output_path) `
         -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout_path -RedirectStandardError $stderr_path
     $null = $process.Handle # Retain the native handle so Windows PowerShell can still read ExitCode after process exit.
+    @{PID=$process.Id; Executable=$exe_path; StartTimeUtcTicks=$process.StartTime.ToUniversalTime().Ticks} |
+        ConvertTo-Json | Set-Content -LiteralPath ($output_path + '.process.json') -Encoding utf8
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     while (-not $process.WaitForExit(1000)) {
         if ([DateTime]::UtcNow -gt $deadline) { $timed_out = $true; break }
@@ -64,7 +67,7 @@ try {
     Move-Item -LiteralPath $stdout_path -Destination (Join-Path $output_path 'stdout.log') -ErrorAction SilentlyContinue
     Move-Item -LiteralPath $stderr_path -Destination (Join-Path $output_path 'stderr.log') -ErrorAction SilentlyContinue
 }
-@{Executable=$exe_path; Arguments=$arguments; ExitCode=$exit_code; TimedOut=$timed_out; TimeoutSeconds=$TimeoutSeconds;
+@{Executable=$exe_path; PID=$process.Id; Arguments=$arguments; ExitCode=$exit_code; TimedOut=$timed_out; TimeoutSeconds=$TimeoutSeconds;
     ExecutableSHA256=(Get-FileHash -LiteralPath $exe_path).Hash;
     GitSHA=(& git -c "safe.directory=$($repo_path.Replace('\','/'))" -C $repo_path rev-parse HEAD);
     EngineSHA256=(Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $exe_path) 'Engine_d.dll')).Hash;

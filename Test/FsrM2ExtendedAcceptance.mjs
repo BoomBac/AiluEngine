@@ -57,7 +57,7 @@ async function Rotate(name, mode, sign) {
 let in_play = false;
 let undo_count = 0;
 try {
-  await Rpc('editor.set_scene_camera', {...pose, sr_mode: 2, aa_mode: 2});
+  await Rpc('editor.set_scene_camera', {...pose, sr_mode: options.Scenario === 'TaaBaseline' ? 0 : 2, aa_mode: 2});
   await Delay(1800);
   const camera = await Rpc('editor.get_scene_camera');
   Write('requested_fsr_camera.json', camera);

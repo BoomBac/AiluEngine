@@ -297,6 +297,7 @@ namespace Ailu
                         const auto gpu_resolve = GpuResourceRegistry::GetResolveStats();
                         const auto registry_sync = GpuResourceRegistry::Get().GetSyncStats();
                         auto counter = [](u64 value) { return AutomationValue(static_cast<double>(value)); };
+                        const auto cpu_render_recording_us = counter(static_cast<u64>(ds.CpuRenderRecordingTimeMs * 1000.0f));
                         AutomationObject stats{
                             {"material_capture_count", counter(ds.MaterialCaptureCount)},
                             {"scene_draw_count", counter(ds.SceneDrawCount)},
@@ -345,7 +346,9 @@ namespace Ailu
                             {"gpu_registry_collected_resource_count", counter(registry_sync._collected_resource_count)},
                             {"gpu_registry_max_pending_add_count", counter(registry_sync._max_pending_add_count)},
                             {"gpu_registry_max_pending_retire_count", counter(registry_sync._max_pending_retire_count)},
-                            {"cpu_render_recording_ms", counter(static_cast<u64>(ds.CpuRenderRecordingTimeMs * 1000.0f))},
+                            // Compatibility: the legacy _ms field has always contained integer microseconds.
+                            {"cpu_render_recording_ms", cpu_render_recording_us},
+                            {"cpu_render_recording_us", cpu_render_recording_us},
                             {"cpu_render_recording_graph_count", counter(ds.CpuRenderRecordingFrameCount)},
                         };
                         return AutomationResult::Ok(AutomationValue(std::move(stats)));

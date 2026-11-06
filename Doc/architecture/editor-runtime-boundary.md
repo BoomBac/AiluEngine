@@ -51,6 +51,11 @@ Editor config
 
 Editor-specific lifecycle 应在 Editor 层接入，而不是让 EngineRuntime 知道 Editor UI。
 
+Before initialization, an explicit `EditorApp::SetStartupDockLayoutPath` override can select an isolated Dock layout.
+DockManager retains that path for both load and save; an empty override keeps the source Editor layout behavior.
+The bounded M4 `--e2e-capture` entry point selects the executable-sibling layout staged by its runner, so fixed test-window
+geometry never needs to be saved into the user's source layout. This does not redirect Editor resources or theme files.
+
 ## Editor-only data
 
 以下类型的信息通常应位于 Editor：
@@ -244,6 +249,19 @@ Editor 当前已有 automation service/pipe。`EditorAutomationRegistry` 是 aut
 通过 `AutomationConsoleBridge` 将这些 method 以同名 console command 暴露给本地交互调用，复用原 handler、schema、权限描述和
 Editor main-thread 执行边界。Terminal 参数使用 `name=value`，复杂值使用现有 automation JSON 表示；这条桥接不改变 pipe
 或远程 caller 的权限策略。
+
+`render.submission_stats` 读取 `RenderingStates::DisplayData()` 上次发布的帧快照，不提供独立 engine/GPU frame ID。
+`cpu_render_recording_us` 是 RenderGraph 前端录制累计毫秒值乘 1000 后截断的整数微秒；历史字段
+`cpu_render_recording_ms` 为兼容旧客户端保留完全相同的微秒数值，名称不代表实际单位。两字段转为毫秒均除以 1000。
+该范围不等于整帧或 native replay；`render.gpu_timings` 则是可能滞后的 GPU pass 滚动均值，仅用于诊断。
+
+`EditorMain --benchmark-frame-capture <warmup> <samples> <csv>` 是显式、串行主线程的有界测量入口。
+EditorMain 持有 collector 和 before-update 订阅，预分配逐帧记录；正常退出及异常路径均解除该订阅。
+记录实际前一 engine frame ID 与相邻 steady_clock 边界间隔，包含 Present/wait/循环开销，不等于 CPU work sum 或 GPU busy。
+RenderingStates 计数仍是上次发布快照。测量期间不写逐帧文件、不截图、不发同步 GPU readback；Tick 返回后、Editor finalization 前
+批量导出 CSV 并通过现有 ImageCaptureService 捕获 SceneView 原生 golden。该入口将配置相机 SnapTo 并关闭插值，避免静止相机的 dt 相关漂移。
+GPU 计时在此入口不可用。独立 benchmark Release preset 通过 AILU_BENCHMARK_ROOT 指定构建与产物根，关闭重型 profiler/Tracy/debug/PIX；
+不改变日常 Debug preset。Test/RunBenchmark.ps1 的 legacy Debug adapter 继续使用原验证探针和分析器，其时间范围与此 wall 入口不同。
 
 新的外部工具、AI、Live Link 或 DCC integration 需要先判断：
 

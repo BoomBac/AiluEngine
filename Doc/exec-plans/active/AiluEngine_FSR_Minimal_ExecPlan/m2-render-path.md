@@ -127,24 +127,24 @@ M2；M1 已通过之后执行。
 
 ## Acceptance Criteria
 
-- [x] 通过 M1；provider 为 **FSR 3.1.5**，已有实际 SDK-on dispatch/native replay。
-- [ ] Scene View Upsampling selector 的 FSR 选项及质量/状态行已实现并编译；仍需 Editor 交互确认切换、fallback 与 active 尺寸显示。
-- [ ] 可以用一个开发期开关激活 Scene/Main Camera 的 FSR Quality；SceneView 469x256→704x384 PASS，Main Camera 尚待独立覆盖。
-- [x] FSR 与 TAA 互斥；实际 DLSS 出图、TAA 恢复与 Spatial 零 jitter 通过（mode_mv_final_01）。
-- [ ] 静止场景无持续明显闪烁、相机左右旋转不出现整屏拖影/方向相反的鬼影；移动物体有正确 MV 方向（必要时输出日志/截图验证 MV 解码）。
-- [ ] 断言、DX12 Debug Layer、资源状态验证无外部资源状态错误；后续 Bloom/Tonemap/FinalBlit 正常。
-- [x] 显式 Camera Cut/`MarkTemporalHistoryReset()` revision 增加一次，对应 95 次 dispatch 中 reset 恰好一次。
-- [ ] 取消 FSR 或故意制造不可用情况，不再提交对应 SDK Dispatch，并正确回退。
-- [x] 设备、驱动、二进制 SHA、图像、MV/reset、正常退出和 RenderDoc capture/replay 记录已写入 progress.md；未测覆盖明确保留。
+- [x] M1/provider FSR 3.1.5；实际 SDK-on dispatch 与 final native replay 已确认。
+- [x] SceneView native FSR selector、Quality、active/inactive 状态；Dark/Light 的实际点击/滚轮及 fallback 通过（final_ui_01 / final_missing_02）。
+- [x] Scene/Main Quality 实际出图：Scene `469x256 -> 704x384`（原生 UI resize 时 `469x384 -> 704x576`），独立 Main `479x241 -> 719x362`。
+- [x] FSR/TAA 互斥；实际 DLSS 32 PNG、TAA 8 DDS、Spatial 零 jitter 与实体/相机恢复通过（final_modes_01）。
+- [x] FSR 静止/旋转/停止后图像阈值与抽查通过，左右各 512 帧覆盖全部控制和 tail；三组 MV 各 64 帧的有效信号符号 100% 符合预期。
+- [x] 独立 native Debug/GBV error=0，replay 五项资源状态通过；HDR Bloom/Tonemap/FinalBlit、alpha-test 与无 DepthOnly 材质通过。warnings 原样保留。
+- [x] 显式 Camera Cut revision 4->5，对应 95 次 dispatch reset 恰一次（final_modes_01）。
+- [x] 取消/缺失 runtime 不提交 FSR；Debug 注入一次非零 attempt 后回退 TAA/Spatial，无重复 SDK 尝试。
+- [x] 设备/驱动、固定 binary SHA、分层原始证据、正常退出和恢复全部记录；既有 TAA/Type 等 baseline 与未测范围单列。
+
+故障回退为 **PASS_WITH_BASELINE**：TAA 的 static RMS/P99 在原阈值下仍 FAIL，但 never-FSR 同配置 control 复现，满足提前固定的基线比对；
+Spatial 与 FSR 各自的 static gates PASS。不能将 baseline 等价解释为 TAA 全局无闪烁，也未模拟 SDK 部分写入后的失败。
 
 ## Progress
 
-M2 implementation and SDK-enabled Debug build are present. The 2026-11-04 RTX 5070 isolated fixture completes actual
-FSR 3.1.5 dispatch, Off/FSR continuous FinalBlit capture, TAA and camera restoration. The old first-frame ECS crash
-does not block this fixture. Current-source FFX input read-state and vertical FOV snapshot mismatches were corrected;
-the projection-matrix smoke passes. Overlay depth and polymorphic pipeline teardown were subsequently fixed. Basic
-MV directions, explicit Cut/reset, DLSS/TAA/Spatial restoration and a native FSR state-boundary replay pass; broader
-camera/material/motion/UI coverage, independent GBV and built-in Type lifetime cleanup remain open. See `progress.md`.
+M2 COMPLETE / PASS_WITH_BASELINE（2026-11-05），M3 未启动。FSR 提交 `49e71394` 的封存 Engine 559BAE... / Editor 9FEEE5... 完成
+Scene/Main、两主题原生 SR UI、完整旋转、MV/Cut、HDR/Bloom/alpha-test、opaque fallback、missing/failure 与独立 Debug/GBV/replay。
+最终矩阵 7 PASS + 1 PASS_WITH_BASELINE + 1 BASELINE；CPU Type 与 TAA 轮廓基线保持明确，不与 FSR 修复或测试运输结果混用。精确证据见 `progress.md`。
 
 ## Decision Log
 
@@ -157,6 +157,11 @@ RG `kReadSRV` 使用 AllShaderResource，FFX 输入声明包含 Pixel/Compute �
 输入最后使用后按 RG epilogue 转 COMMON，不应将其误判为 SDK 状态损坏。
 
 ## Validation
+
+2026-11-05 final closure：`final-acceptance-matrix.json` contract PASS，7 PASS / 1 PASS_WITH_BASELINE / 1 BASELINE；
+独立 GBV `3,169 + 808` frames / errors 0，warnings 未清零；同 pair smoke 三项 exit 0，final Debug build PASS。
+Agent PNG 抽查、native UI state assertions、finite HDR、capture transport、replay 和 InfoQueue/GBV 分别记录；未冒充用户现场视觉签收。
+22 Type / 9,680 bytes 与 FSR-off TAA gizmo-edge static FAIL 为保留基线。以下 2026-11-04 记录为历史阶段，不覆盖最终结论。
 
 - 构建：引擎 DX12 Debug/Release，SDK 宏开/关；DLL 缺失。
 - 场景：静态室内、转动相机、移动物体、Camera Cut。
@@ -174,11 +179,12 @@ Off/FSR 各 128 帧连续捕获与 TAA/相机恢复通过。图像抽查未见�
 
 ## Known Follow-ups
 
-多相机同时启用、大规模 Resize/context 池、编辑器 UI 与三档 Quality、Reactive Mask 由 M3 或后续处理。
+多相机同时启用、大规模 Resize/context 池、其余 Quality 档位的完整验收、全 Editor UI、Reactive Mask 由 M3 或后续处理。
+既有 TAA static gizmo 轮廓波动和 Type registry 收尾单列独立 follow-up，不以清空 registry 或放宽 FSR visual gate 隐藏。
 
 ## Outcomes
 
-SDK-on 构建、provider 初始化和 SceneView FSR dispatch/capture 已通过；完整 M2 acceptance 仍为 PARTIAL，不进入 M3。
+M2 COMPLETE / PASS_WITH_BASELINE；限定 FSR Quality 交付通过，既有 TAA/Type/warnings 及未测范围见 progress。M3 READY / NOT STARTED。
 
 ## Resume Protocol
 

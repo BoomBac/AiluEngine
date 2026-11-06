@@ -43,7 +43,7 @@ for manifest_path in sorted(root.glob('*/session_*/capture.json')):
         if not report['captures'][name]['finite']:
             raise RuntimeError('Non-finite HDR: ' + name)
         continue
-    if 'settled' in name or 'static' in name:
+    if 'settled' in name or 'static' in name or (name.startswith('fallback') and name.endswith('final')):
         arrays = [np.asarray(Image.open(file).convert('RGB'), dtype=np.float32) for file in files]
         deltas = [np.abs(b - a) for a, b in zip(arrays, arrays[1:])]
         h, w = arrays[0].shape[:2]

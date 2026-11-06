@@ -71,7 +71,7 @@ GPU queues
 这项捕获释放保证针对 WaitHandle；JobGroup 的计数完成不等于所有 callable 捕获对象已经析构。
 
 `Wait(handle, stats)` uses the same help/yield policy and reports caller-owned help-job count, help execution wall time and yield count.
-The async GPU recording owner publishes join wall time and these observations through the existing frame statistics snapshot.
+The async GPU recording owner and serialized `RunSync` graphics-job drain publish join wall time and these observations through the existing frame statistics snapshot.
 Help time includes callable execution and completion; remaining join time includes queue search, yields and OS scheduling, rather than measuring pure CPU spin.
 Per-command recording statistics also retain parallel batch wall-time/queue-delay sums and individual maxima. Their sum is not a frame critical-path duration.
 

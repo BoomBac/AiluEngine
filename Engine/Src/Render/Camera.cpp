@@ -1,3 +1,4 @@
+#include <atomic>
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Gizmo.h"
@@ -270,6 +271,12 @@ namespace Ailu::Render
             vmin = Min(vmin, p[i]);
         }
         return AABB(vmin, vmax);
+    }
+
+    u64 Camera::NextRuntimeId()
+    {
+        static std::atomic<u64> s_next{1u};
+        return s_next.fetch_add(1u, std::memory_order_relaxed);
     }
 
     Camera::Camera() : Camera(16.0F / 9.0F)

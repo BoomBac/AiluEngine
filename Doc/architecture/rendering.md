@@ -303,13 +303,18 @@ The camera stores a shared super-resolution mode (Off, DLSS or FSR) and quality 
 or Ultra Performance). DLSS maps the shared quality to its supported modes; FSR supports all four qualities. The
 selected FSR quality drives the SDK render-resolution query and resulting dispatch dimensions.
 When a SceneView temporal upscaler changes resolution, its postprocess overlay depth is rasterized at presentation
-resolution with a command-local stable camera snapshot, using the existing opaque/alpha-test DepthOnly passes.
+resolution with a command-local stable camera snapshot. It prefers existing opaque/alpha-test DepthOnly passes;
+when a material has no such pass, a depth-writing opaque GBuffer pass is replayed with no color targets bound.
+The latter preserves the material's vertex deformation and pixel clip; discarded MRT-output warnings are expected.
+The depth attachment keeps the scene depth/stencil format, and the snapshot uses presentation screen dimensions.
 The original camera binding is restored after recording. This keeps stable grid/gizmo occlusion independent of
 jittered low-resolution silhouette coverage; merely offsetting a point-sampled depth copy cannot remove that quantization.
-Views containing opaque materials without DepthOnly retain the depth-copy fallback, sampled with the UV jitter offset.
+Views whose opaque materials provide neither a depth-writing DepthOnly pass nor a depth-writing GBuffer pass retain
+the depth-copy fallback, sampled with the UV jitter offset; that fallback cannot guarantee stable silhouette occlusion.
 This extra depth work is limited to the eligible SceneView SR path; it does not add TAA or change the vendor color input.
-Current validation includes actual FSR/DLSS dispatch, a controlled camera/object MV direction fixture and a native FSR
-capture/replay boundary check. Full camera/material coverage, independent GBV and live Editor selector acceptance remain open.
+Validation includes FSR/DLSS dispatch, independent camera/object MV directions, native state replay, Main/Scene output,
+two-theme native selector interaction and scoped InfoQueue/GBV. Exact binaries, fixture coverage and remaining gates
+are recorded in the active FSR ExecPlan; this is not a general material/animation or performance certification.
 
 适合：
 

@@ -8,6 +8,7 @@ public class TaaWindow {
     public delegate bool Callback(IntPtr h, IntPtr p);
     [DllImport("user32.dll")] public static extern bool EnumWindows(Callback c, IntPtr p);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")]
     public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int z, uint f);
@@ -68,5 +69,5 @@ if ($Action -eq 'wheel') {
 }
 $rect = New-Object TaaWindow+Rect
 [void][TaaWindow]::GetClientRect($handle, [ref]$rect)
-@{handle=$handle.ToInt64(); width=$rect.right; height=$rect.bottom; action=$Action; x=$X; y=$Y} |
+@{foreground=([TaaWindow]::GetForegroundWindow() -eq $handle); handle=$handle.ToInt64(); width=$rect.right; height=$rect.bottom; action=$Action; x=$X; y=$Y} |
     ConvertTo-Json -Compress

@@ -129,6 +129,12 @@ EndFrame
 
 具体调用顺序应以 `Application.cpp` 当前实现为准。
 
+`Application::_before_render` is an owner-thread delegate invoked by `PrepareRender`, after scene update and before
+`RenderPipeline::Render`. Entry-point-owned diagnostics can pair it with `_before_update` / `_after_update` to measure
+the logic span separately from rendering. Callers must unsubscribe before destruction. It does not imply that native
+recording/submission has finished: serialized DX12 drains queued render commands during Present. M4's opt-in tool
+collector retains separate logic, frontend, native-recording and frame-fence-wait scopes; it does not sum them into frame wall time.
+
 新增帧级同步点时，必须先明确它属于：
 
 - 输入/事件；

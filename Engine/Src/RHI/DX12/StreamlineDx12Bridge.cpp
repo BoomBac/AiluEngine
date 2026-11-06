@@ -173,13 +173,14 @@ namespace Ailu::Render
     {
 #if AILU_WITH_FSR
         std::mutex s_fsr_failure_mutex;
-        std::unordered_set<u64> s_fsr_failed_cameras;
+        std::unordered_map<u64, std::pair<u64, String>> s_fsr_failed_cameras;
 #endif
     }
 
     void SuperResolution::ResolveCamera(Camera& camera)
     {
 #if !AILU_WITH_FSR
+        camera.SuperResolutionStatusReason("Disabled in this build");
         StreamlineSR::ResolveCamera(camera);
         return;
 #else
@@ -187,8 +188,9 @@ namespace Ailu::Render
         {
             {
                 std::lock_guard lock(s_fsr_failure_mutex);
-                s_fsr_failed_cameras.erase(camera.HashCode());
+                s_fsr_failed_cameras.erase(camera.RuntimeId());
             }
+            camera.SuperResolutionStatusReason("");
             StreamlineSR::ResolveCamera(camera);
             return;
         }
@@ -201,7 +203,15 @@ namespace Ailu::Render
         bool failed = false;
         {
             std::lock_guard lock(s_fsr_failure_mutex);
-            failed = s_fsr_failed_cameras.contains(camera.HashCode());
+            const u64 frame = context != nullptr ? context->GetFrameCount() : 0u;
+            std::erase_if(s_fsr_failed_cameras, [frame](const auto &entry) { return frame > entry.second.first && frame - entry.second.first > 120u; });
+            const auto it = s_fsr_failed_cameras.find(camera.RuntimeId());
+            failed = it != s_fsr_failed_cameras.end();
+            if (failed)
+            {
+                it->second.first = frame;
+                camera.SuperResolutionStatusReason(it->second.second);
+            }
         }
         u32 render_width = 0u;
         u32 render_height = 0u;
@@ -213,11 +223,16 @@ namespace Ailu::Render
                                      render_width, render_height);
         if (can_use_fsr)
         {
+            camera.SuperResolutionStatusReason("");
             camera.ResolveTemporalMode(EResolvedTemporalMode::kFsrSR,
                                        Vector2D<u32>{render_width, render_height}, false, runtime_available);
             return;
         }
 
+        if (!failed)
+            camera.SuperResolutionStatusReason(!runtime_available ? (context != nullptr ? context->GetFsrRuntime().GetAvailabilityReason() : "DX12 unavailable")
+                : !supported_view ? "Unsupported camera" : camera.TargetTexture() != nullptr ? "Camera target unsupported"
+                : !camera._postprocess_enabled ? "Post-processing disabled" : camera.IsCustomVP() ? "Custom camera matrix" : "Render size unavailable");
         camera.ResolveTemporalMode(camera._anti_aliasing == EAntiAliasing::kTAA ? EResolvedTemporalMode::kTAA
                                                                                : EResolvedTemporalMode::kSpatial,
                                    configured_size, false, runtime_available);
@@ -232,7 +247,7 @@ namespace Ailu::Render
         const auto render_size = camera.RenderSize();
         const auto output_size = camera.OutputSize();
         const auto jitter = camera.GetJitter();
-        data._camera_id = camera.HashCode();
+        data._camera_id = camera.RuntimeId();
         data._frame_index = frame_index;
         data._reset_revision = camera.GetTemporalHistoryResetRevision();
         data._render_width = render_size.x;
@@ -279,20 +294,21 @@ namespace Ailu::Render
             const auto handle = texture->NativeResource();
             return handle && handle._type == RendererAPI::ERenderAPI::kDirectX12 ? handle.As<void>() : nullptr;
         };
-        const bool result = context->GetFsrRuntime().Evaluate(
+        auto result = context->GetFsrRuntime().Evaluate(
             dx_command_buffer->NativeCmdList(), get_native(color), get_native(depth), get_native(motion_vectors),
             get_native(output), frame_data._camera_id, frame_data._reset_revision, frame_data._render_width,
             frame_data._render_height, frame_data._output_width, frame_data._output_height, frame_data._jitter_x,
             frame_data._jitter_y, frame_data._frame_time_ms, frame_data._camera_near, frame_data._camera_far,
-            frame_data._camera_fov_vertical, frame_data._pre_exposure);
-        if (!result)
+            frame_data._camera_fov_vertical, frame_data._pre_exposure, frame_data._frame_index);
+        if (result._on_submitted) dx_command_buffer->AddPostSubmitCallback(std::move(result._on_submitted));
+        if (!result._success)
         {
             std::lock_guard lock(s_fsr_failure_mutex);
-            if (s_fsr_failed_cameras.insert(frame_data._camera_id).second)
+            if (s_fsr_failed_cameras.emplace(frame_data._camera_id, std::make_pair(frame_data._frame_index, result._error)).second)
                 LOG_WARNING("FSR: evaluation failed for camera {}; the next frame will use its configured AA fallback.",
                             frame_data._camera_id);
         }
-        return result;
+        return result._success;
 #endif
     }
 

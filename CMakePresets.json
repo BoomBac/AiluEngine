@@ -69,12 +69,33 @@
       }
     },
     {
+      "name": "benchmark",
+      "displayName": "Isolated optimized benchmark (AILU_BENCHMARK_ROOT required)",
+      "inherits": "windows-base",
+      "binaryDir": "$env{AILU_BENCHMARK_ROOT}/build",
+      "condition": { "type": "notEquals", "lhs": "$env{AILU_BENCHMARK_ROOT}", "rhs": "" },
+      "cacheVariables": {
+        "AiluBuildPath": "$env{AILU_BENCHMARK_ROOT}/artifacts",
+        "AILU_BUILD_PLAYER": "OFF",
+        "AILU_ENABLE_TRACY": "OFF",
+        "AILU_ENABLE_ENGINE_PROFILER": "OFF",
+        "AILU_ENABLE_D3D_DEBUG_LAYER": "OFF",
+        "AILU_ENABLE_PIX_MARKERS": "OFF"
+      }
+    },
+    {
       "name": "release",
       "displayName": "Ailu Release",
       "inherits": "windows-base"
     }
   ],
   "buildPresets": [
+    {
+      "name": "build-benchmark",
+      "configurePreset": "benchmark",
+      "configuration": "Release",
+      "targets": ["Editor"]
+    },
     {
       "name": "build-debug",
       "configurePreset": "debug",

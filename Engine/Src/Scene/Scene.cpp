@@ -1518,7 +1518,8 @@ namespace Ailu::SceneManagement
     {
         if (_retired_runtime_scene == nullptr && _retired_temporary_scene == nullptr)
             return;
-        _retired_runtime_scene = nullptr;
+        // The caller has joined the recording frame that borrowed this scene. Native GPU owners remain fence-gated.
+        AL_DELETE(_retired_runtime_scene);
         _retired_temporary_scene.reset();
     }
     void SceneMgr::EnterSimulateMode()

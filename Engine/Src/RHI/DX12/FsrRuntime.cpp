@@ -9,9 +9,12 @@
 #include <cstdlib>
 #include <unordered_map>
 #include <vector>
+#include <mutex>
+#include <limits>
 
 #if AILU_WITH_FSR
 #include <d3d12.h>
+#include <dxgi1_4.h>
 #include <dx12/ffx_api_dx12.h>
 #include <softpub.h>
 #include <wintrust.h>
@@ -113,6 +116,13 @@ namespace Ailu::RHI::DX12
         HMODULE _upscaler_module = nullptr;
         HMODULE _loader_module = nullptr;
         Microsoft::WRL::ComPtr<ID3D12Device> _device;
+        Microsoft::WRL::ComPtr<IDXGIAdapter3> _adapter;
+        std::uint64_t LocalMemoryUsage() const
+        {
+            DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+            return _adapter != nullptr && SUCCEEDED(_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory))
+                ? memory.CurrentUsage : std::numeric_limits<std::uint64_t>::max();
+        }
         CreateContextFn _create_context = nullptr;
         DestroyContextFn _destroy_context = nullptr;
         DispatchFn _dispatch = nullptr;
@@ -127,10 +137,36 @@ namespace Ailu::RHI::DX12
             std::uint32_t _output_height = 0u;
             std::uint64_t _reset_revision = 0u;
             bool _has_dispatched = false;
+            bool _destroy_failed = false;
+            std::uint64_t _serial = 0u;
+            std::uint64_t _last_frame = 0u;
+            std::uint64_t _last_fence = 0u;
         };
-        std::unordered_map<std::uint64_t, UpscaleContext> _contexts;
-        std::vector<ffxContext> _retired_contexts;
+        std::unordered_map<std::uint64_t, std::shared_ptr<UpscaleContext>> _contexts;
+        std::vector<std::shared_ptr<UpscaleContext>> _retired_contexts;
+        std::uint64_t _created = 0u;
+        std::uint64_t _destroyed = 0u;
+        bool _diagnostics = false;
+        std::uint64_t _last_statistics_frame = 0u;
+        bool _cleanup_failed = false;
+        std::uint64_t _destroy_errors = 0u;
+        bool DestroyContext(UpscaleContext &context)
+        {
+            const auto result = _destroy_context(&context._context, nullptr);
+            if (result == FFX_API_RETURN_OK)
+            {
+                ++_destroyed;
+                return true;
+            }
+            context._destroy_failed = true;
+            _cleanup_failed = true;
+            ++_destroy_errors;
+            LOG_WARNING("FSR: context destruction failed serial={} ({}); disabling new SR contexts.", context._serial, ReturnCodeName(result));
+            return false;
+        }
 #endif
+        mutable std::mutex _mutex;
+        std::string _availability_reason = "Not initialized";
         bool _supported = false;
         std::uint64_t _provider_id = 0u;
         std::string _provider_version;
@@ -147,25 +183,43 @@ namespace Ailu::RHI::DX12
             return true;
         Shutdown();
         _impl->_error.clear();
+        _impl->_availability_reason = "Initializing FSR";
 
 #if !AILU_WITH_FSR
         (void) native_device;
+        _impl->_availability_reason = "Disabled in this build";
         _impl->_error = "FSR support is disabled at build time.";
         LOG_WARNING("FSR: disabled at build time.");
         return false;
 #else
+#if defined(_DEBUG)
+        _impl->_diagnostics = std::getenv("AILU_FSR_DISPATCH_DIAGNOSTICS") != nullptr;
+        if (const char *disabled = std::getenv("AILU_FSR_DISABLE"); disabled != nullptr && std::string_view(disabled) == "1")
+        {
+            _impl->_availability_reason = "Disabled by runtime request";
+            _impl->_error = "FSR disabled by runtime request.";
+            LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
+            return false;
+        }
+#endif
         if (native_device == nullptr)
         {
+            _impl->_availability_reason = "DX12 device unavailable";
             _impl->_error = "DX12 device is null.";
             LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
             return false;
         }
+        _impl->_cleanup_failed = false;
         _impl->_device = static_cast<ID3D12Device*>(native_device);
+        Microsoft::WRL::ComPtr<IDXGIFactory4> memory_factory;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&memory_factory))))
+            memory_factory->EnumAdapterByLuid(_impl->_device->GetAdapterLuid(), IID_PPV_ARGS(&_impl->_adapter));
 
         HMODULE engine_module = nullptr;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                 reinterpret_cast<LPCWSTR>(&FsrRuntimeModuleAnchor), &engine_module))
         {
+            _impl->_availability_reason = "FSR module path unavailable";
             _impl->_error = std::format("failed to locate the Engine module (error={}).", GetLastError());
             LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
             Shutdown();
@@ -176,6 +230,7 @@ namespace Ailu::RHI::DX12
         const DWORD module_path_length = GetModuleFileNameW(engine_module, module_path, _countof(module_path));
         if (module_path_length == 0u || module_path_length >= _countof(module_path))
         {
+            _impl->_availability_reason = "FSR module path unavailable";
             _impl->_error = std::format("failed to resolve the Engine module path (error={}).", GetLastError());
             LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
             Shutdown();
@@ -187,6 +242,7 @@ namespace Ailu::RHI::DX12
         const std::filesystem::path upscaler_path = runtime_dir / kUpscalerDllName;
         if (!std::filesystem::exists(loader_path) || !std::filesystem::exists(upscaler_path))
         {
+            _impl->_availability_reason = !std::filesystem::exists(loader_path) ? "Missing FSR loader DLL" : "Missing FSR upscaler DLL";
             _impl->_error = std::format("SDK 2.3.0 runtime is incomplete in {}.", runtime_dir.string());
             LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
             Shutdown();
@@ -194,12 +250,14 @@ namespace Ailu::RHI::DX12
         }
         if (!VerifySignature(loader_path) || !VerifySignature(upscaler_path))
         {
+            _impl->_availability_reason = "SDK signature invalid";
             _impl->_error = std::format("Authenticode verification failed for the SDK DLLs in {}.", runtime_dir.string());
             LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
             Shutdown();
             return false;
         }
 
+        _impl->_availability_reason = "FSR SDK loading failed";
         _impl->_directory_cookie = AddDllDirectory(runtime_dir.c_str());
         if (_impl->_directory_cookie == nullptr)
         {
@@ -228,6 +286,7 @@ namespace Ailu::RHI::DX12
             return false;
         }
 
+        _impl->_availability_reason = "SDK exports missing";
         auto load_function = [this](const char* name, auto& function)
         {
             function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(
@@ -246,6 +305,7 @@ namespace Ailu::RHI::DX12
             return false;
         }
 
+        _impl->_availability_reason = "FSR provider query failed";
         ffxQueryDescGetVersions version_query{};
         version_query.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
         version_query.header.pNext = nullptr;
@@ -284,14 +344,20 @@ namespace Ailu::RHI::DX12
             _impl->_provider_version = version_names[i];
             break;
         }
+#if defined(_DEBUG)
+        if (const char *no_provider = std::getenv("AILU_FSR_INJECT_NO_PROVIDER");
+            no_provider != nullptr && std::string_view(no_provider) == "1") _impl->_provider_id = 0u;
+#endif
         if (_impl->_provider_id == 0u)
         {
+            _impl->_availability_reason = "FSR 3.1.5 not supported";
             _impl->_error = "the DX12 device does not expose the FSR 3.1.5 upscaler provider.";
             LOG_WARNING("FSR: unavailable ({}).", _impl->_error);
             Shutdown();
             return false;
         }
 
+        _impl->_availability_reason.clear();
         _impl->_supported = true;
         LOG_INFO("FSR: SDK 2.3.0 available at {}; loader file version {}, upscaler file version {}; provider '{}' (id={}) supported.",
                  runtime_dir.string(), FileVersion(loader_path), FileVersion(upscaler_path),
@@ -302,16 +368,22 @@ namespace Ailu::RHI::DX12
 
     void FsrRuntime::Shutdown()
     {
+        std::lock_guard lock(_impl->_mutex);
 #if AILU_WITH_FSR
         if (_impl->_destroy_context != nullptr)
         {
             for (auto& [camera_id, context] : _impl->_contexts)
             {
                 (void) camera_id;
-                _impl->_destroy_context(&context._context, nullptr);
+                _impl->DestroyContext(*context);
             }
             for (auto& context : _impl->_retired_contexts)
-                _impl->_destroy_context(&context, nullptr);
+            {
+                _impl->DestroyContext(*context);
+            }
+            if (_impl->_diagnostics)
+                LOG_INFO("FsrLifetime shutdown created={} destroyed={} active=0 retired=0 destroy_errors={}",
+                         _impl->_created, _impl->_destroyed, _impl->_destroy_errors);
         }
         _impl->_contexts.clear();
         _impl->_retired_contexts.clear();
@@ -330,6 +402,7 @@ namespace Ailu::RHI::DX12
             RemoveDllDirectory(_impl->_directory_cookie);
             _impl->_directory_cookie = nullptr;
         }
+        _impl->_adapter.Reset();
         _impl->_device.Reset();
         _impl->_create_context = nullptr;
         _impl->_destroy_context = nullptr;
@@ -342,7 +415,61 @@ namespace Ailu::RHI::DX12
         _impl->_provider_version.clear();
     }
 
-    bool FsrRuntime::IsSupported() const { return _impl->_supported; }
+    std::string FsrRuntime::GetAvailabilityReason() const
+    {
+        std::lock_guard lock(_impl->_mutex);
+#if AILU_WITH_FSR
+        if (_impl->_cleanup_failed) return "Context cleanup failed";
+#endif
+        return _impl->_availability_reason;
+    }
+
+    void FsrRuntime::Collect(std::uint64_t completed_fence, std::uint64_t frame_index)
+    {
+#if AILU_WITH_FSR
+        if (completed_fence == std::numeric_limits<std::uint64_t>::max()) return; // Device removal is not completion.
+        std::lock_guard lock(_impl->_mutex);
+        constexpr std::uint64_t kIdleFrames = 120u;
+        for (auto it = _impl->_contexts.begin(); it != _impl->_contexts.end();)
+        {
+            if (frame_index > it->second->_last_frame && frame_index - it->second->_last_frame > kIdleFrames)
+            {
+                _impl->_retired_contexts.push_back(it->second);
+                it = _impl->_contexts.erase(it);
+            }
+            else ++it;
+        }
+        std::erase_if(_impl->_retired_contexts, [&](const auto &context)
+        {
+            // Every unsubmitted recording holds a callback lease. Only actual queue submission publishes its fence.
+            if (context->_destroy_failed || context.use_count() != 1 || context->_last_fence > completed_fence) return false;
+            if (!_impl->DestroyContext(*context)) return false;
+            if (_impl->_diagnostics)
+                LOG_INFO("FsrLifetime destroy serial={} last_fence={} completed={} created={} destroyed={}",
+                         context->_serial, context->_last_fence, completed_fence, _impl->_created, _impl->_destroyed);
+            return true;
+        });
+        if (_impl->_diagnostics && frame_index >= _impl->_last_statistics_frame + 120u)
+        {
+            _impl->_last_statistics_frame = frame_index;
+            LOG_INFO("FsrLifetime collect frame={} completed={} active={} retired={} created={} destroyed={} local_bytes={}",
+                     frame_index, completed_fence, _impl->_contexts.size(), _impl->_retired_contexts.size(),
+                     _impl->_created, _impl->_destroyed, _impl->LocalMemoryUsage());
+        }
+#else
+        (void) completed_fence; (void) frame_index;
+#endif
+    }
+
+    bool FsrRuntime::IsSupported() const
+    {
+        std::lock_guard lock(_impl->_mutex);
+#if AILU_WITH_FSR
+        return _impl->_supported && !_impl->_cleanup_failed;
+#else
+        return _impl->_supported;
+#endif
+    }
 
     const std::string& FsrRuntime::GetError() const { return _impl->_error; }
 
@@ -362,7 +489,8 @@ namespace Ailu::RHI::DX12
         (void) render_height;
         return false;
 #else
-        if (!_impl->_supported || output_width == 0u || output_height == 0u)
+        std::lock_guard lock(_impl->_mutex);
+        if (!_impl->_supported || _impl->_cleanup_failed || output_width == 0u || output_height == 0u)
             return false;
         ffxQueryDescUpscaleGetRenderResolutionFromQualityMode query{};
         query.header.type = FFX_API_QUERY_DESC_TYPE_UPSCALE_GETRENDERRESOLUTIONFROMQUALITYMODE;
@@ -378,33 +506,45 @@ namespace Ailu::RHI::DX12
 #endif
     }
 
-    bool FsrRuntime::Evaluate(void* command_list, void* color, void* depth, void* motion_vectors, void* output,
+    FsrRuntime::EvaluationResult FsrRuntime::Evaluate(void* command_list, void* color, void* depth, void* motion_vectors, void* output,
                               std::uint64_t camera_id, std::uint64_t reset_revision,
                               std::uint32_t render_width, std::uint32_t render_height,
                               std::uint32_t output_width, std::uint32_t output_height,
                               float jitter_x, float jitter_y, float frame_time_ms,
-                              float camera_near, float camera_far, float camera_fov_vertical, float pre_exposure)
+                              float camera_near, float camera_far, float camera_fov_vertical, float pre_exposure, std::uint64_t frame_index)
     {
+        EvaluationResult result;
 #if !AILU_WITH_FSR
         (void) command_list; (void) color; (void) depth; (void) motion_vectors; (void) output;
         (void) camera_id; (void) reset_revision; (void) render_width; (void) render_height;
         (void) output_width; (void) output_height; (void) jitter_x; (void) jitter_y; (void) pre_exposure;
-        (void) frame_time_ms; (void) camera_near; (void) camera_far; (void) camera_fov_vertical;
-        return false;
+        (void) frame_index; (void) frame_time_ms; (void) camera_near; (void) camera_far; (void) camera_fov_vertical;
+        return result;
 #else
+        std::lock_guard lock(_impl->_mutex);
+        if (_impl->_cleanup_failed)
+        {
+            result._error = "Context cleanup failed";
+            return result;
+        }
+        result._error = "Invalid FSR input resources";
         if (!_impl->_supported || command_list == nullptr || color == nullptr || depth == nullptr ||
             motion_vectors == nullptr || output == nullptr || render_width == 0u || render_height == 0u ||
             output_width == 0u || output_height == 0u)
-            return false;
+            return result;
 
-        auto& context = _impl->_contexts[camera_id];
-        const bool resize = context._render_width != render_width || context._render_height != render_height ||
-                            context._output_width != output_width || context._output_height != output_height;
-        if (resize && context._context != nullptr)
+        auto& slot = _impl->_contexts[camera_id];
+        const bool resize = slot != nullptr && (slot->_render_width != render_width || slot->_render_height != render_height ||
+                            slot->_output_width != output_width || slot->_output_height != output_height);
+        if (resize)
         {
-            _impl->_retired_contexts.push_back(context._context);
-            context = {};
+            _impl->_retired_contexts.push_back(slot);
+            slot.reset();
         }
+        if (slot == nullptr) slot = std::make_shared<Impl::UpscaleContext>();
+        const auto lease = slot;
+        auto &context = *lease;
+        context._last_frame = frame_index;
         if (context._context == nullptr)
         {
             ffxCreateContextDescUpscale upscale{};
@@ -431,20 +571,42 @@ namespace Ailu::RHI::DX12
             upscale.header.pNext = &backend.header;
             backend.header.pNext = &version_override.header;
             version_override.header.pNext = &version.header;
-            const auto create_result = _impl->_create_context(&context._context, &upscale.header, nullptr);
+            ffxReturnCode_t create_result;
+#if defined(_DEBUG)
+            if (const char *inject = std::getenv("AILU_FSR_INJECT_CREATE_FAILURE"); inject != nullptr && std::string_view(inject) == "1")
+                create_result = FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+            else
+#endif
+                create_result = _impl->_create_context(&context._context, &upscale.header, nullptr);
             if (create_result != FFX_API_RETURN_OK)
             {
+                if (context._context != nullptr)
+                {
+                    context._serial = ++_impl->_created;
+                    _impl->_retired_contexts.push_back(lease);
+                }
                 _impl->_contexts.erase(camera_id);
+                result._error = std::format("Context creation failed ({})", ReturnCodeName(create_result));
                 LOG_WARNING("FSR: context creation failed for camera {} ({}).", camera_id,
                             ReturnCodeName(create_result));
-                return false;
+                return result;
             }
+            context._serial = ++_impl->_created;
+            if (_impl->_diagnostics)
+                LOG_INFO("FsrLifetime create serial={} camera={} frame={} render={}x{} output={}x{} active={} retired={}",
+                         context._serial, camera_id, frame_index, render_width, render_height, output_width, output_height,
+                         _impl->_contexts.size(), _impl->_retired_contexts.size());
             context._render_width = render_width;
             context._render_height = render_height;
             context._output_width = output_width;
             context._output_height = output_height;
         }
 
+        result._on_submitted = [this, lease](std::uint64_t fence)
+        {
+            std::lock_guard submitted_lock(_impl->_mutex);
+            lease->_last_fence = std::max(lease->_last_fence, fence);
+        };
         ffxDispatchDescUpscale dispatch{};
         dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
         dispatch.commandList = command_list;
@@ -486,12 +648,15 @@ namespace Ailu::RHI::DX12
 #endif
         if (dispatch_result != FFX_API_RETURN_OK)
         {
+            result._error = std::format("Dispatch failed ({})", ReturnCodeName(dispatch_result));
             LOG_WARNING("FSR: dispatch failed for camera {} ({}).", camera_id, ReturnCodeName(dispatch_result));
-            return false;
+            return result;
         }
         context._has_dispatched = true;
         context._reset_revision = reset_revision;
-        return true;
+        result._success = true;
+        result._error.clear();
+        return result;
 #endif
     }
 }

@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ailu:benchmark:1",
+  "description": "Per-repeat JSON artifacts and logical typed CSV frame rows; filename selects the corresponding $defs entry.",
+  "$defs": {
+    "run": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "run_id",
+        "repeat_id",
+        "case",
+        "git_sha",
+        "dirty",
+        "build",
+        "hardware",
+        "workload",
+        "collection",
+        "launch",
+        "warmup_frames",
+        "sample_frames",
+        "statistics_enabled"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "repeat_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "case": {
+          "type": "object",
+          "required": [
+            "id",
+            "version",
+            "adapter",
+            "configuration"
+          ]
+        },
+        "git_sha": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": "array"
+        },
+        "build": {
+          "type": "object",
+          "required": [
+            "configuration",
+            "compiler",
+            "sdk",
+            "engine_sha256",
+            "executable_sha256",
+            "flags"
+          ]
+        },
+        "hardware": {
+          "type": "object",
+          "required": [
+            "environment",
+            "gpu_luid"
+          ]
+        },
+        "collection": {
+          "type": "object"
+        },
+        "warmup_frames": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sample_frames": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "statistics_enabled": {
+          "type": "boolean"
+        },
+        "launch": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "PASS",
+                "FAIL",
+                "INVALID",
+                "BLOCKED",
+                "SKIPPED"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "required": [
+        "frame_id",
+        "source_frame_id",
+        "source_frame_kind",
+        "stage",
+        "valid",
+        "invalid_reason"
+      ],
+      "properties": {
+        "frame_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "source_frame_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "engine_frame_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "gpu_frame_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "submit_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "completed_fence": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "source_frame_kind": {
+          "enum": [
+            "engine",
+            "validation_probe",
+            "cpu_micro_iteration",
+            "gpu_workload_iteration"
+          ]
+        },
+        "stage": {
+          "enum": [
+            "warmup",
+            "sample"
+          ]
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "invalid_reason": {
+          "type": "string"
+        },
+        "query_completed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "status",
+        "percentile_method",
+        "metrics",
+        "sample_count",
+        "invalid_count",
+        "golden"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INVALID",
+            "BLOCKED",
+            "SKIPPED"
+          ]
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "status",
+        "failures",
+        "row_count",
+        "invalid_count"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INVALID",
+            "BLOCKED",
+            "SKIPPED"
+          ]
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "metric": {
+      "type": "object",
+      "required": [
+        "count",
+        "invalid_count",
+        "unavailable_count",
+        "missing_count",
+        "unit",
+        "scope",
+        "source",
+        "availability",
+        "mean",
+        "min",
+        "max",
+        "p50",
+        "p95",
+        "p99"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "invalid_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unavailable_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mean": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p50": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p95": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p99": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "ms",
+            "bytes",
+            "count"
+          ]
+        },
+        "scope": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "unavailable"
+          ]
+        },
+        "unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,9 @@
 #include "Ailu.h"
 #include "Automation/AutomationBatchReport.h"
 #include "Automation/AutomationBatchRunner.h"
+#include "Automation/BenchmarkFrameCapture.h"
+#include "../../Test/E2eFrameCapture.h"
+#include "Common/CameraControllers.h"
 #include "EditorApp.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
@@ -9,9 +12,12 @@
 #include "UI/UIRenderer.h"
 #if defined(_DEBUG)
 #include "RHI/DX12/D3DValidationFrame.h"
-#include "Render/ImageCapture/ImageCaptureService.h"
-#include "Render/RenderPipeline.h"
 #endif
+#include "Render/ImageCapture/ImageCaptureService.h"
+#include "Render/CommandBuffer.h"
+#include "Render/GraphicsContext.h"
+#include "Render/RenderPipeline.h"
+#include "Render/RenderingStates.h"
 
 #include <shellapi.h>
 #include <algorithm>
@@ -45,7 +51,6 @@ namespace
         WString _output_path;
     };
 
-#if defined(_DEBUG)
     bool CaptureRhiProfileScene(const std::filesystem::path &profile_path)
     {
         // SceneView::Update displays exactly this target. Capture after CPU/GPU metrics have stopped.
@@ -85,7 +90,6 @@ namespace
             << ",\"width\":" << target->Width() << ",\"height\":" << target->Height() << ",\"capture_outside_samples\":true}\n";
         return true;
     }
-#endif
 
     void LogEditorStartupError(const std::wstring &message,
                                const std::source_location &location = std::source_location::current())
@@ -378,6 +382,9 @@ int WINAPI WinMain(
     bool expect_smoke_autoload = false;
     u32 exit_after_frames = 0;
     std::optional<ProfileCaptureOptions> profile_capture;
+    std::optional<ProfileCaptureOptions> benchmark_capture;
+    std::optional<ProfileCaptureOptions> e2e_capture;
+    bool e2e_dynamic = false;
     bool rhi_baseline = false, rhi_statistics = true;
     bool is_batch = false;
     bool list_tests = false;
@@ -477,7 +484,8 @@ int WINAPI WinMain(
                     throw std::invalid_argument("Invalid render size");
                 continue;
             }
-            if (argument == L"--profile-capture")
+            if (argument == L"--e2e-dynamic") { e2e_dynamic = true; continue; }
+            if (argument == L"--profile-capture" || argument == L"--benchmark-frame-capture" || argument == L"--e2e-capture")
             {
                 if (argument_index + 3 >= context._arguments.size())
                     throw std::invalid_argument("Missing profile-capture option values");
@@ -492,11 +500,13 @@ int WINAPI WinMain(
                 ProfileCaptureOptions options;
                 options._warmup_frames = parse_frame_count(context._arguments[argument_index + 1], 0, 100000);
                 options._sample_frames = parse_frame_count(context._arguments[argument_index + 2], 1,
-                                                           Profiler::kMaxCacheDataNum);
+                    argument == L"--profile-capture" ? Profiler::kMaxCacheDataNum : 100000u);
                 options._output_path = std::filesystem::absolute(context._arguments[argument_index + 3])
                                            .lexically_normal().wstring();
                 argument_index += 3;
-                profile_capture = std::move(options);
+                if (argument == L"--profile-capture") profile_capture = std::move(options);
+                else if (argument == L"--e2e-capture") e2e_capture = std::move(options);
+                else benchmark_capture = std::move(options);
                 continue;
             }
             if (argument == L"--plugin-smoke" || argument == L"--plugin-smoke-autoload"
@@ -524,6 +534,11 @@ int WINAPI WinMain(
         }
         if (profile_capture && exit_after_frames != 0)
             throw std::invalid_argument("profile-capture cannot be combined with exit-after-frames");
+        if (benchmark_capture && (profile_capture || exit_after_frames != 0 || is_batch || !smoke_plugin_path.empty() || rhi_baseline))
+            throw std::invalid_argument("benchmark-frame-capture cannot be combined with other capture/lifecycle modes");
+        if (e2e_capture && (benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty() || rhi_baseline))
+            throw std::invalid_argument("e2e-capture cannot be combined with other lifecycle modes");
+        if (e2e_dynamic && !e2e_capture) throw std::invalid_argument("e2e-dynamic requires e2e-capture");
         if (rhi_baseline && !profile_capture)
             throw std::invalid_argument("rhi-baseline requires profile-capture");
         if (list_tests && run_tests)
@@ -572,6 +587,7 @@ int WINAPI WinMain(
         return 1;
     }
     Editor::EditorApp app;
+    if (e2e_capture) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
     const auto initialize_started = std::chrono::steady_clock::now();
     if (app.Initialize(context) != 0)
     {
@@ -627,6 +643,52 @@ int WINAPI WinMain(
     }
     Delegate<>::Handle exit_handle = Delegate<>::kInvalidHandle;
     Delegate<>::Handle profile_capture_handle = Delegate<>::kInvalidHandle;
+    Delegate<>::Handle benchmark_handle = Delegate<>::kInvalidHandle;
+    Scope<Editor::BenchmarkFrameCapture> benchmark_frames;
+    Scope<Tests::E2eFrameCapture> e2e_frames;
+    if (e2e_capture)
+    {
+        Tests::E2eFrameCapture::AwaitForeground(app, std::filesystem::path(e2e_capture->_output_path).parent_path() / "ready.json");
+        auto &controller = app.GetSceneCameraController();
+        controller.SnapTo(app.GetEditorConfig()._position, app.GetEditorConfig()._rotation);
+        controller._lerp_speed_multifactor = 0;
+        controller._is_receive_input = false;
+        e2e_frames = MakeScope<Tests::E2eFrameCapture>(app, e2e_capture->_warmup_frames, e2e_capture->_sample_frames,
+            [&](u32 frame)
+            {
+                const auto &config = app.GetEditorConfig();
+                auto position = config._position;
+                if (e2e_dynamic) position.x += std::sin(static_cast<float>(frame % 120) * 6.28318530718f / 120.0f);
+                controller.SnapTo(position, config._rotation);
+            });
+    }
+    struct BenchmarkCallbackGuard
+    {
+        Application &_app;
+        Delegate<>::Handle &_handle;
+        ~BenchmarkCallbackGuard() { if (_handle != Delegate<>::kInvalidHandle) _app._before_update.Unsubscribe(_handle); }
+    } benchmark_guard{app, benchmark_handle};
+    if (benchmark_capture)
+    {
+        if (app._is_multi_thread_rendering.load())
+            throw std::invalid_argument("benchmark-frame-capture requires serialized rendering");
+        // A static benchmark camera must not drift through dt-dependent floating-point interpolation.
+        auto &camera_controller = app.GetSceneCameraController();
+        const auto &editor_config = app.GetEditorConfig();
+        camera_controller.SnapTo(editor_config._position, editor_config._rotation);
+        camera_controller._lerp_speed_multifactor = 0.0f;
+        camera_controller._is_receive_input = false;
+        benchmark_frames = MakeScope<Editor::BenchmarkFrameCapture>(benchmark_capture->_warmup_frames, benchmark_capture->_sample_frames);
+        benchmark_handle = app._before_update.Subscribe([&]
+        {
+            const auto &stats = Render::RenderingStates::DisplayData();
+            auto *pipeline = Render::RenderPipeline::Instance();
+            auto *target = pipeline ? pipeline->GetTarget(0u) : nullptr;
+            if (benchmark_frames->Observe(app.GetFrameCount(), stats.DrawCall, stats.SceneDrawCount,
+                                          target ? target->Width() : 0u, target ? target->Height() : 0u))
+                PostMessageW(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), WM_CLOSE, 0, 0);
+        });
+    }
     Delegate<>::Handle rhi_begin_handle = Delegate<>::kInvalidHandle, rhi_end_handle = Delegate<>::kInvalidHandle;
 #if defined(_DEBUG)
     Scope<RHI::DX12::D3DValidationFrame> rhi_capture;
@@ -737,6 +799,13 @@ int WINAPI WinMain(
     }
 
     app.Tick(16.6f);
+    const bool e2e_passed = !e2e_capture || (e2e_frames->Write(e2e_capture->_output_path) &&
+        Tests::E2eFrameCapture::CaptureScene(std::filesystem::path(e2e_capture->_output_path).parent_path() / "golden"));
+    e2e_frames.reset();
+    app._before_update.Unsubscribe(benchmark_handle);
+    benchmark_handle = Delegate<>::kInvalidHandle;
+    const bool benchmark_passed = !benchmark_capture ||
+        (benchmark_frames->Write(benchmark_capture->_output_path) && CaptureRhiProfileScene(benchmark_capture->_output_path));
     app._before_update.Unsubscribe(exit_handle);
     app._after_update.Unsubscribe(profile_capture_handle);
     app._before_update.Unsubscribe(rhi_begin_handle);
@@ -779,6 +848,8 @@ int WINAPI WinMain(
     }
     if (profile_capture && !profile_capture_passed)
         return 1;
+    if (!benchmark_passed) return 1;
+    if (!e2e_passed) return 1;
     if (is_batch)
         return batch_exit_code;
     if (exit_after_frames != 0)

@@ -129,6 +129,9 @@ namespace Ailu
             int Initialize(ApplicationInitContext init_ctx);
             void Finalize() final;
             void Tick(f32 delta_time) final;
+            // Startup-only override; DockManager retains this path for its load/save lifetime.
+            void SetStartupDockLayoutPath(const WString &path) { _startup_dock_layout_path = path; }
+            const WString &StartupDockLayoutPath() const { return _startup_dock_layout_path; }
             FirstPersonCameraController &GetSceneCameraController() { return *_camera_controller; }
             Camera *GetSceneCamera() { return _p_scene_camera; }
             EditorAutomationService *GetAutomationService() { return _automation_service.get(); }
@@ -164,6 +167,7 @@ namespace Ailu
             Camera *_p_scene_camera;
             String _opened_scene_path;
             EditorConfig _editor_config;
+            WString _startup_dock_layout_path;
             Scope<FirstPersonCameraController> _camera_controller;
             FileWatchService _file_watch_service;
             Vector<std::filesystem::path> _watched_theme_paths;

@@ -4,9 +4,11 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$DriverFile = 'FsrDepthEditorAcceptance.mjs',
     [ValidateSet('None', 'PIX', 'RenderDoc')][string]$CaptureBackend = 'None',
-    [ValidateSet('Normal', 'MissingRuntime', 'DispatchFailure')][string]$Scenario = 'Normal',
+    [ValidateSet('Normal', 'MissingRuntime', 'DispatchFailure', 'TaaBaseline', 'MissingLoader', 'MissingUpscaler', 'RuntimeDisabled', 'NoProvider', 'CreateFailure')][string]$Scenario = 'Normal',
     [switch]$GpuValidation,
-    [ValidateSet('Normal', 'AlphaTest', 'NoDepthOnly', 'NoDepthOnlyConservative', 'NoDepthOnlyLinear')][string]$MaterialFixture = 'Normal'
+    [switch]$ThreadedRendering,
+    [switch]$LinkRuntimeDlls,
+    [ValidateSet('Normal', 'AlphaTest', 'NoDepthOnly', 'NoDepthOnlyConservative', 'NoDepthOnlyLinear', 'WaterGrass')][string]$MaterialFixture = 'Normal'
 )
 $ErrorActionPreference = 'Stop'
 $repo_path = Split-Path -Parent $PSScriptRoot
@@ -19,11 +21,33 @@ $runtime_path = Join-Path $output_path 'runtime'
 $project_path = Join-Path $output_path 'project'
 New-Item -ItemType Directory -Path $runtime_path, $project_path | Out-Null
 Copy-Item -LiteralPath $editor_path -Destination (Join-Path $runtime_path 'Editor.exe')
-Get-ChildItem -LiteralPath (Split-Path -Parent $editor_path) -File -Filter '*.dll' | Copy-Item -Destination $runtime_path
-foreach ($name in @('FSR', 'Streamline', 'cache')) {
+# Only sealed, immutable DLLs on the artifact volume may share storage; caches/configuration stay private.
+$package_path = Split-Path -Parent $editor_path
+$sealed_package = $LinkRuntimeDlls -or $package_path -eq 'F:\AiluEngine\TestArtifacts\fsr_m2_acceptance_20261104\sealed-runtime-final'
+function CopyRuntimeDll([string]$source, [string]$destination) {
+    if ($sealed_package) { New-Item -ItemType HardLink -Path $destination -Target $source | Out-Null }
+    else { Copy-Item -LiteralPath $source -Destination $destination }
+}
+Get-ChildItem -LiteralPath $package_path -File -Filter '*.dll' | ForEach-Object {
+    CopyRuntimeDll $_.FullName (Join-Path $runtime_path $_.Name)
+}
+# Shader/PSO caches are generated privately; no unrelated historical cache is seeded into a fresh acceptance run.
+foreach ($name in @('FSR', 'Streamline')) {
     if ($name -eq 'FSR' -and $Scenario -eq 'MissingRuntime') { continue }
-    $source_path = Join-Path (Split-Path -Parent $editor_path) $name
-    if (Test-Path -LiteralPath $source_path) { Copy-Item -LiteralPath $source_path -Destination $runtime_path -Recurse }
+    $source_path = Join-Path $package_path $name
+    if (-not (Test-Path -LiteralPath $source_path)) { continue }
+    $destination_root = Join-Path $runtime_path $name
+    New-Item -ItemType Directory -Path $destination_root | Out-Null
+    foreach ($item in (Get-ChildItem -LiteralPath $source_path -Recurse)) {
+        $destination = Join-Path $destination_root ([IO.Path]::GetRelativePath($source_path, $item.FullName))
+        if ($item.PSIsContainer) { New-Item -ItemType Directory -Path $destination -Force | Out-Null }
+        elseif ($item.Extension -eq '.dll') { CopyRuntimeDll $item.FullName $destination }
+        else { Copy-Item -LiteralPath $item.FullName -Destination $destination }
+    }
+}
+if ($Scenario -in @('MissingLoader', 'MissingUpscaler')) {
+    $dll = if ($Scenario -eq 'MissingLoader') { 'amd_fidelityfx_loader_dx12.dll' } else { 'amd_fidelityfx_upscaler_dx12.dll' }
+    Remove-Item -LiteralPath (Join-Path $runtime_path ('FSR/' + $dll))
 }
 foreach ($name in @('Assets', 'Library')) {
     Copy-Item -LiteralPath (Join-Path $fixture_path $name) -Destination $project_path -Recurse
@@ -33,11 +57,18 @@ Copy-Item -LiteralPath (Join-Path $repo_path 'Engine\Res') -Destination (Join-Pa
 New-Item -ItemType Directory -Path (Join-Path $project_path 'Engine\Inc\Render') | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo_path 'Engine\Inc\Render\ShaderInterop.h') -Destination (Join-Path $project_path 'Engine\Inc\Render')
 if ($MaterialFixture -ne 'Normal') {
-    & py -B (Join-Path $PSScriptRoot 'PrepareFsrM2MaterialFixture.py') $project_path $MaterialFixture
+    if ($MaterialFixture -eq 'WaterGrass') {
+        & py -B (Join-Path $PSScriptRoot 'PrepareFsrM3Fixture.py') WaterGrass $fixture_path $project_path
+    } else { & py -B (Join-Path $PSScriptRoot 'PrepareFsrM2MaterialFixture.py') $project_path $MaterialFixture }
     if ($LASTEXITCODE -ne 0) { throw 'Material fixture preparation failed.' }
 }
 foreach ($name in @('dxcompiler.dll', 'dxil.dll')) {
-    Copy-Item -LiteralPath (Join-Path $repo_path ('Engine\Ext\Packages\dxc\bin\x64\' + $name)) -Destination $runtime_path -Force
+    $source_path = Join-Path $repo_path ('Engine\Ext\Packages\dxc\bin\x64\' + $name)
+    $destination = Join-Path $runtime_path $name
+    if ((Test-Path -LiteralPath $destination) -and (Get-FileHash -LiteralPath $destination).Hash -eq (Get-FileHash -LiteralPath $source_path).Hash) { continue }
+    # Unlink a prior package DLL before replacing it, so the sealed source can never be overwritten through a hard link.
+    if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination }
+    Copy-Item -LiteralPath $source_path -Destination $destination
 }
 $scene_uri = 'project://Scenes/Baseline3D.almap'
 $fixture_scene_path = Join-Path $project_path 'Assets\Scenes\Baseline3D.almap'
@@ -53,8 +84,8 @@ $project_config | Add-Member -NotePropertyName '_startup_scene' -NotePropertyVal
 $project_file = Join-Path $project_path 'FsrAcceptance.ailuproject'
 $project_config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $project_file -Encoding utf8
 $engine_config = Get-Content -LiteralPath (Join-Path $repo_path 'Editor\EngineConfig.json') -Raw | ConvertFrom-Json
-$engine_config.isMultiThreadRender = $false
-$engine_config.enable_graphics_job = $false
+$engine_config.isMultiThreadRender = [bool]$ThreadedRendering
+$engine_config.enable_graphics_job = [bool]$ThreadedRendering
 $engine_config._enable_d3d12_debug_layer = $true
 $engine_config._enable_rdc = $CaptureBackend -eq 'RenderDoc'
 $engine_config._enable_pix = $CaptureBackend -eq 'PIX'
@@ -70,10 +101,10 @@ $exit_code = -1
 $forced_termination = $false
 $close_requested = $false
 $environment_names = @('AILU_D3D12_VALIDATION_REPORT', 'AILU_D3D12_GBV', 'AILU_FSR_INJECT_DISPATCH_FAILURE', 'AILU_FSR_DISPATCH_DIAGNOSTICS',
-    'AILU_ACCEPTANCE_RPC_TIMEOUT_MS', 'AILU_ACCEPTANCE_CAPTURE_TIMEOUT_MS')
+    'AILU_ACCEPTANCE_RPC_TIMEOUT_MS', 'AILU_ACCEPTANCE_CAPTURE_TIMEOUT_MS', 'AILU_FSR_DISABLE', 'AILU_FSR_INJECT_NO_PROVIDER', 'AILU_FSR_INJECT_CREATE_FAILURE')
 $original_environment = @{}
 foreach ($name in $environment_names) { $original_environment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
-@{Scenario=$Scenario; GpuValidation=[bool]$GpuValidation; CaptureBackend=$CaptureBackend; MaterialFixture=$MaterialFixture} |
+@{Scenario=$Scenario; GpuValidation=[bool]$GpuValidation; CaptureBackend=$CaptureBackend; MaterialFixture=$MaterialFixture; CacheSeeding=$false; ThreadedRendering=[bool]$ThreadedRendering} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output_path 'acceptance-options.json') -Encoding utf8
 $protected_files = @('Editor\EngineConfig.json', 'Editor\EditorConfig.json', 'Editor\dock_layout.json',
     'Engine\Res\Materials\StandardPBR.alasset', 'FileAppender_log.txt', 'imgui.ini', 'render_graph.dot', 'render_graph_timeline.dot',
@@ -99,6 +130,9 @@ try {
     if ($CaptureBackend -eq 'None') { $env:AILU_D3D12_VALIDATION_REPORT = Join-Path $output_path 'native-validation.json' }
     if ($GpuValidation) { $env:AILU_D3D12_GBV = '1' }
     if ($Scenario -eq 'DispatchFailure') { $env:AILU_FSR_INJECT_DISPATCH_FAILURE = '1' }
+    if ($Scenario -eq 'RuntimeDisabled') { $env:AILU_FSR_DISABLE = '1' }
+    if ($Scenario -eq 'NoProvider') { $env:AILU_FSR_INJECT_NO_PROVIDER = '1' }
+    if ($Scenario -eq 'CreateFailure') { $env:AILU_FSR_INJECT_CREATE_FAILURE = '1' }
     $env:AILU_FSR_DISPATCH_DIAGNOSTICS = '1'
     $env:AILU_ACCEPTANCE_RPC_TIMEOUT_MS = '60000'
     $env:AILU_ACCEPTANCE_CAPTURE_TIMEOUT_MS = '240000'

@@ -820,8 +820,17 @@ namespace Ailu::RHI::DX12
         RecordingBatchGuard recording_guard{recorded_cmds, record_jobs};
         const auto wait_record_jobs = [&record_jobs]()
         {
+            if (record_jobs.empty()) return;
+            const auto wait_begin = std::chrono::steady_clock::now();
+            JobSystem::WaitStats wait_stats;
             for (const auto& job: record_jobs)
-                JobSystem::Get().Wait(job);
+                JobSystem::Get().Wait(job, wait_stats);
+            auto &stats = Render::RenderingStates::RenderData();
+            ++stats._record_join_count;
+            stats._record_wait_ms += std::chrono::duration<f32, std::milli>(std::chrono::steady_clock::now() - wait_begin).count();
+            stats._record_wait_help_ms += static_cast<f32>(wait_stats._help_time_ms);
+            stats._record_wait_help_job_count += wait_stats._help_job_count;
+            stats._record_wait_yield_count += wait_stats._yield_count;
             auto completed_jobs = std::move(record_jobs);
             record_jobs.clear();
             for (const auto& job: completed_jobs)
@@ -1415,6 +1424,7 @@ namespace Ailu::RHI::DX12
     }
     void D3DContext::CollectExternalGpuLifetimes(bool drain)
     {
+        _fsr_runtime.Collect(GetFenceValueGPU(), GetFrameCount());
         std::lock_guard lock(_external_gpu_lifetime_mutex);
         if (drain)
             for (auto &lifetime : _external_gpu_lifetimes) lifetime._stop();

@@ -1234,7 +1234,8 @@ namespace Ailu
                     }
                 }
             };
-            _dock_layout_path = EditorApp::GetEditorRootPath() + L"dock_layout.json";
+            const auto &startup_layout_path = EditorApp::GetEditor()->StartupDockLayoutPath();
+            _dock_layout_path = startup_layout_path.empty() ? EditorApp::GetEditorRootPath() + L"dock_layout.json" : startup_layout_path;
             JsonArchive ar;
             ar.Load(_dock_layout_path);
             for (auto p: DockNodeDataArray::StaticType()->GetProperties())

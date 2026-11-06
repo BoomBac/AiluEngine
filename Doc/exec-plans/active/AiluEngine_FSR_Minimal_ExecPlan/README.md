@@ -88,11 +88,11 @@
 
 ## Current Milestone
 
-**M2 SR Render Path**。M1 SDK Bootstrap 已完成；详见 `progress.md` 与 `m2-render-path.md`。
+**M3 UX & Robustness 正在执行**。M1、M2 完成，M2 为 PASS_WITH_BASELINE。详见 `progress.md` 与 `m2-render-path.md`。
 
 ## Progress
 
-总状态：M1 完成，M2 验收进行中。唯一进度真相为 `progress.md`，本文件不重复保存逐条完成进度。
+总状态：M1、M2 完成，M3 正在实现与验收。M2 保留已复现的非 FSR 基线问题。唯一进度真相为 `progress.md`，本文件不重复保存逐条完成进度。
 
 ## Decision Log
 
@@ -118,6 +118,8 @@
 
 ## Known Follow-ups
 
+- FSR-off TAA 的静止 gizmo 轮廓变化：同二进制 control RMS `2.83906` / P99 `3`，fault fallback `2.77630` / P99 `3`；不是 FSR 新增回归，独立 TAA/overlay 跟进。
+- 非 SR AA 下拉在外部 RPC 后未刷新、camera button 文本空白；本次只验收 SR selector/status，两主题全 UI 仍属后续。
 - 基础反射 Type registry 的进程期分配收尾：22 个 Type / 9,680 tracked bytes，FSR-off 也存在；generated Type 有独立静态 owner 和缓存借用指针，需独立生命周期方案。
 - FSR Reactive Mask/T&C Mask；透明粒子/水体 Motion Vector；Mip LOD Bias；sharpness 策略。
 - 质量升级至 FSR 4 或 FG，单独开计划；不在本包顺手接入。
@@ -126,7 +128,8 @@
 
 ## Outcomes
 
-M1 已通过，M2 已实现并有运行/捕获证据，尚未完成整体验收；具体交付与验证边界见 `progress.md`。
+M1 已通过；M2 COMPLETE / PASS_WITH_BASELINE：最终固定 binary pair 的 7 PASS、故障回退 PASS_WITH_BASELINE 与独立 TAA BASELINE 均已记录，M3 未启动。
+具体 SDK/二进制、构建、native input、capture/replay、图像与 InfoQueue/GBV 的独立证据及未验范围见 `progress.md`。
 
 ## Resume Protocol
 
