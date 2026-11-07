@@ -1,21 +1,16 @@
-#ifndef INSPECTOR_COMPONENTEDITORS_COLLIDERCOMPONENTEDITOR_H
-#define INSPECTOR_COMPONENTEDITORS_COLLIDERCOMPONENTEDITOR_H
-#include "Inspector/IComponentEditor.h"
-#include "Scene/Component.h"
+#pragma once
+#include "Inspector/MultiComponentEditor.h"
 
-namespace Ailu
+namespace Ailu::Editor
 {
-    namespace Editor
+    class ColliderComponentEditor final : public IComponentEditor
     {
-        class ColliderComponentEditor final : public IComponentEditor
-        {
-        public:
-            void Build(ComponentEditorContext &context) override;
-            bool NeedsRebuild(const ComponentEditorContext &context) const override;
-
-        private:
-            ECS::EColliderType _cached_type = ECS::EColliderType::kBox;
-        };
-    }// namespace Editor
-}// namespace Ailu
-#endif
+    public:
+        void Build(ComponentEditorContext &context) override;
+        void Refresh(ComponentEditorContext &context) override { _editor.Refresh(context); }
+        bool NeedsRebuild(const ComponentEditorContext &context) const override { return _editor.NeedsRebuild(context); }
+        bool SupportsMultiEdit() const override { return true; }
+    private:
+        MultiComponentEditor _editor;
+    };
+}

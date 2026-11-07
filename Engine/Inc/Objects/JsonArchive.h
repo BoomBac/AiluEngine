@@ -3,6 +3,8 @@
 #include <memory>
 #include <stack>
 #include <variant>
+#include <limits>
+#include <stdexcept>
 #include "Serialize.h"
 namespace Ailu
 {
@@ -147,7 +149,7 @@ namespace Ailu
             if constexpr (std::is_same_v<ValueType, u8> || std::is_same_v<ValueType, u16> ||
                           std::is_same_v<ValueType, u32> || std::is_same_v<ValueType, u64>)
             {
-                u64 value;
+                u64 value{};
                 *this >> value;
                 obj = static_cast<ValueType>(value);
                 return *this;
@@ -155,14 +157,14 @@ namespace Ailu
             else if constexpr (std::is_same_v<ValueType, i8> || std::is_same_v<ValueType, i16> ||
                                std::is_same_v<ValueType, i32> || std::is_same_v<ValueType, i64>)
             {
-                i64 value;
+                i64 value{};
                 *this >> value;
                 obj = static_cast<ValueType>(value);
                 return *this;
             }
             else if constexpr (std::is_same_v<ValueType, f32> || std::is_same_v<ValueType, f64>)
             {
-                f64 value;
+                f64 value{};
                 *this >> value;
                 obj = static_cast<ValueType>(value);
                 return *this;
@@ -218,49 +220,50 @@ namespace Ailu
 
         FArchive &operator>>(u8 &obj) final
         {
-            u64 tmp;
+            u64 tmp{};
             *this >> tmp;
             obj = static_cast<u8>(tmp);
             return *this;
         }
         FArchive &operator>>(u16 &obj) final
         {
-            u64 tmp;
+            u64 tmp{};
             *this >> tmp;
             obj = static_cast<u16>(tmp);
             return *this;
         }
         FArchive &operator>>(u32 &obj) final
         {
-            u64 tmp;
+            u64 tmp{};
             *this >> tmp;
+            if (tmp > std::numeric_limits<u32>::max()) throw std::out_of_range("JsonArchive u32 overflow at " + _cur_key);
             obj = static_cast<u32>(tmp);
             return *this;
         }
         FArchive &operator>>(i8 &obj) final
         {
-            i64 tmp;
+            i64 tmp{};
             *this >> tmp;
             obj = static_cast<i8>(tmp);
             return *this;
         }
         FArchive &operator>>(i16 &obj) final
         {
-            i64 tmp;
+            i64 tmp{};
             *this >> tmp;
             obj = static_cast<i16>(tmp);
             return *this;
         }
         FArchive &operator>>(i32 &obj) final
         {
-            i64 tmp;
+            i64 tmp{};
             *this >> tmp;
             obj = static_cast<i32>(tmp);
             return *this;
         }
         FArchive &operator>>(f32 &obj) final
         {
-            f64 tmp;
+            f64 tmp{};
             *this >> tmp;
             obj = static_cast<f32>(tmp);
             return *this;

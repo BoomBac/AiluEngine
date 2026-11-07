@@ -48,6 +48,7 @@ namespace Ailu
 {
     Application::Application() = default;
     Application::~Application() = default;
+    Physics3DRuntime *Application::GetPhysics3DRuntime() const { return _runtime ? _runtime->GetPhysics3DRuntime() : nullptr; }
 
     namespace
     {

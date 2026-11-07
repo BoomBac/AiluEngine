@@ -43,6 +43,7 @@ struct PSInput
 	float3 wnormal : NORMAL;
 };
 
+#define SUN_ANGULAR_RADIUS 0.53*PI/180.0
 
 float3 jodieReinhardTonemap(float3 c)
 {
@@ -52,19 +53,20 @@ float3 jodieReinhardTonemap(float3 c)
     return lerp(c / (l + 1.0), tc, tc);
 }
 
-float3 sunWithBloom(float3 rayDir, float3 sunDir) 
-{
-    const float sunSolidAngle = 0.53*PI/180.0;
-    const float minSunCosTheta = cos(sunSolidAngle);
+// float3 sunWithBloom(float3 rayDir, float3 sunDir) 
+// {
+//     const float sunSolidAngle = 0.53*PI/180.0;
+//     const float minSunCosTheta = cos(sunSolidAngle);
 
-    float cosTheta = dot(rayDir, sunDir);
-    if (cosTheta >= minSunCosTheta) return 1.0.xxx;
+//     float cosTheta = dot(rayDir, sunDir);
+//     if (cosTheta >= minSunCosTheta) return 1.0.xxx;
     
-    float offset = minSunCosTheta - cosTheta;
-    float gaussianBloom = exp(-offset*50000.0)*0.5;
-    float invBloom = 1.0/(0.02 + offset*300.0)*0.01;
-    return (gaussianBloom+invBloom).xxx * (smoothstep(0,20,_MainlightColor)+0.2.xxx)*4;
-}
+//     float offset = minSunCosTheta - cosTheta;
+//     float gaussianBloom = exp(-offset*50000.0)*0.5;
+//     float invBloom = 1.0/(0.02 + offset*300.0)*0.01;
+//     return (gaussianBloom+invBloom).xxx * (smoothstep(0,20,_MainlightColor)+0.2.xxx)*4;
+// }
+
 
 const static int numScatteringSteps = 16;
 float3 raymarchScattering(float3 pos,float3 rayDir,float3 sunDir,float tMax,float numSteps) 
@@ -130,13 +132,33 @@ PerMaterialCBufferEnd
 #define GROUND_COLOR float3(1,1,1)
 #define SKY_COLOR float3(0.05,0.14,0.42)
 
-float CalculateSunHalo(float3 view_dir, float3 sun_dir)
+float EvaluateSunDiskCoverage(float3 view_dir, float3 sun_dir, float angular_radius_rad)
+{
+    float cos_theta = clamp(dot(normalize(view_dir), normalize(sun_dir)), -1.0, 1.0);
+    float cos_radius = cos(angular_radius_rad);
+    float edge_width = max(fwidth(cos_theta), 1e-6);
+    return smoothstep(cos_radius - 0.5 * edge_width, cos_radius + 0.5 * edge_width, cos_theta);
+}
+
+float3 EvaluateSunDisk(float3 view_dir, float3 sun_dir, float3 camera_position_mm, float angular_radius_rad, float3 sun_radiance)
+{
+    float coverage = EvaluateSunDiskCoverage(view_dir, sun_dir, angular_radius_rad);
+    if (coverage <= 0.0) 
+        return 0.0.xxx;
+    if (rayIntersectSphere(camera_position_mm, view_dir, groundRadiusMM) > 0.0) 
+        return 0.0.xxx;
+
+    float3 transmittance = getValFromTLUT(tLUTRes, camera_position_mm, sun_dir);
+    return coverage * sun_radiance * transmittance;
+}
+
+float EvaluateArtisticAureole(float3 view_dir, float3 sun_dir)
 {
     float cos_theta = clamp(dot(normalize(view_dir), normalize(sun_dir)), -1.0, 1.0);
     float theta = acos(cos_theta);
 
-    float inner_halo = exp(-pow(theta / radians(0.6), 2.0));
-    float outer_halo = exp(-theta / radians(8.5));
+    float inner_halo = exp(-pow(theta / radians(0.2), 2.0));
+    float outer_halo = exp(-theta / radians(2.5));
 
     return 0.5 * inner_halo + 0.08 * outer_halo;
 }
@@ -152,23 +174,11 @@ float4 PSMain(PSInput input) : SV_TARGET
     rayDir = float3(rotation_cos * rayDir.x - rotation_sin * rayDir.z, rayDir.y,
                     rotation_sin * rayDir.x + rotation_cos * rayDir.z);
     
-    //return CalculateSunHalo(rayDir, sunDir).xxxx;
     float3 lum = getValFromSkyLUT(rayDir, sunDir);
     //return lum.rgbb;
 
-    // Bloom should be added at the end, but this is subtle and works well.
-    float3 sunLum = sunWithBloom(rayDir, sunDir);
-    // Use smoothstep to limit the effect, so it drops off to actual zero.
-    //sunLum = smoothstep(0.02, 1.0, sunLum);
-    if (length(sunLum) > 0.0) {
-        if (rayIntersectSphere(viewPos, rayDir, groundRadiusMM) >= 0.0) {
-            sunLum *= 0.0;
-        } else {
-            // If the sun value is applied to this pixel, we need to calculate the transmittance to obscure it.
-            sunLum *= getValFromTLUT(tLUTRes, viewPos, sunDir);
-        }
-    }
-    lum += sunLum;
+    lum += EvaluateSunDisk(rayDir, sunDir, viewPos, SUN_ANGULAR_RADIUS, _MainlightColor.rgb * PI);
+    lum += EvaluateArtisticAureole(rayDir, sunDir) * _MainlightColor.rgb;
     
     // Tonemapping and gamma. Super ad-hoc, probably a better way to do this.
     //lum *= 8.0;

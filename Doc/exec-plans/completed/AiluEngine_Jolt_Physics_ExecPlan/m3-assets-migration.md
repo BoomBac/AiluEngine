@@ -111,10 +111,17 @@ Component.h、Assets/AssetDocument.h 及对应读写、EntitySerializer.cpp、Pr
 
 ## Acceptance Criteria
 
-- [ ] 迁移表、版本与 trigger 决定明确且有测试；没有待决语义。
-- [ ] 新旧资产、Prefab 和 clone 路径通过；持久配置与运行状态分离。
-- [ ] 旧资产保留可追溯的读取路径；更新实际 scene/asset 架构说明。
+- [x] 迁移表、版本与 trigger 决定明确且有测试；没有待决语义。
+- [x] 新旧资产、Prefab 和 clone 路径通过；持久配置与运行状态分离。
+- [x] 旧资产保留可追溯的读取路径；更新实际 scene/asset 架构说明。
 
 ## Handoff
 
-记录 `m3-validation.md` 和迁移兼容矩阵；更新 progress 后进入 M4。
+记录 `m3-validation.md` 和迁移兼容矩阵；更新 progress 后本轮停止，下次明确继续时进入 M4。
+
+## Execution Status — 2026-11-06
+
+- M3.1–M3.5 Completed；M3 Passed。配置表、schema/trigger 迁移矩阵、实现和结果见 [m3-validation.md](m3-validation.md)。
+- 新增六组生产序列化/Scene/Prefab/clone/非法输入 fixture 通过，World 八组、Scene 六组和有效旧资产 record/replay 回归通过。
+- 完整 `cmake --build --preset build-debug` 与正常反射 codegen 通过；源资产未改写。最终来源与静态检查见报告和 F 盘证据。
+- 用户已修正为每次完成整个 milestone；本轮完成 M3 后停止，不开始 M4。下一次继续从 M4.1 开始。

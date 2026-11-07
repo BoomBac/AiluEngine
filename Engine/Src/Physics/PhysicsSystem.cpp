@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Physics/PhysicsSystem.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Component.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Application.h"
@@ -33,6 +34,7 @@ namespace Ailu
         }
         void PhysicsSystem::Update(Register &r, f32 delta_time)
         {
+            if (r.GetSystem<Physics3DSystem>()) return;
             if (Application::Get()._is_playing_mode || Application::Get()._is_simulate_mode)
             {
                 PROFILE_BLOCK_CPU("PhysicsSystem::Update")
@@ -50,10 +52,12 @@ namespace Ailu
         }
         void PhysicsSystem::AddForce(Register &r, ECS::Entity entity, const Vector3f &force)
         {
+            if (auto *physics = r.GetSystem<Physics3DSystem>()) { physics->AddForce(r, entity, force); return; }
             r.GetComponent<CRigidBody>(entity)->_force += force;
         }
         void PhysicsSystem::AddForce(Register &r, ECS::Entity entity, const Vector3f &force, const Vector3f &apply_pos)
         {
+            if (auto *physics = r.GetSystem<Physics3DSystem>()) { physics->AddForceAtPosition(r, entity, force, apply_pos); return; }
             auto rigid = r.GetComponent<CRigidBody>(entity);
             rigid->_force += force;
 

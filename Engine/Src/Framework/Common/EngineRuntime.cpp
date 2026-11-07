@@ -9,6 +9,7 @@
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Platform/WinWindow.h"
+#include "Physics/3D/Physics3DRuntime.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Gizmo.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
@@ -21,6 +22,7 @@
 
 namespace Ailu
 {
+    EngineRuntime::EngineRuntime() = default;
     EngineRuntime::~EngineRuntime() = default;
 
     bool EngineRuntime::ResizeOffscreenTarget(u32 width, u32 height)
@@ -54,10 +56,21 @@ namespace Ailu
         };
 
         _window = window;
+        _is_shutting_down = false;
         _is_initialized = true;
         _thread_pool = MakeScope<Core::ThreadPool>(6u, "GlobalThreadPool");
         _job_system = MakeScope<JobSystem>(6u);
         log_initialize_stage("job_systems");
+
+        _physics3d = MakeScope<Physics3DRuntime>();
+        const auto physics_result = _physics3d->Initialize();
+        if (!physics_result)
+        {
+            LOG_ERROR("EngineRuntime: Physics3D initialization failed: {}", physics_result._message);
+            Shutdown();
+            return false;
+        }
+        log_initialize_stage("physics3d_runtime");
 
         const bool cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
         if (!cpu_only)
@@ -125,7 +138,7 @@ namespace Ailu
             _ui_initialized = true;
             log_initialize_stage("audio_gizmo_ui");
         }
-        _scenes = MakeScope<SceneManagement::SceneMgr>();
+        _scenes = MakeScope<SceneManagement::SceneMgr>(_physics3d.get());
         log_initialize_stage("scene_manager");
         return true;
     }
@@ -136,6 +149,8 @@ namespace Ailu
             return;
 
         _is_shutting_down = true;
+        if (_physics3d)
+            _physics3d->BeginShutdown();
         if (_resources)
             _resources->BeginShutdown();
     }
@@ -159,6 +174,8 @@ namespace Ailu
         if (!_is_initialized)
             return;
 
+        if (_physics3d)
+            _physics3d->Drain();
         if (_resources)
             _resources->Drain();
         if (_job_system)
@@ -188,6 +205,15 @@ namespace Ailu
             _scenes->ShutdownScenes(context);
         }
         _scenes.reset();
+
+        if (_physics3d)
+        {
+            const auto result = _physics3d->Shutdown();
+            if (result)
+                _physics3d.reset();
+            else
+                LOG_ERROR("EngineRuntime: Physics3D shutdown failed: {}", result._message);
+        }
 
         if (_scripts)
         {

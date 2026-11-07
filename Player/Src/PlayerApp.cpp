@@ -158,6 +158,8 @@ namespace Ailu
         }
         log_stage("OpenScene");
         LOG_INFO("Player startup scene loaded: {}", _startup_scene_path);
+        // Packaged gameplay uses the same SceneMgr mode that drives scripts and fixed-step physics.
+        SceneManagement::SceneMgr::Get().EnterPlayMode();
         SceneManagement::SceneMgr::Get().Tick(0.0f);
         BindActiveSceneCamera();
         log_stage("SceneTickAndCamera");
@@ -166,6 +168,11 @@ namespace Ailu
 
     void PlayerApp::Finalize()
     {
+        if (_pipeline != nullptr)
+        {
+            SetMultiThreadRendering(false);
+            if (Render::g_pGfxContext != nullptr) Render::g_pGfxContext->WaitForGpu();
+        }
         Render::RenderPipeline::Register(nullptr);
         AL_DELETE(_pipeline);
         _pipeline = nullptr;

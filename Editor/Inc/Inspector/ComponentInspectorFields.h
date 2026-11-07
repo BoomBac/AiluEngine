@@ -57,4 +57,7 @@ namespace Ailu::Editor
     void BuildScriptInspectorFields(const ComponentEditorContext &context, Vector<InspectorField> &fields);
     void BuildMeshInspectorFields(const ComponentEditorContext &context, Vector<InspectorField> &fields);
     void BuildCollider2DInspectorFields(const ComponentEditorContext &context, Vector<InspectorField> &fields);
+    void BuildRigidBody3DInspectorFields(const ComponentEditorContext &context, Vector<InspectorField> &fields);
+    void BuildCollider3DInspectorFields(const ComponentEditorContext &context, Vector<InspectorField> &fields);
+    void ConfigurePhysics3DEnabledInspectorField(const ComponentEditorContext &context, InspectorField &field);
 }

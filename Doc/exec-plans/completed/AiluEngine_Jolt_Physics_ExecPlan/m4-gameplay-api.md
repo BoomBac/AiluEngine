@@ -100,10 +100,11 @@ Physics/3D World/Types、System、Framework/Script 相关绑定；参考 ScriptP
 
 ## Acceptance Criteria
 
-- [ ] 查询、过滤、控制、事件和 CCD 各有独立数值/计数 oracle。
-- [ ] 无 worker 直接写 ECS/脚本；删除与场景生命周期无过期事件。
-- [ ] 公共接口与脚本契约可读，功能限制明确；没有 SDK 类型外泄。
+- [x] 查询、过滤、控制、事件和 CCD 各有独立数值/计数 oracle。
+- [x] 无 worker 直接写 ECS/脚本；删除与场景生命周期无过期事件。
+- [x] 公共接口与脚本契约可读，功能限制明确；没有 SDK 类型外泄。
 
 ## Handoff
 
-记录 `m4-validation.md` 及接口语义；更新 progress 后进入 M5。
+M4 于 2026-11-06 Passed；证据、失败修正与验收边界见 [m4-validation.md](m4-validation.md)。
+更新 progress 后停止；下一次用户明确继续时才进入 M5。

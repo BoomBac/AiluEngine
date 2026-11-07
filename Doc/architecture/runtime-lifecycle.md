@@ -26,6 +26,7 @@ Application
     ├── JobSystem
     ├── ResourceSystem / ResourceMgr
     ├── ScriptSystem
+    ├── Physics3DRuntime
     ├── SceneMgr
     └── GraphicsContext reference/lifecycle integration
 ```
@@ -90,6 +91,7 @@ Core::ThreadPool
 JobSystem
 ResourceSystem
 ScriptSystem
+Physics3DRuntime
 SceneMgr
 GraphicsContext
 audio / gizmo / UI initialization state
@@ -105,6 +107,12 @@ Shutdown
 ```
 
 这是新增长期 runtime subsystem 时优先考虑的 owner。
+
+Physics3DRuntime initializes before SceneMgr, including CPU-only mode. BeginShutdown stops new physics submissions and Drain joins
+the synchronous SDK work. ShutdownScenes and SceneMgr destruction precede SDK teardown; the existing retired-scene render synchronization
+is retained. SceneMgr receives the owner explicitly; each Scene's Physics3DSystem builds its own World. Scene::Shutdown clears that
+World even when outside Scene references survive. Play retirement retains the Scene/World until the render-recording join;
+CPU-only Scenes release without a render wait. See [physics3d.md](physics3d.md) for synchronization and capacity/error semantics.
 
 不要仅因为已有某些 subsystem 提供静态 `Get()`，就绕过 runtime ownership 再创建新的独立 singleton。
 
@@ -237,6 +245,9 @@ Static access required:
 
 During shutdown, Application disables event handling before releasing layers and runtime services. OnEvent checks this
 flag before platform/layer dispatch, since DestroyWindow can synchronously emit events after LayerStack destruction.
+
+Packaged Player loads the startup scene, enters SceneMgr Play mode, then ticks and binds the runtime scene camera.
+This is the ordinary startup path, including launches without validation flags; scripts and Physics3D use that mode.
 
 Player owns its RenderPipeline. After stopping render submission, Player waits for GPU completion
 before deleting that pipeline and its renderers/features. Application's subsequent shutdown wait is

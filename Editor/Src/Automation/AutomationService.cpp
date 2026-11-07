@@ -177,6 +177,8 @@ namespace Ailu
                                 }
                             }
                             if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
+                            if (auto *input = dynamic_cast<UI::InputBlock *>(element))
+                                item.emplace("input_text", AutomationValue(input->GetContent()));
                             if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));
                             if (auto *split = dynamic_cast<UI::SplitView *>(element))
                             {

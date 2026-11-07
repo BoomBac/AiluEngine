@@ -597,6 +597,8 @@ namespace Ailu
         String _source_scene_guid;
         APROPERTY()
         String _source_object_guid;
+        APROPERTY()
+        Guid _prefab_entity = Guid::EmptyGuid(); // Prefab-local identity, independent of the Scene entity GUID.
     };
 
     ASTRUCT()
@@ -1071,8 +1073,21 @@ namespace Ailu
     {
         GENERATED_BODY()
 
+        void CaptureFrom(const ECS::CRigidBody &component);
+        Physics3DResult ApplyTo(ECS::CRigidBody &component) const;
+
+        APROPERTY()
+        u32 _physics_schema_version = 0u; // Absent in legacy documents; new captures explicitly write 1.
         APROPERTY()
         f32 _mass = 1.0f;
+        APROPERTY()
+        String _motion = "kDynamic";
+        APROPERTY()
+        f32 _gravity_scale = 1.0f;
+        APROPERTY()
+        bool _allow_sleeping = true;
+        APROPERTY()
+        bool _continuous = false;
     };
 
     ASTRUCT()
@@ -1101,14 +1116,27 @@ namespace Ailu
     {
         GENERATED_BODY()
 
+        void CaptureFrom(const ECS::CCollider &component);
+        Physics3DResult ApplyTo(ECS::CCollider &component) const;
+
         APROPERTY()
-        String _type;
+        u32 _physics_schema_version = 0u;
         APROPERTY()
-        bool _is_trigger = true;
+        String _type = "kBox";
+        APROPERTY()
+        bool _is_trigger = false;
         APROPERTY()
         Vector3f _center = Vector3f::kZero;
         APROPERTY()
-        Vector3f _param = Vector3f{1.0f, 1.0f, 0.0f};
+        Vector3f _param = Vector3f(0.5f);
+        APROPERTY()
+        f32 _friction = 0.5f;
+        APROPERTY()
+        f32 _restitution = 0.0f;
+        APROPERTY()
+        u32 _layer = 0u;
+        APROPERTY()
+        u32 _mask = 0xffffffffu;
     };
 
     ASTRUCT()
@@ -1580,6 +1608,8 @@ namespace Ailu
         APROPERTY()
         Vector<SceneManagement::PrefabInstance> _prefab_instances;
     };
+    // Validate before creating any entities; failed loads leave the input document and source file intact.
+    AILU_API bool ValidateScenePhysics3DDocument(const SceneEntityDocument &document);
 }
 
 #endif// !__ASSET_DOCUMENT_H__

@@ -394,3 +394,21 @@ checksum, schema and count strictly. At runtime Player/ResourceMgr can discard a
 verifying all required asset and Shader payloads. ResourceMgr passes only accepted files to the already-created PSO
 manager; package cache initialization never independently scans an unvalidated file. Runtime capture does not rewrite
 the Recipe payload or invalidate the package manifest.
+
+## Physics3D component documents and numeric fidelity
+
+Scene and Prefab physics use local component schema 0/1 rather than changing the scene format. `ScenePhysics3D.cpp` implements
+shared `CaptureFrom`/`ApplyTo` conversion and preflight validation. SceneAssetHandler and Prefab instantiation reject invalid physics
+before entity creation, with entity/GUID diagnostics; legacy source files are never rewritten during load. Explicit Scene captures
+and Prefab saves write schema 1. Full field/default/trigger compatibility rules are documented in [physics3d.md](physics3d.md).
+`SceneAssetHandler` respects ResourceMgr's existing CPU-only mode when constructing Scene, allowing the production loader to be used
+without renderer/GPU resources; ordinary Editor/Player construction still requests render resources.
+
+JsonArchive's file and string writers retain RapidJSON's default round-trip floating precision. Four-decimal truncation is not used:
+small valid collider dimensions and nondefault physical parameters must survive repeated saves. Typed scalar read failures include
+the field path, and u32 narrowing rejects overflow; LoadAssetDocument catches these failures and reports the source asset path.
+Absent optional fields continue to retain source initializers through SerializerWrapper's HasField guard.
+
+Scene tag documents additionally persist the Prefab-local `_prefab_entity` GUID. This additive optional field preserves
+instance row identity across Scene save/load without conflating it with the Scene entity GUID or changing scene format 4.
+Older files lacking the field retain an empty GUID; no name-based membership repair or automatic source rewrite is performed.

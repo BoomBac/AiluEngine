@@ -157,6 +157,8 @@ namespace Ailu::Render
             SetRenderThreadFramePending(false);
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         }
+        else if (!Application::Get()._is_multi_thread_rendering.load() || !NeedWaitForRenderThread())
+            SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
         GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());
         _frame_res_manager->NewFrame();

@@ -201,17 +201,25 @@ bool LoadAssetDocument(const Path &sys_path, TDocument &document)
         LOG_ERROR("Load asset document from {} failed, document type is nullptr", PathUtils::ToUtf8(sys_path));
         return false;
     }
-    if constexpr (Deserializable<TDocument>)
+    try
     {
-        // 文档类自定义 Deserialize 优先（例如 SceneAssetDocument 需守卫缺失的场景格式版本字段）。
-        document.Deserialize(ar);
-    }
-    else
-    {
-        for (auto &prop : type->GetProperties())
+        if constexpr (Deserializable<TDocument>)
         {
-            prop.Deserialize(&document, ar);
+            // 文档类自定义 Deserialize 优先（例如 SceneAssetDocument 需守卫缺失的场景格式版本字段）。
+            document.Deserialize(ar);
         }
+        else
+        {
+            for (auto &prop : type->GetProperties())
+            {
+                prop.Deserialize(&document, ar);
+            }
+        }
+    }
+    catch (const std::exception &error)
+    {
+        LOG_ERROR("Load asset document {} failed: {}", PathUtils::ToUtf8(sys_path), error.what());
+        return false;
     }
     return true;
 }
@@ -1763,6 +1771,9 @@ Scope<Asset> PrefabAssetHandler::Load(const AssetLoadContext &context)
     if (!LoadAssetDocument(context._system_path, *prefab))
         return nullptr;
 
+    for (const auto &entity : prefab->_entities)
+        if (!ValidateScenePhysics3DDocument(entity._entity)) return nullptr;
+
     // Object initializes _name to object_xxx. Restore the persisted asset name after loading;
     // otherwise the Asset Browser changes the displayed name as soon as the prefab is loaded.
     const String prefab_name = !prefab->_header._asset_name.empty()
@@ -1796,9 +1807,22 @@ bool PrefabAssetHandler::Save(const AssetSaveContext &context)
         if (!guid_string.empty())
             add_dependency(Guid(guid_string));
     };
-    for (const PrefabEntityDocument &entity : prefab->_entities)
+    for (PrefabEntityDocument &entity : prefab->_entities)
     {
-        const SceneEntityDocument &document = entity._entity;
+        SceneEntityDocument &document = entity._entity;
+        if (!ValidateScenePhysics3DDocument(document)) return false;
+        if (document._has_rigidbody_component)
+        {
+            ECS::CRigidBody component;
+            document._rigidbody_component.ApplyTo(component);
+            document._rigidbody_component.CaptureFrom(component);
+        }
+        if (document._has_collider_component)
+        {
+            ECS::CCollider component;
+            document._collider_component.ApplyTo(component);
+            document._collider_component.CaptureFrom(component);
+        }
         if (document._has_script_component)
             add_dependency(document._script_component._script_asset);
         if (document._has_static_mesh_component)
@@ -1838,7 +1862,9 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         ? doc._header._asset_name
         : PathUtils::GetFileName(context._asset_path);
 
-    Ref<Scene> loaded_scene = MakeRef<Scene>(scene_name);
+    for (const auto &entity_doc : doc._entities)
+        if (!ValidateScenePhysics3DDocument(entity_doc)) return nullptr;
+    Ref<Scene> loaded_scene = MakeRef<Scene>(scene_name, !context._resource_mgr->IsCpuOnly());
     loaded_scene->SetAssetGuid(Guid(doc._header._guid));
     auto &reg = loaded_scene->GetRegister();
 
@@ -1883,6 +1909,7 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
             tag->_tag = entity_doc._tag_component._tag;
             tag->_source_scene_guid = entity_doc._tag_component._source_scene_guid;
             tag->_source_object_guid = entity_doc._tag_component._source_object_guid;
+            tag->_prefab_entity = entity_doc._tag_component._prefab_entity;
             tag->_layer_mask = entity_doc._tag_component._layer_mask;
         }
 
@@ -2111,22 +2138,13 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         {
             auto &component = reg.AddComponent<ECS::CRigidBody>(entity);
             reg.SetComponentEnabled<ECS::CRigidBody>(entity, !is_component_disabled(entity_doc, "CRigidBody"));
-            component._mass = entity_doc._rigidbody_component._mass;
+            entity_doc._rigidbody_component.ApplyTo(component);
         }
         if (entity_doc._has_collider_component)
         {
             auto &component = reg.AddComponent<ECS::CCollider>(entity);
             reg.SetComponentEnabled<ECS::CCollider>(entity, !is_component_disabled(entity_doc, "CCollider"));
-            if (!entity_doc._collider_component._type.empty())
-                    if (const Enum *enum_type = StaticEnum<ECS::EColliderType>())
-                    {
-                        const i32 enum_index = enum_type->GetIndexByName(entity_doc._collider_component._type);
-                        if (enum_index != -1)
-                            component._type = static_cast<ECS::EColliderType>(enum_index);
-                    }
-            component._is_trigger = entity_doc._collider_component._is_trigger;
-            component._center = entity_doc._collider_component._center;
-            component._param = entity_doc._collider_component._param;
+            entity_doc._collider_component.ApplyTo(component);
         }
         if (entity_doc._has_rigidbody_2d_component)
         {
@@ -2429,6 +2447,7 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
         const auto sibling_it = entity_sibling_index.find(entity);
         const u32 sibling_index = sibling_it != entity_sibling_index.end() ? sibling_it->second : 0u;
         SceneEntityDocument entity_doc = EntitySerializer::BuildEntityDocument(*scene, entity, sibling_index);
+        if (!ValidateScenePhysics3DDocument(entity_doc)) return false;
         doc._entities.emplace_back(std::move(entity_doc));
     }
 

@@ -108,6 +108,7 @@ namespace Ailu::SceneManagement
             entity_doc._tag_component._layer_mask = tag->_layer_mask;
             entity_doc._tag_component._source_scene_guid = tag->_source_scene_guid;
             entity_doc._tag_component._source_object_guid = tag->_source_object_guid;
+            entity_doc._tag_component._prefab_entity = tag->_prefab_entity;
         }
 
         auto asset_guid_string = [](Object *object)
@@ -299,17 +300,13 @@ namespace Ailu::SceneManagement
         if (const auto *rigidbody = registry.GetComponent<ECS::CRigidBody>(entity); rigidbody != nullptr)
         {
             entity_doc._has_rigidbody_component = true;
-            entity_doc._rigidbody_component._mass = rigidbody->_mass;
+            entity_doc._rigidbody_component.CaptureFrom(*rigidbody);
             mark_disabled.template operator()<ECS::CRigidBody>("CRigidBody");
         }
         if (const auto *collider = registry.GetComponent<ECS::CCollider>(entity); collider != nullptr)
         {
             entity_doc._has_collider_component = true;
-            if (const Enum *enum_type = StaticEnum<ECS::EColliderType>())
-                entity_doc._collider_component._type = enum_type->GetNameByEnum(collider->_type);
-            entity_doc._collider_component._is_trigger = collider->_is_trigger;
-            entity_doc._collider_component._center = collider->_center;
-            entity_doc._collider_component._param = collider->_param;
+            entity_doc._collider_component.CaptureFrom(*collider);
             mark_disabled.template operator()<ECS::CCollider>("CCollider");
         }
         if (const auto *rigidbody_2d = registry.GetComponent<ECS::RigidBody2DComponent>(entity); rigidbody_2d != nullptr)
@@ -436,7 +433,10 @@ namespace Ailu::SceneManagement
             PrefabEntityDocument prefab_entity;
             prefab_entity._guid = prefab_guids.at(entity);
             prefab_entity._entity = BuildEntityDocument(scene, entity);
+            if (!ValidateScenePhysics3DDocument(prefab_entity._entity)) return false;
             prefab_entity._entity._entity_guid = prefab_entity._guid;
+            // A Prefab definition owns row identities; it is not itself a Scene instance of its source Prefab.
+            prefab_entity._entity._tag_component._prefab_entity = Guid::EmptyGuid();
             prefab_entity._name = prefab_entity._entity._tag_component._name;
             prefab_entity._enabled = prefab_entity._entity._has_hierarchy_component
                 ? prefab_entity._entity._hierarchy_component._enabled
@@ -516,6 +516,8 @@ namespace Ailu::SceneManagement
     void EntitySerializer::ResetRuntimeComponentState(Scene &scene, ECS::Entity target)
     {
         auto &registry = scene.GetRegister();
+        if (auto *rigid_body = registry.GetComponent<ECS::CRigidBody>(target))
+            rigid_body->_velocity = rigid_body->_angular_velocity = rigid_body->_force = rigid_body->_torque = Vector3f::kZero;
         if (auto *animator = registry.GetComponent<ECS::AnimatorComponent>(target); animator != nullptr)
         {
             animator->_instance = kInvalidAnimationInstanceHandle;

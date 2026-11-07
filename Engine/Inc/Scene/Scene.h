@@ -11,12 +11,18 @@
 #include "Framework/Common/NonCopyable.h"
 #include "Objects/Serialize.h"
 #include "Scene/PrefabTypes.h"
+#include "Scene/SceneLifetimeReference.h"
 #include "generated/Scene.gen.h"
 
 
 namespace Ailu
 {
     class ScriptSystem;
+    class Physics3DRuntime;
+    namespace ECS
+    {
+        class Physics3DSystem;
+    }
     namespace SceneManagement
     {
         struct LightingData
@@ -36,7 +42,8 @@ namespace Ailu
         public:
             Scene() = default;
             explicit Scene(const String &name, bool create_render_resources = true);
-            ~Scene() = default;
+            ~Scene();
+            std::weak_ptr<SceneLifetimeReference> LifetimeReference();
             void Shutdown(SceneShutdownContext &context);
             ECS::Entity AddObject(String name = "");
             ECS::Entity AddObject(Ref<Mesh> mesh, Ref<Material> mat);
@@ -47,6 +54,7 @@ namespace Ailu
 
             // --- Hierarchy API (new) ---
             bool IsValidEntity(ECS::Entity entity) const;
+            bool IsEntityPendingDelete(ECS::Entity entity) const;
             bool IsSceneRoot(ECS::Entity entity) const { return entity == _scene_root; }
             ECS::Entity SceneRoot() const { return _scene_root; }
             bool IsEntityEnabled(ECS::Entity entity) const;
@@ -94,6 +102,10 @@ namespace Ailu
             auto GetAllSkinedRenderable() const { return _register.View<ECS::CSkeletonMesh>(); };
             const ECS::Register &GetRegister() const { return _register; }
             ECS::Register &GetRegister() { return _register; }
+            ECS::Physics3DSystem *EnablePhysics3D(Physics3DRuntime &runtime);
+            void SetPhysics3DSimulating(bool simulating);
+            void FixedUpdate(f32 fixed_delta_time);
+            void UpdateRenderTransforms(f32 render_alpha);
             const Vector<PrefabInstance> &PrefabInstances() const { return _prefab_instances; }
             Vector<PrefabInstance> &MutablePrefabInstances() { return _prefab_instances; }
             u32 EntityNum() const { return _register.EntityNum() - (_scene_root != ECS::kInvalidEntity ? 1u : 0u); }
@@ -130,12 +142,10 @@ namespace Ailu
         private:
             void BeginUpdate();
             void BeginLateUpdate();
-            void FixedUpdate(f32 fixed_delta_time);
             void UpdateFixedScripts(f32 fixed_delta_time);
             void LateUpdate(f32 delta_time, f32 render_alpha);
             void UpdateScripts(f32 delta_time);
             void UpdateLateScripts(f32 delta_time, f32 render_alpha);
-            void UpdateRenderTransforms(f32 render_alpha);
             void UpdateBounds();
             void UpdateCameras();
             void UpdateAccelerationStructures();
@@ -171,6 +181,9 @@ namespace Ailu
 
         private:
             bool _dirty = true;
+            bool _fixed_updating = false;
+            bool _lifetime_stopped = false;
+            std::shared_ptr<SceneLifetimeReference> _lifetime_reference;
             bool _tlas_dirty = true;
             bool _tlas_over_capacity_warning_active = false;
             u32 _last_tlas_renderable_count = 0u;
@@ -210,7 +223,7 @@ namespace Ailu
             static void Init();
             static void Shutdown();
         public:
-            SceneMgr();
+            explicit SceneMgr(Physics3DRuntime *physics3d = nullptr);
             ~SceneMgr();
             void FixedUpdate(f32 fixed_delta_time);
             void Update(f32 delta_time);
@@ -238,20 +251,33 @@ namespace Ailu
             void ReleaseRetiredRuntimeScene();
             void EnterSimulateMode();
             void ExitSimulateMode();
+            void SetPhysics3DPaused(bool paused) { _physics3d_paused = paused; }
+            bool IsPhysics3DPaused() const { return _physics3d_paused; }
+            void RequestPhysics3DStep() { if (_physics3d_paused) _physics3d_single_step = true; }
+            bool IsPlaying() const { return _is_playing; }
+            bool IsSimulating() const { return _is_simulating; }
         private:
             Map<String, Ref<Scene>> _all_scene;
             u16 _scene_index = 0u;
             Scene *_p_current = nullptr;
             Scene *_runtime_scene = nullptr;
             Scene *_runtime_scene_src = nullptr;
-            Scene *_retired_runtime_scene = nullptr;
+            Vector<Scene *> _retired_runtime_scenes;
             Ref<Scene> _temporary_scene;
             Scene *_scene_before_temporary = nullptr;
-            Ref<Scene> _retired_temporary_scene;
+            Vector<Ref<Scene>> _retired_temporary_scenes;
             Guid _temporary_prefab_asset_guid;
             ECS::Entity _temporary_prefab_root_entity = ECS::kInvalidEntity;
             u64 _temporary_scene_initial_edit_revision = 0u;
-            Vector<Transform> _transform_cache;
+            Vector<std::pair<ECS::Entity, Transform>> _transform_cache;
+            Scene *_simulated_scene = nullptr;
+            Physics3DRuntime *_physics3d = nullptr;
+            bool _is_playing = false;
+            bool _is_simulating = false;
+            bool _physics3d_paused = false;
+            bool _physics3d_single_step = false;
+            bool _fixed_updating = false;
+            Vector<std::function<void()>> _deferred_mode_commands;
         };
     }
 }// namespace Ailu

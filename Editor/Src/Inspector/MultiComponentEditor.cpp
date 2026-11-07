@@ -104,6 +104,14 @@ namespace Ailu::Editor
             return false;
         if (const auto *number = std::get_if<double>(&value); number != nullptr && !std::isfinite(*number))
             return false;
+        // Validate every selected target before publishing any value.
+        for (const auto &target : _targets)
+        {
+            const auto entity = scene->FindEntity(target._guid);
+            if (!scene->IsValidEntity(entity)) continue;
+            if ((_field._enabled && !_field._enabled(*scene, entity)) ||
+                (_field._validate && !_field._validate(*scene, entity, value).empty())) return false;
+        }
         bool changed = false;
         for (auto &target : _targets)
         {
@@ -164,12 +172,16 @@ namespace Ailu::Editor
     {
         if (const auto scene = _scene.lock())
             return scene.get();
-        return _runtime_scene != nullptr && (!_context._is_current || _context._is_current()) ?
+        const auto lifetime = _runtime_lifetime.lock();
+        return lifetime && lifetime->_scene == _runtime_scene && (!_context._is_current || _context._is_current()) ?
             _runtime_scene : nullptr;
     }
 
     void MultiComponentEditor::FinishEdit()
     {
+        for (u32 index = 0; index < _bindings.size(); ++index)
+            if (_bindings[index]._input_dirty && _bindings[index]._input)
+                ReadInput(index, _bindings[index]._input->GetContent(), true);
         if (_pending_command != nullptr && _pending_command->HasChanges() && g_pCommandMgr != nullptr)
             g_pCommandMgr->ExecuteCommand(std::move(_pending_command));
         _pending_command.reset();
@@ -185,6 +197,7 @@ namespace Ailu::Editor
         const auto owner = std::dynamic_pointer_cast<InspectorScene>(context._scene->SharedFromThis());
         _scene = owner;
         _runtime_scene = owner == nullptr ? context._scene : nullptr;
+        _runtime_lifetime = context._scene->LifetimeReference();
         _guids.clear();
         _bindings.clear();
         const auto entities = context._entities.empty() ? Vector<ECS::Entity>{context._entity} : context._entities;
@@ -221,6 +234,24 @@ namespace Ailu::Editor
             return;
         if (const auto *number = std::get_if<double>(&value); number != nullptr && !std::isfinite(*number))
             return;
+        for (const auto &guid : _guids)
+        {
+            const auto entity = scene->FindEntity(guid);
+            if (field._enabled && !field._enabled(*scene, entity)) return;
+            if (field._validate)
+                if (const auto error = field._validate(*scene, entity, value); !error.empty())
+                {
+                    _bindings[index]._input_error = error;
+                    if (_bindings[index]._error)
+                    {
+                        _bindings[index]._error->SetText(error);
+                        _bindings[index]._error->SetVisibility(UI::EVisibility::kVisible);
+                    }
+                    return;
+                }
+        }
+        _bindings[index]._input_error.clear();
+        if (_bindings[index]._error) _bindings[index]._error->SetVisibility(UI::EVisibility::kCollapsed);
         if (_editing_binding != static_cast<i32>(index))
             FinishEdit();
         if (field._action && !field._persistent)
@@ -324,30 +355,17 @@ namespace Ailu::Editor
             input->SetIntegerMode(std::holds_alternative<i64>(value));
             if (std::holds_alternative<i64>(value) || std::holds_alternative<double>(value))
                 input->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
-            input->_on_content_changed += [write, type = value.index()](String content)
+            if (binding._field._commit_on_finish)
             {
-                if (type == InspectorValue(i64{}).index())
-                {
-                    i64 number = 0;
-                    const auto result = std::from_chars(content.data(), content.data() + content.size(), number);
-                    if (result.ec == std::errc{} && result.ptr == content.data() + content.size())
-                        write(number, true);
-                }
-                else if (type == InspectorValue(double{}).index())
-                {
-                    double number = 0;
-                    const auto result = std::from_chars(content.data(), content.data() + content.size(), number);
-                    if (result.ec == std::errc{} && result.ptr == content.data() + content.size() &&
-                        std::isfinite(number))
-                        write(number, true);
-                }
-                else if (type == InspectorValue(Guid{}).index())
-                {
-                    if (IsGuidText(content))
-                        write(Guid(content), true);
-                }
-                else
-                    write(content, true);
+                binding._error = parent->AddChild<UI::Text>();
+                binding._error->Name(binding._field._key + ":error");
+                ApplyEditorTextColor(binding._error, true);
+                binding._error->FontSize(10.f);
+                binding._error->SetVisibility(UI::EVisibility::kCollapsed);
+            }
+            input->_on_content_changed += [this, weak = Weak<int>(_lifetime), index](String content)
+            {
+                if (!weak.expired()) ReadInput(index, content, false);
             };
             const auto finish = [this, weak = Weak<int>(_lifetime)] { if (!weak.expired()) FinishEdit(); };
             input->_on_focus_lost += [finish] { finish(); };
@@ -357,6 +375,62 @@ namespace Ailu::Editor
         for (const auto &child : value_box->GetChildren())
             child->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin)
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        if (binding._field._validate && !binding._error)
+        {
+            binding._error = parent->AddChild<UI::Text>();
+            binding._error->Name(binding._field._key + ":error");
+            ApplyEditorTextColor(binding._error, true);
+            binding._error->FontSize(10.f);
+            binding._error->SetVisibility(UI::EVisibility::kCollapsed);
+        }
+    }
+
+    void MultiComponentEditor::ReadInput(u32 index, const String &content, bool commit)
+    {
+        if (index >= _bindings.size() || _refreshing) return;
+        auto &binding = _bindings[index];
+        auto *scene = ResolveScene();
+        if (!scene || (_context._is_current && !_context._is_current()))
+        {
+            binding._input_dirty = false;
+            return;
+        }
+        const auto aggregate = ReadInspectorAggregate(binding._field, *scene, _guids);
+        if (!aggregate._value || !aggregate._available) return;
+        const auto type = aggregate._value->index();
+        std::optional<InspectorValue> value;
+        if (type == InspectorValue(i64{}).index())
+        {
+            i64 number = 0;
+            const auto result = std::from_chars(content.data(), content.data() + content.size(), number);
+            if (result.ec == std::errc{} && result.ptr == content.data() + content.size()) value = number;
+        }
+        else if (type == InspectorValue(double{}).index())
+        {
+            double number = 0;
+            const auto result = std::from_chars(content.data(), content.data() + content.size(), number);
+            if (result.ec == std::errc{} && result.ptr == content.data() + content.size() && std::isfinite(number)) value = number;
+        }
+        else if (type == InspectorValue(Guid{}).index())
+        {
+            if (IsGuidText(content)) value = Guid(content);
+        }
+        else value = content;
+        binding._input_error = value || !binding._field._commit_on_finish ? String{} : String("Invalid value");
+        if (value && binding._field._validate)
+            for (const auto &guid : _guids)
+            {
+                const auto error = binding._field._validate(*scene, scene->FindEntity(guid), *value);
+                if (!error.empty()) { binding._input_error = error; break; }
+            }
+        if (binding._error)
+        {
+            binding._error->SetText(binding._input_error);
+            binding._error->SetVisibility(binding._input_error.empty() ? UI::EVisibility::kCollapsed : UI::EVisibility::kVisible);
+        }
+        binding._input_dirty = binding._field._commit_on_finish && !commit;
+        if (binding._input_error.empty() && value && (!binding._field._commit_on_finish || commit))
+            Write(index, *value, !commit);
     }
 
     void MultiComponentEditor::Refresh(ComponentEditorContext &)
@@ -374,7 +448,15 @@ namespace Ailu::Editor
             const String text = aggregate._mixed ? "Multiple values" : FormatValue(value);
             if (binding._text)
                 binding._text->SetText(text);
-            if (binding._input && !binding._input->IsEditing() && !binding._input->IsDragAdjusting())
+            bool enabled = aggregate._available;
+            if (binding._field._enabled)
+                for (const auto &guid : _guids)
+                    enabled &= binding._field._enabled(*scene, scene->FindEntity(guid));
+            for (auto *control : {static_cast<UI::UIElement *>(binding._input), static_cast<UI::UIElement *>(binding._checkbox),
+                static_cast<UI::UIElement *>(binding._dropdown), static_cast<UI::UIElement *>(binding._button)})
+                if (control) control->SetInteractiveEnabled(enabled);
+            if (binding._input && binding._input_error.empty() && !binding._input_dirty &&
+                !binding._input->IsEditing() && !binding._input->IsDragAdjusting())
                 binding._input->SetContent(aggregate._mixed ? "--" : text, false);
             if (binding._checkbox)
             {

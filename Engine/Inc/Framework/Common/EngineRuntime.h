@@ -12,6 +12,7 @@ namespace Ailu
     using ResourceSystem = ResourceMgr;
     class ScriptSystem;
     class JobSystem;
+    class Physics3DRuntime;
 
     namespace Core
     {
@@ -32,12 +33,13 @@ namespace Ailu
     class AILU_API EngineRuntime final
     {
     public:
-        EngineRuntime() = default;
+        EngineRuntime();
         EngineRuntime(const EngineRuntime &) = delete;
         EngineRuntime &operator=(const EngineRuntime &) = delete;
         ~EngineRuntime();
 
         bool Initialize(const ApplicationInitContext &context, Window *window, const ApplicationDesc &desc);
+        Physics3DRuntime *GetPhysics3DRuntime() const { return _physics3d.get(); }
         Render::RenderTexture *GetOffscreenTarget() const { return _offscreen_target.get(); }
         bool ResizeOffscreenTarget(u32 width, u32 height);
         void BeginShutdown();
@@ -50,6 +52,7 @@ namespace Ailu
         Scope<JobSystem> _job_system;
         Scope<ResourceSystem> _resources;
         Scope<ScriptSystem> _scripts;
+        Scope<Physics3DRuntime> _physics3d;
         Scope<SceneManagement::SceneMgr> _scenes;
         Render::GraphicsContext *_graphics = nullptr;
         Window *_window = nullptr;

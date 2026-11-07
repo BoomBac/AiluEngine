@@ -1,4 +1,5 @@
 #pragma once
+#include "Physics/3D/Physics3DTypes.h"
 #ifndef __COMPONENT_H__
 #define __COMPONENT_H__
 #include "Framework/Core/CoreMinimal.h"
@@ -715,8 +716,12 @@ public:                                                                 \
         {
             DECLARE_COMPONENT(CRigidBody, "Ailu.ECS.CRigidBody")
             f32 _mass = 1.f;
-            Vector3f _velocity;
-            Vector3f _force;
+            EPhysics3DMotion _motion = EPhysics3DMotion::kDynamic;
+            f32 _gravity_scale = 1.0f;
+            bool _allow_sleeping = true;
+            bool _continuous = false; // Persisted configuration; CCD behavior is enabled in M4.
+            Vector3f _velocity = Vector3f::kZero;
+            Vector3f _force = Vector3f::kZero;
             Vector3f _angular_velocity = Vector3f::kZero;// 角速度
             Vector3f _torque = Vector3f::kZero;          // 力矩
             f32 _inertia = 1.0f;                         // 转动惯量，假设为常量
@@ -734,14 +739,18 @@ public:                                                                 \
         {
             DECLARE_COMPONENT(CCollider, "Ailu.ECS.CCollider")
             EColliderType _type = EColliderType::kBox;
-            bool _is_trigger = true;
+            bool _is_trigger = false;
+            f32 _friction = 0.5f;
+            f32 _restitution = 0.0f;
+            u32 _layer = 0u;
+            u32 _mask = 0xffffffffu; // Persisted configuration; filtering behavior is enabled in M4.
             Vector3f _center = Vector3f::kZero;
             /*
-            kBox : size
+            kBox : half extents
             kSphere : radius,0,0
             kCapsule: radius,height,direction(x-axis,y-axis,z-axis)
             */
-            Vector3f _param = Vector3f{1.0f, 1.0f, 0.f};
+            Vector3f _param = Vector3f(0.5f);
             static Sphere AsShpere(const CCollider &c);
             static OBB AsBox(const CCollider &c);
             static Capsule AsCapsule(const CCollider &c);

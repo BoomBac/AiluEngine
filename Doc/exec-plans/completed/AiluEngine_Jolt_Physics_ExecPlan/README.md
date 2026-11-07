@@ -3,7 +3,8 @@
 ## Purpose
 
 以 Jolt Physics 接替现有简化 3D 求解器，建立可用于 Editor 和 Player 的刚体、碰撞与查询链路。
-本目录是执行计划，不代表功能已经实现。计划创建于 2026-11-06。
+本目录保留执行计划与验收记录。计划创建于 2026-11-06，2026-11-07 完成 M5 后 M0–M5 全部 Passed 并归档；
+最终状态见 [progress.md](progress.md)，最终限定验收见 [m5-validation.md](m5-validation.md)。
 
 ## Task Size Assessment
 
@@ -91,7 +92,8 @@ Play/Stop/Simulate、实体删除和场景切换无残留世界或过期回调�
 
 ## Global Rules
 
-- 每份 milestone 的 Execution Checklist 按编号顺序执行；一次只完成当前编号及所需测试，在 progress 记录最近完成编号和下一编号。
+- 每份 milestone 的 Execution Checklist 按编号顺序执行；按用户 2026-11-06 修正，一次完成整个当前 milestone 及所需测试，
+  在 progress 记录内部步骤进度；阶段验收后停止，不自动开始下一 milestone。
   新文件、target 和概念接口均是拟定设计，执行前检查是否已有等价实现；不把文档中的概念 API 当作现有符号。
 - 轻量模型遇到源码与计划冲突，先列出具体符号/实际行为和最小调整，再更新 Decision Log；不能跳过检查或凭空补 API。
   只有涉及无法从现有授权和源码确定的用户语义时才提问；普通实现细节按已写明契约推进。
@@ -118,3 +120,9 @@ Play/Stop/Simulate、实体删除和场景切换无残留世界或过期回调�
 3. 核实 checkout、git diff、依赖版本和证据来源；先处理当前阶段失败/阻塞，再继续剩余项。
 4. 每次交接更新 progress 的状态、证据、未完成项和唯一下一步；不靠聊天保存状态。
 5. 全部通过后写 Outcomes，更新 architecture 并将本目录整体移至 completed，保持内部相对链接。
+
+## Outcomes
+
+M0–M5 全部 Passed；交付范围和未支持能力以 architecture/physics3d.md 及各阶段验收边界为准。
+Editor/Player 最终产品、双主题原生事务/Prefab、固定步数值与限定连续帧验收均有独立证据；没有性能或跨平台承诺。
+归档后不自动继续Known Follow-ups，不把历史执行记录替代当前源码与architecture。

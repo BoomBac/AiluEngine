@@ -16,6 +16,7 @@
 #include "Render/Mesh.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "Physics/3D/Physics3DSystem.h"
 
 #include <algorithm>
 #include <array>
@@ -446,6 +447,13 @@ namespace Ailu
                 result.emplace("scene_name", AutomationValue(scene->Name()));
                 result.emplace("scene_structure_revision", AutomationValue(scene->StructureRevision()));
                 result.emplace("scene_edit_revision", AutomationValue(scene->EditRevision()));
+                result.emplace("physics3d_paused", AutomationValue(SceneMgr::Get().IsPhysics3DPaused()));
+                if (const auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>())
+                {
+                    result.emplace("physics3d_bodies", AutomationValue(physics->GetBodyCount()));
+                    result.emplace("physics3d_steps", AutomationValue(physics->GetStepCount()));
+                    result.emplace("physics3d_failed", AutomationValue(physics->HasSimulationFailed()));
+                }
                 result.emplace("entity_count", AutomationValue(scene->EntityNum()));
                 result.emplace("tlas_rebuild_count", AutomationValue(static_cast<double>(scene->TlasRebuildCount())));
                 result.emplace("tlas_skipped_rebuild_count",

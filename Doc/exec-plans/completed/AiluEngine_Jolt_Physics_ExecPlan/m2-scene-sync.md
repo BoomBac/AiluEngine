@@ -101,10 +101,13 @@ Scene.cpp、Component.h、TransformSystem.cpp、Application.cpp、PhysicsSystem�
 
 ## Acceptance Criteria
 
-- [ ] 固定步和 Transform 控制权有数值证据，不依赖目测判断闭环。
-- [ ] 生命周期、实体重用、异常配置和 pause/time scale 测试通过；无双重积分。
-- [ ] 场景销毁顺序安全；旧资产未静默重写，迁移尚未完成的限制明确记录。
+- [x] 固定步和 Transform 控制权有数值证据，不依赖目测判断闭环。
+- [x] 生命周期、实体重用、异常配置和 pause/time scale 测试通过；无双重积分。
+- [x] 场景销毁顺序安全；旧资产未静默重写，迁移尚未完成的限制明确记录。
+
+2026-11-06 Passed；源码、Debug、CPU 数值和真实 render-thread 退休证据见 [m2-validation.md](m2-validation.md)。
+持久化/trigger 迁移及 Editor pause 按钮仍未完成，属于后续阶段；本轮只完成 M2。
 
 ## Handoff
 
-记录 `m2-validation.md`，特别写明时序、限制、Simulate 恢复及迁移待办；更新 progress 后进入 M3。
+已记录 `m2-validation.md` 的时序、限制、Simulate 恢复及迁移待办并更新 progress。本轮停止；下一次明确继续时再进入 M3。

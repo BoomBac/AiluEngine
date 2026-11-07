@@ -20,7 +20,9 @@
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include "pch.h"
+#if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/utility/is_integer.hpp>
+#endif
 
 namespace Ailu
 {
@@ -140,6 +142,7 @@ namespace Ailu
             return type_name;
         }
 
+#if AILU_ENABLE_LUA_SCRIPTING
         std::optional<ECS::EScriptPropertyType> ResolveScriptPropertyType(const sol::object &value, const String &type_hint)
         {
             const String normalized_hint = NormalizeScriptPropertyType(type_hint);
@@ -163,6 +166,8 @@ namespace Ailu
                 return sol::utility::is_integer(value) ? ECS::EScriptPropertyType::kInt : ECS::EScriptPropertyType::kFloat;
             return std::nullopt;
         }
+
+#endif
 
         std::optional<fs::path> ResolveScriptPath(const String &path)
         {
@@ -320,6 +325,7 @@ namespace Ailu
         _is_initialized = false;
     }
 
+#if AILU_ENABLE_LUA_SCRIPTING
     std::optional<ScriptSystem::ScriptInstanceKey> ScriptSystem::FindInstanceKey(const ScriptInstance *instance) const
     {
         const auto iter = std::find_if(_instances.begin(), _instances.end(), [instance](const auto &pair)
@@ -372,6 +378,8 @@ namespace Ailu
         else if (event._type == EInputActionEventType::kValueChanged)
             _input.NotifyValueChanged(event._action->GetName(), event._value._value.x);
     }
+
+#endif
 
     void ScriptSystem::Tick(f32 delta_time)
     {

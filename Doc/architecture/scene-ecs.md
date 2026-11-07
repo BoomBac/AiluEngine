@@ -58,6 +58,10 @@ Persistent GUID 用于：
 
 `Scene` 维护 GUID → Entity index，并提供 identity validation/repair。
 
+System type IDs are allocated through one exported Engine function. A module-defined System must share that allocator with built-in
+systems; an inline module-local counter can overwrite a built-in slot when an EXE registers its own PrePhysics System. These are
+runtime schedule IDs, independent of persistent component names or entity generations.
+
 ## Scene root and hierarchy
 
 Scene 具有显式 scene root。
@@ -160,11 +164,25 @@ triangle offsets
 
 Scene 切换与 render thread 生命周期相关。
 
+Physics3DSystem owns the per-Scene World and full Entity → body mapping; SceneMgr borrows its Physics3DRuntime from EngineRuntime.
+CPU-only Scenes can explicitly EnablePhysics3D. Cloning creates an empty world/map/command state; component identity is unchanged.
+Simulate snapshots local transforms by full Entity, so deleting/reusing an index does not restore the wrong actor. Exit restores only
+surviving original entities, clears 3D bodies/commands/velocities and resets interpolation; newly created entities remain.
+Scene switching first exits the prior simulation mode. Runtime and temporary retirement queues preserve all borrowed Scenes until
+the existing RenderPipeline recording join; Scene::Shutdown explicitly clears physics before SDK teardown, even with external refs.
+Current transform/input/time restrictions and the component-local physics persistence/migration contract are recorded in [physics3d.md](physics3d.md).
+
 删除/替换 scene 时不能只看 main-thread ownership，还需要确认上一帧 render 已不再引用旧 scene。
 
 ## Prefab
 
 Prefab instance information 属于 Scene 持久状态。
+
+`SceneTagComponentDocument::_prefab_entity` persists the entity's Prefab-local GUID separately from its Scene GUID.
+Scene capture/load preserve this membership together with `SceneAssetDocument::_prefab_instances`, so property overrides,
+revert and apply still identify the same Prefab row after a Scene reload. A missing field defaults to an empty GUID;
+legacy files remain readable, but a membership already lost by an older save cannot be reconstructed from names or Scene GUIDs.
+Prefab definitions clear source instance membership when capturing their rows; their own row GUIDs remain authoritative.
 
 涉及 prefab mutation 时要同时检查：
 
@@ -243,3 +261,8 @@ Render-only upload, froxel resources and temporal caches belong to `VolumetricFo
 
 Prefab refresh temporarily instantiates snapshot entities. It reacquires the original `PrefabInstance` pointer
 following a temporary instantiation because the instance vector can reallocate; override checks follow that pointer.
+
+Physics3D documents capture only persistent configuration. Entity duplication resets velocity/force/torque while generating new
+entity GUIDs; runtime Play clones preserve entity GUIDs and rebuild their World/body state. Prefab physics refresh and property revert
+operate per field, including component enabled state, so a mass/material override does not block other configuration updates.
+The component identity strings remain `Ailu.ECS.CRigidBody` and `Ailu.ECS.CCollider`.

@@ -17,6 +17,7 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Inspector/ComponentEditorHelpers.h"
+#include "Inspector/PhysicsComponentCommand.h"
 #include <cctype>
 
 namespace Ailu
@@ -27,6 +28,17 @@ namespace Ailu
     {
         namespace
         {
+            bool EditPhysicsComponent(SceneManagement::Scene &scene, ECS::Entity entity, ECS::ComponentTypeId type, bool add)
+            {
+                const auto owner = std::dynamic_pointer_cast<SceneManagement::Scene>(scene.SharedFromThis());
+                if (!owner || !g_pCommandMgr) return false;
+                if (type == ECS::CRigidBody::StaticComponentTypeId())
+                    g_pCommandMgr->ExecuteCommand(MakeScope<PhysicsComponentCommand<ECS::CRigidBody>>(owner, entity, add));
+                else if (type == ECS::CCollider::StaticComponentTypeId())
+                    g_pCommandMgr->ExecuteCommand(MakeScope<PhysicsComponentCommand<ECS::CCollider>>(owner, entity, add));
+                else return false;
+                return true;
+            }
 
             class ComponentDisclosureButton final : public UI::Button
             {
@@ -91,7 +103,9 @@ namespace Ailu
                     .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({18.0f, 24.0f});
                 header_box->MoveChild(disclosure, 0u);
 
-                if (_selected_entities.size() == 1 && info._is_enableable && info._is_enabled && info._set_enabled)
+                // Physics enablement uses the same undo/Prefab transaction as the configuration rows.
+                if (_selected_entities.size() == 1 && info._is_enableable && info._is_enabled && info._set_enabled &&
+                    info._component_type != ECS::CRigidBody::StaticComponentTypeId() && info._component_type != ECS::CCollider::StaticComponentTypeId())
                 {
                     auto *enabled_checkbox = header_box->AddChild<UI::CheckBox>();
                     enabled_checkbox->SetSwitchAppearance(true);
@@ -135,8 +149,11 @@ namespace Ailu
                             auto *scene = SceneMgr::Get().ActiveScene();
                             if (scene != nullptr && info._remove_component)
                             {
-                                info._remove_component(scene->GetRegister(), entity);
-                                scene->MarkStructureChanged();
+                                if (!EditPhysicsComponent(*scene, entity, info._component_type, false))
+                                {
+                                    info._remove_component(scene->GetRegister(), entity);
+                                    scene->MarkStructureChanged();
+                                }
                             }
                             _needs_rebuild = true;
                         }
@@ -212,7 +229,8 @@ namespace Ailu
                 ShowAddComponentPopup(e._current_target);
                 e._is_handled = true;
             };
-            auto *unpack_button = name_row->AddChild<UI::Button>();
+            auto *prefab_actions = _vb->AddChild<UI::HorizontalBox>();
+            auto *unpack_button = prefab_actions->AddChild<UI::Button>();
             unpack_button->SetText("Unpack");
             ApplyEditorButtonStyle(unpack_button);
             _single_entity_buttons.push_back(unpack_button);
@@ -229,9 +247,9 @@ namespace Ailu
                     _needs_rebuild = true;
                 e._is_handled = true;
             };
-            auto add_prefab_action = [this, name_row](StringView text, auto &&action)
+            auto add_prefab_action = [this, prefab_actions](StringView text, auto &&action)
             {
-                auto *button = name_row->AddChild<UI::Button>();
+                auto *button = prefab_actions->AddChild<UI::Button>();
                 button->SetText(String(text));
                 ApplyEditorButtonStyle(button);
                 _single_entity_buttons.push_back(button);
@@ -265,7 +283,7 @@ namespace Ailu
                     e._is_handled = true;
                 };
             };
-            auto *refresh_button = name_row->AddChild<UI::Button>();
+            auto *refresh_button = prefab_actions->AddChild<UI::Button>();
             refresh_button->SetText("Refresh");
             ApplyEditorButtonStyle(refresh_button);
             _single_entity_buttons.push_back(refresh_button);
@@ -284,6 +302,18 @@ namespace Ailu
             };
             add_prefab_action("Revert All", [](SceneManagement::Scene &scene, ECS::Entity root, const PrefabAssetDocument &prefab)
             { SceneManagement::PrefabSystem::RevertAll(scene, root, prefab); });
+            add_prefab_action("Apply", [](SceneManagement::Scene &scene, ECS::Entity root, PrefabAssetDocument &prefab)
+            {
+                auto *asset = ResourceMgr::Get().GetLinkedAsset(&prefab);
+                if (!asset || !g_pCommandMgr) return;
+                const auto before = CaptureAssetObject(asset);
+                if (SceneManagement::PrefabSystem::UpdatePrefabDocument(scene, root, prefab))
+                {
+                    const auto after = CaptureAssetObject(asset);
+                    if (before != after)
+                        g_pCommandMgr->ExecuteCommand(MakeScope<AssetSnapshotCommand>(asset, before, after, "Apply Prefab"));
+                }
+            });
             _vb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
 
             _selection_subscription = Selection::on_selection_changed += [this]()
@@ -338,14 +368,19 @@ namespace Ailu
                         continue;
 
                     auto item_text = MakeRef<UI::Text>(comp_info._display_name);
-                    item_text->OnMouseClick() += [this, comp_info, scene](UI::UIEvent &e)
+                    item_text->OnMouseClick() += [this, comp_info, scene, revision = Selection::Revision()](UI::UIEvent &e)
                     {
+                        if (SceneMgr::Get().ActiveScene() != scene || Selection::Revision() != revision)
+                            return;
                         auto entity = Selection::FirstEntity();
                         auto &scene_register = scene->GetRegister();
                         if (comp_info._has_component && !comp_info._has_component(scene_register, entity))
                         {
-                            comp_info._add_component(scene_register, entity);
-                            scene->MarkStructureChanged();
+                            if (!EditPhysicsComponent(*scene, entity, comp_info._component_type, true))
+                            {
+                                comp_info._add_component(scene_register, entity);
+                                scene->MarkStructureChanged();
+                            }
                             _needs_rebuild = true;
                         }
                         UI::UIManager::Get()->HidePopup();

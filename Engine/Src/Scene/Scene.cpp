@@ -7,7 +7,7 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
-#include "Physics/PhysicsSystem.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Physics/2D/Physics2DSystem.h"
 #include "Scene/RenderSystem.h"
@@ -102,8 +102,8 @@ namespace Ailu::SceneManagement
         _register.RegisterSystem<ECS::LightingSystem>(ls_sig);
         ECS::Signature phy_sig;
         phy_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
-        phy_sig.set(_register.GetComponentTypeID<ECS::CRigidBody>(), true);
-        _register.RegisterSystem<ECS::PhysicsSystem>(phy_sig);
+        phy_sig.set(_register.GetComponentTypeID<ECS::CCollider>(), true);
+        _register.RegisterSystem<ECS::Physics3DSystem>(phy_sig);
         ECS::Signature phy_2d_sig;
         phy_2d_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
         phy_2d_sig.set(_register.GetComponentTypeID<ECS::Collider2DComponent>(), true);
@@ -114,6 +114,7 @@ namespace Ailu::SceneManagement
         ECS::Signature audio_sig;
         audio_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
         _register.RegisterSystem<ECS::AudioSystem>(audio_sig);
+        _register.EntitySignatureChanged(_scene_root);
         _register.RegisterOnComponentAdd<ECS::StaticMeshComponent>([](ECS::Entity entity){ RenderPipeline::Get().OnAddRenderObject(entity);
         });
         _register.RegisterOnComponentAdd<ECS::CSkeletonMesh>([](ECS::Entity entity){ RenderPipeline::Get().OnAddRenderObject(entity);});
@@ -130,9 +131,24 @@ namespace Ailu::SceneManagement
         }
     }
 
+    Scene::~Scene()
+    {
+        if (_lifetime_reference && _lifetime_reference->_scene == this) _lifetime_reference->_scene = nullptr;
+    }
+    std::weak_ptr<SceneLifetimeReference> Scene::LifetimeReference()
+    {
+        if (_lifetime_stopped) return {};
+        // A default Scene copy initially carries its source token; publish a fresh identity before exposing it.
+        if (!_lifetime_reference || _lifetime_reference->_scene != this)
+            _lifetime_reference = std::make_shared<SceneLifetimeReference>(SceneLifetimeReference{this});
+        return _lifetime_reference;
+    }
     void Scene::Shutdown(SceneShutdownContext &context)
     {
+        _lifetime_stopped = true;
+        if (_lifetime_reference && _lifetime_reference->_scene == this) _lifetime_reference->_scene = nullptr;
         _register.WaitForSystems();
+        if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>()) physics->Clear(_register);
         if (context._scripts != nullptr)
             context._scripts->OnSceneDestroyed(this);
 
@@ -769,6 +785,18 @@ namespace Ailu::SceneManagement
         }
         return closest_entity;
     }
+    bool Scene::IsEntityPendingDelete(ECS::Entity entity) const
+    {
+        // Removing an ancestor also cancels callbacks for descendants before the queued destruction boundary.
+        for (u32 depth = 0; entity != ECS::kInvalidEntity && depth < ECS::kMaxEntityCapacity; ++depth)
+        {
+            if (_pending_delete_entities.contains(entity)) return true;
+            const auto *hierarchy = _register.GetComponent<ECS::CHierarchy>(entity);
+            if (!hierarchy) break;
+            entity = hierarchy->_parent;
+        }
+        return false;
+    }
     void Scene::RemoveObject(ECS::Entity entity)
     {
         if (entity == _scene_root)
@@ -829,6 +857,7 @@ namespace Ailu::SceneManagement
     void Scene::Clear()
     {
         _register.WaitForSystems();
+        if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>()) physics->Clear(_register);
         Vector<ECS::Entity> entities;
         u32 index = 0u;
         for (const auto &id_comp : _register.View<ECS::PersistentIdComponent>())
@@ -857,8 +886,41 @@ namespace Ailu::SceneManagement
     {
     }
 
+    ECS::Physics3DSystem *Scene::EnablePhysics3D(Physics3DRuntime &runtime)
+    {
+        if (!_register.GetSystem<ECS::TransformSystem>())
+        {
+            ECS::Signature signature;
+            signature.set(_register.GetComponentTypeID<ECS::TransformComponent>());
+            _register.RegisterSystem<ECS::TransformSystem>(signature);
+        }
+        auto *physics = _register.GetSystem<ECS::Physics3DSystem>();
+        if (!physics)
+        {
+            ECS::Signature signature;
+            signature.set(_register.GetComponentTypeID<ECS::TransformComponent>());
+            signature.set(_register.GetComponentTypeID<ECS::CCollider>());
+            physics = _register.RegisterSystem<ECS::Physics3DSystem>(signature);
+            for (ECS::Entity entity : _register.EntityView<ECS::TransformComponent>()) _register.EntitySignatureChanged(entity);
+        }
+        physics->Initialize(runtime, _scene_root, this);
+        return physics;
+    }
+
+    void Scene::SetPhysics3DSimulating(bool simulating)
+    {
+        if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>())
+        {
+            if (simulating) physics->SetSimulating(true);
+            else physics->Clear(_register);
+        }
+    }
+
     void Scene::FixedUpdate(f32 fixed_delta_time)
     {
+        if (_fixed_updating) return;
+        _fixed_updating = true;
+        struct FixedGuard { bool &_flag; ~FixedGuard() { _flag = false; } } guard{_fixed_updating};
         BeginUpdate();
 
         // Resolve pending frame/editor edits before capturing the fixed-step starting state.
@@ -876,8 +938,11 @@ namespace Ailu::SceneManagement
         if (auto *physics_2d_system = _register.GetSystem<ECS::Physics2DSystem>())
             physics_2d_system->Synchronize(_register);
 
+        if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>(); physics && physics->IsSimulating()) physics->Synchronize(_register);
         UpdateFixedScripts(fixed_delta_time);
         _register.ExecutePhase(ECS::ESystemPhase::kPrePhysics, fixed_delta_time);
+        _register.FlushDestroy();
+        DeletePendingEntities();
         _register.ExecutePhase(ECS::ESystemPhase::kPhysics, fixed_delta_time);
         _register.ExecutePhase(ECS::ESystemPhase::kPostPhysics, fixed_delta_time);
         if (transform_system != nullptr)
@@ -886,7 +951,7 @@ namespace Ailu::SceneManagement
 
     void Scene::UpdateFixedScripts(f32 fixed_delta_time)
     {
-        if (!Application::Get()._is_playing_mode)
+        if (!Application::Instance() || !Application::Get()._is_playing_mode || Application::Get().IsCpuOnly())
             return;
 
         auto &reg = _register;
@@ -900,7 +965,7 @@ namespace Ailu::SceneManagement
 
     void Scene::UpdateScripts(f32 delta_time)
     {
-        if (!Application::Get()._is_playing_mode)
+        if (!Application::Instance() || !Application::Get()._is_playing_mode || Application::Get().IsCpuOnly())
             return;
 
         auto &reg = _register;
@@ -914,7 +979,7 @@ namespace Ailu::SceneManagement
 
     void Scene::UpdateLateScripts(f32 delta_time, f32 render_alpha)
     {
-        if (!Application::Get()._is_playing_mode)
+        if (!Application::Instance() || !Application::Get()._is_playing_mode || Application::Get().IsCpuOnly())
             return;
 
         auto &reg = _register;
@@ -1046,7 +1111,8 @@ namespace Ailu::SceneManagement
     {
         auto &reg = _register;
         Camera::sMain = FindMainCamera();
-        if (Application::Get()._is_playing_mode && Camera::sMain != nullptr)
+        // CPU-only SceneMgr callers can prepare edit previews without creating an Application.
+        if (Application::Instance() && Application::Get()._is_playing_mode && Camera::sMain != nullptr)
             Camera::sCurrent = Camera::sMain;
         u32 index = 0;
         for (auto &component: reg.View<ECS::CCamera>())
@@ -1127,6 +1193,9 @@ namespace Ailu::SceneManagement
         UpdateLateScripts(delta_time, render_alpha);
         _register.ExecutePhase(ECS::ESystemPhase::kTransform, delta_time);
         _register.ExecutePhase(ECS::ESystemPhase::kPostAnimation, delta_time);
+        // Edit-mode collision previews use the same validated, applied configuration as simulation.
+        // This main-thread boundary precedes render borrowing; render passes only read the completed world.
+        if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>(); physics && !physics->IsSimulating()) physics->Synchronize(_register);
         UpdateRenderTransforms(render_alpha);
         UpdateBounds();
         UpdateCameras();
@@ -1321,7 +1390,7 @@ namespace Ailu::SceneManagement
         AL_DELETE(s_scene_mgr);
     }
 
-    SceneMgr::SceneMgr()
+    SceneMgr::SceneMgr(Physics3DRuntime *physics3d) : _physics3d(physics3d)
     {
         AL_ASSERT_MSG(s_scene_mgr == nullptr, "SceneMgr already init!");
         s_scene_mgr = this;
@@ -1346,26 +1415,27 @@ namespace Ailu::SceneManagement
             shutdown_scene(scene.get());
         shutdown_scene(_temporary_scene.get());
         shutdown_scene(_runtime_scene);
-        shutdown_scene(_retired_runtime_scene);
-        shutdown_scene(_retired_temporary_scene.get());
+        for (Scene *scene : _retired_runtime_scenes) shutdown_scene(scene);
+        for (const auto &scene : _retired_temporary_scenes) shutdown_scene(scene.get());
 
         std::unordered_set<Scene *> raw_scenes;
         if (_runtime_scene != nullptr)
             raw_scenes.insert(_runtime_scene);
-        if (_retired_runtime_scene != nullptr)
-            raw_scenes.insert(_retired_runtime_scene);
+        for (Scene *scene : _retired_runtime_scenes) raw_scenes.insert(scene);
         for (Scene *scene : raw_scenes)
             AL_DELETE(scene);
 
         _runtime_scene = nullptr;
-        _retired_runtime_scene = nullptr;
+        _retired_runtime_scenes.clear();
         _runtime_scene_src = nullptr;
         _p_current = nullptr;
         _scene_before_temporary = nullptr;
         _temporary_scene.reset();
-        _retired_temporary_scene.reset();
+        _retired_temporary_scenes.clear();
         _all_scene.clear();
         _transform_cache.clear();
+        _simulated_scene = nullptr;
+        _is_playing = _is_simulating = _physics3d_paused = _physics3d_single_step = false;
         _temporary_prefab_asset_guid = Guid::EmptyGuid();
         _temporary_prefab_root_entity = ECS::kInvalidEntity;
         _temporary_scene_initial_edit_revision = 0u;
@@ -1379,8 +1449,25 @@ namespace Ailu::SceneManagement
     }
     void SceneMgr::FixedUpdate(f32 fixed_delta_time)
     {
+        if (_fixed_updating) return;
+        _fixed_updating = true;
+        struct FixedGuard { bool &_flag; ~FixedGuard() { _flag = false; } } guard{_fixed_updating};
         if (_p_current)
+        {
+            if (_physics3d)
+            {
+                auto *physics = _p_current->EnablePhysics3D(*_physics3d);
+                physics->SetSimulating(_is_playing || _is_simulating);
+                physics->SetPaused(_physics3d_paused);
+                if (std::exchange(_physics3d_single_step, false)) physics->RequestSingleStep();
+            }
             _p_current->FixedUpdate(fixed_delta_time);
+        }
+        // Scene/World remain alive through all fixed-step callbacks and PostPhysics, including CPU-only runs.
+        _fixed_updating = false;
+        auto commands = std::move(_deferred_mode_commands);
+        _deferred_mode_commands.clear();
+        for (auto &command : commands) command();
     }
 
     void SceneMgr::Update(f32 delta_time)
@@ -1392,7 +1479,10 @@ namespace Ailu::SceneManagement
     void SceneMgr::LateUpdate(f32 delta_time, f32 render_alpha)
     {
         if (_p_current)
+        {
+            if (_physics3d) _p_current->EnablePhysics3D(*_physics3d);
             _p_current->LateUpdate(delta_time, render_alpha);
+        }
     }
 
     void SceneMgr::Tick(f32 delta_time)
@@ -1403,6 +1493,13 @@ namespace Ailu::SceneManagement
 
     Ref<Scene> SceneMgr::OpenScene(const String &scene_path)
     {
+        if (_fixed_updating)
+        {
+            _deferred_mode_commands.push_back([this, scene_path] { OpenScene(scene_path); });
+            return nullptr; // Deferred requests have no loaded result until the fixed stack returns.
+        }
+        if (_is_playing) ExitPlayMode();
+        if (_is_simulating) ExitSimulateMode();
         if (scene_path.empty())
         {
             LOG_ERROR("SceneMgr::OpenScene: scene path is empty");
@@ -1441,8 +1538,16 @@ namespace Ailu::SceneManagement
     }
     void SceneMgr::OpenTemporaryScene(Ref<Scene> scene, const Guid &prefab_asset_guid, ECS::Entity prefab_root_entity)
     {
+        if (_fixed_updating)
+        {
+            _deferred_mode_commands.push_back([this, scene = std::move(scene), prefab_asset_guid, prefab_root_entity]
+                                             { OpenTemporaryScene(scene, prefab_asset_guid, prefab_root_entity); });
+            return;
+        }
         if (scene == nullptr)
             return;
+        if (_is_playing) ExitPlayMode();
+        if (_is_simulating) ExitSimulateMode();
         CloseTemporaryScene();
         _scene_before_temporary = _p_current;
         _temporary_scene = std::move(scene);
@@ -1451,20 +1556,24 @@ namespace Ailu::SceneManagement
         _temporary_prefab_asset_guid = prefab_asset_guid;
         _temporary_prefab_root_entity = prefab_root_entity;
         _temporary_scene_initial_edit_revision = _temporary_scene->EditRevision();
-        RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
+        if (Application::Instance() && !Application::Get().IsCpuOnly()) RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
         Camera::sMain = _p_current->FindMainCamera();
         Camera::sCurrent = Camera::sScene != nullptr ? Camera::sScene : Camera::sMain;
     }
     void SceneMgr::CloseTemporaryScene()
     {
+        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { CloseTemporaryScene(); }); return; }
         if (_temporary_scene == nullptr)
             return;
-        ScriptSystem::Get().OnSceneDestroyed(_temporary_scene.get());
+        if (_is_playing) ExitPlayMode();
+        if (_is_simulating) ExitSimulateMode();
+        if (Application::Instance() && !Application::Get().IsCpuOnly()) ScriptSystem::Get().OnSceneDestroyed(_temporary_scene.get());
         _p_current = _scene_before_temporary;
         if (_p_current != nullptr)
             _p_current->_tlas_dirty = true;
         _scene_before_temporary = nullptr;
-        _retired_temporary_scene = std::move(_temporary_scene);
+        if (Application::Instance() && !Application::Get().IsCpuOnly()) _retired_temporary_scenes.push_back(std::move(_temporary_scene));
+        else _temporary_scene.reset();
         _temporary_prefab_asset_guid = Guid::EmptyGuid();
         _temporary_prefab_root_entity = ECS::kInvalidEntity;
         _temporary_scene_initial_edit_revision = 0u;
@@ -1473,8 +1582,13 @@ namespace Ailu::SceneManagement
     }
     void SceneMgr::EnterPlayMode()
     {
-        RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
-        Application::Get()._is_playing_mode = true;
+        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { EnterPlayMode(); }); return; }
+        if (_is_playing || !_p_current) return;
+        if (_is_simulating) ExitSimulateMode();
+        if (Application::Instance() && !Application::Get().IsCpuOnly()) RenderPipeline::Get().SetPreviewCamera(nullptr, nullptr);
+        if (Application::Instance()) Application::Get()._is_playing_mode = true;
+        _is_playing = true;
+        _physics3d_paused = _physics3d_single_step = false;
         _runtime_scene = AL_NEW_TAG(EMemoryTag::kScene, Scene, *_p_current);
         auto name = _runtime_scene->Name();
         name.append("_copy");
@@ -1483,6 +1597,12 @@ namespace Ailu::SceneManagement
         InstantiateRuntimeMaterials(*_runtime_scene);
         _runtime_scene_src = _p_current;
         _p_current = _runtime_scene;
+        if (_physics3d)
+        {
+            auto *physics = _runtime_scene->EnablePhysics3D(*_physics3d);
+            physics->Clear(_runtime_scene->GetRegister());
+            physics->SetSimulating(true);
+        }
         _p_current->_tlas_dirty = true;
         Camera::sMain = _runtime_scene->FindMainCamera();
         Camera::sCurrent = Camera::sMain != nullptr ? Camera::sMain : Camera::sScene;
@@ -1490,19 +1610,23 @@ namespace Ailu::SceneManagement
 
     void SceneMgr::ExitPlayMode()
     {
+        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { ExitPlayMode(); }); return; }
+        if (!_is_playing || !_runtime_scene) return;
         // The runtime scene may be retired for render-thread safety, so stop its script callbacks
         // before deferring destruction.
-        ScriptSystem::Get().OnSceneDestroyed(_runtime_scene);
+        if (Application::Instance() && !Application::Get().IsCpuOnly()) ScriptSystem::Get().OnSceneDestroyed(_runtime_scene);
+        if (auto *physics = _runtime_scene->GetRegister().GetSystem<ECS::Physics3DSystem>())
+            physics->Stop(_runtime_scene->GetRegister());
         _p_current = _runtime_scene_src;
         // Runtime copies share GPU buffers; restore the editor scene's TLAS contents on reactivation.
         if (_p_current != nullptr)
             _p_current->_tlas_dirty = true;
         _runtime_scene_src = nullptr;
-        if (Application::Get()._is_multi_thread_rendering.load())
+        if (Application::Instance() && !Application::Get().IsCpuOnly() && Application::Get()._is_multi_thread_rendering.load())
         {
             // The render thread may still be recording draw commands captured from the runtime scene.
             // Keep it alive until RenderPipeline has waited for that frame to finish recording.
-            _retired_runtime_scene = _runtime_scene;
+            _retired_runtime_scenes.push_back(_runtime_scene);
             _runtime_scene = nullptr;
         }
         else
@@ -1511,40 +1635,67 @@ namespace Ailu::SceneManagement
         }
         Camera::sMain = nullptr;
         Camera::sCurrent = Camera::sScene;
-        Application::Get()._is_playing_mode = false;
+        if (Application::Instance()) Application::Get()._is_playing_mode = false;
+        _is_playing = _physics3d_paused = _physics3d_single_step = false;
     }
 
     void SceneMgr::ReleaseRetiredRuntimeScene()
     {
-        if (_retired_runtime_scene == nullptr && _retired_temporary_scene == nullptr)
+        if (_retired_runtime_scenes.empty() && _retired_temporary_scenes.empty())
             return;
         // The caller has joined the recording frame that borrowed this scene. Native GPU owners remain fence-gated.
-        AL_DELETE(_retired_runtime_scene);
-        _retired_temporary_scene.reset();
+        for (Scene *scene : _retired_runtime_scenes) AL_DELETE(scene);
+        _retired_runtime_scenes.clear();
+        _retired_temporary_scenes.clear();
     }
     void SceneMgr::EnterSimulateMode()
     {
-        auto &r = _p_current->GetRegister();
-        for (auto &t: r.View<ECS::TransformComponent>())
-        {
-            _transform_cache.emplace_back(t._local_transform);
-        }
-        Application::Get()._is_simulate_mode = true;
-    }
-    void SceneMgr::ExitSimulateMode()
-    {
+        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { EnterSimulateMode(); }); return; }
+        if (_is_simulating || !_p_current || _is_playing) return;
+        _transform_cache.clear();
+        _simulated_scene = _p_current;
         auto &r = _p_current->GetRegister();
         u32 index = 0;
         for (auto &t: r.View<ECS::TransformComponent>())
         {
-            t._local_transform = _transform_cache[index++];
+            _transform_cache.emplace_back(r.GetEntity<ECS::TransformComponent>(index++), t._local_transform);
+            t.ResetRenderInterpolation();
         }
+        if (_physics3d)
+        {
+            auto *physics = _p_current->EnablePhysics3D(*_physics3d);
+            physics->Clear(r);
+            physics->SetSimulating(true);
+        }
+        _is_simulating = true;
+        _physics3d_paused = _physics3d_single_step = false;
+        if (Application::Instance()) Application::Get()._is_simulate_mode = true;
+    }
+    void SceneMgr::ExitSimulateMode()
+    {
+        if (_fixed_updating) { _deferred_mode_commands.push_back([this] { ExitSimulateMode(); }); return; }
+        if (!_is_simulating || !_simulated_scene) return;
+        auto &r = _simulated_scene->GetRegister();
+        for (const auto &[entity, initial] : _transform_cache)
+        {
+            if (!r.IsAlive(entity)) continue;
+            if (auto *transform = r.GetComponent<ECS::TransformComponent>(entity))
+            {
+                transform->SetLocalTransform(initial);
+                transform->ResetRenderInterpolation();
+            }
+        }
+        if (auto *physics = r.GetSystem<ECS::Physics3DSystem>()) physics->Clear(r);
         for (auto &c: r.View<ECS::CRigidBody>())
         {
             c._velocity = Vector3f::kZero;
             c._angular_velocity = Vector3f::kZero;
         }
-        Application::Get()._is_simulate_mode = false;
+        if (auto *transforms = r.GetSystem<ECS::TransformSystem>()) transforms->UpdateFixed(r);
+        _simulated_scene->UpdateRenderTransforms(0.0f);
+        if (Application::Instance()) Application::Get()._is_simulate_mode = false;
+        _is_simulating = _physics3d_paused = _physics3d_single_step = false;
+        _simulated_scene = nullptr;
         _transform_cache.clear();
     }
     #pragma endregion

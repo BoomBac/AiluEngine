@@ -3,6 +3,7 @@
 #include "Render/Gizmo.h"
 #include "Render/2D/Sprite.h"
 #include "pch.h"
+#include <cmath>
 
 namespace Ailu::ECS
 {
@@ -63,7 +64,8 @@ namespace Ailu::ECS
     Capsule CCollider::AsCapsule(const CCollider &c)
     {
         static const Vector3f dir[3] = {Vector3f::kRight, Vector3f::kUp, Vector3f::kForward};
-        Capsule s;
+        Capsule s{};
+        if (!std::isfinite(c._param.z) || c._param.z < 0 || c._param.z > 2 || std::floor(c._param.z) != c._param.z) return s;
         s._height = c._param.y;
         s._top = c._center + dir[(u16) c._param.z] * s._height * 0.5f;
         s._bottom = c._center - dir[(u16) c._param.z] * s._height * 0.5f;

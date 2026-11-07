@@ -53,11 +53,7 @@ namespace Ailu
 
         inline constexpr u32 kSystemPhaseCount = static_cast<u32>(ESystemPhase::kRenderData) + 1u;
 
-        inline SystemTypeId AllocateSystemTypeId()
-        {
-            static std::atomic<SystemTypeId> s_next_id = 0;
-            return s_next_id.fetch_add(1, std::memory_order_relaxed);
-        }
+        AILU_API SystemTypeId AllocateSystemTypeId();
 
         template<typename T>
         SystemTypeId GetSystemTypeId()

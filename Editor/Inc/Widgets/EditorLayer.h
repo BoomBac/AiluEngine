@@ -99,6 +99,8 @@ namespace Ailu
             u8 _toolbar_repaint_frames = 0u;
             UI::Button *_play_button = nullptr;
             UI::Button *_pause_button = nullptr;
+            UI::Button *_step_button = nullptr;
+            UI::Button *_simulate_button = nullptr;
             UI::Button *_stop_button = nullptr;
             UI::Border *_toolbar_border = nullptr;
             UI::Border *_window_drag_area = nullptr;

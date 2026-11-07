@@ -1,16 +1,16 @@
-#ifndef INSPECTOR_COMPONENTEDITORS_RIGIDBODYCOMPONENTEDITOR_H
-#define INSPECTOR_COMPONENTEDITORS_RIGIDBODYCOMPONENTEDITOR_H
-#include "Inspector/IComponentEditor.h"
+#pragma once
+#include "Inspector/MultiComponentEditor.h"
 
-namespace Ailu
+namespace Ailu::Editor
 {
-    namespace Editor
+    class RigidBodyComponentEditor final : public IComponentEditor
     {
-        class RigidBodyComponentEditor final : public IComponentEditor
-        {
-        public:
-            void Build(ComponentEditorContext &context) override;
-        };
-    }// namespace Editor
-}// namespace Ailu
-#endif
+    public:
+        void Build(ComponentEditorContext &context) override;
+        void Refresh(ComponentEditorContext &context) override { _editor.Refresh(context); }
+        bool NeedsRebuild(const ComponentEditorContext &context) const override { return _editor.NeedsRebuild(context); }
+        bool SupportsMultiEdit() const override { return true; }
+    private:
+        MultiComponentEditor _editor;
+    };
+}

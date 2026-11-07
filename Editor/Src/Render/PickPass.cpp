@@ -8,11 +8,13 @@
 #include <Render/Material.h>
 #include <Render/Renderer.h>
 #include "Physics/2D/Physics2DSystem.h"
+#include "Physics/3D/Physics3DSystem.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Ailu
 {
@@ -23,6 +25,64 @@ namespace Ailu
 
         namespace
         {
+            void DrawPhysicsCollider(ECS::Register &registry, ECS::Entity entity, const RenderingData &rendering_data)
+            {
+                if (!registry.IsAlive(entity) || !registry.HasComponent<ECS::CCollider>(entity)) return;
+                auto *physics = registry.GetSystem<ECS::Physics3DSystem>();
+                Physics3DBodyDesc applied;
+                if (!physics || !physics->ReadBodyDescription(entity, applied))
+                {
+                    // A rejected/disabled body has no collision shape. Show a diagnostic cross, never a plausible primitive.
+                    const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity);
+                    if (!transform) return;
+                    const auto position = transform->GetPosition();
+                    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return;
+                    if (!rendering_data._camera) return;
+                    const auto clip = TransformVector(rendering_data._camera->GetViewProjNoJitter(), Vector4f(position, 1.0f));
+                    if (!std::isfinite(clip.w) || clip.w <= 0 || std::abs(clip.x) > clip.w || std::abs(clip.y) > clip.w) return;
+                    const Vector2f point((0.5f + clip.x / clip.w * 0.5f) * rendering_data._width,
+                                         (0.5f + clip.y / clip.w * 0.5f) * rendering_data._height);
+                    // Gizmo's orthographic screen camera uses a bottom-left origin (top=height, bottom=0).
+                    // Screen-space Gizmo lines keep a real failure marker visible through the entity's visual mesh.
+                    const Vector2f first(7, 7), second(7, -7);
+                    Gizmo::DrawLine(point - first, point + first, Colors::kRed);
+                    Gizmo::DrawLine(point - second, point + second, Colors::kRed);
+                    return;
+                }
+                // Use actual collision pose rather than the render-interpolated mesh pose. This also works while paused.
+                const auto &rotation = applied._pose._rotation;
+                const auto center = applied._pose._position + rotation * applied._center;
+                const auto color = applied._is_trigger ? Colors::kCyan : Colors::kGreen;
+                const Vector3f axes[3] = {rotation * Vector3f::kRight, rotation * Vector3f::kUp, rotation * Vector3f::kForward};
+                if (applied._shape == EPhysics3DShape::kBox)
+                {
+                    OBB box;
+                    box._center = center;
+                    box._half_axis_length = applied._half_extents;
+                    for (u32 axis = 0; axis != 3; ++axis) box._local_axis[axis] = axes[axis];
+                    Gizmo::DrawOBB(box, color);
+                }
+                else if (applied._shape == EPhysics3DShape::kSphere || applied._cylinder_half_height == 0)
+                {
+                    Sphere sphere;
+                    sphere._center = center;
+                    sphere._radius = applied._radius;
+                    Gizmo::DrawSphere(sphere, color);
+                }
+                else if (applied._shape == EPhysics3DShape::kCapsule)
+                {
+                    const auto half_segment = axes[static_cast<u32>(applied._capsule_axis)] * applied._cylinder_half_height;
+                    Capsule capsule;
+                    capsule._top = center + half_segment;
+                    capsule._bottom = center - half_segment;
+                    capsule._height = applied._cylinder_half_height * 2;
+                    capsule._radius = applied._radius;
+                    Gizmo::DrawCapsule(capsule, color);
+                }
+                Gizmo::DrawLine(applied._pose._position, center, color);
+                for (const auto &axis : axes) Gizmo::DrawLine(center - axis * 0.08f, center + axis * 0.08f, color);
+            }
+
             const ScenePrimitive *FindScenePrimitive(const RenderingData &rendering_data, ECS::Entity entity, u16 submesh_index)
             {
                 if (rendering_data._scene_primitives == nullptr)
@@ -372,7 +432,6 @@ namespace Ailu
                     ECS::Register &r = SceneMgr::Get().ActiveScene()->GetRegister();
                     for (auto entity: selected)
                     {
-                        const auto &t = r.GetComponent<ECS::TransformComponent>(entity);
                         if (r.GetComponent<ECS::StaticMeshComponent>(entity) != nullptr)
                         {
                             auto submesh = Selection::GetSelectedSubIndex(entity);
@@ -384,10 +443,7 @@ namespace Ailu
                             DrawSelectedScenePrimitive(cmd, rendering_data, entity, submesh, _select_gen.get());
                             Gizmo::DrawAABB(comp->_transformed_aabbs[0], Colors::kGreen);
                         }
-                        if (auto c = r.GetComponent<ECS::CCollider>(entity))
-                        {
-                            DebugDrawer::DebugWireframe(*c, t->GetWorldMatrix(), Colors::kGreen);
-                        }
+                        DrawPhysicsCollider(r, entity, rendering_data);
                         if (auto *physics_system = r.GetSystem<ECS::Physics2DSystem>())
                             physics_system->World().DebugDrawCollider(r, entity, Colors::kGreen);
                     }
@@ -558,7 +614,6 @@ namespace Ailu
                     cmd->SetRenderTarget(select_buf, rendering_data._camera_depth_target_handle);
                     for (auto entity: selected)
                     {
-                        const auto &t = r.GetComponent<ECS::TransformComponent>(entity);
                         if (r.GetComponent<ECS::StaticMeshComponent>(entity) != nullptr)
                         {
                             auto submesh = Selection::GetSelectedSubIndex(entity);
@@ -570,10 +625,7 @@ namespace Ailu
                             DrawSelectedScenePrimitive(cmd.get(), rendering_data, entity, submesh, _select_gen.get());
                             Gizmo::DrawAABB(comp->_transformed_aabbs[0],Colors::kGreen);
                         }
-                        if (auto c = r.GetComponent<ECS::CCollider>(entity))
-                        {
-                            DebugDrawer::DebugWireframe(*c,t->GetWorldMatrix());
-                        }
+                        DrawPhysicsCollider(r, entity, rendering_data);
                         if (auto *physics_system = r.GetSystem<ECS::Physics2DSystem>())
                             physics_system->World().DebugDrawCollider(r, entity, Colors::kGreen);
                     }

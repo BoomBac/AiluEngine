@@ -38,7 +38,7 @@
             "_value": 0.0
         }, {
             "_name": "_AlphaCulloff",
-            "_value": 0.6018
+            "_value": 0.6018000245094299
         }, {
             "_name": "_Anisotropy",
             "_value": 0.0
@@ -53,7 +53,7 @@
             "_value": 0.0
         }, {
             "_name": "_MaterialID",
-            "_value": 0.0
+            "_value": 2.802596928649634e-45
         }, {
             "_name": "_MetallicTexSamplerIndex",
             "_value": 0.0
@@ -71,7 +71,7 @@
             "_value": 0.0
         }, {
             "_name": "_SamplerMask",
-            "_value": 0.0
+            "_value": 4.203895392974451e-45
         }, {
             "_name": "_SpecularTexSamplerIndex",
             "_value": 0.0
@@ -87,10 +87,10 @@
         }],
     "_vector_properties": [{
             "_name": "_AlbedoValue",
-            "_value": [0.9998, 0.9998, 0.9998, 0.0]
+            "_value": [0.9998000264167786, 0.9998000264167786, 0.9998000264167786, 0.0]
         }, {
             "_name": "_AttenuationColor",
-            "_value": [0.9998, 0.9998, 0.9998, 1.0]
+            "_value": [0.9998000264167786, 0.9998000264167786, 0.9998000264167786, 1.0]
         }, {
             "_name": "_EmissionValue",
             "_value": [0.0, 0.0, 0.0, -1.0]

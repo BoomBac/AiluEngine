@@ -79,9 +79,11 @@
 
 ## Acceptance Criteria
 
-- [ ] revision、许可证、获取和离线重用方法及全部 ABI/编译配置可复现。
-- [ ] 独立 smoke 满足数值和生命周期条件；Debug 编译/链接通过。
-- [ ] 无生产场景语义改变；git diff 范围清晰；M1 SDK 契约记录在本阶段验收报告。
+- [x] revision、许可证、获取和离线重用方法及全部 ABI/编译配置可复现。
+- [x] 独立 smoke 满足数值和生命周期条件；Debug 编译/链接通过。
+- [x] 无生产场景语义改变；git diff 范围清晰；M1 SDK 契约记录在本阶段验收报告。
+
+2026-11-06：M0.1–M0.4 全部通过，见 [m0-validation.md](m0-validation.md)。本次停在 M0，未开始 M1。
 
 ## Handoff
 

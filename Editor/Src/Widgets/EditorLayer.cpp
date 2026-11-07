@@ -1500,6 +1500,8 @@ namespace Ailu
             _toolbar_separators.clear();
             _play_button = nullptr;
             _pause_button = nullptr;
+            _step_button = nullptr;
+            _simulate_button = nullptr;
             _stop_button = nullptr;
             _status_bar_border = nullptr;
             _status_left_text = nullptr;
@@ -1939,10 +1941,14 @@ namespace Ailu
                         _editor_status_message = "Play mode";
                     }
                 }});
-                play_entries.push_back({"Pause", [this]()
+                play_entries.push_back({"Pause / Resume 3D Physics", [this]()
                 {
-                    _editor_status_message = "Pause is not wired yet";
-                    LOG_INFO("EditorToolbar: Pause clicked");
+                    auto &scene_manager = SceneMgr::Get();
+                    if (scene_manager.IsPlaying() || scene_manager.IsSimulating())
+                    {
+                        scene_manager.SetPhysics3DPaused(!scene_manager.IsPhysics3DPaused());
+                        _editor_status_message = scene_manager.IsPhysics3DPaused() ? "3D physics paused" : "3D physics resumed";
+                    }
                 }});
                 play_entries.push_back({"Stop", [this]()
                 {
@@ -2047,14 +2053,40 @@ namespace Ailu
             _pause_button = pause;
             if (has_outlined_toolbar_style)
                 pause->SetStyleId("Editor.ToolbarButtonOutlined");
-            pause->SetInteractiveEnabled(false); // Existing Pause action has no implementation.
             pause->OnMouseClick() += [this](UI::UIEvent &e)
             {
-                _editor_status_message = "Pause is not wired yet";
-                LOG_INFO("EditorToolbar: Pause clicked");
+                auto &scene_manager = SceneMgr::Get();
+                if (scene_manager.IsPlaying() || scene_manager.IsSimulating())
+                {
+                    scene_manager.SetPhysics3DPaused(!scene_manager.IsPhysics3DPaused());
+                    _editor_status_message = scene_manager.IsPhysics3DPaused() ? "3D physics paused" : "3D physics resumed";
+                }
                 e._is_handled = true;
             };
 
+            _step_button = AddToolbarButton(_toolbar_center, "Step", 52.0f, EEditorIcon::None, 6.0f);
+            ApplyToolbarButtonStyle(_step_button, "Editor.ToolbarButtonOutlined", "Editor.ToolbarButton");
+            _step_button->OnMouseClick() += [](UI::UIEvent &e)
+            {
+                auto &scene_manager = SceneMgr::Get();
+                if ((scene_manager.IsPlaying() || scene_manager.IsSimulating()) && scene_manager.IsPhysics3DPaused())
+                    scene_manager.RequestPhysics3DStep();
+                e._is_handled = true;
+            };
+            _simulate_button = AddToolbarButton(_toolbar_center, "Simulate", 84.0f, EEditorIcon::None, 6.0f);
+            ApplyToolbarButtonStyle(_simulate_button, "Editor.ToolbarButtonOutlined", "Editor.ToolbarButton");
+            _simulate_button->OnMouseClick() += [this](UI::UIEvent &e)
+            {
+                auto &scene_manager = SceneMgr::Get();
+                if (!scene_manager.IsPlaying())
+                {
+                    // Simulate keeps the same Scene/entities, so selection and collider Gizmos remain valid.
+                    if (scene_manager.IsSimulating()) scene_manager.ExitSimulateMode();
+                    else scene_manager.EnterSimulateMode();
+                    _editor_status_message = scene_manager.IsSimulating() ? "Simulate mode" : "Edit mode";
+                }
+                e._is_handled = true;
+            };
             auto *stop = AddToolbarButton(_toolbar_center, "Stop", 66.0f, EEditorIcon::Stop, 6.0f);
             if (has_outlined_toolbar_style)
                 stop->SetStyleId("Editor.ToolbarButtonOutlined");
@@ -2068,6 +2100,11 @@ namespace Ailu
                     DockManager::Get().ActivateDock(SceneView::StaticType()->FullName());
                     _editor_status_message = "Edit mode";
                     LOG_INFO("EditorToolbar: exit play mode");
+                }
+                else if (SceneMgr::Get().IsSimulating())
+                {
+                    SceneMgr::Get().ExitSimulateMode();
+                    _editor_status_message = "Edit mode";
                 }
                 e._is_handled = true;
             };
@@ -2374,7 +2411,7 @@ namespace Ailu
             {
                 const f32 height = g_editor_style._toolbar_height;
                 _toolbar_left->GetSlotAs<UI::CanvasSlot>().Position({12, 0}).Size({364, height});
-                _toolbar_center->GetSlotAs<UI::CanvasSlot>().Position({window_size.x * 0.5f - 112, 0}).Size({224, height});
+                _toolbar_center->GetSlotAs<UI::CanvasSlot>().Position({window_size.x * 0.5f - 186, 0}).Size({372, height});
                 _toolbar_right->GetSlotAs<UI::CanvasSlot>().Position({window_size.x - 394, 0}).Size({394, height});
             }
             ApplyToolbarButtonStyle(_toolbar_brand_mark, "Editor.ToolbarBrand", "Primary");
@@ -2383,6 +2420,8 @@ namespace Ailu
             ApplyToolbarButtonStyle(_toolbar_save_scene_button, "Editor.ToolbarButton");
             ApplyToolbarButtonStyle(_play_button, "Editor.ToolbarPlay", "Primary");
             ApplyToolbarButtonStyle(_pause_button, "Editor.ToolbarButtonOutlined", "Editor.ToolbarButton");
+            ApplyToolbarButtonStyle(_step_button, "Editor.ToolbarButtonOutlined", "Editor.ToolbarButton");
+            ApplyToolbarButtonStyle(_simulate_button, "Editor.ToolbarButtonOutlined", "Editor.ToolbarButton");
             ApplyToolbarButtonStyle(_stop_button, "Editor.ToolbarButtonOutlined", "Editor.ToolbarButton");
             ApplyToolbarButtonStyle(_toolbar_project_button, "Editor.ToolbarProject", "Editor.ToolbarButton");
             if (UI::UITheme *theme = UI::UIManager::Get()->GetTheme(); theme != nullptr &&
@@ -2431,8 +2470,16 @@ namespace Ailu
 
             const bool is_playing = Application::Get()._is_playing_mode;
             const bool is_prefab_editing = SceneMgr::Get().IsTemporaryPrefabScene();
-            if (_play_button) _play_button->SetInteractiveEnabled(!is_playing);
-            if (_stop_button) _stop_button->SetInteractiveEnabled(is_playing);
+            const bool is_simulating = SceneMgr::Get().IsSimulating();
+            if (_play_button) _play_button->SetInteractiveEnabled(!is_playing && !is_simulating);
+            if (_pause_button) _pause_button->SetInteractiveEnabled(is_playing || is_simulating);
+            if (_step_button) _step_button->SetInteractiveEnabled((is_playing || is_simulating) && SceneMgr::Get().IsPhysics3DPaused());
+            if (_simulate_button)
+            {
+                _simulate_button->SetInteractiveEnabled(!is_playing);
+                _simulate_button->SetText(is_simulating ? "Exit Sim" : "Simulate");
+            }
+            if (_stop_button) _stop_button->SetInteractiveEnabled(is_playing || is_simulating);
             const Color status_background = is_prefab_editing ? g_editor_style._status_bar_prefab_bg_color :
                 (is_playing ? g_editor_style._status_bar_play_bg_color : g_editor_style._status_bar_bg_color);
             const f32 status_luminance = status_background.r * 0.2126f + status_background.g * 0.7152f + status_background.b * 0.0722f;

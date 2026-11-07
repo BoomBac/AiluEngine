@@ -1,6 +1,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Objects/JsonArchive.h"
+#include <stdexcept>
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/filereadstream.h>
@@ -291,7 +292,7 @@ namespace Ailu
             char *buffer = AL_ALLOC_TAG(EMemoryTag::kTemporary, char, 65536);
             rapidjson::FileWriteStream os(fp, buffer, sizeof(buffer));
             rapidjson::PrettyWriter<rapidjson::FileWriteStream> writer(os);
-            writer.SetMaxDecimalPlaces(4);
+            // Keep RapidJSON's round-trip precision; truncating decimals changes persisted configuration.
             writer.SetFormatOptions(rapidjson::kFormatSingleLineArray);
             doc.Accept(writer);
             fclose(fp);
@@ -306,7 +307,7 @@ namespace Ailu
             ToRapidJsonValue(root, doc, doc.GetAllocator());
             rapidjson::StringBuffer buffer;
             rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-            writer.SetMaxDecimalPlaces(4);
+            // Keep RapidJSON's round-trip precision; truncating decimals changes persisted configuration.
             writer.SetFormatOptions(rapidjson::kFormatSingleLineArray);
             doc.Accept(writer);
             return String(buffer.GetString(), buffer.GetSize());
@@ -566,7 +567,7 @@ namespace Ailu
             if (node != nullptr && node->IsBool())
                 value = node->GetBool();
             else
-                LOG_ERROR("Read bool from current JSON node failed");
+                throw std::runtime_error("JsonArchive expected bool at " + _cur_key);
         }
         else
         {
@@ -584,7 +585,7 @@ namespace Ailu
             if (node != nullptr && node->IsString())
                 value.assign(node->GetString(), node->GetStringLength());
             else
-                LOG_ERROR("Read String from current JSON node failed");
+                throw std::runtime_error("JsonArchive expected String at " + _cur_key);
         }
         else
         {
@@ -603,7 +604,7 @@ namespace Ailu
             else if (node != nullptr && node->IsInt64() && node->GetInt64() >= 0)
                 value = static_cast<u64>(node->GetInt64());
             else
-                LOG_ERROR("Read u64 from current JSON node failed");
+                throw std::runtime_error("JsonArchive expected u64 at " + _cur_key);
         }
         else
         {
@@ -627,7 +628,7 @@ namespace Ailu
             else if (node != nullptr && node->IsUint64() && node->GetUint64() <= static_cast<u64>(INT64_MAX))
                 value = static_cast<i64>(node->GetUint64());
             else
-                LOG_ERROR("Read i64 from current JSON node failed");
+                throw std::runtime_error("JsonArchive expected i64 at " + _cur_key);
         }
         else
         {
@@ -644,7 +645,7 @@ namespace Ailu
             if (node != nullptr && node->IsNumber())
                 value = node->GetDouble();
             else
-                LOG_ERROR("Read f64 from current JSON node failed");
+                throw std::runtime_error("JsonArchive expected f64 at " + _cur_key);
         }
         else
         {

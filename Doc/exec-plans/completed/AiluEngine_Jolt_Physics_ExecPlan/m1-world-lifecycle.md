@@ -95,9 +95,13 @@ M0 Passed；仅额外读取 M0 验收报告的依赖契约。提供不依赖 ECS
 
 ## Acceptance Criteria
 
-- [ ] ownership、销毁及错误路径有直接测试证据；公共 headers 无 Jolt 类型泄漏。
-- [ ] 三种形状/运动类型与转换正确，双世界隔离通过。
-- [ ] 生产旧场景路径尚未改变；同步更新已落地的 runtime 架构事实。
+- [x] ownership、销毁及错误路径有直接测试证据；公共 headers 无 Jolt 类型泄漏。
+- [x] 三种形状/运动类型与转换正确，双世界隔离通过。
+- [x] 生产旧场景路径尚未改变；同步更新已落地的 runtime 架构事实。
+
+2026-11-06：Passed。生产封装 8 组/故障模式 10 组、100 次双世界生命周期及完整 build-debug 通过。
+生产任务设施当前仅零 worker（锁定 SDK 线程启动异常安全限制）；scratch 超限在同步完成后返回容量诊断。
+详细用例、数值、来源、容量限制与命令见 [m1-validation.md](m1-validation.md)。本次不进入 M2。
 
 ## Handoff
 

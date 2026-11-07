@@ -221,51 +221,6 @@ namespace Ailu::Editor
             RANGE("Aperture Blade Count", _settings._depth_of_field._aperture_blade_count, 3, 9);
         }
 
-        void RigidBodyFields(const ComponentEditorContext &, Vector<InspectorField> &fields)
-        {
-            using T = ECS::CRigidBody;
-            FIELD("Mass", _mass);
-            AXES("Velocity", _velocity, 3);
-            AXES("Force", _force, 3);
-            AXES("Angular Velocity", _angular_velocity, 3);
-            AXES("Torque", _torque, 3);
-            FIELD("Inertia", _inertia);
-        }
-
-        void ColliderFields(const ComponentEditorContext &, Vector<InspectorField> &fields)
-        {
-            using T = ECS::CCollider;
-            ENUM_FIELD("Type", _type, "Box", "Sphere", "Capsule");
-            fields.back()._rebuild = true;
-            FIELD("Is Trigger", _is_trigger);
-            AXES("Center", _center, 3);
-            for (u32 axis = 0; axis < 3; ++axis)
-            {
-                fields.push_back(MakeInspectorField<T>(std::format("size:{}", axis),
-                    std::format("Size {}", "XYZ"[axis]), [axis](T &c) { return c._param[axis]; },
-                    [axis](T &c, f32 value) { c._param[axis] = value; }));
-                auto read = fields.back()._read;
-                fields.back()._read = [read](InspectorScene &scene, ECS::Entity entity) -> std::optional<InspectorValue>
-                {
-                    const auto *c = scene.GetRegister().GetComponent<T>(entity);
-                    return c && c->_type == ECS::EColliderType::kBox ? read(scene, entity) : std::nullopt;
-                };
-            }
-            for (u32 axis = 0; axis < 2; ++axis)
-            {
-                fields.push_back(MakeInspectorField<T>(axis == 0 ? "radius" : "height", axis == 0 ? "Radius" : "Height",
-                    [axis](T &c) { return c._param[axis]; }, [axis](T &c, f32 value) { c._param[axis] = value; }));
-                auto read = fields.back()._read;
-                fields.back()._read = [read, axis](InspectorScene &scene, ECS::Entity entity)
-                    -> std::optional<InspectorValue>
-                {
-                    const auto *c = scene.GetRegister().GetComponent<T>(entity);
-                    return c && (c->_type == ECS::EColliderType::kCapsule ||
-                        (axis == 0 && c->_type == ECS::EColliderType::kSphere)) ? read(scene, entity) : std::nullopt;
-                };
-            }
-        }
-
         void TagFields(const ComponentEditorContext &, Vector<InspectorField> &fields)
         {
             using T = ECS::TagComponent;
@@ -495,8 +450,8 @@ namespace Ailu::Editor
         COMPONENT_FIELDS(AnimatorComponent, AnimatorFields)
         COMPONENT_FIELDS(SpriteRendererComponent, SpriteFields)
         COMPONENT_FIELDS(PostprocessVolumeComponent, PostprocessFields)
-        COMPONENT_FIELDS(CRigidBody, RigidBodyFields)
-        COMPONENT_FIELDS(CCollider, ColliderFields)
+        COMPONENT_FIELDS(CRigidBody, BuildRigidBody3DInspectorFields)
+        COMPONENT_FIELDS(CCollider, BuildCollider3DInspectorFields)
         COMPONENT_FIELDS(TagComponent, TagFields)
         COMPONENT_FIELDS(CLightProbe, LightProbeFields)
         COMPONENT_FIELDS(CLightProbeGroup, ProbeGroupFields)
@@ -548,6 +503,7 @@ namespace Ailu::Editor
                 if (const auto *value = std::any_cast<bool>(&state))
                     info->_set_enabled(scene.GetRegister(), entity, *value);
         };
+        ConfigurePhysics3DEnabledInspectorField(context, enabled);
         fields.insert(fields.begin(), std::move(enabled));
         return fields;
     }

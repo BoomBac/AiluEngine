@@ -1,4 +1,39 @@
 project (Test)
+add_executable(JoltSdkSmoke EXCLUDE_FROM_ALL JoltSdkSmoke.cpp)
+target_compile_features(JoltSdkSmoke PRIVATE cxx_std_20)
+target_link_libraries(JoltSdkSmoke PRIVATE Jolt)
+set_target_properties(JoltSdkSmoke PROPERTIES
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(JoltSdkSmoke PRIVATE /utf-8 /W4)
+endif()
+add_test(NAME JoltSdkSmoke COMMAND JoltSdkSmoke)
+add_executable(Physics3DWorldSmoke EXCLUDE_FROM_ALL Physics3DWorldSmoke.cpp)
+target_compile_features(Physics3DWorldSmoke PRIVATE cxx_std_20)
+target_link_libraries(Physics3DWorldSmoke PRIVATE Engine)
+set_target_properties(Physics3DWorldSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET Physics3DWorldSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:Physics3DWorldSmoke>"
+    VERBATIM)
+add_test(NAME Physics3DWorldSmoke COMMAND Physics3DWorldSmoke)
+# Fault injection is confined to this CPU-only executable; it compiles the production implementation.
+add_executable(Physics3DFaultSmoke EXCLUDE_FROM_ALL Physics3DWorldSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Physics/3D/Physics3DRuntime.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Physics/3D/Physics3DWorld.cpp")
+target_compile_features(Physics3DFaultSmoke PRIVATE cxx_std_20)
+target_include_directories(Physics3DFaultSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(Physics3DFaultSmoke PRIVATE AILU_BUILD_DLL AILU_PHYSICS3D_TEST_FAULTS)
+target_link_libraries(Physics3DFaultSmoke PRIVATE Jolt Ailu::Math)
+set_target_properties(Physics3DFaultSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>"
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+if(MSVC)
+    target_compile_options(Physics3DWorldSmoke PRIVATE /utf-8)
+    target_compile_options(Physics3DFaultSmoke PRIVATE /utf-8)
+endif()
+add_test(NAME Physics3DFaultSmoke COMMAND Physics3DFaultSmoke)
 add_executable(GpuTimestampValidation EXCLUDE_FROM_ALL GpuTimestampValidation.cpp)
 target_compile_features(GpuTimestampValidation PRIVATE cxx_std_20)
 target_link_libraries(GpuTimestampValidation PRIVATE d3d12 dxgi)
@@ -159,6 +194,43 @@ function(ailu_configure_test_target target_name)
     target_link_libraries(${target_name} PRIVATE ${AILU_FBXSDK_LINK_LIB})
 endfunction()
 add_executable(GpuWorkloadBenchmark EXCLUDE_FROM_ALL GpuWorkloadBenchmark.cpp)
+add_executable(Physics3DSceneSmoke EXCLUDE_FROM_ALL Physics3DSceneSmoke.cpp)
+ailu_configure_test_target(Physics3DSceneSmoke)
+add_executable(Physics3DSerializationSmoke EXCLUDE_FROM_ALL Physics3DSerializationSmoke.cpp)
+ailu_configure_test_target(Physics3DSerializationSmoke)
+add_executable(Physics3DDeliverySmoke EXCLUDE_FROM_ALL Physics3DDeliverySmoke.cpp)
+ailu_configure_test_target(Physics3DDeliverySmoke)
+add_executable(Physics3DGameplaySmoke EXCLUDE_FROM_ALL Physics3DGameplaySmoke.cpp)
+ailu_configure_test_target(Physics3DGameplaySmoke)
+add_executable(Physics3DScriptSmoke EXCLUDE_FROM_ALL Physics3DScriptSmoke.cpp)
+ailu_configure_test_target(Physics3DScriptSmoke)
+# Compile the actual disabled branches without Engine's enabled-Lua PCH, definitions, sol2 or Lua include paths.
+add_library(Physics3DNoLuaCompile OBJECT EXCLUDE_FROM_ALL Physics3DNoLuaCompile.cpp
+    "${ENGINE_ROOT_PATH}/Src/Framework/Script/ScriptSystem.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Script/ScriptPhysics3D.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Physics/3D/Physics3D.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Physics/3D/Physics3DSystem.cpp")
+get_target_property(physics_no_lua_includes Engine INCLUDE_DIRECTORIES)
+list(FILTER physics_no_lua_includes EXCLUDE REGEX "([Ss][Oo][Ll]2|[Ll][Uu][Aa])")
+target_include_directories(Physics3DNoLuaCompile PRIVATE ${physics_no_lua_includes})
+target_compile_features(Physics3DNoLuaCompile PRIVATE cxx_std_20)
+target_link_libraries(Physics3DNoLuaCompile PRIVATE Ailu::Math)
+target_compile_definitions(Physics3DNoLuaCompile PRIVATE AILU_ENABLE_LUA_SCRIPTING=0 AILU_BUILD_DLL FBXSDK_SHARED UNICODE _UNICODE
+    AILU_ENABLE_ENGINE_PROFILER=$<BOOL:${AILU_ENABLE_ENGINE_PROFILER}>)
+add_dependencies(Physics3DNoLuaCompile ailu_reflection_codegen)
+if(MSVC)
+    target_compile_options(Physics3DNoLuaCompile PRIVATE /utf-8 /W3 /bigobj)
+endif()
+add_executable(Physics3DRetirementSmoke EXCLUDE_FROM_ALL Physics3DRetirementSmoke.cpp)
+ailu_configure_test_target(Physics3DRetirementSmoke)
+target_link_libraries(Physics3DRetirementSmoke PRIVATE d3d12 dxgi)
+foreach(physics_target IN ITEMS Physics3DSceneSmoke Physics3DRetirementSmoke Physics3DSerializationSmoke Physics3DGameplaySmoke Physics3DScriptSmoke Physics3DDeliverySmoke)
+    set_target_properties(${physics_target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+    add_custom_command(TARGET ${physics_target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${physics_target}>" VERBATIM)
+endforeach()
+# Scene/GPU smoke runners require a caller-selected working directory under F:/AiluEngine/TestArtifacts.
 ailu_configure_test_target(GpuWorkloadBenchmark)
 target_compile_features(GpuWorkloadBenchmark PRIVATE cxx_std_20)
 target_link_libraries(GpuWorkloadBenchmark PRIVATE d3d12 dxgi)
@@ -488,6 +560,7 @@ add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorRegistry.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MultiComponentEditor.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentInspectorFields.cpp
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/Physics3DInspectorFields.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ReflectedInspectorFields.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ScriptInspectorFields.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/Collider2DInspectorFields.cpp
@@ -1029,6 +1102,9 @@ set(AILU_TEST_TARGETS
     PathTracingDenoiserSmoke
     OidnGpuRenderGraphSmoke
     SamplerSmoke)
+list(APPEND AILU_TEST_TARGETS JoltSdkSmoke)
+list(APPEND AILU_TEST_TARGETS Physics3DWorldSmoke Physics3DFaultSmoke)
+list(APPEND AILU_TEST_TARGETS Physics3DSceneSmoke Physics3DRetirementSmoke Physics3DSerializationSmoke Physics3DGameplaySmoke Physics3DScriptSmoke Physics3DDeliverySmoke)
 set(AILU_EXISTING_TEST_TARGETS)
 foreach(target_name IN LISTS AILU_TEST_TARGETS)
     if(TARGET ${target_name})

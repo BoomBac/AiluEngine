@@ -26,6 +26,7 @@ Render thread / render synchronization
 JobSystem workers
 Core::ThreadPool workers
 Native PSO compiler workers
+Physics3DRuntime SDK jobs (calling thread; zero workers)
 GPU queues
 ```
 
@@ -148,6 +149,17 @@ immutable native inputs; workers do not mutate live Shader containers. Normal pr
 joining. Required rendering may wait for its specific pipeline. Shutdown cancels queued work and joins active calls
 before releasing device/cache state; running driver compilation is not interruptible. See `rhi-dx12.md` for the
 configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
+
+## Physics3D synchronization
+
+Physics3DRuntime owns a bounded SDK job pool with zero workers (tasks execute on the caller; nonzero configuration is rejected).
+Its shared scratch/job resources permit one world operation at a time; overlapping Step calls return kBusy.
+Step synchronously joins SDK jobs before returning, BeginShutdown stops new submissions,
+and Drain waits for the current Step. SDK workers do not access ECS, scripts, Editor or GPU. Object lifecycle remains caller-synchronized.
+Physics3DSystem reads/writes ECS only on the Scene update thread, across the synchronous Step boundary. Runtime Scene stop clears
+commands before retirement, while Scene/World destruction stays after the recording join. Simulate's Entity-keyed snapshots and
+temporary/runtime retirement vectors belong to SceneMgr; they are not SDK-worker data.
+See [physics3d.md](physics3d.md) for world teardown and capacity failures after an advanced Step.
 
 ## GPU synchronization
 

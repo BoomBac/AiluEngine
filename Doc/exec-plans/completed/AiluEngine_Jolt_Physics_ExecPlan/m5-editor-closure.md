@@ -16,7 +16,7 @@ Inspector 中现有 RigidBody/Collider editors、组件注册、必要 Gizmo、�
 3. 创建隔离演示场景：地面、基本形状堆叠、运动学平台、trigger、过滤对、CCD 薄墙及查询可观察结果。
 4. 验证 Play/Stop/Simulate、暂停、单步和重新加载；Editor/Player 用同一资产/config；确认 Player 依赖打包与自然退出。
 5. 清点旧求解器调用者，仅清理已确认被替代的路径；通用 Collision API 不因名称类似而删除。
-6. 补充 `Doc/architecture/physics-3d.md` 并在 index 链接，记录 ownership、时序、迁移、线程与限制；同步相关现有架构文档。
+6. 沿用并补充已有 `Doc/architecture/physics3d.md` 及 index 链接（不另建重复的 physics-3d.md），记录 ownership、时序、迁移、线程与限制；同步相关现有架构文档。
 
 ## Execution Checklist
 
@@ -98,12 +98,15 @@ Inspector 中现有 RigidBody/Collider editors、组件注册、必要 Gizmo、�
 
 ## Acceptance Criteria
 
-- [ ] 原生 UI、两主题、Undo/Redo、Prefab 和 debug draw 验证通过。
-- [ ] Editor/Player 实际运行、自然退出、生命周期和数值验收通过；截图不替代模拟结果。
-- [ ] 实际视觉验收有明确结论；若需用户验收尚未完成，保持 M5 InProgress，列清证据与待验项。
-- [ ] M0–M4 无未解决失败，文档/迁移/已知限制完整，diff 无无关清理。
+- [x] 原生 UI、两主题、Undo/Redo、Prefab 和 debug draw 验证通过。
+- [x] Editor/Player 实际运行、自然退出、生命周期和数值验收通过；截图不替代模拟结果。
+- [x] 实际视觉验收有明确结论；若需用户验收尚未完成，保持 M5 InProgress，列清证据与待验项。
+- [x] M0–M4 无未解决失败，文档/迁移/已知限制完整，diff 无无关清理。
 
 ## Outcomes / Archive Gate
 
 写 `m5-validation.md`；progress 汇总实现、证据及 Known Follow-ups。全部门槛满足才将所有 milestone 置 Passed，
 更新长期架构，将整个目录移入 `Doc/exec-plans/completed/`。不能以“基本可用”替代最终验收。
+
+最终执行与证据见 [m5-validation.md](m5-validation.md)。原生模式入口落在 Toolbar：Pause / Step / Simulate-Exit Sim / Stop；
+保留 selected/Pick 的碰撞体绘制范围，不把本阶段验收扩大为全 Editor 主题、全部绘制状态或性能验收。

@@ -7,6 +7,11 @@ namespace Ailu
 {
     namespace ECS
     {
+        SystemTypeId AllocateSystemTypeId()
+        {
+            static std::atomic<SystemTypeId> sNextId = 0;
+            return sNextId.fetch_add(1, std::memory_order_relaxed);
+        }
         // ---------------------------------------------------------------------------
         // Vector-size helpers
         // ---------------------------------------------------------------------------

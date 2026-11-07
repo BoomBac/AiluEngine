@@ -3,6 +3,7 @@
 #include "Automation/AutomationBatchRunner.h"
 #include "Automation/BenchmarkFrameCapture.h"
 #include "../../Test/E2eFrameCapture.h"
+#include "../../Test/Physics3DDeliveryRun.h"
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
 #include "Framework/Common/CrashHandler.h"
@@ -384,6 +385,8 @@ int WINAPI WinMain(
     std::optional<ProfileCaptureOptions> profile_capture;
     std::optional<ProfileCaptureOptions> benchmark_capture;
     std::optional<ProfileCaptureOptions> e2e_capture;
+    std::optional<std::filesystem::path> physics_validation;
+    std::optional<std::filesystem::path> startup_dock_layout;
     bool e2e_dynamic = false;
     bool rhi_baseline = false, rhi_statistics = true;
     bool is_batch = false;
@@ -484,6 +487,22 @@ int WINAPI WinMain(
                     throw std::invalid_argument("Invalid render size");
                 continue;
             }
+            if (argument == L"--dock-layout")
+            {
+                if (++argument_index == context._arguments.size()) throw std::invalid_argument("Missing dock layout path");
+                const std::filesystem::path path(context._arguments[argument_index]);
+                if (!path.is_absolute()) throw std::invalid_argument("dock-layout requires an absolute path");
+                startup_dock_layout = path;
+                continue;
+            }
+            if (argument == L"--physics-validation")
+            {
+                if (++argument_index == context._arguments.size()) throw std::invalid_argument("Missing physics validation output directory");
+                physics_validation = std::filesystem::absolute(context._arguments[argument_index]);
+                std::filesystem::create_directories(*physics_validation);
+                Application::SetAppCachePath((*physics_validation / "cache").wstring());
+                continue;
+            }
             if (argument == L"--e2e-dynamic") { e2e_dynamic = true; continue; }
             if (argument == L"--profile-capture" || argument == L"--benchmark-frame-capture" || argument == L"--e2e-capture")
             {
@@ -539,6 +558,8 @@ int WINAPI WinMain(
         if (e2e_capture && (benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty() || rhi_baseline))
             throw std::invalid_argument("e2e-capture cannot be combined with other lifecycle modes");
         if (e2e_dynamic && !e2e_capture) throw std::invalid_argument("e2e-dynamic requires e2e-capture");
+        if (physics_validation && (e2e_capture || benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty()))
+            throw std::invalid_argument("physics-validation cannot be combined with other lifecycle modes");
         if (rhi_baseline && !profile_capture)
             throw std::invalid_argument("rhi-baseline requires profile-capture");
         if (list_tests && run_tests)
@@ -587,7 +608,9 @@ int WINAPI WinMain(
         return 1;
     }
     Editor::EditorApp app;
-    if (e2e_capture) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
+    if (startup_dock_layout) app.SetStartupDockLayoutPath(startup_dock_layout->wstring());
+    else if (physics_validation) app.SetStartupDockLayoutPath((*physics_validation / "dock_layout.json").wstring());
+    else if (e2e_capture) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
     const auto initialize_started = std::chrono::steady_clock::now();
     if (app.Initialize(context) != 0)
     {
@@ -646,6 +669,8 @@ int WINAPI WinMain(
     Delegate<>::Handle benchmark_handle = Delegate<>::kInvalidHandle;
     Scope<Editor::BenchmarkFrameCapture> benchmark_frames;
     Scope<Tests::E2eFrameCapture> e2e_frames;
+    Scope<Tests::Physics3DDelivery::ApplicationRun> physics_run;
+    if (physics_validation) physics_run = MakeScope<Tests::Physics3DDelivery::ApplicationRun>(app, *physics_validation);
     if (e2e_capture)
     {
         Tests::E2eFrameCapture::AwaitForeground(app, std::filesystem::path(e2e_capture->_output_path).parent_path() / "ready.json");
@@ -799,6 +824,8 @@ int WINAPI WinMain(
     }
 
     app.Tick(16.6f);
+    bool physics_passed = !physics_validation || (physics_run->Passed() && Tests::E2eFrameCapture::CaptureScene(*physics_validation / "final-frame"));
+    physics_run.reset();
     const bool e2e_passed = !e2e_capture || (e2e_frames->Write(e2e_capture->_output_path) &&
         Tests::E2eFrameCapture::CaptureScene(std::filesystem::path(e2e_capture->_output_path).parent_path() / "golden"));
     e2e_frames.reset();
@@ -833,6 +860,13 @@ int WINAPI WinMain(
         LOG_INFO("[Plugin] Editor smoke activity: ticks={} workers={}", ticks ? ticks() : 0, workers ? workers() : 0);
     }
     app_finalizer.Finalize();
+    if (physics_validation)
+    {
+        const auto allocations = Physics3DRuntime::GetLiveSdkAllocationCount(), errors = Physics3DRuntime::GetSdkErrorCount();
+        physics_passed &= allocations == 0 && errors == 0;
+        std::ofstream(*physics_validation / "lifecycle.json") << "{\"natural_exit\":true,\"sdk_allocations\":" << allocations
+            << ",\"sdk_errors\":" << errors << ",\"passed\":" << (physics_passed ? "true" : "false") << "}\n";
+    }
     if (!smoke_plugin_path.empty())
         smoke_passed = smoke_passed && GetModuleHandleW(smoke_plugin_path.c_str()) == nullptr;
     UninstallCrashHandler();
@@ -850,6 +884,7 @@ int WINAPI WinMain(
         return 1;
     if (!benchmark_passed) return 1;
     if (!e2e_passed) return 1;
+    if (!physics_passed) return 1;
     if (is_batch)
         return batch_exit_code;
     if (exit_after_frames != 0)
