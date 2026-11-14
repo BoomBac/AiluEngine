@@ -17,6 +17,8 @@ namespace Ailu::Render::RDG
         u32 _version;
     };
 
+    struct RenderGraphDebugSnapshot;
+
     enum class EPassType : u8
     {
         kGraphics,

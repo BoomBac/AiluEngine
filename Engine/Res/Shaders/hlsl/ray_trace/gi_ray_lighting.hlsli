@@ -42,17 +42,24 @@ bool GIIsDirectLightOccluded(TraceSurface surface, uint light_index, LightSample
     if (!UnifiedLightCastsShadow(light_index))
         return false;
 
-    const float shadow_t_max = GetLightShadowRayTMax(light_sample) * 0.98f;
-    if (shadow_t_max <= 0.001f)
-        return true;
-
     TraceRayDesc shadow_ray = (TraceRayDesc)0;
-    shadow_ray._origin = OffsetRayOrigin(
-        surface._world_position, surface._geometric_normal, light_sample._wi, hit_distance);
+    shadow_ray._origin = OffsetRayOrigin(surface._world_position, surface._geometric_normal, light_sample._wi, hit_distance);
     shadow_ray._direction = light_sample._wi;
     shadow_ray._t_min = 0.001f;
-    shadow_ray._t_max = shadow_t_max;
+    shadow_ray._t_max = GetLightShadowRayTMax(light_sample);
     shadow_ray._mask = 0xffu;
+    if (IsFiniteUnifiedLightType(LoadUnifiedLight(light_index)._type))
+    {
+        // Recompute the segment after offsetting its origin. A percentage-based shortening can skip
+        // opaque geometry close to the sampled emitter, especially across thin parallel surfaces.
+        const float3 to_light = light_sample._position - shadow_ray._origin;
+        const float distance = length(to_light);
+        if (!isfinite(distance) || distance <= 2e-5f) return true;
+        shadow_ray._direction = to_light / distance;
+        shadow_ray._t_min = 1e-5f;
+        shadow_ray._t_max = distance - max(1e-5f, distance * 1e-6f);
+    }
+    if (shadow_ray._t_max <= shadow_ray._t_min) return true;
     return TraceAny(shadow_ray);
 }
 

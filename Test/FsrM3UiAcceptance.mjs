@@ -26,8 +26,8 @@ const actions = [];
 async function Record(name, expected = {}) {
   await Delay(600); const camera = await Rpc('editor.get_scene_camera');
   actions.push({name, camera, expected}); Write('ui-results.json', actions);
-  for (const [key, value] of Object.entries(expected)) if (camera[key] !== value) throw Error(name + ': ' + key + ' mismatch');
   await Window(name);
+  for (const [key, value] of Object.entries(expected)) if (camera[key] !== value) throw Error(name + ': ' + key + ' mismatch');
 }
 async function WaitFrames(count) {
   const first = (await Rpc('editor.get_scene_camera')).frame;
@@ -40,9 +40,50 @@ async function PanelIsOpen(name) {
   const session = fs.readdirSync(root).find(entry => entry.startsWith('session_'));
   const file = path.join(root, session, fs.readdirSync(path.join(root, session)).find(entry => entry.endsWith('.png')));
   const value = execFileSync('py', ['-B', '-c',
-    'import sys; from PIL import Image,ImageStat; print(sum(ImageStat.Stat(Image.open(sys.argv[1]).convert("RGB").crop((900,174,916,190))).median)/3)', file],
+    'import sys; from PIL import Image,ImageStat; print(sum(ImageStat.Stat(Image.open(sys.argv[1]).convert("RGB").crop((956,174,972,190))).median)/3)', file],
     {windowsHide: true, timeout: 10000}).toString();
   return Number(value) < 60;
+}
+async function MenuTextIsVisible(name, rect, preset = 'Dark') {
+  await Window(name);
+  const root = path.join(output, name);
+  const capture_session = fs.readdirSync(root).find(entry => entry.startsWith('session_'));
+  const file = path.join(root, capture_session, fs.readdirSync(path.join(root, capture_session)).find(entry => entry.endsWith('.png')));
+  const count = execFileSync('py', ['-B', '-c',
+    'import sys; from PIL import Image; im=Image.open(sys.argv[1]).convert("RGB").crop(tuple(map(int,sys.argv[2].split(",")))); '
+      + 'print(sum((min(p)>160 if sys.argv[3]=="Dark" else max(p)<125) for p in getattr(im,"get_flattened_data",im.getdata)()))',
+    file, rect.join(','), preset], {windowsHide: true, timeout: 10000}).toString();
+  return Number(count) >= 8;
+}
+async function SelectFsr() {
+  for (let attempt = 0; attempt < 4; ++attempt) {
+    Native('click', 906, 456); await Delay(400);
+    if (!await MenuTextIsVisible('native_algorithm_options_' + attempt, [844, 520, 880, 536])) continue;
+    Native('click', 859, 526); await Delay(500);
+    if ((await Rpc('editor.get_scene_camera')).sr_mode === 2) return;
+  }
+  throw Error('Native FSR selection failed after bounded menu/image verification');
+}
+async function SelectQuality(preset, quality, y) {
+  for (let attempt = 0; attempt < 4; ++attempt) {
+    Native('click', 906, 440); await Delay(400);
+    const name = preset.toLowerCase() + '_quality_' + quality + '_attempt_' + attempt;
+    if (!await MenuTextIsVisible(name + '_menu', [868, 490, 930, 502], preset)) continue;
+    Native('click', 859, y); await Delay(500);
+    const camera = await Rpc('editor.get_scene_camera'); Write(name + '.json', camera);
+    if (camera.sr_quality === quality && camera.fsr_active) return;
+    await Window(name + '_result');
+  }
+  throw Error('Native quality selection failed after bounded menu/image verification');
+}
+async function SelectBilinear(preset, shift) {
+  for (let attempt = 0; attempt < 4; ++attempt) {
+    Native('click', 906, 412 + shift); await Delay(400);
+    if (!await MenuTextIsVisible('bilinear_menu_attempt_' + attempt, [864, 446 + shift, 890, 455 + shift], preset)) continue;
+    Native('click', 859, 434 + shift); await Delay(500);
+    if ((await Rpc('editor.get_scene_camera')).sr_mode === 0) return;
+  }
+  throw Error('Native Bilinear selection failed after bounded menu/image verification');
 }
 try {
   await WaitFrames(8);
@@ -52,15 +93,14 @@ try {
   await WaitFrames(8);
   let panel_open = false;
   for (let attempt = 0; attempt < 3; ++attempt) {
-    Native('click', 880, 140); await Delay(600);
+    Native('click', 936, 140); await Delay(600);
     panel_open = await PanelIsOpen('panel_open_' + attempt);
     if (panel_open) break;
   }
   if (!panel_open) throw Error('Native camera panel did not visibly open');
-  for (let i = 0; i < 3; ++i) { Native('wheel', 750, 450); await Delay(400); }
-  Native('click', 850, 456); await Delay(400); await Window('native_algorithm_options');
-  Native('click', 803, 526); await Delay(500);
-  for (let i = 0; i < 3; ++i) { Native('wheel', 750, 450); await Delay(400); }
+  for (let i = 0; i < 3; ++i) { Native('wheel', 806, 450); await Delay(400); }
+  await SelectFsr();
+  for (let i = 0; i < 3; ++i) { Native('wheel', 806, 450); await Delay(400); }
   const available = options.Scenario === 'Normal';
   for (const preset of ['Dark', 'Light']) {
     await Rpc('editor.theme', {preset}); await Rpc('editor.set_scene_camera', {aa_mode: 2});
@@ -69,13 +109,13 @@ try {
     if (!available && !camera.status_reason) throw Error('No inactive availability reason');
     if (available) {
       for (const [quality, y] of [[1, 478], [2, 494], [0, 462]]) {
-        Native('click', 850, 440); await Delay(300); Native('click', 803, y);
+        await SelectQuality(preset, quality, y);
         await Record(preset.toLowerCase() + '_quality_' + quality, {sr_mode: 2, sr_quality: quality, fsr_active: true});
       }
     }
   }
   const shift = available ? 0 : -22;
-  Native('click', 850, 412 + shift); await Delay(300); Native('click', 803, 434 + shift);
+  await SelectBilinear('Light', shift);
   await Record('native_bilinear', {sr_mode: 0, fsr_active: false, temporal_mode: 1});
   Write('completed.json', {scope: 'Native algorithms/qualities in both themes; actual requested/resolved state and reasons'});
 } catch (error) { Write('driver-failure.json', {message: String(error), stack: error.stack}); throw error; }

@@ -88,6 +88,7 @@ namespace Ailu
             void UpdateSceneToolbarLayout();
             void UpdateSceneToolbarBackdrop();
             void UpdateSceneToolbarState();
+            void UpdateSunVisibilityDebug();
             bool IsSceneViewportFocused() const;
             void UpdateDragPreview();
             void UpdateCameraPreview();
@@ -159,6 +160,9 @@ namespace Ailu
             UI::CheckBox *_camera_postprocess_checkbox = nullptr;
             UI::Border *_camera_preview_frame = nullptr;
             UI::Image *_camera_preview = nullptr;
+            UI::Border *_sun_visibility_debug_frame = nullptr;
+            UI::Text *_sun_visibility_debug_label = nullptr;
+            UI::Image *_sun_visibility_debug_image = nullptr;
             Render::ECameraType _stored_camera_type;
             Vector3f _stored_camera_position = Vector3f::kZero;
             Quaternion _stored_camera_rotation = Quaternion::Identity();

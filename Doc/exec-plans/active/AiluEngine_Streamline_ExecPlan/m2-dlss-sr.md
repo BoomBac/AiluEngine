@@ -139,13 +139,14 @@ M2（用户于 2026-10-12 明确要求开始实现；M0/M1 的未完成验收继
 
 - [x] EffectiveTemporalMode 在创建 Camera 矩阵/资源之前得出
 - [x] 分辨率使用 SDK optimal settings，不覆盖用户 RenderScale
-- [x] Camera Jitter 与 SR/TAA 调度互斥已接入；像素 convention 仍待实测
+- [x] Camera Jitter 与 SR/TAA 调度互斥已接入；固定 opaque 的像素 convention 已由独立 oracle 检查，其他材质输入仍待验证
 - [ ] Depth/MV/Color/Exposure 约定逐一验证
 - [x] `StreamlineSrPass` RG 读写、输出 UAV 与 Evaluate 调用已接入；资源状态仍待 PIX/Debug Layer 校验
 - [x] Postprocess 根据 RG input 实际分辨率建立纹理
 - [x] Evaluate 前写入 output-size spatial fallback；Evaluate 失败后保留该 fallback 并下帧退回
 - [x] Camera C++ API 可读写 requested/available/effective；Inspector UI 尚未接入
-- [ ] Debug Layer/PIX 和真实 RTX 运行验证
+- [x] PIX/NGX replay 图像等价项按用户批准例外放行（2026-11-08，P016 / WAIVED_BY_USER；技术测量仍 FAIL，非技术 PASS）
+- [ ] Debug Layer/真实 RTX 的其余完整验证（已有固定 opaque live GBV/host PIX 边界和默认 alpha-test GBV 证据，完整矩阵仍待验收）
 
 ## Decision Log
 
@@ -153,6 +154,8 @@ SDK optimal sizes、MV 坐标约定、Depth 取用方案、状态 table 和 fall
 
 - 2026-10-12：Camera `RenderScale` 保持为用户配置；effective DLSS render size 只保存在当帧解析状态。SR output 使用 RGBA16F，以满足 output UAV 的格式需求。
 - 2026-10-12：Evaluate 之前执行 output-size spatial fallback；SL API 与 frame token 通过同一 SDK API mutex 串行化。M1 的 native callback state restore 尚未 GPU 验收，因此当前实现不能据 build 结果宣称状态闭环通过。
+- 2026-11-08（P016）：用户明确要求“记录放行”，仅放行本轮 PIX/NGX replay 图像等价门禁；原测量、门限与失败 artifacts 保留。
+  该工具链项不再阻塞继续 M2，Nsight 补证不作为本轮强制前置；其他验收仍须完成，M2 不标 Passed，M3 不开始。
 
 ## Surprises & Discoveries
 
@@ -179,8 +182,8 @@ SDK optimal sizes、MV 坐标约定、Depth 取用方案、状态 table 和 fall
 
 ### Acceptance Criteria
 
-- [ ] 真实支持的 RTX 设备上 `slEvaluateFeature(sl::kFeatureDLSS, ...)` 返回成功并显示符合预期的不同分辨率输出。
-- [ ] Off/TAA fallback 可用，SR 失败不出现未初始化输出。
+- [x] 真实支持的 RTX 设备上 `slEvaluateFeature(sl::kFeatureDLSS, ...)` 返回成功并显示符合预期的不同分辨率输出（2026-11-07 final pair，三档 Scene/Main；整体 M2 仍 Partial）。
+- [x] Off/TAA fallback 可用，SR 失败不出现未初始化输出（2026-11-07 缺 DLL 与 pre-evaluate 注入失败；不覆盖 SDK 已部分写坏 output 的故障）。
 - [ ] SDK 调用前后 D3D12 state/descriptor/root signature、RG 状态和后续 Draw/Dispatch 无验证错误。
 - [ ] MV/Depth/Jitter 输入 convention 实测确认，日志和结果入 progress。
 - [ ] Postprocess 输出尺寸正确，TAA 旧路径无回归。
@@ -266,7 +269,68 @@ SDK options 和 pass 已接入；每种模式实际输入/输出尺寸、D3D12 v
 
 ## Resume Protocol
 
-阅读 README、progress、M2；确认 M1 通过。只推进 M2 内子步骤，失败则先修正并验证。M2 所有 Acceptance Criteria 通过后才能更新到 M3。
+阅读 README、progress、M2；保留 P009 中用户已授权开始 M2 的事实与 M0/M1 的未完成验收。只推进 M2 内子步骤，失败则先修正并验证。
+M2 所有 Acceptance Criteria 通过后才能更新到 M3。
+
+### 2026-11-07 · Frame snapshot / MV direction 接续
+
+- 当前源码已复用 DLSS/FSR pass、SceneView 原生 selector、pre-exposure bridge 与 overlay raster；接续以源码为准，不重复实现旧接口。
+- DLSS 的 native callback 现只持有 `SuperResolutionFrameData` 值：record 时固定 projection、clip-to-previous、basis、quality、尺寸、jitter、reset 与 frame index。
+  源 Camera 在 worker 执行前改变或销毁，不再改变已录制参数；失败/history key 使用已有 runtime identity。
+- SDK `cameraMotionIncluded=true` 时将 `mvecScale * renderSize` 直接交给 NGX；引擎 current−previous UV 需要 `{-1,-1}`。
+  这与 SDK `shaders/mvec.hlsl` 先求 current−previous 再取负写 pixel-space 的 reconstruction path 一致；未修改全局 MV 或 FSR 输入。
+- 最小测试：`StreamlineDx12BridgeSmoke` 增加 Camera mutation/destruction 后 snapshot 和独立 world-point clip reprojection regression；
+  `CameraTemporalHistorySmoke` 保留首帧 handle / temporal regression。最终结果与 binary SHA 见 progress 和 artifact manifest。
+- 新增隔离入口 `Test/RunStreamlineM2EditorAcceptance.ps1`，调用 `StreamlineM2EditorAcceptance.mjs`；
+  分开运行 Normal / MissingRuntime / EvaluateFailure，支持 Debug GBV、多线程录制、项目/config 保护与受控关闭。
+  `Test/AnalyzeStreamlineM2Acceptance.py` 检查 SDK 返回码、camera/frame 唯一性、输入输出尺寸、有限值、连续帧、静止 ROI、独立 MV 方向与恢复。
+- 本轮目录 `F:/AiluEngine/TestArtifacts/streamline_m2_20261107/`。第一 candidate 和启动超时 FAIL 证据保留，不能与 MV 修正后的 binary pair 混用。
+  运行/图像结论以 progress 的最终表为准；这些检查不代替 PIX/native state replay、全部材质/蒙皮、完整视觉与 M0/M1 验收。
+
+### 2026-11-07 · 第二次接续的验收边界
+
+- 同一原封存 pair 的 native PIX 录制/独立 playback/C++ export 已完成；host 输入/output 的真实 state、尺寸、格式和后续 fullscreen Draw 重绑有证据。
+  PIX replay 图像等价为 **FAIL**，不能以 playback exit 0 认证 NGX kernel replay，详见 progress 与 `native_pix_01/pix-analysis.json`。
+- `inputs_gbv_01` 的独立 world-triangle ray oracle 验证固定 opaque depth、camera MV 幅值/方向与 SDK jitter；GBV 579 frames/errors 0/warnings 288。
+  反转 depth、MV 反号 negative controls 被拒绝。此结论不覆盖 alpha/deformation/蒙皮输入，完整 checkbox 继续保留。
+- 扩展 alpha-test 材质门禁发现实际 GPU HUNG，GBV OFF 也复现；DRED contexts 指向共用 native list 中的 DeferredLightingPass Draw，后续 SR list 尚未执行。
+  关闭 graphics jobs 或并行但逐 Pass 独立 list 的诊断配置均可完成三档和运动捕获；只重绑 lighting graphics state 无效，临时 C++ 探针均撤回。
+  未定位到可确认的生产修复，不以诊断配置或改写 shader 的 probe 计作默认配置验收通过。
+- 已补 worker 异常路径 DRED report、native list/Pass contexts，以及测试 pipe incomplete-response close rejection；构建和 smoke 与各 pair 分开记录。
+  M2 仍 Partial，材质门禁 FAIL；M3 未启动。下一步与精确 artifact/hash 以 progress 为准。
+
+### 2026-11-07 · 正式修复复验
+
+- 用户明确授权修复已定位问题；实现和旧正负对照见 `m2-failure-analysis.md`。Material 显式空 buffer 经 snapshot/replay 保留，
+  DX12 按发布 shader bytecode 的实际反射类型绑定缓存 null view，复用 descriptor owner/Fence；Surfel 关闭时清除旧绑定。
+- 新 pair：Engine `47CD0CC14AB6A54D95971E221F0F17BF1E12CD04C53B73EE0BD925249919B73C`；
+  Editor `1E79530DC9EADD99C2CCCD14C03A774ED8B21E5E5A54D5EF0E2795F73EEA8FCE`。
+  全量 `build-debug`、BIND-NULL GBV、Camera/bridge smoke 均退出 0。
+- `streamline_m2_fix_20261107/alpha-gbv-01` 保持原 AlphaTest fixture、原 shader、render thread、graphics jobs 和默认 batching：
+  1,291 frames、GBV errors=0/warnings=290，945 次真实 DLSS Evaluate 返回 0；TAA 与 Q/B/P、HDR/Bloom、静态/运动连续帧数值通过。
+  Editor/driver 均退出 0，未强杀，工作区按字节恢复。已检查 contact sheet：所选样本无明显黑屏或整图损坏；不扩张为完整运动视觉认证。
+- active GI 的首次完整回归暴露 IA cache-hit 省略 VB/IB resource-state 恢复：`gi-toggle-gbv-02` 为 1,173 frames/errors=1,062（全部 ID 538），保持 FAIL。
+  补修仅在 cache-hit 路径声明正确 VB/IB state，继续保留 native IA view cache。最终 Engine 为
+  `DE72D3E286865D07A319D2EF859573DC4D48DDB1009133B84469BD3B90908ACF`，Editor SHA 不变；完整 Debug/两个 smoke 与扩展 BIND-NULL GBV 通过。
+- 最终 pair：`gi-toggle-gbv-03` 为 1,125 frames/errors=0/warnings=292，两次 Surfel 启停、DDGI 添加/移除、GI-off TAA/DLSS/FSR 和 56 连续帧检查通过；
+  `alpha-gbv-02` 于 2026-11-08 完成为 1,303 frames/errors=0/warnings=290，952 次 DLSS Evaluate 成功，TAA/Q/B/P、HDR/Bloom/静态和运动数值通过。
+  两轮 Editor/driver 均退出 0，无强杀，workspace-integrity 全部 Restored。原错误记录仍由相同 GBV 门禁拒绝。
+- PIX 图像门禁、完整材质/动画/蒙皮/UI 与 M0/M1 缺口保留，M2 仍 Partial，M3 未开始。
+
+### 2026-11-08 · PIX 同帧诊断
+
+- 使用最终 DE72 Engine / 1E795 Editor，捕获期间直接读回 SR GPU 输出，并按 Evaluate frame 精确选取。
+  2603.25 的 frame 214 与 2610.28 的 frame 187 都证明 live SR 重建有效，而 replay SR 输出逐值等于 spatial seed。
+- 2610.28 对旧 capture 格式转换后回放仍相同；显式 launcher 注入并核验新版 capturer 后重新捕获，也没有恢复重建结果。
+  新 capture 的 FinalBlit RGB8 RMS 1.841/1.848、P99=3，保持 FAIL；没有改变 RMS≤1/P99≤2 门限。
+- `m2-failure-analysis.md` 保存完整 frame/hash、negative controls 与结果矩阵。已定位为当前 PIX/NGX 路径的记录/回放覆盖缺口，
+  但具体 PIX 内部遗漏与私有 API 未知。仅新增/扩展验证工具，renderer/shader/SDK 未修改；M2 Partial，M3 不开始。
+
+### 2026-11-08 · 用户批准的验收例外
+
+PIX/NGX replay 图像等价项状态为 `WAIVED_BY_USER`（P016），用户原话“记录放行”。范围和依据见 `progress.md` 与 `m2-failure-analysis.md`。
+本轮封存组合的技术结果仍为 FAIL（新版 RGB8 RMS 1.841/1.848、P99=3；门限 1/2），不改写为算法 replay 通过。
+本例外只解除该项对本轮 M2 的阻塞；其余完整材质/动画/UI、输入约定、Inspector 和 M0/M1 缺口保留。
 
 ## References
 

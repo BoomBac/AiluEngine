@@ -3,6 +3,7 @@
 #include "Framework/Common/Hash.hpp"
 #include "Render/GraphicsContext.h"
 #include "Render/CommandBuffer.h"
+#include "Render/Camera.h"
 #include "Render/FrameResource.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/RenderDebugConfig.h"
@@ -922,6 +923,98 @@ namespace Ailu
                 return;
             if (!PrepareResources())
                 return;
+
+            RenderGraphDebugSnapshot debug_snapshot;
+            debug_snapshot._frame_index = context.GetFrameCount();
+            debug_snapshot._camera_runtime_id = data._camera != nullptr ? data._camera->RuntimeId() : 0u;
+            debug_snapshot._camera_name = data._camera != nullptr ? data._camera->Name() : String("Unknown camera");
+            debug_snapshot._execution_id = ++_execution_id;
+            const auto collect_textures = [&debug_snapshot](const auto &resources)
+            {
+                for (const auto &[id, node]: resources)
+                {
+                    if (!node._is_tex)
+                        continue;
+                    RenderGraphTextureSnapshot texture_snapshot;
+                    if (node._versions.empty())
+                        continue;
+                    texture_snapshot._handle = node._versions.back()._handle;
+                    texture_snapshot._name = node._name;
+                    texture_snapshot._is_imported = node._is_external;
+                    texture_snapshot._is_transient = node._is_transient;
+                    texture_snapshot._is_allocated = node._is_external ? node._extern_raw_res != nullptr : node._is_allocated;
+                    if (auto *texture = dynamic_cast<Texture *>(node.GetResource()); texture != nullptr)
+                    {
+                        texture_snapshot._physical_desc = texture->GetPhysicalTextureDesc();
+                        texture_snapshot._has_physical_desc = true;
+                    }
+                    else
+                    {
+                        texture_snapshot._physical_desc = RequireRhiTextureDesc(node._tex_desc);
+                        texture_snapshot._has_physical_desc = true;
+                    }
+                    debug_snapshot._textures.emplace_back(std::move(texture_snapshot));
+                }
+            };
+            collect_textures(_external_resources);
+            collect_textures(_transient_resources);
+            debug_snapshot._passes.reserve(_compiled_passes.size());
+            for (u32 pass_index = 0u; pass_index < _compiled_passes.size(); ++pass_index)
+            {
+                const auto &compiled_pass = _compiled_passes[pass_index];
+                if (compiled_pass._pass == nullptr)
+                    continue;
+                RenderGraphPassSnapshot pass_snapshot;
+                pass_snapshot._name = compiled_pass._pass->_name;
+                pass_snapshot._type = compiled_pass._pass->_type;
+                pass_snapshot._sorted_index = pass_index;
+                pass_snapshot._name_ordinal = GetPassNameOrdinal(compiled_pass);
+                const auto record_pass = std::find(_passes.begin(), _passes.end(), compiled_pass._pass);
+                pass_snapshot._record_index = static_cast<u32>(std::distance(_passes.begin(), record_pass));
+                const auto append_accesses = [this, &pass_snapshot](const Vector<ResourceAccessRecord> &records,
+                                                                     bool is_output)
+                {
+                    for (u32 access_index = 0u; access_index < records.size(); ++access_index)
+                    {
+                        const auto &record = records[access_index];
+                        RenderGraphPassAccessSnapshot access_snapshot;
+                        access_snapshot._handle = record._handle;
+                        access_snapshot._resource_name = GetResourceName(record._handle);
+                        access_snapshot._access = record._access;
+                        access_snapshot._access_index = access_index;
+                        access_snapshot._is_output = is_output;
+                        if (const auto *node = GetResourceNode(record._handle); node != nullptr)
+                        {
+                            access_snapshot._is_imported = node->_is_external;
+                            access_snapshot._is_allocated = node->_is_external
+                                ? node->_extern_raw_res != nullptr : node->_is_allocated;
+                            if (record._handle._version < node->_versions.size())
+                                access_snapshot._has_producer = node->_versions[record._handle._version]._producer != nullptr;
+                        }
+                        pass_snapshot._accesses.emplace_back(std::move(access_snapshot));
+                    }
+                };
+                append_accesses(compiled_pass._pass->_input_access_records, false);
+                append_accesses(compiled_pass._pass->_output_access_records, true);
+                debug_snapshot._passes.emplace_back(std::move(pass_snapshot));
+            }
+            {
+                std::lock_guard lock(_debug_snapshot_mutex);
+                std::erase_if(_debug_snapshots, [&debug_snapshot](const auto &entry)
+                {
+                    return entry._frame_index + 1u < debug_snapshot._frame_index;
+                });
+                const auto current = std::find_if(_debug_snapshots.begin(), _debug_snapshots.end(),
+                    [&debug_snapshot](const auto &entry)
+                    {
+                        return entry._camera_runtime_id == debug_snapshot._camera_runtime_id;
+                    });
+                if (current == _debug_snapshots.end())
+                    _debug_snapshots.emplace_back(std::move(debug_snapshot));
+                else
+                    *current = std::move(debug_snapshot);
+            }
+
             PROFILE_BLOCK_CPU("RenderGraph::Execute")
             // ExecuteCommandBuffer 只把命令推给 worker，前面这段 pass 循环就是纯 CPU 命令录制时间。
             const auto record_start = std::chrono::steady_clock::now();
@@ -971,11 +1064,89 @@ namespace Ailu
                 ++record_stats.CpuRenderRecordingFrameCount;
         }
 
+        Vector<RenderGraphDebugSnapshot> RenderGraph::GetDebugSnapshots() const
+        {
+            std::lock_guard lock(_debug_snapshot_mutex);
+            return _debug_snapshots;
+        }
+
         String RenderGraph::GetResourceName(RGHandle handle) const
         {
             if (auto *node = const_cast<RenderGraph *>(this)->GetResourceNode(handle); node != nullptr)
                 return node->_name;
             return {};
+        }
+
+        bool RenderGraph::GetUniqueTextureHandle(StringView name, RGHandle &out_handle) const
+        {
+            bool found = false;
+            const auto find_in = [&](const auto &resources)
+            {
+                for (const auto &[id, node]: resources)
+                {
+                    if (!node._is_tex || node._name != name || node._versions.empty())
+                        continue;
+                    if (found)
+                        return false;
+                    out_handle = node._versions.back()._handle;
+                    found = true;
+                }
+                return true;
+            };
+            return find_in(_external_resources) && find_in(_transient_resources) && found;
+        }
+
+        bool RenderGraph::AddBoundaryPreviewPass(u32 pass_record_index, StringView pass_name, u32 access_index,
+                                                 bool is_output, StringView resource_name,
+                                                 RenderTexture *preview_target, Material *blit_material,
+                                                 std::function<bool()> request_is_current)
+        {
+            if (preview_target == nullptr || blit_material == nullptr || !request_is_current ||
+                pass_record_index >= _passes.size())
+                return false;
+            RenderPass *target_pass = _passes[pass_record_index];
+            if (target_pass == nullptr || target_pass->_name != pass_name)
+                return false;
+
+            const auto &records = is_output ? target_pass->_output_access_records : target_pass->_input_access_records;
+            if (access_index >= records.size())
+                return false;
+            const ResourceAccessRecord &selected_access = records[access_index];
+            if (GetResourceName(selected_access._handle) != resource_name)
+                return false;
+            if (is_output && selected_access._access._store == ELoadStoreAction::kNotCare)
+                return false;
+            auto *source_texture = Resolve<Texture>(selected_access._handle);
+            if (source_texture == nullptr)
+                return false;
+
+            const RGHandle preview_target_handle = Import(preview_target);
+            RGHandle preview_output_handle{};
+            const RGHandle source_handle = selected_access._handle;
+            AddPass("RenderGraphTextureBoundaryPreview", PassDesc(),
+                [source_handle, preview_target_handle, &preview_output_handle](RenderGraphBuilder &builder)
+                {
+                    builder.Read(source_handle, EResourceUsage::kReadSRV);
+                    preview_output_handle = builder.Write(preview_target_handle, EResourceUsage::kWriteRTV);
+                },
+                [source_handle, preview_target_handle, blit_material, request_is_current]
+                (RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+                {
+                    if (!request_is_current())
+                        return;
+                    auto *source = graph.Resolve<Texture>(source_handle);
+                    auto *target = graph.Resolve<RenderTexture>(preview_target_handle);
+                    if (source == nullptr || target == nullptr)
+                        return;
+                    cmd->Blit(source, target, blit_material);
+                });
+
+            if (!is_output)
+            {
+                RenderGraphBuilder target_builder(*this, *target_pass);
+                target_builder.Read(preview_output_handle, EResourceUsage::kReadSRV);
+            }
+            return true;
         }
 
         TextureDesc RenderGraph::GetTextureDesc(RGHandle handle) const

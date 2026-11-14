@@ -43,8 +43,6 @@ struct PSInput
 	float3 wnormal : NORMAL;
 };
 
-#define SUN_ANGULAR_RADIUS 0.53*PI/180.0
-
 float3 jodieReinhardTonemap(float3 c)
 {
     // From: https://www.shadertoy.com/view/tdSXzD
@@ -167,6 +165,8 @@ float4 PSMain(PSInput input) : SV_TARGET
 {
     //return lerp(GROUND_COLOR,SKY_COLOR,lerp(0.9,1.0,input.wnormal.y)).xyzz * 2.0;
     float3 sunDir = -_MainlightWorldPosition;
+    bool has_sun = dot(_MainlightColor, _MainlightColor) > 0.0 && dot(sunDir, sunDir) > 0.0;
+    sunDir = has_sun ? normalize(sunDir) : float3(0.0, 1.0, 0.0);
     
     float3 rayDir =  normalize(input.wnormal);//normalize(camDir + camRight*xy.x*camWidthScale + camUp*xy.y*camHeightScale);
     float rotation_sin = sin(_EnvironmentRotation);
@@ -177,8 +177,12 @@ float4 PSMain(PSInput input) : SV_TARGET
     float3 lum = getValFromSkyLUT(rayDir, sunDir);
     //return lum.rgbb;
 
-    lum += EvaluateSunDisk(rayDir, sunDir, viewPos, SUN_ANGULAR_RADIUS, _MainlightColor.rgb * PI);
-    lum += EvaluateArtisticAureole(rayDir, sunDir) * _MainlightColor.rgb;
+    if (has_sun)
+    {
+        float sun_angular_radius_rad = radians(max(_DirectionalLights[0]._LightParam0, 0.0));
+        lum += EvaluateSunDisk(rayDir, sunDir, viewPos, sun_angular_radius_rad, _MainlightColor.rgb * PI);
+        lum += EvaluateArtisticAureole(rayDir, sunDir) * _MainlightColor.rgb;
+    }
     
     // Tonemapping and gamma. Super ad-hoc, probably a better way to do this.
     //lum *= 8.0;

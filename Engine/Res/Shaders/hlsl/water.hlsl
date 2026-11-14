@@ -7,6 +7,7 @@
 //ZWrite: Off
 //Queue: Transparent
 //Blend: Src,OneMinusSrc
+//multi_compile _ PER_OBJECT_CB
 //pass end::
 //pass begin::
 //name: ShadowCaster
@@ -15,6 +16,7 @@
 //Cull: Back
 //Queue: Opaque
 //multi_compile _ CAST_POINT_SHADOW
+//multi_compile _ PER_OBJECT_CB
 //pass end::
 //Properties
 //{
@@ -24,7 +26,13 @@
 //}
 //info end
 
+#if !defined(PER_OBJECT_CB)
+#define AL_SCENE_PRIMITIVE 1
+#endif
 #include "common.hlsli"
+#if !defined(PER_OBJECT_CB)
+#include "primitive.hlsli"
+#endif
 #include "lighting.hlsli"
 #include "volumetric_fog_common.hlsli"
 
@@ -33,21 +41,34 @@ PerMaterialCBufferBegin
 	float4 _LightColor;
 PerMaterialCBufferEnd
 
+StandardPSInput BuildWaterVertex(StandardVSInput v)
+{
+    StandardPSInput result = (StandardPSInput)0;
+    result.uv0 = v.uv0;
+    v.tangent.xyz *= v.tangent.w;
+#if defined(PER_OBJECT_CB)
+    result.world_pos = TransformObjectToWorld(v.position);
+    float3 tangent = TransformNormal(v.tangent.xyz);
+    float3 bitangent = TransformNormal(cross(v.tangent.xyz, v.normal));
+    float3 normal = TransformNormal(v.normal);
+#else
+    const PrimitiveData primitive = LoadPrimitive(v.instance_id);
+    result.primitive_index = GetPrimitiveIndex(v.instance_id);
+    result.world_pos = TransformPrimitiveToWorld(primitive, v.position);
+    float3 tangent = TransformPrimitiveNormal(primitive, v.tangent.xyz);
+    float3 bitangent = TransformPrimitiveNormal(primitive, cross(v.tangent.xyz, v.normal));
+    float3 normal = TransformPrimitiveNormal(primitive, v.normal);
+#endif
+    result.normal = normal;
+    result.btn = float3x3(tangent, bitangent, normal);
+    result.world_pos.y += sin(_Time.x * 100 + result.world_pos.x * 4) * 0.25;
+    result.position = mul(_MatrixVP, float4(result.world_pos, 1.0));
+    return result;
+}
+
 StandardPSInput ForwardVSMain(StandardVSInput v)
 {
-	StandardPSInput result;
-	result.normal = v.normal;
-	result.uv0 = v.uv0;
-	v.tangent.xyz *= v.tangent.w;
-	float3 T = TransformNormal(v.tangent.xyz);
-	float3 B = TransformNormal(cross(v.tangent.xyz, v.normal));
-	float3 N = TransformNormal(v.normal);
-	result.btn = float3x3(T, B, N);
-	result.normal = N;
-	result.world_pos = TransformObjectToWorld(v.position);
-	result.world_pos.y += sin(_Time.x*100 + result.world_pos.x * 4) * 0.25;
-	result.position = TransformWorldToHClip(result.world_pos);
-	return result;
+    return BuildWaterVertex(v);
 }
 
 float4 ForwardPSMain(StandardPSInput input) : SV_TARGET
@@ -60,19 +81,7 @@ float4 ForwardPSMain(StandardPSInput input) : SV_TARGET
 
 StandardPSInput VSMain(StandardVSInput v)
 {
-	StandardPSInput result;
-	result.normal = v.normal;
-	result.uv0 = v.uv0;
-	v.tangent.xyz *= v.tangent.w;
-	float3 T = TransformNormal(v.tangent.xyz);
-	float3 B = TransformNormal(cross(v.tangent.xyz, v.normal));
-	float3 N = TransformNormal(v.normal);
-	result.btn = float3x3(T, B, N);
-	result.normal = N;
-	result.world_pos = TransformObjectToWorld(v.position);
-	result.world_pos.y += sin(_Time.x*100 + result.world_pos.x * 4) * 0.25;
-	result.position = TransformWorldToHClip(result.world_pos);
-	return result;
+    return BuildWaterVertex(v);
 }
 float PSMain(StandardPSInput input) : SV_Depth
 {

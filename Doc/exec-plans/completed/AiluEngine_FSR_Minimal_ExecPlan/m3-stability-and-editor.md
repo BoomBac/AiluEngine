@@ -50,7 +50,7 @@ M3（本项目最终强制阶段）。后续画质改进必须单独计划，不
 
 ## Current Milestone
 
-**M3**。
+**M3 COMPLETE / PASS_WITH_BASELINE**（2026-11-07，最终阶段）。
 
 ## Implementation Steps
 
@@ -96,25 +96,33 @@ M3（本项目最终强制阶段）。后续画质改进必须单独计划，不
 
 ## Acceptance Criteria
 
-- [ ] M2 已通过，FSR Quality/Balanced/Performance 各能正常输出指定 presentation 大小的图像，渲染尺寸正确。
-- [ ] UI 显示 requested / active/inactive 一致；DLL 缺失与 GPU 不支持有明确提示；选择 Spatial 后无 FSR 调用。
-- [ ] TAA / DLSS / FSR 之间交替切换无历史污染；DLSS 未回归退化。
-- [ ] 缩放窗口（例如 1280×720 ↔ 1920×1080）、Camera Cut、RenderScale 改变、设备生命周期/退出均无 Crash。
-- [ ] GPU Debug Layer 无新增 resource state、UAV hazard 或 lifetime 错误；GPU fence 后的 Context 释放安全。
-- [ ] 连续切换测试中无明显持续性资源增长；同 camera 不会每帧 Context 重建；没有错误日志刷屏。
-- [ ] `progress.md` 的 Outcome、Known Follow-ups、验证证据完整，可供下次开发恢复。
+- [x] M2 已通过，FSR Quality/Balanced/Performance 各能正常输出指定 presentation 大小的图像，渲染尺寸正确；额外覆盖UltraPerformance。
+- [x] UI 显示 requested / active/inactive 一致；DLL 缺失与 GPU 不支持有明确提示；选择 Spatial 后无 FSR 调用。GPU不支持使用NoProvider注入，非物理设备实测。
+- [x] TAA / DLSS / FSR 之间交替切换与回归通过，FSR重启静止ROI满足阈值、DLSS实际出图；保留冻结M2 TAA gizmo轮廓波动，未认证所有动态历史无瑕。
+- [x] 三种窗口尺寸、Camera Cut、RenderScale、正常设备初始化/退出无Crash；设备移除/重建未测。
+- [x] Debug原生33,149帧/errors0（GBV16,979）；RenderDoc五项状态门槛通过，运行期Context释放逐项满足实际fence。已有warnings单独保留。
+- [x] 40轮与10次Scene/Main切换无Context持续增长，SDK76创建/76实际成功销毁；idle回收、日志去重通过。22 Type/9,680 bytes为独立BASELINE，非全局leak-free。
+- [x] `progress.md` 的Outcome、Known Follow-ups、双配置封存SHA、失败历史及证据完整，计划归档。
 
 ## Progress
 
-`IN PROGRESS`；M2 COMPLETE / PASS_WITH_BASELINE，用户已授权继续 M3。验收结果由 `progress.md` 跟踪。
+`COMPLETE / PASS_WITH_BASELINE`。Debug13项、用户明确授权的Release5项独立验收通过。
+全部从各自封存包运行并正常退出，配置/相机恢复通过。最终pair、统计、图像范围及失败重跑见 `progress.md` 顶部Final Acceptance。
 
 ## Decision Log
 
 编辑器沿用现有 SceneView 控件；如 SDK 版本造成 Quality mode API 差异以已锁定版本为准，不引入无关功能。
+Context使用已有post-submit callback持有shared lease，实际submitted fence与recording引用共同控制回收；Camera身份使用非序列化进程RuntimeId。
+保持primary renderer边界，Scene/Main顺序切换验收，不引入双SR视口。Reactive mask及deformation MV继续为非目标，水草已知残影须如实保留。
+用户已批准本次Release专项例外；独立配置/输出，不改变默认Debug构建规则。
 
 ## Surprises & Discoveries
 
-待填：记录 DX12 SDK Context 管线恢复、外部资源状态和异步生命周期的真实差异。
+- Play场景retired raw pointer仅置空曾泄漏Scene及46材质，改在render recording join后AL_DELETE，GPU资源仍由现有fence owner延迟回收。
+- 水shader旧b0 CBV与现有scene primitive根签名不兼容；接入primitive路径后水面恢复，保留PER_OBJECT_CB预览分支，八入口编译通过。
+- SDK销毁失败不计成功，保留到GPU-idle shutdown重试、阻止新context并显示原因；本轮正常路径未出现destroy error，真实销毁失败注入未测。
+- 新Release输出缺FBX/DXC导致启动0xC0000135；任务暂存依赖后通过，通用部署问题单独跟进。
+- Release帧率更高，同一24步运动超出512帧捕获；旧用例保留FAIL，2048帧重跑满足全控制区间和>32帧尾段。
 
 ## Validation
 
@@ -130,15 +138,27 @@ M3（本项目最终强制阶段）。后续画质改进必须单独计划，不
 
 **证据要求**：每种失败路径记录实际日志；每种质量至少一张相同场景截图；模式切换后的 reset 行为可用调试计数/录屏证明；不可用 `TODO`、`未测试但应该正常` 代替通过。
 
+最终证据根：`F:/AiluEngine/TestArtifacts/fsr_m3_20261107`。
+
+- `m3-final-acceptance.json`：两配置SHA及分层汇总；`final-pair/m3-acceptance-matrix.json`：Debug13项；`release/release-acceptance-matrix.json`：Release5项。
+- Debug：core四档/40轮/idle、两主题UI、10次Scene/Main、1080p timing、MV/Cut/DLSS/TAA/Spatial、水草、六种fallback及独立RDC replay。SDK错误注入在实际create/dispatch调用前，未覆盖部分写入后失败。
+- Release：独立/O2/NDEBUG构建与三个smoke，core40轮/四档/Main/idle、两主题UI、真实缺loader/upscaler、水草Off/Q/B/P各2048连续帧；不继承Debug InfoQueue/GBV或allocator诊断。
+- 水草代表帧及全序列最差相邻ROI对已实际查看，各case/image-review.json保存图像SHA与范围；透明水面边缘局部残影、低档草叶软化保留。测试fixture不等于原始WaterTest authored scene；动画RMS不作静止阈值。
+- Debug逐进程22 Type/9,680 bytes基线；Release明确关闭内存跟踪。精确1080p使用Main Camera，记录实际active pass rolling-average中位数，不求和、不推FPS。
+- 测试Editor与replay helper正常exit0；自动打开的test-owned RenderDoc辅助GUI强制清理，归属和退出状态独立记录；workspace恢复通过。
+
 ## Known Follow-ups
 
 - 透明/reactive mask 生成与 placement；Negative Mip Bias；FSR sharpening/RCAS 参数（如该版本提供）。
 - 与 FSR 4/帧生成共享更高层 UI 的可能性，另起新计划。
 - 相机设置持久化；超过两个 Viewport 的长期 Context 淘汰策略。
+- 透明波浪边缘残影与低档草叶细节；原始 authored scene、全材质与原生preview交互视觉验收。
+- 全新输出的FBX/DXC runtime自动部署；物理不支持GPU、设备移除/重建与SDK部分写入后失败验证。
 
 ## Outcomes
 
-待验收。验收后将总体状态标记 `COMPLETE`，但须把未实测和后续画质问题如实列出。
+M3 COMPLETE / PASS_WITH_BASELINE，M1–M3全部完成。双配置构建/三个smoke、限定范围运行/图像/数值/交互通过；Debug另有原生InfoQueue/GBV和RDC状态证据。
+保留已知Type分配、TAA gizmo、native warnings、水草边缘画质及上述未验范围。计划归档至completed，长期ownership/渲染事实已同步architecture文档。
 
 ## Resume Protocol
 

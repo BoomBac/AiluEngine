@@ -55,6 +55,15 @@ namespace Ailu
             constexpr f32 kSceneToolbarDropdownWidth = 64.0f;
             constexpr f32 kSceneToolbarButtonGap = 4.0f;
             const Vector2f kPreviewRTSize = Vector2f(320.0f, 180.0f) * 0.8f;
+            const Vector2f kSunVisibilityDebugSize(168.0f, 64.0f);
+            constexpr f32 kSunVisibilityDebugRightMargin = 12.0f;
+            constexpr f32 kSunVisibilityDebugBottomMargin = 12.0f;
+
+            class SceneViewDebugBorder final : public UI::Border
+            {
+            public:
+                UI::UIElement *HitTest(Vector2f) override { return nullptr; }
+            };
 
             u32 AlignSceneViewSize(f32 value)
             {
@@ -73,6 +82,23 @@ namespace Ailu
                 brush._type = EUIBrushType::kColor;
                 brush._tint = color;
                 return brush;
+            }
+
+            void ApplySunVisibilityDebugStyle(UI::Border *frame, UI::Text *label)
+            {
+                if (frame == nullptr || label == nullptr)
+                    return;
+                const auto &colors = g_editor_ui_theme._colors;
+                Color background = colors._surface;
+                background.a = 0.94f;
+                auto &frame_style = frame->GetStyleOverride();
+                frame_style.SetBackground(MakeSceneToolbarBrush(background));
+                frame_style.SetBorderColor(colors._border);
+                frame_style.SetBorderWidth(1.0f);
+                frame_style.SetCornerRadius(5.0f);
+                frame->InvalidateStyle(EStyleInvalidation::kPaintOnly);
+                label->GetStyleOverride().SetContentColor(colors._text_primary);
+                label->InvalidateStyle(EStyleInvalidation::kPaintOnly);
             }
 
             UIControlVisual MakeSceneToolbarButtonVisual(const Color &background, const Color &border, const Color &text)
@@ -248,6 +274,29 @@ namespace Ailu
             _camera_preview->GetStyleOverride().SetCornerRadius(kPreviewCornerRadius - kPreviewBorderWidth);
             _camera_preview_frame->_visibility = UI::EVisibility::kHide;
             _camera_preview_frame->SetVisible(false);
+            auto *debug_frame = _view_canvas->AddChild<SceneViewDebugBorder>();
+            _sun_visibility_debug_frame = debug_frame;
+            _sun_visibility_debug_frame->Name("SunVisibilityDebugFrame");
+            _sun_visibility_debug_frame->GetSlotAs<UI::CanvasSlot>().Position(Vector2f::kZero).Size(kSunVisibilityDebugSize);
+            _sun_visibility_debug_frame->Thickness(1.0f);
+            _sun_visibility_debug_frame->CornerRadius(5.0f);
+            auto *debug_content = _sun_visibility_debug_frame->AddChild<UI::VerticalBox>();
+            debug_content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            debug_content->GetStyleOverride().SetBackground(MakeSceneToolbarBrush(Colors::kTransparent));
+            _sun_visibility_debug_label = debug_content->AddChild<UI::Text>();
+            _sun_visibility_debug_label->SetText("Sun Visibility", false);
+            _sun_visibility_debug_label->FontSize(11.0f, false);
+            _sun_visibility_debug_label->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 18.0f})
+                .Margin(Padding(6.0f, 2.0f, 6.0f, 0.0f));
+            _sun_visibility_debug_image = debug_content->AddChild<UI::Image>();
+            _sun_visibility_debug_image->Name("SunVisibilityDebugImage");
+            _sun_visibility_debug_image->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 36.0f})
+                .Margin(Padding(4.0f, 0.0f, 4.0f, 4.0f));
+            _sun_visibility_debug_image->GetStyleOverride().SetCornerRadius(2.0f);
+            ApplySunVisibilityDebugStyle(_sun_visibility_debug_frame, _sun_visibility_debug_label);
+            _sun_visibility_debug_frame->SetVisible(false);
             _stored_camera_type = Render::ECameraType::kPerspective;
             if (Camera::sCurrent == nullptr)
             {
@@ -525,6 +574,7 @@ namespace Ailu
                 ApplySceneToolbarButtonStyle(_btn_taa_test, taa_enabled);
                 ApplySceneToolbarButtonStyle(_btn_motion_vector_debug, _is_motion_vector_debug_enabled);
                 ApplySceneToolbarButtonStyle(_btn_camera_settings, _camera_settings_panel != nullptr && _camera_settings_panel->IsVisible());
+                ApplySunVisibilityDebugStyle(_sun_visibility_debug_frame, _sun_visibility_debug_label);
                 _is_scene_toolbar_state_dirty = true;
             }
             if (Application::Get()._is_playing_mode)
@@ -533,6 +583,7 @@ namespace Ailu
                 _camera_preview->SetTexture(nullptr);
                 _camera_preview_frame->_visibility = UI::EVisibility::kHide;
                 _camera_preview_frame->SetVisible(false);
+                UpdateSunVisibilityDebug();
                 return;
             }
             Camera::sCurrent = Camera::sScene;
@@ -540,6 +591,7 @@ namespace Ailu
             UpdateCameraOutputSize(dt);
             UpdateSuperResolutionStatus();
             SetSource(Render::RenderPipeline::Get().GetTarget(0));
+            UpdateSunVisibilityDebug();
             UpdateDragPreview();
             UpdateSceneToolbarBackdrop();
             if (Render::Camera::sCurrent)
@@ -1465,6 +1517,27 @@ namespace Ailu
                 _camera_settings_panel->GetSlotAs<UI::CanvasSlot>()
                         .Position({panel_x + _view_inset, kSceneToolbarTop + 34.0f + _view_inset});
             }
+            if (_sun_visibility_debug_frame != nullptr)
+            {
+                const f32 debug_x = std::max(0.0f, _view_size.x - kSunVisibilityDebugSize.x - kSunVisibilityDebugRightMargin);
+                const f32 debug_y = std::max(0.0f, _view_size.y - kSunVisibilityDebugSize.y - kSunVisibilityDebugBottomMargin);
+                _sun_visibility_debug_frame->GetSlotAs<UI::CanvasSlot>()
+                    .Position({debug_x + _view_inset, debug_y + _view_inset}).Size(kSunVisibilityDebugSize);
+            }
+        }
+
+        void SceneView::UpdateSunVisibilityDebug()
+        {
+            if (_sun_visibility_debug_frame == nullptr || _sun_visibility_debug_image == nullptr)
+                return;
+            Render::Texture *texture = nullptr;
+            if (Camera::sCurrent != nullptr && Camera::sCurrent->_postprocess_enabled)
+            {
+                if (auto *renderer = Render::RenderPipeline::Get().GetRenderer(); renderer != nullptr)
+                    texture = renderer->GetSunVisibilityTexture(*Camera::sCurrent);
+            }
+            _sun_visibility_debug_image->SetTexture(texture);
+            _sun_visibility_debug_frame->SetVisible(texture != nullptr);
         }
         void SceneView::UpdateSceneToolbarBackdrop()
         {

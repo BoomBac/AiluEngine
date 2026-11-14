@@ -35,7 +35,7 @@ function Check(camera, mode, quality = 0, aa = 2) {
 }
 async function StopPlay() {
   for (let attempt = 0; attempt < 6; ++attempt) {
-    Native('click', 720, 20); await Delay(500);
+    Native('click', 794, 20); await Delay(500);
     if ((await Rpc('editor.get_state')).editor_mode === 'edit') return;
   }
   throw Error('Native Stop did not exit Play');
@@ -92,7 +92,7 @@ try {
     const roundtrip = await Observe('roundtrip', {...pose, sr_mode: 2, sr_quality: 0, aa_mode: 2, render_scale: .5});
     Check(roundtrip, 2);
     await Capture('roundtrip_static', 'FinalBlit', 32, {output_format: 'png'});
-    Native('click', 568, 20); await Delay(1000);
+    Native('click', 494, 20); await Delay(1000);
     playing = (await Rpc('editor.get_state')).editor_mode === 'play';
     Require(playing, 'Native Play failed');
     Write('main_original.json', await Rpc('editor.main_camera'));

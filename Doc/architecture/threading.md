@@ -126,6 +126,12 @@ background/longer-lived task
 
 如果现有 subsystem 已经有明确模式，优先跟随该模式。
 
+Texture capture keeps GPU fence completion and mapped-byte copying on its existing readback path, then moves the owned CPU snapshot to
+`Core::ThreadPool` for image encoding and filesystem writes. Frame `JobSystem::Wait` helpers therefore cannot steal those blocking encoder tasks.
+Each capture session tracks encoder futures; its existing in-flight byte accounting remains charged until completion. Registration and shutdown
+share a separate mutex so a full background queue never blocks while holding the session status mutex. After EngineRuntime drains GPU/frame jobs,
+`ImageCaptureService::Shutdown` cancels pending sessions and waits for encoders outside the status lock before clearing them; the background pool is still alive.
+
 ## Render thread synchronization
 
 `Application` 和 `RenderPipeline` 具有显式 render synchronization。

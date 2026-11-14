@@ -216,6 +216,13 @@ namespace Ailu::RHI::DX12
         AL_ASSERT(actual == request._canonical_bytes && HashPsoBytes(actual) == Hash());
 #endif
         _p_bind_res_desc_infos = &request._vertex->_bindings;
+        _null_buffer_types.fill(ENullBufferType::kUnsupported);
+        for (const auto &[name, type] : request._vertex->_null_buffer_types)
+        {
+            const auto binding = _p_bind_res_desc_infos->find(name);
+            if (binding != _p_bind_res_desc_infos->end() && binding->second._bind_slot < _null_buffer_types.size())
+                _null_buffer_types[binding->second._bind_slot] = type;
+        }
         static constexpr const char *kGlobalDescriptorNames[]{
             "g_material_samplers", "g_bindless_texture2d", "g_bindless_buffer",
             "g_bindless_rw_texture2d", "g_bindless_rw_buffer"};
@@ -405,7 +412,8 @@ namespace Ailu::RHI::DX12
                                              res._res_type == EBindResDescType::kUAVTexture2D ||
                                              res._res_type == EBindResDescType::kTexture3D ||
                                              res._res_type == EBindResDescType::kRWTexture3D;
-            if (!d3dcmd->IsGraphicsSlotUpToDate(slot, res))
+            // Native view kind can differ between shaders sharing a root layout; the native table cache compares the actual null descriptor handle.
+            if (res._p_resource == nullptr || !d3dcmd->IsGraphicsSlotUpToDate(slot, res))
             {
                 BindResource(rhi_cmd, res);
                 d3dcmd->UpdateGraphicsSlot(slot, res, is_descriptor_table);
@@ -466,7 +474,14 @@ namespace Ailu::RHI::DX12
     void D3DGraphicsPipelineState::BindResource(RHICommandBuffer *cmd, const ResolvedPipelineBinding &res)
     {
         if (res._p_resource == nullptr)
+        {
+            if (res._res_type != EBindResDescType::kBuffer && res._res_type != EBindResDescType::kRWBuffer) return;
+            if (res._slot >= _null_buffer_types.size() || _null_buffer_types[res._slot] == ENullBufferType::kUnsupported)
+                throw std::invalid_argument("Explicit null graphics binding requires a reflected supported buffer view");
+            D3DDescriptorMgr::Get().BindNullBufferForDraw(static_cast<D3DCommandBuffer *>(cmd), res._slot,
+                _null_buffer_types[res._slot], res._res_type == EBindResDescType::kRWBuffer);
             return;
+        }
         switch (res._res_type)
         {
             case EBindResDescType::kConstBuffer:

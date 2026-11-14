@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "a4b26fae-9d30-4bd8-a3f9-e152a9c23b14",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "lens_flare",
+        "_dependencies": []
+    },
+    "_file": "lens_flare.hlsl",
+    "_vs_entry": "LensFlareVS",
+    "_ps_entry": "LensFlarePS"
+}

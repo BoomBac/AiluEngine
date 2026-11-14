@@ -2,7 +2,9 @@
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Scene/Component.h"
+#include "UI/ColorPicker.h"
 #include "UI/Container.h"
+#include "UI/UIFramework.h"
 
 #include <algorithm>
 #include <cmath>
@@ -202,6 +204,196 @@ namespace Ailu
                         context.MarkSceneDirty();
                     }
                 });
+            auto *lens_flare_panel = context._content->AddChild<UI::CollapsibleView>("Lens Flare");
+            lens_flare_panel->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            lens_flare_panel->SetCollapsed(true);
+            auto *lens_flare_content = static_cast<UI::VerticalBox *>(
+                lens_flare_panel->GetContent()->AddChild<UI::VerticalBox>());
+            lens_flare_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
+            auto *lens_flare = &settings->_lens_flare;
+            AddCheckBoxRow(lens_flare_content, "Enabled", lens_flare->_enabled)->_on_click +=
+                [lens_flare, context](bool value)
+            {
+                lens_flare->_enabled = value;
+                context.MarkSceneDirty();
+            };
+            Editor::AddFloatInputRow(lens_flare_content, "Intensity",
+                std::format("{:.3f}", lens_flare->_intensity), [lens_flare, context](f32 value)
+                {
+                    if (std::isfinite(value))
+                    {
+                        lens_flare->_intensity = std::max(value, 0.0f);
+                        context.MarkSceneDirty();
+                    }
+                });
+            Editor::AddFloatInputRow(lens_flare_content, "Blades (0=Round)",
+                std::to_string(lens_flare->_aperture_blade_count), [lens_flare, context](f32 value)
+                {
+                    if (std::isfinite(value))
+                    {
+                        const i32 requested_blade_count = static_cast<i32>(std::round(value));
+                        lens_flare->_aperture_blade_count = requested_blade_count < 3
+                            ? 0 : std::clamp(requested_blade_count, 3, 12);
+                        context.MarkSceneDirty();
+                    }
+                });
+            Editor::AddFloatInputRow(lens_flare_content, "Rotation (deg)",
+                std::format("{:.1f}", lens_flare->_aperture_rotation_degrees), [lens_flare, context](f32 value)
+                {
+                    if (std::isfinite(value))
+                    {
+                        lens_flare->_aperture_rotation_degrees = std::clamp(value, -180.0f, 180.0f);
+                        context.MarkSceneDirty();
+                    }
+                });
+            AddButtonRow(lens_flare_content, "Elements", "Add Element")->OnMouseClick() +=
+                [lens_flare, context](UI::UIEvent &event)
+            {
+                lens_flare->_elements.emplace_back();
+                context.MarkSceneDirty();
+                context.RequestRebuild();
+                event._is_handled = true;
+            };
+
+            const Vector<String> element_types{"Ghost", "Halo"};
+            for (u32 element_index = 0u; element_index < lens_flare->_elements.size(); ++element_index)
+            {
+                const String prefix = std::format("Element {}", element_index);
+                auto *element_type = AddDropdownRow(lens_flare_content, prefix + " Type", element_types);
+                element_type->SetSelectedIndex(static_cast<i32>(lens_flare->_elements[element_index]._type), false);
+                element_type->_on_selected_changed += [lens_flare, element_index, context](i32 index)
+                {
+                    if (index < 0 || index > 1 || element_index >= lens_flare->_elements.size())
+                        return;
+                    lens_flare->_elements[element_index]._type =
+                        static_cast<Render::ELensFlareElementType>(index);
+                    context.MarkSceneDirty();
+                    context.RequestRebuild();
+                };
+
+                const auto add_element_float = [lens_flare, lens_flare_content, element_index, context, prefix]
+                    (const String &label, f32 initial_value, f32 Render::LensFlareElementSettings::*member,
+                     bool nonnegative)
+                {
+                    Editor::AddFloatInputRow(lens_flare_content, prefix + " " + label,
+                        std::format("{:.3f}", initial_value),
+                        [lens_flare, element_index, context, member, nonnegative](f32 value)
+                        {
+                            if (!std::isfinite(value) || element_index >= lens_flare->_elements.size())
+                                return;
+                            lens_flare->_elements[element_index].*member =
+                                nonnegative ? std::max(value, 0.0f) : value;
+                            context.MarkSceneDirty();
+                        });
+                };
+                const auto &element = lens_flare->_elements[element_index];
+                add_element_float("Position Factor", element._position_factor,
+                                  &Render::LensFlareElementSettings::_position_factor, false);
+                add_element_float("Radius", element._radius, &Render::LensFlareElementSettings::_radius, true);
+                add_element_float("Ring Radius", element._ring_radius,
+                                  &Render::LensFlareElementSettings::_ring_radius, true);
+                add_element_float("Edge Width", element._edge_width,
+                                  &Render::LensFlareElementSettings::_edge_width, true);
+                add_element_float("Intensity", element._intensity,
+                                  &Render::LensFlareElementSettings::_intensity, true);
+                add_element_float("Chromatic Aberration", element._chromatic_aberration,
+                                  &Render::LensFlareElementSettings::_chromatic_aberration, false);
+
+                if (element._type == Render::ELensFlareElementType::kGhost)
+                {
+                    const auto add_ghost_range = [lens_flare, lens_flare_content, element_index, context, prefix]
+                        (const String &label, f32 initial_value,
+                         f32 Render::LensFlareElementSettings::*member, f32 minimum, f32 maximum)
+                    {
+                        Editor::AddFloatInputRow(lens_flare_content, prefix + " " + label,
+                            std::format("{:.3f}", initial_value),
+                            [lens_flare, element_index, context, member, minimum, maximum](f32 value)
+                            {
+                                if (!std::isfinite(value) || element_index >= lens_flare->_elements.size())
+                                    return;
+                                lens_flare->_elements[element_index].*member = std::clamp(value, minimum, maximum);
+                                context.MarkSceneDirty();
+                            });
+                    };
+                    add_ghost_range("Ellipticity", element._ellipticity,
+                        &Render::LensFlareElementSettings::_ellipticity, -0.35f, 0.35f);
+                    add_ghost_range("Cat Eye Strength", element._cat_eye_strength,
+                        &Render::LensFlareElementSettings::_cat_eye_strength, 0.0f, 1.0f);
+
+                    const Vector<String> ghost_profile_types{"Gaussian Aperture", "Soft Rim", "Multi Lobe"};
+                    auto *ghost_profile_type = AddDropdownRow(lens_flare_content,
+                        prefix + " Ghost Profile", ghost_profile_types);
+                    ghost_profile_type->SetSelectedIndex(static_cast<i32>(element._ghost_profile_type), false);
+                    ghost_profile_type->_on_selected_changed += [lens_flare, element_index, context](i32 index)
+                    {
+                        if (index < 0 || index > 2 || element_index >= lens_flare->_elements.size())
+                            return;
+                        lens_flare->_elements[element_index]._ghost_profile_type =
+                            static_cast<Render::ELensFlareGhostProfileType>(index);
+                        context.MarkSceneDirty();
+                        context.RequestRebuild();
+                    };
+
+                    const auto add_profile_weight = [lens_flare, lens_flare_content, element_index, context, prefix]
+                        (const String &label, f32 initial_value,
+                         f32 Render::LensFlareElementSettings::*member, f32 maximum)
+                    {
+                        Editor::AddFloatInputRow(lens_flare_content, prefix + " " + label,
+                            std::format("{:.3f}", initial_value),
+                            [lens_flare, element_index, context, member, maximum](f32 value)
+                            {
+                                if (!std::isfinite(value) || element_index >= lens_flare->_elements.size())
+                                    return;
+                                lens_flare->_elements[element_index].*member = std::clamp(value, 0.0f, maximum);
+                                context.MarkSceneDirty();
+                            });
+                    };
+                    add_profile_weight("Gaussian Weight", element._gaussian_weight,
+                        &Render::LensFlareElementSettings::_gaussian_weight, 1.0f);
+                    if (element._ghost_profile_type == Render::ELensFlareGhostProfileType::kSoftRim)
+                        add_profile_weight("Rim Weight", element._rim_weight,
+                            &Render::LensFlareElementSettings::_rim_weight, 0.25f);
+                    else if (element._ghost_profile_type == Render::ELensFlareGhostProfileType::kMultiLobe)
+                        add_profile_weight("Secondary Lobe Weight", element._secondary_lobe_weight,
+                            &Render::LensFlareElementSettings::_secondary_lobe_weight, 1.0f);
+                }
+
+                auto *color_button = AddButtonRow(lens_flare_content, prefix + " Color",
+                    FormatColorButtonText(lens_flare->_elements[element_index]._color, true));
+                color_button->OnMouseClick() += [lens_flare, element_index, context, color_button]
+                    (UI::UIEvent &event)
+                {
+                    if (element_index >= lens_flare->_elements.size())
+                        return;
+                    auto picker = MakeRef<UI::ColorPicker>(lens_flare->_elements[element_index]._color);
+                    picker->Name(std::format("LensFlareElementColor_{}", element_index));
+                    picker->GetSlot()->Size({320.0f, 240.0f});
+                    picker->OnValueChanged() += [lens_flare, element_index, context, color_button](Vector4f value)
+                    {
+                        if (element_index >= lens_flare->_elements.size())
+                            return;
+                        lens_flare->_elements[element_index]._color = value;
+                        color_button->SetText(FormatColorButtonText(value, true));
+                        context.MarkSceneDirty();
+                    };
+                    const Vector4f rect = event._current_target->GetArrangeRect();
+                    UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, picker);
+                    event._is_handled = true;
+                };
+
+                AddButtonRow(lens_flare_content, prefix, "Remove")->OnMouseClick() +=
+                    [lens_flare, element_index, context](UI::UIEvent &event)
+                {
+                    if (element_index < lens_flare->_elements.size())
+                    {
+                        lens_flare->_elements.erase(lens_flare->_elements.begin() + element_index);
+                        context.MarkSceneDirty();
+                        context.RequestRebuild();
+                    }
+                    event._is_handled = true;
+                };
+            }
         }
     }// namespace Editor
 }// namespace Ailu

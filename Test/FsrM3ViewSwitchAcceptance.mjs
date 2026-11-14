@@ -8,7 +8,7 @@ const original = await Rpc('editor.get_scene_camera'); Write('original_camera.js
 function Click(x) {execFileSync('powershell.exe', ['-NoProfile', '-File', path.join(output, 'driver/TaaM8WindowControl.ps1'),
   '-TargetPid', String(session.pid), '-Action', 'click', '-X', String(x), '-Y', '20'], {windowsHide: true, timeout: 30000});}
 async function Stop() {
-  for (let i = 0; i < 6; ++i) {Click(720); await Delay(500); if ((await Rpc('editor.get_state')).editor_mode === 'edit') return;}
+  for (let i = 0; i < 6; ++i) {Click(794); await Delay(500); if ((await Rpc('editor.get_state')).editor_mode === 'edit') return;}
   throw Error('Native Stop failed');
 }
 async function WaitFrames(count) {
@@ -28,7 +28,7 @@ try {
     const scene = await Rpc('editor.get_scene_camera');
     if (!scene.fsr_active || scene.sr_quality !== scene_quality) throw Error('Scene FSR inactive');
     await Capture('view_' + index + '_scene_vendor', 'SuperResolutionEvaluate', 4);
-    Click(568); await Delay(1000); playing = (await Rpc('editor.get_state')).editor_mode === 'play';
+    Click(494); await Delay(1000); playing = (await Rpc('editor.get_state')).editor_mode === 'play';
     if (!playing) throw Error('Native Play failed');
     await Rpc('editor.main_camera', {sr_mode: 2, sr_quality: main_quality, aa_mode: 2});
     await Delay(700); const main = await Rpc('editor.main_camera');

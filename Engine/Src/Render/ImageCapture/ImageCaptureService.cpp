@@ -1,6 +1,7 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 
 #include "Framework/Common/Log.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/DdsCaptureEncoder.h"
@@ -48,6 +49,7 @@ struct CaptureSession
     ImageCaptureSourceSignature _source_signature;
     std::unordered_map<ImageCaptureReadbackId, u64> _in_flight;
     Vector<ManifestFrame> _frames;
+    Vector<std::future<void>> _encoding_jobs;
 };
 
 struct ManifestSnapshot
@@ -61,6 +63,7 @@ struct ManifestSnapshot
 
 std::mutex s_mutex;
 std::mutex s_manifest_mutex;
+std::mutex s_encoding_mutex;
 std::unordered_map<ImageCaptureSessionId, std::unique_ptr<CaptureSession>> s_sessions;
 ImageCaptureSessionId s_next_session_id = 1u;
 ImageCaptureReadbackId s_next_readback_id = 1u;
@@ -415,7 +418,40 @@ bool ImageCaptureService::TryCapture(ImageCaptureSessionId session_id, CommandBu
     {
         data._session_id = session_id;
         data._readback_id = readback_id;
-        ImageCaptureService::CompleteReadback(std::move(data));
+        // JobSystem waiters may execute readback callbacks while building a frame. Keep encoding and file I/O off that queue.
+        std::lock_guard encoding_lock(s_encoding_mutex);
+        CaptureSession *session = nullptr;
+        {
+            std::lock_guard lock(s_mutex);
+            const auto iter = s_sessions.find(session_id);
+            if (iter == s_sessions.end()) return;
+            session = iter->second.get();
+            if (s_shutdown || session->_status._state == EImageCaptureState::kCancelled || session->_status._state == EImageCaptureState::kFailed)
+            {
+                ReleaseReadbackLocked(*session, readback_id);
+                return;
+            }
+        }
+        // Only registration/shutdown touch these futures. Do not hold s_mutex across a potentially full background queue.
+        std::erase_if(session->_encoding_jobs, [](auto &job) { return job.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+        try
+        {
+            // Reserve tracking storage before publishing work so allocation failure cannot orphan an encoder.
+            session->_encoding_jobs.emplace_back();
+            session->_encoding_jobs.back() = Core::ThreadPool::Get().Enqueue("ImageCapture.Encode", [data = std::move(data), session_id, readback_id]() mutable
+            {
+                try { ImageCaptureService::CompleteReadback(std::move(data)); }
+                catch (const std::exception &error) { ImageCaptureService::FailReadback(session_id, readback_id, error.what()); }
+                catch (...) { ImageCaptureService::FailReadback(session_id, readback_id, "image encoding task failed"); }
+            });
+        }
+        catch (const std::exception &error)
+        {
+            if (!session->_encoding_jobs.empty() && !session->_encoding_jobs.back().valid()) session->_encoding_jobs.pop_back();
+            std::lock_guard lock(s_mutex);
+            ReleaseReadbackLocked(*session, readback_id);
+            SetFailedLocked(*session, std::format("image encoding queue failed: {}", error.what()));
+        }
     };
     if (!cmd.ReadbackTextureInternal(texture, texture_desc, session_id, readback_id, capture_index,
                                      engine_frame_index, callback))
@@ -491,17 +527,29 @@ void ImageCaptureService::Tick()
 
 void ImageCaptureService::Shutdown()
 {
-    std::lock_guard lock(s_mutex);
-    if (s_shutdown)
-        return;
-    s_shutdown = true;
-    for (auto &[session_id, session]: s_sessions)
+    Vector<std::future<void>> encoding_jobs;
     {
-        if (session->_status._state != EImageCaptureState::kCompleted &&
-            session->_status._state != EImageCaptureState::kFailed)
-            session->_status._state = EImageCaptureState::kCancelled;
-        (void)session_id;
+        std::lock_guard encoding_lock(s_encoding_mutex);
+        std::lock_guard lock(s_mutex);
+        if (s_shutdown) return;
+        s_shutdown = true;
+        for (auto &[session_id, session]: s_sessions)
+        {
+            if (session->_status._state != EImageCaptureState::kCompleted && session->_status._state != EImageCaptureState::kFailed)
+                session->_status._state = EImageCaptureState::kCancelled;
+            for (auto &job : session->_encoding_jobs) encoding_jobs.emplace_back(std::move(job));
+            (void)session_id;
+        }
     }
+    // EngineRuntime drains GPU/JobSystem callbacks first; the existing background pool still outlives this service.
+    // Release the session lock while encoders finish their status/manifest updates.
+    for (auto &job : encoding_jobs)
+    {
+        try { job.get(); }
+        catch (const std::exception &error) { LOG_ERROR("Image capture encoding failed during shutdown: {}", error.what()); }
+        catch (...) { LOG_ERROR("Image capture encoding failed during shutdown"); }
+    }
+    std::lock_guard lock(s_mutex);
     s_sessions.clear();
 }
 

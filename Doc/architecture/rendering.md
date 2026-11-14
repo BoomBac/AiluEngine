@@ -100,6 +100,23 @@ Fully occluded surfaces cannot be recovered from screen-space inputs. There is n
 and Camera Inspector expose focus distance and aperture even in Legacy exposure mode because those lens values
 also control depth of field.
 
+`LensFlarePass` is owned by `PostprocessStack` and runs after depth of field, before Bloom, when the active
+Postprocess Volume enables `LensFlareSettings`. The settings contain a serialized list of Ghost/Halo elements,
+including per-element placement, shape, intensity, color, and chromatic-aberration parameters. The pass uploads
+that list to a structured GPU buffer, reads the SunVisibility output, and additively writes flare contribution
+into the current HDR CameraColor using RenderGraph RTV load/store access; it creates no intermediate color target.
+It issues one procedural instanced draw using a structured buffer with a 64-byte record per element. `LensFlareVS`
+generates each quad from the no-jitter projected sun position and per-element placement/radius data, with
+aspect-corrected dimensions. `lens_flare.hlsl` evaluates Ghosts as soft discs and Halos as Gaussian annuli; Ghosts
+can use a circular or rotated N-blade aperture profile and select Gaussian Aperture, Soft Rim, or Multi Lobe
+programmatic brightness profiles. Off-axis Ghosts can stretch or compress along the optical axis and intersect their
+aperture with a shifted pupil mask for cat-eye clipping; both controls default to zero. Ghost-specific parameters
+default to the prior Gaussian appearance, and Halo evaluation remains unchanged. The normalized profile radius and
+edge width control shape, and chromatic aberration offsets the profile radius per color channel.
+This is a screen-space artistic approximation,
+not a physical lens simulation. SunVisibility tests 32 samples over the projected sun disk with texel-addressed depth
+loads using the depth texture's own dimensions. The setting defaults off, so existing Postprocess Volumes keep their prior output.
+
 The layered DOF path has Debug build, runtime shader, named-pass capture and controlled image validation;
 see the Physical Camera M7 execution record. Motion, vendor upscaling and GPU performance remain unverified for DOF.
 The wider exposure/SR path still requires runtime visual acceptance. The RenderGraph DLSS/FSR bridge records the SR
@@ -298,7 +315,14 @@ feature. The resolver selects the effective mode and render size before `Prepare
 resources use the selected input dimensions. The pass evaluates SR after color/depth/motion-vector production and
 before postprocessing; postprocessing reads the upscaled color handle and derives source dimensions from the graph
 texture description. TAA history is invalidated while either SR mode is active. The pass records a spatial upscale
-fallback before native SDK evaluation. Scene View's camera settings expose FSR beside DLSS in the upsampling selector;
+fallback before native SDK evaluation. Both vendor callbacks consume a value snapshot captured during graph recording;
+DLSS captures the no-jitter projection/reprojection matrices, camera basis, dimensions, quality and reset revision as
+well as frame index, jitter and exposure. Deferred native recording does not retain or reread the Camera. DLSS viewport,
+failure and history identity use the existing Camera runtime identity, independently of serialized or content identity.
+The engine motion texture stores current-minus-previous UV displacement. DLSS uses a negative unit scale when camera
+motion is already present, converting to the previous-minus-current displacement passed to NGX; FSR similarly uses a
+negative render-size scale for pixel-space motion. The source texture keeps its existing engine-wide convention.
+Scene View's camera settings expose FSR beside DLSS in the upsampling selector;
 The camera stores a shared super-resolution mode (Off, DLSS or FSR) and quality (Quality, Balanced, Performance
 or Ultra Performance). DLSS maps the shared quality to its supported modes; FSR supports all four qualities. The
 selected FSR quality drives the SDK render-resolution query and resulting dispatch dimensions.
@@ -335,6 +359,177 @@ are recorded in the active FSR ExecPlan; this is not a general material/animatio
 Froxel XY dimensions are derived from the current renderer viewport using the feature's configurable pixel tile size;
 Z slicing uses the runtime depth of the froxel textures. A viewport or quality layout change recreates the light,
 accumulation, and per-camera history textures, which resets temporal history.
+
+### Surfel reconstruction
+
+`SurfelGIFeature` owns transient geometry and lighting pools. The 96-byte C++/HLSL `SurfelData` includes a persistent
+target radius; it is not reflected or serialized scene data. Maintenance preserves zoom-out detail, limits refinement
+to `0.97^(60*dt)` radius reduction, and delays finer grid indexing until the current radius fits its 0.7-cell bound.
+Birth/retirement and lighting histories remain attached to the existing point.
+
+The GBuffer pass also writes `_SurfacePrimitiveIdentity`, a single-sample R32_UINT attachment containing the current
+primitive index plus one. Zero denotes no supported surface. Identity uses the same raster sample, depth and alpha test
+as normal/depth data; candidate creation uses integer `Load`, never filtered or adjacent-pixel identity. Transparent and
+custom shaders without this output do not create owned surfels. This attachment is transient and reset between graphs;
+views without a GBuffer skip candidate/coverage work. An MSAA identity resolve is not implemented by this single-sample path.
+
+`ScenePrimitive::_entity_identity` preserves the complete ECS handle including generation; `_entity_id` remains a legacy
+32-bit GPU/skinning index. `SurfelSurfaceOwners` belongs to the feature and maps full entity/submesh/component-kind keys
+to reusable slots with generations. Scene weak lifetime tokens distinguish clones and address reuse. Mesh/draw geometry,
+vertex/index content revisions, skin version and surface-visibility revisions invalidate the old generation.
+Standard opaque material radiometry preserves geometry anchors; alpha/custom properties, shader identity, keywords, culling and surface type are conservative visibility revisions. Exhausted generation slots are not reused. These identities are transient, not serialized asset fields.
+
+Surfel candidates (72 bytes) retain owner slot/generation; committed points store local position/normal and transform revision.
+An owner snapshot (160 bytes per entry) updates rigid anchors and inverse-transpose normals before grid construction/query.
+Radius scales by the ratio of transform Frobenius norms; mirror, singular and nonfinite transforms are rejected. Deleted,
+disabled, replaced or deformed owners recycle immediately rather than retaining a visual fade for nonexistent geometry.
+Skinned points currently invalidate/resample on revision changes; they do not follow bone-local anchors.
+
+Owner and primitive-to-owner tables use retained immutable upload versions (`SetPersistentData`), including publication after
+asynchronous buffer creation. Command recording retains the selected version through the existing fence protocol. Unchanged
+snapshots do not dispatch a pool update. Pending changes survive resource/shader readiness waits; queries stay disabled until
+the required owner kernel is ready. Manual placement pauses do not pause ownership updates. The RT geometry cache remains
+feature-owned and synchronized through its existing proxy; changing scenes resets surfel identity/pools, not shared mesh geometry.
+
+Deferred reconstruction blends all supported cascades with a broad C1 radial kernel. Its radius floor is six base cells
+(7.5 for fallback), independent of finer placement. Query bounds use the same floor. Coverage describes estimator support,
+not occlusion: normalize interior estimates, blend the all-cascade fallback, and fade only at the outer support boundary.
+Plane/normal rejection still separates surfaces. Confidence includes the lighting/contribution weight so a lone newborn
+or retiring point cannot cancel its fade through normalization. Inherited lighting hands over to its sampled estimate
+above 256 traced samples. Static history uses an unbiased running mean. The displayed estimate follows that target with a
+`1-0.75^(60*point_dt)` response; traced estimates and inheritance donor data remain separate. This short filter reduces
+low-SPP update jumps without feeding filtered output back into tracing. `point_dt` is the time since that point's last actual ray update,
+bounded to one second for response evaluation; it does not assume every point receives service every frame.
+
+`SurfelLightingChanges` consumes the existing extraction snapshots once per feature update, rather than scanning Scene/ECS again.
+It compares full entity/part keys, accepted transforms, geometry revisions, material revisions, unified lights and environment state.
+Ordinary opaque standard-material changes mark old/new world bounds expanded by the maximum GI ray distance. Finite analytic lights
+mark old/new ranges expanded by that distance. The GPU also includes the surfel ray-origin bias. These domains describe possible
+one-bounce dependencies, not just the changed object's own points. Geometry/transform/alpha/custom-material changes, directional lights,
+environment changes and unbounded triangle lights conservatively mark all points because remote shadow dependencies are not bounded
+by the changed object's AABB. More than 16 regions falls back globally; this fits the existing 1024-byte compute constant-buffer limit.
+
+A marked point retains its displayed estimate and lifetime sample count, drops the obsolete inherited seed, and uses a bounded
+64-ray history count for subsequent updates. The responsive blend is `1-(15/16)^(60*point_dt)`, matching the previous nominal
+60 Hz/four-ray response. This estimate is exponential, not an unbiased static sample mean. Unaffected points keep their full accumulation.
+The 80-byte lighting record separates lifetime samples, effective history count, progressive sequence cursor, cursor wrap epoch,
+last update tick/sequence and relative estimate change. Each 20-bit sequence block gets a different scramble instead of restarting
+  an identical finite sequence. History limiting never restarts the primary ray sequence. A point stays responsive until its lighting record is recycled or fully cleared; stationary noise
+after a change remains a quality tradeoff, not a claim of unlimited convergence.
+Surfel hit-light selection and reflected-sky sampling use the same absolute ray cursor and wrap epoch as the primary sample,
+so regrouping a fixed sample stream into different rays/update does not reseed those secondary random streams from render frame numbers.
+
+Scene/pool changes, sampling-distance or compute-artifact compatibility changes, and re-enabling lighting perform a full clear.
+Shader readiness checks preserve pending work; queries are gated while lighting kernels are unavailable or a required full clear has not been recorded. A failed recompile may retain the previous compatible Ready artifact under the shader system's existing contract; that case
+continues tracing and does not clear history. A successfully published different artifact triggers the compatibility clear.
+Merely replacing an asynchronous TLAS object does not erase all history. CPU/HLSL
+record layouts must still match the application binary; arbitrary hot edits to a structured-buffer stride are not a supported migration.
+`RequestLightingStats` requests a feature-local asynchronous snapshot of reset reasons/count, current domain, affected/unaffected valid
+points, retained-history point count, mean history-count retention ratio and oldest update age.
+The retention ratio averages per-point new/previous history counts using 10-bit fixed point; it is not a sum of lifetime traced rays. Automatic snapshots also run every 300 graphics frames. Readback callbacks
+retain only shared snapshot storage protected by a mutex, not the feature or Scene; there is no synchronous per-frame GPU readback.
+Snapshot frame numbers and reason bits delimit the evidence; a later no-change snapshot is not a cumulative count of earlier local changes.
+For responsive points the bounded history count is diagnostic: elapsed time determines the actual estimator weight, so that count does not
+represent a fixed effective sample size when update intervals or rays/update differ from the nominal 60 Hz/four-ray case.
+
+Surfel presentation time belongs to the feature. It consumes the existing per-scene `_DeltaTime.x` snapshot once per graphics frame,
+not once per view. It stores fractional ticks on the CPU and publishes a wrapping uint32 clock at 4096 ticks/second. Birth and retirement
+use a `32/60` second transition; the old geometry frame word now stores its transition tick, without changing the 96-byte geometry stride.
+Unsigned subtraction preserves short elapsed intervals across clock wrap. First use, pool recreation and return after absent graphics frames
+discard elapsed catch-up; finite contiguous dt is clamped to [0, 0.25] seconds. Scene simulation pause does not pause Editor presentation time.
+Maintenance applies radius decay at most once per graphics frame. A camera cut can change placement targets but cannot multiply ray budget.
+Placement binds its common compute parameters at the first executing pass for each view; individual dispatches retain binding snapshots.
+Kernel-specific depth/normal inputs and maintenance dt are still set at their consuming passes. When manual placement is paused, no owner
+update or grid rebuild is pending, and the previous mutating frame's deferred frees have been drained, placement only clears frame statistics.
+Pool recreation re-arms this cleanup; spawning, migration and owner updates keep bookkeeping active, including one following drain frame.
+At zero spawn-coverage threshold, every candidate would fail the shader's coverage predicate, so candidate generation is skipped;
+maintenance, owner updates and required grid rebuilds still run under their existing conditions.
+Coverage is recorded only when spawning or the coverage debug view consumes it. Each grid's clear/count/local-prefix/block-prefix/final-prefix/fill kernels
+share one RenderGraph pass (`Surfel Grid Build` / `Surfel Query Grid Build`), declaring the union of their resources and preserving the original UAV barriers
+between all six dispatches. Later consumers still declare their SRV or indirect-argument access across pass boundaries. Frame-state clear
+and indirect-range preparation share `Surfel Frame Prepare`; its successor still declares the UAV-to-indirect-argument state transition.
+Deferred-free flushing and counter reset also share a pass with an intervening UAV barrier. These groups preserve the dispatch work and order.
+Sample maturity remains tied to 256 actually traced rays; elapsed time, scheduling and inherited estimates never increment that count.
+
+Lighting scheduling remains `updates/frame * rays/update`; existing assets retain those units and limits. A GPU-owned cursor reserves
+`ceil(budget/2)` active-list positions for background service (all positions when the budget covers the list). A bounded three-bucket append
+queue fills the remaining slots with newborn/invalidated points, then visible points whose relative estimate change exceeds 5%, then other
+eligible points. Priority candidates exclude the reserved span, so each point is traced at most once per scheduling operation. Invalid or
+retiring reserved positions can leave budget unused; actual work never exceeds the declared cap. No full-pool sorting or synchronous readback
+is used. Queue storage is three uint indices per capacity slot plus six state words, owned and retired with the feature's existing GPU pools.
+RenderGraph declares schedule/state/lighting/frame-state UAV accesses and barriers before lighting consumes the selected indices.
+
+For a fixed active list of N positions and background reservation F, every eligible position receives service within `ceil(N/F)` successful
+scheduling operations, even under a sustained urgent backlog. That fixed-list bound is not a guarantee under arbitrary insertion/removal churn.
+Asynchronous budget diagnostics report eligible/updated/backlog, actual primary GI rays, instantaneous primary rays/second, maximum age in updates and seconds,
+and a logarithmic p95 age upper bound. Budget and invalidation snapshots have separate frame stamps because their callbacks may arrive out of order.
+The primary-sample counter does not count the hit-light shadow or reflected-sky visibility queries performed inside each sample.
+The implementation contracts above do not certify cross-frame-rate or visual acceptance; current M3 evidence and remaining gates are tracked
+in the Surfel GI Reliability ExecPlan.
+
+The pool is renderer-owned and holds one Scene lifetime identity at a time; ordinary cameras in `RenderPipeline` share that renderer.
+GI finite-light shadow queries reconstruct the segment from the offset surface origin to the actual sampled emitter position.
+A small absolute/relative endpoint epsilon replaces shortening the full segment by 2%, which could skip opaque blockers next to an emitter.
+The shared helper is used by Surfel GI and DDGI; the PathTracer's separate direct-light implementation is unchanged.
+Receiver reconstruction runs in `Surfel Visibility Gather`, producing a graph-local RGBAHalf irradiance/validity texture consumed by deferred lighting.
+It reads the current depth/normal attachments, feature pools and query grid, plus the declared inline AS/BLAS inputs or software scene buffers.
+The legacy non-graph deferred path disables this texture-dependent GI query and retains its existing environment/DDGI fallback.
+AS updates are recorded once per graphics frame before placement can trace donor segments; changing the Scene lifetime resets that guard.
+
+`Surfel Visibility Bounds` builds a conservative complete binary hierarchy from the current GPU indexed Float3 position streams and transforms.
+It declares the actual position/index resource reads, inflates bounds for transform arithmetic and reduces them with intervening UAV barriers.
+A power-of-two leaf capacity L uses 64L bytes of graph-local storage. Unsupported packed-position layouts, invalid bindless inputs or nonfinite positions
+produce unknown bounds; they never certify visibility. A support is certified clear only after a complete negative bounds traversal, bounded to 64 node visits.
+A bounds intersection or exhausted traversal falls back to a segment ray test. Primary and fallback reconstruction share at most 16 such checks per pixel;
+unverified supports are rejected and counted, rather than treated as visible. All certified or individually validated supports retain the existing spatial kernel
+and merged tangent-plane moments; reconstruction has no hard top-k truncation. For an immature compatible field, relative support weights remain geometric. A common confidence from the wide geometric field's actually retained history
+blends toward the original noninherited sample-maturity weight between 512 and 1024 samples. This avoids relative SPP reweighting while the field is still
+converging, while retaining newborn-point confidence in an established field. This history scalar neither contributes irradiance nor certifies visibility;
+inherited estimates retain unit maturity weight. Guide candidates are selected geometrically, without ranking by SPP.
+
+A first scan forms a continuous C1 guide from certified neighbors within a fixed 1.5-base-cell world radius. At most eight unknown guide candidates
+can share the same segment-ray budget, with their visibility results reused by reconstruction. Guide confidence uses active history bounded by actually traced
+samples; discarded responsive history cannot masquerade as a long estimator history. Confidence blends from 1024 to 4096 active samples and from eight to
+sixteen effective guide supports. Insufficient local redundancy retains the original wide estimate, rather than treating one nearby point as a resolved detail.
+The fixed bandwidth and continuous spatial weights avoid nearest-guide membership and camera-driven radius refinement becoming a detail switch.
+The RGB range kernel uses a 3% relative scale with a 0.001 absolute floor; query bounds stay unchanged.
+Donor inheritance independently validates up to four compatible owner/generation/normal/plane candidates and never inherits from an untested segment.
+Visibility counters are separate from the primary GI-ray budget; asynchronous readback retains shared diagnostic state rather than capturing the feature owner.
+
+These contracts describe current implementation, including bounded degradation; they do not establish material completeness, final visual acceptance or a
+120 Hz performance result. Validation, withdrawn experiments and remaining milestone gates are tracked in the active Surfel GI Reliability ExecPlan.
+
+Surfel placement snapshots up to four prepared 2D cameras, sorted by runtime identity. Their position bounds define one shared grid center;
+placement and deferred queries both bind that center. Radius demand takes the finest of the prepared views and lighting visibility priority
+uses their frustum union. Geometry maintenance and lighting scheduling each run at most once per graphics frame. Graph callbacks record
+serially before the next camera begins; each dispatch/draw captures its bindings. Graph handles remain local to that view's graph execution.
+Explicit probe requests and cubemap faces skip Surfel work. More than four prepared cameras bypass Surfel for that frame, preserving the
+1024-byte compute constant-buffer contract rather than truncating the view set or overrunning the snapshot.
+
+Screen candidate blue-noise coordinates rotate with graphics frame index, so a tile does not repeatedly choose the same spacing-rejected pixel.
+The authored spacing, radius, noise strength and spawn/ray caps are unchanged.
+
+A fixed 4096-entry, 32-byte hit queue stores at most the first existing primary GI ray hit for each scheduled surfel, without adding rays.
+It carries owner slot/generation and local position/normal; the next spawning frame checks the current owner and transforms the anchor
+before entering the same candidate claim/commit and occupancy path as screen candidates. A pending DXR proxy swap suppresses hit emission.
+When hit emission is disabled, the shader does not access the hit queue or owner tables; lighting binds explicit nulls and omits those graph accesses.
+The CPU publishes zero pending hits in that case.
+Donor inheritance requires the same owner/generation as well as the existing normal/plane/history checks. No valid donor retains the normal
+birth/maturity fade rather than seeding an unrelated surface. Geometry/lighting/candidate strides remain 96/80/72 bytes.
+
+Five GPU budget words track frame stamp, successful births, live offscreen cached points, cumulative cache evictions and offscreen births this frame.
+CAS reservations bound total births by the authored per-frame spawn cap. Offscreen work uses at most one quarter of both that cap and pool
+capacity, and returns reservations after quota/allocation failure. Maintenance classifies every point against the prepared frustum union, including previously screen-born points. It promotes cached points
+entering a frustum and moves departing points into the quarter-pool cache; quota or capacity pressure recycles those points through the existing deferred free list. Camera exploration therefore
+cannot grow the pool or hit queue beyond their declared allocations. This policy is not a general LRU cache or a geometry-coverage guarantee;
+M4 early disk-coverage failures, their fixes and the remaining acceptance gates are recorded in the active reliability plan.
+
+Gathering accumulates weighted tangent-plane moments across all cascades. A local linear fit corrects the sample-centroid
+bias at the receiver; sparse, collinear or poorly conditioned neighborhoods retain the normalized constant estimate.
+The sample-confidence gate mixes 87.5% of the effective-count 4–6 ramp with 12.5% of the 4–5 ramp, retaining redundant support
+for weak occlusion contrast while correcting centroid drift. Conditioning, extrapolation and weighted irradiance-variance bounds remain in place. The bound is continuous as a point's weight approaches zero. This adds local shader arithmetic, not persistent
+GPU fields or a wider filter footprint. Spatial filtering and residual view dependence still exist; the scoped static
+regression does not establish dynamic-geometry, dynamic-lighting or multi-view correctness.
 
 ## RenderPass
 
@@ -819,3 +1014,14 @@ display-referred linear color, so encoding clamps to SDR and applies sRGB transf
 The capture manifest records `tone_map_hdr`. Ordinary scene PNG captures keep the default `true` and their existing HDR
 preview mapping; DDS output remains native. Main-window PNGs produced before this correction are not an exact sRGB
 palette baseline. This changes exported pixels, not the live UI rendering or scene tone mapping.
+
+## FSR camera identity and animated water
+
+FSR uses Camera's nonserialized process-local RuntimeId, allocated through one exported Engine function. Copy and assignment
+of complete camera state allocate a new temporal generation; self-assignment preserves it. This identity is distinct from
+persistent scene GUIDs and the camera history-reset revision. Quality sizes come from the locked SDK query before camera
+matrix preparation; manual RenderScale applies to spatial fallback and does not multiply active SR sizes.
+
+The WaterTest water shader uses the existing scene primitive root constants and primitive buffer for world transforms.
+Its PER_OBJECT_CB variant retains the non-scene preview path. Forward and shadow vertices share the same world-space wave;
+the shader does not generate deformation motion vectors or an FSR reactive mask.

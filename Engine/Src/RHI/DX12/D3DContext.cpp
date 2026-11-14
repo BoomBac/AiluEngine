@@ -387,8 +387,14 @@ namespace Ailu::RHI::DX12
             allocator.AdoptRecording(group._params._descriptor_preparation, d3dcmd->GetDescriptorRecording(allocator));
         }
         d3dcmd->BeginRecordingGroup(group._params._name, group._submission_index);
+        if (g_engine_config._enable_dred_breadcrumbs)
+        {
+            const WString command_list_name = ToWChar(std::format("GpuCommandWorker[{}-{}] {}", d3dcmd->FirstGroupSubmissionIndex(),
+                d3dcmd->LastGroupSubmissionIndex(), d3dcmd->RecordingGroupName()));
+            d3dcmd->NativeCmdList()->SetName(command_list_name.c_str());
+        }
         d3dcmd->AdoptTempRTLeases(group._params._released_temp_rts);
-        const bool emit_pix_event = g_engine_config._enable_pix && !group._params._is_end_frame &&
+        const bool emit_pix_event = (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs) && !group._params._is_end_frame &&
                                     !group._params._is_render_graph_pass && !group._params._name.empty();
 
 #if AILU_ENABLE_FRAME_DEBUGGER
@@ -687,6 +693,8 @@ namespace Ailu::RHI::DX12
                 Render::FrameDebugger::FrameCaptureService::CancelCapture();
 #endif
             LOG_ERROR("GPU command recording/submission failed: {}", error.what());
+            if (_ctx != nullptr)
+                static_cast<D3DContext *>(_ctx)->ReportDeviceRemoved(S_OK, "GpuCommandWorker::RunAsync");
             _is_stop.store(true);
             Application::Get().RequestExit();
             Application::Get().NotifyMain();
@@ -1651,6 +1659,9 @@ namespace Ailu::RHI::DX12
                                                    : D3D12_DRED_ENABLEMENT_FORCED_OFF;
             dred_settings->SetAutoBreadcrumbsEnablement(breadcrumbs_enablement);
             dred_settings->SetPageFaultEnablement(page_fault_enablement);
+            ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dred_context_settings;
+            if (SUCCEEDED(dred_settings.As(&dred_context_settings)))
+                dred_context_settings->SetBreadcrumbContextEnablement(breadcrumbs_enablement);
         }
         else if (g_engine_config._enable_dred_breadcrumbs || g_engine_config._enable_dred_page_fault)
         {
@@ -2821,7 +2832,9 @@ namespace Ailu::RHI::DX12
             {
                 const auto &binding = binding_snapshot._entries[i];
                 auto *binding_resource = GpuResourceRegistry::Get().Resolve(binding._resource);
-                if (binding_resource == nullptr && binding._resource_type != EBindResDescType::kConstBufferRaw)
+                const bool null_buffer = !binding._resource.IsValid() &&
+                    (binding._resource_type == EBindResDescType::kBuffer || binding._resource_type == EBindResDescType::kRWBuffer);
+                if (binding_resource == nullptr && !null_buffer && binding._resource_type != EBindResDescType::kConstBufferRaw)
                     throw std::invalid_argument("Graphics binding snapshot contains a stale resource handle");
                 if (binding_resource != nullptr && !IsShaderResourceTypeCompatible(binding_resource, binding._resource_type))
                     throw std::invalid_argument("Graphics binding snapshot resource type does not match reflection");
@@ -2918,6 +2931,8 @@ namespace Ailu::RHI::DX12
                 const u64 vb_view_version = vb == nullptr ? 0u : vb->GetViewVersion();
                 if (!is_produced && d3dcmd->IsVertexBufferActive(vb, layout, vb_view_version))
                 {
+                    // IA view identity does not imply resource state: a compute/RG pass may have used these streams as SRVs.
+                    vb->RequireState(d3dcmd, EResourceState::kVertexAndConstantBuffer);
                     ++d3dcmd->Statistics()._vb_bind_cache_hit_count;
 #if AILU_ENABLE_FRAME_DEBUGGER
                     if (capture_writer)
@@ -2964,7 +2979,9 @@ namespace Ailu::RHI::DX12
                     d3dcmd->SetVertexBufferActive(vb, layout, vb_view_version);
                 }
                 const u64 ib_view_version = ib == nullptr ? 0u : ib->GetViewVersion();
-                if (is_indexed_draw && (!d3dcmd->IsIndexBufferActive(ib, ib_view_version)))
+                const bool index_buffer_cached = is_indexed_draw && d3dcmd->IsIndexBufferActive(ib, ib_view_version);
+                if (index_buffer_cached) ib->RequireState(d3dcmd, EResourceState::kIndexBuffer);
+                if (is_indexed_draw && !index_buffer_cached)
                 {
                     const void *previous_ib = d3dcmd->_active_ib;
                     const u64 previous_ib_view_version = d3dcmd->_active_ib_view_version;
@@ -3194,7 +3211,7 @@ namespace Ailu::RHI::DX12
 
             if (cmd_profiler->_is_start)
             {
-                if (g_engine_config._enable_pix) PIXBeginEvent(dxcmd, 0u, cmd_profiler->_name.c_str());
+                if (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs) PIXBeginEvent(dxcmd, 0u, cmd_profiler->_name.c_str());
                 cmd_profiler->_gpu_index = Profiler::Get().StartGpuProfile(cmd_buffer, cmd_profiler->_name);
                 Profiler::Get().AddGPUProfilerHierarchy(true, (u32) cmd_profiler->_gpu_index);
                 cmd_profiler->_cpu_index = Profiler::Get().StartCPUProfile(cmd_profiler->_name + "_Submit");
@@ -3229,7 +3246,7 @@ namespace Ailu::RHI::DX12
                 Profiler::Get().EndCPUProfile(begin_profiler->_cpu_index);
                 Profiler::Get().AddCPUProfilerHierarchy(false, (u32) begin_profiler->_cpu_index);
                 d3dcmd->PopProfiler();
-                if (g_engine_config._enable_pix) PIXEndEvent(dxcmd);
+                if (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs) PIXEndEvent(dxcmd);
 
                 // #if defined(TRACY_ENABLE)
                 //                 if (tracy_active && !s_tracy_gpu_zone_stack.empty())
@@ -3469,18 +3486,8 @@ namespace Ailu::RHI::DX12
                             else
                             {
                                 memcpy(data._data.data(), mapped_data, static_cast<size_t>(total_bytes));
-                                u64 nonzero_byte_count = 0u;
-                                u8 max_byte_value = 0u;
-                                for (const u8 value: data._data)
-                                {
-                                    if (value != 0u)
-                                        ++nonzero_byte_count;
-                                    if (value > max_byte_value)
-                                        max_byte_value = value;
-                                }
-                                LOG_INFO("[ImageCapture] Readback mapped session={} id={} frame={} bytes={} "
-                                         "nonzero={} max_byte={}", session_id, readback_id, engine_frame_index,
-                                         data._data.size(), nonzero_byte_count, max_byte_value);
+                                LOG_INFO("[ImageCapture] Readback mapped session={} id={} frame={} bytes={}",
+                                         session_id, readback_id, engine_frame_index, data._data.size());
                                 D3D12_RANGE empty_range{0u, 0u};
                                 readback_buffer->Unmap(0u, &empty_range);
                                 data._sub_resources.reserve(layouts.size());
@@ -3584,7 +3591,15 @@ namespace Ailu::RHI::DX12
                             for (auto &geometry : selected_geometry_descs) geometry.Triangles.VertexBuffer.StartAddress = selected_address;
                         }
                     }
+                    else
+                    {
+                        // Static BLAS inputs also need tracked reads. Implicit promotion during BuildAS otherwise
+                        // leaves the tracker at COPY_DEST when a replacement mesh is subsequently drawn.
+                        blas->_desc._vertex_buffer->RequireState(cmd_buffer, EResourceState::kNonPixelShaderResource);
+                    }
                 }
+                for (auto *index_buffer : blas->_desc._index_buffer)
+                    if (index_buffer != nullptr) index_buffer->RequireState(cmd_buffer, EResourceState::kNonPixelShaderResource);
                 d3dcmd->RequireAccess(blas->_scratch_resource, {EAccessType::kStorageWrite, EPipelineStage::kAccelerationStructureBuild});
                 d3dcmd->RequireAccess(blas->_blas_resource, {EAccessType::kAccelerationStructureWrite, EPipelineStage::kAccelerationStructureBuild});
                 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC bottomLevelBuildDesc = {};

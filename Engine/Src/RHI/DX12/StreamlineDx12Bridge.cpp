@@ -121,7 +121,7 @@ namespace Ailu::Render
         {
             {
                 std::lock_guard lock(s_dlss_state_mutex);
-                s_dlss_failed_modes.erase(camera.HashCode());
+                s_dlss_failed_modes.erase(camera.RuntimeId());
             }
             camera.ResolveTemporalMode(camera._anti_aliasing == EAntiAliasing::kTAA ? EResolvedTemporalMode::kTAA
                                                                                    : EResolvedTemporalMode::kSpatial,
@@ -145,7 +145,7 @@ namespace Ailu::Render
         bool failed_mode = false;
         {
             std::lock_guard lock(s_dlss_state_mutex);
-            const auto failed = s_dlss_failed_modes.find(camera.HashCode());
+            const auto failed = s_dlss_failed_modes.find(camera.RuntimeId());
             if (failed != s_dlss_failed_modes.end())
             {
                 failed_mode = failed->second == camera.SuperResolutionQuality();
@@ -262,6 +262,15 @@ namespace Ailu::Render
         data._pre_exposure = std::isfinite(pre_exposure) && pre_exposure > 0.0f ? pre_exposure : 1.0f;
         data._input_color_domain = input_color_domain;
         data._camera_fov_vertical = camera.VerticalFov() * k2Radius;
+        data._camera_aspect = camera.Aspect();
+        data._quality = static_cast<u32>(camera.SuperResolutionQuality());
+        data._orthographic = camera.Type() == ECameraType::kOrthographic;
+        data._projection = camera.GetProjNoJitter();
+        data._clip_to_previous = MatrixInverse(camera.GetViewProjNoJitter()) * camera.GetPrevViewProj();
+        data._camera_position = camera.Position();
+        data._camera_up = camera.Up();
+        data._camera_right = camera.Right();
+        data._camera_forward = camera.Forward();
         return data;
     }
 
@@ -312,12 +321,11 @@ namespace Ailu::Render
 #endif
     }
 
-    bool StreamlineSR::Evaluate(const Camera& camera, const SuperResolutionFrameData& frame_data, Texture* color,
+    bool StreamlineSR::Evaluate(const SuperResolutionFrameData& frame_data, Texture* color,
                                 Texture* depth, Texture* motion_vectors, Texture* output,
                                 RHICommandBuffer* command_buffer)
     {
 #if !AILU_WITH_STREAMLINE
-        (void) camera;
         (void) color;
         (void) depth;
         (void) motion_vectors;
@@ -328,7 +336,7 @@ namespace Ailu::Render
 #else
         struct FailureMarker
         {
-            u64 _camera_hash;
+            u64 _camera_id;
             ESuperResolutionQuality _quality;
             const char* _stage = "resource validation";
             i32 _result = -1;
@@ -338,11 +346,11 @@ namespace Ailu::Render
                 if (_success)
                     return;
                 std::lock_guard lock(s_dlss_state_mutex);
-                s_dlss_failed_modes[_camera_hash] = _quality;
+                s_dlss_failed_modes[_camera_id] = _quality;
                 LOG_WARNING("Streamline: DLSS failed for camera {} at {} (result={}); disabling SR on the next frame.",
-                            _camera_hash, _stage, _result);
+                            _camera_id, _stage, _result);
             }
-        } failure_marker{camera.HashCode(), camera.SuperResolutionQuality()};
+        } failure_marker{frame_data._camera_id, static_cast<ESuperResolutionQuality>(frame_data._quality)};
 
         const bool scene_linear_input = frame_data._input_color_domain == ESuperResolutionColorDomain::kSceneLinear;
         if (!std::isfinite(frame_data._pre_exposure) || frame_data._pre_exposure <= 0.0f ||
@@ -352,7 +360,8 @@ namespace Ailu::Render
         auto* context = dynamic_cast<RHI::DX12::D3DContext*>(g_pGfxContext);
         auto* dx_command_buffer = dynamic_cast<RHI::DX12::D3DCommandBuffer*>(command_buffer);
         if (context == nullptr || dx_command_buffer == nullptr || color == nullptr || depth == nullptr ||
-            motion_vectors == nullptr || output == nullptr)
+            motion_vectors == nullptr || output == nullptr || frame_data._render_width == 0u ||
+            frame_data._render_height == 0u || frame_data._output_width == 0u || frame_data._output_height == 0u)
             return false;
 
         auto& runtime = context->GetStreamlineRuntime();
@@ -398,16 +407,21 @@ namespace Ailu::Render
         motion_resource->Release();
         output_resource->Release();
 
-        const Vector2D<u32> output_size = camera.OutputSize();
-        const u32 viewport_id = static_cast<u32>(camera.HashCode());
+        if (color_sl.width != frame_data._render_width || color_sl.height != frame_data._render_height ||
+            depth_sl.width != frame_data._render_width || depth_sl.height != frame_data._render_height ||
+            motion_sl.width != frame_data._render_width || motion_sl.height != frame_data._render_height ||
+            output_sl.width != frame_data._output_width || output_sl.height != frame_data._output_height)
+            return false;
+
+        const u32 viewport_id = static_cast<u32>(frame_data._camera_id);
         const sl::ViewportHandle viewport(viewport_id);
-        const ESuperResolutionQuality quality = camera.SuperResolutionQuality();
+        const auto quality = static_cast<ESuperResolutionQuality>(frame_data._quality);
         const sl::DLSSMode dlss_mode = quality == ESuperResolutionQuality::kQuality ? sl::DLSSMode::eMaxQuality
             : quality == ESuperResolutionQuality::kBalanced ? sl::DLSSMode::eBalanced : sl::DLSSMode::eMaxPerformance;
         sl::DLSSOptions options{};
         options.mode = dlss_mode;
-        options.outputWidth = output_size.x;
-        options.outputHeight = output_size.y;
+        options.outputWidth = frame_data._output_width;
+        options.outputHeight = frame_data._output_height;
         options.preExposure = frame_data._pre_exposure;
         options.colorBuffersHDR = sl::Boolean::eTrue;
         options.useAutoExposure = sl::Boolean::eTrue;
@@ -441,37 +455,40 @@ namespace Ailu::Render
             return false;
 
         sl::Constants constants{};
-        const Matrix4x4f projection = camera.GetProjNoJitter();
+        const Matrix4x4f& projection = frame_data._projection;
         const Matrix4x4f inverse_projection = MatrixInverse(projection);
-        const Matrix4x4f clip_to_previous = MatrixInverse(camera.GetViewProjNoJitter()) * camera.GetPrevViewProj();
+        const Matrix4x4f& clip_to_previous = frame_data._clip_to_previous;
         const Matrix4x4f previous_to_clip = MatrixInverse(clip_to_previous);
         std::memcpy(&constants.cameraViewToClip, &projection, sizeof(projection));
         std::memcpy(&constants.clipToCameraView, &inverse_projection, sizeof(inverse_projection));
         std::memcpy(&constants.clipToPrevClip, &clip_to_previous, sizeof(clip_to_previous));
         std::memcpy(&constants.prevClipToClip, &previous_to_clip, sizeof(previous_to_clip));
-        const Vector4f& jitter = camera.GetJitter();
-        const Vector2D<u32> render_size = camera.RenderSize();
-        constants.jitterOffset = {jitter.z * static_cast<f32>(render_size.x),
-                                  jitter.w * static_cast<f32>(render_size.y)};
-        constants.mvecScale = {1.0f, 1.0f};
+        constants.jitterOffset = {frame_data._jitter_x, frame_data._jitter_y};
+        // Engine MV is current UV - previous UV. With camera motion included SL passes the scale directly to NGX;
+        // its camera-motion reconstruction path (SDK shaders/mvec.hlsl) likewise negates that displacement.
+        constants.mvecScale = {-1.0f, -1.0f};
         constants.cameraPinholeOffset = {0.0f, 0.0f};
-        constants.cameraNear = camera.Near();
-        constants.cameraFar = camera.Far();
-        constants.cameraFOV = camera.FovH() * k2Radius;
-        constants.cameraAspectRatio = camera.Aspect();
-        constants.cameraPos = {camera.Position().x, camera.Position().y, camera.Position().z};
-        constants.cameraUp = {camera.Up().x, camera.Up().y, camera.Up().z};
-        constants.cameraRight = {camera.Right().x, camera.Right().y, camera.Right().z};
-        constants.cameraFwd = {camera.Forward().x, camera.Forward().y, camera.Forward().z};
+        constants.cameraNear = frame_data._camera_near;
+        constants.cameraFar = frame_data._camera_far;
+        constants.cameraFOV = frame_data._camera_fov_vertical;
+        constants.cameraAspectRatio = frame_data._camera_aspect;
+        const auto& position = frame_data._camera_position;
+        const auto& up = frame_data._camera_up;
+        const auto& right = frame_data._camera_right;
+        const auto& forward = frame_data._camera_forward;
+        constants.cameraPos = {position.x, position.y, position.z};
+        constants.cameraUp = {up.x, up.y, up.z};
+        constants.cameraRight = {right.x, right.y, right.z};
+        constants.cameraFwd = {forward.x, forward.y, forward.z};
         constants.depthInverted = SystemInfo::kReverseZ ? sl::Boolean::eTrue : sl::Boolean::eFalse;
         constants.cameraMotionIncluded = sl::Boolean::eTrue;
         constants.motionVectors3D = sl::Boolean::eFalse;
         constants.motionVectorsJittered = sl::Boolean::eFalse;
         constants.motionVectorsDilated = sl::Boolean::eFalse;
-        constants.orthographicProjection = camera.Type() == ECameraType::kOrthographic ? sl::Boolean::eTrue
+        constants.orthographicProjection = frame_data._orthographic ? sl::Boolean::eTrue
                                                                                        : sl::Boolean::eFalse;
         static std::unordered_map<u32, u64> s_last_reset_revisions;
-        const u64 reset_revision = camera.GetTemporalHistoryResetRevision();
+        const u64 reset_revision = frame_data._reset_revision;
         const auto last_revision = s_last_reset_revisions.find(viewport_id);
         const bool reset_history = last_revision == s_last_reset_revisions.end() ||
                                    last_revision->second != reset_revision;
@@ -503,11 +520,27 @@ namespace Ailu::Render
 
         // SDK 2.14.1 explicit allocation reads frame 0; evaluate initializes/resizes using this frame's tags.
         const sl::BaseStructure* inputs[] = {&viewport};
+#if defined(_DEBUG)
+        if (const char* inject_failure = std::getenv("AILU_DLSS_INJECT_EVALUATE_FAILURE");
+            inject_failure != nullptr && std::string_view(inject_failure) == "1")
+        {
+            failure_marker._stage = "injected pre-evaluate failure";
+            failure_marker._result = static_cast<i32>(sl::Result::eErrorInvalidParameter);
+            return false;
+        }
+#endif
         const auto evaluate_result = (*evaluate)(sl::kFeatureDLSS, *frame_token, inputs, _countof(inputs),
                                                  dx_command_buffer->NativeCmdList());
         failure_marker._stage = "slEvaluateFeature";
         failure_marker._result = static_cast<i32>(evaluate_result);
         failure_marker._success = evaluate_result == sl::Result::eOk;
+#if defined(_DEBUG)
+        if (std::getenv("AILU_DLSS_DISPATCH_DIAGNOSTICS") != nullptr)
+            LOG_INFO("DlssDispatch camera={} frame={} revision={} reset={} quality={} render={}x{} output={}x{} jitter=({}, {}) result={} mvec_scale=({}, {})",
+                     frame_data._camera_id, frame_data._frame_index, reset_revision, reset_history, frame_data._quality,
+                     frame_data._render_width, frame_data._render_height, frame_data._output_width, frame_data._output_height,
+                     frame_data._jitter_x, frame_data._jitter_y, static_cast<i32>(evaluate_result), constants.mvecScale.x, constants.mvecScale.y);
+#endif
         return failure_marker._success;
 #endif
     }

@@ -21,7 +21,7 @@ function Click(x) { execFileSync('powershell.exe', ['-NoProfile', '-File', path.
   '-TargetPid', String(session.pid), '-Action', 'click', '-X', String(x), '-Y', '20'], {windowsHide: true, timeout: 30000}); }
 try {
   await WaitFrames(8);
-  Click(568); await Delay(1200);
+  Click(494); await Delay(1200);
   playing = (await Rpc('editor.get_state')).editor_mode === 'play';
   if (!playing) throw Error('Native Play failed');
   Write('workspace_promotion.json', await Rpc('editor.workspace', {action: 'open', type_name: 'Ailu::Editor::GameView'}));
@@ -67,7 +67,7 @@ try {
 finally {
   Resize(1280, 720); await Delay(500);
   if (playing) {
-    for (let i = 0; i < 6; ++i) { Click(720); await Delay(500); if ((await Rpc('editor.get_state')).editor_mode === 'edit') { playing = false; break; } }
+    for (let i = 0; i < 6; ++i) { Click(794); await Delay(500); if ((await Rpc('editor.get_state')).editor_mode === 'edit') { playing = false; break; } }
     if (playing) throw Error('Timing native Stop failed');
   }
   Resize(1280, 720);

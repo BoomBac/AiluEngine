@@ -14,6 +14,7 @@
 namespace Ailu::Render
 {
     struct RenderingData;
+    class Material;
 }
 
 namespace std
@@ -127,6 +128,49 @@ namespace Ailu::Render::RDG
         u32 _usage_count = 0u;
     };
 
+    struct RenderGraphTextureSnapshot
+    {
+        RGHandle _handle{};
+        String _name;
+        bool _is_imported = false;
+        bool _is_transient = false;
+        bool _is_allocated = false;
+        bool _has_physical_desc = false;
+        RHI::TextureDesc _physical_desc{};
+    };
+
+    struct RenderGraphPassAccessSnapshot
+    {
+        RGHandle _handle{};
+        String _resource_name;
+        ResourceAccess _access;
+        u32 _access_index = 0u;
+        bool _is_output = false;
+        bool _is_imported = false;
+        bool _has_producer = false;
+        bool _is_allocated = false;
+    };
+
+    struct RenderGraphPassSnapshot
+    {
+        String _name;
+        EPassType _type = EPassType::kGraphics;
+        u32 _sorted_index = 0u;
+        u32 _record_index = 0u;
+        u32 _name_ordinal = 0u;
+        Vector<RenderGraphPassAccessSnapshot> _accesses;
+    };
+
+    struct RenderGraphDebugSnapshot
+    {
+        u64 _frame_index = 0u;
+        u64 _camera_runtime_id = 0u;
+        String _camera_name;
+        u64 _execution_id = 0u;
+        Vector<RenderGraphTextureSnapshot> _textures;
+        Vector<RenderGraphPassSnapshot> _passes;
+    };
+
     class AILU_API RenderPass
     {
     public:
@@ -204,6 +248,10 @@ namespace Ailu::Render::RDG
         RGHandle GetBuffer(const String &name);
         String GetResourceName(RGHandle handle) const;
         TextureDesc GetTextureDesc(RGHandle handle) const;
+        bool GetUniqueTextureHandle(StringView name, RGHandle &out_handle) const;
+        bool AddBoundaryPreviewPass(u32 pass_record_index, StringView pass_name, u32 access_index, bool is_output,
+                                    StringView resource_name, RenderTexture *preview_target, Material *blit_material,
+                                    std::function<bool()> request_is_current);
         u32 GetPassNameOrdinal(const CompiledRenderPass &compiled_pass) const;
 
         // 添加一个渲染Pass
@@ -221,6 +269,9 @@ namespace Ailu::Render::RDG
 
         // 执行RenderGraph
         void Execute(GraphicsContext &context, const RenderingData &data);
+
+        // Returns a value snapshot published during Execute; callers never traverse the live graph.
+        Vector<RenderGraphDebugSnapshot> GetDebugSnapshots() const;
 
         template<typename T>
         T *Resolve(RGHandle handle)
@@ -352,6 +403,9 @@ namespace Ailu::Render::RDG
         };
         inline static std::atomic<u32> s_next_handle_id = 1u;
         std::mutex _mutex;
+        mutable std::mutex _debug_snapshot_mutex;
+        Vector<RenderGraphDebugSnapshot> _debug_snapshots;
+        u64 _execution_id = 0u;
         Vector<RenderPass *> _passes;
         Vector<RenderPass *> _sorted_passes;
         Vector<CompiledRenderPass> _compiled_passes;

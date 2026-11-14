@@ -51,6 +51,45 @@ int main()
         }
     }
     std::cout << "PASS: SR snapshot vertical FOV matches landscape and portrait projection matrices\n";
+    Ailu::Render::SuperResolutionFrameData recorded;
+    Ailu::Matrix4x4f expected_previous;
+    Ailu::Matrix4x4f recorded_current;
+    const Ailu::Vector4f world_point{2.0f, 1.0f, 10.0f, 1.0f};
+    {
+        Ailu::Render::Camera camera(16.0f / 9.0f, 0.1f, 1000.0f, Ailu::Render::ECameraType::kPerspective);
+        camera.OutputSize(1920u, 1080u);
+        camera.SuperResolutionMode(Ailu::Render::ESuperResolutionMode::kDlss);
+        camera.SuperResolutionQuality(Ailu::Render::ESuperResolutionQuality::kBalanced);
+        camera.ResolveTemporalMode(Ailu::Render::EResolvedTemporalMode::kDlssSR, {1114u, 626u}, true);
+        camera.RecalculateMatrix(true);
+        camera.PrepareRenderFrame(20u);
+        expected_previous = camera.GetViewProjNoJitter();
+        camera.Position({1.0f, 0.0f, 0.0f});
+        camera.RecalculateMatrix();
+        camera.PrepareRenderFrame(21u);
+        recorded_current = camera.GetViewProjNoJitter();
+        expected_previous = camera.GetPrevViewProj();
+        recorded = Ailu::Render::SuperResolution::Snapshot(
+            camera, 21u, 2.0f, Ailu::Render::ESuperResolutionColorDomain::kPreExposedSceneLinear);
+        camera.OutputSize(800u, 600u);
+        camera.SuperResolutionQuality(Ailu::Render::ESuperResolutionQuality::kPerformance);
+        camera.Position({30.0f, 0.0f, 0.0f});
+        camera.RecalculateMatrix(true);
+        camera.PrepareRenderFrame(22u);
+    }
+    const auto current_clip = Ailu::TransformVector(recorded_current, world_point);
+    const auto reprojected = Ailu::TransformVector(recorded._clip_to_previous, current_clip);
+    const auto previous_clip = Ailu::TransformVector(expected_previous, world_point);
+    if (recorded._frame_index != 21u || recorded._render_width != 1114u || recorded._render_height != 626u ||
+        recorded._output_width != 1920u || recorded._output_height != 1080u || recorded._quality != 1u ||
+        recorded._camera_position.x != 1.0f || recorded._pre_exposure != 2.0f ||
+        std::abs(reprojected.x / reprojected.w - previous_clip.x / previous_clip.w) > 1.0e-5f ||
+        std::abs(reprojected.y / reprojected.w - previous_clip.y / previous_clip.w) > 1.0e-5f)
+    {
+        std::cerr << "FAIL: recorded DLSS frame changed with or outlived its Camera incorrectly\n";
+        return 14;
+    }
+    std::cout << "PASS: delayed DLSS frame survives Camera mutation/destruction and reprojects to the recorded previous clip\n";
     Ailu::ScriptSystem::Shutdown();
     ID3D12Resource* native_resource = nullptr;
     if (StreamlineDx12Bridge::GetNativeResource(nullptr, &native_resource) || native_resource ||

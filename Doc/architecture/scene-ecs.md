@@ -47,6 +47,11 @@ persistent Guid
 
 `ECS::Entity` 是运行时 handle/id。
 
+渲染提取在 `ScenePrimitive::_entity_identity` 保留完整的 64-bit ECS handle（index + generation）；
+原 `_entity_id` 仍为部分 GPU/skinning 路径使用的 32-bit index，不能作为跨帧对象身份。
+Surfel feature 使用 Scene 现有的 weak lifetime token 区分场景实例、克隆和地址复用，并拥有自己的 slot/generation 映射。
+`Scene::LifetimeReference() const` 是逻辑 const 的弱身份访问，仍须在 owner thread 或同步的帧边界使用，不能视为并发 Scene 访问接口。
+
 Persistent GUID 用于：
 
 - save/load；
@@ -266,3 +271,10 @@ Physics3D documents capture only persistent configuration. Entity duplication re
 entity GUIDs; runtime Play clones preserve entity GUIDs and rebuild their World/body state. Prefab physics refresh and property revert
 operate per field, including component enabled state, so a mass/material override does not block other configuration updates.
 The component identity strings remain `Ailu.ECS.CRigidBody` and `Ailu.ECS.CCollider`.
+
+## Retired Play scene ownership
+
+SceneMgr owns its raw retired runtime Scene until ReleaseRetiredRuntimeScene deletes it. RenderPipeline invokes this boundary
+after joining any previous render recording and clearing the temporary scene reference. Clearing the pointer alone would leak
+the runtime Scene and its component/material owners. CPU scene deletion does not imply GPU completion: existing RHI packets
+and resource retirement retain native allocations until their submission fences complete.

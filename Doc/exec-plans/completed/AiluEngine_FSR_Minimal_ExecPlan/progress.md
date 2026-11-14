@@ -36,11 +36,11 @@ M1 SDK Bootstrap → M2 SR Render Path → M3 UX & Robustness。
 | --- | --- | --- |
 | M1 SDK Bootstrap | COMPLETE | PASS |
 | M2 SR Render Path | COMPLETE | PASS_WITH_BASELINE |
-| M3 UX & Robustness | IN PROGRESS | PENDING |
+| M3 UX & Robustness | COMPLETE | PASS_WITH_BASELINE |
 
 ## Current Milestone
 
-`M3` UX & Robustness；M1/M2 已完成，保留 M2 PASS_WITH_BASELINE。
+全部完成；M3 于2026-11-07完成 Debug/Release 独立封存验收，M2/M3 保留 PASS_WITH_BASELINE。
 
 ## Progress
 
@@ -49,7 +49,89 @@ M1 SDK Bootstrap → M2 SR Render Path → M3 UX & Robustness。
 - [x] M2 Camera 解析、共享 RenderGraph Pass 与 DX12 dispatch implementation
 - [x] Scene View 相机面板 FSR 选择、Quality 行与 active/inactive 状态更新已实现
 - [x] M2 FSR Quality 场景出图与 GPU 验收（固定 final pair；非 FSR 基线见下）
-- [ ] M3 配置、切换、回归验收
+- [x] M3 配置、切换、回归验收（含用户授权的专项 Release）
+
+### M3 Final Acceptance (2026-11-07, COMPLETE / PASS_WITH_BASELINE)
+
+本节为当前结论。下方 Resume/Implementation 按时间保留中间 pair、失败与当时的待办，不覆盖最终状态。
+总证据根目录 `F:/AiluEngine/TestArtifacts/fsr_m3_20261107`，汇总 `m3-final-acceptance.json`。
+源码基于 `0a80f35e` 加本轮 water primitive/preview 修复；全部最终用例从各自封存包运行，不混用旧 pair 的结果。
+
+| 配置 | Engine SHA-256 | Editor SHA-256 |
+| --- | --- | --- |
+| Debug | `EBEA5F827AE46118D1B36D3C9DA23AFA21F66A04449D23B5717AEE2D89B795B2` | `EDA4CA7496C20AF6B4515969218F593813587827865667A524F42FF8D9D6EE25` |
+| Release | `87D00ACED70DB755929494A611BFBC36E13295B7990C514D72ED492A9521B458` | `6B3C4521B075C74903599D1339BB15F276114EEC67DAC4AB0580987AEF6BDB71` |
+
+环境：RTX5070 / driver32.0.16.1742；签名 FidelityFX SDK2.3.0，实际选择 provider3.1.5。
+Streamline 本地包2.14.1，日志确认运行时 NVIDIA OTA 覆盖为 sl.common2.14.16；不把包版本当作实际加载版本。
+
+| 验证层级 | 最终证据 | 结论与范围 |
+| --- | --- | --- |
+| 构建/最小 smoke | `build-final-verified.log`；`release/build-release.log`；两配置各三个 Camera/bridge/depth smoke | PASS；Release 独立输出，FSR/Streamline ON，优化/O2、NDEBUG；水 shader 场景/preview 八入口 DXC PASS |
+| Debug 运行/原生验证 | `final-pair/m3-acceptance-matrix.json`，13项全true | 12个 InfoQueue 进程共33,149帧/errors0/warnings3,397，其中GBV16,979帧；RDC单独计，不拼接为GBV |
+| Context/场景回收 | core40轮；Scene/Main10次真实Play/Stop；idle260帧 | SDK累计create76/实际成功destroy76/destroy_errors0；core28与views30次运行期释放逐项验证实际fence，日志采样retired最大1；13进程均22 Type/9,680 bytes BASELINE |
+| 数值/模式 | core四档含UP；mode_mv；Main三档；精确1080p timing | 输入/输出尺寸、finite HDR、静止ROI RMS≤1/P99≤2、MV独立方向oracle、Cut恰一次reset、DLSS/TAA/Spatial与RenderScale回归PASS；timing数据见下，不推导FPS |
+| 原生 UI | 正常及六类fallback，两主题截图与实际Camera状态 | PASS；错误原因、三档选择、AA反同步和回Bilinear；NoProvider/Create/Dispatch为预调用故障注入，非物理不支持GPU/SDK部分写入后失败 |
+| RenderDoc | `final-pair/native_rdc_01/replay_report.json` / `replay-process.json` | 五项SRV/UAV/RG状态gates PASS，capture SHA `7D0818CAE4A6E62CDFE10066EFBD8A6FED49280F0B98C0A5BDA5A2047C657022`；Editor/replay正常exit0；辅助自动capture GUI强制清理单列 |
+| Release 运行/数值/图像 | `release/release-acceptance-matrix.json`，5项全true | core_threaded_02、ui_normal_02、ui_missing_loader_01、ui_missing_upscaler_01、visual_water_grass_02；全部正常exit0并恢复workspace；Debug-only原生诊断NOT RUN，CPU tracking disabled |
+| 水草图像检查 | 两配置 case/image-review.json、review与worst-motion PNG | 代表帧和全序列最差相邻ROI帧对实际检查；水面/草叶可见，保留透明水面边缘锯齿/历史残留、低档草叶软化；不是全材质/原始WaterTest场景/用户现场认证 |
+
+- Release core40轮含Spatial/TAA/DLSS/FSR各10次，三种窗口尺寸、四档、Main三档、idle/重启和恢复通过。静止ROI RMS Q/B/P/UP `0.11267/0.11380/0.12275/0.12642`、reactivation `0.13848`、roundtrip `0.16474`，P99≤1。Main HDR检查用诊断映射 `x/(1+x)`+gamma，原始DDS保留。
+- Release ui_normal_01 因原生菜单未打开/Performance未实际选择而FAIL保留。driver新增有界菜单像素检查和实际Camera确认，在新目录ui_normal_02完成两主题三档与回切；不以设置API冒充选择器输入。
+- Release visual_water_grass_01 虽driver结束，但每组512帧未覆盖完整相机运动，整项FAIL保留。按相同24步/每步0.5度/50ms运动改为每组2048连续帧，新目录02通过；Off/Q/B/P捕获区间 `574..2621 /3199..5246 /5840..7887 /8472..10519`，控制结束后分别1200/1214/1249/1264帧，均满足>32尾段。动画RMS仅为观察，不作静止阈值或跨档画质评分。
+- Release 新输出初次缺FBX/DXC侧库导致0xC0000135，失败日志与不完整manifest保留；`release/StageReleaseDependencies.ps1`、`dependency-staging.json`记录显式暂存Release FBX/DXC/dxil，随后三个smoke exit0。不声称通用CMake部署已修好。
+- 本轮水面消失根因为场景primitive root constants与旧b0 shader不匹配（ID709）；改用现有primitive路径，保留PER_OBJECT_CB preview variant及原动画/混合。最终两配置水草可见，Debug无709 errors；原生preview交互未运行，仅源路由/编译验证。
+- Scene/Main按primary切换分别验收，当前架构不支持两个SR primary同时运行；设备正常初始化/退出已验，设备移除/重建和物理不支持GPU未测。冻结M2 TAA gizmo波动与native warning基线保留，未宣称这些问题已消失。
+- 最终语法/分析器、`git diff --check`通过；所有case workspace恢复通过。build/codegen截断的源日志已按初始SHA `8F05E10B954301DD6656566423AB22ACC20FB194F6248951FBD7DEE741F36292`恢复，证据 `final-source-log-restoration.json`；测试Editor/RenderDoc进程均已退出。计划归档到completed，长期事实同步rendering/rhi-dx12/scene-ecs。
+
+### M3 Resume (2026-11-07, IN PROGRESS)
+
+- 工作树已前进到 `0a80f35e`（含 Jolt 等后续独立工作），原 M3 第三 pair 证据仅作历史记录。本轮重新执行 `cmake --build --preset build-debug` PASS，三个 SR/Camera/Depth smoke exit 0。
+- 本轮固定 Engine `EBEA5F827AE46118D1B36D3C9DA23AFA21F66A04449D23B5717AEE2D89B795B2` / Editor `EC3763F1BCC3264DC7D2CA28440FA79AABDA6EC55EBFF04A32A37F26B18AA0E0`；产物根目录 `F:/AiluEngine/TestArtifacts/fsr_m3_20261107`，`sealed-runtime-final`、`sealed-hashes.json` 保存 binary manifest。
+- 上轮 `visual_probe_01` 无完成/退出报告，保留为 INCOMPLETE。本轮启动前确认没有 Editor；旧 config/layout/StandardPBR 哈希差异另存 `interrupted-probe-integrity.json`，保留当前已提交资产与布局，不恢复旧副本。
+- 新 `visual_probe_01` 正常退出并恢复 workspace；真实草叶清晰可见，但水面缺失且272 frames /272 native errors，均 ID709 root-signature mismatch。源码定位 WaterTest water shader 仍用 per-object b0 CBV，场景 DrawSceneMesh 已用 primitive root constants。修正水 shader 为现有 primitive 路径，并保留 PER_OBJECT_CB preview variant；水体动画/颜色/透明混合不变，待复验。
+- F 盘不足1GB；仅对已关闭旧 M3 project/Engine/Res 的完全相同副本做 SHA 校验后硬链接，保留所有 capture/log；报告 `fsr_m3_20261105/resource-deduplication-20261107.json`。
+- 正在补本轮 fixed pair 的 core/GBV、两主题 native UI、失败回退、Scene/Main、1080p timing、MV 与水草视觉证据。Release 保持 NOT RUN：仓库当前允许的默认构建命令只有 build-debug；不沿用 M1 历史 Release 作为 M3 证明。
+
+- `core_gbv_threaded_02` 本轮完整 PASS：7,612 GBV frames /0 errors /284 warnings；40轮、四档输入/输出、Main三档、idle260帧和重新启用、正常退出与配置恢复全部完成。SDK create29 /成功destroy29，运行期28次销毁逐项满足 actual fence，日志采样retired最大1；allocator仍为22 Type /9,680 bytes。
+- 静止 ROI RMS Q/B/P/UP `0.13498 /0.10606 /0.11725 /0.12864`，roundtrip `0.21702`、reactivation `0.23416`，最大P99≤1（gate RMS≤1/P99≤2）。已实际检查全部40轮与四档截图 contact sheet，图像范围见 case/image-review.json。
+- `core_gbv_threaded_01` FAIL保留：40轮/6,907 GBV frames/errors0，但Native Play落在新增 Step/Simulate 之后的旧坐标。按当前372px工具栏源码校准 Play494/Stop794，再于新目录完成完整重跑；不是通过删减用例关闭失败。
+- `visual_probe_02` FAIL保留：首帧write出现 editor_not_ready；本轮所有相关driver已增加8实际帧warm-up，单帧errors0不算水面验证。
+
+- 当前最终 candidate 更新为 Engine EBEA5F...（未变）/ Editor `EDA4CA7496C20AF6B4515969218F593813587827865667A524F42FF8D9D6EE25`，产物转入 `F:/AiluEngine/TestArtifacts/fsr_m3_20261107/final-pair`。新增预览 helper 仅对自定义 shader 已声明的 PER_OBJECT_CB 启用预览变体，保留其原 shader；避免修复水面场景路径时破坏预览路径。
+- 水 shader 场景/preview 共8个 DXC入口编译PASS；Debug全量最终构建 `build-final-verified.log` PASS。前一次LNK1201写Editor.pdb失败保留，串行Editor重试和随后全量构建成功；未删除任何失败证据。
+- 前 candidate `ui_normal_02` 两主题/三档/AA反同步/回Spatial完整PASS，1,995 frames/errors0；实际查看Dark/Light截图。SceneView右边界较旧测试扩展56px，原生输入按真实截图校准。新版Editor在final-pair重新跑矩阵，不转移旧Editor的UI验收。
+- final-pair 水草Off首张图已实际查看：透明水面和透过水面的网格、两簇真实草叶均清晰可见；当前未见原709错误。完整四档连续帧/GBV报告与最终视觉检查仍在执行，尚不宣称完整PASS。
+
+- final-pair `visual_water_grass_01` 限定范围PASS：3,004 GBV frames/errors0/warnings290，Off/Q/B/P各512连续运动帧和16帧动画tail，vendor/Bloom有限数、正常退出与workspace恢复；SDK context3个全部成功释放。已检查四组代表帧及全序列ROI最大相邻变化帧对，证据 `image-review.json` / `worst-motion-review.png` / `temporal-observations.json`。水面和草叶真实可见；保留透明波浪边缘局部锯齿/历史残留、低档位草叶软化，不声称全材质无鬼影。WaterTest shader在扁平builtin cube上测试，不认证原始WaterTest authored scene。
+- final-pair `core_gbv_threaded_02` 完整PASS：8,973 GBV frames/errors0/warnings284；SDK create29/成功destroy29（28次运行期actual-fence回收），日志采样retired最大1，22 Type/9,680 bytes baseline。静止ROI RMS Q/B/P/UP `0.12247/0.12825/0.11520/0.15956`，roundtrip `0.13036`、reactivation `0.13899`，最大P99≤1。全40轮及静止截图已实际检查。
+- 已就 M3 专项 Release 验收向用户请求仓库默认 build-debug 规则的例外许可；未收到答复前保持 Release NOT RUN，继续所有独立 Debug 验收。
+
+- final-pair `ui_normal_02` 两主题原生UI完整PASS：1,980 frames/errors0/warnings283，已实际查看Dark/Light，SR provider/尺寸/档位及AA反向同步可读；旧Camera-button空白仍单独保留。
+- final-pair `views_gbv_threaded_01` 10次真实Scene/Main Play/Stop完整PASS：5,002 GBV frames/errors0/warnings284，10个Main RuntimeId各不相同；30个SDK context全部在运行期按actual fence成功释放，日志采样retired最大1。当前pipeline只有一个SR primary，不宣称同时两个SR视口。
+- final-pair `timing_1080p_01` PASS：4,639 frames/errors0/warnings283，实际Main输出1920x1080，窗口1966x1211/foreground=false各模式一致；每档350实际warm-up帧+12组rolling-average GPU samples。下表仅列确认活跃的pass中位数（ms），不求和、不推导FPS/整体加速；raw map会保留无freshness stamp的历史scope，零值不等于执行成本为零。
+
+| Mode | Input -> Output | DeferredLightingPass ms | SuperResolutionEvaluate ms |
+| --- | --- | --- | --- |
+| Native | 1920x1080 -> 1920x1080 | 2.42720 | 未运行 |
+| Quality | 1280x720 -> 1920x1080 | 1.05761 | 0.29308 |
+| Balanced | 1129x635 -> 1920x1080 | 0.83093 | 0.26109 |
+| Performance | 960x540 -> 1920x1080 | 0.59695 | 0.25252 |
+
+- final-pair `mode_mv_01` 完整PASS：2,702 frames/errors0/warnings283；相机横/纵向与物体运动MV方向oracle、Cut仅reset一次、DLSS/TAA/Spatial出图和相机/实体恢复通过。旧M2 TAA静止gizmo波动保留冻结BASELINE，本轮未重测其静止ROI阈值，不以当前单帧TAA图宣称时域问题已消失。
+
+- final-pair `ui_missing_loader_01` FAIL保留：菜单未实际展开、无Dropdown FSR点击日志，故请求仍Spatial，不能当作fallback通过。driver新增菜单FSR文本像素oracle+最多4次原生选择验证；已用已展开/未展开两张真实截图校准（白字像素60 vs0），无产品UI修改。
+- final-pair `ui_missing_loader_02` 完整PASS：1,166 frames/errors0/warnings281；两主题明确 `Missing FSR loader DLL`、实际TAA fallback、native回Bilinear和零FSR dispatch。两主题reason截图已实际查看，证据在case/image-review.json。
+- 剩余串行入口改为 `RunFallbackMatrix.ps1`；保留原batch-status.log的FAIL，新状态在final-pair/batch-status-remaining.log。RenderDoc replay待最后capture正常结束后运行，脚本ReplayAfterRemaining.ps1。
+
+- 用户2026-11-07已明确回复“允许 M3 Release 专项验收”。该许可覆盖本次Release配置、编译、隔离运行，后续不再重复请求。采用独立 `F:/AiluEngine/TestArtifacts/fsr_m3_20261107/release/build` 与 `release/artifacts`，保留Debug构建/输出及既有Release cache。
+- Release configure PASS（FSR/Streamline ON，builtin profiler OFF），正在构建Editor和三个相关smoke；命令与日志在release/configure.log、build-release.log。Release不运行Debug-only GBV报告或故障注入，不把缺失报告说成零错误；通过真实SDK/真实DLL缺失、图像和退出层面验收。
+- Debug final-pair 13项最终机械矩阵全部PASS；12个native验证进程33,149 frames/errors0，其中GBV16,979 frames。RenderDoc五项状态gates PASS，capture SHA `7D0818CAE4A6E62CDFE10066EFBD8A6FED49280F0B98C0A5BDA5A2047C657022`；Editor/replay helper正常退出。自动打开的owned capture UI未响应关闭，已按parent PID/capture文件名验证归属后强制清理；该辅助UI和Editor/replay的退出状态独立保存。
+- 最终审查了Main十轮、1080p四档、FSR/DLSS/Cut截图，均可见预期几何。六类失败原因两主题14panel contact sheet已实际查看，13进程均保持22 Type/9,680 bytes baseline。
+
+- Release Editor/三个smoke编译链接PASS。初次smoke及core_threaded_01启动返回0xC0000135：独立新输出只部署Engine与SR DLL，缺少FBX/DXC运行依赖；PE import检查定位libfbxsdk.dll和dxcompiler.dll。未改通用构建系统，按当前Release SDK路径暂存FBX/DXC/dxil到本任务输出并记录dependency-staging.json与StageReleaseDependencies.ps1；旧不完整package manifest和失败日志保留。
+- 暂存后Release三个smoke全部exit0，Engine `87D00ACED70DB755929494A611BFBC36E13295B7990C514D72ED492A9521B458` / Editor `6B3C4521B075C74903599D1339BB15F276114EEC67DAC4AB0580987AEF6BDB71`已封存；core_threaded_02正常运行40轮/四档/Main/idle回归。Release补充UI正常、缺loader、缺upscaler、水草，串行入口release/RunRemaining.ps1，独立分析Test/AnalyzeFsrM3ReleaseAcceptance.py。
+- 新增已定位环境follow-up：全新隔离构建输出的通用FBX/DXC runtime部署不完整；M3本次用显式任务暂存脚本补齐，不把旧全局输出中已有DLL当作新构建自带依赖。
 
 ### M3 Implementation and Acceptance (2026-11-05, IN PROGRESS)
 
@@ -358,18 +440,12 @@ runner 仅改自己的 cloned scene，保存 `main-camera-fixture.json`，原 fi
 
 ## Blockers
 
-M2 的限定 FSR Quality 路径无剩余阻塞。Debug/GBV errors 为 0；warning 原始消息、既有 Type 分配、独立 TAA 轮廓波动仍保留，不能声明全局 warning/leak/temporal-free。
-无 SDK、pre-dispatch failure、Scene/Main、native selector、完整旋转、MV/Cut、Bloom/alpha-test、无 DepthOnly 材质 fallback 已在 final pair 分层验收。
-更广动画/透明材质、SDK 部分写入后失败、长期 resize/context 回收、多档 Quality/全 UI 与性能属于 M3 或独立后续，不扩展本次 M2 结论。
+无剩余 M3 阻塞。用户已批准专项Release，双配置最终矩阵及限定范围图像检查完成。
+物理不支持GPU、设备移除/重建、SDK部分写入后失败、原生preview交互未测；均单列范围边界，不计作已通过。
 
 ## Next Step
 
-M2 已关闭；M3 READY / NOT STARTED。本次用户范围到 M2，未启动 M3 实施或验收。
-后续明确继续 M3 时读取 README + 本文件 + m3 文件，保留本次 final pair 和所有 baseline/FAIL 证据；不要将独立 benchmark dirty work 当作已验收 FSR 二进制。
-
-复核入口：`py -B Test/AnalyzeFsrM2AcceptanceMatrix.py F:/AiluEngine/TestArtifacts/fsr_m2_acceptance_20261104`。
-运行时复验须用全新目录，从 `sealed-runtime-final/Editor.exe` 启动 `Test/RunFsrM2EditorAcceptance.ps1`；driver/SDK/scenario、cache 条件以每次 artifacts 为准。
-最终摘要为 `final-acceptance-matrix.json`，图像抽查为 `final-image-review.json`，原生报告、运行/恢复、replay 与 smoke 仍保持独立文件。
+本计划已完成并归档。后续只按README的Known Follow-ups另案立项；复验使用各配置sealed-hashes和对应分析器，保留旧pair及失败证据。
 
 ## Known Follow-ups
 
@@ -377,7 +453,8 @@ M2 已关闭；M3 READY / NOT STARTED。本次用户范围到 M2，未启动 M3 
 
 ## Outcomes
 
-M1 历史验收保留。M2 在 FSR 提交 `49e71394` 对应封存 Engine 559BAE... / Editor 9FEEE5... 上完成，结果 **COMPLETE / PASS_WITH_BASELINE**，M3 未启动。
+M1 PASS。M2 在 FSR 提交 `49e71394` 对应封存 Engine 559BAE... / Editor 9FEEE5... 上完成，结果 **COMPLETE / PASS_WITH_BASELINE**。
+M3 **COMPLETE / PASS_WITH_BASELINE**，Debug13项与Release5项最终矩阵均通过，精确SHA、不同验证层级及边界见顶部Final Acceptance；历史阶段结论不跨pair转移。
 修复 FFX/RG 输入状态、vertical FOV、SR SceneView stable depth（含缺失 DepthOnly 的实际 opaque pass）、pipeline 材质销毁，以及验收发现的 cubemap CB/mesh owner、SSAO/Gizmo 读取契约。
 Main/Scene Quality、左右连续旋转、独立 MV/Cut、DLSS/TAA/Spatial、HDR Bloom/alpha-test、两主题原生 SR UI、missing/failure fallback、native replay 和独立 InfoQueue/GBV 均有 final-pair 证据。
 保留 22 个基础 Type 分配、FSR-off TAA 局部轮廓波动、native warnings 及非 SR UI 已知问题；不声称全局 leak-free、零 warning、全材质/动画/性能或用户现场视觉验收。

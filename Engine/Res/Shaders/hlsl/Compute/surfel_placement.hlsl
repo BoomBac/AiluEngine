@@ -5,6 +5,7 @@
 #pragma kernel SurfelResetDeferredFreeCountCS
 #pragma kernel SurfelActiveListRemoveCS
 #pragma kernel SurfelMaintenanceCS
+#pragma kernel SurfelOwnerUpdateCS
 #pragma kernel SurfelGridCountCS
 #pragma kernel SurfelGridPrefixLocalCS
 #pragma kernel SurfelGridPrefixBlocksCS
@@ -20,14 +21,19 @@
 #pragma kernel SurfelMigrationRecycleCS
 #pragma kernel SurfelCoverageCS
 #pragma kernel SurfelCandidateClearCS
+#pragma kernel SurfelHitCandidateCS
 #pragma kernel SurfelCandidateCS
 #pragma kernel SurfelCandidateClaimCS
+#pragma kernel SurfelCandidateClaimNoHistoryCS
+#pragma multi_compile SurfelCandidateClaimCS AL_RAY_QUERY_DXR_INLINE
 #pragma kernel SurfelCandidateCommitCS
 #pragma kernel SurfelMigrationFinalizeCS
 #pragma kernel SurfelPrepareDrawArgsCS
 
 #include "../common.hlsli"
 #include "../surfel_common.hlsli"
+#include "../ray_trace/ray_query.hlsli"
+#include "../surfel_visibility.hlsli"
 
 struct SurfelGridCell
 {
@@ -47,6 +53,8 @@ struct SurfelCandidate
     uint _priority;
     float3 _inherited_irradiance;
     uint _inheritance_depth;
+    uint _owner_index;
+    uint _owner_generation;
 };
 
 struct DispatchArguments
@@ -74,7 +82,35 @@ CBUFFER_START(SurfelPlacementCB)
     float4 _CameraParams;
     uint _MaxSpawnPerFrame;
     uint _CandidateCapacity;
+    uint _SurfelOwnerCount;
+    uint _SurfelPrimitiveCount;
+    uint _SurfelTimeTick;
+    float _SurfelDeltaSeconds;
+    uint _SurfelViewCount;
+    uint _SurfelHitCount;
+    float4 _SurfelGridCenter;
+    float4 _SurfelViewPositions[4];
+    float4 _SurfelViewParams[4];
+    float4x4 _SurfelViewVP[4];
 CBUFFER_END
+
+StructuredBuffer<SurfelHitCandidate> _SurfelHitCandidates;
+RWStructuredBuffer<uint> _SurfelSpawnBudget;
+StructuredBuffer<SurfelOwnerData> _SurfelOwners;
+StructuredBuffer<uint2> _SurfelPrimitiveOwners;
+Texture2D<uint> _SurfelPrimitiveIdentity;
+
+uint2 ReadSurfelOwner(uint2 pixel)
+{
+    const uint primitive = _SurfelPrimitiveIdentity.Load(int3(pixel, 0));
+    if (primitive == 0u || primitive > _SurfelPrimitiveCount)
+        return uint2(0, 0);
+    const uint2 identity = _SurfelPrimitiveOwners[primitive - 1u];
+    if (identity.x == 0u || identity.x >= _SurfelOwnerCount)
+        return uint2(0, 0);
+    const SurfelOwnerData owner = _SurfelOwners[identity.x];
+    return owner._valid != 0u && owner._generation == identity.y ? identity : uint2(0, 0);
+}
 
 StructuredBuffer<SurfelData> _SurfelPool;
 RWStructuredBuffer<SurfelData> _SurfelPoolWrite;
@@ -189,6 +225,7 @@ void RecycleSurfelImmediate(uint surfel_index)
     if (!IsValidSurfel(surfel))
         return;
 
+    if ((surfel._flags & kSurfelOffscreen) != 0u) InterlockedAdd(_SurfelSpawnBudget[2], 0xffffffffu);
     surfel._flags &= ~kSurfelValid;
     _SurfelPoolWrite[surfel_index] = surfel;
 
@@ -241,8 +278,11 @@ bool AllocateSurfelSlot(out uint surfel_index)
 
 float ComputeRawDesiredRadius(float3 world_position)
 {
-    return SurfelComputeRawDesiredRadius(world_position, _CameraPos.xyz, _CameraParams.x, _CameraParams.y,
-                                         _SurfelParams.y);
+    float radius = 1.0e20f;
+    for (uint i = 0u; i < _SurfelViewCount; ++i)
+        radius = min(radius, SurfelComputeRawDesiredRadius(world_position, _SurfelViewPositions[i].xyz,
+                     _SurfelViewParams[i].x, _SurfelViewParams[i].y, _SurfelParams.y));
+    return radius;
 }
 
 float ClampRadiusForCascade(float raw_radius, uint cascade_level)
@@ -254,7 +294,7 @@ float ClampRadiusForCascade(float raw_radius, uint cascade_level)
 float ComputeDesiredRadius(float3 world_position, out uint cascade_level, out bool is_in_grid)
 {
     float raw_radius = ComputeRawDesiredRadius(world_position);
-    cascade_level = SurfelSelectDesiredCascade(world_position, raw_radius, _CameraPos.xyz, _CascadeCount,
+    cascade_level = SurfelSelectDesiredCascade(world_position, raw_radius, _SurfelGridCenter.xyz, _CascadeCount,
                                                 _GridResolution, _SurfelParams.x, _SurfelParams.w, is_in_grid);
 
     float cell_size = _GridInfo[cascade_level].w;
@@ -269,7 +309,7 @@ SurfelMigrationDecision ComputeMigrationDecision(SurfelData surfel)
     uint current_cascade = min(surfel._cascade_level, _CascadeCount - 1u);
     decision._mode = kMigrationStay;
     decision._target_cascade = current_cascade;
-    decision._target_radius = surfel._radius;
+    decision._target_radius = surfel._target_radius;
 
     uint desired_cascade;
     bool is_in_grid;
@@ -283,14 +323,14 @@ SurfelMigrationDecision ComputeMigrationDecision(SurfelData surfel)
     // The grid is an index, not a reason to replace a settled surface sample. Keep the current
     // representation while it remains addressable and meets the requested detail within one octave.
     // Limit bucket coarseness too: a long excursion must not strand many tiny samples in one coarse cell.
-    const bool needs_refinement = desired_radius < surfel._radius * kRadiusRefineThreshold;
+    const bool needs_refinement = desired_radius < surfel._target_radius * kRadiusRefineThreshold;
     const bool retains_index_resolution = current_cascade <= desired_cascade + 1u;
     if (IsInsideCascade(surfel._position, current_cascade) && !needs_refinement && retains_index_resolution)
         return decision;
 
     if (desired_cascade == current_cascade)
     {
-        decision._target_radius = desired_radius;
+        decision._target_radius = min(surfel._target_radius, desired_radius);
         return decision;
     }
 
@@ -325,18 +365,22 @@ SurfelMigrationDecision ComputeMigrationDecision(SurfelData surfel)
 
     decision._target_cascade = desired_cascade;
     // Moving a point into a larger indexing window must not grow its surface footprint.
-    decision._target_radius = min(surfel._radius, desired_radius);
+    decision._target_radius = min(surfel._target_radius, desired_radius);
+    // Query bounds assume at most 0.7 cell. Finish shrinking in the old bucket before moving finer.
+    if (decision._mode == kMigrationFiner && surfel._radius > _GridInfo[desired_cascade].w * _SurfelParams.w)
+    {
+        decision._mode = kMigrationStay;
+        decision._target_cascade = current_cascade;
+    }
     return decision;
 }
 
-void UpdateSameCascadeRadius(uint surfel_index, SurfelData surfel, float target_radius)
+void UpdateSurfelRadius(inout SurfelData surfel, float target_radius)
 {
-    // Zooming out does not invalidate existing detail. Growing these radii repeatedly retires
-    // mature neighbors, then zooming in must recreate them with different lighting histories.
-    // Keep a world-space footprint until a substantial zoom-in actually requires finer coverage.
-    if (target_radius < surfel._radius * kRadiusRefineThreshold)
-        surfel._radius = target_radius;
-    _SurfelPoolWrite[surfel_index] = surfel;
+    // Preserve the hysteresis target across frames; the query footprint must not jump to half size.
+    // Zooming out keeps established world-space detail and its accumulated lighting.
+    surfel._target_radius = min(surfel._target_radius, target_radius);
+    surfel._radius = max(surfel._target_radius, surfel._radius * pow(0.97f, 60.0f * _SurfelDeltaSeconds));
 }
 
 bool IsBackground(float depth)
@@ -644,8 +688,14 @@ void SurfelGridClearCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
 void SurfelFrameStateClearCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
     uint index = dispatch_thread_id.x;
-    if (index < 14u)
+    if (index < 64u)
         _SurfelFrameState[index] = 0u;
+    if (index == 0u && _SurfelSpawnBudget[0] != _FrameIndex)
+    {
+        _SurfelSpawnBudget[0] = _FrameIndex;
+        _SurfelSpawnBudget[1] = 0u;
+        _SurfelSpawnBudget[4] = 0u;
+    }
 }
 
 [numthreads(1, 1, 1)]
@@ -712,6 +762,43 @@ void SurfelActiveListRemoveCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
 }
 
 [numthreads(64, 1, 1)]
+void SurfelOwnerUpdateCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
+{
+    const uint index = dispatch_thread_id.x;
+    if (index >= min(_SurfelState[kSurfelStateHighWatermark], _MaxSurfelCount))
+        return;
+    SurfelData surfel = _SurfelPoolWrite[index];
+    if (!IsValidSurfel(surfel))
+        return;
+    if (surfel._object_id == 0u || surfel._object_id >= _SurfelOwnerCount)
+    {
+        RecycleSurfelImmediate(index);
+        return;
+    }
+    const SurfelOwnerData owner = _SurfelOwners[surfel._object_id];
+    const bool moved = owner._transform_revision != surfel._owner_transform_revision;
+    if (!UpdateSurfelOwner(owner, surfel))
+    {
+        RecycleSurfelImmediate(index);
+        return;
+    }
+    if (!moved)
+        return;
+    // Object scaling/motion can exceed the old cell bounds even with manual placement paused.
+    uint level = min(surfel._cascade_level, _CascadeCount - 1u);
+    while (level + 1u < _CascadeCount &&
+           (surfel._radius > _GridInfo[level].w * _SurfelParams.w || !IsInsideCascade(surfel._position, level)))
+        ++level;
+    if (surfel._radius > _GridInfo[level].w * _SurfelParams.w || !IsInsideCascade(surfel._position, level))
+    {
+        RecycleSurfelImmediate(index);
+        return;
+    }
+    surfel._cascade_level = level;
+    _SurfelPoolWrite[index] = surfel;
+}
+
+[numthreads(64, 1, 1)]
 void SurfelMaintenanceCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
     uint surfel_index = dispatch_thread_id.x;
@@ -723,10 +810,47 @@ void SurfelMaintenanceCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
     if (!IsValidSurfel(surfel))
         return;
 
+    bool visible = false;
+    for (uint view = 0u; view < _SurfelViewCount && !visible; ++view)
+    {
+        const float4 clip = mul(_SurfelViewVP[view], float4(surfel._position, 1.0f));
+        visible = clip.w > 0.0f && all(abs(clip.xy) <= clip.w) && clip.z >= 0.0f && clip.z <= clip.w;
+    }
+    if (visible && (surfel._flags & kSurfelOffscreen) != 0u)
+    {
+        surfel._flags &= ~kSurfelOffscreen;
+        _SurfelPoolWrite[surfel_index] = surfel;
+        InterlockedAdd(_SurfelSpawnBudget[2], 0xffffffffu);
+    }
+    else if (!visible)
+    {
+        if ((surfel._flags & kSurfelOffscreen) == 0u)
+        {
+            uint count;
+            InterlockedAdd(_SurfelSpawnBudget[2], 1u, count);
+            if (count >= _MaxSurfelCount / 4u)
+            {
+                InterlockedAdd(_SurfelSpawnBudget[2], 0xffffffffu);
+                RecycleSurfelImmediate(surfel_index);
+                InterlockedAdd(_SurfelSpawnBudget[3], 1u);
+                return;
+            }
+            surfel._flags |= kSurfelOffscreen;
+            _SurfelPoolWrite[surfel_index] = surfel;
+        }
+        if (_SurfelState[kSurfelStateActiveCount] + _MaxSpawnPerFrame >= _MaxSurfelCount)
+        {
+            // Bound the cache of previously visible points too; reserve room for the new view.
+            RecycleSurfelImmediate(surfel_index);
+            InterlockedAdd(_SurfelSpawnBudget[3], 1u);
+            return;
+        }
+    }
+
     // Keep retiring geometry and lighting stable until its query contribution reaches zero.
     if ((surfel._flags & kSurfelRetiring) != 0u)
     {
-        if (_FrameIndex - surfel._last_touched_frame >= kSurfelTransitionFrames)
+        if (SurfelElapsedSeconds(_SurfelTimeTick, surfel._transition_tick) >= kSurfelTransitionSeconds)
         {
             RecycleSurfelImmediate(surfel_index);
             InterlockedAdd(_SurfelFrameState[kSurfelFrameOverlapRecycleCount], 1u);
@@ -743,10 +867,10 @@ void SurfelMaintenanceCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
+    UpdateSurfelRadius(surfel, decision._target_radius);
     if (decision._mode == kMigrationFiner)
     {
         surfel._cascade_level = decision._target_cascade;
-        surfel._radius = decision._target_radius;
         // Hysteresis can leave an existing sample in the destination cascade while a coarser
         // sample is spawned at the same position. Resolve their overlap after refinement too.
         surfel._flags |= kSurfelMigratedFiner | kSurfelNeedsOverlapResolve;
@@ -758,14 +882,13 @@ void SurfelMaintenanceCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
     if (decision._mode == kMigrationCoarser)
     {
         surfel._cascade_level = decision._target_cascade;
-        surfel._radius = decision._target_radius;
         surfel._flags |= kSurfelMigratedCoarser | kSurfelNeedsOverlapResolve;
         _SurfelPoolWrite[surfel_index] = surfel;
         InterlockedAdd(_SurfelFrameState[kSurfelFrameMigratedCoarser], 1u);
         return;
     }
 
-    UpdateSameCascadeRadius(surfel_index, surfel, decision._target_radius);
+    _SurfelPoolWrite[surfel_index] = surfel;
 }
 
 [numthreads(64, 1, 1)]
@@ -928,7 +1051,7 @@ void SurfelQueryGridClearCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
     if (cell_index == 0u)
     {
         [allow_uav_condition]
-        for (uint counter_index = 0u; counter_index < 5u; ++counter_index)
+        for (uint counter_index = 0u; counter_index < 8u; ++counter_index)
             _SurfelQueryDebugCounters[counter_index] = 0u;
     }
     if (cell_index >= cell_count)
@@ -1102,8 +1225,8 @@ void SurfelMigrationRecycleCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
 
     // This list contains retirement requests as well as already expired slots. Only invalid
     // slots leave the active list or enter the free list; valid retirees remain queryable.
-    surfel._retire_start_weight = SurfelContributionWeight(surfel, _FrameIndex);
-    surfel._last_touched_frame = _FrameIndex;
+    surfel._retire_start_weight = SurfelContributionWeight(surfel, _SurfelTimeTick);
+    surfel._transition_tick = _SurfelTimeTick;
     surfel._flags |= kSurfelRetiring;
     _SurfelPoolWrite[surfel_index] = surfel;
 }
@@ -1183,10 +1306,10 @@ void SurfelCandidateCS(uint3 dispatch_thread_id : SV_DispatchThreadID, uint3 gro
     bool in_bounds = pixel_index.x < (uint)_ScreenParams.z && pixel_index.y < (uint)_ScreenParams.w;
     float coverage = in_bounds ? _CoverageTexture[pixel_index] : kInvalidCoverage;
     uint priority = 0u;
-    if (in_bounds && coverage < _CameraParams.z)
+    if (in_bounds && coverage < _CameraParams.z && ReadSurfelOwner(pixel_index).x != 0u)
     {
         float coverage_deficit = saturate((_CameraParams.z - coverage) / max(_CameraParams.z, 1e-5f));
-        float blue_noise = ReadBlueNoise(pixel_index) * _SpawnParams.z;
+        float blue_noise = ReadBlueNoise(pixel_index + uint2(_FrameIndex * 37u, _FrameIndex * 17u)) * _SpawnParams.z;
         uint coverage_key = (uint)(coverage_deficit * 65535.0f);
         uint noise_key = ((uint)(saturate(blue_noise) * 255.0f) << 8u) | (HashPixel(pixel_index) & 0xffu);
         priority = max((coverage_key << 16u) | noise_key, 1u);
@@ -1211,6 +1334,9 @@ void SurfelCandidateCS(uint3 dispatch_thread_id : SV_DispatchThreadID, uint3 gro
 
     uint width = (uint)_ScreenParams.z;
     uint2 candidate_pixel = uint2(s_pixel_index[0] % width, s_pixel_index[0] / width);
+    const uint2 owner_identity = ReadSurfelOwner(candidate_pixel);
+    if (owner_identity.x == 0u)
+        return;
     float candidate_coverage = _CoverageTexture[candidate_pixel];
     float depth = _CameraDepthTexture.Load(int3(candidate_pixel, 0)).r;
     if (IsBackground(depth))
@@ -1244,6 +1370,8 @@ void SurfelCandidateCS(uint3 dispatch_thread_id : SV_DispatchThreadID, uint3 gro
     candidate._pixel_x = candidate_pixel.x;
     candidate._pixel_y = candidate_pixel.y;
     candidate._priority = s_priority[0];
+    candidate._owner_index = owner_identity.x;
+    candidate._owner_generation = owner_identity.y;
     _SurfelCandidates[candidate_index] = candidate;
 }
 
@@ -1257,10 +1385,37 @@ void SurfelCandidateClearCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
         _CandidateState[index] = 0u;
 }
 
+[numthreads(64, 1, 1)]
+void SurfelHitCandidateCS(uint3 thread_id : SV_DispatchThreadID)
+{
+    if (thread_id.x >= _SurfelHitCount) return;
+    const SurfelHitCandidate hit = _SurfelHitCandidates[thread_id.x];
+    if (hit._owner_index == 0u || hit._owner_index >= _SurfelOwnerCount) return;
+    const SurfelOwnerData owner = _SurfelOwners[hit._owner_index];
+    if (owner._valid == 0u || owner._generation != hit._owner_generation) return;
+    SurfelCandidate candidate = (SurfelCandidate)0;
+    candidate._position = mul(owner._local_to_world, float4(hit._local_position, 1.0f)).xyz;
+    candidate._normal = normalize(mul(hit._local_normal, (float3x3)owner._world_to_local));
+    bool inside;
+    candidate._radius = ComputeDesiredRadius(candidate._position, candidate._cascade_level, inside);
+    if (!inside || !all(isfinite(candidate._position)) || !all(isfinite(candidate._normal))) return;
+    candidate._owner_index = hit._owner_index;
+    candidate._owner_generation = hit._owner_generation;
+    candidate._pixel_x = candidate._pixel_y = 0xffffffffu;
+    // Screen deficits win ties; both sources still use the same occupancy and frame budget.
+    candidate._priority = 0x7fff0000u | (thread_id.x & 0xffffu);
+    uint index;
+    InterlockedAdd(_CandidateState[0], 1u, index);
+    if (index < _CandidateCapacity) _SurfelCandidates[index] = candidate;
+}
+
 bool InheritSurfelLighting(SurfelCandidate candidate, out float3 irradiance, out uint inheritance_depth)
 {
     irradiance = 0.0f.xxx;
     inheritance_depth = 0u;
+    uint donor_indices[4];
+    float donor_weights[4];
+    uint donor_count = 0u;
     // Claim runs before Commit: pool, grid and lighting are immutable throughout this search.
     [loop]
     for (uint level = candidate._cascade_level; level < _CascadeCount; ++level)
@@ -1269,9 +1424,7 @@ bool InheritSurfelLighting(SurfelCandidate candidate, out float3 irradiance, out
         const int3 center_cell = (int3)floor((candidate._position - grid_info.xyz) / grid_info.w);
         const float support_radius = 2.0f * grid_info.w;
         const float plane_limit = max(0.001f, grid_info.w * 0.05f);
-        float3 irradiance_sum = 0.0f.xxx;
-        float weight_sum = 0.0f;
-        uint donor_depth = 0u;
+
         [loop]
         for (int z = -2; z <= 2; ++z)
         {
@@ -1292,7 +1445,8 @@ bool InheritSurfelLighting(SurfelCandidate candidate, out float3 irradiance, out
                         if (index >= _MaxSurfelCount)
                             continue;
                         const SurfelData surfel = _SurfelPool[index];
-                        if (!IsValidSurfel(surfel) || surfel._cascade_level != level ||
+                        if (!IsValidSurfel(surfel) || surfel._object_id != candidate._owner_index ||
+                            surfel._owner_generation != candidate._owner_generation || surfel._cascade_level != level ||
                             any((int3)floor((surfel._position - grid_info.xyz) / grid_info.w) != cell))
                             continue;
                         const SurfelLightingData lighting = _SurfelLighting[index];
@@ -1314,28 +1468,43 @@ bool InheritSurfelLighting(SurfelCandidate candidate, out float3 irradiance, out
                                              (1.0f + 4.0f * relative_distance);
                         if (weight <= 1e-5f)
                             continue;
-                        irradiance_sum += (mature ? lighting._sampled_irradiance :
-                                          lighting._inherited_irradiance) * weight;
-                        donor_depth = max(donor_depth, mature ? 0u : lighting._inheritance_depth);
-                        weight_sum += weight;
+                        uint slot = donor_count;
+                        if (slot < 4u) ++donor_count;
+                        else
+                        {
+                            slot = 0u;
+                            [unroll]
+                            for (uint j = 1u; j < 4u; ++j) if (donor_weights[j] < donor_weights[slot]) slot = j;
+                            if (weight <= donor_weights[slot]) continue;
+                        }
+                        donor_indices[slot] = index; donor_weights[slot] = weight;
                     }
                 }
             }
         }
-        if (weight_sum >= 0.05f)
-        {
-            irradiance = irradiance_sum / weight_sum;
-            inheritance_depth = donor_depth + 1u;
-            return true;
-        }
     }
-    return false;
+    float3 irradiance_sum = 0.0f.xxx;
+    float weight_sum = 0.0f;
+    uint donor_depth = 0u;
+    [loop]
+    for (uint i = 0u; i < donor_count; ++i)
+    {
+        const SurfelData surfel = _SurfelPool[donor_indices[i]];
+        if (!IsSurfelSegmentVisible(candidate._position, candidate._normal, surfel._position, normalize(surfel._normal))) continue;
+        const SurfelLightingData lighting = _SurfelLighting[donor_indices[i]];
+        const bool mature = lighting._sample_count >= kSurfelMatureSampleCount;
+        irradiance_sum += (mature ? lighting._sampled_irradiance : lighting._inherited_irradiance) * donor_weights[i];
+        donor_depth = max(donor_depth, mature ? 0u : lighting._inheritance_depth);
+        weight_sum += donor_weights[i];
+    }
+    if (weight_sum < 0.05f) return false;
+    irradiance = irradiance_sum / weight_sum;
+    inheritance_depth = donor_depth + 1u;
+    return true;
 }
 
-[numthreads(64, 1, 1)]
-void SurfelCandidateClaimCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
+void ClaimSurfelCandidate(uint candidate_index, bool inherit_history)
 {
-    uint candidate_index = dispatch_thread_id.x;
     uint candidate_count = min(_CandidateState[0], _CandidateCapacity);
     if (candidate_index >= candidate_count)
         return;
@@ -1357,9 +1526,9 @@ void SurfelCandidateClaimCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
-    float3 inherited_irradiance;
-    uint inheritance_depth;
-    InheritSurfelLighting(candidate, inherited_irradiance, inheritance_depth);
+    float3 inherited_irradiance = 0.0f.xxx;
+    uint inheritance_depth = 0u;
+    if (inherit_history) InheritSurfelLighting(candidate, inherited_irradiance, inheritance_depth);
     _SurfelCandidates[candidate_index]._inherited_irradiance = inherited_irradiance;
     _SurfelCandidates[candidate_index]._inheritance_depth = inheritance_depth;
 
@@ -1385,6 +1554,34 @@ void SurfelCandidateClaimCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
             break;
         winner = previous_winner;
     }
+}
+
+bool ReserveSurfelBudget(uint counter, uint limit)
+{
+    uint value;
+    InterlockedAdd(_SurfelSpawnBudget[counter], 0u, value);
+    [allow_uav_condition]
+    while (value < limit)
+    {
+        uint previous;
+        InterlockedCompareExchange(_SurfelSpawnBudget[counter], value, value + 1u, previous);
+        if (previous == value) return true;
+        value = previous;
+    }
+    return false;
+}
+
+[numthreads(64, 1, 1)]
+void SurfelCandidateClaimCS(uint3 id : SV_DispatchThreadID)
+{
+    ClaimSurfelCandidate(id.x, true);
+}
+
+[numthreads(64, 1, 1)]
+void SurfelCandidateClaimNoHistoryCS(uint3 id : SV_DispatchThreadID)
+{
+    // No RT scene or a compiling visibility variant means no seed, never an unchecked seed.
+    ClaimSurfelCandidate(id.x, false);
 }
 
 [numthreads(64, 1, 1)]
@@ -1416,35 +1613,63 @@ void SurfelCandidateCommitCS(uint3 dispatch_thread_id : SV_DispatchThreadID)
         return;
     }
 
-    uint budget_index;
-    InterlockedAdd(_CandidateState[5], 1u, budget_index);
-    if (budget_index >= _MaxSpawnPerFrame)
+    InterlockedAdd(_CandidateState[5], 1u);
+    const bool offscreen = candidate._pixel_x == 0xffffffffu;
+    if (offscreen)
     {
+        // A prior view cannot consume the whole frame's birth budget with offscreen work.
+        if (!ReserveSurfelBudget(4u, _MaxSpawnPerFrame / 4u)) return;
+        if (!ReserveSurfelBudget(2u, _MaxSurfelCount / 4u))
+        {
+            InterlockedAdd(_SurfelSpawnBudget[4], 0xffffffffu);
+            return;
+        }
+    }
+    if (!ReserveSurfelBudget(1u, _MaxSpawnPerFrame))
+    {
+        if (offscreen)
+        {
+            InterlockedAdd(_SurfelSpawnBudget[2], 0xffffffffu);
+            InterlockedAdd(_SurfelSpawnBudget[4], 0xffffffffu);
+        }
         InterlockedAdd(_CandidateState[4], 1u);
         return;
     }
-
     uint surfel_index;
     if (!AllocateSurfelSlot(surfel_index))
     {
+        InterlockedAdd(_SurfelSpawnBudget[1], 0xffffffffu);
+        if (offscreen)
+        {
+            InterlockedAdd(_SurfelSpawnBudget[2], 0xffffffffu);
+            InterlockedAdd(_SurfelSpawnBudget[4], 0xffffffffu);
+        }
         InterlockedAdd(_SurfelState[kSurfelStateOverflowCount], 1u);
         InterlockedAdd(_SurfelFrameState[kSurfelFrameOverflowCount], 1u);
         return;
     }
 
-    SurfelData surfel;
+    SurfelData surfel = (SurfelData)0;
     surfel._position = candidate._position;
     surfel._radius = candidate._radius;
+    surfel._target_radius = candidate._radius;
     surfel._normal = candidate._normal;
-    surfel._flags = kSurfelValid;
+    surfel._flags = kSurfelValid | (offscreen ? kSurfelOffscreen : 0u);
     surfel._cascade_level = candidate._cascade_level;
-    surfel._last_touched_frame = _FrameIndex;
-    surfel._object_id = 0u;
+    surfel._transition_tick = _SurfelTimeTick;
+    const SurfelOwnerData owner = _SurfelOwners[candidate._owner_index];
+    surfel._object_id = candidate._owner_index;
+    surfel._owner_generation = candidate._owner_generation;
+    surfel._local_position = mul(owner._world_to_local, float4(candidate._position, 1.0f)).xyz;
+    surfel._local_normal = normalize(mul(candidate._normal, (float3x3)owner._local_to_world));
+    surfel._owner_radius_scale = owner._radius_scale;
+    surfel._owner_transform_revision = owner._transform_revision;
     surfel._retire_start_weight = 0.0f;
     surfel._spawn_pixel = uint2(candidate._pixel_x, candidate._pixel_y);
     _SurfelPoolWrite[surfel_index] = surfel;
     SurfelLightingData lighting = (SurfelLightingData)0;
     lighting._last_update_frame = _FrameIndex;
+    lighting._last_update_tick = _SurfelTimeTick;
     if (candidate._inheritance_depth != 0u)
     {
         lighting._irradiance = candidate._inherited_irradiance;

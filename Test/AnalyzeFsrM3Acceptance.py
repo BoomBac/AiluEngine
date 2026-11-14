@@ -1,4 +1,5 @@
 """Validate recorded M3 contracts; native validation, images, timings and replay remain distinct evidence."""
+import hashlib
 import json
 import re
 import sys
@@ -11,18 +12,20 @@ sys.dont_write_bytecode = True
 from AnalyzeTaaSceneAcceptance import Decode
 
 root = Path(sys.argv[1])
-kExpectedBinaries = {'Engine_d.dll': '987C4F7F4E828FEB306F1FFB4D7AD8F8524AF0B063632862155DE05AD71079FC',
-                     'Editor.exe': 'B9887B21B87F4BFE0C959A26695A0D2A2FB9E8D7B3C1615D2CBC02EC1546940C'}
-cases = {'core_gbv_threaded_04': 'core', 'ui_normal_03': 'ui', 'timing_1080p_02': 'timing',
+manifest = json.loads((root / 'sealed-hashes.json').read_text(encoding='utf-8-sig'))
+kExpectedBinaries = {Path(item['Path']).name: item['Hash'] for item in manifest if Path(item['Path']).name in ['Engine_d.dll', 'Editor.exe']}
+if len(kExpectedBinaries) != 2: raise RuntimeError('Sealed binary manifest incomplete')
+cases = {'core_gbv_threaded_02': 'core', 'ui_normal_02': 'ui', 'timing_1080p_01': 'timing',
          'views_gbv_threaded_01': 'views', 'visual_water_grass_01': 'visual', 'mode_mv_01': 'modes',
-         'ui_missing_loader_01': 'MissingLoader', 'ui_missing_upscaler_01': 'MissingUpscaler',
+         'ui_missing_loader_02': 'MissingLoader', 'ui_missing_upscaler_01': 'MissingUpscaler',
          'ui_runtime_disabled_01': 'RuntimeDisabled', 'ui_no_provider_01': 'NoProvider',
          'ui_create_failure_01': 'CreateFailure', 'ui_dispatch_failure_01': 'DispatchFailure', 'native_rdc_01': 'replay'}
 report = {'binaries': kExpectedBinaries, 'cases': {}, 'limitations': [
     'Native InfoQueue/GBV, transport, numeric/PNG review and replay are independent scopes.',
     'GPU timings are rolling-average pass observations in this Debug binary; no FPS/speedup or sum of inclusive scopes.',
+    'The raw timing map can retain inactive scope values without a freshness stamp; interpret only known active passes, never stale zero entries.',
     'No-provider/create/dispatch failure injections are synthetic; no physical unsupported GPU or partial SDK output-write failure tested.',
-    'Existing builtin Type allocations and the prior TAA gizmo-edge baseline remain; no global leak-free or artifact-free claim.',
+    'Builtin Type allocations are checked per process. The frozen M2 TAA gizmo-edge baseline was not quantitatively remeasured here; no leak-free or artifact-free claim.',
     'Animated water has no deformation MV/reactive mask; transparency/foliage review records limitations rather than certifying all materials.'
 ]}
 
@@ -84,8 +87,8 @@ def Lifetime(log):
             destroyed.append(serial)
         found = re.search(r'FsrLifetime collect frame=(\d+) completed=(\d+) active=(\d+) retired=(\d+) created=(\d+) destroyed=(\d+) local_bytes=(\d+)', line)
         if found: collections.append(dict(zip(['frame', 'completed', 'active', 'retired', 'created', 'destroyed', 'local_bytes'], map(int, found.groups()))))
-    shutdown = re.findall(r'FsrLifetime shutdown created=(\d+) destroyed=(\d+) active=0 retired=0', log)
-    Require(shutdown and shutdown[-1][0] == shutdown[-1][1], 'SDK contexts did not close at shutdown')
+    shutdown = re.findall(r'FsrLifetime shutdown created=(\d+) destroyed=(\d+) active=0 retired=0 destroy_errors=(\d+)', log)
+    Require(shutdown and shutdown[-1][0] == shutdown[-1][1] and int(shutdown[-1][2]) == 0, 'SDK contexts did not close at shutdown')
     Require(all(values[0][0] and sum(value[0] for value in values) == 1 and all(value[1] == 0 for value in values)
                 for values in groups.values()), 'Unexpected SDK reset/dispatch result per context/revision')
     return {'created': int(shutdown[-1][0]), 'destroyed_at_shutdown': int(shutdown[-1][1]),
@@ -98,6 +101,16 @@ for name, kind in cases.items():
     try:
         run = Read(directory, 'run-summary.json')
         Require({item['Name']: item['SHA256'] for item in run['Binaries']} == kExpectedBinaries, 'Wrong binary pair')
+        sdk_files = ['amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll']
+        expected_sdk = {Path(item['Path']).name: item['Hash'] for item in manifest if Path(item['Path']).name in sdk_files}
+        for sdk_name in sdk_files:
+            sdk_path = directory / 'runtime' / 'FSR' / sdk_name
+            missing = (kind == 'MissingLoader' and sdk_name == sdk_files[0]) or (kind == 'MissingUpscaler' and sdk_name == sdk_files[1])
+            if missing:
+                Require(not sdk_path.exists(), 'Missing-runtime scenario still contains its DLL')
+            else:
+                Require(sdk_path.is_file() and hashlib.sha256(sdk_path.read_bytes()).hexdigest().upper() == expected_sdk[sdk_name],
+                        'SDK package differs from the sealed manifest')
         Require(run['DriverExitCode'] == 0 and run['EditorExitCode'] == 0 and not run['ForcedTermination'], 'Driver/editor failed or forced exit')
         Require((directory / 'completed.json').is_file(), 'Driver completion missing')
         Require(all(item['Restored'] for item in Read(directory, 'workspace-integrity.json')), 'Workspace restoration failed')
@@ -108,6 +121,14 @@ for name, kind in cases.items():
         log = (directory / 'FileAppender_log.txt').read_text(encoding='utf-8-sig', errors='replace')
         leaks = re.findall(r'\] Leak (\d+) bytes[^\n]*', log)
         Require(len(leaks) == 22 and sum(map(int, leaks)) == 9680, 'CPU allocation report differs from builtin Type baseline')
+        Require(all('Type.cpp:' in line for line in log.splitlines() if '] Leak ' in line), 'Unexpected allocation source')
+        shutdown = re.findall(r'FsrLifetime shutdown created=(\d+) destroyed=(\d+) active=0 retired=0 destroy_errors=(\d+)', log)
+        if shutdown:
+            created, destroyed, errors = map(int, shutdown[-1])
+            Require(created == destroyed and errors == 0, 'SDK shutdown did not successfully release every context')
+            case['sdk_shutdown'] = {'created': created, 'successful_destroys': destroyed, 'destroy_errors': errors}
+        elif 'FsrLifetime create ' in log:
+            raise RuntimeError('Created SDK contexts have no shutdown report')
         case['captures'] = CaptureImages(directory)
         if kind != 'replay':
             native = Read(directory, 'native-validation.json')
@@ -130,10 +151,13 @@ for name, kind in cases.items():
             begin, end = Read(directory, 'idle_begin_camera.json'), Read(directory, 'idle_end.json')
             idle = [sample for sample in case['lifetime']['memory_samples'] if begin['frame'] <= sample['frame'] <= end['frame']]
             Require(any(sample['active'] == 0 and sample['retired'] == 0 for sample in idle), 'Idle camera SDK context was not reclaimed')
-            Require(case['lifetime']['fence_verified_runtime_destroys'] > 20 and case['lifetime']['max_recorded_retired'] <= 4, 'Context retirement grew unexpectedly')
+            Require(20 < case['lifetime']['created'] <= 64, 'Context creation grew beyond the bounded switch/resize workload')
+            Require(case['lifetime']['fence_verified_runtime_destroys'] > 20 and case['lifetime']['max_recorded_retired'] <= 4,
+                    'Context retirement grew unexpectedly')
         elif kind == 'modes': Require(Read(directory, 'mode_mv_analysis.json')['passed'], 'MV/reset/mode regression failed')
         elif kind == 'views':
             observations = Read(directory, 'view-observations.json'); Require(len(observations) == 10, 'View switch matrix incomplete')
+            Require(case['lifetime']['created'] <= 40, 'Context creation grew beyond the 10 Scene/Main transitions')
             Require(len({item['main']['camera_id'] for item in observations}) == 10, 'Copied Main Camera runtime history identity was reused')
             for item in observations:
                 scene, main = item['scene'], item['main']
@@ -146,7 +170,10 @@ for name, kind in cases.items():
             for mode in ['off', 'quality', 'balanced', 'performance']:
                 capture = case['captures'][mode + '_rotation']; controls = Read(directory, mode + '_rotation_observations.json')
                 Require(capture['range'][0] <= controls[0]['frame'] and capture['range'][1] > controls[-1]['frame'] + 32, 'Motion capture missed controls/tail')
-            case['visual_scope'] = 'Animated transparency/foliage; review required, no static RMS threshold on intentionally animated water'
+            case['visual_scope'] = 'Animated transparency/foliage; no static RMS threshold on intentionally animated water'
+            review = Read(directory, 'image-review.json')
+            Require(review['water_visible'] and review['foliage_visible'] and review['review_complete'], 'Water/foliage image review incomplete')
+            case['image_review'] = review
         elif kind == 'timing':
             values = Read(directory, 'timing-results.json'); Require(len(values) == 4, 'GPU timing modes incomplete')
             for value in values:
@@ -154,19 +181,33 @@ for name, kind in cases.items():
                 Require(len(value['samples']) >= 12 and all(sample['timings'] for sample in value['samples']), 'GPU timing samples missing')
             Require(len({(value['window']['width'], value['window']['height'], value['window'].get('foreground')) for value in values}) == 1,
                     'Window/foreground conditions differ')
-            names = set.intersection(*(set(value['samples'][0]['timings']) for value in values))
+            names = set.union(*(set(value['samples'][0]['timings']) for value in values))
             case['gpu_pass_median_ms'] = {value['mode']['name']: {key: float(np.median([sample['timings'][key] for sample in value['samples']]))
-                                                                for key in sorted(names)} for value in values}
+                                                                for key in sorted(names) if all(key in sample['timings'] for sample in value['samples'])} for value in values}
         elif kind == 'replay':
             replay = Read(directory, 'replay_report.json'); Require(replay['state_inspection_passed'] and all(replay['state_gates'].values()), 'Native replay failed')
             case['state_gates'] = replay['state_gates']
+            process = Read(directory, 'replay-process.json')
+            Require(process['ExitCode'] == 0 and not process['ForcedTermination'], 'Replay helper did not close normally')
+            digest = hashlib.sha256((directory / 'fsr.rdc').read_bytes()).hexdigest()
+            Require(digest == Read(directory, 'native_capture.json')['sha256'].lower() == process['CaptureSHA256'].lower(),
+                    'Capture changed between transport and replay')
+            Require(any(hashlib.sha256(path.read_bytes()).hexdigest() == digest for path in (directory / 'RenderDocCapture').rglob('*.rdc')),
+                    'Copied capture differs from the completed native source')
+            case['capture_sha256'] = digest
+            case['auxiliary_cleanup'] = Read(directory, 'auxiliary-cleanup.json')
         else:
+            Require(Read(directory, 'image-review.json')['review_complete'], 'Native UI image review incomplete')
             values = Read(directory, 'ui-results.json')
             for value in values:
                 for key, expected in value['expected'].items(): Require(value['camera'][key] == expected, 'Native UI state mismatch')
             if kind != 'ui':
                 states = [value['camera'] for value in values if value['name'].endswith('_status')]
                 Require(len(states) == 2 and all(state['status_reason'] and not state['fsr_active'] for state in states), 'Inactive reason missing')
+                reason_prefixes = {'MissingLoader': 'Missing FSR loader DLL', 'MissingUpscaler': 'Missing FSR upscaler DLL',
+                                   'RuntimeDisabled': 'Disabled by runtime request', 'NoProvider': 'FSR 3.1.5 not supported',
+                                   'CreateFailure': 'Context creation failed (', 'DispatchFailure': 'Dispatch failed ('}
+                Require(all(state['status_reason'].startswith(reason_prefixes[kind]) for state in states), 'Wrong fallback cause')
                 if kind in ['MissingLoader', 'MissingUpscaler', 'RuntimeDisabled', 'NoProvider']:
                     Require('FsrDispatch ' not in log, 'Unavailable runtime dispatched FSR')
                 elif kind == 'CreateFailure': Require(log.count('context creation failed for camera') == 1 and 'FsrDispatch ' not in log, 'Create failure retry storm')

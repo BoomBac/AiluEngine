@@ -6,6 +6,12 @@ import {Rpc, Write, Capture, Delay} from './TaaEditorAcceptanceClient.mjs';
 const output = process.argv[3];
 const camera = await Rpc('editor.get_scene_camera');
 Write('original_camera.json', camera);
+const startup_frame = (await Rpc('editor.get_scene_camera')).frame;
+for (let startup_attempt = 0; ; ++startup_attempt) {
+  if ((await Rpc('editor.get_scene_camera')).frame >= startup_frame + 8) break;
+  if (startup_attempt >= 400) throw Error('Startup frame warm-up timed out');
+  await Delay(250);
+}
 try {
   await Rpc('editor.set_scene_camera', {position: [5, 4, -7], pitch_degrees: 23, yaw_degrees: -35,
     aa_mode: 2, sr_mode: 2, reset_history: true, snap: true});

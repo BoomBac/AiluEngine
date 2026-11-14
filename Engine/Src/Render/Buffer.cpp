@@ -215,6 +215,7 @@ namespace Ailu::Render
 		AL_ASSERT(stream_index < _stream_data.size());
 		AL_ASSERT(offset + size <= _stream_data[stream_index]._size);
 		memcpy(_stream_data[stream_index]._data, data + offset, size);
+		++_content_revision;
 		_vertices_count = size / _buffer_layout[stream_index].Size;
 	}
 	void VertexBuffer::SetStream(u8 *data, u32 size, u8 stream_index, bool is_dynamic)
@@ -226,6 +227,7 @@ namespace Ailu::Render
 		}
 		_vertices_count = size / _buffer_layout.GetStride(stream_index);
 		_stream_data[stream_index] = {data, size, is_dynamic};
+		++_content_revision;
 		_mem_size += size;
 	}
 	void VertexBuffer::SetGpuStream(GPUBuffer *buffer, u32 size, u8 stream_index)
@@ -238,7 +240,10 @@ namespace Ailu::Render
 		if (stream_index >= _gpu_stream_buffers.size())
 			_gpu_stream_buffers.resize(stream_index + 1u);
 		if (_gpu_stream_buffers[stream_index].get() != buffer || _stream_data[stream_index]._size != size)
+		{
 			++_view_version;
+			++_content_revision;
+		}
 		_gpu_stream_buffers[stream_index] = std::dynamic_pointer_cast<GPUBuffer>(buffer->SharedFromThis());
 		_stream_data[stream_index] = {nullptr, size, false};
 		_vertices_count = size / _buffer_layout.GetStride(stream_index);
@@ -344,6 +349,7 @@ namespace Ailu::Render
 			LOG_WARNING("Try to set a larger data to index buffer! ({} > {})", size, max_size);
 		}
 		memcpy(_data, data, size);
+		++_content_revision;
 		_count = size / sizeof(u32);
 	}
 	#pragma endregion

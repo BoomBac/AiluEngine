@@ -58,6 +58,10 @@ to enable GPU-based validation before device creation. The context owns a `D3DDe
 initialization through quiescent teardown, preserving messages against the ordinary per-frame drain. It records all
 messages and publishes counts only after GPU completion and capture Finish. PIX/RenderDoc are rejected in this scope;
 missing/incomplete reports do not mean zero errors. GBV startup and shader instrumentation require longer tool timeouts.
+When DRED breadcrumbs are enabled, native worker lists include their submission range and last group name;
+the existing PIX pass markers and DRED breadcrumb contexts identify passes inside a batched list without loading a GPU capturer.
+The worker exception path queries the real device-removal reason and reports DRED before requesting application exit.
+An SDK Evaluate return value describes CPU recording only; it does not prove that the GPU reached or completed that feature.
 `AILU_FSR_INJECT_DISPATCH_FAILURE=1` is a Debug-only pre-dispatch fault: it skips the SDK call and returns its runtime-error
 result through the ordinary backend failure path. It validates next-frame fallback, not a vendor failure after partial output writes.
 
@@ -67,6 +71,11 @@ Render public headers have no native include exceptions. The implementation allo
 frame-slot upload and owned PSO snapshot bridges, ImGui platform rendering, DirectXTex DDS encoding and OIDN native interop.
 An additional native include in an allowed implementation still fails, and removal of an edge requires removal of its stale exception.
 These explicit seams do not mean all Render code is independent of DX12. Additions require a caller/ownership/state/fence review; do not broaden to whole files.
+
+BLAS command processing tracks reads of both static vertex buffers and every index buffer before building. GPU skinning
+positions keep their command-selected buffer version and acceleration-build access. Static inputs must not rely on implicit
+native promotion: otherwise a newly introduced mesh can be read by BuildAS while the tracker still records COPY_DEST,
+causing a later raster transition to disagree with the actual native state. Upload-heap inputs retain their fixed read state.
 
 For standalone C++20 inclusion, initialize the compiler environment and run
 `python Test/CheckRhiPublicHeaders.py --compile --output-directory <fresh-F:/AiluEngine/TestArtifacts/task-directory>`.
@@ -272,9 +281,16 @@ Transient PipelineStateHash registries return values under lock and reject entri
 their indices do not participate in content identity. Recording render-target formats do not register new indices.
 IA topology is bound from recording state; per-draw stencil reference travels through MaterialDrawState and
 CommandBuffer overrides to the native command-list cache, without changing shared shader state or the PSO key.
+IA view-cache hits do not imply that the underlying buffers retain their vertex/index states. Graphics draw replay reasserts VB/IB resource state
+on a cache hit as well as a miss, since intervening compute, ray-tracing or RG work may have used the same buffers as SRVs. The native IA view cache
+still suppresses redundant `IASet*` calls; resource-state tracking and queue/Fence ownership remain independent of view identity.
 Batch runs log native graphics PSO creation results/timings and completed frame draw/dispatch/lookup counters
 under `[PsoValidation]`. Frame counters are read at the existing render-data reset boundary; a cache miss includes
 successful synchronous creation and must not be interpreted as a skipped draw. Existing draw-skip logs report failures.
+
+DX12 compute variants cache their artifact content fingerprint when compiling or hydrating bytecode and root-signature bytes.
+The variant lock protects publication and identity queries; per-frame compatibility checks read the cached key. The hash payload
+and failed-DXC-compile retention behavior are unchanged. Native PSO readiness remains a separate query from artifact identity.
 
 DX12 graphics variants publish `Ref<const D3DGraphicsShaderSnapshot>` after successful compile or artifact hydration.
 The snapshot owns COM references to stage bytecode/root signature, effective input elements and its binding map;
@@ -566,6 +582,10 @@ Readback 路径通常会引入明显 GPU→CPU synchronization。
 
 调试/capture 功能应和 runtime rendering path 隔离。
 
+Texture capture copies the completed readback bytes and preserves subresource footprints before invoking its callback. Its mapped-readback log records
+session/readback/frame identity and byte size; it does not scan every byte for diagnostic nonzero/max-byte counts. Content validity belongs to the capture
+consumer's image or numeric checks, separately from transport completion.
+
 ## Swapchain resize
 
 Resize 属于危险的资源生命周期边界。
@@ -698,6 +718,12 @@ mistyped bindings fail explicitly rather than retaining a previous draw's root c
 Graphics draw replay resolves frame-snapshot handles and buffer versions into recording-context-owned compact binding records.
 These records borrow resource pointers only during recording and omit resource names and compute state. Their vector preserves
 snapshot order, including repeated CBV slots; binding still uses the existing command retain, descriptor and submission Fence protocol.
+An explicit `Material::SetBuffer(name, nullptr)` survives graphics capture as an invalid resource handle with its declared SRV/UAV buffer type.
+A valid handle that no longer resolves still fails as stale; a never-supplied resource is not implicitly replaced with null. Local explicit null retains
+material precedence over global bindings. DX12 derives structured/raw/typed null-view metadata once from the published shader bytecode; unsupported
+or array null bindings fail explicitly. The descriptor manager lazily owns immutable null staging descriptors and copies them through the ordinary
+recording-owner/Fence path. Null-to-real changes and native view-kind changes still update the actual graphics root table. This contract applies to
+legacy graphics material buffer bindings; it does not add implicit null texture, CBV, compute or typed BindingSet support.
 Compute/DXR authoring setters and global constant copies check the existing 1024-byte CPU shadow range. A larger reflected
 CBV remains legal when explicitly supplied as an external buffer; attempting a default internal snapshot or an out-of-range
 authoring write fails explicitly. Hot-reload shadow restoration copies only compatible, bounded member ranges.
@@ -780,3 +806,18 @@ UnregisterWindow removes its backbuffer from RenderTexture discovery before reti
 Resource destruction remains deferred to the registry fence. Deferred swapchain destruction conditionally removes only
 its own discovery entry: a new host may already have reused the old Window address. This keeps UI window snapshots
 from recording clears for retired targets and prevents an old destructor from removing a replacement host's backbuffer.
+
+## FSR context retirement
+
+FsrRuntime loads the two signed FidelityFX SDK 2.3.0 DX12 DLLs from the Engine module's absolute FSR directory and selects
+the queried provider named 3.1.5; DLL file versions do not identify the provider. It does not proxy the device or swapchain.
+D3DContext owns FsrRuntime; vendor headers and dynamic calls stay within its DX12 implementation. Runtime access is serialized
+by its mutex. Each recorded SDK dispatch retains a shared context lease in the command buffer's post-submit callback. Only an
+actual successful queue submission publishes the context's last fence. Resized/replaced contexts retire, and contexts unused
+for over 120 GPU frames also retire. Collection requires no recording lease and an actually completed last fence; a device-removed
+UINT64_MAX value is not completion. Shutdown runs after recording workers stop and the GPU is idle, before device teardown.
+
+A failed SDK destruction is not counted as a release: it retains the retired context for shutdown retry, disables new SDK
+contexts and reports a cleanup reason. Debug lifetime statistics report successful destroys, actual fences, active/retired
+counts and current-process adapter-local memory usage. Missing runtime/provider, disabled runtime and create/dispatch failure
+reasons propagate through the resolved Camera status to native Editor controls; synthetic fault injections are Debug-only.

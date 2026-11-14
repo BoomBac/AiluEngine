@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "9f648df2-45fc-4a32-a05b-87c56631d8dd",
+        "_asset_type": "Ailu::Render::ComputeShader",
+        "_asset_name": "sun_visibility",
+        "_dependencies": []
+    },
+    "_file": "sun_visibility.hlsl",
+    "_kernel": "SunVisibility"
+}

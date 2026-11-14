@@ -18,6 +18,7 @@
 #include "Texture.h"
 #include <functional>
 #include <atomic>
+#include <mutex>
 #include "RenderingData.h"
 #include "Render/Environment.h"
 #include "Render/StaticDiffuseProbeSystem.h"
@@ -84,6 +85,7 @@ namespace Ailu
                        _render_request._purpose == ERenderPurpose::kStaticDiffuseProbe;
             }
             bool IsRenderingCubemap() const { return _is_rendering_cubemap; }
+            RenderTexture *GetSunVisibilityTexture(const Camera &camera) const;
             void BeginScene(const Camera &cam, const Scene &s);
             void EndScene(const Scene &s);
             void FrameCleanup();
@@ -92,6 +94,7 @@ namespace Ailu
             void RemoveTaskPass(RenderPass *task);
             Vector<RenderPass *> &GetRenderPasses() { return _render_passes; };
             Vector<RenderFeature *> GetFeatures();
+            const Vector<ViewRenderData> &FrameViews() const { return _view_data; }
             void ResizeBuffer(u32 width, u32 height);
             void RegisterEventBeforeTick(BeforeTickEvent e);
             void RegisterEventAfterTick(AfterTickEvent e);
@@ -105,6 +108,11 @@ namespace Ailu
             void SetMotionVectorDebugView(bool active) { _motion_vector_pass->SetDebugViewActive(active); }
             void SetupFrameResource(FrameResource *prev_fr, FrameResource *cur_fr);
             RDG::RenderGraph& GetRenderGraph() { return *_rd_graph; }
+            Vector<RDG::RenderGraphDebugSnapshot> GetRenderGraphDebugSnapshots() const;
+            void SetDebugTexturePreviewRequest(u64 camera_runtime_id, String resource_name,
+                                               u32 pass_record_index = ~0u, String pass_name = {},
+                                               u32 pass_ordinal = 0u, u32 access_index = 0u, bool is_output = false);
+            Ref<RenderTexture> GetDebugTexturePreview() const;
         public:
             bool _is_hiz_active = true;
             bool _is_use_render_graph = true;
@@ -126,6 +134,7 @@ namespace Ailu
             void PrepareMaterial(const Scene& s);
             void DoRender(const Camera &cam, const Scene &s, const RenderRequest &request, const ShadowSet *shadow_set,
                           bool render_shadow_maps, RenderTexture *output_target = nullptr, i32 output_view_index = -1);
+            void AppendDebugTexturePreviewPass(const Camera &cam);
             void Cull(const SceneRenderData &scene_data, const ViewCullInput &input, CullResult &output);
             static void StableSort(Vector<RenderPass *> list);
 
@@ -162,6 +171,17 @@ namespace Ailu
             //CBufferPerCameraData _per_cam_cbuf_data;
 
             RDG::RenderGraph* _rd_graph;
+            mutable std::mutex _debug_texture_preview_mutex;
+            u64 _debug_texture_preview_request_generation = 0u;
+            u64 _debug_texture_preview_camera_id = 0u;
+            String _debug_texture_preview_resource_name;
+            u32 _debug_texture_preview_pass_record_index = ~0u;
+            String _debug_texture_preview_pass_name;
+            u32 _debug_texture_preview_pass_ordinal = 0u;
+            u32 _debug_texture_preview_access_index = 0u;
+            bool _debug_texture_preview_is_output = false;
+            bool _debug_texture_preview_valid = false;
+            Ref<RenderTexture> _debug_texture_preview_texture;
 
             EnvironmentSystem _environment_system;
             StaticDiffuseProbeSystem _static_probe_system;

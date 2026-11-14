@@ -89,6 +89,7 @@ struct GBuffer
 	float4 color_roughness : SV_Target1;
 	float4 specular_metallic : SV_Target2;
         half4  irradiance : SV_Target3;
+        uint surface_primitive : SV_Target4;
 };
 
 StandardPSInput GBufferVSMain(StandardVSInput v)
@@ -163,6 +164,7 @@ GBuffer GBufferPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace
 	clip(surface_data.albedo.a - _AlphaCulloff);
 #endif
 	GBuffer output;
+        output.surface_primitive = input.primitive_index + 1u;
 	output.packed_normal = PackNormal(surface_data.wnormal);
 	output.color_roughness = float4(surface_data.albedo.rgb, surface_data.roughness);
 	//output.specular_metallic = float4(surface_data.specular, surface_data.metallic);

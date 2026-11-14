@@ -248,6 +248,7 @@ namespace Ailu
             void EnableBindlessSRV(bool enable = true) { _bindless_srv_enabled = enable; }
             [[nodiscard]] const VertexBufferLayout &GetLayout() const { return _buffer_layout; };
             [[nodiscard]] u64 GetViewVersion() const { return _view_version; }
+            [[nodiscard]] u64 ContentRevision() const { return _content_revision; }
             u32 GetVertexCount() const { return _vertices_count; };
             [[nodiscard]] i32 GetBindlessSRVIndex(u8 stream_index = 0u) const { return stream_index < _bindless_srv_indices.size() ? _bindless_srv_indices[stream_index] : -1; }
 
@@ -269,6 +270,7 @@ namespace Ailu
             Vector<i32> _bindless_srv_indices;
             bool _bindless_srv_enabled = true;
             u64 _view_version = 0u;
+            u64 _content_revision = 0u;
             Array<ResolvedVertexLayout, 64> _resolved_layouts;
         };
 
@@ -287,6 +289,7 @@ namespace Ailu
             void EnableBindlessSRV(bool enable = true) { _bindless_srv_enabled = enable; }
             virtual void Resize(u32 new_size) = 0;
             [[nodiscard]] u64 GetViewVersion() const { return _view_version; }
+            [[nodiscard]] u64 ContentRevision() const { return _content_revision; }
             [[nodiscard]] i32 GetBindlessSRVIndex() const { return _bindless_srv_index; }
 
         protected:
@@ -297,6 +300,7 @@ namespace Ailu
             i32 _bindless_srv_index = -1;
             bool _bindless_srv_enabled = true;
             u64 _view_version = 0u;
+            u64 _content_revision = 0u;
         };
 
         class ConstantBuffer : public GpuResource

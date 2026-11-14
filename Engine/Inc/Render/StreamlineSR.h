@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "Framework/Math/ALMath.hpp"
 
 namespace Ailu::Render
 {
@@ -29,6 +30,15 @@ namespace Ailu::Render
         float _camera_near = 0.1f;
         float _camera_far = 1000.0f;
         float _camera_fov_vertical = 1.0f;
+        float _camera_aspect = 1.0f;
+        std::uint32_t _quality = 0u;
+        bool _orthographic = false;
+        Matrix4x4f _projection{};
+        Matrix4x4f _clip_to_previous{};
+        Vector3f _camera_position{};
+        Vector3f _camera_up{};
+        Vector3f _camera_right{};
+        Vector3f _camera_forward{};
         float _pre_exposure = 1.0f;
         ESuperResolutionColorDomain _input_color_domain = ESuperResolutionColorDomain::kPreExposedSceneLinear;
     };
@@ -37,7 +47,7 @@ namespace Ailu::Render
     {
     public:
         static void ResolveCamera(Camera& camera);
-        static bool Evaluate(const Camera& camera, const SuperResolutionFrameData& frame_data, Texture* color,
+        static bool Evaluate(const SuperResolutionFrameData& frame_data, Texture* color,
                              Texture* depth, Texture* motion_vectors, Texture* output,
                              RHICommandBuffer* command_buffer);
     };

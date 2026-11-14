@@ -3,6 +3,7 @@
 #define __POSTPROCESS_SETTINGS_H__
 
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Math/ALMath.hpp"
 #include "Objects/Type.h"
 #include "generated/PostprocessSettings.gen.h"
 
@@ -122,6 +123,90 @@ namespace Render
         i32 _aperture_blade_count = 6;
     };
 
+    AENUM()
+    enum class ELensFlareElementType : u8
+    {
+        kGhost,
+        kHalo
+    };
+
+    AENUM()
+    enum class ELensFlareGhostProfileType : u8
+    {
+        kGaussianAperture = 0,
+        kSoftRim = 1,
+        kMultiLobe = 2
+    };
+
+    ASTRUCT()
+    struct AILU_API LensFlareElementSettings
+    {
+        GENERATED_BODY()
+
+        APROPERTY()
+        ELensFlareElementType _type = ELensFlareElementType::kGhost;
+
+        APROPERTY()
+        f32 _position_factor = 1.0f;
+
+        APROPERTY()
+        f32 _radius = 0.05f;
+
+        APROPERTY()
+        f32 _ring_radius = 0.5f;
+
+        APROPERTY()
+        f32 _edge_width = 0.02f;
+
+        APROPERTY()
+        f32 _intensity = 1.0f;
+
+        APROPERTY()
+        f32 _chromatic_aberration = 0.0f;
+
+        APROPERTY()
+        Vector4f _color = Vector4f::kOne;
+
+        APROPERTY()
+        f32 _gaussian_weight = 1.0f;
+
+        APROPERTY()
+        ELensFlareGhostProfileType _ghost_profile_type = ELensFlareGhostProfileType::kGaussianAperture;
+
+        APROPERTY()
+        f32 _ellipticity = 0.0f;
+
+        APROPERTY()
+        f32 _cat_eye_strength = 0.0f;
+
+        APROPERTY()
+        f32 _rim_weight = 0.0f;
+
+        APROPERTY()
+        f32 _secondary_lobe_weight = 0.0f;
+    };
+
+    ASTRUCT()
+    struct AILU_API LensFlareSettings
+    {
+        GENERATED_BODY()
+
+        APROPERTY()
+        bool _enabled = false;
+
+        APROPERTY()
+        f32 _intensity = 1.0f;
+
+        APROPERTY()
+        i32 _aperture_blade_count = 6;
+
+        APROPERTY()
+        f32 _aperture_rotation_degrees = 0.0f;
+
+        APROPERTY()
+        Vector<LensFlareElementSettings> _elements;
+    };
+
     AILU_API f32 ResolveSceneLuminanceToCdM2(const AutoExposureSettings &settings);
 
     ASTRUCT()
@@ -140,6 +225,9 @@ namespace Render
 
         APROPERTY()
         DepthOfFieldSettings _depth_of_field;
+
+        APROPERTY()
+        LensFlareSettings _lens_flare;
     };
 
     AILU_API PostprocessSettings ResolvePostprocessSettings(const SceneManagement::Scene &scene);

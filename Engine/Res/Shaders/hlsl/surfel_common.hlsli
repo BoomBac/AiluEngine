@@ -8,11 +8,55 @@ struct SurfelData
     float3 _normal;
     uint _flags;
     uint _cascade_level;
-    uint _last_touched_frame;
+    uint _transition_tick;
     uint _object_id;
     float _retire_start_weight;
     uint2 _spawn_pixel;
+    float _target_radius;
+    uint _owner_generation;
+    float3 _local_position;
+    float3 _local_normal;
+    float _owner_radius_scale;
+    uint _owner_transform_revision;
 };
+
+struct SurfelHitCandidate
+{
+    float3 _local_position;
+    uint _owner_index;
+    float3 _local_normal;
+    uint _owner_generation;
+};
+
+struct SurfelOwnerData
+{
+    float4x4 _local_to_world;
+    float4x4 _world_to_local;
+    uint _generation;
+    uint _transform_revision;
+    uint _valid;
+    float _radius_scale;
+    uint _entity_index;
+    uint _entity_generation;
+    uint _submesh;
+    uint _padding;
+};
+
+bool UpdateSurfelOwner(SurfelOwnerData owner, inout SurfelData surfel)
+{
+    if (owner._valid == 0u || owner._generation != surfel._owner_generation || surfel._owner_radius_scale <= 0.0f)
+        return false;
+    if (owner._transform_revision == surfel._owner_transform_revision)
+        return true;
+    const float radius_ratio = owner._radius_scale / surfel._owner_radius_scale;
+    surfel._position = mul(owner._local_to_world, float4(surfel._local_position, 1.0f)).xyz;
+    surfel._normal = normalize(mul(surfel._local_normal, (float3x3)owner._world_to_local));
+    surfel._radius *= radius_ratio;
+    surfel._target_radius *= radius_ratio;
+    surfel._owner_radius_scale = owner._radius_scale;
+    surfel._owner_transform_revision = owner._transform_revision;
+    return all(isfinite(surfel._position)) && all(isfinite(surfel._normal)) && isfinite(surfel._radius) && surfel._radius > 0.0f;
+}
 
 struct SurfelLightingData
 {
@@ -21,11 +65,15 @@ struct SurfelLightingData
     uint _last_update_frame;
     uint _sample_count;
     uint _flags;
-    uint _padding;
+    uint _sequence_cursor;
     float3 _sampled_irradiance;
-    float _sampled_padding;
+    uint _history_count;
     float3 _inherited_irradiance;
     uint _inheritance_depth;
+    uint _last_update_tick;
+    uint _last_update_sequence;
+    float _relative_error;
+    uint _sequence_epoch;
 };
 
 float4 SurfelComputeGridInfo(float3 camera_position, uint level, uint grid_resolution, float base_cell_size)
@@ -71,19 +119,29 @@ static const uint kSurfelNeedsOverlapResolve = 1u << 1u;
 static const uint kSurfelMigratedFiner = 1u << 2u;
 static const uint kSurfelMigratedCoarser = 1u << 3u;
 static const uint kSurfelRetiring = 1u << 4u;
-static const uint kSurfelTransitionFrames = 32u;
+static const uint kSurfelOffscreen = 1u << 5u;
+static const float kSurfelTransitionSeconds = 32.0f / 60.0f;
 
-float SurfelContributionWeight(SurfelData surfel, uint frame_index)
+float SurfelElapsedSeconds(uint now_tick, uint previous_tick)
 {
-    const float age = (float)(frame_index - surfel._last_touched_frame);
-    const float blend = smoothstep(0.0f, (float)kSurfelTransitionFrames, age);
+    return (float)(now_tick - previous_tick) / 4096.0f;
+}
+
+float SurfelContributionWeight(SurfelData surfel, uint time_tick)
+{
+    const float age = SurfelElapsedSeconds(time_tick, surfel._transition_tick);
+    const float blend = smoothstep(0.0f, kSurfelTransitionSeconds, age);
     return (surfel._flags & kSurfelRetiring) != 0u
         ? surfel._retire_start_weight * (1.0f - blend) : blend;
 }
 
 static const uint kSurfelLightingValid = 1u << 0u;
 static const uint kSurfelLightingInherited = 1u << 1u;
-static const uint kSurfelMatureSampleCount = 64u;
+static const uint kSurfelLightingResponsive = 1u << 2u;
+static const uint kSurfelLightingUrgent = 1u << 3u;
+static const uint kSurfelLightingScheduled = 1u << 4u;
+// Give inherited estimates time to converge before exposing the new point's independent ray sequence.
+static const uint kSurfelMatureSampleCount = 256u;
 static const uint kSurfelMaxInheritanceDepth = 4u;
 
 float SurfelLightingMaturity(uint sample_count)

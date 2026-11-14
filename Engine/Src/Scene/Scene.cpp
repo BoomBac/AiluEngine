@@ -135,12 +135,12 @@ namespace Ailu::SceneManagement
     {
         if (_lifetime_reference && _lifetime_reference->_scene == this) _lifetime_reference->_scene = nullptr;
     }
-    std::weak_ptr<SceneLifetimeReference> Scene::LifetimeReference()
+    std::weak_ptr<SceneLifetimeReference> Scene::LifetimeReference() const
     {
         if (_lifetime_stopped) return {};
         // A default Scene copy initially carries its source token; publish a fresh identity before exposing it.
         if (!_lifetime_reference || _lifetime_reference->_scene != this)
-            _lifetime_reference = std::make_shared<SceneLifetimeReference>(SceneLifetimeReference{this});
+            _lifetime_reference = std::make_shared<SceneLifetimeReference>(SceneLifetimeReference{const_cast<Scene *>(this)});
         return _lifetime_reference;
     }
     void Scene::Shutdown(SceneShutdownContext &context)

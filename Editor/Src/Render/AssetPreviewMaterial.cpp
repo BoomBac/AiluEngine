@@ -16,10 +16,15 @@ namespace Ailu::Editor
         if (preview_material == nullptr)
             return nullptr;
 
-        //只有标准 Lit 材质才切到 forwardlit 的预览变体，自定义 shader 材质保持原样
+        //标准 Lit 切到 forwardlit；自定义 shader 保留原 shader，并使用其提供的 per-object 预览变体。
         auto forward_lit_shader = ResourceMgr::Get().Get<Render::Shader>("Shaders/hlsl/forwardlit.alasset");
         if (!source_material->IsStandardLit() && source_material->GetShader() != forward_lit_shader)
+        {
+            const auto *shader = source_material->GetShader();
+            if (shader != nullptr && shader->PassCount() > 0 && shader->IsKeywordValid(0, kPerObjectCBKeyword))
+                preview_material->EnableKeyword(kPerObjectCBKeyword);
             return preview_material;
+        }
         if (forward_lit_shader == nullptr)
         {
             LOG_ERROR("ForwardLit shader is unavailable for preview material!");

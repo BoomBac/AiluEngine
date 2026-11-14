@@ -43,7 +43,7 @@ namespace Ailu
             Scene() = default;
             explicit Scene(const String &name, bool create_render_resources = true);
             ~Scene();
-            std::weak_ptr<SceneLifetimeReference> LifetimeReference();
+            std::weak_ptr<SceneLifetimeReference> LifetimeReference() const;
             void Shutdown(SceneShutdownContext &context);
             ECS::Entity AddObject(String name = "");
             ECS::Entity AddObject(Ref<Mesh> mesh, Ref<Material> mat);
@@ -183,7 +183,7 @@ namespace Ailu
             bool _dirty = true;
             bool _fixed_updating = false;
             bool _lifetime_stopped = false;
-            std::shared_ptr<SceneLifetimeReference> _lifetime_reference;
+            mutable std::shared_ptr<SceneLifetimeReference> _lifetime_reference;
             bool _tlas_dirty = true;
             bool _tlas_over_capacity_warning_active = false;
             u32 _last_tlas_renderable_count = 0u;

@@ -2,9 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {Rpc, Write, Capture, Delay} from './TaaEditorAcceptanceClient.mjs';
 const [project, output] = process.argv.slice(2);
+const options = JSON.parse(fs.readFileSync(path.join(output, 'acceptance-options.json'), 'utf8').replace(/^\uFEFF/, ''));
+const rotation_frames = options.Configuration === 'Release' ? 2048 : 512;
 const original = await Rpc('editor.get_scene_camera'); Write('original_camera.json', original);
 const pose = {position: [5, 4, -7], pitch_degrees: 23, yaw_degrees: -35, fov_degrees: 60, snap: true};
 let undo_count = 0;
+const startup_frame = (await Rpc('editor.get_scene_camera')).frame;
+for (let startup_attempt = 0; ; ++startup_attempt) {
+  if ((await Rpc('editor.get_scene_camera')).frame >= startup_frame + 8) break;
+  if (startup_attempt >= 400) throw Error('Startup frame warm-up timed out');
+  await Delay(250);
+}
 try {
   const entities = await Rpc('scene.query_entities', {name: 'M3', name_match: 'contains'});
   Write('fixture_entities.json', entities);
@@ -19,7 +27,7 @@ try {
     if (camera.fsr_active !== (mode === 2)) throw Error('Visual fixture mode mismatch');
     if (mode === 2) await Capture(name + '_vendor', 'SuperResolutionEvaluate', 4);
     await Capture(name + '_bloom', 'BloomCompose', 4);
-    await Rpc('render.capture_pass', {pass_name: 'FinalBlit', frame_count: 512, output_format: 'png',
+    await Rpc('render.capture_pass', {pass_name: 'FinalBlit', frame_count: rotation_frames, output_format: 'png',
       output_directory: path.join(output, name + '_rotation'), file_prefix: name + '_rotation'});
     const observations = [];
     for (let step = 0; step < 24; ++step) {
@@ -36,7 +44,7 @@ try {
     console.log(name, 'rotation completed');
     await Capture(name + '_settled_animation', 'FinalBlit', 16, {output_format: 'png'});
   }
-  Write('completed.json', {scope: 'Actual animated transparent WaterTest water and alpha-test grass; no reactive mask or water deformation MV claim'});
+  Write('completed.json', {rotation_frames, scope: 'Actual animated transparent WaterTest water and alpha-test grass; no reactive mask or water deformation MV claim'});
 } catch(error) {Write('driver-failure.json', {message: String(error), stack: error.stack}); throw error;}
 finally {
   while (undo_count) {await Rpc('editor.undo'); --undo_count;}

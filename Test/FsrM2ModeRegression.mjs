@@ -40,6 +40,12 @@ async function Sweep(name, direction, entity = null) {
   await WaitCapture(name);
   Write('motion_observations.json', observations);
 }
+const startup_frame = (await Rpc('editor.get_scene_camera')).frame;
+for (let startup_attempt = 0; ; ++startup_attempt) {
+  if ((await Rpc('editor.get_scene_camera')).frame >= startup_frame + 8) break;
+  if (startup_attempt >= 400) throw Error('Startup frame warm-up timed out');
+  await Delay(250);
+}
 try {
   await Rpc('editor.set_scene_camera', {...pose, sr_mode: 2, aa_mode: 2});
   await Delay(1500);

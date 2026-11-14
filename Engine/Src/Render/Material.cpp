@@ -289,9 +289,11 @@ namespace Ailu::Render
     void Material::ApplyResolvedResource(BindState &state, const ResolvedResourceBinding &binding,
                                          GpuResource *resource, u16 priority)
     {
-        if (resource == nullptr)
+        const bool null_buffer = resource == nullptr &&
+            (binding._resource_type == EBindResDescType::kBuffer || binding._resource_type == EBindResDescType::kRWBuffer);
+        if (resource == nullptr && !null_buffer)
             return;
-        if (!IsShaderResourceTypeCompatible(resource, binding._resource_type))
+        if (resource != nullptr && !IsShaderResourceTypeCompatible(resource, binding._resource_type))
             throw std::invalid_argument("Material resource type does not match shader reflection");
         // 优先级数字越小越优先（Global < Cmd < Local）
         if (state._bind_res_priority[binding._bind_slot] > priority)
@@ -299,6 +301,7 @@ namespace Ailu::Render
         state._bind_res[binding._bind_slot] = resource;
         state._bind_res_type[binding._bind_slot] = binding._resource_type;
         state._bind_res_priority[binding._bind_slot] = priority;
+        if (null_buffer) state._bind_addi_info[binding._bind_slot] = {};
         state._max_bind_slot = std::max<u16>(state._max_bind_slot, binding._bind_slot);
     }
 
@@ -475,7 +478,8 @@ namespace Ailu::Render
         for (u16 slot = 0u; slot <= max_bind_slot; ++slot)
         {
             // 必须与下面的写入循环使用完全相同的判定条件，否则 entries 容量会算少并越界写。
-            if (command_overrides[slot] != nullptr || state._bind_res[slot] != nullptr)
+            if (command_overrides[slot] != nullptr || state._bind_res[slot] != nullptr ||
+                state._bind_res_type[slot] == EBindResDescType::kBuffer || state._bind_res_type[slot] == EBindResDescType::kRWBuffer)
                 ++entry_count;
         }
         u16 cbuf_entry_count = 0u;
@@ -516,18 +520,22 @@ namespace Ailu::Render
         {
             const auto *override_binding = command_overrides[slot];
             GpuResource *res = override_binding != nullptr ? override_binding->_binding._resource : state._bind_res[slot];
-            if (res == nullptr)
+            const bool null_buffer = res == nullptr &&
+                (state._bind_res_type[slot] == EBindResDescType::kBuffer || state._bind_res_type[slot] == EBindResDescType::kRWBuffer);
+            if (res == nullptr && !null_buffer)
                 continue;
             auto &binding = entries[entry_index++];
+            binding = {};
             // Only raw frame-upload CBVs override the declared type; ordinary resources follow reflection.
             const auto res_type = override_binding == nullptr ? state._bind_res_type[slot] :
                 override_binding->_binding._resource_type == EBindResDescType::kConstBufferRaw ? EBindResDescType::kConstBufferRaw :
                 static_cast<EBindResDescType>(override_binding->_layout_type);
             AL_ASSERT_MSG(res_type != EBindResDescType::kUnknown, "Unknown resource type");
-            binding._resource = res->Handle();
-            binding._data_version = {};
-            if (const auto *data_version = res->CurrentBufferDataVersion())
-                binding._data_version = *data_version;
+            if (res != nullptr)
+            {
+                binding._resource = res->Handle();
+                if (const auto *data_version = res->CurrentBufferDataVersion()) binding._data_version = *data_version;
+            }
             binding._resource_type = res_type;
             binding._slot = slot;
             binding._priority = override_binding != nullptr ? PipelineResource::kPriorityCmd : state._bind_res_priority[slot];
@@ -545,6 +553,7 @@ namespace Ailu::Render
                     continue;
                 const u16 slot = static_cast<u16>(resolved._bind_slot);
                 auto &cbuf_binding = entries[entry_index++];
+                cbuf_binding = {};
                 cbuf_binding._resource = resolved._binding._resource != nullptr ? resolved._binding._resource->Handle() : GpuResourceHandle{};
                 cbuf_binding._resource_type = resolved._binding._resource_type;
                 cbuf_binding._slot = slot;
@@ -560,6 +569,7 @@ namespace Ailu::Render
         {
             const u16 mat_slot = static_cast<u16>(cache._cbuf_bind_slot);
             auto &mat_binding = entries[entry_index++];
+            mat_binding = {};
             mat_binding._resource = block._upload_buffer != nullptr ? block._upload_buffer->Handle() : GpuResourceHandle{};
             mat_binding._resource_type = EBindResDescType::kConstBufferRaw;
             mat_binding._slot = mat_slot;
@@ -1303,8 +1313,12 @@ namespace Ailu::Render
                 }
                 else if (bind_info.second._res_type & EBindResDescType::kCBufferAttribute && bind_info.second._bind_flag & ShaderBindResourceInfo::kBindFlagPerMaterial)
                 {
-                    auto byte_size = ShaderBindResourceInfo::GetVariableSize(bind_info.second);
-                    cbuf_size_per_passes[i] += byte_size;
+                    const u32 reflected_size = bind_info.second._p_root_cbuf != nullptr
+                        ? bind_info.second._p_root_cbuf->_cbuf_size : bind_info.second._cbuf_size;
+                    const u32 variable_end = ShaderBindResourceInfo::GetVariableOffset(bind_info.second) +
+                                             ShaderBindResourceInfo::GetVariableSize(bind_info.second);
+                    cbuf_size_per_passes[i] = std::max<u64>(cbuf_size_per_passes[i],
+                                                            reflected_size != 0u ? reflected_size : variable_end);
                 }
             }
         }

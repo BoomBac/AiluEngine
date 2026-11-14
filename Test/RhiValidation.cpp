@@ -41,6 +41,8 @@
 #include "RhiPixWindowValidation.h"
 #include "RhiRenderGraphValidation.h"
 #include "RhiBusinessBridgeValidation.h"
+#include "NullBufferBindingValidation.h"
+#include "RhiLensFlareCBufferValidation.h"
 #include <atomic>
 #include <chrono>
 #include <d3d12sdklayers.h>
@@ -126,7 +128,8 @@ namespace
                         options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP" || options._case == L"BIND-INTEGRATION" ||
                         options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY" || options._case == L"DEVICE-INTEGRATION" ||
                         options._case == L"SKY-CUBEMAP" || options._case == L"COLOR-ONLY" || options._case == L"PIX-MULTIWINDOW" ||
-                        options._case == L"RG-CONTRACT" || options._case == L"BUSINESS-BRIDGE" || options._case == L"RG-STATIC",
+                        options._case == L"RG-CONTRACT" || options._case == L"BUSINESS-BRIDGE" || options._case == L"RG-STATIC" ||
+                        options._case == L"BIND-NULL" || options._case == L"LENSFLARE-CBUFFER",
                 "Unknown case");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
@@ -368,6 +371,8 @@ int wmain(int argc, wchar_t **argv)
         if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
         else if (options._case == L"RG-STATIC") Tests::RunRenderGraphStaticValidation(options._output, options._iterations);
         else if (options._case == L"BUSINESS-BRIDGE") Tests::RunBusinessBridgeValidation(options._output);
+        else if (options._case == L"BIND-NULL") Tests::RunNullBufferBindingValidation(options._output);
+        else if (options._case == L"LENSFLARE-CBUFFER") Tests::RunLensFlareCBufferValidation(options._output);
         else if (options._case == L"TEXTURE-POOL") Tests::RunTexturePoolValidation(options._output);
         else if (options._case == L"TEXTURE-CPU") Tests::RunTextureCpuValidation(options._output);
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);

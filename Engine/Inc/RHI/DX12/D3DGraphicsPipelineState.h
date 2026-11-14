@@ -2,6 +2,7 @@
 #ifndef __D3DGFX_PIPELINE_STATE_H__
 #define __D3DGFX_PIPELINE_STATE_H__
 #include <d3dx12.h>
+#include "RHI/DX12/D3DNullBuffer.h"
 #include "Render/PsoCompiler.h"
 
 #include "Framework/Common/Hash.hpp"
@@ -138,6 +139,7 @@ namespace Ailu::RHI::DX12
         Render::PsoCompileFuture<ComPtr<ID3D12PipelineState>> _pso_future;
         ComPtr<ID3D12RootSignature> _p_sig;
         Array<i16, 5> _global_descriptor_slots{-1, -1, -1, -1, -1};
+        Array<ENullBufferType, 32> _null_buffer_types;
     };
 }// namespace Ailu::RHI::DX12
 

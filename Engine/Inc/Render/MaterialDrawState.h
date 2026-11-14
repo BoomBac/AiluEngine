@@ -14,6 +14,7 @@ namespace Ailu::Render
 
     struct PipelineBindingSnapshotEntry
     {
+        // An invalid handle with a declared buffer SRV/UAV type denotes an explicit null binding; a valid stale handle must still fail.
         GpuResourceHandle _resource;
         BufferDataVersion _data_version;
         EBindResDescType _resource_type = EBindResDescType::kUnknown;

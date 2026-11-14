@@ -13,8 +13,12 @@ async function Attempt(method, arguments_ = {}) {
   return await new Promise((resolve, reject) => {
     const socket = net.createConnection('\\\\.\\pipe\\' + session.session_id);
     let received = Buffer.alloc(0);
+    let responded = false;
     socket.setTimeout(Number(process.env.AILU_ACCEPTANCE_RPC_TIMEOUT_MS || 15000), () => socket.destroy(Error('RPC timeout: ' + method)));
     socket.on('error', reject);
+    socket.on('close', () => {
+      if (!responded) reject(Error('Editor pipe closed before a complete response: ' + method));
+    });
     socket.on('connect', () => {
       const body = Buffer.from(JSON.stringify({request_id: ++request_id, method, arguments: arguments_,
         context: {caller: 'M8 acceptance', allow_write: true, allow_destructive: true, interactive: false}}));
@@ -26,6 +30,7 @@ async function Attempt(method, arguments_ = {}) {
       received = Buffer.concat([received, data]);
       if (received.length < 4 || received.length < 4 + received.readUInt32LE(0)) return;
       const result = JSON.parse(received.subarray(4, 4 + received.readUInt32LE(0)));
+      responded = true;
       socket.end();
       if (!result.success) reject(Error(JSON.stringify(result))); else resolve(result.data);
     });

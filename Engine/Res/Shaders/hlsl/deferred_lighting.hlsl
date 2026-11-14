@@ -35,13 +35,6 @@ TEXTURE2D(_CameraDepthTexture)
 Texture2D _DDGI_IrradianceAtlas : register(t22);
 Texture2D<float2> _DDGI_DistanceAtlas : register(t23);
 StructuredBuffer<DDGIProbeData> _DDGI_ProbeData : register(t24);
-StructuredBuffer<SurfelData> _SurfelPool;
-StructuredBuffer<SurfelLightingData> _SurfelLighting;
-StructuredBuffer<uint> _SurfelState;
-StructuredBuffer<uint2> _SurfelQueryGridCells;
-StructuredBuffer<uint> _SurfelQueryGridIndices;
-RWStructuredBuffer<uint> _SurfelQueryDebugCounters;
-
 static const float kDDGIWeightCrushThreshold = 0.2f;
 
 PerMaterialCBufferBegin
@@ -58,225 +51,17 @@ PerMaterialCBufferBegin
     float _DDGI_DebugMode;
     float _DDGI_Enabled;
     uint _SurfelQueryEnabled;
-    uint _SurfelGridResolution;
-    uint _SurfelCascadeCount;
-    uint _SurfelMaxCount;
-    float _SurfelBaseCellSize;
-    float _SurfelTanHalfFov;
-    float _SurfelTargetPixelRadius;
-    uint _SurfelQueryDebugEnabled;
 PerMaterialCBufferEnd
 
-float4 SurfelGetGridInfo(uint level)
-{
-    return SurfelComputeGridInfo(_CameraPos.xyz, level, _SurfelGridResolution, _SurfelBaseCellSize);
-}
+Texture2D<float4> _SurfelIrradianceTexture;
 
-uint SurfelGetCellIndex(uint level, int3 cell)
-{
-    const uint resolution = _SurfelGridResolution;
-    return ((level * resolution + (uint)cell.z) * resolution + (uint)cell.y) * resolution + (uint)cell.x;
-}
-
-void SampleSurfelCascade(float3 world_position, float3 surface_normal, uint cascade, float4 grid_info,
-                         float support_scale, uint high_watermark, out float3 irradiance_sum, out float weight_sum,
-                         out float geometry_confidence, out uint candidate_count)
-{
-    irradiance_sum = 0.0f.xxx;
-    weight_sum = 0.0f;
-    geometry_confidence = 0.0f;
-    candidate_count = 0u;
-    // Placement caps the indexed radius at 0.7 cell; retain the original world-space support.
-    const float max_support_radius = max(support_scale * 0.7f * grid_info.w, 2.0f * _SurfelBaseCellSize);
-    const int3 cell_min = max((int3)floor((world_position - max_support_radius - grid_info.xyz) / grid_info.w), 0);
-    const int3 cell_max = min((int3)floor((world_position + max_support_radius - grid_info.xyz) / grid_info.w),
-                             (int)_SurfelGridResolution - 1);
-    if (any(cell_min > cell_max))
-        return;
-
-    [loop]
-    for (int z = cell_min.z; z <= cell_max.z; ++z)
-    {
-        const uint2 slab_first = _SurfelQueryGridCells[SurfelGetCellIndex(cascade, int3(cell_min.xy, z))];
-        const uint2 slab_last = _SurfelQueryGridCells[SurfelGetCellIndex(cascade, int3(cell_max.xy, z))];
-        if (slab_first.x == slab_last.x + slab_last.y)
-            continue;
-
-        [loop]
-        for (int y = cell_min.y; y <= cell_max.y; ++y)
-        {
-            // Bound this row by the support sphere, using the closest point in its YZ slab.
-            // Keep a small conservative margin at cell boundaries to avoid rounding out a sample.
-            const float2 row_min = grid_info.yz + float2(y, z) * grid_info.w;
-            const float2 row_delta = max(max(row_min - world_position.yz,
-                                            world_position.yz - row_min - grid_info.w), 0.0f);
-            const float row_radius_sq = max_support_radius * max_support_radius - dot(row_delta, row_delta);
-            if (row_radius_sq < 0.0f)
-                continue;
-            const float row_radius = sqrt(row_radius_sq) + grid_info.w * 1e-4f;
-            const int row_min_x = max(cell_min.x,
-                (int)floor((world_position.x - row_radius - grid_info.x) / grid_info.w));
-            const int row_max_x = min(cell_max.x,
-                (int)floor((world_position.x + row_radius - grid_info.x) / grid_info.w));
-            // X cells are contiguous in the prefix index. Two reads cover the entire row,
-            // including empty cells; no per-pixel walk through each empty X cell is needed.
-            if (row_min_x > row_max_x)
-                continue;
-            const uint2 row_first = _SurfelQueryGridCells[SurfelGetCellIndex(cascade, int3(row_min_x, y, z))];
-            const uint2 row_last = _SurfelQueryGridCells[SurfelGetCellIndex(cascade, int3(row_max_x, y, z))];
-            const uint row_end = row_last.x + row_last.y;
-            [loop]
-            for (uint i = row_first.x; i < row_end; ++i)
-            {
-                const uint surfel_index = _SurfelQueryGridIndices[i];
-                ++candidate_count;
-                if (surfel_index >= high_watermark)
-                    continue;
-                const SurfelData surfel = _SurfelPool[surfel_index];
-                if ((surfel._flags & kSurfelValid) == 0u || surfel._cascade_level != cascade || surfel._radius <= 0.0f)
-                    continue;
-                const int3 surfel_cell = (int3)floor((surfel._position - grid_info.xyz) / grid_info.w);
-                if (surfel_cell.y != y || surfel_cell.z != z ||
-                    surfel_cell.x < cell_min.x || surfel_cell.x > cell_max.x)
-                    continue;
-
-                const float3 delta = world_position - surfel._position;
-                const float support_radius = max(support_scale * surfel._radius, 2.0f * _SurfelBaseCellSize);
-                const float distance_sq = dot(delta, delta);
-                if (distance_sq >= support_radius * support_radius)
-                    continue;
-                const float contribution = SurfelContributionWeight(surfel, _FrameIndex);
-                if (contribution <= 0.0f)
-                    continue;
-                const float3 surfel_normal = normalize(surfel._normal);
-                const float normal_weight = saturate((dot(surface_normal, surfel_normal) - 0.25f) / 0.75f);
-                if (normal_weight <= 0.0f)
-                    continue;
-                const SurfelLightingData lighting = _SurfelLighting[surfel_index];
-                if ((lighting._flags & kSurfelLightingValid) == 0u)
-                    continue;
-
-                const float relative_distance = sqrt(distance_sq) / support_radius;
-                const float falloff = saturate(1.0f - relative_distance);
-                const float radial_weight = falloff * falloff * falloff * falloff *
-                                            (1.0f + 4.0f * relative_distance);
-                const float plane_distance = abs(dot(delta, surfel_normal));
-                const float plane_scale = max(surfel._radius * 0.35f, 0.001f);
-                const float plane_weight = exp(-0.5f * plane_distance * plane_distance / (plane_scale * plane_scale));
-                const float maturity = (lighting._flags & kSurfelLightingInherited) != 0u
-                    ? 1.0f : SurfelLightingMaturity(lighting._sample_count);
-                const float lighting_weight = maturity * contribution;
-                const float weight = radial_weight * plane_weight * normal_weight * lighting_weight;
-                irradiance_sum += lighting._irradiance * weight;
-                weight_sum += weight;
-                const float support_coverage = smoothstep(0.0f, 0.25f, falloff);
-                geometry_confidence = max(geometry_confidence, support_coverage * plane_weight * normal_weight);
-            }
-        }
-    }
-}
-
-static const float kSurfelFallbackConfidence = 0.35f;
-
-void AccumulateSurfelCascade(float3 world_position, float3 surface_normal, uint cascade, float support_scale,
-                             uint high_watermark, inout float3 irradiance_sum, inout float weight_sum,
-                             inout float geometry_confidence, inout uint cascade_query_count,
-                             inout uint candidate_count)
-{
-    if (cascade >= min(_SurfelCascadeCount, 5u))
-        return;
-
-    ++cascade_query_count;
-
-    const float4 grid_info = SurfelGetGridInfo(cascade);
-    const float3 grid_max = grid_info.xyz + grid_info.www * (float)_SurfelGridResolution;
-    const float max_support_radius = max(support_scale * 0.7f * grid_info.w, 2.0f * _SurfelBaseCellSize);
-    if (any(world_position < grid_info.xyz - max_support_radius) ||
-        any(world_position >= grid_max + max_support_radius))
-        return;
-
-    float3 level_sum;
-    float level_weight;
-    float level_geometry_confidence;
-    uint level_candidate_count;
-    SampleSurfelCascade(world_position, surface_normal, cascade, grid_info, support_scale, high_watermark,
-                        level_sum, level_weight, level_geometry_confidence, level_candidate_count);
-    irradiance_sum += level_sum;
-    weight_sum += level_weight;
-    geometry_confidence = max(geometry_confidence, level_geometry_confidence);
-    candidate_count += level_candidate_count;
-}
-
-void SampleSurfelField(float3 world_position, float3 surface_normal, float support_scale, uint high_watermark,
-                       out float3 irradiance_sum, out float weight_sum, out float geometry_confidence,
-                       out uint desired_cascade, out uint cascade_query_count, out uint candidate_count)
-{
-    irradiance_sum = 0.0f.xxx;
-    weight_sum = 0.0f;
-    geometry_confidence = 0.0f;
-    cascade_query_count = 0u;
-    candidate_count = 0u;
-    const uint cascade_count = min(_SurfelCascadeCount, 5u);
-    const float raw_radius = SurfelComputeRawDesiredRadius(world_position, _CameraPos.xyz, _SurfelTanHalfFov,
-                                                            _ScreenParams.w, _SurfelTargetPixelRadius);
-    bool is_in_grid;
-    desired_cascade = SurfelSelectDesiredCascade(world_position, raw_radius, _CameraPos.xyz, cascade_count,
-                                                 _SurfelGridResolution, _SurfelBaseCellSize, 0.7f, is_in_grid);
-    // Cascades index one continuous surface field. Changing the contributing set at a desired
-    // level or confidence threshold creates visible seams; normalize all supported levels together.
-    // Keep desired selection only for the existing local fallback, and allow support across grid edges.
-    [loop]
-    for (uint cascade = 0u; cascade < cascade_count; ++cascade)
-        AccumulateSurfelCascade(world_position, surface_normal, cascade, support_scale, high_watermark,
-                                irradiance_sum, weight_sum, geometry_confidence, cascade_query_count, candidate_count);
-}
-
-bool SampleSurfelIrradiance(float3 world_position, float3 surface_normal, out float3 irradiance)
+bool SampleSurfelIrradiance(float2 uv, float3 world_position, float3 normal, out float3 irradiance)
 {
     irradiance = 0.0f.xxx;
-    if (_SurfelQueryEnabled == 0u || _SurfelCascadeCount == 0u || _SurfelGridResolution == 0u ||
-        _SurfelMaxCount == 0u)
-        return false;
-
-    const uint high_watermark = min(_SurfelState[0], _SurfelMaxCount);
-    if (high_watermark == 0u)
-        return false;
-
-    float3 irradiance_sum;
-    float weight_sum;
-    float geometry_confidence;
-    uint desired_cascade;
-    uint cascade_query_count;
-    uint candidate_count;
-    SampleSurfelField(world_position, surface_normal, 4.0f, high_watermark,
-                      irradiance_sum, weight_sum, geometry_confidence, desired_cascade,
-                      cascade_query_count, candidate_count);
-    irradiance = irradiance_sum / max(weight_sum, 1e-12f) * geometry_confidence;
-    if (geometry_confidence < kSurfelFallbackConfidence)
-    {
-        const float4 grid_info = SurfelGetGridInfo(desired_cascade);
-        float3 fallback_sum;
-        float fallback_weight;
-        float fallback_geometry_confidence;
-        uint fallback_candidate_count;
-        SampleSurfelCascade(world_position, surface_normal, desired_cascade, grid_info, 5.0f, high_watermark,
-                            fallback_sum, fallback_weight, fallback_geometry_confidence, fallback_candidate_count);
-        const float fill_weight = saturate((kSurfelFallbackConfidence - geometry_confidence) /
-                                           kSurfelFallbackConfidence) * fallback_geometry_confidence;
-        irradiance += fallback_sum / max(fallback_weight, 1e-12f) * fill_weight;
-        geometry_confidence = saturate(geometry_confidence + fill_weight);
-        candidate_count += fallback_candidate_count;
-        if (_SurfelQueryDebugEnabled != 0u)
-            InterlockedAdd(_SurfelQueryDebugCounters[3], 1u);
-    }
-    if (_SurfelQueryDebugEnabled != 0u)
-    {
-        InterlockedAdd(_SurfelQueryDebugCounters[0], 1u);
-        InterlockedAdd(_SurfelQueryDebugCounters[1], cascade_query_count);
-        InterlockedAdd(_SurfelQueryDebugCounters[2], candidate_count);
-        InterlockedMax(_SurfelQueryDebugCounters[4], candidate_count);
-    }
-    return geometry_confidence > 1e-5f;
+    if (_SurfelQueryEnabled == 0u) return false;
+    const float4 sample = _SurfelIrradianceTexture.SampleLevel(g_PointClampSampler, uv, 0.0f);
+    irradiance = sample.rgb;
+    return sample.a > 0.0f;
 }
 
 float3 SampleDDGIProbeIrradiance(uint probe_index, float3 direction)
@@ -462,7 +247,7 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 	else
 	{
 	    float3 surfel_irradiance;
-	    has_surfel_irradiance = SampleSurfelIrradiance(world_pos, surface_data.wnormal, surfel_irradiance);
+	    has_surfel_irradiance = SampleSurfelIrradiance(input.uv, world_pos, surface_data.wnormal, surfel_irradiance);
 	    if (has_surfel_irradiance)
 	        diffuse_irradiance = surfel_irradiance;
 	}

@@ -131,7 +131,7 @@ namespace Ailu::Render
                 builder.Read(motion_vectors, EResourceUsage::kReadSRV);
                 *vendor_output_written = builder.WriteAfter(*vendor_output_seed, EResourceUsage::kWriteUAV);
             },
-            [vendor_input, depth, motion_vectors, vendor_output_written, camera, frame_data, use_fsr]
+            [vendor_input, depth, motion_vectors, vendor_output_written, frame_data, use_fsr]
             (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderingData&)
             {
                 Texture* color_texture = pass_graph.Resolve<Texture>(vendor_input);
@@ -142,7 +142,7 @@ namespace Ailu::Render
                     output_texture == nullptr)
                     return;
 
-                cmd->RecordNativeCallback([camera, frame_data, color_texture, depth_texture, motion_texture,
+                cmd->RecordNativeCallback([frame_data, color_texture, depth_texture, motion_texture,
                                            output_texture, use_fsr](RHICommandBuffer* native_command_buffer)
                 {
                     if (use_fsr)
@@ -152,7 +152,7 @@ namespace Ailu::Render
                     }
                     else
                     {
-                        StreamlineSR::Evaluate(*camera, frame_data, color_texture, depth_texture, motion_texture,
+                        StreamlineSR::Evaluate(frame_data, color_texture, depth_texture, motion_texture,
                                                output_texture, native_command_buffer);
                     }
                 });

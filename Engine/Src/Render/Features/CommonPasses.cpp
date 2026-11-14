@@ -38,19 +38,6 @@ namespace Ailu::Render
     namespace
     {
         const ShaderPropertyId kSurfelQueryEnabledPropertyId = Shader::PropertyID("_SurfelQueryEnabled");
-        const ShaderPropertyId kSurfelPoolPropertyId = Shader::PropertyID("_SurfelPool");
-        const ShaderPropertyId kSurfelLightingPropertyId = Shader::PropertyID("_SurfelLighting");
-        const ShaderPropertyId kSurfelStatePropertyId = Shader::PropertyID("_SurfelState");
-        const ShaderPropertyId kSurfelQueryGridCellsPropertyId = Shader::PropertyID("_SurfelQueryGridCells");
-        const ShaderPropertyId kSurfelQueryGridIndicesPropertyId = Shader::PropertyID("_SurfelQueryGridIndices");
-        const ShaderPropertyId kSurfelQueryDebugCountersPropertyId = Shader::PropertyID("_SurfelQueryDebugCounters");
-        const ShaderPropertyId kSurfelGridResolutionPropertyId = Shader::PropertyID("_SurfelGridResolution");
-        const ShaderPropertyId kSurfelCascadeCountPropertyId = Shader::PropertyID("_SurfelCascadeCount");
-        const ShaderPropertyId kSurfelMaxCountPropertyId = Shader::PropertyID("_SurfelMaxCount");
-        const ShaderPropertyId kSurfelBaseCellSizePropertyId = Shader::PropertyID("_SurfelBaseCellSize");
-        const ShaderPropertyId kSurfelTanHalfFovPropertyId = Shader::PropertyID("_SurfelTanHalfFov");
-        const ShaderPropertyId kSurfelTargetPixelRadiusPropertyId = Shader::PropertyID("_SurfelTargetPixelRadius");
-        const ShaderPropertyId kSurfelQueryDebugEnabledPropertyId = Shader::PropertyID("_SurfelQueryDebugEnabled");
 
         struct QueuedDrawItem
         {
@@ -986,19 +973,28 @@ namespace Ailu::Render
 
     void Ailu::Render::DeferredGeometryPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
+        // Same raster sample, depth test and alpha test as the GBuffer; zero means no supported surface.
+        TextureDesc identity_desc(rendering_data._width, rendering_data._height, ERenderTargetFormat::kRFloat);
+        identity_desc._format = EALGFormat::kALGFormatR32_UINT;
+        rendering_data._rg_handles._surface_primitive = graph.CreateResource(identity_desc, "_SurfacePrimitiveIdentity");
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
                           rendering_data._rg_handles._gbuffers[0] = builder.Write(rendering_data._rg_handles._gbuffers[0]);
                           rendering_data._rg_handles._gbuffers[1] = builder.Write(rendering_data._rg_handles._gbuffers[1]);
                           rendering_data._rg_handles._gbuffers[2] = builder.Write(rendering_data._rg_handles._gbuffers[2]);
                           rendering_data._rg_handles._gbuffers[3] = builder.Write(rendering_data._rg_handles._gbuffers[3]);
+                          rendering_data._rg_handles._surface_primitive = builder.Write(rendering_data._rg_handles._surface_primitive);
                           rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
                           if (rendering_data._rg_handles._environment_sh.IsValid())
                               builder.Read(rendering_data._rg_handles._environment_sh);
                       },
                       [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
                       {
-                          cmd->SetRenderTargets(rendering_data._rg_handles._gbuffers, rendering_data._rg_handles._depth_target);
+                          auto targets = rendering_data._rg_handles._gbuffers;
+                          targets.push_back(rendering_data._rg_handles._surface_primitive);
+                          cmd->SetRenderTarget(rendering_data._rg_handles._surface_primitive);
+                          cmd->ClearRenderTarget(Colors::kBlack);
+                          cmd->SetRenderTargets(targets, rendering_data._rg_handles._depth_target);
                         cmd->ClearRenderTarget(kZFar, 0u);
                         Vector<QueuedDrawItem> draw_items;
                         for (auto &it: *rendering_data._cull_results)
@@ -1073,7 +1069,7 @@ namespace Ailu::Render
     void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
         const bool use_shadow_maps = rendering_data._shadow_set != nullptr && rendering_data._shadow_set->_valid;
-        const bool use_surfel_query = _surfel_gi != nullptr && _surfel_gi->_ready_for_current_view &&
+        bool use_surfel_query = _surfel_gi != nullptr && _surfel_gi->_ready_for_current_view && !_surfel_gi->_lighting_reset_pending &&
                                       _surfel_gi->_is_active &&
                                       _surfel_gi->_has_active_component && _surfel_gi->_settings._enabled &&
                                       _surfel_gi->_settings._lighting_enabled &&
@@ -1083,21 +1079,8 @@ namespace Ailu::Render
                                       _surfel_gi->_query_grid_cells != nullptr &&
                                       _surfel_gi->_query_grid_indices != nullptr &&
                                       _surfel_gi->_query_debug_counters != nullptr;
-        RDG::RGHandle surfel_pool;
-        RDG::RGHandle surfel_lighting;
-        RDG::RGHandle surfel_state;
-        RDG::RGHandle surfel_query_grid_cells;
-        RDG::RGHandle surfel_query_grid_indices;
-        RDG::RGHandle surfel_query_debug_counters;
-        if (use_surfel_query)
-        {
-            surfel_pool = graph.Import(_surfel_gi->_surfel_pool.get());
-            surfel_lighting = graph.Import(_surfel_gi->_surfel_lighting.get());
-            surfel_state = graph.Import(_surfel_gi->_surfel_state.get());
-            surfel_query_grid_cells = graph.Import(_surfel_gi->_query_grid_cells.get());
-            surfel_query_grid_indices = graph.Import(_surfel_gi->_query_grid_indices.get());
-            surfel_query_debug_counters = graph.Import(_surfel_gi->_query_debug_counters.get());
-        }
+        const auto visible_irradiance = use_surfel_query ? _surfel_gi->RecordGather(graph, rendering_data) : RDG::RGHandle{};
+        use_surfel_query = use_surfel_query && visible_irradiance.IsValid();
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
                           builder.Read(rendering_data._rg_handles._gbuffers[0]);
@@ -1124,19 +1107,10 @@ namespace Ailu::Render
                               builder.Read(rendering_data._ddgi_lighting._distance_atlas_handle);
                           if (rendering_data._ddgi_lighting._probe_data_handle.IsValid())
                               builder.Read(rendering_data._ddgi_lighting._probe_data_handle);
-                          if (use_surfel_query)
-                          {
-                              builder.Read(surfel_pool, EResourceUsage::kReadSRV);
-                              builder.Read(surfel_lighting, EResourceUsage::kReadSRV);
-                              builder.Read(surfel_state, EResourceUsage::kReadSRV);
-                              builder.Read(surfel_query_grid_cells, EResourceUsage::kReadSRV);
-                              builder.Read(surfel_query_grid_indices, EResourceUsage::kReadSRV);
-                              builder.Read(surfel_query_debug_counters, EResourceUsage::kWriteUAV);
-                          }
+                          if (use_surfel_query) builder.Read(visible_irradiance);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                       },
-                          [this, use_surfel_query, surfel_pool, surfel_lighting, surfel_state,
-                           surfel_query_grid_cells, surfel_query_grid_indices, surfel_query_debug_counters](RDG::RenderGraph &graph,
+                          [this, use_surfel_query, visible_irradiance](RDG::RenderGraph &graph,
                                                                                  CommandBuffer *cmd,
                                                                                  const RenderingData &data)
                       {
@@ -1180,36 +1154,8 @@ namespace Ailu::Render
                                 ? graph.Resolve<GPUBuffer>(data._ddgi_lighting._probe_data_handle) : nullptr;
                             _p_lighting_material->SetBuffer("_DDGI_ProbeData", ddgi_probe_data);
                             _p_lighting_material->SetInt(kSurfelQueryEnabledPropertyId, use_surfel_query ? 1 : 0);
-                            if (use_surfel_query)
-                            {
-                                _p_lighting_material->SetBuffer(kSurfelPoolPropertyId, graph.Resolve<GPUBuffer>(surfel_pool));
-                                _p_lighting_material->SetBuffer(kSurfelLightingPropertyId,
-                                                               graph.Resolve<GPUBuffer>(surfel_lighting));
-                                _p_lighting_material->SetBuffer(kSurfelStatePropertyId, graph.Resolve<GPUBuffer>(surfel_state));
-                                _p_lighting_material->SetBuffer(kSurfelQueryGridCellsPropertyId,
-                                                               graph.Resolve<GPUBuffer>(surfel_query_grid_cells));
-                                _p_lighting_material->SetBuffer(kSurfelQueryGridIndicesPropertyId,
-                                                               graph.Resolve<GPUBuffer>(surfel_query_grid_indices));
-                                _p_lighting_material->SetBuffer(kSurfelQueryDebugCountersPropertyId,
-                                                               graph.Resolve<GPUBuffer>(surfel_query_debug_counters));
-                                _p_lighting_material->SetInt(kSurfelGridResolutionPropertyId,
-                                    static_cast<i32>(_surfel_gi->_resource_grid_resolution));
-                                _p_lighting_material->SetInt(kSurfelCascadeCountPropertyId,
-                                    static_cast<i32>(_surfel_gi->_resource_cascade_count));
-                                _p_lighting_material->SetInt(kSurfelMaxCountPropertyId,
-                                    static_cast<i32>(_surfel_gi->_resource_max_surfel_count));
-                                _p_lighting_material->SetFloat(kSurfelBaseCellSizePropertyId,
-                                                               _surfel_gi->_settings._base_cell_size);
-                                _p_lighting_material->SetFloat(kSurfelTanHalfFovPropertyId,
-                                    std::tan(data._camera->FovH() * 3.14159265358979323846f / 360.0f));
-                                _p_lighting_material->SetFloat(kSurfelTargetPixelRadiusPropertyId,
-                                                               _surfel_gi->_settings._target_pixel_radius);
-                                _p_lighting_material->SetInt(
-                                    kSurfelQueryDebugEnabledPropertyId,
-                                    (_surfel_gi->_settings._debug_draw_surfels ||
-                                     _surfel_gi->_settings._debug_coverage || _surfel_gi->_settings._debug_draw_tile_grid)
-                                        ? 1 : 0);
-                            }
+                            _p_lighting_material->SetTexture("_SurfelIrradianceTexture",
+                                use_surfel_query ? graph.Resolve<Texture>(visible_irradiance) : Texture::s_p_default_black);
                             cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
                             cmd->SetRenderTarget(data._rg_handles._color_target);
                             cmd->DrawFullScreenQuad(_p_lighting_material.get());
@@ -1232,43 +1178,8 @@ namespace Ailu::Render
         BindDDGILighting(_p_lighting_material.get(), rendering_data,
                          rendering_data._ddgi_lighting._irradiance_atlas_texture.get(),
                          rendering_data._ddgi_lighting._distance_atlas_texture.get());
-        const bool use_surfel_query = _surfel_gi != nullptr && _surfel_gi->_ready_for_current_view &&
-                                      _surfel_gi->_is_active &&
-                                      _surfel_gi->_has_active_component && _surfel_gi->_settings._enabled &&
-                                      _surfel_gi->_settings._lighting_enabled &&
-                                      _surfel_gi->_surfel_pool != nullptr &&
-                                      _surfel_gi->_surfel_lighting != nullptr &&
-                                      _surfel_gi->_surfel_state != nullptr &&
-                                      _surfel_gi->_query_grid_cells != nullptr &&
-                                      _surfel_gi->_query_grid_indices != nullptr &&
-                                      _surfel_gi->_query_debug_counters != nullptr;
-        _p_lighting_material->SetInt(kSurfelQueryEnabledPropertyId, use_surfel_query ? 1 : 0);
-        if (use_surfel_query)
-        {
-            _p_lighting_material->SetBuffer(kSurfelPoolPropertyId, _surfel_gi->_surfel_pool.get());
-            _p_lighting_material->SetBuffer(kSurfelLightingPropertyId, _surfel_gi->_surfel_lighting.get());
-            _p_lighting_material->SetBuffer(kSurfelStatePropertyId, _surfel_gi->_surfel_state.get());
-            _p_lighting_material->SetBuffer(kSurfelQueryGridCellsPropertyId, _surfel_gi->_query_grid_cells.get());
-            _p_lighting_material->SetBuffer(kSurfelQueryGridIndicesPropertyId, _surfel_gi->_query_grid_indices.get());
-            _p_lighting_material->SetBuffer(kSurfelQueryDebugCountersPropertyId,
-                                            _surfel_gi->_query_debug_counters.get());
-            _p_lighting_material->SetInt(kSurfelGridResolutionPropertyId,
-                static_cast<i32>(_surfel_gi->_resource_grid_resolution));
-            _p_lighting_material->SetInt(kSurfelCascadeCountPropertyId,
-                static_cast<i32>(_surfel_gi->_resource_cascade_count));
-            _p_lighting_material->SetInt(kSurfelMaxCountPropertyId,
-                                         static_cast<i32>(_surfel_gi->_resource_max_surfel_count));
-            _p_lighting_material->SetFloat(kSurfelBaseCellSizePropertyId, _surfel_gi->_settings._base_cell_size);
-            _p_lighting_material->SetFloat(kSurfelTanHalfFovPropertyId,
-                                           std::tan(rendering_data._camera->FovH() *
-                                                    3.14159265358979323846f / 360.0f));
-            _p_lighting_material->SetFloat(kSurfelTargetPixelRadiusPropertyId,
-                                           _surfel_gi->_settings._target_pixel_radius);
-            _p_lighting_material->SetInt(kSurfelQueryDebugEnabledPropertyId,
-                                         (_surfel_gi->_settings._debug_draw_surfels ||
-                                          _surfel_gi->_settings._debug_coverage ||
-                                          _surfel_gi->_settings._debug_draw_tile_grid) ? 1 : 0);
-        }
+        _p_lighting_material->SetInt(kSurfelQueryEnabledPropertyId, 0);
+        _p_lighting_material->SetTexture("_SurfelIrradianceTexture", Texture::s_p_default_black);
         auto cmd = CommandBufferPool::Get("DeferredLightingPass");
         {
             PROFILE_BLOCK_GPU(cmd.get(), _name)

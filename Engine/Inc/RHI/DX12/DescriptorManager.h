@@ -14,6 +14,7 @@
 #include "RHI/DX12/DescriptorLifetime.h"
 #include "RHI/DX12/D3DResource.h"
 #include "RHI/DX12/D3DSampler.h"
+#include "RHI/DX12/D3DNullBuffer.h"
 #include "RHI/Types/Binding.h"
 #include <memory>
 /*
@@ -465,6 +466,7 @@ namespace Ailu::RHI::DX12
 		/// @param alloc 
 		/// @return 
         D3D12_GPU_DESCRIPTOR_HANDLE GetBindGpuHandle(const GPUVisibleDescriptorAllocation &alloc, D3DCommandBuffer *cmd);
+        void BindNullBufferForDraw(D3DCommandBuffer *cmd, u16 slot, ENullBufferType type, bool storage);
         D3D12_GPU_DESCRIPTOR_HANDLE GetImguiHandle(const GPUVisibleDescriptorAllocation &alloc, const D3DResource &resource);
         GPUVisibleDescriptorAllocator &GpuAllocator() { return *_gpu_alloc; }
 		/// @brief 将传入的描述符分配对象拷贝到绑定堆并返回其在绑定堆中的cpu和gpu句柄
@@ -499,6 +501,8 @@ namespace Ailu::RHI::DX12
 		}
 	private:
         std::unique_ptr<D3DSamplerCache> _sampler_cache;
+        std::mutex _null_buffer_mutex;
+        std::array<GPUVisibleDescriptorAllocation, static_cast<size_t>(ENullBufferType::kCount) * 2u> _null_buffer_descriptors;
 		GPUVisibleDescriptorAllocator* _gpu_alloc;
 		CPUVisibleDescriptorAllocator* _cpu_alloc;
 	};

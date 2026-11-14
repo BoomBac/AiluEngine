@@ -47,6 +47,7 @@
 #include "UI/Menu.h"
 #include "UI/Widget.h"
 #include "Widgets/FrameDebuggerWindow.h"
+#include "Widgets/RenderGraphTextureWindow.h"
 #include "Widgets/OutputWindow.h"
 #include "Widgets/TerminalWindow.h"
 #include "Widgets/EditorPreferencesWindow.h"
@@ -1984,6 +1985,12 @@ namespace Ailu
                         DockManager::Get().AddDock(MakeRef<EditorPreferencesWindow>());
                 }});
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
+                window_entries.push_back({"Render Graph Textures", []()
+                {
+                    if (!DockManager::Get().ActivateDock("Ailu.RenderGraphTextureWindow") &&
+                        !DockManager::Get().HasDock("Ailu.RenderGraphTextureWindow"))
+                        DockManager::Get().AddDock(MakeRef<RenderGraphTextureWindow>());
+                }});
                 window_entries.push_back({"Common Debug", [this]()
                 {
                     _show_common_debug_window = !_show_common_debug_window;

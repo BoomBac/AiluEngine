@@ -26,6 +26,11 @@ namespace Ailu::Render
         return _auto_exposure.GetPreviousPreExposureTexture(camera);
     }
 
+    RenderTexture *PostprocessStack::GetSunVisibilityTexture(const Camera &camera) const
+    {
+        return _sun_visibility.GetOutput(camera);
+    }
+
     void PostprocessStack::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
         const PostprocessSettings &settings = rendering_data._postprocess_settings;
@@ -62,6 +67,10 @@ namespace Ailu::Render
             if (settings._depth_of_field._enabled)
                 color = _depth_of_field.Record(graph, color, rendering_data._rg_handles._depth_tex, *camera,
                                                settings._depth_of_field);
+            _sun_visibility.Record(graph, rendering_data);
+            if (settings._lens_flare._enabled)
+                color = _lens_flare.Record(graph, color, _sun_visibility.GetOutput(), rendering_data,
+                                           settings._lens_flare);
         }
         if (settings._bloom._enabled)
             color = _bloom.Record(graph, color, rendering_data, settings._bloom);

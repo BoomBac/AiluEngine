@@ -10,6 +10,7 @@
 #include "Render/Shader.h"
 #include "Render/PsoCompiler.h"
 #include "Render/ShaderArtifact.h"
+#include "RHI/DX12/D3DNullBuffer.h"
 
 
 using Microsoft::WRL::ComPtr;
@@ -351,6 +352,7 @@ namespace Ailu::RHI::DX12
         DepthStencilState _depth_stencil_state;
         ETopology _topology = ETopology::kTriangle;
         Render::ShaderReflectionResourceMap _bindings;
+        std::unordered_map<String, ENullBufferType> _null_buffer_types;
         std::set<String> _keywords;
         String _pass_name;
     };
@@ -425,6 +427,7 @@ namespace Ailu::RHI::DX12
             std::function<void()> _capture_recipe;
             std::shared_ptr<std::once_flag> _recipe_once = std::make_shared<std::once_flag>();
             Vector<u8> _root_signature_blob;
+            Render::PsoKey _artifact_fingerprint{};
             bool _has_bindless_texture2d = false;
             bool _has_bindless_buffer = false;
             bool _has_bindless_rw_texture2d = false;

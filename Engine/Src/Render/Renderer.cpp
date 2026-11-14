@@ -25,6 +25,7 @@
 #include "Render/RenderingData.h"
 #include "Render/CommandBuffer.h"
 #include "Render/FrameResource.h"
+#include "RHI/Device.h"
 #include "Animation/AnimationSystem.h"
 #include "Animation/SkinningSystem.h"
 #include "Framework/Common/JobSystem.h"
@@ -770,7 +771,7 @@ namespace Ailu::Render
                             chunk._primitives.emplace_back(ScenePrimitive{static_cast<u32>(chunk._primitives.size()),
                                 static_cast<u32>(entity), mesh, material, vertex_buffer, index_buffer,
                                 0u,
-                                renderable._transformed_aabbs[submesh_index + 1u], submesh_index, static_cast<u16>(data._flags)});
+                                renderable._transformed_aabbs[submesh_index + 1u], submesh_index, static_cast<u16>(data._flags), entity});
                             chunk._primitive_data.emplace_back(data);
                         }
                     }
@@ -1372,6 +1373,179 @@ namespace Ailu::Render
     {
         return _target_tex;
     }
+
+    Vector<RDG::RenderGraphDebugSnapshot> Renderer::GetRenderGraphDebugSnapshots() const
+    {
+        return _rd_graph->GetDebugSnapshots();
+    }
+
+    void Renderer::SetDebugTexturePreviewRequest(u64 camera_runtime_id, String resource_name,
+                                                 u32 pass_record_index, String pass_name, u32 pass_ordinal,
+                                                 u32 access_index, bool is_output)
+    {
+        std::lock_guard lock(_debug_texture_preview_mutex);
+        if (_debug_texture_preview_camera_id != camera_runtime_id || _debug_texture_preview_resource_name != resource_name)
+        {
+            ++_debug_texture_preview_request_generation;
+            _debug_texture_preview_texture = nullptr;
+            _debug_texture_preview_valid = false;
+        }
+        if (_debug_texture_preview_pass_record_index != pass_record_index ||
+            _debug_texture_preview_pass_name != pass_name || _debug_texture_preview_pass_ordinal != pass_ordinal ||
+            _debug_texture_preview_access_index != access_index || _debug_texture_preview_is_output != is_output)
+        {
+            ++_debug_texture_preview_request_generation;
+            _debug_texture_preview_texture = nullptr;
+            _debug_texture_preview_valid = false;
+        }
+        _debug_texture_preview_camera_id = camera_runtime_id;
+        _debug_texture_preview_resource_name = std::move(resource_name);
+        _debug_texture_preview_pass_record_index = pass_record_index;
+        _debug_texture_preview_pass_name = std::move(pass_name);
+        _debug_texture_preview_pass_ordinal = pass_ordinal;
+        _debug_texture_preview_access_index = access_index;
+        _debug_texture_preview_is_output = is_output;
+        if (_debug_texture_preview_resource_name.empty())
+        {
+            _debug_texture_preview_texture = nullptr;
+            _debug_texture_preview_valid = false;
+        }
+    }
+
+    Ref<RenderTexture> Renderer::GetDebugTexturePreview() const
+    {
+        std::lock_guard lock(_debug_texture_preview_mutex);
+        return _debug_texture_preview_valid ? _debug_texture_preview_texture : Ref<RenderTexture>{};
+    }
+
+    void Renderer::AppendDebugTexturePreviewPass(const Camera &cam)
+    {
+        u64 camera_runtime_id = 0u;
+        u64 request_generation = 0u;
+        String resource_name;
+        u32 pass_record_index = ~0u;
+        String pass_name;
+        u32 pass_ordinal = 0u;
+        u32 access_index = 0u;
+        bool is_output = false;
+        {
+            std::lock_guard lock(_debug_texture_preview_mutex);
+            request_generation = _debug_texture_preview_request_generation;
+            camera_runtime_id = _debug_texture_preview_camera_id;
+            resource_name = _debug_texture_preview_resource_name;
+            pass_record_index = _debug_texture_preview_pass_record_index;
+            pass_name = _debug_texture_preview_pass_name;
+            pass_ordinal = _debug_texture_preview_pass_ordinal;
+            access_index = _debug_texture_preview_access_index;
+            is_output = _debug_texture_preview_is_output;
+        }
+        if (resource_name.empty() || camera_runtime_id != cam.RuntimeId())
+            return;
+
+        RDG::RGHandle source_handle{};
+        if (!_rd_graph->GetUniqueTextureHandle(resource_name, source_handle))
+            return;
+        auto *source = _rd_graph->Resolve<Texture>(source_handle);
+        if (source == nullptr)
+            return;
+        Material *blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+        if (blit_material == nullptr)
+            return;
+
+        const RHI::TextureDesc source_desc = source->GetPhysicalTextureDesc();
+        if (source_desc._dimension != RHI::ETextureDimension::k2D || source_desc._sample_count != 1u ||
+            source_desc._array_layers != 1u ||
+            (source_desc._format != RHI::EPixelFormat::kRGBA8Unorm &&
+             source_desc._format != RHI::EPixelFormat::kRGBA16Float) ||
+            !RHI::HasAnyFlags(source_desc._usage, RHI::ETextureUsage::kSampled) ||
+            source_desc._extent._width > 0xFFFFu || source_desc._extent._height > 0xFFFFu)
+            return;
+
+        RHI::FormatCapabilities source_caps;
+        RHI::FormatCapabilities preview_caps;
+        if (_p_context->Device().QueryFormat(source_desc._format, RHI::ETextureDimension::k2D,
+                                             RHI::EFormatAspect::kColor, source_caps) != RHI::EFormatStatus::kSuccess ||
+            !source_caps._sampled ||
+            _p_context->Device().QueryFormat(source_desc._format, RHI::ETextureDimension::k2D,
+                                             RHI::EFormatAspect::kColor, preview_caps) != RHI::EFormatStatus::kSuccess ||
+            !preview_caps._color_attachment)
+            return;
+
+        const ERenderTargetFormat preview_format = source_desc._format == RHI::EPixelFormat::kRGBA16Float
+            ? ERenderTargetFormat::kRGBAHalf : ERenderTargetFormat::kDefault;
+        TextureDesc preview_desc(static_cast<u16>(source_desc._extent._width),
+                                 static_cast<u16>(source_desc._extent._height), preview_format);
+        preview_desc._is_linear = true;
+        preview_desc._is_readable = true;
+        Ref<RenderTexture> preview;
+        {
+            std::lock_guard lock(_debug_texture_preview_mutex);
+            preview = _debug_texture_preview_texture;
+        }
+        const auto current_desc = preview != nullptr ? preview->GetPhysicalTextureDesc() : RHI::TextureDesc{};
+        if (preview == nullptr || current_desc._extent._width != source_desc._extent._width ||
+            current_desc._extent._height != source_desc._extent._height || current_desc._format != source_desc._format)
+        {
+            auto resized_preview = RenderTexture::Create(preview_desc, "RenderGraphTextureDebuggerPreview");
+            std::lock_guard lock(_debug_texture_preview_mutex);
+            if (_debug_texture_preview_request_generation != request_generation)
+                return;
+            _debug_texture_preview_texture = std::move(resized_preview);
+            preview = _debug_texture_preview_texture;
+        }
+        if (preview == nullptr)
+            return;
+
+        if (pass_record_index != ~0u)
+        {
+            const auto request_is_current = [this, request_generation]
+            {
+                std::lock_guard lock(_debug_texture_preview_mutex);
+                return _debug_texture_preview_request_generation == request_generation;
+            };
+            const bool added = _rd_graph->AddBoundaryPreviewPass(pass_record_index, pass_name, access_index,
+                is_output, resource_name, preview.get(), blit_material, request_is_current);
+            std::lock_guard lock(_debug_texture_preview_mutex);
+            if (_debug_texture_preview_request_generation == request_generation)
+                _debug_texture_preview_valid = added;
+            return;
+        }
+
+        const RDG::RGHandle preview_target_handle = _rd_graph->Import(preview.get());
+        _rd_graph->AddPass("RenderGraphTextureDebuggerPreview", RDG::PassDesc(),
+            [source_handle, preview_target_handle](RDG::RenderGraphBuilder &builder)
+            {
+                builder.Read(source_handle, EResourceUsage::kReadSRV);
+                (void)builder.Write(preview_target_handle, EResourceUsage::kWriteRTV);
+            },
+            [this, source_handle, preview_target_handle, blit_material, preview, request_generation]
+            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+            {
+                if (preview == nullptr)
+                    return;
+                {
+                    std::lock_guard lock(_debug_texture_preview_mutex);
+                    if (_debug_texture_preview_request_generation != request_generation)
+                        return;
+                }
+                auto *source_texture = graph.Resolve<Texture>(source_handle);
+                auto *target_texture = graph.Resolve<RenderTexture>(preview_target_handle);
+                if (source_texture == nullptr || target_texture == nullptr)
+                    return;
+                cmd->Blit(source_texture, target_texture, blit_material);
+            });
+        {
+            std::lock_guard lock(_debug_texture_preview_mutex);
+            if (_debug_texture_preview_request_generation == request_generation)
+                _debug_texture_preview_valid = true;
+        }
+    }
+
+    RenderTexture *Renderer::GetSunVisibilityTexture(const Camera &camera) const
+    {
+        return _postprocess_stack != nullptr ? _postprocess_stack->GetSunVisibilityTexture(camera) : nullptr;
+    }
+
     void Renderer::DoRender(const Camera &cam, const Scene &s, const RenderRequest &request,
                             const ShadowSet *shadow_set, bool render_shadow_maps,
                             RenderTexture *output_target, i32 output_view_index)
@@ -1420,6 +1594,7 @@ namespace Ailu::Render
                 }, [](RDG::RenderGraph &, CommandBuffer *, const RenderingData &) {});
                 _target_tex = final_target;
             }
+            AppendDebugTexturePreviewPass(cam);
             _rd_graph->Execute(*_p_context,_rendering_data);
         }
         else

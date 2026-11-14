@@ -1024,6 +1024,51 @@ namespace Ailu::RHI::DX12
             throw std::runtime_error("Cannot publish incomplete graphics Shader snapshot");
         // Hydration also rebases cbuffer member links into the snapshot's own map.
         HydrateBindingMap(artifact._bindings, snapshot->_bindings);
+        const bool has_buffers = std::any_of(snapshot->_bindings.begin(), snapshot->_bindings.end(), [](const auto &entry)
+        {
+            return entry.second._res_type == EBindResDescType::kBuffer || entry.second._res_type == EBindResDescType::kRWBuffer;
+        });
+        if (has_buffers)
+        {
+            ComPtr<IDxcUtils> utils;
+            ThrowIfFailed(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&utils)));
+            const auto append_null_buffer_types = [&](ID3DBlob *bytecode)
+            {
+                if (bytecode == nullptr) return;
+                const DxcBuffer data{bytecode->GetBufferPointer(), bytecode->GetBufferSize(), 0u};
+                ComPtr<ID3D12ShaderReflection> reflection;
+                if (FAILED(utils->CreateReflection(&data, IID_PPV_ARGS(&reflection)))) return;
+                D3D12_SHADER_DESC desc{};
+                ThrowIfFailed(reflection->GetDesc(&desc));
+                for (u32 index = 0u; index < desc.BoundResources; ++index)
+                {
+                    D3D12_SHADER_INPUT_BIND_DESC binding{};
+                    ThrowIfFailed(reflection->GetResourceBindingDesc(index, &binding));
+                    if (binding.BindCount != 1u) continue;
+                    ENullBufferType type = ENullBufferType::kUnsupported;
+                    switch (binding.Type)
+                    {
+                    case D3D_SIT_STRUCTURED: case D3D_SIT_UAV_RWSTRUCTURED: case D3D_SIT_UAV_APPEND_STRUCTURED:
+                    case D3D_SIT_UAV_CONSUME_STRUCTURED: case D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER:
+                        type = ENullBufferType::kStructured; break;
+                    case D3D_SIT_BYTEADDRESS: case D3D_SIT_UAV_RWBYTEADDRESS:
+                        type = ENullBufferType::kRaw; break;
+                    case D3D_SIT_TEXTURE: case D3D_SIT_UAV_RWTYPED:
+                        if (binding.Dimension != D3D_SRV_DIMENSION_BUFFER) break;
+                        if (binding.ReturnType == D3D_RETURN_TYPE_UINT) type = ENullBufferType::kUint;
+                        else if (binding.ReturnType == D3D_RETURN_TYPE_SINT) type = ENullBufferType::kSint;
+                        else if (binding.ReturnType == D3D_RETURN_TYPE_FLOAT || binding.ReturnType == D3D_RETURN_TYPE_UNORM ||
+                                 binding.ReturnType == D3D_RETURN_TYPE_SNORM) type = ENullBufferType::kFloat;
+                        break;
+                    default: break;
+                    }
+                    if (type != ENullBufferType::kUnsupported) snapshot->_null_buffer_types.insert_or_assign(binding.Name, type);
+                }
+            };
+            append_null_buffer_types(snapshot->_vertex_shader.Get());
+            append_null_buffer_types(snapshot->_pixel_shader.Get());
+            append_null_buffer_types(snapshot->_geometry_shader.Get());
+        }
         snapshot->_keywords = variant._active_keywords;
         snapshot->_vertex_layout = variant._pipeline_input_layout;
         snapshot->_blend_state = pass._pipeline_blend_state;
@@ -1313,10 +1358,7 @@ namespace Ailu::RHI::DX12
         if (variant == _elements[kernel_index]._variants.end() || variant->second._p_blob == nullptr ||
             variant->second._root_signature_blob.empty())
             return false;
-        const auto *bytecode = static_cast<const u8 *>(variant->second._p_blob->GetBufferPointer());
-        fingerprint = HashComputeArtifactIdentity(variant->second._root_signature_blob,
-                                                   {bytecode, variant->second._p_blob->GetBufferSize()},
-                                                   _kernels[kernel_index]._thread_num);
+        fingerprint = variant->second._artifact_fingerprint;
         return true;
     }
 
@@ -1679,16 +1721,23 @@ namespace Ailu::RHI::DX12
                 if (compile_succeed && tmp_reflection != nullptr)
                 {
                     cur_variant._all_dep_file_pathes = Render::NormalizeShaderDependencyPaths(dependency_files);
-                    _elements[kernel_index]._variants[variant_hash] = D3DVariantElement();
-                    _elements[kernel_index]._variants[variant_hash]._p_blob = tmp_blob;
-                    LoadReflectionInfo(tmp_reflection.Get(), kernel_index, variant_hash);
-                    LoadAdditionalShaderReflection(_src_file_path, kernel_index, variant_hash);
                     Render::ComputeShaderVariantArtifact new_artifact;
-                    GenerateInternalPSO(kernel_index, variant_hash, &new_artifact._root_signature_blob);
-                    _elements[kernel_index]._variants[variant_hash]._root_signature_blob = new_artifact._root_signature_blob;
-                    cur_variant._binding_layout = Render::BuildShaderBindingLayout(
-                        cur_variant._bind_res_infos, static_cast<u32>(variant_hash));
-                    BuildComputeArtifact(kernel_index, variant_hash, key, new_artifact);
+                    {
+                        // Publish the blob, signature and cached identity together; failed compilation leaves the old variant intact.
+                        std::lock_guard lock(_ele_lock);
+                        _elements[kernel_index]._variants[variant_hash] = D3DVariantElement();
+                        _elements[kernel_index]._variants[variant_hash]._p_blob = tmp_blob;
+                        LoadReflectionInfo(tmp_reflection.Get(), kernel_index, variant_hash);
+                        LoadAdditionalShaderReflection(_src_file_path, kernel_index, variant_hash);
+                        GenerateInternalPSO(kernel_index, variant_hash, &new_artifact._root_signature_blob);
+                        _elements[kernel_index]._variants[variant_hash]._root_signature_blob = new_artifact._root_signature_blob;
+                        _elements[kernel_index]._variants[variant_hash]._artifact_fingerprint = HashComputeArtifactIdentity(
+                            new_artifact._root_signature_blob, {static_cast<const u8 *>(tmp_blob->GetBufferPointer()), tmp_blob->GetBufferSize()},
+                            _kernels[kernel_index]._thread_num);
+                        cur_variant._binding_layout = Render::BuildShaderBindingLayout(
+                            cur_variant._bind_res_infos, static_cast<u32>(variant_hash));
+                        BuildComputeArtifact(kernel_index, variant_hash, key, new_artifact);
+                    }
                     artifact_cache.Store(key, new_artifact);
                     if (_cooked != nullptr && !ExportCookedArtifact(key, new_artifact, *_cooked))
                         throw std::runtime_error("SHADER_COOK_SERIALIZE_FAILED");
@@ -1716,6 +1765,7 @@ namespace Ailu::RHI::DX12
     {
         if (artifact._compute_shader._byte_code.empty() || artifact._root_signature_blob.empty())
             return false;
+        std::lock_guard lock(_ele_lock);
         auto &kernel_variant = _kernels[kernel_index]._variants[variant_hash];
         auto &d3d_variant = _elements[kernel_index]._variants[variant_hash];
         ShaderReflectionResourceMap hydrated_bindings;
@@ -1729,6 +1779,8 @@ namespace Ailu::RHI::DX12
             return false;
         kernel_variant._bind_res_infos.swap(hydrated_bindings);
         _kernels[kernel_index]._thread_num = artifact._thread_group_size;
+        d3d_variant._artifact_fingerprint = HashComputeArtifactIdentity(
+            artifact._root_signature_blob, artifact._compute_shader._byte_code, artifact._thread_group_size);
         kernel_variant._binding_layout = Render::BuildShaderBindingLayout(
             kernel_variant._bind_res_infos, static_cast<u32>(variant_hash));
         kernel_variant._temp_bind_res_infos.clear();

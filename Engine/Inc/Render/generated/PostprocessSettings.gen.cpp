@@ -524,6 +524,475 @@ return Ailu::Render::DepthOfFieldSettings::StaticType();
 return Ailu::Render::DepthOfFieldSettings::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_DepthOfFieldSettings(&Ailu::Render::DepthOfFieldSettings::StaticType, "Ailu::Render::DepthOfFieldSettings");
+const Ailu::Type* Ailu::Render::Z_Construct_LensFlareElementSettings_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "LensFlareElementSettings";
+initializer._size = sizeof(Ailu::Render::LensFlareElementSettings);
+initializer._full_name = "Ailu::Render::LensFlareElementSettings";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::Render";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::Render::LensFlareElementSettings* {return new Ailu::Render::LensFlareElementSettings;};
+Meta meta_type;
+meta_type.Set("Category","");
+meta_type.Set("IsColor",false);
+meta_type.Set("IsRange",false);
+meta_type.Set("IsFloatRange",true);
+meta_type.Set("RangeMin",(f32)0);
+meta_type.Set("RangeMax",(f32)1);
+MemberBuilder builder_type;
+builder_type._name = "_type";
+builder_type._type_name = "Ailu::Render::ELensFlareElementType";
+builder_type._offset = offsetof(LensFlareElementSettings,_type);
+builder_type._is_const = false;
+builder_type._is_static = false;
+builder_type._is_public = false;
+builder_type._is_pointer = false;
+builder_type._is_ref = false;
+builder_type._is_template = false;
+builder_type._meta = meta_type;
+builder_type._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<ELensFlareElementType>);
+builder_type._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<ELensFlareElementType>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_type));
+Meta meta_position_factor;
+meta_position_factor.Set("Category","");
+meta_position_factor.Set("IsColor",false);
+meta_position_factor.Set("IsRange",false);
+meta_position_factor.Set("IsFloatRange",true);
+meta_position_factor.Set("RangeMin",(f32)0);
+meta_position_factor.Set("RangeMax",(f32)1);
+MemberBuilder builder_position_factor;
+builder_position_factor._name = "_position_factor";
+builder_position_factor._type_name = "f32";
+builder_position_factor._offset = offsetof(LensFlareElementSettings,_position_factor);
+builder_position_factor._is_const = false;
+builder_position_factor._is_static = false;
+builder_position_factor._is_public = false;
+builder_position_factor._is_pointer = false;
+builder_position_factor._is_ref = false;
+builder_position_factor._is_template = false;
+builder_position_factor._meta = meta_position_factor;
+builder_position_factor._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_position_factor._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_position_factor));
+Meta meta_radius;
+meta_radius.Set("Category","");
+meta_radius.Set("IsColor",false);
+meta_radius.Set("IsRange",false);
+meta_radius.Set("IsFloatRange",true);
+meta_radius.Set("RangeMin",(f32)0);
+meta_radius.Set("RangeMax",(f32)1);
+MemberBuilder builder_radius;
+builder_radius._name = "_radius";
+builder_radius._type_name = "f32";
+builder_radius._offset = offsetof(LensFlareElementSettings,_radius);
+builder_radius._is_const = false;
+builder_radius._is_static = false;
+builder_radius._is_public = false;
+builder_radius._is_pointer = false;
+builder_radius._is_ref = false;
+builder_radius._is_template = false;
+builder_radius._meta = meta_radius;
+builder_radius._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_radius._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_radius));
+Meta meta_ring_radius;
+meta_ring_radius.Set("Category","");
+meta_ring_radius.Set("IsColor",false);
+meta_ring_radius.Set("IsRange",false);
+meta_ring_radius.Set("IsFloatRange",true);
+meta_ring_radius.Set("RangeMin",(f32)0);
+meta_ring_radius.Set("RangeMax",(f32)1);
+MemberBuilder builder_ring_radius;
+builder_ring_radius._name = "_ring_radius";
+builder_ring_radius._type_name = "f32";
+builder_ring_radius._offset = offsetof(LensFlareElementSettings,_ring_radius);
+builder_ring_radius._is_const = false;
+builder_ring_radius._is_static = false;
+builder_ring_radius._is_public = false;
+builder_ring_radius._is_pointer = false;
+builder_ring_radius._is_ref = false;
+builder_ring_radius._is_template = false;
+builder_ring_radius._meta = meta_ring_radius;
+builder_ring_radius._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_ring_radius._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_ring_radius));
+Meta meta_edge_width;
+meta_edge_width.Set("Category","");
+meta_edge_width.Set("IsColor",false);
+meta_edge_width.Set("IsRange",false);
+meta_edge_width.Set("IsFloatRange",true);
+meta_edge_width.Set("RangeMin",(f32)0);
+meta_edge_width.Set("RangeMax",(f32)1);
+MemberBuilder builder_edge_width;
+builder_edge_width._name = "_edge_width";
+builder_edge_width._type_name = "f32";
+builder_edge_width._offset = offsetof(LensFlareElementSettings,_edge_width);
+builder_edge_width._is_const = false;
+builder_edge_width._is_static = false;
+builder_edge_width._is_public = false;
+builder_edge_width._is_pointer = false;
+builder_edge_width._is_ref = false;
+builder_edge_width._is_template = false;
+builder_edge_width._meta = meta_edge_width;
+builder_edge_width._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_edge_width._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_edge_width));
+Meta meta_intensity;
+meta_intensity.Set("Category","");
+meta_intensity.Set("IsColor",false);
+meta_intensity.Set("IsRange",false);
+meta_intensity.Set("IsFloatRange",true);
+meta_intensity.Set("RangeMin",(f32)0);
+meta_intensity.Set("RangeMax",(f32)1);
+MemberBuilder builder_intensity;
+builder_intensity._name = "_intensity";
+builder_intensity._type_name = "f32";
+builder_intensity._offset = offsetof(LensFlareElementSettings,_intensity);
+builder_intensity._is_const = false;
+builder_intensity._is_static = false;
+builder_intensity._is_public = false;
+builder_intensity._is_pointer = false;
+builder_intensity._is_ref = false;
+builder_intensity._is_template = false;
+builder_intensity._meta = meta_intensity;
+builder_intensity._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_intensity._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_intensity));
+Meta meta_chromatic_aberration;
+meta_chromatic_aberration.Set("Category","");
+meta_chromatic_aberration.Set("IsColor",false);
+meta_chromatic_aberration.Set("IsRange",false);
+meta_chromatic_aberration.Set("IsFloatRange",true);
+meta_chromatic_aberration.Set("RangeMin",(f32)0);
+meta_chromatic_aberration.Set("RangeMax",(f32)1);
+MemberBuilder builder_chromatic_aberration;
+builder_chromatic_aberration._name = "_chromatic_aberration";
+builder_chromatic_aberration._type_name = "f32";
+builder_chromatic_aberration._offset = offsetof(LensFlareElementSettings,_chromatic_aberration);
+builder_chromatic_aberration._is_const = false;
+builder_chromatic_aberration._is_static = false;
+builder_chromatic_aberration._is_public = false;
+builder_chromatic_aberration._is_pointer = false;
+builder_chromatic_aberration._is_ref = false;
+builder_chromatic_aberration._is_template = false;
+builder_chromatic_aberration._meta = meta_chromatic_aberration;
+builder_chromatic_aberration._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_chromatic_aberration._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_chromatic_aberration));
+Meta meta_color;
+meta_color.Set("Category","");
+meta_color.Set("IsColor",false);
+meta_color.Set("IsRange",false);
+meta_color.Set("IsFloatRange",true);
+meta_color.Set("RangeMin",(f32)0);
+meta_color.Set("RangeMax",(f32)1);
+MemberBuilder builder_color;
+builder_color._name = "_color";
+builder_color._type_name = "Vector4f";
+builder_color._offset = offsetof(LensFlareElementSettings,_color);
+builder_color._is_const = false;
+builder_color._is_static = false;
+builder_color._is_public = false;
+builder_color._is_pointer = false;
+builder_color._is_ref = false;
+builder_color._is_template = false;
+builder_color._meta = meta_color;
+builder_color._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector4f>);
+builder_color._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector4f>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_color));
+Meta meta_gaussian_weight;
+meta_gaussian_weight.Set("Category","");
+meta_gaussian_weight.Set("IsColor",false);
+meta_gaussian_weight.Set("IsRange",false);
+meta_gaussian_weight.Set("IsFloatRange",true);
+meta_gaussian_weight.Set("RangeMin",(f32)0);
+meta_gaussian_weight.Set("RangeMax",(f32)1);
+MemberBuilder builder_gaussian_weight;
+builder_gaussian_weight._name = "_gaussian_weight";
+builder_gaussian_weight._type_name = "f32";
+builder_gaussian_weight._offset = offsetof(LensFlareElementSettings,_gaussian_weight);
+builder_gaussian_weight._is_const = false;
+builder_gaussian_weight._is_static = false;
+builder_gaussian_weight._is_public = false;
+builder_gaussian_weight._is_pointer = false;
+builder_gaussian_weight._is_ref = false;
+builder_gaussian_weight._is_template = false;
+builder_gaussian_weight._meta = meta_gaussian_weight;
+builder_gaussian_weight._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_gaussian_weight._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_gaussian_weight));
+Meta meta_ghost_profile_type;
+meta_ghost_profile_type.Set("Category","");
+meta_ghost_profile_type.Set("IsColor",false);
+meta_ghost_profile_type.Set("IsRange",false);
+meta_ghost_profile_type.Set("IsFloatRange",true);
+meta_ghost_profile_type.Set("RangeMin",(f32)0);
+meta_ghost_profile_type.Set("RangeMax",(f32)1);
+MemberBuilder builder_ghost_profile_type;
+builder_ghost_profile_type._name = "_ghost_profile_type";
+builder_ghost_profile_type._type_name = "Ailu::Render::ELensFlareGhostProfileType";
+builder_ghost_profile_type._offset = offsetof(LensFlareElementSettings,_ghost_profile_type);
+builder_ghost_profile_type._is_const = false;
+builder_ghost_profile_type._is_static = false;
+builder_ghost_profile_type._is_public = false;
+builder_ghost_profile_type._is_pointer = false;
+builder_ghost_profile_type._is_ref = false;
+builder_ghost_profile_type._is_template = false;
+builder_ghost_profile_type._meta = meta_ghost_profile_type;
+builder_ghost_profile_type._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<ELensFlareGhostProfileType>);
+builder_ghost_profile_type._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<ELensFlareGhostProfileType>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_ghost_profile_type));
+Meta meta_ellipticity;
+meta_ellipticity.Set("Category","");
+meta_ellipticity.Set("IsColor",false);
+meta_ellipticity.Set("IsRange",false);
+meta_ellipticity.Set("IsFloatRange",true);
+meta_ellipticity.Set("RangeMin",(f32)0);
+meta_ellipticity.Set("RangeMax",(f32)1);
+MemberBuilder builder_ellipticity;
+builder_ellipticity._name = "_ellipticity";
+builder_ellipticity._type_name = "f32";
+builder_ellipticity._offset = offsetof(LensFlareElementSettings,_ellipticity);
+builder_ellipticity._is_const = false;
+builder_ellipticity._is_static = false;
+builder_ellipticity._is_public = false;
+builder_ellipticity._is_pointer = false;
+builder_ellipticity._is_ref = false;
+builder_ellipticity._is_template = false;
+builder_ellipticity._meta = meta_ellipticity;
+builder_ellipticity._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_ellipticity._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_ellipticity));
+Meta meta_cat_eye_strength;
+meta_cat_eye_strength.Set("Category","");
+meta_cat_eye_strength.Set("IsColor",false);
+meta_cat_eye_strength.Set("IsRange",false);
+meta_cat_eye_strength.Set("IsFloatRange",true);
+meta_cat_eye_strength.Set("RangeMin",(f32)0);
+meta_cat_eye_strength.Set("RangeMax",(f32)1);
+MemberBuilder builder_cat_eye_strength;
+builder_cat_eye_strength._name = "_cat_eye_strength";
+builder_cat_eye_strength._type_name = "f32";
+builder_cat_eye_strength._offset = offsetof(LensFlareElementSettings,_cat_eye_strength);
+builder_cat_eye_strength._is_const = false;
+builder_cat_eye_strength._is_static = false;
+builder_cat_eye_strength._is_public = false;
+builder_cat_eye_strength._is_pointer = false;
+builder_cat_eye_strength._is_ref = false;
+builder_cat_eye_strength._is_template = false;
+builder_cat_eye_strength._meta = meta_cat_eye_strength;
+builder_cat_eye_strength._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_cat_eye_strength._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_cat_eye_strength));
+Meta meta_rim_weight;
+meta_rim_weight.Set("Category","");
+meta_rim_weight.Set("IsColor",false);
+meta_rim_weight.Set("IsRange",false);
+meta_rim_weight.Set("IsFloatRange",true);
+meta_rim_weight.Set("RangeMin",(f32)0);
+meta_rim_weight.Set("RangeMax",(f32)1);
+MemberBuilder builder_rim_weight;
+builder_rim_weight._name = "_rim_weight";
+builder_rim_weight._type_name = "f32";
+builder_rim_weight._offset = offsetof(LensFlareElementSettings,_rim_weight);
+builder_rim_weight._is_const = false;
+builder_rim_weight._is_static = false;
+builder_rim_weight._is_public = false;
+builder_rim_weight._is_pointer = false;
+builder_rim_weight._is_ref = false;
+builder_rim_weight._is_template = false;
+builder_rim_weight._meta = meta_rim_weight;
+builder_rim_weight._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_rim_weight._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_rim_weight));
+Meta meta_secondary_lobe_weight;
+meta_secondary_lobe_weight.Set("Category","");
+meta_secondary_lobe_weight.Set("IsColor",false);
+meta_secondary_lobe_weight.Set("IsRange",false);
+meta_secondary_lobe_weight.Set("IsFloatRange",true);
+meta_secondary_lobe_weight.Set("RangeMin",(f32)0);
+meta_secondary_lobe_weight.Set("RangeMax",(f32)1);
+MemberBuilder builder_secondary_lobe_weight;
+builder_secondary_lobe_weight._name = "_secondary_lobe_weight";
+builder_secondary_lobe_weight._type_name = "f32";
+builder_secondary_lobe_weight._offset = offsetof(LensFlareElementSettings,_secondary_lobe_weight);
+builder_secondary_lobe_weight._is_const = false;
+builder_secondary_lobe_weight._is_static = false;
+builder_secondary_lobe_weight._is_public = false;
+builder_secondary_lobe_weight._is_pointer = false;
+builder_secondary_lobe_weight._is_ref = false;
+builder_secondary_lobe_weight._is_template = false;
+builder_secondary_lobe_weight._meta = meta_secondary_lobe_weight;
+builder_secondary_lobe_weight._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_secondary_lobe_weight._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_secondary_lobe_weight));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::Render::LensFlareElementSettings::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_LensFlareElementSettings_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::Render::LensFlareElementSettings>()
+{
+return Ailu::Render::LensFlareElementSettings::StaticType();
+}
+    const Type *Ailu::Render::LensFlareElementSettings::GetType()
+{
+return Ailu::Render::LensFlareElementSettings::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_LensFlareElementSettings(&Ailu::Render::LensFlareElementSettings::StaticType, "Ailu::Render::LensFlareElementSettings");
+const Ailu::Type* Ailu::Render::Z_Construct_LensFlareSettings_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "LensFlareSettings";
+initializer._size = sizeof(Ailu::Render::LensFlareSettings);
+initializer._full_name = "Ailu::Render::LensFlareSettings";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::Render";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::Render::LensFlareSettings* {return new Ailu::Render::LensFlareSettings;};
+Meta meta_enabled;
+meta_enabled.Set("Category","");
+meta_enabled.Set("IsColor",false);
+meta_enabled.Set("IsRange",false);
+meta_enabled.Set("IsFloatRange",true);
+meta_enabled.Set("RangeMin",(f32)0);
+meta_enabled.Set("RangeMax",(f32)1);
+MemberBuilder builder_enabled;
+builder_enabled._name = "_enabled";
+builder_enabled._type_name = "bool";
+builder_enabled._offset = offsetof(LensFlareSettings,_enabled);
+builder_enabled._is_const = false;
+builder_enabled._is_static = false;
+builder_enabled._is_public = false;
+builder_enabled._is_pointer = false;
+builder_enabled._is_ref = false;
+builder_enabled._is_template = false;
+builder_enabled._meta = meta_enabled;
+builder_enabled._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_enabled._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_enabled));
+Meta meta_intensity;
+meta_intensity.Set("Category","");
+meta_intensity.Set("IsColor",false);
+meta_intensity.Set("IsRange",false);
+meta_intensity.Set("IsFloatRange",true);
+meta_intensity.Set("RangeMin",(f32)0);
+meta_intensity.Set("RangeMax",(f32)1);
+MemberBuilder builder_intensity;
+builder_intensity._name = "_intensity";
+builder_intensity._type_name = "f32";
+builder_intensity._offset = offsetof(LensFlareSettings,_intensity);
+builder_intensity._is_const = false;
+builder_intensity._is_static = false;
+builder_intensity._is_public = false;
+builder_intensity._is_pointer = false;
+builder_intensity._is_ref = false;
+builder_intensity._is_template = false;
+builder_intensity._meta = meta_intensity;
+builder_intensity._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_intensity._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_intensity));
+Meta meta_aperture_blade_count;
+meta_aperture_blade_count.Set("Category","");
+meta_aperture_blade_count.Set("IsColor",false);
+meta_aperture_blade_count.Set("IsRange",false);
+meta_aperture_blade_count.Set("IsFloatRange",true);
+meta_aperture_blade_count.Set("RangeMin",(f32)0);
+meta_aperture_blade_count.Set("RangeMax",(f32)1);
+MemberBuilder builder_aperture_blade_count;
+builder_aperture_blade_count._name = "_aperture_blade_count";
+builder_aperture_blade_count._type_name = "i32";
+builder_aperture_blade_count._offset = offsetof(LensFlareSettings,_aperture_blade_count);
+builder_aperture_blade_count._is_const = false;
+builder_aperture_blade_count._is_static = false;
+builder_aperture_blade_count._is_public = false;
+builder_aperture_blade_count._is_pointer = false;
+builder_aperture_blade_count._is_ref = false;
+builder_aperture_blade_count._is_template = false;
+builder_aperture_blade_count._meta = meta_aperture_blade_count;
+builder_aperture_blade_count._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<i32>);
+builder_aperture_blade_count._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<i32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_aperture_blade_count));
+Meta meta_aperture_rotation_degrees;
+meta_aperture_rotation_degrees.Set("Category","");
+meta_aperture_rotation_degrees.Set("IsColor",false);
+meta_aperture_rotation_degrees.Set("IsRange",false);
+meta_aperture_rotation_degrees.Set("IsFloatRange",true);
+meta_aperture_rotation_degrees.Set("RangeMin",(f32)0);
+meta_aperture_rotation_degrees.Set("RangeMax",(f32)1);
+MemberBuilder builder_aperture_rotation_degrees;
+builder_aperture_rotation_degrees._name = "_aperture_rotation_degrees";
+builder_aperture_rotation_degrees._type_name = "f32";
+builder_aperture_rotation_degrees._offset = offsetof(LensFlareSettings,_aperture_rotation_degrees);
+builder_aperture_rotation_degrees._is_const = false;
+builder_aperture_rotation_degrees._is_static = false;
+builder_aperture_rotation_degrees._is_public = false;
+builder_aperture_rotation_degrees._is_pointer = false;
+builder_aperture_rotation_degrees._is_ref = false;
+builder_aperture_rotation_degrees._is_template = false;
+builder_aperture_rotation_degrees._meta = meta_aperture_rotation_degrees;
+builder_aperture_rotation_degrees._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_aperture_rotation_degrees._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_aperture_rotation_degrees));
+Meta meta_elements;
+meta_elements.Set("Category","");
+meta_elements.Set("IsColor",false);
+meta_elements.Set("IsRange",false);
+meta_elements.Set("IsFloatRange",true);
+meta_elements.Set("RangeMin",(f32)0);
+meta_elements.Set("RangeMax",(f32)1);
+MemberBuilder builder_elements;
+builder_elements._name = "_elements";
+builder_elements._type_name = "Vector<LensFlareElementSettings>";
+builder_elements._offset = offsetof(LensFlareSettings,_elements);
+builder_elements._is_const = false;
+builder_elements._is_static = false;
+builder_elements._is_public = false;
+builder_elements._is_pointer = false;
+builder_elements._is_ref = false;
+builder_elements._is_template = true;
+builder_elements._meta = meta_elements;
+builder_elements._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector<LensFlareElementSettings>>);
+builder_elements._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector<LensFlareElementSettings>>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_elements));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::Render::LensFlareSettings::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_LensFlareSettings_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::Render::LensFlareSettings>()
+{
+return Ailu::Render::LensFlareSettings::StaticType();
+}
+    const Type *Ailu::Render::LensFlareSettings::GetType()
+{
+return Ailu::Render::LensFlareSettings::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_LensFlareSettings(&Ailu::Render::LensFlareSettings::StaticType, "Ailu::Render::LensFlareSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_PostprocessSettings_Type()
 {
 static std::unique_ptr<Ailu::Type> cur_type = nullptr;
@@ -622,6 +1091,27 @@ builder_depth_of_field._meta = meta_depth_of_field;
 builder_depth_of_field._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<DepthOfFieldSettings>);
 builder_depth_of_field._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<DepthOfFieldSettings>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_depth_of_field));
+Meta meta_lens_flare;
+meta_lens_flare.Set("Category","");
+meta_lens_flare.Set("IsColor",false);
+meta_lens_flare.Set("IsRange",false);
+meta_lens_flare.Set("IsFloatRange",true);
+meta_lens_flare.Set("RangeMin",(f32)0);
+meta_lens_flare.Set("RangeMax",(f32)1);
+MemberBuilder builder_lens_flare;
+builder_lens_flare._name = "_lens_flare";
+builder_lens_flare._type_name = "Ailu::Render::LensFlareSettings";
+builder_lens_flare._offset = offsetof(PostprocessSettings,_lens_flare);
+builder_lens_flare._is_const = false;
+builder_lens_flare._is_static = false;
+builder_lens_flare._is_public = false;
+builder_lens_flare._is_pointer = false;
+builder_lens_flare._is_ref = false;
+builder_lens_flare._is_template = false;
+builder_lens_flare._meta = meta_lens_flare;
+builder_lens_flare._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<LensFlareSettings>);
+builder_lens_flare._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<LensFlareSettings>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_lens_flare));
 cur_type = std::make_unique<Ailu::Type>(initializer);
 Ailu::Type::RegisterType(cur_type.get());
 }
@@ -720,4 +1210,55 @@ template<> const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::EExposureMeteringMod
 return s_enum_type_EExposureMeteringMode.get();
 }
 //Enum EExposureMeteringMode end...........................
+
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELensFlareElementType = nullptr;
+//Enum ELensFlareElementType begin...........................
+const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ELensFlareElementType_Type()
+{
+if(s_enum_type_ELensFlareElementType == nullptr)
+{
+EnumInitializer initializer;
+initializer._name = "ELensFlareElementType";
+initializer._namespace = "Ailu::Render";
+initializer._full_name = "Ailu::Render::ELensFlareElementType";
+initializer._size = sizeof(Ailu::Render::ELensFlareElementType);
+initializer._str_to_enum_lut["kGhost"] = 0;
+initializer._str_to_enum_lut["kHalo"] = 1;
+s_enum_type_ELensFlareElementType = std::make_unique<Ailu::Enum>(initializer);
+Ailu::Enum::RegisterEnum(s_enum_type_ELensFlareElementType.get());
+}
+return s_enum_type_ELensFlareElementType.get();
+}
+static Ailu::EnumTypeRegister g_register_ELensFlareElementType(Z_Construct_Enum_Ailu_Render_ELensFlareElementType_Type);
+template<> const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::ELensFlareElementType>()
+{
+return s_enum_type_ELensFlareElementType.get();
+}
+//Enum ELensFlareElementType end...........................
+
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELensFlareGhostProfileType = nullptr;
+//Enum ELensFlareGhostProfileType begin...........................
+const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ELensFlareGhostProfileType_Type()
+{
+if(s_enum_type_ELensFlareGhostProfileType == nullptr)
+{
+EnumInitializer initializer;
+initializer._name = "ELensFlareGhostProfileType";
+initializer._namespace = "Ailu::Render";
+initializer._full_name = "Ailu::Render::ELensFlareGhostProfileType";
+initializer._size = sizeof(Ailu::Render::ELensFlareGhostProfileType);
+initializer._str_to_enum_lut["kGaussianAperture"] = 0;
+initializer._str_to_enum_lut["kSoftRim"] = 1;
+initializer._str_to_enum_lut["kMultiLobe"] = 2;
+s_enum_type_ELensFlareGhostProfileType = std::make_unique<Ailu::Enum>(initializer);
+Ailu::Enum::RegisterEnum(s_enum_type_ELensFlareGhostProfileType.get());
+}
+return s_enum_type_ELensFlareGhostProfileType.get();
+}
+static Ailu::EnumTypeRegister g_register_ELensFlareGhostProfileType(Z_Construct_Enum_Ailu_Render_ELensFlareGhostProfileType_Type);
+template<> const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::ELensFlareGhostProfileType>()
+{
+return s_enum_type_ELensFlareGhostProfileType.get();
+}
+//Enum ELensFlareGhostProfileType end...........................
 

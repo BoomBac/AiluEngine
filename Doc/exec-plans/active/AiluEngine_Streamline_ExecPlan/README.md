@@ -4,7 +4,7 @@
 >
 > SDK 基线：NVIDIA Streamline SDK **v2.14.1**（查阅官方发行页确认该版本及 API；实现时以安装的 `include/` 头文件为准）。
 >
-> 任务规模：**大型、跨 Renderer / RenderGraph / DX12 RHI / Camera / Postprocess、需要分阶段验收**。使用分拆式 ExecPlan；当前执行 M0，其余里程碑只读取其 README + 当前阶段文件 + progress.md。
+> 任务规模：**大型、跨 Renderer / RenderGraph / DX12 RHI / Camera / Postprocess、需要分阶段验收**。使用分拆式 ExecPlan；当前执行 M2，读取 README + progress.md + m2-dlss-sr.md；M0/M1 未完成门禁保留。
 
 ## Purpose
 
@@ -143,6 +143,15 @@ Engine/Src/Render/Features/Streamline/StreamlineSrPass.cpp
 
 **M2**，读取 `m2-dlss-sr.md`。用户于 2026-10-12 明确要求开始 M2；M1 验收仍未完成，相关缺口保留在 `progress.md`，不视为已通过。
 M0 完整矩阵仍 Blocked，见 `progress.md`。
+2026-11-07 接续：固定 opaque 的输入 oracle 与 host PIX 边界有界通过；PIX replay 图像等价仍 FAIL。alpha-test 的空绑定 HUNG 已正式修复并在默认配置 GBV 复验通过。
+不得将串行或逐 Pass 独立 list 的诊断配置计作修复；当前未推进 M3。
+后续原因排查及正式修复见 [m2-failure-analysis.md](m2-failure-analysis.md)：可选 GI null buffer 缺口已由同 binary 正负对照定位；
+现已实现通用显式空 buffer 绑定，并修复 active GI 暴露的 IA cache-hit 漏恢复 buffer state；全量 Debug、BIND-NULL 与 active GI GBV 通过。
+最终 pair 的默认 alpha-test 三档 GBV 复验通过（1,303 frames/errors=0）；M2 仍 Partial，PIX replay、完整视觉与 M0/M1 缺口以 progress 为准。
+2026-11-08 PIX 接续：2603.25 与 2610.28 重新捕获/回放均确认同帧 live SR 有重建效果、replay 却逐值保留 seed；
+新版 FinalBlit RMS 约 1.85/P99=3，仍未通过 1/2 门限。具体 PIX 内部记录/执行遗漏未知，详见 `m2-failure-analysis.md`。
+2026-11-08 用户明确要求“记录放行”：PIX/NGX replay 图像等价项按 P016 记为 `WAIVED_BY_USER`，原技术 FAIL 与证据保留，
+不再阻塞本轮 M2；其余完整验收和 M0/M1 缺口不随之放行。M2 仍 Partial，M3 未开始。
 
 ## Progress
 

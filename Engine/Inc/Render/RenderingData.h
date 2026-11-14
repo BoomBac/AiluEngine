@@ -99,6 +99,7 @@ namespace Ailu::Render
         AABB _world_bounds{};
         u16 _submesh_index = 0u;
         u16 _flags = 0u;
+        u64 _entity_identity = 0u; // Complete ECS handle, including generation; _entity_id remains the legacy GPU index.
     };
 
     struct RenderableObjectData
@@ -289,6 +290,7 @@ namespace Ailu::Render
         {
             RDG::RGHandle _raster_area_lights;
             Vector<RDG::RGHandle> _gbuffers;
+            RDG::RGHandle _surface_primitive;
             // _color_target 始终是 _CameraColorAttachmentA：场景 Pass 在注册阶段对它 Write，在录制阶段直接绑定它。
             // 后处理链（Bloom/ToneMapping）的输出写入 _final_color，FinalBlit 使用 _final_color，
             // 这样 PostprocessStack 不会把 _color_target 改写成另一个资源，导致注册在它之前的 Pass 绑错目标。
@@ -372,6 +374,7 @@ namespace Ailu::Render
             _rg_handles._previous_pre_exposure_ev = {};
             _ddgi_lighting = {};
             _rg_handles._surfel_coverage = {};
+            _rg_handles._surface_primitive = {};
         }
     };
 }// namespace Ailu

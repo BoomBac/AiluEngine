@@ -729,8 +729,53 @@ namespace Ailu::RHI::DX12
     }
     D3DDescriptorMgr::~D3DDescriptorMgr()
     {
+        for (auto &allocation : _null_buffer_descriptors)
+            if (allocation.Page() != nullptr) _gpu_alloc->Free(std::move(allocation));
 		AL_DELETE(_gpu_alloc);
 		AL_DELETE(_cpu_alloc);
+    }
+    void D3DDescriptorMgr::BindNullBufferForDraw(D3DCommandBuffer *cmd, u16 slot, ENullBufferType type, bool storage)
+    {
+        if (cmd == nullptr || type >= ENullBufferType::kCount) throw std::invalid_argument("Invalid null buffer binding");
+        const size_t index = static_cast<size_t>(type) * 2u + (storage ? 1u : 0u);
+        auto &cached = _null_buffer_descriptors[index];
+        {
+            std::lock_guard lock(_null_buffer_mutex);
+            if (cached.Page() == nullptr)
+            {
+                auto allocation = _gpu_alloc->Allocate(1u);
+                const auto [cpu, gpu] = allocation.At(0u);
+                auto *device = static_cast<D3DContext &>(GraphicsContext::Get()).GetDevice();
+                const auto format = type == ENullBufferType::kRaw ? DXGI_FORMAT_R32_TYPELESS :
+                    type == ENullBufferType::kFloat ? DXGI_FORMAT_R32_FLOAT : type == ENullBufferType::kSint ? DXGI_FORMAT_R32_SINT :
+                    type == ENullBufferType::kUint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_UNKNOWN;
+                if (storage)
+                {
+                    D3D12_UNORDERED_ACCESS_VIEW_DESC desc{};
+                    desc.Format = format;
+                    desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+                    desc.Buffer.NumElements = 1u;
+                    desc.Buffer.StructureByteStride = type == ENullBufferType::kStructured ? 4u : 0u;
+                    desc.Buffer.Flags = type == ENullBufferType::kRaw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+                    device->CreateUnorderedAccessView(nullptr, nullptr, &desc, cpu);
+                }
+                else
+                {
+                    D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
+                    desc.Format = format;
+                    desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                    desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                    desc.Buffer.NumElements = 1u;
+                    desc.Buffer.StructureByteStride = type == ENullBufferType::kStructured ? 4u : 0u;
+                    desc.Buffer.Flags = type == ENullBufferType::kRaw ? D3D12_BUFFER_SRV_FLAG_RAW : D3D12_BUFFER_SRV_FLAG_NONE;
+                    device->CreateShaderResourceView(nullptr, &desc, cpu);
+                }
+                allocation.MarkWritten();
+                cached = std::move(allocation);
+            }
+        }
+        // The ordinary recording owner pins the copied GPU descriptor until its real submission fence completes.
+        cached.CommitDescriptorsForDraw(cmd, slot);
     }
 #pragma endregion
 }

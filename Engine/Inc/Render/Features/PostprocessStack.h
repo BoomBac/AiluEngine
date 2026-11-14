@@ -5,7 +5,9 @@
 #include "Render/Features/BloomPass.h"
 #include "Render/Features/DepthOfFieldPass.h"
 #include "Render/Features/AutoExposurePass.h"
+#include "Render/Features/LensFlarePass.h"
 #include "Render/Features/RenderFeature.h"
+#include "Render/Features/SunVisibilityPass.h"
 #include "Render/Features/ToneMappingPass.h"
 
 namespace Ailu::Render
@@ -20,10 +22,13 @@ namespace Ailu::Render
         void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
         RenderTexture *GetPreExposureTexture(const Camera &camera) const;
         RenderTexture *GetPreviousPreExposureTexture(const Camera &camera) const;
+        RenderTexture *GetSunVisibilityTexture(const Camera &camera) const;
 
     private:
         AutoExposurePass _auto_exposure;
         DepthOfFieldPass _depth_of_field;
+        SunVisibilityPass _sun_visibility;
+        LensFlarePass _lens_flare;
         BloomPass _bloom;
         ToneMappingPass _tone_mapping;
         Ref<Shader> _overlay_depth_shader;
