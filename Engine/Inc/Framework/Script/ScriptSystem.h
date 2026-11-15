@@ -43,7 +43,13 @@ namespace Ailu
         struct ScriptInstance;
 #endif
     public:
+        // Gameplay telemetry emitted by Lua through the global gameplay.emit_event.
+        // The sink is owner-scoped; GameplayRunSession sets it for the duration of
+        // a run and clears it on stop so no script can write into a dead session.
+        using GameplayEventSink = std::function<void(StringView type, StringView entity_guid, StringView payload)>;
+
         static ScriptSystem &Get();
+        static ScriptSystem *TryGet();
         static void Init();
         static void Shutdown();
 
@@ -56,6 +62,9 @@ namespace Ailu
 
         bool RunFile(const String &path);
         bool RunString(const String &code, const String &chunk_name = "runtime_chunk");
+        // Compiles a Lua chunk without executing it. Authoring tools use this to
+        // report syntax errors before a script asset is written to disk.
+        bool ValidateScriptSource(const String &source, const String &chunk_name, String &error);
         i32 GetGlobalInt(const String &name, i32 fallback = 0) const;
         f64 GetGlobalNumber(const String &name, f64 fallback = 0.0) const;
         bool GetGlobalBool(const String &name, bool fallback = false) const;
@@ -71,6 +80,7 @@ namespace Ailu
         f32 GetFixedDeltaTime() const { return _last_fixed_delta_time; }
         f32 GetRenderAlpha() const { return _last_render_alpha; }
         ScriptInput &GetInput() { return _input; }
+        void SetGameplayEventSink(GameplayEventSink sink) { _gameplay_event_sink = std::move(sink); }
         void DispatchPhysicsContact(SceneManagement::Scene *scene, const PhysicsContact2D &contact);
         void DispatchAnimationEvents(SceneManagement::Scene *scene, std::span<const AnimationEventMessage> events);
         void OnSceneDestroyed(SceneManagement::Scene *scene);
@@ -178,6 +188,7 @@ namespace Ailu
         struct ScriptSubscription { std::function<void()> _unsubscribe; };
 
         void RegisterCoreBindings();
+        void EmitGameplayEvent(const String &type, const String &payload);
         bool ExecuteChunk(sol::load_result &&chunk, const String &chunk_name);
         void ReportError(const String &source, const sol::error &error) const;
         bool LoadComponentInstance(const ScriptInstanceKey &key, ECS::ScriptComponent &component, const ScriptEntity &entity);
@@ -240,6 +251,7 @@ namespace Ailu
         HashMap<ScriptInstanceKey, Scope<ScriptAnimatorEventSource>, ScriptInstanceKeyHasher> _animator_event_sources;
 #endif
         ScriptInput _input;
+        GameplayEventSink _gameplay_event_sink;
         HashMap<String, std::filesystem::path> _loaded_script_files;
         HashMap<String, u32> _script_versions;
         std::unordered_set<String> _pending_reload_assets;

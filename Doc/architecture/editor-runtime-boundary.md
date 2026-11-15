@@ -165,6 +165,15 @@ Debug automation `editor.theme_preview` opens a transient popup of real UI contr
 owns the popup and its temporary data source; it adds no persistent Dock window. Programmatic fixture states are not
 evidence of native mouse/keyboard interaction acceptance.
 
+### Panel refresh during Play mode
+
+Play-mode runtime mutation must not be treated as an authoring edit by Editor panels. Script-driven transforms bump
+`Scene::EditRevision` on every write, so a panel that rebuilds its whole content on each edit-revision change turns a
+running game into per-frame panel rebuilds: with 183 entities the World Outline needs 20–58 ms per frame, which dropped
+a playable scene from 111 fps (idle) to 17 fps (moving). Panels therefore follow `StructureRevision` (entity
+create/destroy/reparent) during Play mode and only use `EditRevision` for content refreshes outside Play.
+`WorldOutline::Update` implements this rule; new panels that watch scene revisions must do the same.
+
 ### Optional ImGui build capability
 
 `AILU_WITH_IMGUI` controls Engine's ImGui implementation and backends at compile time. Editor builds require it;
@@ -245,10 +254,82 @@ Closing the Reflector disables dirty visualization. These debug flags are runtim
 
 ## Automation
 
-Editor 当前已有 automation service/pipe。`EditorAutomationRegistry` 是 automation method 的唯一注册源；Editor Terminal
-通过 `AutomationConsoleBridge` 将这些 method 以同名 console command 暴露给本地交互调用，复用原 handler、schema、权限描述和
-Editor main-thread 执行边界。Terminal 参数使用 `name=value`，复杂值使用现有 automation JSON 表示；这条桥接不改变 pipe
-或远程 caller 的权限策略。
+Editor 当前已有 automation service/pipe。`EditorAutomationRegistry` 是 automation method 的唯一注册源；`Invoke` 是唯一执行
+gateway，先检查可信 `AutomationPermissionSet`，再按 `AutomationSchema` 校验必填参数、嵌套 object 字段、enum 与 range。
+方法声明的 `EAutomationPermission` 区分 `read_only`、`safe_write`、`destructive_write` 与 `external_effect`；请求 JSON 中的
+`caller`/`interactive` 仅用于审计和交互语义，历史 `allow_write`/`allow_destructive` 字段被忽略，不能提升权限。
+
+`EditorAutomationService::Submit` 必须由调用方显式传入 host-issued policy。外部 named pipe 的 policy 由 `EditorApp` 在启动时
+确定，默认 read-only；只有显式 `--automation-grant=safe_write,destructive_write,external_effect`（或 `all`）才授予对应效果。
+本地 Editor Terminal 与经过 Preview/Apply 的内置 AI 是可信交互界面，使用显式 full policy；BatchRunner 对普通请求保持
+read-only，仅对明确的 trusted automation capture 测试提交 full policy。`automation.list_methods` 返回
+`schema_version`、`registry_revision`、method `version`、`permission`、`run_mode`、input/output schema 及嵌套字段元数据；
+MCP ToolCatalog 从该响应递归生成 JSON Schema，并在每次 `tools/list` 重建，以适配 Editor 重连或方法集合变化。
+
+Batch 验证不通过命令行传入 M1/M5/M6 专用路径：`AutomationBatchRunner` 按构建约定解析（`AiluPluginAgentProbe.dll`
+在测试输出 `Plugins/AgentProbePlugin/`，`AiluAgentPlugin.dll` 在
+`<source>/Plugins/AiluAgentPlugin/bin/<config>/`），M6 fixture 则从 `AILU_E2E_FIXTURES` 指向的外部 fixture 根
+读取 `space-shooter/`（该目录不放在引擎 checkout 内），缺失时对应测试以明确的错误码失败。
+`EditorMain` 只保留通用 host 选项（`--automation-grant`、`--plugin`）；新增测试不得再向 Editor 命令行添加专用参数。
+
+Editor plugin 可在 Automation core 注册完成后通过 additive v1 side interface 注册/注销 Automation Method。
+`EditorApp` 先注册 Automation core/Editor services，再创建 `EditorPluginAutomationHost`，然后执行 plugin autoload 和显式
+startup plugin load，最后启动 pipe/session。插件 method 由 owner token 绑定，unload 时先注销 registry 回调再执行
+`OnUnload`/Destroy/FreeLibrary；`EditorPluginAutomationHost` 的生命周期长于 `PluginManager` shutdown。
+详见 [plugin-system.md](plugin-system.md)。
+
+### Agent observation and view capture
+
+`ViewCaptureService` 在 `ImageCaptureService` 之上提供异步 view capture。`render.capture_view` 接受
+`view_kind=scene|game|camera`；`scene` 使用 SceneView camera，`game` 使用 active scene 的 MainCamera，`camera` 使用
+`camera_guid` 指定实体的 `CCamera`。请求只创建一个 active job；`EditorApp` 在 `_before_render` 中临时切换
+`Camera::sCurrent` 和输出尺寸，下一帧由 `_before_update` 对 `RenderPipeline::GetTarget(0)` 发起一次 ImageCapture readback，
+随后立即恢复 camera selection。`frame_index` 是实际渲染该画面的 engine frame；`scene_revision` 是请求时的 scene edit
+revision。文件固定写入 `<project>/Saved/Automation/ViewCapture/session_<id>/`，不接受客户端绝对路径。
+
+`render.capture_view_status` 返回 `waiting_render`/`waiting_capture`/`capturing`/`completed`/`failed`/`cancelled`、camera/view
+metadata、files 与错误；`render.capture_view_read` 在文件不超过 8 MiB 时返回 `image_base64`、`mime_type` 和元数据，
+超过限制返回 `image_available=false` 与 `artifact_too_large`。`render.capture_view_cancel` 取消 active session 并恢复
+camera。Editor shutdown 会取消 session、恢复 camera 并清理 job 元数据；capture job 数和返回实体/日志数都有上限。
+
+`editor.observe` 是 read-only 的有界聚合：editor mode/project、scene GUID/name/structure/edit revision、selection、
+最多 N 个 entity 摘要、最近 warning/error log、`log_revision` 和 last completed capture id；支持 `since_revision` 与
+`since_log_id` 减少重复输出。MCP 对 `render.capture_view_read` 的 `image_base64` 输出 `image/png` content，同时在 text
+content 中保留去掉 base64 的元数据/files；不支持图片 content 的 Host 可读取文本/files 降级。
+
+`AutomationGameplayService` exposes the Engine `GameplayRunSession`: `gameplay.start/step/pause/resume/input/snapshot/
+status/assert/capture/stop`. It installs a runtime `GameplayHarness` action map and a `GameplayProbeSystem` on the cloned
+Play scene. `gameplay.start` accepts optional `input_actions: [{name,type}]`; when omitted the map keeps
+`HarnessMove/Jump/Attack`. The Editor adapter owns the action map/probe fixture and converts Automation values; stepping
+and state capture remain Engine primitives. `gameplay.capture` calls `ViewCaptureService` with the active `run_id` and
+current fixed `gameplay_step`, so MCP image content is tied to both.
+See [runtime-lifecycle.md](runtime-lifecycle.md) for the fixed-step/bootstrap contract.
+
+### Optional agent dock
+
+`AgentDockService` watches `EditorAutomationRegistry` for `agent.session.state` and adds/removes the core-owned
+`AgentDockWindow`; the optional `AiluAgentPlugin` only supplies bounded JSON sessions/plans through
+`agent.session.begin/plan/state/complete/reject/cancel`. `AgentSessionClient` resolves each step's declared permission from
+the registry and executes an approved plan through the normal Automation gateway. Destructive/external steps require an
+explicit dock checkbox and are refused by default; Reject/Cancel do not touch the scene. `plugin.list/load/unload` expose
+plugin lifecycle for user tooling/tests. No plugin UI object or Editor pointer crosses the DLL boundary; plugin unload
+removes methods first and the dock disappears on the next tick.
+See [plugin-system.md](plugin-system.md) for the plugin session contract.
+
+### Structured content authoring
+
+`AutomationContentService` owns the agent-facing content pipeline: `asset.create`, `asset.write_script`,
+`game.recipe.preview` and `game.recipe.apply`. Asset creation is limited to `project://`, never overwrites existing
+assets, persists the project asset database after a successful create, and rolls back assets/files when a later operation
+in the same recipe fails. `asset.write_script` is destructive because it replaces Lua source without Undo; recipes therefore
+report `script_content_conflict` instead of silently overwriting scripts. `game.recipe.apply` compiles its entity/component
+part into the existing `scene.create_entity/add_component/set_property` transaction, so structural edits stay undoable.
+See [content-authoring.md](content-authoring.md) for the schema, idempotency key and component descriptor coverage.
+
+Editor Terminal 通过 `AutomationConsoleBridge` 将这些 method 以同名 console command 暴露给本地交互调用，复用原 handler、schema、
+权限描述和 Editor main-thread 执行边界。Terminal 参数使用 `name=value`，复杂值使用现有 automation JSON 表示；这条桥接使用
+本地可信 policy，不改变 pipe 或远程 caller 的权限策略。`AutomationEditorService` 只注册 theme/content-scale/Debug chrome 等
+Editor UI 方法，core automation registry 与 transport 不链接 EditorApp/UI 实现。
 
 `render.submission_stats` 读取 `RenderingStates::DisplayData()` 上次发布的帧快照，不提供独立 engine/GPU frame ID。
 `cpu_render_recording_us` 是 RenderGraph 前端录制累计毫秒值乘 1000 后截断的整数微秒；历史字段

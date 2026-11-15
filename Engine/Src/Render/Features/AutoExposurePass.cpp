@@ -54,7 +54,7 @@ namespace Ailu::Render
 
     RenderTexture *AutoExposurePass::GetPreExposureTexture(const Camera &camera) const
     {
-        const auto state_it = _camera_states.find(camera.HashCode());
+        const auto state_it = _camera_states.find(camera.RuntimeId());
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         if (state_it == _camera_states.end() || !state_it->second._has_rendered ||
             !state_it->second._history_valid ||
@@ -66,7 +66,7 @@ namespace Ailu::Render
 
     RenderTexture *AutoExposurePass::GetPreviousPreExposureTexture(const Camera &camera) const
     {
-        const auto state_it = _camera_states.find(camera.HashCode());
+        const auto state_it = _camera_states.find(camera.RuntimeId());
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         if (state_it == _camera_states.end() || !state_it->second._has_rendered ||
             !state_it->second._previous_pre_exposure_valid ||
@@ -90,7 +90,7 @@ namespace Ailu::Render
             return {};
 
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
-        const u64 camera_hash = camera.HashCode();
+        const u64 camera_hash = camera.RuntimeId();
         const u64 camera_reset_revision = camera.GetTemporalHistoryResetRevision();
         for (auto it = _camera_states.begin(); it != _camera_states.end();)
         {

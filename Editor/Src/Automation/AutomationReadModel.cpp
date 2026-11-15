@@ -1,5 +1,11 @@
 #include "Automation/AutomationReadModel.h"
 
+#include "Assets/ScriptAsset.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Physics/2D/Physics2DComponents.h"
+#include "Render/2D/Sprite.h"
+#include "Render/Material.h"
+
 #include <format>
 
 namespace Ailu
@@ -325,6 +331,176 @@ namespace Ailu
                     });
                 }
             }
+
+            template<typename E>
+            String EnumName(E value, std::initializer_list<std::pair<E, const char *>> names)
+            {
+                for (const auto &[candidate, name] : names)
+                    if (candidate == value)
+                        return String(name);
+                return std::to_string(static_cast<i64>(value));
+            }
+
+            template<typename E>
+            bool ParseEnumName(StringView name, std::initializer_list<std::pair<E, const char *>> names, E &out)
+            {
+                for (const auto &[candidate, candidate_name] : names)
+                {
+                    if (name == candidate_name)
+                    {
+                        out = candidate;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            String Body2DTypeName(ECS::EBody2DType value)
+            {
+                return EnumName(value, {{ECS::EBody2DType::kStatic, "kStatic"},
+                                        {ECS::EBody2DType::kKinematic, "kKinematic"},
+                                        {ECS::EBody2DType::kDynamic, "kDynamic"}});
+            }
+
+            bool ParseBody2DType(StringView name, ECS::EBody2DType &out)
+            {
+                return ParseEnumName(name, {{ECS::EBody2DType::kStatic, "kStatic"},
+                                            {ECS::EBody2DType::kKinematic, "kKinematic"},
+                                            {ECS::EBody2DType::kDynamic, "kDynamic"}},
+                                     out);
+            }
+
+            String SpriteBlendModeName(Render::ESpriteBlendMode value)
+            {
+                return EnumName(value, {{Render::ESpriteBlendMode::kAlpha, "kAlpha"},
+                                        {Render::ESpriteBlendMode::kAdditive, "kAdditive"},
+                                        {Render::ESpriteBlendMode::kMultiply, "kMultiply"},
+                                        {Render::ESpriteBlendMode::kOpaque, "kOpaque"}});
+            }
+
+            bool ParseSpriteBlendMode(StringView name, Render::ESpriteBlendMode &out)
+            {
+                return ParseEnumName(name, {{Render::ESpriteBlendMode::kAlpha, "kAlpha"},
+                                            {Render::ESpriteBlendMode::kAdditive, "kAdditive"},
+                                            {Render::ESpriteBlendMode::kMultiply, "kMultiply"},
+                                            {Render::ESpriteBlendMode::kOpaque, "kOpaque"}},
+                                     out);
+            }
+
+            String CollisionPresetName(ECS::ECollisionPreset2D value)
+            {
+                return EnumName(value, {{ECS::ECollisionPreset2D::kDefault, "kDefault"},
+                                        {ECS::ECollisionPreset2D::kPlayer, "kPlayer"},
+                                        {ECS::ECollisionPreset2D::kEnemy, "kEnemy"},
+                                        {ECS::ECollisionPreset2D::kWorldStatic, "kWorldStatic"},
+                                        {ECS::ECollisionPreset2D::kWorldDynamic, "kWorldDynamic"},
+                                        {ECS::ECollisionPreset2D::kProjectile, "kProjectile"},
+                                        {ECS::ECollisionPreset2D::kTrigger, "kTrigger"},
+                                        {ECS::ECollisionPreset2D::kPickup, "kPickup"},
+                                        {ECS::ECollisionPreset2D::kCustom, "kCustom"}});
+            }
+
+            bool ParseCollisionPreset(StringView name, ECS::ECollisionPreset2D &out)
+            {
+                return ParseEnumName(name, {{ECS::ECollisionPreset2D::kDefault, "kDefault"},
+                                            {ECS::ECollisionPreset2D::kPlayer, "kPlayer"},
+                                            {ECS::ECollisionPreset2D::kEnemy, "kEnemy"},
+                                            {ECS::ECollisionPreset2D::kWorldStatic, "kWorldStatic"},
+                                            {ECS::ECollisionPreset2D::kWorldDynamic, "kWorldDynamic"},
+                                            {ECS::ECollisionPreset2D::kProjectile, "kProjectile"},
+                                            {ECS::ECollisionPreset2D::kTrigger, "kTrigger"},
+                                            {ECS::ECollisionPreset2D::kPickup, "kPickup"},
+                                            {ECS::ECollisionPreset2D::kCustom, "kCustom"}},
+                                     out);
+            }
+
+            String ColliderShapeTypeName(ECS::ECollider2DShape value)
+            {
+                return EnumName(value, {{ECS::ECollider2DShape::kBox, "kBox"},
+                                        {ECS::ECollider2DShape::kCircle, "kCircle"},
+                                        {ECS::ECollider2DShape::kCapsule, "kCapsule"},
+                                        {ECS::ECollider2DShape::kPolygon, "kPolygon"},
+                                        {ECS::ECollider2DShape::kChain, "kChain"}});
+            }
+
+            bool ParseColliderShapeType(StringView name, ECS::ECollider2DShape &out)
+            {
+                return ParseEnumName(name, {{ECS::ECollider2DShape::kBox, "kBox"},
+                                            {ECS::ECollider2DShape::kCircle, "kCircle"},
+                                            {ECS::ECollider2DShape::kCapsule, "kCapsule"},
+                                            {ECS::ECollider2DShape::kPolygon, "kPolygon"},
+                                            {ECS::ECollider2DShape::kChain, "kChain"}},
+                                     out);
+            }
+
+            AutomationValue ColliderShapeToValue(const ECS::ColliderShape2D &shape)
+            {
+                return AutomationValue(AutomationObject{
+                    {"_type", AutomationValue(ColliderShapeTypeName(shape._type))},
+                    {"_center", ToAutomationValue(shape._center)},
+                    {"_rotation", AutomationValue(shape._rotation)},
+                    {"_size", ToAutomationValue(shape._size)},
+                    {"_radius", AutomationValue(shape._radius)},
+                    {"_height", AutomationValue(shape._height)},
+                    {"_is_trigger", AutomationValue(shape._is_trigger)},
+                    {"_density", AutomationValue(shape._density)},
+                    {"_friction", AutomationValue(shape._friction)},
+                    {"_restitution", AutomationValue(shape._restitution)},
+                    {"_layer", AutomationValue(static_cast<i32>(shape._layer))}});
+            }
+
+            bool ColliderShapeFromValue(const AutomationValue &value, ECS::ColliderShape2D &out)
+            {
+                if (!value.IsObject())
+                    return false;
+                const AutomationObject &object = value.AsObject();
+                const auto type_it = object.find("_type");
+                if (type_it == object.end() || !ParseColliderShapeType(type_it->second.AsString(), out._type))
+                    return false;
+                const auto read_vector2 = [&object](const char *key, Vector2f &destination)
+                {
+                    const auto it = object.find(key);
+                    if (it == object.end())
+                        return true;
+                    if (!it->second.IsArray() || it->second.AsArray().size() != 2u)
+                        return false;
+                    destination = ToVector2f(it->second);
+                    return true;
+                };
+                const auto read_float = [&object](const char *key, f32 &destination)
+                {
+                    const auto it = object.find(key);
+                    if (it == object.end())
+                        return true;
+                    if (!it->second.IsNumber() || !std::isfinite(it->second.AsFloat()))
+                        return false;
+                    destination = static_cast<f32>(it->second.AsFloat());
+                    return true;
+                };
+                const auto read_bool = [&object](const char *key, bool &destination)
+                {
+                    const auto it = object.find(key);
+                    if (it == object.end())
+                        return true;
+                    if (!it->second.IsBool())
+                        return false;
+                    destination = it->second.AsBool();
+                    return true;
+                };
+                if (!read_vector2("_center", out._center) || !read_float("_rotation", out._rotation) ||
+                    !read_vector2("_size", out._size) || !read_float("_radius", out._radius) ||
+                    !read_float("_height", out._height) || !read_bool("_is_trigger", out._is_trigger) ||
+                    !read_float("_density", out._density) || !read_float("_friction", out._friction) ||
+                    !read_float("_restitution", out._restitution))
+                    return false;
+                if (const auto layer_it = object.find("_layer"); layer_it != object.end())
+                {
+                    if (!layer_it->second.IsInt() || layer_it->second.AsInt() < 0 || layer_it->second.AsInt() > 255)
+                        return false;
+                    out._layer = static_cast<u8>(layer_it->second.AsInt());
+                }
+                return true;
+            }
         }// namespace
 
         void RegisterDefaultComponentDescriptors()
@@ -356,6 +532,15 @@ namespace Ailu
                 AddField<ECS::TagComponent>(desc, "_name", "Name", EAutomationValueType::kString, "Core",
                                             [](const ECS::TagComponent &c) { return ToAutomationValue(c._name); },
                                             [](ECS::TagComponent &c, const AutomationValue &v) { c._name = ToString(v); return true; });
+                AddField<ECS::TagComponent>(desc, "_tag", "Tag", EAutomationValueType::kString, "Core",
+                                            [](const ECS::TagComponent &c) { return ToAutomationValue(c._tag); },
+                                            [](ECS::TagComponent &c, const AutomationValue &v)
+                                            {
+                                                if (!v.IsString())
+                                                    return false;
+                                                c._tag = v.AsString();
+                                                return true;
+                                            });
                 registry.Register(std::move(desc));
             }
 
@@ -530,10 +715,28 @@ namespace Ailu
                     [](const ECS::CCamera &c)
                     {
                         return ToAutomationValue(static_cast<i32>(c._camera.Type()));
+                    },
+                    [](ECS::CCamera &c, const AutomationValue &value)
+                    {
+                        if (!value.IsInt() || value.AsInt() < 0 || value.AsInt() > 1)
+                            return false;
+                        c._camera.Type(static_cast<Render::ECameraType>(value.AsInt()));
+                        c._camera.MarkDirty();
+                        c._camera.RecalculateMatrix();
+                        return true;
                     });
                 AddField<ECS::CCamera>(desc, "_camera._size", "Orthographic Size",
                     EAutomationValueType::kFloat, "Camera",
-                    [](const ECS::CCamera &c) { return ToAutomationValue(c._camera.Size()); });
+                    [](const ECS::CCamera &c) { return ToAutomationValue(c._camera.Size()); },
+                    [](ECS::CCamera &c, const AutomationValue &value)
+                    {
+                        if (!value.IsNumber() || !std::isfinite(value.AsFloat()) || value.AsFloat() <= 0.0)
+                            return false;
+                        c._camera.Size(static_cast<f32>(value.AsFloat()));
+                        c._camera.MarkDirty();
+                        c._camera.RecalculateMatrix();
+                        return true;
+                    });
                 AddField<ECS::CCamera>(desc, "_camera._near_clip", "Near",
                     EAutomationValueType::kFloat, "Camera",
                     [](const ECS::CCamera &c) { return ToAutomationValue(c._camera.Near()); },
@@ -548,6 +751,266 @@ namespace Ailu
                     [](ECS::CCamera &c, const AutomationValue &v)
                     {
                         c._camera.Far(ToFloat(v));
+                        return true;
+                    });
+                registry.Register(std::move(desc));
+            }
+
+            {
+                ComponentDescriptor desc;
+                desc._stable_type = "Ailu.ECS.SpriteRendererComponent";
+                desc._display_name = "Sprite Renderer";
+                AddField<ECS::SpriteRendererComponent>(desc, "_sprite_guid", "Sprite", EAutomationValueType::kGuid,
+                    "Sprite", [](const ECS::SpriteRendererComponent &c) { return ToAutomationValue(c._sprite_guid); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        const Guid guid(ToString(value));
+                        if (guid.IsEmpty())
+                        {
+                            c._sprite_guid = Guid::EmptyGuid();
+                            c._sprite = nullptr;
+                            return true;
+                        }
+                        if (!guid.IsValid())
+                            return false;
+                        Ref<Render::Sprite> sprite = ResourceMgr::Get().Load<Render::Sprite>(guid);
+                        if (sprite == nullptr)
+                            return false;
+                        c._sprite_guid = guid;
+                        c._sprite = sprite.get();
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_material_guid", "Material", EAutomationValueType::kGuid,
+                    "Sprite", [](const ECS::SpriteRendererComponent &c) { return ToAutomationValue(c._material_guid); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        const Guid guid(ToString(value));
+                        if (guid.IsEmpty())
+                        {
+                            c._material_guid = Guid::EmptyGuid();
+                            c._material = nullptr;
+                            return true;
+                        }
+                        if (!guid.IsValid())
+                            return false;
+                        Ref<Render::Material> material = ResourceMgr::Get().Load<Render::Material>(guid);
+                        if (material == nullptr)
+                            return false;
+                        c._material_guid = guid;
+                        c._material = material;
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_color", "Color", EAutomationValueType::kColor, "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return ToAutomationValue(c._color); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        c._color = ToColor(value);
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_sorting_layer", "Sorting Layer",
+                    EAutomationValueType::kInteger, "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return AutomationValue(static_cast<i32>(c._sorting_layer)); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsInt() || value.AsInt() < -32768 || value.AsInt() > 32767)
+                            return false;
+                        c._sorting_layer = static_cast<i16>(value.AsInt());
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_order_in_layer", "Order In Layer",
+                    EAutomationValueType::kInteger, "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return AutomationValue(c._order_in_layer); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsInt())
+                            return false;
+                        c._order_in_layer = static_cast<i32>(value.AsInt());
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_blend_mode", "Blend Mode", EAutomationValueType::kEnum,
+                    "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return AutomationValue(SpriteBlendModeName(c._blend_mode)); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        Render::ESpriteBlendMode mode = Render::ESpriteBlendMode::kAlpha;
+                        if (!ParseSpriteBlendMode(value.AsString(), mode))
+                            return false;
+                        c._blend_mode = mode;
+                        return true;
+                    },
+                    {"kAlpha", "kAdditive", "kMultiply", "kOpaque"});
+                AddField<ECS::SpriteRendererComponent>(desc, "_flip_x", "Flip X", EAutomationValueType::kBool, "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return AutomationValue(c._flip_x); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        c._flip_x = value.AsBool();
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_flip_y", "Flip Y", EAutomationValueType::kBool, "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return AutomationValue(c._flip_y); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        c._flip_y = value.AsBool();
+                        return true;
+                    });
+                AddField<ECS::SpriteRendererComponent>(desc, "_visible", "Visible", EAutomationValueType::kBool, "Sprite",
+                    [](const ECS::SpriteRendererComponent &c) { return AutomationValue(c._visible); },
+                    [](ECS::SpriteRendererComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        c._visible = value.AsBool();
+                        return true;
+                    });
+                registry.Register(std::move(desc));
+            }
+
+            {
+                ComponentDescriptor desc;
+                desc._stable_type = "Ailu.ECS.ScriptComponent";
+                desc._display_name = "Script";
+                AddField<ECS::ScriptComponent>(desc, "_script_asset", "Script Asset", EAutomationValueType::kGuid,
+                    "Scripting",
+                    [](const ECS::ScriptComponent &c) { return ToAutomationValue(c._script_asset); },
+                    [](ECS::ScriptComponent &c, const AutomationValue &value)
+                    {
+                        const Guid guid(ToString(value));
+                        if (guid.IsEmpty())
+                        {
+                            c._script_asset = Guid::EmptyGuid();
+                            return true;
+                        }
+                        if (!guid.IsValid() || ResourceMgr::Get().Load<ScriptAsset>(guid) == nullptr)
+                            return false;
+                        c._script_asset = guid;
+                        return true;
+                    });
+                registry.Register(std::move(desc));
+            }
+
+            {
+                ComponentDescriptor desc;
+                desc._stable_type = "Ailu.ECS.RigidBody2DComponent";
+                desc._display_name = "Rigid Body 2D";
+                AddField<ECS::RigidBody2DComponent>(desc, "_type", "Body Type", EAutomationValueType::kEnum, "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(Body2DTypeName(c._type)); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        ECS::EBody2DType type = ECS::EBody2DType::kDynamic;
+                        if (!ParseBody2DType(value.AsString(), type))
+                            return false;
+                        c._type = type;
+                        return true;
+                    },
+                    {"kStatic", "kKinematic", "kDynamic"});
+                AddField<ECS::RigidBody2DComponent>(desc, "_gravity_scale", "Gravity Scale", EAutomationValueType::kFloat,
+                    "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(c._gravity_scale); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsNumber() || !std::isfinite(value.AsFloat()))
+                            return false;
+                        c._gravity_scale = static_cast<f32>(value.AsFloat());
+                        return true;
+                    });
+                AddField<ECS::RigidBody2DComponent>(desc, "_linear_damping", "Linear Damping",
+                    EAutomationValueType::kFloat, "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(c._linear_damping); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsNumber() || !std::isfinite(value.AsFloat()) || value.AsFloat() < 0.0)
+                            return false;
+                        c._linear_damping = static_cast<f32>(value.AsFloat());
+                        return true;
+                    });
+                AddField<ECS::RigidBody2DComponent>(desc, "_angular_damping", "Angular Damping",
+                    EAutomationValueType::kFloat, "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(c._angular_damping); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsNumber() || !std::isfinite(value.AsFloat()) || value.AsFloat() < 0.0)
+                            return false;
+                        c._angular_damping = static_cast<f32>(value.AsFloat());
+                        return true;
+                    });
+                AddField<ECS::RigidBody2DComponent>(desc, "_fixed_rotation", "Fixed Rotation", EAutomationValueType::kBool,
+                    "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(c._fixed_rotation); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        c._fixed_rotation = value.AsBool();
+                        return true;
+                    });
+                AddField<ECS::RigidBody2DComponent>(desc, "_continuous", "Continuous", EAutomationValueType::kBool,
+                    "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(c._continuous); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        c._continuous = value.AsBool();
+                        return true;
+                    });
+                AddField<ECS::RigidBody2DComponent>(desc, "_allow_sleep", "Allow Sleep", EAutomationValueType::kBool,
+                    "Rigid Body 2D",
+                    [](const ECS::RigidBody2DComponent &c) { return AutomationValue(c._allow_sleep); },
+                    [](ECS::RigidBody2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        c._allow_sleep = value.AsBool();
+                        return true;
+                    });
+                registry.Register(std::move(desc));
+            }
+
+            {
+                ComponentDescriptor desc;
+                desc._stable_type = "Ailu.ECS.Collider2DComponent";
+                desc._display_name = "Collider 2D";
+                AddField<ECS::Collider2DComponent>(desc, "_preset", "Collision Preset", EAutomationValueType::kEnum,
+                    "Collider 2D",
+                    [](const ECS::Collider2DComponent &c) { return AutomationValue(CollisionPresetName(c._preset)); },
+                    [](ECS::Collider2DComponent &c, const AutomationValue &value)
+                    {
+                        ECS::ECollisionPreset2D preset = ECS::ECollisionPreset2D::kDefault;
+                        if (!ParseCollisionPreset(value.AsString(), preset))
+                            return false;
+                        c._preset = preset;
+                        c._collision_profile = ECS::MakeCollisionProfile2D(preset);
+                        return true;
+                    },
+                    {"kDefault", "kPlayer", "kEnemy", "kWorldStatic", "kWorldDynamic", "kProjectile", "kTrigger",
+                     "kPickup", "kCustom"});
+                AddField<ECS::Collider2DComponent>(desc, "_shapes", "Shapes", EAutomationValueType::kArray,
+                    "Collider 2D",
+                    [](const ECS::Collider2DComponent &c)
+                    {
+                        AutomationArray shapes;
+                        for (const ECS::ColliderShape2D &shape : c._shapes)
+                            shapes.emplace_back(ColliderShapeToValue(shape));
+                        return AutomationValue(std::move(shapes));
+                    },
+                    [](ECS::Collider2DComponent &c, const AutomationValue &value)
+                    {
+                        if (!value.IsArray())
+                            return false;
+                        Vector<ECS::ColliderShape2D> shapes;
+                        shapes.reserve(value.AsArray().size());
+                        for (const AutomationValue &entry : value.AsArray())
+                        {
+                            ECS::ColliderShape2D shape;
+                            if (!ColliderShapeFromValue(entry, shape))
+                                return false;
+                            shapes.emplace_back(shape);
+                        }
+                        c._shapes = std::move(shapes);
                         return true;
                     });
                 registry.Register(std::move(desc));

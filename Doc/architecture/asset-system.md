@@ -244,6 +244,17 @@ ResourceMgr 支持 sub-asset register/unregister。
 
 任何 sub-asset identity 改动都需要检查 owner asset GUID 和 reload 后 identity 稳定性。
 
+## Authoring-created assets
+
+`AutomationContentService` 通过 `ResourceMgr::CreateAsset` + `SaveAsset` 创建 ScriptAsset、Sprite、Material 和
+Prefab 文档，并在成功后调用 `SaveAllUnsavedAssets` 更新 project asset database。Batch mode 的 `ResourceMgr::Finalize`
+不会保存 asset DB，因此 authoring 路径必须显式持久化；否则新资产在重启 Editor 后只能靠路径重新发现，GUID 引用
+（scene 中的 script/sprite/material）会失效。
+
+`asset.create` 只接受 `project://`，且不覆盖已有资产。Recipe 的批量创建在失败时会 unregister 已创建 asset 并删除其
+文件；脚本更新由 destructive `asset.write_script` 单独负责。详见
+[content-authoring.md](content-authoring.md)。
+
 ## Shutdown
 
 Resource/asset subsystem shutdown 时要处理：

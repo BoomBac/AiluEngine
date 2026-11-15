@@ -560,6 +560,18 @@ namespace Ailu
             const Camera *camera = rendering_data._camera;
             if (camera == nullptr)
                 return;
+            // Volumetric fog is a perspective 3D effect. Orthographic cameras (2D games,
+            // isometric views) have no meaningful froxel depth distribution, and height fog
+            // would darken sprites by their screen position. Keep the shader path disabled.
+            if (camera->Type() == ECameraType::kOrthographic)
+            {
+                if (renderer._is_use_render_graph && rendering_data._p_per_camera_cbuf != nullptr)
+                {
+                    auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf);
+                    camera_data->_volumetric_fog_enabled = 0.0f;
+                }
+                return;
+            }
             UpdateFroxelResolution(rendering_data._width, rendering_data._height);
             UpdateLocalFogVolumes(rendering_data);
             const std::array<f32, 13> fog_settings{_fog_density, _fog_height, _height_falloff, _intensity,
@@ -585,7 +597,7 @@ namespace Ailu
             _volumetric_fog_cs->SetInt("_medium_debug_mode", _medium_debug_mode);
             _volumetric_fog_cs->SetBool("_local_lights_enabled", _local_lights_enabled);
             _volumetric_fog_cs->SetBool("_local_light_shadows", _local_light_shadows);
-            const u64 camera_hash = camera->HashCode();
+            const u64 camera_hash = camera->RuntimeId();
             const f32 fog_far = std::max(camera->Near() * 1.001f, std::min(camera->Far(), _fog_distance));
             if (renderer._is_use_render_graph && rendering_data._p_per_camera_cbuf != nullptr)
             {

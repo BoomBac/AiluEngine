@@ -46,6 +46,7 @@ namespace Ailu
             void CopyTextSelectionToClipboard() const;
 
             void Refresh();
+            void GetVisibleRowRange(i32 &first_row, i32 &last_row_exclusive) const;
             void RequestScrollToBottom() { _scroll_to_bottom_requested = true; InvalidateLayout(); }
             bool IsAtBottom() const { return NearbyEqual(_target_offset.y, _max_offset.y); }
             void SetHorizontalScrollEnabled(bool enabled)

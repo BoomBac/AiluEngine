@@ -1,5 +1,6 @@
 #include "Automation/AutomationCaptureService.h"
 #include "Automation/AutomationReadModel.h"
+#include "Automation/ViewCaptureService.h"
 #include "EditorApp.h"
 
 #include "Framework/Common/Log.h"
@@ -115,7 +116,7 @@ namespace Ailu
             }
         }// namespace
 
-        void AutomationCaptureService::Register(EditorAutomationRegistry &registry)
+        void AutomationCaptureService::Register(EditorAutomationRegistry &registry, ViewCaptureService &view_capture)
         {
             {
                 AutomationMethodDesc desc;
@@ -190,6 +191,127 @@ namespace Ailu
                         session = {session_id, "MainWindowUI", "BackBuffer", output.wstring(), 1u};
                         pipeline->RequestWindowCapture(session_id);
                         return AutomationResult::Ok(AutomationValue(BuildStatusObject()));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.capture_view";
+                desc._description =
+                    "Queue an async capture of the SceneView, GameView main camera, or a specified camera entity. "
+                    "Poll render.capture_view_status and use render.capture_view_read for image content.";
+                desc._permission = EAutomationPermission::kExternalEffect;
+                desc._input_schema.AddParam("view_kind", "scene, game or camera.", EAutomationValueType::kString, false, false);
+                desc._input_schema._params.back()._enum_values = {"scene", "game", "camera"};
+                desc._input_schema.AddParam("camera_guid", "Camera entity GUID when view_kind is camera.",
+                                            EAutomationValueType::kGuid);
+                desc._input_schema.AddParam("width", "Output width (8 to 4095); 0 uses the current view size.",
+                                            EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("height", "Output height (8 to 4095); 0 uses the current view size.",
+                                            EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("format", "png (default); only PNG is supported.", EAutomationValueType::kString);
+                desc._input_schema.AddParam("include_ui", "Editor UI composition is not supported by view capture; must be false.",
+                                            EAutomationValueType::kBool);
+                desc._input_schema.AddParam("run_id", "Optional caller correlation id copied into status.", EAutomationValueType::kString);
+                registry.Register("render.capture_view", std::move(desc),
+                    [&view_capture](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        ViewCaptureService::RequestOptions options;
+                        const auto view_kind = arguments.find("view_kind");
+                        if (view_kind != arguments.end() &&
+                            (!view_kind->second.IsString() ||
+                             !ViewCaptureService::ParseViewKind(view_kind->second.AsString(), options._view_kind)))
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "view_kind must be scene, game or camera");
+                        if (const auto camera = arguments.find("camera_guid"); camera != arguments.end())
+                            options._camera_guid = camera->second.AsString();
+                        if (options._view_kind == ViewCaptureService::EViewKind::kCamera &&
+                            options._camera_guid.empty())
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "camera_guid is required when view_kind is camera");
+                        for (const char *key : {"width", "height"})
+                        {
+                            const auto it = arguments.find(key);
+                            if (it == arguments.end())
+                                continue;
+                            if (!it->second.IsInt() || it->second.AsInt() < 0 || it->second.AsInt() > 4095)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              std::format("{} must be 0 to 4095", key));
+                            (String(key) == "width" ? options._width : options._height) =
+                                static_cast<u32>(it->second.AsInt());
+                        }
+                        if (const auto format = arguments.find("format"); format != arguments.end() &&
+                            format->second.AsString() != "png")
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "format must be png");
+                        if (const auto include_ui = arguments.find("include_ui"); include_ui != arguments.end() &&
+                            include_ui->second.AsBool())
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "include_ui=true is not supported; use render.capture_window");
+                        if (const auto run_id = arguments.find("run_id"); run_id != arguments.end())
+                            options._run_id = run_id->second.AsString();
+                        return view_capture.Request(options);
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.capture_view_status";
+                desc._description = "Poll an async view capture by capture_id.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("capture_id", "Capture id returned by render.capture_view.",
+                                            EAutomationValueType::kInteger, true);
+                registry.Register("render.capture_view_status", std::move(desc),
+                    [&view_capture](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const auto id = arguments.find("capture_id");
+                        if (id == arguments.end() || !id->second.IsInt() || id->second.AsInt() <= 0)
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "capture_id must be a positive integer");
+                        return view_capture.GetStatus(static_cast<u64>(id->second.AsInt()));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.capture_view_read";
+                desc._description =
+                    "Read a completed view capture. Returns PNG base64 when it fits max_bytes, plus bounded metadata.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("capture_id", "Capture id returned by render.capture_view.",
+                                            EAutomationValueType::kInteger, true);
+                desc._input_schema.AddParam("max_bytes", "Maximum image bytes to return (default 8 MiB, maximum 8 MiB).",
+                                            EAutomationValueType::kInteger);
+                registry.Register("render.capture_view_read", std::move(desc),
+                    [&view_capture](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const auto id = arguments.find("capture_id");
+                        if (id == arguments.end() || !id->second.IsInt() || id->second.AsInt() <= 0)
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "capture_id must be a positive integer");
+                        u64 max_bytes = 0u;
+                        if (const auto limit = arguments.find("max_bytes"); limit != arguments.end())
+                        {
+                            if (!limit->second.IsInt() || limit->second.AsInt() < 0)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "max_bytes must be non-negative");
+                            max_bytes = static_cast<u64>(limit->second.AsInt());
+                        }
+                        return view_capture.Read(static_cast<u64>(id->second.AsInt()), max_bytes);
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.capture_view_cancel";
+                desc._description = "Cancel an active view capture and restore the camera selection.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("capture_id", "Capture id returned by render.capture_view.",
+                                            EAutomationValueType::kInteger, true);
+                registry.Register("render.capture_view_cancel", std::move(desc),
+                    [&view_capture](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const auto id = arguments.find("capture_id");
+                        if (id == arguments.end() || !id->second.IsInt() || id->second.AsInt() <= 0)
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "capture_id must be a positive integer");
+                        return view_capture.Cancel(static_cast<u64>(id->second.AsInt()));
                     });
             }
             {

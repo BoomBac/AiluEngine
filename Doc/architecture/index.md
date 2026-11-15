@@ -17,6 +17,8 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Threading | `threading.md` | `JobSystem`, `ThreadPool`, Application render sync |
 | Scene / ECS | `scene-ecs.md` | `Engine/Inc/Scene`, ECS components/register |
 | Assets | `asset-system.md` | `ResourceMgr`, `AssetRegistry`, asset documents/artifacts |
+| Content authoring | `content-authoring.md` | `AutomationContentService`, GameRecipe, script/sprite/prefab creation |
+| End-to-end game acceptance | `e2e-game-acceptance.md` | `E2EGameAcceptance`, `GameplayRunSession`, external fixtures (`AILU_E2E_FIXTURES`) |
 | Rendering | `rendering.md` | `RenderPipeline`, `Renderer`, `RenderingData` |
 | RenderGraph | `render-graph.md` | `Engine/Inc/Render/RenderGraph` |
 | RHI / DX12 | `rhi-dx12.md` | `GraphicsContext`, `Engine/*/RHI/DX12` |

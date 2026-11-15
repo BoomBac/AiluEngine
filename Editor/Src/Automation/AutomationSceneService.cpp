@@ -362,7 +362,7 @@ namespace Ailu
                 desc._input_schema.AddParam("pitch_degrees", "Target pitch in degrees.", EAutomationValueType::kFloat);
                 desc._input_schema.AddParam("yaw_degrees", "Target yaw in degrees.", EAutomationValueType::kFloat);
                 desc._input_schema.AddParam("fov_degrees", "Horizontal field of view in degrees (1 to 179).",
-                                            EAutomationValueType::kFloat);
+                                            EAutomationValueType::kFloat).SetRange(1.0, 179.0);
                 desc._input_schema.AddParam("snap", "Apply position and orientation immediately; defaults to true.",
                                             EAutomationValueType::kBool);
                 desc._input_schema.AddParam("aa_mode", "Runtime AA mode: 0 None, 1 FXAA, 2 TAA.",
@@ -372,7 +372,8 @@ namespace Ailu
                                             EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("reset_history", "Explicitly reset temporal history after a camera cut.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("sr_quality", "0 Quality, 1 Balanced, 2 Performance, 3 Ultra Performance.", EAutomationValueType::kInteger);
-                desc._input_schema.AddParam("render_scale", "Manual scale (0.1 to 2), ignored by an active temporal upscaler.", EAutomationValueType::kFloat);
+                desc._input_schema.AddParam("render_scale", "Manual scale (0.1 to 2), ignored by an active temporal upscaler.",
+                                            EAutomationValueType::kFloat).SetRange(0.1, 2.0);
                 desc._input_schema.AddParam("projection_type", "Runtime projection: 0 orthographic, 1 perspective.",
                                             EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("orthographic_size", "Positive orthographic width in world units.",

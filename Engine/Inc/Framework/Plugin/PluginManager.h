@@ -36,6 +36,9 @@ namespace Ailu
         bool Initialize();
         using ProgressCallback = std::function<void(const char*, const char*, u64, EPluginProgressState)>;
         void SetProgressCallback(ProgressCallback callback);
+        // Editor-provided automation service. Must outlive PluginManager shutdown.
+        void SetAutomationService(IPluginAutomationService* service);
+        [[nodiscard]] u64 AutomationRegistryRevision() const;
         void Shutdown();
         bool LoadPlugin(const WString& path);
         bool LoadPlugin(const String& plugin_id);

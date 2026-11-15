@@ -4,7 +4,7 @@
 
 提供原生可停靠的 `Render Graph Textures` 窗口，浏览指定视图/图执行中的全部 RG 纹理，实时查看选中纹理及指定 pass 前后的内容，辅助定位深度、GBuffer、阴影、GI 和后处理问题。
 
-创建日期：2026-11-13。当前仅完成设计与执行计划；没有实现或运行验收。本文描述目标行为，不代表当前架构能力。
+创建日期：2026-11-13。2026-11-13 按用户指示归档 M3。M3 非交互验收已完成；四模式性能测试由用户放行，未采集、不记 PASS；M1/M2 早期未完成的格式/输入/双主题验收仍由用户执行。M4 未开始，不属于本轮 M3 交付。
 
 ## Scope / Non-goals
 
@@ -111,7 +111,7 @@ Capture All 开始前固定目标集合和预算；不能跨多个源帧分批�
 
 ## Current milestone
 
-M2：pass 时刻、显示模式与子资源（进行中）。当前 access sequence 已发布到 UI，并可按选中的输入/输出访问记录插入 Before/After consumer；通道/Alpha/HDR/颜色空间、深度线性化、mip/array/cube 选择和 GPU 数值验收仍待实现。
+M3：实现及非交互验收已结束。可见行限频缩略图、Pin、All Live、Capture All、选中预览、Freeze/Live 与取消均有 Debug Editor RPC/GPU 证据；非空 GBuffer 源输出与独立预览 readback 逐像素相同。性能门按用户指示以 `USER_RELEASED` 放行，缺少四模式 CPU/GPU A/B；人工原生输入、Light/Dark 双主题验收仍待用户。M4 未开始。
 
 ## Milestones
 
@@ -176,9 +176,9 @@ M2：pass 时刻、显示模式与子资源（进行中）。当前 access seque
 - [x] 创建执行计划，定义阶段与验收。
 - [x] M0 接入方案确认。
 - [ ] M1 资源列表和单纹理实时预览（实现/构建完成，验收待补）。
-- [ ] M2 pass 时刻、显示模式和子资源（进行中）。
-- [ ] M3 全部资源缩略图与同帧冻结。
-- [ ] M4 高级诊断、最终验收和归档。
+- [x] M2 pass 时刻、显示模式和子资源实现与编译（交互/GPU 数值验收由用户执行）。
+- [x] M3 全部资源缩略图与同帧冻结（实现、build-debug、通用 DX12 smoke 和非交互 Editor/GPU readback 验收完成；四模式性能按用户指示 `USER_RELEASED`，不记 PASS；交互/双主题验收待用户）。
+- [ ] M4 高级诊断（未开始，本次范围外）。
 
 ## Decision Log
 
@@ -190,7 +190,7 @@ M2：pass 时刻、显示模式与子资源（进行中）。当前 access seque
 - 2026-11-13：原生窗口采用 B1 Light/Dark 共同交互契约，不用 ImGui 临时窗口作为最终交付。
 - 2026-11-13：源码复核确认 `Renderer` 创建并销毁自己的 `RenderGraph`；`RenderPipeline::Render()` 顺序驱动各相机，`DoRender()` 执行图，随后 `EndScene()` 调用 `RenderGraph::EndFrame()` 回收 pass、外部映射和 transient lease。观察 owner 选 `Renderer`，选择与窗口状态由 Editor 持有；不新增 Engine 全局服务。
 - 2026-11-13：UI 不得在主线程遍历正在渲染的 graph。Engine 在图执行阶段发布纯值快照（包括当前执行帧、相机运行时标识、图执行序号、资源句柄/版本、分类、物理描述、可预览状态和原因）；Editor 每次读取快照副本，不保留 Renderer graph/resource/pass 指针。跨帧选择按来源与资源语义签名重绑定；缺失或歧义时置为失效，不以名称单独匹配。
-- 2026-11-13：GPU 预览采用图内声明的观察 consumer pass，在所选资源的有效访问边界读取 `CopySrc`，写入 Renderer 所有的独立预览目标；源访问通过 RenderGraph 编译的依赖与状态计划表达，不使用 borrowed `Export` 延长 transient 生命周期。预览目标按 GraphicsContext 的提交 fence 轮换/退休，关闭时不录制观察 pass。输出图像只在其对应提交完成后发布给 UI，绝不等待 GPU idle。
+- 2026-11-13：GPU 预览采用图内声明的观察 consumer pass，在所选资源的有效访问边界读取 `CopySrc`，写入 Renderer 所有的独立预览目标；源访问通过 RenderGraph 编译的依赖与状态计划表达，不使用 borrowed `Export` 延长 transient 生命周期。CPU 发布的是不可变元数据和独立目标的强引用；渲染图与后续 UI 绘制进入同一 graphics queue，queue 顺序保证 UI 读取排在预览写入之后，GPU fence 负责资源退休而非阻塞式发布。关闭时不录制观察 pass，也不等待 GPU idle。
 - 2026-11-13：M1 首批预览仅支持单采样、普通 2D、单 mip/单 slice 的可采样颜色纹理；未分配、未初始化/无内容、深度、MSAA、非 2D 及不支持格式先显示精确状态，不产生伪黑图。以物理 RHI 描述计算字节预算；M3 Capture All 按固定目标集合的所有原始子资源估算，预算不足则在开始前拒绝，不跨源帧拼接。
 - 2026-11-13：帧内位置以 `GraphicsContext` frame count、相机 hash、Renderer 图执行递增序号、RG handle/version 和排序 pass index 组合；capture selector 现有 pass 名称序号/camera ordinal 只供单次定位，不能作为新的跨帧资源身份。
 - 2026-11-13：首个真实 GPU fixture 定为定向 RG smoke：两个 pass 向同一个 transient 普通 2D 目标写入帧号编码颜色，再由观察 consumer 复制到独立目标；用独立已知像素/帧号 readback 验证源 pass 之后的内容、持续更新和 transient 生命周期。Imported 纹理另以动态外部目标覆盖。执行时使用任务专属 `F:\AiluEngine\TestArtifacts\RenderGraphTextureDebugger\` 目录。
@@ -203,8 +203,16 @@ M2：pass 时刻、显示模式与子资源（进行中）。当前 access seque
 - 2026-11-13：预览控件复用现有 `TexturePreviewWidget` 提供 Fit、1:1、缩放/平移；动态内容使用每帧 Widget 更新和 geometry cache，不缓存预览像素。源与目标格式均经 `RHIDevice::QueryFormat` 检查 sampled/color-attachment 能力后启用。
 - 2026-11-13：用户指示继续 M2。M1 代码/Debug 构建保留为已完成实现证据，缺失的 GPU、输入与主题验收不升级为通过；先推进只读 pass access 序列，再接入可声明的边界捕获和显示参数。
 - 2026-11-13：M2 初始实现将 pass 名称/同名序号、compiled 顺序、每个输入/输出的 handle/version、usage、mip/array range 与访问侧复制进 snapshot DTO。DTO 不保存 RenderPass 指针，UI 可按纹理过滤并排序显示 `Before` 输入 / `After` 输出访问。
+- 2026-11-13：M3 首步增加单选预览 Freeze/Live。Freeze 由 Renderer 在同一互斥锁下门控预览 pass 录制，保留当前独立 RenderTexture；窗口冻结期间不替换资源/访问快照，禁用会改变观察目标的控件，状态栏标注冻结的源帧。窗口隐藏时清空请求、解除冻结并重置已观察 execution，重开后可重新绑定当前快照。此行为仍需运行时验证，且不等同于 Capture All 的同帧全资源冻结。
+- 2026-11-13：M3 批量观察请求只带资源名及当前图 access 定位值；Renderer 在图录制线程按相同 execution 重新解析，插入独立 RG consumer pass，并将结果放到独立 96×64 目标。默认批次来自 UITableElement 当前可见行、每 4 个 GPU frame 调度一次；Pin 将选中项纳入集合；All Live 全选当前图中可预览纹理并逐帧调度。
+- 2026-11-13：Capture All 忽略搜索过滤，固定当前 snapshot 中唯一名称、已分配且格式/usage 能力支持的 2D 纹理集合。最多 128 项；按物理格式 block、全部 mip 和 array layer 估算源字节，超过 64 MiB 或任一目标/边界无法重绑定时拒绝整批，不发布部分集合。全部 pass 必须成功插入同一次 graph execution 才将 Renderer 置为冻结；结果携带同一 GraphicsContext frame index。未声明或不可预览资源在状态中与完整 declared count 对照。
+- 2026-11-13：缩略图目标缓存只在渲染线程读写并裁剪到当前 request 集合；窗口隐藏/源失效会清 request，随后渲染同步点回收 owner refs，UI 强引用在清除 Image 前释放。预览 targets 独立于 transient 源；同一图形队列按 graph pass 顺序写入、随后 UI 采样，源不会被写回。
+- 2026-11-13：为让 startup Dock layout 能恢复 M3 窗口，将 `RenderGraphTextureWindow` 按仓库生成反射类型注册，并让 Window 菜单以 `Ailu::Editor::RenderGraphTextureWindow` 激活、以 `Ailu.RenderGraphTextureWindow` 做持久 ID 判重。之前的 layout leaf 实际类型为通用 `DockWindow`，仅显示标题而没有 debugger UI。
+- 2026-11-13：无交互后台 smoke 使用 `F:/AiluEngine/TestArtifacts/RenderGraphTextureDebugger/M3_EditorCapture_20261113_01/Project/` 隔离副本，将临时 layout 的 leaf type 改为实际 debugger 类型；不改源 `Editor/dock_layout.json` 或 `AiluTestProj`。Editor 会话启动后窗口资源表/Pass Access 表均填充，Source 为 `SceneCamera (1)`，一个 D32 深度纹理可预览。`FinalBlit` DDS 8 帧为 1404–1411，PNG 4 帧为 1420–1423，主窗口 UI capture 1 帧完成；关闭了本轮 Editor PID。该 scene 没有 StaticMeshComponent；未选资源/点击按钮，因此没有触发 Preview、缩略图、All Live 或 Capture All GPU 输出。
+- 2026-11-13：隔离工程 `RG_Acceptance.almap` 的 scene URI 应为 `project://RG_Acceptance.almap`；使用 `project://Assets/RG_Acceptance.almap` 会重复拼接 Asset root，解析为 `Assets/Assets/RG_Acceptance.almap` 并启动失败。启动失败日志保留于首次隔离 run 目录。
+- 2026-11-13：首轮 `RG-CONTRACT` 自动运行以 access violation 失败；独立 crash log 指向 `RenderingData{}` 下 `_camera` 未初始化，快照发布将随机指针作为 Camera。将该字段默认设为 `nullptr` 后重跑。首次失败产物保留，不覆盖。
 - 2026-11-13：M2 边界请求以 snapshot 中的 pass record index + name、当前资源名、input/output access index 和 request generation 重新绑定到本帧 graph。After consumer 读取所选输出逻辑版本，依赖其 producer；Before consumer 读取所选输入逻辑版本，并让目标 pass 读取 consumer 的 preview 输出版本以形成显式先后依赖。Preview target 的 RTV 写入、源 SRV 读取均作为 graph access 编译；找不到同一 pass/resource 或输出被 discard 时拒绝发布，不回退到黑图。
-- 2026-11-13：当前 M2 access table 用 compiled pass 顺序展示 pass 同名序号、访问侧、逻辑版本、usage、subresource range 与可用/未分配/discard 状态；选择具体访问记录即可请求该 Before/After 边界。此轮仍不提供通道、HDR/颜色空间或 mip/array/cube 视图转换。
+- 2026-11-13：当前 M2 access table 用 compiled pass 顺序展示 pass 同名序号、访问侧、逻辑版本、usage、subresource range 与可用/未分配/discard 状态；选择具体访问记录即可请求该 Before/After 边界。Mip 与 2D array/cube face 浏览通过独立预览 view 实现；通道、HDR/颜色空间和深度转换仍待接入。
 
 ## Surprises & Discoveries
 
@@ -222,6 +230,34 @@ M1 当前源码和 Editor 窗口已通过最终 `cmake --build --preset build-de
 
 M2 access snapshot、access table 与 Before/After consumer 代码已通过 `cmake --build --preset build-debug`。编译中修正了 Editor 访问表类型限定和 Renderer 材质变量重复声明。该构建未证明 pass 排序、DX12 状态转换或像素内容正确；同纹理 A/B 覆写 fixture 及数值 oracle 尚未运行。
 
+M2 完成实现后的 `cmake --build --preset build-debug` 通过，Engine 与 Editor 编译/链接成功。`blit.hlsl` 的 `PSMainDebug` 通过 DXC `ps_6_0` 编译，默认深度与 `REVERSED_Z=1` 两种配置均通过。未运行运行时 shader cook、Editor UI、pass 状态或 GPU 像素验收；按用户指示由用户自行验收交互。
+
+M3 首步 Freeze/Live 已实现，随后扩展到可见项缩略图、All Live、Pin 与 Capture All；完整实现/build/通用 DX12 smoke 状态见下一条记录。运行时图像和输入验收尚未执行。
+
+M3 全量源码实现的 `cmake --build --preset build-debug` 通过；Renderer、Editor 新窗口和 UITableElement 编译/链接成功。随后 `RhiValidation` target 通过构建。自动化 DX12 `RG-CONTRACT` 在修复 `RenderingData::_camera` 默认初始化后通过、Debug errors=0；`RG-STATIC`（8 iterations）和 `TEXTURE-POOL`（12 iterations）通过、Debug errors=0。`RG-CONTRACT` 首轮 crash 原始证据保留在 `F:/AiluEngine/TestArtifacts/RenderGraphTextureDebugger/M3_20261113_rg_contract_retry1/`，修复后结果在 `.../M3_20261113_rg_contract_retry2/`，其余分别在 `.../M3_20261113_rg_static/` 与 `.../M3_20261113_texture_pool/`。这些通用测试不验证本功能的 thumbnail GPU 像素。预览 target 在图回调闭包、Renderer/UI strong refs 和 DX12 command resource tracking 中保活；graphics queue 顺序使后续 UI draw 排在写入之后，fence 负责延迟释放，没有等待 GPU idle。
+
+后台 Editor 抓帧证据位于 `F:/AiluEngine/TestArtifacts/RenderGraphTextureDebugger/M3_EditorCapture_20261113_01/`。RG bring-up 与非空 VolumetricFogBaseline 两个隔离场景均使用临时 Dock layout 打开反射窗口；FinalBlit 与主窗口 PNG capture 完成。非空 GBuffer source/preview DDS 独立 readback 像素完全匹配。四模式 CPU/GPU A/B 依用户指示 USER_RELEASED，不记通过。
+
+M3 的早期 Editor 自动化未运行；2026-11-13 本轮已在隔离 Editor 中补做自动化。性能对比由用户明确放行，保持 `USER_RELEASED`，不记 PASS。
+
+M3 非交互验收补充（2026-11-13）：隔离工程在 `F:/AiluEngine/TestArtifacts/RenderGraphTextureDebugger/M3_EditorCapture_20261113_01/Project/`。先用 `RG_Acceptance` 验证 automation RPC：`select` 发布成功；`Capture All` 在同一个 RG 源帧 853 发布 2 个独立缩略图并冻结；两个 `CaptureOnce` readback session 都完成；All Live 的 source frame 随运行推进且结果数量为 3；Cancel 后 thumbnail target 数归零。两张 96×64 RGBA8 深度预览为全黑；该空场景深度 readback 不作像素 PASS，DDS source 深度复制因 `GetCopyableFootprints failed` 无法作独立比对。
+
+随后将隔离工程切换至包含 22 个实体/静态网格的 `VolumetricFogBaseline`，SceneView 固定为位置 `[0,2,-8]`、pitch/yaw `0`、FOV `60`。选中 `_GBuffer1` 后，selected-preview DDS 与 `DeferedGeometryPass` output access 1 的 source DDS 均为 800×450 RGBA8；两个 buffer 逐像素完全相等，含 83,494 个非零 RGB 像素、2 种 RGBA 值。Automation `capture_previews` 新增对 selected target 的按需 readback，Debug build 已通过；证据及主窗口 PNG 在 `.../editor_rpc_volfog/`。主窗口 capture 显示 Render Graph Textures tab、资源/Pass Access 列表及预览面板；它不是原生输入或双主题验收。
+
+性能状态按用户 2026-11-13 指示 `USER_RELEASED`（不是 PASS）。为尝试优化数据，本轮配置了独立 Release `/O2` preset，并完成 Engine Release DLL 链接；随后用户要求停止编译，已在 Editor Release 编译期间中断。没有运行四模式 CPU/GPU A/B，也没有性能数值。Debug build 是本轮可运行构建；Release Editor 未完成。未来补测应在同一 Release build/scene/camera/window/workload 下执行：关闭窗口、窗口打开未选资源、单选预览、All Live，至少三轮，记录 CPU wall、可用 GPU 数据及预览显存；不得将本次放行升级为 PASS。
+
+用户首次打开窗口时报告构造阶段崩溃。堆栈落在资源子面板对 `SplitView` child slot 执行 `GetSlotAs<LinearSlot>()`；`SplitView` 使用基础 `UISlot` 并自行 arrange children。移除资源/访问两个子面板上无效的 LinearSlot 设置后，`cmake --build --preset build-debug` 通过。Editor 重开交互由用户复验。
+
+用户后续报告面板停留在等待执行。窗口通过 `RenderPipeline::GetRenderer()->GetRenderGraphDebugSnapshots()` 读取 Engine `RenderGraph::Execute()` 发布的快照；空列表原先直接返回，导致初始化文字永久残留。现在空列表会清空过期内容并报告 Renderer 不可用、RenderGraph 关闭或尚未发布执行快照；`build-debug` 通过。截图所示运行实例仍没有提供可见的 RG 执行快照，需用新构建中的具体状态继续定位。
+
+后续诊断改为在 `RenderGraph::Execute()` 的 Compile 或 PrepareResources 失败时发布带失败原因的空快照；窗口显示该失败状态，避免将失败伪装成未执行。`cmake --build --preset build-debug` 通过。实际运行中的状态待使用此构建确认。
+
+用户指出窗口每帧在 `IsDockActive()` 检查处提前返回。根因是调用处传入 `GetDockPersistenceId()`，而 DockManager 按 `GetType()->FullName()` 查找；可见窗口因此被误判为 inactive。调用处现传窗口类型名；DockManager 的隐藏标签可见性检查不变。`cmake --build --preset build-debug` 通过。
+
+用户后续提供 GBuffer1 Transient 资源及 `No preview published` 截图。根因是 `AppendDebugTexturePreviewPass()` 在 `RenderGraph::PrepareResources()` 前对 transient 句柄调用 `Resolve()`，当时物理资源尚未分配，导致观察 pass 未添加。现 RenderGraph 可由节点声明构造物理纹理描述；预览阶段据此检查格式/子资源并安排 pass，实际 `Resolve()` 留在 graph callback 内执行。`AddBoundaryPreviewPass()` 不再要求 setup 前 transient 已有物理纹理。`build-debug` 通过；GPU 预览图像由用户复验。
+
+用户报告 `blit` shader cook 提示 `RenderGraphDebugViewCB` 与固定 Graphics shader ABI 冲突。预览参数 cbuffer 改用 `PerMaterialCBufferBegin/End`，绑定 ABI 规定的 `CBufferPerMaterialData : register(b1)`，以匹配 `Material::SetVector` 的每材质常量上传路径。DXC 默认及 Reverse-Z 两种 `PSMainDebug` 编译通过，`build-debug` 通过。
+
 涉及 GPU 图像、时序、pass/resource 内容和比较时使用 `.agents/skills/ailu-render-frame-validation/SKILL.md`；性能采样使用 `.agents/skills/ailu-performance-profiling/SKILL.md`，实施时先阅读相关技能。Debug 正确性与正式性能数据分别记录。
 
 产物统一置于 `F:\AiluEngine\TestArtifacts\RenderGraphTextureDebugger\<milestone>_<timestamp>\`，包括 fixture 输入、运行条件、原始日志、截图、数值 oracle、性能数据及报告；不覆盖已有证据，不写入 checkout TestArtifacts 或 C 盘临时目录。
@@ -234,6 +270,20 @@ GPU fixture 至少覆盖：动态 2D、Imported、Transient、多次覆盖同一
 
 ## Outcomes
 
+2026-11-13：M3 非交互验收收尾完成：Editor automation 验证选中预览发布、同帧 Capture All 两项 readback、All Live 更新、取消清空；VolumetricFogBaseline 的 `_GBuffer1` source/selected preview 800×450 RGBA8 逐像素相同，83,494 个非零像素。性能对比由用户放行（`USER_RELEASED`），不记 PASS；Release Editor 构建按用户指示在 Editor 编译阶段中断。M3 按用户指示归档；交互、双主题仍待用户，M4 未开始。
+
 2026-11-13：M0 方案完成；M1 源码和 Debug 编译/链接已完成首轮，GPU、视觉、输入和性能验收尚未运行。全部 milestone 完成后再同步稳定架构事实并归档本文。
 
 2026-11-13：M0 通过源码确认了 graph owner、每相机执行与 EndFrame 回收边界、现有 capture 选择器限制、图资源物理描述入口及 DockWindow 接入模式，并确定首个 RG GPU smoke、首批格式矩阵和性能对比条件。M1 已实现多来源快照、窗口、搜索、资源选择、Fit/1:1、请求 generation、RHI 能力查询与 GPU 预览 pass，并通过 Debug 构建；GPU 数值验收、实际窗口交互及双主题验收未运行，M1 仍进行中。
+
+2026-11-13：按用户指示进入 M2。Pass access snapshot/UI sequence 和选中访问行的 Before/After consumer 已通过 `build-debug`；M2 的显示变换、深度/子资源路径及 GPU oracle 尚未实现/运行。
+
+2026-11-13：M2 增加 mip 与 2D array/cube face 下拉选择。选择随 preview generation 传递；preview RenderGraph pass 用 `ReadRange` 声明单 mip/layer，Blit 使用匹配的 texture view，预览目标尺寸按 mip 调整。`build-debug` 通过；运行时 pass 排序、实际像素、Cube view 兼容性与 UI 交互尚未运行。通道/Alpha/HDR/颜色空间及深度显示仍未实现，M2 继续进行。
+
+2026-11-13：M3 开始单选预览 Freeze/Live 源码实现：Renderer 用 mutex 保护冻结标志，并在 `AppendDebugTexturePreviewPass()` 提前跳过新的观察 pass；原预览 RenderTexture 与窗口快照保持，恢复 Live 后请求重新逐帧更新。新增窗口按钮、冻结时观察控件禁用及实时/冻结帧状态。源码修改尚未编译或运行，当前只完成 M3 首个切片；缩略图、全部实时及同帧 Capture All 仍待实现。
+
+2026-11-13：完成 M3 源码实现并通过 Debug build、RG contract/static、texture-pool 自动化 smoke，以及隔离 Editor 的 Dock/RenderGraph frame capture。引入 `RenderingData::_camera = nullptr` 修复 RG contract 默认输入触发的快照 crash，并注册反射窗口类型以支持 Dock layout 启动。仍待本功能 GPU 像素 oracle、Capture All/Freeze 运行时结果和四模式 Editor CPU/GPU A/B；窗口双主题/原生输入验收由用户执行。没有据通用 smoke 或普通 FinalBlit capture 将 M3 升级为 Passed。
+
+2026-11-13：加入 RGBA/Red/Green/Blue/Alpha 显示选项，Blit shader 为单通道创建独立灰度 pass，不修改共享 Blit 材质参数。`build-debug` 编译/链接通过；shader cook、模式像素值、HDR/颜色空间及深度显示尚未验证/实现，M2 继续进行。
+
+2026-11-13：M2 剩余显示功能已实现；Debug build 与 DXC 两种 Reverse-Z 配置均通过。用户负责实际 Editor 交互及 GPU 内容验收，因此计划不将这些运行时证据标为 PASS。

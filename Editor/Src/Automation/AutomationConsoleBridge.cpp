@@ -12,39 +12,6 @@ namespace Ailu
     {
         namespace
         {
-            const char *PermissionToString(EAutomationPermission permission)
-            {
-                switch (permission)
-                {
-                    case EAutomationPermission::kReadOnly: return "read_only";
-                    case EAutomationPermission::kSafeWrite: return "safe_write";
-                    case EAutomationPermission::kDestructiveWrite: return "destructive_write";
-                    case EAutomationPermission::kExternalEffect: return "external_effect";
-                }
-                return "read_only";
-            }
-
-            const char *ValueTypeToString(EAutomationValueType type)
-            {
-                switch (type)
-                {
-                    case EAutomationValueType::kBool: return "bool";
-                    case EAutomationValueType::kInteger: return "integer";
-                    case EAutomationValueType::kFloat: return "float";
-                    case EAutomationValueType::kGuid: return "guid";
-                    case EAutomationValueType::kEnum: return "enum";
-                    case EAutomationValueType::kVector: return "vector";
-                    case EAutomationValueType::kQuaternion: return "quaternion";
-                    case EAutomationValueType::kColor: return "color";
-                    case EAutomationValueType::kArray: return "array";
-                    case EAutomationValueType::kObject: return "object";
-                    case EAutomationValueType::kEntityReference: return "entity_ref";
-                    case EAutomationValueType::kAssetReference: return "asset_ref";
-                    case EAutomationValueType::kObjectReference: return "object_ref";
-                    default: return "string";
-                }
-            }
-
             String FormatSchema(const AutomationSchema &schema)
             {
                 String result;
@@ -55,56 +22,12 @@ namespace Ailu
                     result += param._required ? '<' : '[';
                     result += param._name;
                     result += ':';
-                    result += ValueTypeToString(param._type);
+                    result += AutomationValueTypeToString(param._type);
                     if (param._is_array)
                         result += "[]";
                     result += param._required ? '>' : ']';
                 }
                 return result;
-            }
-
-            bool ValidateValueShape(const AutomationParamDesc &param, const AutomationValue &value, String &error)
-            {
-                if (param._is_array && !value.IsArray())
-                {
-                    error = std::format("argument '{}' must be a JSON array", param._name);
-                    return false;
-                }
-                if (param._is_array)
-                    return true;
-
-                switch (param._type)
-                {
-                    case EAutomationValueType::kBool:
-                        if (!value.IsBool()) error = std::format("argument '{}' must be boolean", param._name);
-                        break;
-                    case EAutomationValueType::kInteger:
-                        if (!value.IsInt()) error = std::format("argument '{}' must be integer", param._name);
-                        break;
-                    case EAutomationValueType::kFloat:
-                        if (!value.IsNumber()) error = std::format("argument '{}' must be number", param._name);
-                        break;
-                    case EAutomationValueType::kObject:
-                    case EAutomationValueType::kEntityReference:
-                    case EAutomationValueType::kAssetReference:
-                    case EAutomationValueType::kObjectReference:
-                        if (!value.IsObject()) error = std::format("argument '{}' must be a JSON object", param._name);
-                        break;
-                    case EAutomationValueType::kArray:
-                    case EAutomationValueType::kVector:
-                    case EAutomationValueType::kQuaternion:
-                    case EAutomationValueType::kColor:
-                        if (!value.IsArray()) error = std::format("argument '{}' must be a JSON array", param._name);
-                        break;
-                    case EAutomationValueType::kGuid:
-                    case EAutomationValueType::kEnum:
-                    case EAutomationValueType::kString:
-                        if (!value.IsString()) error = std::format("argument '{}' must be a string", param._name);
-                        break;
-                    default:
-                        break;
-                }
-                return error.empty();
             }
 
             bool ParseValue(const AutomationParamDesc &param, StringView text, AutomationValue &value, String &error)
@@ -118,10 +41,10 @@ namespace Ailu
                 }
                 if (!AutomationJson::Read(text, value))
                 {
-                    error = std::format("argument '{}' expects {} JSON", param._name, ValueTypeToString(param._type));
+                    error = std::format("argument '{}' expects {} JSON", param._name, AutomationValueTypeToString(param._type));
                     return false;
                 }
-                return ValidateValueShape(param, value, error);
+                return ValidateAutomationValue(param, value, error);
             }
 
             bool BuildArguments(const AutomationMethodDesc &method, const Vector<String> &tokens,
@@ -174,7 +97,7 @@ namespace Ailu
                         error = std::format("unknown argument '{}'", name);
                         return false;
                     }
-                    if (!ValidateValueShape(*param, value, error))
+                    if (!ValidateAutomationValue(*param, value, error))
                         return false;
                 }
                 for (const AutomationParamDesc &param : method._input_schema._params)
@@ -197,13 +120,15 @@ namespace Ailu
                 if (!BuildArguments(method, tokens, arguments, error))
                     return {false, std::move(error), false, false};
 
+                // A local interactive console is a trusted host surface and may
+                // execute every declared effect. Remote callers never use this path.
+                const AutomationPermissionSet policy = AutomationPermissionSet::All();
                 AutomationRequestContext request;
                 request._caller = "terminal";
-                request._allow_write = true;
-                request._allow_destructive = true;
                 request._interactive = true;
                 EditorAutomationContext context;
                 context._request = &request;
+                context._policy = &policy;
                 context._registry = &registry;
                 const AutomationResult result = registry.Invoke(method._name, context, arguments);
                 if (!result._success)
@@ -220,8 +145,9 @@ namespace Ailu
             {
                 ConsoleCommandDesc command;
                 command._name = method._name;
-                command._help = std::format("{} [permission={}]{}; use name=value, complex values as JSON",
-                                             method._description, PermissionToString(method._permission),
+                command._help = std::format("{} [permission={}, v{}]{}; use name=value, complex values as JSON",
+                                             method._description, AutomationPermissionToString(method._permission),
+                                             method._version,
                                              FormatSchema(method._input_schema).empty()
                                                  ? String{}
                                                  : " args: " + FormatSchema(method._input_schema));

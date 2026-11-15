@@ -8,6 +8,10 @@
 #include "Automation/AutomationCaptureService.h"
 #include "Automation/AutomationConsoleBridge.h"
 #include "Automation/AutomationDestructiveService.h"
+#include "Automation/AgentDockService.h"
+#include "Automation/AutomationContentService.h"
+#include "Automation/AutomationEditorService.h"
+#include "Automation/AutomationGameplayService.h"
 #include "Automation/AutomationPipeServer.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationReflectionService.h"
@@ -15,6 +19,9 @@
 #include "Automation/AutomationService.h"
 #include "Automation/AutomationSession.h"
 #include "Automation/AutomationWriteService.h"
+#include "Automation/PluginAutomationHost.h"
+#include "Automation/ViewCaptureService.h"
+#include "Gameplay/GameplayRunSession.h"
 #include "Common/Selection.h"
 #include "Common/Undo.h"
 #include "Widgets/InputLayer.h"
@@ -191,8 +198,6 @@ namespace Ailu
                 _plugin_manager->ScanPlugins({(fs::path(Application::GetAiluRoot()) / L"Plugins").wstring(),
                     (fs::path(ProjectManager::Get().CurrentProject().RootDirectory()) / L"Plugins").wstring()});
             }
-            if (_plugin_manager != nullptr && !_is_batch_mode)
-                _plugin_manager->LoadAutoloadPlugins();
             if (!is_offscreen && !is_cpu_only)
             {
                 _p_input_layer = AL_NEW_TAG(EMemoryTag::kEditor, InputLayer);
@@ -253,6 +258,17 @@ namespace Ailu
                 RegisterComponentEditors();
                 RegisterPlaceActors();
             }
+            _view_capture_service = MakeScope<ViewCaptureService>();
+            _view_capture_tick_handle = _before_update.Subscribe([this]
+            {
+                if (_view_capture_service)
+                    _view_capture_service->Tick();
+            });
+            _view_capture_render_handle = _before_render.Subscribe([this]
+            {
+                if (_view_capture_service)
+                    _view_capture_service->BeforeRender();
+            });
             _automation_service = MakeScope<EditorAutomationService>();
             _automation_service->Initialize();
             _automation_tick_handle = _before_update.Subscribe([this]
@@ -260,18 +276,48 @@ namespace Ailu
                 if (_automation_service)
                     _automation_service->Tick();
             });
+            _agent_dock_service = MakeScope<AgentDockService>();
+            _agent_dock_service->SetRegistry(&_automation_service->Registry());
+            _agent_dock_tick_handle = _before_update.Subscribe([this]
+            {
+                if (_agent_dock_service)
+                    _agent_dock_service->Tick();
+            });
+            _gameplay_session = MakeScope<GameplayRunSession>();
+            _gameplay_tick_handle = _before_update.Subscribe([this]
+            {
+                if (_gameplay_session)
+                    _gameplay_session->Tick();
+            });
+            _gameplay_service = MakeScope<AutomationGameplayService>(*_gameplay_session, _view_capture_service.get());
+            _gameplay_service->Register(_automation_service->Registry());
             {
                 RegisterDefaultComponentDescriptors();
                 AutomationAdapterRegistry::Get().Initialize();
                 AutomationSceneService::Register(_automation_service->Registry());
                 AutomationAssetService::Register(_automation_service->Registry());
+                AutomationContentService::Register(_automation_service->Registry());
                 AutomationReflectionService::Register(_automation_service->Registry());
                 AutomationWriteService::Register(_automation_service->Registry());
                 AutomationDestructiveService::Register(_automation_service->Registry());
-                AutomationCaptureService::Register(_automation_service->Registry());
+                AutomationCaptureService::Register(_automation_service->Registry(), *_view_capture_service);
+                RegisterEditorAutomationMethods(_automation_service->Registry(), _view_capture_service.get());
                 const u32 automation_command_count =
                     RegisterAutomationConsoleCommands(*_console_registry, _automation_service->Registry());
                 LOG_INFO("Registered {} automation commands in Terminal", automation_command_count);
+            }
+            if (_plugin_manager != nullptr)
+            {
+                // Plugin activation sees the complete Automation registry. The
+                // Editor adapter outlives PluginManager shutdown below.
+                _plugin_automation_host = MakeScope<EditorPluginAutomationHost>(_automation_service->Registry());
+                _plugin_manager->SetAutomationService(_plugin_automation_host.get());
+                if (!_is_batch_mode)
+                {
+                    _plugin_manager->LoadAutoloadPlugins();
+                    if (!_startup_plugin_path.empty())
+                        _plugin_manager->LoadPlugin(_startup_plugin_path);
+                }
             }
             {
                 // Built-in AI assistant: talks to the automation services in-process.
@@ -281,7 +327,7 @@ namespace Ailu
             if (!is_cpu_only && !_is_batch_mode)
             {
                 _pipe_server = MakeScope<AutomationPipeServer>();
-                _pipe_server->Initialize(*_automation_service);
+                _pipe_server->Initialize(*_automation_service, _automation_host_policy);
                 if (ProjectManager::Get().HasOpenedProject())
                 {
                     AutomationSessionInfo session_info;
@@ -319,10 +365,29 @@ namespace Ailu
             _plugin_tick_handle = Delegate<>::kInvalidHandle;
             _before_update.Unsubscribe(_automation_tick_handle);
             _automation_tick_handle = Delegate<>::kInvalidHandle;
+            _before_update.Unsubscribe(_view_capture_tick_handle);
+            _view_capture_tick_handle = Delegate<>::kInvalidHandle;
+            _before_render.Unsubscribe(_view_capture_render_handle);
+            _view_capture_render_handle = Delegate<>::kInvalidHandle;
+            _before_update.Unsubscribe(_gameplay_tick_handle);
+            _gameplay_tick_handle = Delegate<>::kInvalidHandle;
+            _before_update.Unsubscribe(_agent_dock_tick_handle);
+            _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
+            if (_agent_dock_service)
+                _agent_dock_service->Shutdown();
+            if (_gameplay_service)
+                _gameplay_service->Shutdown();
+            if (_view_capture_service)
+                _view_capture_service->Shutdown();
             if (_plugin_manager)
             {
                 _plugin_manager->Shutdown();
                 _plugin_manager.reset();
+            }
+            if (_plugin_automation_host)
+            {
+                _plugin_automation_host->UnregisterAll();
+                _plugin_automation_host.reset();
             }
             LOG_INFO("[Plugin] Editor tick unsubscribed and host shut down before Application teardown");
             if (!_is_batch_mode)
@@ -330,8 +395,16 @@ namespace Ailu
             AssetPreviewGenerator::Shutdown();
             if (_pipe_server)
                 _pipe_server->Finalize();
+            if (_agent_dock_service)
+                _agent_dock_service.reset();
             if (_automation_service)
                 _automation_service->Finalize();
+            if (_gameplay_service)
+                _gameplay_service.reset();
+            if (_gameplay_session)
+                _gameplay_session.reset();
+            if (_view_capture_service)
+                _view_capture_service.reset();
             if (_is_multi_thread_rendering.load())
                 SetMultiThreadRendering(false);
             Render::RenderPipeline::Register(nullptr);

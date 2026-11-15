@@ -15,12 +15,14 @@
 #include "Common/EditorTaskService.h"
 #include "Common/ConsoleCommandRegistry.h"
 #include "Framework/Common/JobSystem.h"
+#include "Automation/AutomationTypes.h"
 #include <filesystem>
 #include "generated/EditorApp.gen.h"
 
 namespace Ailu
 {
     class PluginManager;
+    class GameplayRunSession;
     using Math::Vector2f;
     using Math::Vector2UInt;
     using Math::Vector3f;
@@ -110,7 +112,11 @@ namespace Ailu
         class SceneLayer;
         class FirstPersonCameraController;
         class EditorAutomationService;
+        class EditorPluginAutomationHost;
         class AutomationPipeServer;
+        class ViewCaptureService;
+        class AutomationGameplayService;
+        class AgentDockService;
         class EditorApp : public Ailu::Application
         {
             DECLARE_DELEGATE(on_file_changed, const std::filesystem::path &);
@@ -132,6 +138,10 @@ namespace Ailu
             // Startup-only override; DockManager retains this path for its load/save lifetime.
             void SetStartupDockLayoutPath(const WString &path) { _startup_dock_layout_path = path; }
             const WString &StartupDockLayoutPath() const { return _startup_dock_layout_path; }
+            // Host-issued grant for the external automation pipe. Read-only by default.
+            void SetAutomationHostPolicy(AutomationPermissionSet policy) { _automation_host_policy = policy; }
+            // Explicit M1/live-plugin load after Automation setup; ignored in batch mode.
+            void SetStartupPluginPath(const WString &path) { _startup_plugin_path = path; }
             FirstPersonCameraController &GetSceneCameraController() { return *_camera_controller; }
             Camera *GetSceneCamera() { return _p_scene_camera; }
             EditorAutomationService *GetAutomationService() { return _automation_service.get(); }
@@ -173,11 +183,22 @@ namespace Ailu
             Vector<std::filesystem::path> _watched_theme_paths;
             FileChangeDispatcher _file_change_dispatcher;
             ResourceReloadService _resource_reload_service;
+            Scope<ViewCaptureService> _view_capture_service;
+            Scope<GameplayRunSession> _gameplay_session;
+            Scope<AutomationGameplayService> _gameplay_service;
+            Scope<AgentDockService> _agent_dock_service;
             Scope<EditorAutomationService> _automation_service;
+            Scope<EditorPluginAutomationHost> _plugin_automation_host;
             Scope<AutomationPipeServer> _pipe_server;
+            AutomationPermissionSet _automation_host_policy;
+            WString _startup_plugin_path;
             Scope<PluginManager> _plugin_manager;
             Delegate<>::Handle _plugin_tick_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _automation_tick_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _view_capture_tick_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _view_capture_render_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _gameplay_tick_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
             bool _is_resource_reload_configured = false;
             bool _is_batch_mode = false;
             String _initialization_error_code;

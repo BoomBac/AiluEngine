@@ -12,7 +12,6 @@ namespace AiluMcp;
 public sealed class McpServer
 {
     private readonly EditorConnection? _editor;
-    private JsonArray? _tools;
 
     public McpServer(EditorConnection? editor)
     {
@@ -119,8 +118,9 @@ public sealed class McpServer
 
     private JsonObject HandleToolsList()
     {
-        _tools ??= BuildTools();
-        return new JsonObject { ["tools"] = _tools?.DeepClone() ?? new JsonArray() };
+        // Rebuild per request: a reconnected editor session may expose a
+        // different method set or schema without restarting this sidecar.
+        return new JsonObject { ["tools"] = BuildTools() };
     }
 
     private JsonArray BuildTools()
@@ -152,17 +152,33 @@ public sealed class McpServer
         var success = response["success"]?.GetValue<bool>() ?? false;
         if (success)
         {
-            var text = response["data"]?.ToJsonString() ?? "null";
+            var content = new JsonArray();
+            var data = response["data"] as JsonObject;
+            var imageBase64 = data?["image_base64"]?.GetValue<string>();
+            if (data is not null)
+                data.Remove("image_base64");
+            var text = data?.ToJsonString() ?? response["data"]?.ToJsonString() ?? "null";
+            if (!string.IsNullOrEmpty(imageBase64))
+            {
+                content.Add(new JsonObject
+                {
+                    ["type"] = "image",
+                    ["data"] = imageBase64,
+                    ["mimeType"] = data?["mime_type"]?.GetValue<string>() ?? "image/png",
+                });
+            }
+            content.Add(new JsonObject { ["type"] = "text", ["text"] = text });
             return new JsonObject
             {
-                ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = text } },
+                ["content"] = content,
                 ["isError"] = false,
             };
         }
 
         var code = response["error"]?["code"]?.GetValue<string>() ?? "error";
         var message = response["error"]?["message"]?.GetValue<string>() ?? "unknown error";
-        return ToolError(code, message);
+        var requestId = response["request_id"]?.GetValue<long>() ?? 0;
+        return ToolError(code, requestId == 0 ? message : $"{message} (request_id={requestId})");
     }
 
     private static JsonObject ToolError(string code, string message)

@@ -47,6 +47,13 @@ namespace Ailu::Editor::AutomationTransportTests
             return false;
         if (out.at("list").AsArray().size() != 2u || out.at("list").AsArray()[1].AsString() != "two")
             return false;
+        // \uXXXX escapes (including the HTML-safe escapes emitted by
+        // System.Text.Json) must decode to real UTF-8 characters.
+        AutomationValue escaped;
+        if (!AutomationJson::Read(R"({"text":"if value \u003c low then return \u4e2d\u6587 end"})", escaped) ||
+            !escaped.IsObject() ||
+            escaped.AsObject().at("text").AsString() != "if value < low then return \xE4\xB8\xAD\xE6\x96\x87 end")
+            return false;
         return true;
     }
 
@@ -57,7 +64,6 @@ namespace Ailu::Editor::AutomationTransportTests
         request._method = "scene.query_entities";
         request._arguments.emplace("name", AutomationValue("Player"));
         request._context._caller = "test";
-        request._context._allow_write = true;
 
         const String json = AutomationJson::WriteRequest(request);
         AutomationRequest parsed;
@@ -67,7 +73,19 @@ namespace Ailu::Editor::AutomationTransportTests
             return false;
         if (parsed._arguments.at("name").AsString() != "Player")
             return false;
-        if (parsed._context._caller != "test" || parsed._context._allow_write != true)
+        if (parsed._context._caller != "test")
+            return false;
+
+        // Legacy client-supplied permission flags are ignored, not transported
+        // into the trusted request context.
+        AutomationValue legacy;
+        if (!AutomationJson::Read(
+                R"({"request_id":9,"method":"scene.delete_entity","arguments":{},"context":{"caller":"legacy","allow_write":true,"allow_destructive":true}})",
+                legacy) || !legacy.IsObject())
+            return false;
+        if (!AutomationJson::ReadRequest(AutomationJson::Write(legacy), parsed))
+            return false;
+        if (parsed._request_id != 9u || parsed._context._caller != "legacy")
             return false;
 
         AutomationResult ok = AutomationResult::Ok(AutomationValue(42));
@@ -116,7 +134,7 @@ namespace Ailu::Editor::AutomationTransportTests
         EditorAutomationService service;
         service.Initialize();
         AutomationPipeServer server;
-        server.Initialize(service);
+        server.Initialize(service, AutomationPermissionSet::ReadOnly());
 
         const std::wstring pipe_name = ToWChar(server.PipeName());
         HANDLE client = INVALID_HANDLE_VALUE;
@@ -201,12 +219,153 @@ namespace Ailu::Editor::AutomationTransportTests
         return true;
     }
 
+    namespace
+    {
+        HANDLE ConnectPipe(const WString &pipe_name)
+        {
+            for (int attempt = 0; attempt < 100; ++attempt)
+            {
+                HANDLE client = CreateFileW(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                            OPEN_EXISTING, 0, nullptr);
+                if (client != INVALID_HANDLE_VALUE)
+                    return client;
+                Sleep(20);
+            }
+            return INVALID_HANDLE_VALUE;
+        }
+
+        bool InvokeRawOverPipe(HANDLE client, EditorAutomationService &service, const String &json,
+                               u64 &request_id, AutomationResult &result)
+        {
+            if (!AutomationPipeServer::WriteMessage(client, json))
+                return false;
+            bool submitted = false;
+            for (int attempt = 0; attempt < 300; ++attempt)
+            {
+                if (service.PendingCount() > 0u)
+                {
+                    submitted = true;
+                    break;
+                }
+                Sleep(10);
+            }
+            if (!submitted)
+                return false;
+            for (int attempt = 0; attempt < 100; ++attempt)
+            {
+                service.Tick();
+                Sleep(10);
+            }
+            String response;
+            if (!AutomationPipeServer::ReadMessage(client, response))
+                return false;
+            return AutomationJson::ReadResult(response, request_id, result);
+        }
+    }// namespace
+
+    bool TestPipePermissionAndReconnect()
+    {
+        EditorAutomationService service;
+        service.Initialize();
+        bool invoked = false;
+        AutomationMethodDesc desc;
+        desc._name = "test.pipe_write";
+        desc._permission = EAutomationPermission::kSafeWrite;
+        service.Registry().Register("test.pipe_write", std::move(desc),
+                                    [&invoked](EditorAutomationContext &, const AutomationObject &)
+                                    {
+                                        invoked = true;
+                                        return AutomationResult::Ok(AutomationValue(true));
+                                    });
+
+        AutomationPipeServer server;
+        server.Initialize(service, AutomationPermissionSet::ReadOnly());
+        const WString pipe_name = ToWChar(server.PipeName());
+
+        HANDLE client = ConnectPipe(pipe_name);
+        if (client == INVALID_HANDLE_VALUE)
+        {
+            server.Finalize();
+            service.Finalize();
+            return false;
+        }
+
+        // Legacy elevation fields inside the payload must not grant anything.
+        const String forged_request =
+            R"({"request_id":1,"method":"test.pipe_write","arguments":{},"context":{"caller":"forged","allow_write":true,"allow_destructive":true}})";
+        u64 request_id = 0u;
+        AutomationResult result;
+        const bool received = InvokeRawOverPipe(client, service, forged_request, request_id, result);
+        CloseHandle(client);
+        if (!received || request_id != 1u || result._success || invoked ||
+            result._error._code != AutomationErrors::kPermissionDenied)
+        {
+            server.Finalize();
+            service.Finalize();
+            return false;
+        }
+
+        client = ConnectPipe(pipe_name);
+        if (client == INVALID_HANDLE_VALUE)
+        {
+            server.Finalize();
+            service.Finalize();
+            return false;
+        }
+        AutomationRequest ping;
+        ping._request_id = 2u;
+        ping._method = "automation.ping";
+        const bool reconnected = InvokeRawOverPipe(client, service, AutomationJson::WriteRequest(ping),
+                                                   request_id, result);
+        CloseHandle(client);
+        server.Finalize();
+        service.Finalize();
+        return reconnected && request_id == 2u && result._success &&
+               result._data.AsObject().at("pong").AsBool();
+    }
+
+    bool TestPipeTimeout()
+    {
+        EditorAutomationService service;
+        service.Initialize();
+        AutomationPipeServer server;
+        server.Initialize(service, AutomationPermissionSet::ReadOnly(), 1);
+        HANDLE client = ConnectPipe(ToWChar(server.PipeName()));
+        if (client == INVALID_HANDLE_VALUE)
+        {
+            server.Finalize();
+            service.Finalize();
+            return false;
+        }
+
+        AutomationRequest request;
+        request._request_id = 11u;
+        request._method = "automation.ping";
+        bool passed = false;
+        if (AutomationPipeServer::WriteMessage(client, AutomationJson::WriteRequest(request)))
+        {
+            // The editor main thread never ticks; the transport must report a
+            // structured timeout instead of blocking the caller forever.
+            String response;
+            u64 request_id = 0u;
+            AutomationResult result;
+            passed = AutomationPipeServer::ReadMessage(client, response) &&
+                     AutomationJson::ReadResult(response, request_id, result) &&
+                     request_id == 11u && !result._success &&
+                     result._error._code == AutomationErrors::kTimeout;
+        }
+        CloseHandle(client);
+        server.Finalize();
+        service.Finalize();
+        return passed;
+    }
+
     bool TestPipeFinalizeWithoutClient()
     {
         EditorAutomationService service;
         service.Initialize();
         AutomationPipeServer server;
-        server.Initialize(service);
+        server.Initialize(service, AutomationPermissionSet::ReadOnly());
         if (!server.IsRunning())
         {
             service.Finalize();

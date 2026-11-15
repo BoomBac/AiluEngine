@@ -42,7 +42,14 @@ namespace Ailu
                 desc._name = "scene.set_property";
                 desc._description = "Write a component/entity property through an undoable command.";
                 desc._permission = EAutomationPermission::kSafeWrite;
-                desc._input_schema.AddParam("target", "Target reference: {kind, scene_guid, entity_guid, component_type}.", EAutomationValueType::kObject, true);
+                AutomationParamDesc &target = desc._input_schema.AddParam(
+                    "target", "Target reference: {kind, scene_guid, entity_guid, component_type}.", EAutomationValueType::kObject, true);
+                target.AddField("kind", "component (default), entity, asset, object or project.", EAutomationValueType::kString);
+                target.AddField("scene_guid", "Scene asset guid.", EAutomationValueType::kGuid);
+                target.AddField("entity_guid", "Persistent entity guid.", EAutomationValueType::kGuid);
+                target.AddField("asset_guid", "Persistent asset guid.", EAutomationValueType::kGuid);
+                target.AddField("component_type", "Stable component type name.", EAutomationValueType::kString);
+                target.AddField("object_type", "Stable object type name.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("property_path", "Stable property path (e.g. _local_transform._position).", EAutomationValueType::kString, true);
                 desc._input_schema.AddParam("value", "New property value.", EAutomationValueType::kObject, true);
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
@@ -122,7 +129,11 @@ namespace Ailu
                 desc._description = "Validate a transaction and return an operation summary without applying it.";
                 desc._permission = EAutomationPermission::kReadOnly;
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
-                desc._input_schema.AddParam("operations", "Array of {operation, temporary_id, arguments}.", EAutomationValueType::kObject, true, true);
+                AutomationParamDesc &operations = desc._input_schema.AddParam(
+                    "operations", "Array of {operation, temporary_id, arguments}.", EAutomationValueType::kObject, true, true);
+                operations.AddField("operation", "Transaction operation name.", EAutomationValueType::kString, true);
+                operations.AddField("temporary_id", "Identifier referenced later as $id.", EAutomationValueType::kString);
+                operations.AddField("arguments", "Operation-specific arguments.", EAutomationValueType::kObject);
                 registry.Register("editor.preview_transaction", std::move(desc), HandlePreviewTransaction);
             }
             {
@@ -131,7 +142,11 @@ namespace Ailu
                 desc._description = "Apply a transaction atomically as a single undo unit.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
-                desc._input_schema.AddParam("operations", "Array of {operation, temporary_id, arguments}.", EAutomationValueType::kObject, true, true);
+                AutomationParamDesc &operations = desc._input_schema.AddParam(
+                    "operations", "Array of {operation, temporary_id, arguments}.", EAutomationValueType::kObject, true, true);
+                operations.AddField("operation", "Transaction operation name.", EAutomationValueType::kString, true);
+                operations.AddField("temporary_id", "Identifier referenced later as $id.", EAutomationValueType::kString);
+                operations.AddField("arguments", "Operation-specific arguments.", EAutomationValueType::kObject);
                 registry.Register("editor.apply_transaction", std::move(desc), HandleApplyTransaction);
             }
         }

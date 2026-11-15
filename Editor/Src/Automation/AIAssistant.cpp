@@ -231,13 +231,15 @@ namespace Ailu
             for (const auto &[key, value] : action._arguments)
                 resolved_arguments.emplace(key, ResolveSelectionRef(value, selected_guid));
 
+            // Apply() only runs after the in-editor preview is approved, so the
+            // built-in assistant acts as a trusted interactive host surface.
+            const AutomationPermissionSet policy = AutomationPermissionSet::All();
             AutomationRequestContext request_context;
             request_context._caller = "ai";
-            request_context._allow_write = true;
-            request_context._allow_destructive = true;
             request_context._interactive = true;
             EditorAutomationContext context;
             context._request = &request_context;
+            context._policy = &policy;
             context._registry = _registry;
             return _registry->Invoke(action._operation, context, resolved_arguments);
         }

@@ -122,7 +122,7 @@ namespace Ailu::Render
         UpdateShaderParams();
 
         const Camera &camera = *rendering_data._camera;
-        const u64 camera_hash = camera.HashCode();
+        const u64 camera_hash = camera.RuntimeId();
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         const Vector3f camera_position = camera.Position();
         const Vector3f camera_forward = camera.Forward();

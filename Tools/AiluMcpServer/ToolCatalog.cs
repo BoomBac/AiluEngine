@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace AiluMcp;
@@ -25,11 +24,22 @@ public static class ToolCatalog
             var method = methodNode?.AsObject();
             if (method is null)
                 continue;
+            var name = method["name"]?.GetValue<string>() ?? "";
+            if (name.Length == 0)
+                continue;
+            var version = method["version"]?.GetValue<int>() ?? 1;
+            var description = method["description"]?.GetValue<string>() ?? "";
+            var permission = method["permission"]?.GetValue<string>() ?? "read_only";
             var tool = new JsonObject
             {
-                ["name"] = method["name"]?.GetValue<string>() ?? "",
-                ["description"] = method["description"]?.GetValue<string>() ?? "",
+                ["name"] = name,
+                ["description"] = $"[v{version}] {description} (permission: {permission})",
                 ["inputSchema"] = BuildInputSchema(method["input_schema"]?.AsArray()),
+                ["annotations"] = new JsonObject
+                {
+                    ["readOnlyHint"] = permission == "read_only",
+                    ["destructiveHint"] = permission == "destructive_write" || permission == "external_effect",
+                },
             };
             tools.Add(tool);
         }
@@ -45,27 +55,12 @@ public static class ToolCatalog
         {
             foreach (var paramNode in paramsArray)
             {
-                var param = paramNode?.AsObject();
-                if (param is null)
+                if (paramNode is not JsonObject param)
                     continue;
                 var name = param["name"]?.GetValue<string>() ?? "";
                 if (name.Length == 0)
                     continue;
-                var schema = new JsonObject
-                {
-                    ["description"] = param["description"]?.GetValue<string>() ?? "",
-                };
-                var type = param["type"]?.GetValue<string>() ?? "string";
-                var isArray = param["is_array"]?.GetValue<bool>() ?? false;
-                ApplyJsonType(schema, type, isArray);
-                if (param["enum_values"]?.AsArray() is { Count: > 0 } enumValues)
-                {
-                    var values = new JsonArray();
-                    foreach (var value in enumValues)
-                        values.Add(value?.GetValue<string>());
-                    schema["enum"] = values;
-                }
-                properties[name] = schema;
+                properties[name] = BuildValueSchema(param);
                 if (param["required"]?.GetValue<bool>() ?? false)
                     required.Add(name);
             }
@@ -81,9 +76,32 @@ public static class ToolCatalog
         return inputSchema;
     }
 
-    private static void ApplyJsonType(JsonObject schema, string automationType, bool isArray)
+    /// <summary>
+    /// Converts one AutomationParamDesc into a JSON Schema node. Arrays use
+    /// <c>_type</c> as the item type; object fields preserve nested required
+    /// properties, enums and numeric ranges.
+    /// </summary>
+    private static JsonObject BuildValueSchema(JsonObject param)
     {
-        string jsonType = automationType switch
+        var isArray = param["is_array"]?.GetValue<bool>() ?? false;
+        if (isArray)
+        {
+            return new JsonObject
+            {
+                ["description"] = param["description"]?.GetValue<string>() ?? "",
+                ["type"] = "array",
+                ["items"] = BuildTypeSchema(param),
+            };
+        }
+        var schema = BuildTypeSchema(param);
+        schema["description"] = param["description"]?.GetValue<string>() ?? "";
+        return schema;
+    }
+
+    private static JsonObject BuildTypeSchema(JsonObject param)
+    {
+        var automationType = param["type"]?.GetValue<string>() ?? "string";
+        var jsonType = automationType switch
         {
             "integer" => "integer",
             "float" => "number",
@@ -92,14 +110,39 @@ public static class ToolCatalog
             "object" => "object",
             _ => "string", // string / guid / enum / null
         };
-        if (isArray)
+        var schema = new JsonObject { ["type"] = jsonType };
+
+        if (param["enum_values"]?.AsArray() is { Count: > 0 } enumValues)
         {
-            schema["type"] = "array";
-            schema["items"] = new JsonObject { ["type"] = jsonType };
+            var values = new JsonArray();
+            foreach (var value in enumValues)
+                values.Add(value?.GetValue<string>());
+            schema["enum"] = values;
         }
-        else
+        if (param["minimum"] is JsonNode minimum)
+            schema["minimum"] = minimum.DeepClone();
+        if (param["maximum"] is JsonNode maximum)
+            schema["maximum"] = maximum.DeepClone();
+
+        if (jsonType == "object" && param["fields"]?.AsArray() is { Count: > 0 } fields)
         {
-            schema["type"] = jsonType;
+            var properties = new JsonObject();
+            var required = new JsonArray();
+            foreach (var fieldNode in fields)
+            {
+                if (fieldNode is not JsonObject field)
+                    continue;
+                var name = field["name"]?.GetValue<string>() ?? "";
+                if (name.Length == 0)
+                    continue;
+                properties[name] = BuildValueSchema(field);
+                if (field["required"]?.GetValue<bool>() ?? false)
+                    required.Add(name);
+            }
+            schema["properties"] = properties;
+            if (required.Count > 0)
+                schema["required"] = required;
         }
+        return schema;
     }
 }

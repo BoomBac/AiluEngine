@@ -218,6 +218,13 @@ namespace Ailu
         void RequestExit() { _state.store(EApplicationState::EApplicationState_Exit); }
         InputSystem &GetInputSystem() { return *_input_system; }
         InputSystem *GetInputSystemPtr() { return _input_system.get(); }
+
+        // Deterministic gameplay harness owners disable automatic frame stepping
+        // and drive InputSystem/SceneMgr explicitly with fixed steps.
+        void SetAutomaticInputUpdateEnabled(bool enabled) { _automatic_input_update.store(enabled); }
+        bool IsAutomaticInputUpdateEnabled() const { return _automatic_input_update.load(); }
+        void SetAutomaticSceneUpdateEnabled(bool enabled) { _automatic_scene_update.store(enabled); }
+        bool IsAutomaticSceneUpdateEnabled() const { return _automatic_scene_update.load(); }
         /// @brief 返回逻辑帧
         /// @return 
         u64 GetFrameCount() const {return _frame_count;}
@@ -227,6 +234,8 @@ namespace Ailu
         LayerStack &GetLayerStack() { return *_layer_stack; }
         bool _is_playing_mode = false;
         bool _is_simulate_mode = false;
+        std::atomic<bool> _automatic_input_update = true;
+        std::atomic<bool> _automatic_scene_update = true;
         std::atomic<bool> _is_multi_thread_rendering = false;
         MainThreadDispatcher _dispatcher;
     protected:

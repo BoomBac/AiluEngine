@@ -4,7 +4,8 @@
 
 M0–M6 provide `DynamicLibrary`, Plugin ABI v1, internal `PluginModule`, `PluginManager`, threaded lifecycle
 tests, Editor lifecycle integration, manifest discovery/autoload and an Engine-owned registration scope.
-The initial scope stores host records; menu, panel, dock and callback service APIs are separate follow-up work.
+The scope stores host records and typed Editor automation handles; menu, panel, dock and general callback
+service APIs remain separate follow-up work.
 
 ## Dynamic library ownership
 
@@ -128,12 +129,63 @@ the scope, then calls OnUnload/Destroy and clears exports before FreeLibrary. Th
 RAII cleanup. Owner lookups no longer yield an active token during teardown. Tests query the registry inside
 OnUnload and Destroy log observations, proving records are absent before plugin teardown, not only afterward.
 
+## Editor automation side interface
+
+`PluginApi.h` keeps ABI v1 unchanged and adds two additive side interfaces. Plugins discover the
+plugin-facing `IPluginAutomationHost` through `dynamic_cast` from `PluginContext::_host`, matching the existing
+progress side-interface pattern. `IPluginAutomationService` is the host-side forwarding surface implemented by
+Editor; it never appears in `PluginContext` and exposes no EditorApp/UI pointers.
+
+A handler receives a borrowed UTF-8 arguments JSON string and returns borrowed data/error strings. The Engine
+host copies those strings immediately after the call. `PluginAutomationHandler` is `noexcept`; no exception may
+cross the DLL boundary. Registration accepts method name, description, one read/write/destructive/external
+permission bit, callback and opaque user data. `PluginManager::Impl` fills the current owner token and records
+only the host-issued service handle in the plugin's registration scope.
+
+`EditorPluginAutomationHost` maps the side interface onto `EditorAutomationRegistry`. It rejects duplicate method
+names, maps permission bits, wraps the plugin callback in a host-owned `AutomationHandler`, and removes the
+registry entry before `OnUnload`/`Destroy`/FreeLibrary. `AutomationRegistry::Revision` advances on every
+register/unregister; `automation.list_methods` publishes it as `registry_revision`. Editor plugin activation runs
+after Automation core/Editor services are registered and before the external pipe/session is published. The
+Editor adapter outlives PluginManager shutdown.
+
+All plugin automation callbacks execute on the Editor owner thread during `AutomationService::Tick`/console/AI
+calls. Plugin unload also runs on that thread, so a callback cannot overlap FreeLibrary. A queued request whose
+method disappeared returns the ordinary `action_not_found` error. MCP ToolCatalog is rebuilt on every
+`tools/list`, so no dynamic Tool List notification is required for this sidecar; hosts that cache tool lists must
+reconnect or refresh. The M1 demo plugin registers `agent_probe.echo`; the side interface does not expose a
+schema declaration, so its method currently reports an empty input schema.
+
+## Optional AiluAgentPlugin and Agent dock
+
+`Plugins/AiluAgentPlugin` is an editor plugin with `autoload: false`. It registers `agent.session.begin/plan/state/
+complete/reject/cancel` through the M1 automation side interface. Its state is a bounded in-memory store: at most 8
+sessions, 32 steps and 32 results per session, max 1024-byte request/response fields; unload clears everything. The plugin
+does not reference Editor types, hold UI objects or execute scene/asset operations itself.
+
+The Agent dock is Editor core-owned UX (`AgentDockWindow` + `AgentDockService` + `AgentSessionClient`). The service watches
+the registry for `agent.session.state`: adding the dock when the method appears, removing it when the plugin unloads. The
+dock displays session/step/permission/summary, a bounded artifact list and a loaded PNG preview. `AgentSessionClient`
+executes an approved plan through the same `EditorAutomationRegistry` gateway used by the built-in assistant, then reports
+results with `agent.session.complete`. Destructive and external-effect steps require the explicit dock checkbox; the default
+is refusal (`approval_required`). Reject/Cancel only update plugin state.
+
+`plugin.list` is read-only; `plugin.load` and `plugin.unload` are destructive host methods keyed by discovered plugin id.
+They exist for user tooling and isolation tests, not for automatic agent elevation. Unload ordering is unchanged: plugin
+registration scope removal precedes `OnUnload`/`Destroy`/`FreeLibrary`; the dock removes its core window on the following
+tick and keeps no plugin pointers. The live M5 runner verifies MCP session/plan state, the dock in Dark/Light, plugin
+unload/reload and core automation after unload.
+
 ## Current acceptance
 
 Standalone M0–M6 runners pass, including M3 threaded x100 and M5/M6 rejection/order/isolation tests. The live
 Editor runner's `-TestManifest` option additionally creates a temporary project manifest, checks discover-only
 and autoload cases and removes only its verified fixture path in finally. See the completed plugin-system
 execution plan for exact evidence, commands and existing non-plugin Editor error/warning limitations.
+
+M1 adds `PluginAutomationSmoke` (100 load/register/invoke/unload cycles, failed-OnLoad rollback, no resident
+module) and `M1.PluginAutomation` live Editor batch coverage. `Test/RunPluginAutomationMcpSmoke.ps1` verifies a
+live MCP `tools/list` exposes `agent_probe.echo` and `tools/call` echoes its arguments.
 
 ## Blender Live Link material conversion
 

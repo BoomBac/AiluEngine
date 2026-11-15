@@ -41,7 +41,9 @@ Editor 通过 `EditorApp : Application` 在基础 runtime 上增加 Editor-only 
 - scene camera；
 - editor layers；
 - automation service；
-- automation pipe server。
+- automation pipe server；
+- ViewCaptureService（EditorApp owns; before-update Tick + before-render camera selection）；
+- GameplayRunSession / AutomationGameplayService（EditorApp owns; explicit fixed-step Tick, Play-mode clone/restore）；
 - PluginManager（EditorApp owns; before-update Tick; unload before other Editor services and Application teardown）。
 
 `RenderPipeline` has a virtual destructor. Editor owns `CommonRenderPipeline` through a `RenderPipeline*` and destroys
@@ -81,6 +83,34 @@ and finally unloads the DLL. Scope metadata contains no plugin-owned cleanup clo
 5. 是否需要 main thread？
 6. 是否依赖 GraphicsContext/Scene/ResourceMgr？
 7. Editor 和 Player 是否都需要？
+
+## Deterministic gameplay run
+
+`GameplayRunSession` is an Editor-owned Engine runtime primitive. `Application` exposes
+`SetAutomaticInputUpdateEnabled` / `SetAutomaticSceneUpdateEnabled`; while a run is active these are disabled so normal
+render frames cannot advance SceneMgr or reset InputSystem frame state. `Application::UpdateScenes` must early-out on
+`!_automatic_scene_update` before scripts, the fixed-step accumulator or `SceneMgr::Update/LateUpdate`: that guard is the
+only thing that keeps rendered frames from stepping the scene on top of explicit `gameplay.step` calls, so removing it
+makes every scripted run advance with wall-clock frames and breaks deterministic step/position results. The session tick (after Automation tick in
+`_before_update`) advances at most `steps_per_tick` fixed simulation steps. Each step applies action overrides, calls
+`InputSystem::Update(fixed_dt)`, then `SceneMgr::FixedUpdate(fixed_dt)`, `SceneMgr::Update(fixed_dt)` and
+`SceneMgr::LateUpdate(fixed_dt, 0)`. `gameplay.step(N)` therefore means N fixed steps, not N rendered frames.
+
+`Start` uses existing `SceneMgr::EnterPlayMode()` clone/restore semantics. `Stop`, `Cancel`, failure and Editor teardown
+clear action overrides, re-enable hardware polling, restore Application automatic-update flags, unsubscribe Physics2D
+contact events and exit Play mode before runtime-scene destruction. The source scene edit revision remains unchanged.
+Input injection is action-layer only (`InputSystem::SetActionOverride` plus a runtime GameplayHarness action map); the
+feature does not synthesize Win32 keyboard/mouse events or depend on `AiluAgentPlugin`. Play/Simulate already active at
+start is rejected rather than taken over. The Editor adapter also accepts `gameplay.start input_actions: [{name,type}]`
+so generated Lua content can declare its own action names; omitting the argument keeps `HarnessMove/Jump/Attack`.
+
+### Input action contexts
+
+`InputSystem::PushContext(name)` 从模板创建实例；同名 context 已处于 active 时只重新激活已有实例，不再叠加新实例。
+context 是逻辑层而不是计数：重复 push 会让同一批 action map 每帧被更新两次，而 `InputAction::ResetFrameState()` 会在
+后一次更新中清掉前一次刚设置的 `_performed_this_frame`，导致 `WasPerformedThisFrame()` 恒为 false——典型表现是
+Play → Stop → Play 之后跳跃（按钮 rising edge）失效，而连续值读取（移动轴）仍然正常。需要重置绑定或启用状态时使用
+`RemoveAllContexts()` + `LoadAsset()` 或 `PopContext()`，不要依赖重复 push。
 
 ## EngineRuntime responsibilities
 

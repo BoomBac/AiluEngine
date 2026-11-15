@@ -53,6 +53,12 @@ namespace Ailu::Editor::AutomationCoreTests
     bool TestAutomationValueArrayObject();
     bool TestAutomationValueEquality();
     bool TestAutomationRegistry();
+    bool TestPermissionSets();
+    bool TestRegistryPermissionGate();
+    bool TestSchemaValidation();
+    bool TestListMethodsSchema();
+    bool TestServiceTrustedPolicyAndReadiness();
+    bool TestServiceFinalizePending();
     bool TestAutomationServiceSubmitTick();
 }
 
@@ -77,6 +83,8 @@ namespace Ailu::Editor::AutomationTransportTests
     bool TestRequestResultJson();
     bool TestSessionFile();
     bool TestPipeRoundTrip();
+    bool TestPipePermissionAndReconnect();
+    bool TestPipeTimeout();
     bool TestPipeFinalizeWithoutClient();
 }
 
@@ -1996,7 +2004,7 @@ namespace
             std::exit(EXIT_FAILURE);
     }
 
-    void RunAutomationCoreTests()
+    bool RunAutomationCoreTests()
     {
         using namespace Ailu::Editor::AutomationCoreTests;
         TestResult result;
@@ -2004,12 +2012,19 @@ namespace
         RunTest(result, "AutomationValue array/object", TestAutomationValueArrayObject);
         RunTest(result, "AutomationValue equality", TestAutomationValueEquality);
         RunTest(result, "AutomationRegistry register/invoke", TestAutomationRegistry);
+        RunTest(result, "Automation permission sets", TestPermissionSets);
+        RunTest(result, "Automation permission gate", TestRegistryPermissionGate);
+        RunTest(result, "Automation nested schema validation", TestSchemaValidation);
+        RunTest(result, "Automation list_methods schema", TestListMethodsSchema);
+        RunTest(result, "Automation service trusted policy", TestServiceTrustedPolicyAndReadiness);
+        RunTest(result, "Automation service shutdown cancels pending", TestServiceFinalizePending);
         RunTest(result, "AutomationService submit/tick", TestAutomationServiceSubmitTick);
 
         std::cout << "========================================\n";
         std::cout << "Automation core tests passed: " << result._passed << '\n';
         std::cout << "Automation core tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
+        return result._failed == 0u;
     }
 
     void RunAutomationReadModelTests()
@@ -2041,7 +2056,7 @@ namespace
         std::cout << "========================================\n";
     }
 
-    void RunAutomationTransportTests()
+    bool RunAutomationTransportTests()
     {
         using namespace Ailu::Editor::AutomationTransportTests;
         TestResult result;
@@ -2049,15 +2064,18 @@ namespace
         RunTest(result, "Request/Result JSON", TestRequestResultJson);
         RunTest(result, "Session file", TestSessionFile);
         RunTest(result, "Named pipe round trip", TestPipeRoundTrip);
+        RunTest(result, "Named pipe permission and reconnect", TestPipePermissionAndReconnect);
+        RunTest(result, "Named pipe request timeout", TestPipeTimeout);
         RunTest(result, "Named pipe finalize without client", TestPipeFinalizeWithoutClient);
 
         std::cout << "========================================\n";
         std::cout << "Automation transport tests passed: " << result._passed << '\n';
         std::cout << "Automation transport tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
+        return result._failed == 0u;
     }
 
-    void RunAutomationCommandTests()
+    bool RunAutomationCommandTests()
     {
         using namespace Ailu::Editor::AutomationCommandTests;
         TestResult result;
@@ -2072,9 +2090,10 @@ namespace
         std::cout << "Automation command tests passed: " << result._passed << '\n';
         std::cout << "Automation command tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
+        return result._failed == 0u;
     }
 
-    void RunAIAssistantTests()
+    bool RunAIAssistantTests()
     {
         using namespace Ailu::Editor::AIAssistantTests;
         TestResult result;
@@ -2086,6 +2105,7 @@ namespace
         std::cout << "AI assistant tests passed: " << result._passed << '\n';
         std::cout << "AI assistant tests failed: " << result._failed << '\n';
         std::cout << "========================================\n";
+        return result._failed == 0u;
     }
 
     void RunAnimationTests()
@@ -2732,6 +2752,15 @@ int main(int argc, char **argv)
         Allocator::Shutdown();
         LogMgr::Shutdown();
         return result._failed == 0u ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    if (argc == 2 && std::strcmp(argv[1], "--automation-security-tests") == 0)
+    {
+        const bool passed = RunAutomationCoreTests() && RunAutomationTransportTests() &&
+                            RunAutomationCommandTests() && RunAIAssistantTests();
+        Allocator::Shutdown();
+        LogMgr::Shutdown();
+        return passed ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
     RunAutomationCoreTests();

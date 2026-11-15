@@ -1,0 +1,505 @@
+#include "Gameplay/GameplayRunSession.h"
+
+#include "Framework/Common/Application.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Script/ScriptSystem.h"
+#include "Input/InputSystem.h"
+#include "Physics/2D/Physics2DSystem.h"
+#include "Scene/Component.h"
+#include "Scene/Scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <limits>
+
+namespace Ailu
+{
+    namespace
+    {
+        constexpr u32 kMaxInputCommands = 1024u;
+        constexpr u32 kMaxEvents = 128u;
+
+        const char *ContactTypeToString(EPhysicsContact2DType type)
+        {
+            switch (type)
+            {
+                case EPhysicsContact2DType::kCollisionBegin: return "collision_begin";
+                case EPhysicsContact2DType::kCollisionEnd: return "collision_end";
+                case EPhysicsContact2DType::kTriggerBegin: return "trigger_begin";
+                case EPhysicsContact2DType::kTriggerEnd: return "trigger_end";
+            }
+            return "contact";
+        }
+
+        void HashBytes(u64 &hash, const void *data, size_t size)
+        {
+            const auto *bytes = static_cast<const u8 *>(data);
+            for (size_t index = 0u; index < size; ++index)
+            {
+                hash ^= bytes[index];
+                hash *= 1099511628211ull;
+            }
+        }
+
+        void HashString(u64 &hash, StringView text)
+        {
+            HashBytes(hash, text.data(), text.size());
+            const u8 separator = 0u;
+            HashBytes(hash, &separator, sizeof(separator));
+        }
+
+        void HashFloat(u64 &hash, f32 value)
+        {
+            const i64 quantized = static_cast<i64>(std::llround(static_cast<f64>(value) * 1000.0));
+            HashBytes(hash, &quantized, sizeof(quantized));
+        }
+
+        String EntityGuidString(const SceneManagement::Scene *scene, ECS::Entity entity)
+        {
+            const Guid *guid = scene != nullptr && entity != ECS::kInvalidEntity
+                ? scene->FindEntityGuid(entity) : nullptr;
+            return guid != nullptr ? guid->ToString() : String{};
+        }
+    }// namespace
+
+    const char *GameplayRunSession::StateToString(EGameplayRunState state)
+    {
+        switch (state)
+        {
+            case EGameplayRunState::kIdle: return "idle";
+            case EGameplayRunState::kRunning: return "running";
+            case EGameplayRunState::kPaused: return "paused";
+            case EGameplayRunState::kCompleted: return "completed";
+            case EGameplayRunState::kFailed: return "failed";
+            case EGameplayRunState::kCancelled: return "cancelled";
+        }
+        return "failed";
+    }
+
+    GameplayRunSession::~GameplayRunSession()
+    {
+        if (HasActiveRun())
+        {
+            String ignored;
+            Stop(true, ignored);
+        }
+    }
+
+    bool GameplayRunSession::Start(const GameplayRunConfig &config, String &error)
+    {
+        if (HasActiveRun())
+        {
+            error = "a gameplay run is already active";
+            return false;
+        }
+
+        Application &application = Application::Get();
+        InputSystem *input_system = application.GetInputSystemPtr();
+        SceneManagement::Scene *source_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        if (input_system == nullptr || source_scene == nullptr)
+        {
+            error = "application input system or active scene is unavailable";
+            return false;
+        }
+        if (SceneManagement::SceneMgr::Get().IsPlaying() || SceneManagement::SceneMgr::Get().IsSimulating())
+        {
+            error = "editor play/simulate mode is already active";
+            return false;
+        }
+        if (!config._scene_guid.empty() && source_scene->AssetGuid().ToString() != config._scene_guid)
+        {
+            error = "scene_guid does not match the active scene";
+            return false;
+        }
+        if (!std::isfinite(config._fixed_delta_time) || config._fixed_delta_time < 0.0001f ||
+            config._fixed_delta_time > 0.1f)
+        {
+            error = "fixed_delta_time must be within [0.0001, 0.1]";
+            return false;
+        }
+
+        _config = config;
+        _config._steps_per_tick = std::clamp(_config._steps_per_tick == 0u ? 16u : _config._steps_per_tick, 1u, 256u);
+        _config._max_steps = _config._max_steps == 0u ? 36000u : _config._max_steps;
+        if (_config._run_id.empty())
+            _config._run_id = std::format("gameplay_{}", _next_run_serial++);
+
+        _status = {};
+        _status._run_id = _config._run_id;
+        _status._fixed_delta_time = _config._fixed_delta_time;
+        _status._seed = _config._seed;
+        _status._scene_guid = source_scene->AssetGuid().ToString();
+        _status._state = EGameplayRunState::kRunning;
+        _input_commands.clear();
+        _events.clear();
+        _events_truncated = false;
+        if (ScriptSystem *scripts = ScriptSystem::TryGet())
+        {
+            scripts->SetGameplayEventSink([this](StringView type, StringView entity_guid, StringView payload)
+            {
+                RecordEvent(String(type), String(entity_guid), {}, Vector3f::kZero, Vector2f::kZero, String(payload));
+            });
+        }
+
+        _automatic_input_was_enabled = application.IsAutomaticInputUpdateEnabled();
+        _automatic_scene_was_enabled = application.IsAutomaticSceneUpdateEnabled();
+        _device_polling_was_enabled = input_system->IsDevicePollingEnabled();
+        _application_state_saved = true;
+        application.SetAutomaticInputUpdateEnabled(false);
+        application.SetAutomaticSceneUpdateEnabled(false);
+        input_system->SetDevicePollingEnabled(false);
+        input_system->ClearActionOverrides();
+
+        SceneManagement::SceneMgr::Get().EnterPlayMode();
+        SceneManagement::Scene *runtime_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        if (runtime_scene == nullptr)
+        {
+            error = "failed to enter play mode";
+            _status._state = EGameplayRunState::kFailed;
+            _status._error_code = "play_mode_failed";
+            _status._error_message = error;
+            ResetRuntimeState(true, false);
+            return false;
+        }
+        _status._scene_revision = runtime_scene->EditRevision();
+        if (ECS::Physics2DSystem *physics = runtime_scene->GetRegister().GetSystem<ECS::Physics2DSystem>())
+        {
+            _physics_world = &physics->World();
+            _contact_handle = _physics_world->_OnContact.Subscribe([this](const PhysicsContact2D &contact)
+            {
+                SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                if (scene == nullptr)
+                    return;
+                RecordEvent(ContactTypeToString(contact._type),
+                            EntityGuidString(scene, contact._entity_a),
+                            EntityGuidString(scene, contact._entity_b),
+                            Vector3f(contact._point.x, contact._point.y, 0.0f),
+                            contact._normal,
+                            std::format("object_types={},{}", static_cast<u32>(contact._object_type_a),
+                                        static_cast<u32>(contact._object_type_b)));
+            });
+        }
+        RecordEvent("run_start", {}, {}, Vector3f::kZero);
+        LOG_INFO("[Gameplay] run started: id={} scene={} fixed_dt={} max_steps={}", _status._run_id,
+                 _status._scene_guid, _status._fixed_delta_time, _config._max_steps);
+        return true;
+    }
+
+    bool GameplayRunSession::RequestSteps(u32 steps, String &error)
+    {
+        if (_status._state != EGameplayRunState::kRunning)
+        {
+            error = "gameplay run is not running";
+            return false;
+        }
+        if (steps == 0u)
+        {
+            error = "steps must be positive";
+            return false;
+        }
+        const u64 target = _status._step_index + steps;
+        if (target > _config._max_steps)
+        {
+            error = std::format("requested target step {} exceeds max_steps {}", target, _config._max_steps);
+            return false;
+        }
+        _status._target_steps = target;
+        return true;
+    }
+
+    bool GameplayRunSession::Pause(String &error)
+    {
+        if (_status._state != EGameplayRunState::kRunning)
+        {
+            error = "gameplay run is not running";
+            return false;
+        }
+        _status._state = EGameplayRunState::kPaused;
+        return true;
+    }
+
+    bool GameplayRunSession::Resume(String &error)
+    {
+        if (_status._state != EGameplayRunState::kPaused)
+        {
+            error = "gameplay run is not paused";
+            return false;
+        }
+        _status._state = EGameplayRunState::kRunning;
+        return true;
+    }
+
+    bool GameplayRunSession::Stop(bool cancel, String &error)
+    {
+        if (!HasActiveRun())
+        {
+            error = "no gameplay run is active";
+            return false;
+        }
+        ResetRuntimeState(true, cancel);
+        _status._state = cancel ? EGameplayRunState::kCancelled : EGameplayRunState::kCompleted;
+        LOG_INFO("[Gameplay] run stopped: id={} state={} step={}", _status._run_id,
+                 StateToString(_status._state), _status._step_index);
+        return true;
+    }
+
+    bool GameplayRunSession::Fail(String code, String message)
+    {
+        _status._state = EGameplayRunState::kFailed;
+        _status._error_code = std::move(code);
+        _status._error_message = std::move(message);
+        ResetRuntimeState(true, false);
+        LOG_ERROR("[Gameplay] run failed: id={} code={} message={}", _status._run_id, _status._error_code,
+                  _status._error_message);
+        return false;
+    }
+
+    bool GameplayRunSession::QueueInput(const InputCommand &command, String &error)
+    {
+        if (!HasActiveRun())
+        {
+            error = "no gameplay run is active";
+            return false;
+        }
+        if (command._action.empty() || command._hold_steps == 0u)
+        {
+            error = "action must be nonempty and hold_steps positive";
+            return false;
+        }
+        if (_input_commands.size() >= kMaxInputCommands)
+        {
+            error = "input command limit exceeded";
+            return false;
+        }
+        InputCommand queued = command;
+        queued._step = queued._step == 0u ? _status._step_index + 1u : queued._step;
+        if (queued._step <= _status._step_index)
+        {
+            error = "input step must be in the future";
+            return false;
+        }
+        _input_commands.emplace_back(std::move(queued));
+        std::sort(_input_commands.begin(), _input_commands.end(),
+                  [](const InputCommand &lhs, const InputCommand &rhs) { return lhs._step < rhs._step; });
+        return true;
+    }
+
+    void GameplayRunSession::Tick()
+    {
+        if (_status._state != EGameplayRunState::kRunning || _status._step_index >= _status._target_steps)
+        {
+            return;
+        }
+
+        try
+        {
+            Application &application = Application::Get();
+            InputSystem &input_system = application.GetInputSystem();
+            u32 steps_this_tick = 0u;
+            while (_status._state == EGameplayRunState::kRunning && _status._step_index < _status._target_steps &&
+                   steps_this_tick < _config._steps_per_tick)
+            {
+                if (_status._step_index >= _config._max_steps)
+                {
+                    Fail("max_steps_exceeded", "gameplay run exceeded max_steps");
+                    return;
+                }
+                ++_status._step_index;
+                ApplyInputsForStep(_status._step_index);
+                input_system.Update(_config._fixed_delta_time);
+                SceneManagement::SceneMgr::Get().FixedUpdate(_config._fixed_delta_time);
+                SceneManagement::SceneMgr::Get().Update(_config._fixed_delta_time);
+                SceneManagement::SceneMgr::Get().LateUpdate(_config._fixed_delta_time, 0.0f);
+                if (SceneManagement::SceneMgr::Get().ActiveScene() == nullptr)
+                {
+                    Fail("scene_not_open", "active scene disappeared during gameplay run");
+                    return;
+                }
+                _status._scene_revision = SceneManagement::SceneMgr::Get().ActiveScene()->EditRevision();
+                ++steps_this_tick;
+            }
+        }
+        catch (const std::exception &exception)
+        {
+            Fail("internal_error", std::format("gameplay step threw: {}", exception.what()));
+        }
+        catch (...)
+        {
+            Fail("internal_error", "gameplay step threw an unknown exception");
+        }
+    }
+
+    void GameplayRunSession::ApplyInputsForStep(u64 step)
+    {
+        InputSystem &input_system = Application::Get().GetInputSystem();
+        input_system.ClearActionOverrides();
+        for (const InputCommand &command : _input_commands)
+        {
+            if (step < command._step)
+                break;
+            if (step < command._step + command._hold_steps)
+                input_system.SetActionOverride(command._action, command._value);
+        }
+    }
+
+    bool GameplayRunSession::Snapshot(GameplayRunSnapshot &out, u32 max_entities,
+                                      const Vector<String> &entity_guids, u32 max_events, String &error) const
+    {
+        if (!HasActiveRun())
+        {
+            error = "no gameplay run is active";
+            return false;
+        }
+        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        if (scene == nullptr)
+        {
+            error = "no active scene";
+            return false;
+        }
+        out = {};
+        out._status = _status;
+        out._status._scene_revision = scene->EditRevision();
+        out._events_truncated = _events_truncated;
+        CaptureEntities(out, max_entities, entity_guids);
+        const u32 event_limit = std::clamp(max_events == 0u ? 64u : max_events, 1u, kMaxEvents);
+        for (size_t index = 0u; index < _events.size() && out._events.size() < event_limit; ++index)
+            out._events.emplace_back(_events[index]);
+        out._events_truncated = out._events_truncated || out._events.size() < _events.size();
+        out._state_hash = HashSnapshot(out);
+        return true;
+    }
+
+    void GameplayRunSession::CaptureEntities(GameplayRunSnapshot &out, u32 max_entities,
+                                             const Vector<String> &entity_guids) const
+    {
+        SceneManagement::Scene *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        if (scene == nullptr)
+            return;
+        const u32 limit = std::clamp(max_entities == 0u ? 64u : max_entities, 1u, 128u);
+        ECS::Register &registry = scene->GetRegister();
+        ECS::Physics2DSystem *physics = registry.GetSystem<ECS::Physics2DSystem>();
+
+        const auto append_entity = [&](ECS::Entity entity)
+        {
+            if (entity == ECS::kInvalidEntity || entity == scene->SceneRoot() || out._entities.size() >= limit)
+                return;
+            const Guid *guid = scene->FindEntityGuid(entity);
+            if (guid == nullptr)
+                return;
+            GameplayEntitySnapshot snapshot;
+            snapshot._guid = guid->ToString();
+            if (const auto *tag = registry.GetComponent<ECS::TagComponent>(entity))
+                snapshot._name = tag->_name;
+            snapshot._enabled = scene->IsEntityEnabled(entity);
+            if (const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity))
+            {
+                snapshot._local_position = transform->GetLocalPosition();
+                snapshot._local_rotation = transform->GetLocalRotation();
+                snapshot._local_scale = transform->GetLocalScale();
+            }
+            if (registry.GetComponent<ECS::RigidBody2DComponent>(entity) != nullptr && physics != nullptr)
+            {
+                snapshot._has_rigidbody2d = true;
+                if (physics->World().IsValidBody(entity))
+                {
+                    snapshot._linear_velocity = physics->World().GetLinearVelocity(entity);
+                    snapshot._angular_velocity = physics->World().GetAngularVelocity(entity);
+                }
+            }
+            out._entities.emplace_back(std::move(snapshot));
+        };
+
+        if (!entity_guids.empty())
+        {
+            for (const String &guid_text : entity_guids)
+            {
+                const Guid guid(guid_text);
+                if (guid.IsValid())
+                    append_entity(scene->FindEntity(guid));
+            }
+        }
+        else
+        {
+            for (const ECS::Entity entity : scene->EntityView())
+                append_entity(entity);
+        }
+    }
+
+    u64 GameplayRunSession::HashSnapshot(const GameplayRunSnapshot &snapshot)
+    {
+        u64 hash = 1469598103934665603ull;
+        HashBytes(hash, &snapshot._status._step_index, sizeof(snapshot._status._step_index));
+        HashFloat(hash, snapshot._status._fixed_delta_time);
+        HashBytes(hash, &snapshot._status._seed, sizeof(snapshot._status._seed));
+        for (const GameplayEntitySnapshot &entity : snapshot._entities)
+        {
+            HashString(hash, entity._guid);
+            HashString(hash, entity._name);
+            const u8 enabled = entity._enabled ? 1u : 0u;
+            HashBytes(hash, &enabled, sizeof(enabled));
+            HashFloat(hash, entity._local_position.x);
+            HashFloat(hash, entity._local_position.y);
+            HashFloat(hash, entity._local_position.z);
+            HashFloat(hash, entity._local_rotation.x);
+            HashFloat(hash, entity._local_rotation.y);
+            HashFloat(hash, entity._local_rotation.z);
+            HashFloat(hash, entity._local_rotation.w);
+            HashFloat(hash, entity._local_scale.x);
+            HashFloat(hash, entity._local_scale.y);
+            HashFloat(hash, entity._local_scale.z);
+            HashFloat(hash, entity._linear_velocity.x);
+            HashFloat(hash, entity._linear_velocity.y);
+            HashFloat(hash, entity._angular_velocity);
+        }
+        return hash;
+    }
+
+    void GameplayRunSession::RecordEvent(String type, String entity_guid, String other_entity_guid,
+                                         const Vector3f &position, const Vector2f &normal, String payload)
+    {
+        if (!HasActiveRun())
+            return;
+        if (_events.size() >= kMaxEvents)
+        {
+            _events_truncated = true;
+            return;
+        }
+        GameplayEvent event;
+        event._type = std::move(type);
+        event._entity_guid = std::move(entity_guid);
+        event._other_entity_guid = std::move(other_entity_guid);
+        event._step = _status._step_index;
+        event._position = position;
+        event._normal = normal;
+        event._payload = std::move(payload);
+        _events.emplace_back(std::move(event));
+    }
+
+    void GameplayRunSession::ResetRuntimeState(bool restore_application, bool cancel)
+    {
+        (void) cancel;
+        if (ScriptSystem *scripts = ScriptSystem::TryGet())
+            scripts->SetGameplayEventSink({});
+        InputSystem *input_system = Application::Instance() != nullptr ? Application::Get().GetInputSystemPtr() : nullptr;
+        if (input_system != nullptr)
+            input_system->ClearActionOverrides();
+        if (_physics_world != nullptr && _contact_handle != Delegate<const PhysicsContact2D &>::kInvalidHandle)
+        {
+            _physics_world->_OnContact.Unsubscribe(_contact_handle);
+            _contact_handle = Delegate<const PhysicsContact2D &>::kInvalidHandle;
+            _physics_world = nullptr;
+        }
+        if (SceneManagement::SceneMgr::Get().IsPlaying())
+            SceneManagement::SceneMgr::Get().ExitPlayMode();
+        if (restore_application && _application_state_saved && Application::Instance() != nullptr)
+        {
+            Application &application = Application::Get();
+            if (input_system != nullptr)
+                input_system->SetDevicePollingEnabled(_device_polling_was_enabled);
+            application.SetAutomaticInputUpdateEnabled(_automatic_input_was_enabled);
+            application.SetAutomaticSceneUpdateEnabled(_automatic_scene_was_enabled);
+            _application_state_saved = false;
+        }
+    }
+}// namespace Ailu

@@ -166,6 +166,11 @@ namespace Ailu::Render::RDG
         u64 _frame_index = 0u;
         u64 _camera_runtime_id = 0u;
         String _camera_name;
+        String _execution_status = "Executed";
+        f32 _camera_near = 0.0f;
+        f32 _camera_far = 0.0f;
+        bool _camera_is_perspective = false;
+        bool _depth_linearization_available = false;
         u64 _execution_id = 0u;
         Vector<RenderGraphTextureSnapshot> _textures;
         Vector<RenderGraphPassSnapshot> _passes;
@@ -248,9 +253,13 @@ namespace Ailu::Render::RDG
         RGHandle GetBuffer(const String &name);
         String GetResourceName(RGHandle handle) const;
         TextureDesc GetTextureDesc(RGHandle handle) const;
+        bool GetPhysicalTextureDesc(RGHandle handle, RHI::TextureDesc &out_desc) const;
         bool GetUniqueTextureHandle(StringView name, RGHandle &out_handle) const;
+        bool GetPassAccessTextureHandle(u32 pass_record_index, StringView pass_name, u32 access_index,
+                                        bool is_output, StringView resource_name, RGHandle &out_handle) const;
         bool AddBoundaryPreviewPass(u32 pass_record_index, StringView pass_name, u32 access_index, bool is_output,
-                                    StringView resource_name, RenderTexture *preview_target, Material *blit_material,
+                                    StringView resource_name, RenderTexture *preview_target, Ref<Material> blit_material,
+                                    u16 source_view_index, u16 blit_pass_index, u32 mip_level, u32 array_slice,
                                     std::function<bool()> request_is_current);
         u32 GetPassNameOrdinal(const CompiledRenderPass &compiled_pass) const;
 

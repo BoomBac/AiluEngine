@@ -558,18 +558,26 @@ namespace Ailu
             }
             else if (scene)
             {
-                u64 rev = scene->StructureRevision();
-                u64 edit_rev = scene->EditRevision();
-                if (rev != _observed_structure_revision || edit_rev != _observed_edit_revision)
+                const u64 structure_rev = scene->StructureRevision();
+                const u64 edit_rev = scene->EditRevision();
+                const bool structure_changed = structure_rev != _observed_structure_revision;
+                const bool edited = edit_rev != _observed_edit_revision;
+                if (structure_changed || edited)
                 {
-                    _observed_structure_revision = rev;
+                    _observed_structure_revision = structure_rev;
                     _observed_edit_revision = edit_rev;
-                    if (_data_source->HasSearch())
+                    // Play-mode scripts rewrite transforms every frame, and each write bumps the edit
+                    // revision. Rebuilding all rows for those runtime mutations costs more than the frame
+                    // they describe, so while playing the tree only follows structural changes.
+                    if (structure_changed || !Application::Get()._is_playing_mode)
                     {
-                        _data_source->SetSearch(_search_text);
-                        _tree_view->SetExpandedItems(_data_source->GetSearchExpansionItems());
+                        if (_data_source->HasSearch())
+                        {
+                            _data_source->SetSearch(_search_text);
+                            _tree_view->SetExpandedItems(_data_source->GetSearchExpansionItems());
+                        }
+                        _tree_view->Refresh();
                     }
-                    _tree_view->Refresh();
                 }
             }
             UpdateSceneTitle(scene);

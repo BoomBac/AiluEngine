@@ -26,6 +26,8 @@ namespace Ailu
         AFUNCTION(Script)
         bool IsPressed(const String &action_name) const;
         AFUNCTION(Script)
+        bool HasAction(const String &action_name) const;
+        AFUNCTION(Script)
         bool IsDown(const String &action_name) const;
         AFUNCTION(Script)
         f32 GetFloat(const String &action_name) const;

@@ -826,6 +826,12 @@ The default depth resolution is 192 slices, with an unchanged 8-pixel XY tile; b
 Each light has a dispatch snapshot and an explicit lighting UAV barrier; medium writes also have a UAV barrier.
 A full-volume reference path remains available through `_bounded_local_lights=false`.
 
+Volumetric fog is a perspective-only feature. `VolumetricFog::AddRenderPasses` returns early for
+`ECameraType::kOrthographic`, writes `_volumetric_fog_enabled = 0` into that camera's `CBufferPerCameraData`, and
+the fog passes/composite are not enqueued. `Renderer` also skips importing the accumulation texture for ortho
+cameras, so sprite/transparent shaders take the no-fog path instead of multiplying a 2D scene by height-fog
+transmittance. Perspective SceneView and 3D game cameras keep the normal froxel path.
+
 Temporal filtering runs after local-light accumulation. Medium changes, light-data changes, quality/configuration
 changes and camera cuts invalidate history; extinction is always current-frame data. Integration reads lighting
 as a UAV and writes S/T accumulation; composition stays after sky and before transparency.

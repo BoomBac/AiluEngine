@@ -249,16 +249,26 @@ namespace Ailu
     void InputSystem::PushContext(const String &context_name)
     {
         auto it = _context_templates.find(context_name);
-        if (it != _context_templates.end())
-        {
-            // Create a fresh instance from the template
-            auto instance = MakeRef<InputContext>(*it->second);
-            PushContext(std::move(instance));
-        }
-        else
+        if (it == _context_templates.end())
         {
             LOG_WARNING("InputSystem: Cannot push unknown context '{}'", context_name);
+            return;
         }
+        // A context is a logical layer, not a stacked counter. Pushing an already active name must not
+        // add a second instance: both instances keep the same action maps enabled, so every action is
+        // updated twice per frame and InputAction::ResetFrameState() clears the edge flags set by the
+        // first pass, which silently kills WasPerformedThisFrame() (e.g. jump after re-entering Play).
+        for (const auto &existing : _active_contexts)
+        {
+            if (existing != nullptr && existing->GetName() == context_name)
+            {
+                existing->Activate();
+                return;
+            }
+        }
+        // Create a fresh instance from the template
+        auto instance = MakeRef<InputContext>(*it->second);
+        PushContext(std::move(instance));
     }
 
     void InputSystem::PopContext(StringView context_name)
@@ -351,6 +361,61 @@ namespace Ailu
         return true;
     }
 
+    void InputSystem::AddRuntimeActionMap(Ref<InputActionMap> map)
+    {
+        if (!map)
+            return;
+        for (auto &action : map->GetActions())
+        {
+            _action_name_to_ptr[action.GetName()] = &action;
+            _action_id_to_ptr[action.GetId()] = &action;
+        }
+        _runtime_action_maps.push_back(std::move(map));
+    }
+
+    bool InputSystem::RemoveRuntimeActionMap(StringView map_name)
+    {
+        const auto found = std::find_if(_runtime_action_maps.begin(), _runtime_action_maps.end(),
+            [map_name](const Ref<InputActionMap> &map)
+            {
+                return map && map->GetName() == map_name;
+            });
+        if (found == _runtime_action_maps.end())
+            return false;
+        InputActionMap *map = found->get();
+        for (auto &action : map->GetActions())
+        {
+            if (const auto it = _action_name_to_ptr.find(action.GetName());
+                it != _action_name_to_ptr.end() && it->second == &action)
+                _action_name_to_ptr.erase(it);
+            if (const auto it = _action_id_to_ptr.find(action.GetId());
+                it != _action_id_to_ptr.end() && it->second == &action)
+                _action_id_to_ptr.erase(it);
+        }
+        _runtime_action_maps.erase(found);
+        return true;
+    }
+
+    bool InputSystem::SetActionOverride(StringView action_name, const InputValue &value)
+    {
+        InputAction *action = FindAction(action_name);
+        if (action == nullptr)
+            return false;
+        action->SetValueOverride(value);
+        return true;
+    }
+
+    void InputSystem::ClearActionOverrides()
+    {
+        for (const auto &map : _runtime_action_maps)
+        {
+            if (!map)
+                continue;
+            for (auto &action : map->GetActions())
+                action.ClearValueOverride();
+        }
+    }
+
     // ========================================================================
     //  Per-frame update
     // ========================================================================
@@ -366,6 +431,8 @@ namespace Ailu
 
     void InputSystem::PollDevices()
     {
+        if (!_device_polling_enabled)
+            return;
         for (auto &device : _devices)
         {
             if (device->IsConnected())

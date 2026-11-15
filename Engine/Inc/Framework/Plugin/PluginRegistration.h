@@ -21,15 +21,17 @@ namespace Ailu
     enum class EPluginRegistrationType : u8
     {
         kHostRecord,
+        kAutomationMethod,
     };
 
-    // The initial scope owns host records only. No callback or plugin-defined cleanup target is stored.
-    // Future services add typed Engine-owned detach logic before exposing menus/panels/callbacks.
+    // Records stay Engine-owned. kAutomationMethod stores only the host-issued
+    // service handle, never plugin callbacks or plugin-owned cleanup targets.
     struct PluginRegistrationRecord
     {
         PluginToken _owner;
         PluginRegistrationHandle _handle;
         EPluginRegistrationType _type = EPluginRegistrationType::kHostRecord;
         String _name;
+        u64 _service_handle = 0;
     };
 }

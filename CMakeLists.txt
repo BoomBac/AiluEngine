@@ -140,6 +140,7 @@ add_subdirectory(Tools)
 # Editor plugins are discovered from <AiluRoot>/Plugins.
 if(AILU_BUILD_EDITOR)
     add_subdirectory(Plugins/BlenderLiveLink)
+    add_subdirectory(Plugins/AiluAgentPlugin)
 
     # Editor shares the ImGui-enabled Engine build.
     add_subdirectory(Editor)

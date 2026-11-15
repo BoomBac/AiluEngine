@@ -1987,7 +1987,7 @@ namespace Ailu
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
                 window_entries.push_back({"Render Graph Textures", []()
                 {
-                    if (!DockManager::Get().ActivateDock("Ailu.RenderGraphTextureWindow") &&
+                    if (!DockManager::Get().ActivateDock("Ailu::Editor::RenderGraphTextureWindow") &&
                         !DockManager::Get().HasDock("Ailu.RenderGraphTextureWindow"))
                         DockManager::Get().AddDock(MakeRef<RenderGraphTextureWindow>());
                 }});

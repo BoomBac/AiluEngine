@@ -51,6 +51,7 @@ namespace Ailu
             UI::Image *_source = nullptr;
             bool _use_view_inset = false;
             f32 _view_inset = 0.0f;
+            Vector2f _last_synced_size = Vector2f::kZero;
         };
 
         class TransformGizmo;

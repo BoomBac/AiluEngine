@@ -33,10 +33,10 @@ namespace Ailu::Render
         const Camera &camera = *rendering_data._camera;
         if (camera.IsTemporalUpscalingActive())
         {
-            _execute_pass.InvalidateHistory(camera.HashCode());
+            _execute_pass.InvalidateHistory(camera.RuntimeId());
             return;
         }
-        const u64 camera_hash = camera.HashCode();
+        const u64 camera_hash = camera.RuntimeId();
         if (camera._anti_aliasing != EAntiAliasing::kTAA)
         {
             _execute_pass.InvalidateHistory(camera_hash);
@@ -127,7 +127,7 @@ namespace Ailu::Render
         AL_ASSERT_MSG(camera._anti_aliasing == EAntiAliasing::kTAA, "TAA history setup requires a TAA camera.");
         AL_ASSERT_MSG(std::isfinite(current_uv_jitter.x) && std::isfinite(current_uv_jitter.y),
                       "TAA camera jitter must be finite.");
-        _cur_camera_hash = camera.HashCode();
+        _cur_camera_hash = camera.RuntimeId();
         _current_camera = &camera;
         _current_frame_index = frame_index;
         _current_uv_jitter = current_uv_jitter;

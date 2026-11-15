@@ -63,6 +63,24 @@ namespace Ailu
             inline static const String kHZB = "_HZB";
             inline static const String kMotionVectorTex = "_CameraMotionVector";
         };
+
+        struct DebugTexturePreviewSelection
+        {
+            String _resource_name;
+            u32 _pass_record_index = ~0u;
+            String _pass_name;
+            u32 _access_index = 0u;
+            bool _is_output = false;
+        };
+
+        struct DebugTexturePreviewResult
+        {
+            String _resource_name;
+            Ref<RenderTexture> _texture;
+            u64 _source_frame = 0u;
+            u64 _request_generation = 0u;
+        };
+
         class AILU_API Renderer : public NonCopyable
         {
             friend class RenderPipeline;
@@ -111,7 +129,16 @@ namespace Ailu
             Vector<RDG::RenderGraphDebugSnapshot> GetRenderGraphDebugSnapshots() const;
             void SetDebugTexturePreviewRequest(u64 camera_runtime_id, String resource_name,
                                                u32 pass_record_index = ~0u, String pass_name = {},
-                                               u32 pass_ordinal = 0u, u32 access_index = 0u, bool is_output = false);
+                                               u32 pass_ordinal = 0u, u32 access_index = 0u, bool is_output = false,
+                                               u32 mip_level = 0u, u32 array_slice = 0u, u32 display_mode = 0u,
+                                               u32 exposure_index = 2u, u32 color_space_mode = 0u);
+            void SetDebugTexturePreviewFrozen(bool frozen);
+            bool IsDebugTexturePreviewFrozen() const;
+            void SetDebugTextureThumbnailRequests(u64 camera_runtime_id,
+                                                  Vector<DebugTexturePreviewSelection> selections,
+                                                  bool capture_all = false, bool realtime = false);
+            Vector<DebugTexturePreviewResult> GetDebugTextureThumbnailResults() const;
+            String GetDebugTextureThumbnailStatus() const;
             Ref<RenderTexture> GetDebugTexturePreview() const;
         public:
             bool _is_hiz_active = true;
@@ -135,6 +162,7 @@ namespace Ailu
             void DoRender(const Camera &cam, const Scene &s, const RenderRequest &request, const ShadowSet *shadow_set,
                           bool render_shadow_maps, RenderTexture *output_target = nullptr, i32 output_view_index = -1);
             void AppendDebugTexturePreviewPass(const Camera &cam);
+            void AppendDebugTextureThumbnailPasses(const Camera &cam);
             void Cull(const SceneRenderData &scene_data, const ViewCullInput &input, CullResult &output);
             static void StableSort(Vector<RenderPass *> list);
 
@@ -172,6 +200,15 @@ namespace Ailu
 
             RDG::RenderGraph* _rd_graph;
             mutable std::mutex _debug_texture_preview_mutex;
+            bool _debug_texture_preview_frozen = false;
+            u64 _debug_texture_thumbnail_camera_id = 0u;
+            u64 _debug_texture_thumbnail_generation = 0u;
+            Vector<DebugTexturePreviewSelection> _debug_texture_thumbnail_selections;
+            Vector<DebugTexturePreviewResult> _debug_texture_thumbnail_results;
+            HashMap<String, Ref<RenderTexture>> _debug_texture_thumbnail_targets;
+            bool _debug_texture_thumbnail_capture_pending = false;
+            bool _debug_texture_thumbnail_realtime = false;
+            String _debug_texture_thumbnail_status;
             u64 _debug_texture_preview_request_generation = 0u;
             u64 _debug_texture_preview_camera_id = 0u;
             String _debug_texture_preview_resource_name;
@@ -180,6 +217,11 @@ namespace Ailu
             u32 _debug_texture_preview_pass_ordinal = 0u;
             u32 _debug_texture_preview_access_index = 0u;
             bool _debug_texture_preview_is_output = false;
+            u32 _debug_texture_preview_mip_level = 0u;
+            u32 _debug_texture_preview_array_slice = 0u;
+            u32 _debug_texture_preview_display_mode = 0u;
+            u32 _debug_texture_preview_exposure_index = 2u;
+            u32 _debug_texture_preview_color_space_mode = 0u;
             bool _debug_texture_preview_valid = false;
             Ref<RenderTexture> _debug_texture_preview_texture;
 

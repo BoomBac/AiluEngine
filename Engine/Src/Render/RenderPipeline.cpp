@@ -28,7 +28,7 @@ namespace Ailu::Render
         entry._position = cam.Position();
         entry._layer_mask = cam._layer_mask;
         entry._frustum = cam.GetViewFrustum();
-        entry._cam_hash = cam.HashCode();
+        entry._cam_hash = cam.RuntimeId();
         auto cam_cb_data = &entry._camera_data;
         const Vector2D<u32> render_size = cam.RenderSize();
         u32 pixel_width = render_size.x, pixel_height = render_size.y;

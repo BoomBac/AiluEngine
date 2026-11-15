@@ -601,6 +601,16 @@ namespace Ailu
             InvalidateLayout();
         }
 
+        void UITableElement::GetVisibleRowRange(i32 &first_row, i32 &last_row_exclusive) const
+        {
+            const i32 row_count = _data_source != nullptr ? _data_source->GetRowCount() : 0;
+            const f32 content_top = std::max(0.0f, -_target_offset.y - _header_height);
+            const f32 content_bottom = content_top + std::max(0.0f, GetViewportSize().y - _header_height);
+            first_row = std::clamp(static_cast<i32>(std::floor(content_top / _row_height)), 0, row_count);
+            last_row_exclusive = std::clamp(static_cast<i32>(std::ceil(content_bottom / _row_height)) + 1,
+                                            first_row, row_count);
+        }
+
         // =========================================================================
         // Style
         // =========================================================================

@@ -7,6 +7,7 @@
 #include "Automation/ConcurrentQueue.h"
 #include "Framework/Common/NonCopyable.h"
 
+#include <atomic>
 #include <future>
 #include <memory>
 
@@ -17,6 +18,7 @@ namespace Ailu
         struct PendingAutomationRequest
         {
             AutomationRequest _request;
+            AutomationPermissionSet _policy;
             std::shared_ptr<std::promise<AutomationResult>> _promise;
         };
 
@@ -29,21 +31,22 @@ namespace Ailu
             void Finalize();
             void Tick();
 
-            std::future<AutomationResult> Submit(AutomationRequest request);
+            // The trusted caller must supply its host-issued permission set.
+            std::future<AutomationResult> Submit(AutomationRequest request, AutomationPermissionSet policy);
 
             EditorAutomationRegistry &Registry() { return _registry; }
-            bool IsReady() const { return _is_initialized && !_is_shutting_down; }
+            bool IsReady() const { return _is_initialized.load() && !_is_shutting_down.load(); }
             u32 PendingCount() const { return static_cast<u32>(_pending_requests.Size()); }
 
         private:
             void DrainRequests();
-            AutomationResult Execute(const AutomationRequest &request);
+            AutomationResult Execute(const AutomationRequest &request, const AutomationPermissionSet &policy);
 
         private:
             EditorAutomationRegistry _registry;
             ConcurrentQueue<PendingAutomationRequest> _pending_requests;
-            bool _is_initialized = false;
-            bool _is_shutting_down = false;
+            std::atomic<bool> _is_initialized{false};
+            std::atomic<bool> _is_shutting_down{false};
             u32 _max_requests_per_tick = 16u;
         };
     }// namespace Editor

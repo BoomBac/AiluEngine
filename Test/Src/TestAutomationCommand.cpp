@@ -179,11 +179,11 @@ namespace Ailu::Editor::AutomationCommandTests
                                         return AutomationResult::Ok(AutomationValue{});
                                     });
 
-        // Without allow_write the handler must not run.
+        // A read-only host policy must not run the handler.
         AutomationRequest denied_request;
         denied_request._method = "test.safe_write";
-        denied_request._context._allow_write = false;
-        std::future<AutomationResult> denied_future = service.Submit(std::move(denied_request));
+        std::future<AutomationResult> denied_future = service.Submit(std::move(denied_request),
+                                                                     AutomationPermissionSet::ReadOnly());
         service.Tick();
         denied_future.wait();
         const AutomationResult denied = denied_future.get();
@@ -192,14 +192,15 @@ namespace Ailu::Editor::AutomationCommandTests
         if (invoked)
             return false;
 
-        // With allow_write the handler runs.
+        // Only an explicit safe-write grant runs it.
         AutomationRequest allowed_request;
         allowed_request._method = "test.safe_write";
-        allowed_request._context._allow_write = true;
-        std::future<AutomationResult> allowed_future = service.Submit(std::move(allowed_request));
+        std::future<AutomationResult> allowed_future = service.Submit(
+            std::move(allowed_request), AutomationPermissionSet::With(EAutomationPermission::kSafeWrite));
         service.Tick();
         allowed_future.wait();
         const AutomationResult allowed = allowed_future.get();
+        service.Finalize();
         if (!allowed._success || !invoked)
             return false;
         return true;

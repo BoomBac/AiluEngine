@@ -387,6 +387,9 @@ int WINAPI WinMain(
     std::optional<ProfileCaptureOptions> e2e_capture;
     std::optional<std::filesystem::path> physics_validation;
     std::optional<std::filesystem::path> startup_dock_layout;
+    Editor::AutomationPermissionSet automation_grant;
+    bool automation_grant_specified = false;
+    WString startup_plugin_path;
     bool e2e_dynamic = false;
     bool rhi_baseline = false, rhi_statistics = true;
     bool is_batch = false;
@@ -456,6 +459,33 @@ int WINAPI WinMain(
                 if (++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
                     throw std::invalid_argument("Missing scene path");
                 scene_path = context._arguments[argument_index];
+                continue;
+            }
+            if (argument == L"--automation-grant" || argument.rfind(L"--automation-grant=", 0u) == 0u)
+            {
+                // External automation stays read-only unless the host explicitly widens the pipe policy.
+                // Both "--automation-grant=all" and "--automation-grant all" are accepted.
+                constexpr std::wstring_view grant_prefix = L"--automation-grant=";
+                WString grant_text = argument.size() > grant_prefix.size()
+                                         ? argument.substr(grant_prefix.size())
+                                         : WString{};
+                if (grant_text.empty())
+                {
+                    if (++argument_index == context._arguments.size())
+                        throw std::invalid_argument("Missing automation grant value");
+                    grant_text = context._arguments[argument_index];
+                }
+                String parse_error;
+                if (!Editor::AutomationPermissionSet::Parse(ToChar(grant_text), automation_grant, parse_error))
+                    throw std::invalid_argument(parse_error.empty() ? "Invalid automation grant" : parse_error.c_str());
+                automation_grant_specified = true;
+                continue;
+            }
+            if (argument == L"--plugin")
+            {
+                if (++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("Missing plugin path");
+                startup_plugin_path = context._arguments[argument_index];
                 continue;
             }
             if (argument == L"--timeout-seconds")
@@ -611,6 +641,10 @@ int WINAPI WinMain(
     if (startup_dock_layout) app.SetStartupDockLayoutPath(startup_dock_layout->wstring());
     else if (physics_validation) app.SetStartupDockLayoutPath((*physics_validation / "dock_layout.json").wstring());
     else if (e2e_capture) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
+    if (automation_grant_specified)
+        app.SetAutomationHostPolicy(automation_grant);
+    if (!startup_plugin_path.empty())
+        app.SetStartupPluginPath(startup_plugin_path);
     const auto initialize_started = std::chrono::steady_clock::now();
     if (app.Initialize(context) != 0)
     {

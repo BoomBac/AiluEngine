@@ -570,6 +570,36 @@ if (MSVC)
 endif()
 add_dependencies(PluginRegistrationSmoke AiluPluginLifecycle AiluPluginSecond)
 
+# M1: additive v1 automation side interface + Editor-owned registry lifetime.
+add_library(AiluPluginAgentProbe SHARED Plugins/AgentProbePlugin/AgentProbePlugin.cpp)
+target_include_directories(AiluPluginAgentProbe PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(AiluPluginAgentProbe PRIVATE AILU_BUILD_PLUGIN)
+foreach(plugin_config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    string(TOLOWER "${plugin_config}" plugin_config_directory)
+    set_target_properties(AiluPluginAgentProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${plugin_config}
+        "${AiluBuildPath}/out/test/bin/x64/${plugin_config_directory}/Plugins/AgentProbePlugin")
+endforeach()
+if (MSVC)
+    target_compile_options(AiluPluginAgentProbe PRIVATE /utf-8)
+endif()
+
+add_executable(PluginAutomationSmoke PluginAutomationSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationRegistry.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationJson.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/PluginAutomationHost.cpp")
+ailu_configure_test_target(PluginAutomationSmoke)
+add_dependencies(PluginAutomationSmoke AiluPluginAgentProbe)
+set_target_properties(PluginAutomationSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET PluginAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PluginAutomationSmoke>"
+    VERBATIM)
+if (MSVC)
+    target_compile_options(PluginAutomationSmoke PRIVATE /utf-8)
+endif()
+add_test(NAME PluginAutomationSmoke COMMAND PluginAutomationSmoke)
+
 # Standalone reproduction of JobGroup completion/destruction races.
 add_executable(JobGroupLifetimeSmoke JobGroupLifetimeSmoke.cpp)
 ailu_configure_test_target(JobGroupLifetimeSmoke)
@@ -1113,6 +1143,8 @@ set(AILU_TEST_TARGETS
     PluginManagerSmoke
     PluginManifestSmoke
     PluginRegistrationSmoke
+    AiluPluginAgentProbe
+    PluginAutomationSmoke
     JobGroupLifetimeSmoke
     VolumetricFogSmoke
     InspectorMultiEditSmoke

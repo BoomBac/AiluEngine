@@ -248,6 +248,11 @@ namespace Ailu
         return *s_script_system;
     }
 
+    ScriptSystem *ScriptSystem::TryGet()
+    {
+        return s_script_system;
+    }
+
     void ScriptSystem::Init()
     {
         if (s_script_system == nullptr)
@@ -448,6 +453,29 @@ namespace Ailu
 #endif
     }
 
+    bool ScriptSystem::ValidateScriptSource(const String &source, const String &chunk_name, String &error)
+    {
+        error.clear();
+        if (!_is_initialized)
+            Initialize();
+
+#if AILU_ENABLE_LUA_SCRIPTING
+        sol::load_result chunk = _lua.load(source, "@" + chunk_name);
+        if (!chunk.valid())
+        {
+            sol::error load_error = chunk;
+            error = load_error.what();
+            return false;
+        }
+        return true;
+#else
+        (void) source;
+        (void) chunk_name;
+        error = "Lua scripting is disabled";
+        return false;
+#endif
+    }
+
     i32 ScriptSystem::GetGlobalInt(const String &name, i32 fallback) const
     {
 #if AILU_ENABLE_LUA_SCRIPTING
@@ -565,6 +593,30 @@ namespace Ailu
                                        "a", &Math::Color::a);
         _lua.set_function("Color", sol::overload([]() { return Math::Color{}; },
                                                    [](f32 r, f32 g, f32 b, f32 a) { return Math::Color{r, g, b, a}; }));
+        sol::table gameplay = _lua.create_named_table("gameplay");
+        gameplay.set_function("emit_event", [this](const String &type, sol::optional<String> payload)
+        {
+            EmitGameplayEvent(type, payload.value_or(String{}));
+        });
+    }
+
+    void ScriptSystem::EmitGameplayEvent(const String &type, const String &payload)
+    {
+        if (!_gameplay_event_sink || type.empty())
+            return;
+
+        String entity_guid;
+        if (_currently_invoking_instance != nullptr)
+        {
+            const auto owner = FindInstanceKey(_currently_invoking_instance);
+            if (owner.has_value() && owner->_scene != nullptr)
+            {
+                const Guid *guid = owner->_scene->FindEntityGuid(owner->_entity);
+                if (guid != nullptr)
+                    entity_guid = guid->ToString();
+            }
+        }
+        _gameplay_event_sink(type, entity_guid, payload);
     }
 
     bool ScriptSystem::LoadComponentInstance(const ScriptInstanceKey &key, ECS::ScriptComponent &component, const ScriptEntity &entity)

@@ -54,12 +54,12 @@ public sealed class EditorConnection : IDisposable
             ["request_id"] = _nextRequestId++,
             ["method"] = method,
             ["arguments"] = arguments ?? new JsonObject(),
+            // Permissions are granted by the editor host (--automation-grant),
+            // never by the client payload.
             ["context"] = new JsonObject
             {
                 ["caller"] = "mcp",
-                ["allow_write"] = true,
-                ["allow_destructive"] = true,
-                ["interactive"] = true,
+                ["interactive"] = false,
             },
         };
         if (!WriteMessage(request.ToJsonString()))

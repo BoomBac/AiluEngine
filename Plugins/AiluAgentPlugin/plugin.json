@@ -1,0 +1,9 @@
+{
+    "id": "com.ailu.agent",
+    "name": "Ailu Agent",
+    "version": "0.1.0",
+    "api_version": 1,
+    "type": "editor",
+    "library": "bin/{config}/AiluAgentPlugin.dll",
+    "autoload": false
+}

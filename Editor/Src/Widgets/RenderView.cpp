@@ -231,6 +231,12 @@ namespace Ailu
         void RenderView::Update(f32 dt)
         {
             DockWindow::Update(dt);
+            if (_size.x > 1.0f && _size.y > 1.0f &&
+                (_last_synced_size.x != _size.x || _last_synced_size.y != _size.y))
+            {
+                _last_synced_size = _size;
+                _on_size_change_delegate.Invoke(_size);
+            }
             const f32 inset = _use_view_inset ? 12.0f : 0.0f;
             if (_view_inset != inset)
             {
@@ -1696,8 +1702,12 @@ namespace Ailu
             auto *scene = SceneMgr::Get().ActiveScene();
             Camera *main_camera = scene != nullptr ? scene->FindMainCamera() : nullptr;
             const bool has_main_camera = main_camera != nullptr;
-            if (!is_playing)
-                Camera::sCurrent = has_main_camera ? main_camera : Camera::sScene;
+            // GameView owns the render camera in Play mode. Setting it here avoids a
+            // stale SceneView camera when both docks are alive during a play session.
+            if (has_main_camera)
+                Camera::sCurrent = main_camera;
+            else if (!is_playing)
+                Camera::sCurrent = Camera::sScene;
             _source->SetVisible(has_main_camera);
             _no_main_camera_text->SetVisible(!has_main_camera);
             if (!has_main_camera)

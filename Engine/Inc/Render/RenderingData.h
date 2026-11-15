@@ -329,7 +329,7 @@ namespace Ailu::Render
         const ShadowSet *_shadow_set = nullptr;
         bool _render_shadow_maps = false;
         const SceneManagement::Scene *_scene = nullptr;
-        const Camera *_camera;
+        const Camera *_camera = nullptr;
         CameraData _camera_data;
         VoxelGIData _vxgi_data;
         PostprocessSettings _postprocess_settings;

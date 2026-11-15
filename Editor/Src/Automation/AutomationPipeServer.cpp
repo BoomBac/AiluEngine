@@ -2,6 +2,7 @@
 
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
+#include "Framework/Common/Log.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Math/Guid.h"
 
@@ -23,7 +24,6 @@ namespace Ailu
         {
             constexpr u32 kPipeBufferSize = 65536u;
             constexpr u32 kMaxMessageSize = 16u * 1024u * 1024u;
-            constexpr i64 kRequestTimeoutSeconds = 30;
 
             bool BuildCurrentLogonPipeSecurity(SECURITY_ATTRIBUTES &security_attributes,
                                                SECURITY_DESCRIPTOR &security_descriptor,
@@ -88,15 +88,19 @@ namespace Ailu
             Finalize();
         }
 
-        void AutomationPipeServer::Initialize(EditorAutomationService &service)
+        void AutomationPipeServer::Initialize(EditorAutomationService &service, AutomationPermissionSet policy,
+                                             i64 request_timeout_seconds)
         {
             if (_running.load())
                 return;
             _service = &service;
+            _policy = policy;
+            _request_timeout_seconds = request_timeout_seconds > 0 ? request_timeout_seconds : 30;
             _session_id = std::format("ailu_editor_{}", Guid::Generate().ToString());
             _pipe_name = std::format("\\\\.\\pipe\\{}", _session_id);
             _running.store(true);
             _thread = std::thread([this] { ServerLoop(); });
+            LOG_INFO("[Automation] pipe listening: {} (grant mask=0x{:x})", _pipe_name, _policy.Mask());
         }
 
         void AutomationPipeServer::Finalize()
@@ -177,10 +181,13 @@ namespace Ailu
                     WriteMessage(pipe_handle, AutomationJson::WriteResult(0u, error));
                     continue;
                 }
+                // caller is audit metadata only; the transport identity cannot be
+                // spoofed by the payload.
+                request._context._caller = "pipe";
                 const u64 request_id = request._request_id;
-                std::future<AutomationResult> future = _service->Submit(std::move(request));
+                std::future<AutomationResult> future = _service->Submit(std::move(request), _policy);
                 const auto request_deadline = std::chrono::steady_clock::now() +
-                                              std::chrono::seconds(kRequestTimeoutSeconds);
+                                              std::chrono::seconds(_request_timeout_seconds);
                 bool request_timed_out = false;
                 while (_running.load())
                 {
@@ -196,9 +203,10 @@ namespace Ailu
                     return;
                 if (request_timed_out)
                 {
-                    const AutomationResult error = AutomationResult::Fail(AutomationErrors::kEditorNotReady,
+                    const AutomationResult error = AutomationResult::Fail(AutomationErrors::kTimeout,
                                                                           "request timed out waiting for the editor main thread");
                     WriteMessage(pipe_handle, AutomationJson::WriteResult(request_id, error));
+                    LOG_WARNING("[Automation] pipe request {} timed out after {}s", request_id, _request_timeout_seconds);
                     continue;
                 }
                 const AutomationResult result = future.get();

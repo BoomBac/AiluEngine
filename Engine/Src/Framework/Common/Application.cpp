@@ -877,6 +877,10 @@ namespace Ailu
 #if defined(TRACY_ENABLE)
         ZoneScopedN("SceneTick");
 #endif
+        // Deterministic gameplay harness owners disable automatic frame stepping and drive
+        // InputSystem/SceneMgr explicitly with fixed steps.
+        if (!_automatic_scene_update.load())
+            return;
         if (!IsCpuOnly())
             ScriptSystem::Get().Tick(delta_time);
         _fixed_accumulator += delta_time;

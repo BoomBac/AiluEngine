@@ -10,6 +10,55 @@ namespace Ailu
     {
         namespace
         {
+            bool AppendUtf8(u32 code_point, String &out)
+            {
+                if (code_point <= 0x7fu)
+                {
+                    out += static_cast<char>(code_point);
+                    return true;
+                }
+                if (code_point <= 0x7ffu)
+                {
+                    out += static_cast<char>(0xc0u | (code_point >> 6u));
+                    out += static_cast<char>(0x80u | (code_point & 0x3fu));
+                    return true;
+                }
+                if (code_point <= 0xffffu)
+                {
+                    out += static_cast<char>(0xe0u | (code_point >> 12u));
+                    out += static_cast<char>(0x80u | ((code_point >> 6u) & 0x3fu));
+                    out += static_cast<char>(0x80u | (code_point & 0x3fu));
+                    return true;
+                }
+                if (code_point <= 0x10ffffu)
+                {
+                    out += static_cast<char>(0xf0u | (code_point >> 18u));
+                    out += static_cast<char>(0x80u | ((code_point >> 12u) & 0x3fu));
+                    out += static_cast<char>(0x80u | ((code_point >> 6u) & 0x3fu));
+                    out += static_cast<char>(0x80u | (code_point & 0x3fu));
+                    return true;
+                }
+                return false;
+            }
+
+            bool ReadHex4(StringView text, size_t position, u32 &out)
+            {
+                if (position + 4u > text.size())
+                    return false;
+                u32 value = 0u;
+                for (size_t index = 0u; index < 4u; ++index)
+                {
+                    const char c = text[position + index];
+                    value <<= 4u;
+                    if (c >= '0' && c <= '9') value |= static_cast<u32>(c - '0');
+                    else if (c >= 'a' && c <= 'f') value |= static_cast<u32>(c - 'a' + 10);
+                    else if (c >= 'A' && c <= 'F') value |= static_cast<u32>(c - 'A' + 10);
+                    else return false;
+                }
+                out = value;
+                return true;
+            }
+
             void WriteStringEscaped(const String &value, String &out)
             {
                 out += '"';
@@ -161,9 +210,26 @@ namespace Ailu
                                 case 'b': result += '\b'; break;
                                 case 'f': result += '\f'; break;
                                 case 'u':
-                                    // Best effort: consume the 4 hex digits; raw UTF-8 is carried through.
-                                    _pos += 4;
+                                {
+                                    u32 code_point = 0u;
+                                    if (!ReadHex4(_text, _pos + 1u, code_point))
+                                        return false;
+                                    _pos += 4u;
+                                    if (code_point >= 0xd800u && code_point <= 0xdbffu)
+                                    {
+                                        u32 low_surrogate = 0u;
+                                        if (_pos + 6u >= _text.size() || _text[_pos + 1u] != '\\' ||
+                                            _text[_pos + 2u] != 'u' || !ReadHex4(_text, _pos + 3u, low_surrogate) ||
+                                            low_surrogate < 0xdc00u || low_surrogate > 0xdfffu)
+                                            return false;
+                                        code_point = 0x10000u + ((code_point - 0xd800u) << 10u) +
+                                                     (low_surrogate - 0xdc00u);
+                                        _pos += 6u;
+                                    }
+                                    if (!AppendUtf8(code_point, result))
+                                        return false;
                                     break;
+                                }
                                 default: result += escaped; break;
                             }
                             ++_pos;
@@ -358,8 +424,6 @@ namespace Ailu
             root.emplace("arguments", AutomationValue(request._arguments));
             AutomationObject context;
             context.emplace("caller", AutomationValue(request._context._caller));
-            context.emplace("allow_write", AutomationValue(request._context._allow_write));
-            context.emplace("allow_destructive", AutomationValue(request._context._allow_destructive));
             context.emplace("interactive", AutomationValue(request._context._interactive));
             root.emplace("context", AutomationValue(std::move(context)));
             return Write(AutomationValue(std::move(root)));
@@ -387,12 +451,8 @@ namespace Ailu
                 const auto caller = context.find("caller");
                 if (caller != context.end())
                     out._context._caller = caller->second.AsString();
-                const auto write = context.find("allow_write");
-                if (write != context.end())
-                    out._context._allow_write = write->second.AsBool();
-                const auto destructive = context.find("allow_destructive");
-                if (destructive != context.end())
-                    out._context._allow_destructive = destructive->second.AsBool();
+                // Legacy allow_write / allow_destructive fields are intentionally
+                // ignored: only the trusted host policy can grant permissions.
                 const auto interactive = context.find("interactive");
                 if (interactive != context.end())
                     out._context._interactive = interactive->second.AsBool();

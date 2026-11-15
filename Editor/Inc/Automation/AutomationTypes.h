@@ -21,6 +21,50 @@ namespace Ailu
         using AutomationArray = Vector<AutomationValue>;
         using AutomationObject = HashMap<String, AutomationValue>;
 
+        // Capability schema carried by automation.list_methods. The transport
+        // version is additive: older clients can ignore new metadata fields.
+        inline constexpr u32 kAutomationSchemaVersion = 2u;
+
+        // Declared effect of a method. The value is also a bit in
+        // AutomationPermissionSet; a caller must be granted the exact effect.
+        enum class EAutomationPermission : u32
+        {
+            kReadOnly = 1u << 0u,
+            kSafeWrite = 1u << 1u,
+            kDestructiveWrite = 1u << 2u,
+            kExternalEffect = 1u << 3u,
+        };
+
+        enum class EAutomationRunMode : u32
+        {
+            kAny,
+            kEdit,
+            kPlay,
+        };
+
+        // Trusted host policy for one submission. Request JSON never carries
+        // these grants; transport adapters derive the set from the host.
+        class AutomationPermissionSet
+        {
+        public:
+            AutomationPermissionSet() = default;
+
+            static AutomationPermissionSet ReadOnly();
+            static AutomationPermissionSet All();
+            static AutomationPermissionSet With(EAutomationPermission permission);
+            // Parses a comma-separated host grant list: read_only, safe_write,
+            // destructive_write, external_effect, none or all.
+            static bool Parse(StringView grants, AutomationPermissionSet &out, String &error);
+
+            AutomationPermissionSet &Grant(EAutomationPermission permission);
+            bool Allows(EAutomationPermission permission) const;
+            bool Has(EAutomationPermission permission) const;
+            u32 Mask() const { return _mask; }
+
+        private:
+            u32 _mask = static_cast<u32>(EAutomationPermission::kReadOnly);
+        };
+
         // Logical value type used in schemas and in JSON transport. The physical
         // storage of AutomationValue keeps only primitive alternatives; richer
         // values (color / vector / guid / enum / reference) are carried as tagged
@@ -149,6 +193,24 @@ namespace Ailu
             inline constexpr const char *kCommandFailed = "command_failed";
             inline constexpr const char *kTransactionFailed = "transaction_failed";
             inline constexpr const char *kTransportError = "transport_error";
+            inline constexpr const char *kTimeout = "timeout";
+            inline constexpr const char *kCancelled = "cancelled";
+            inline constexpr const char *kCaptureBusy = "capture_busy";
+            inline constexpr const char *kCaptureNotFound = "capture_not_found";
+            inline constexpr const char *kCaptureNotReady = "capture_not_ready";
+            inline constexpr const char *kArtifactTooLarge = "artifact_too_large";
+            inline constexpr const char *kGameplayBusy = "gameplay_busy";
+            inline constexpr const char *kGameplayNotRunning = "gameplay_not_running";
+            inline constexpr const char *kGameplayStartFailed = "gameplay_start_failed";
+            inline constexpr const char *kPathNotAllowed = "path_not_allowed";
+            inline constexpr const char *kAssetExists = "asset_exists";
+            inline constexpr const char *kAssetConflict = "asset_conflict";
+            inline constexpr const char *kAssetReferenceMissing = "asset_reference_missing";
+            inline constexpr const char *kScriptCompileFailed = "script_compile_failed";
+            inline constexpr const char *kRecipeInvalid = "recipe_invalid";
+            inline constexpr const char *kRecipeConflict = "recipe_conflict";
+            inline constexpr const char *kContentWriteFailed = "content_write_failed";
+            inline constexpr const char *kApprovalRequired = "approval_required";
             inline constexpr const char *kInternalError = "internal_error";
         }// namespace AutomationErrors
 
@@ -193,11 +255,11 @@ namespace Ailu
             }
         };
 
+        // Audit metadata supplied by the transport. None of these fields grant
+        // permissions; authorization comes from AutomationPermissionSet.
         struct AutomationRequestContext
         {
             String _caller;
-            bool _allow_write = false;
-            bool _allow_destructive = false;
             bool _interactive = true;
         };
 
@@ -217,6 +279,32 @@ namespace Ailu
             bool _required = false;
             bool _is_array = false;
             Vector<String> _enum_values;
+            bool _has_range = false;
+            f64 _minimum = 0.0;
+            f64 _maximum = 0.0;
+            // Declared properties when _type is kObject (also applies to each
+            // item when _is_array is true).
+            Vector<AutomationParamDesc> _fields;
+
+            AutomationParamDesc &AddField(String name, String description, EAutomationValueType type,
+                                          bool required = false, bool is_array = false)
+            {
+                AutomationParamDesc field;
+                field._name = std::move(name);
+                field._description = std::move(description);
+                field._type = type;
+                field._required = required;
+                field._is_array = is_array;
+                _fields.push_back(std::move(field));
+                return _fields.back();
+            }
+
+            void SetRange(f64 minimum, f64 maximum)
+            {
+                _has_range = true;
+                _minimum = minimum;
+                _maximum = maximum;
+            }
         };
 
         struct AutomationSchema
@@ -230,8 +318,8 @@ namespace Ailu
                 return it != _params.end() ? &*it : nullptr;
             }
 
-            void AddParam(String name, String description, EAutomationValueType type,
-                          bool required = false, bool is_array = false)
+            AutomationParamDesc &AddParam(String name, String description, EAutomationValueType type,
+                                          bool required = false, bool is_array = false)
             {
                 AutomationParamDesc param;
                 param._name = std::move(name);
@@ -240,8 +328,18 @@ namespace Ailu
                 param._required = required;
                 param._is_array = is_array;
                 _params.push_back(std::move(param));
+                return _params.back();
             }
         };
+
+        const char *AutomationPermissionToString(EAutomationPermission permission);
+        const char *AutomationValueTypeToString(EAutomationValueType type);
+        const char *AutomationRunModeToString(EAutomationRunMode mode);
+
+        // Validates one argument against its declared schema, including nested
+        // object fields, array items, enums and numeric ranges. Error messages
+        // use dotted/indexed paths (for example operations[0].operation).
+        bool ValidateAutomationValue(const AutomationParamDesc &param, const AutomationValue &value, String &error);
     }// namespace Editor
 }// namespace Ailu
 

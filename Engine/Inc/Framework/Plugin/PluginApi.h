@@ -50,6 +50,53 @@ namespace Ailu
         virtual void ReportProgress(const char* title, const char* message, u64 completed, EPluginProgressState state) noexcept = 0;
     };
 
+    // Additive v1 side interface for Editor automation methods. A plugin discovers
+    // it with dynamic_cast from PluginContext::_host; no v1 layout changes.
+    enum class EPluginAutomationPermission : u32
+    {
+        kReadOnly = 1u << 0u,
+        kSafeWrite = 1u << 1u,
+        kDestructiveWrite = 1u << 2u,
+        kExternalEffect = 1u << 3u,
+    };
+
+    // Strings are borrowed for the duration of the call. The host copies data,
+    // error code and message immediately after the handler returns.
+    struct PluginAutomationCallResult
+    {
+        bool _success = false;
+        const char* _data_json = nullptr;
+        const char* _error_code = nullptr;
+        const char* _error_message = nullptr;
+    };
+
+    using PluginAutomationHandler = PluginAutomationCallResult (AILU_PLUGIN_CALL*)(
+        void* user_data, const char* arguments_json) noexcept;
+
+    class IPluginAutomationHost
+    {
+    public:
+        virtual ~IPluginAutomationHost() = default;
+        virtual u64 RegisterAutomationMethod(const char* method, const char* description,
+                                             EPluginAutomationPermission permission,
+                                             PluginAutomationHandler handler, void* user_data) noexcept = 0;
+        virtual bool UnregisterAutomationMethod(u64 registration) noexcept = 0;
+        virtual u64 AutomationRegistryRevision() const noexcept = 0;
+    };
+
+    // Host-side service public surface. Implemented by Editor; PluginManager
+    // forwards it and never depends on Editor concrete types.
+    class IPluginAutomationService
+    {
+    public:
+        virtual ~IPluginAutomationService() = default;
+        virtual u64 RegisterAutomationMethod(u64 owner_token, const char* method, const char* description,
+                                             EPluginAutomationPermission permission,
+                                             PluginAutomationHandler handler, void* user_data) noexcept = 0;
+        virtual bool UnregisterAutomationMethod(u64 owner_token, u64 registration) noexcept = 0;
+        virtual u64 AutomationRegistryRevision() const noexcept = 0;
+    };
+
     struct PluginContext
     {
         u32 _api_version = kPluginApiVersion;

@@ -33,6 +33,10 @@ function ScriptInput:is_pressed(action_name) end
 
 ---@param action_name string
 ---@return boolean
+function ScriptInput:has_action(action_name) end
+
+---@param action_name string
+---@return boolean
 function ScriptInput:is_down(action_name) end
 
 ---@param action_name string

@@ -122,6 +122,21 @@ namespace Ailu
         ActionEventListenerId AddActionEventListener(ActionEventCallback callback);
         bool RemoveActionEventListener(ActionEventListenerId listener_id);
 
+        // Runtime action maps used by deterministic test/gameplay harnesses.
+        // Unique action names are required; removing a map clears its action entries.
+        void AddRuntimeActionMap(Ref<InputActionMap> map);
+        bool RemoveRuntimeActionMap(StringView map_name);
+
+        // Deterministic input injection at the action layer. It does not create
+        // Win32 events and bypasses device bindings until cleared.
+        bool SetActionOverride(StringView action_name, const InputValue &value);
+        void ClearActionOverrides();
+
+        // Gameplay harnesses disable hardware polling so ambient devices cannot
+        // perturb a fixed-step run.
+        void SetDevicePollingEnabled(bool enabled) { _device_polling_enabled = enabled; }
+        bool IsDevicePollingEnabled() const { return _device_polling_enabled; }
+
         // ====================================================================
         //  Per-frame update
         // ====================================================================
@@ -170,6 +185,7 @@ namespace Ailu
         InputDevice *_last_active_device = nullptr;
         f64 _current_time = 0.0;
         f32 _last_delta_time = 0.0f;
+        bool _device_polling_enabled = true;
 
         // --- Callbacks ---
         DeviceConnectedCallback _on_device_connected;

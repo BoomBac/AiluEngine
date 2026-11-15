@@ -2,6 +2,7 @@
 #ifndef __AUTOMATION_PIPE_SERVER_H__
 #define __AUTOMATION_PIPE_SERVER_H__
 
+#include "Automation/AutomationTypes.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/String.h"
 
@@ -23,7 +24,9 @@ namespace Ailu
         public:
             ~AutomationPipeServer();
 
-            void Initialize(EditorAutomationService &service);
+            // policy is host-issued; pipe requests can never elevate it.
+            void Initialize(EditorAutomationService &service, AutomationPermissionSet policy,
+                            i64 request_timeout_seconds = 30);
             void Finalize();
 
             const String &PipeName() const { return _pipe_name; }
@@ -40,6 +43,8 @@ namespace Ailu
 
         private:
             EditorAutomationService *_service = nullptr;
+            AutomationPermissionSet _policy;
+            i64 _request_timeout_seconds = 30;
             String _pipe_name;
             String _session_id;
             std::thread _thread;

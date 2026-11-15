@@ -40,17 +40,39 @@ namespace Ailu
                 _records.push_back({_owner, handle, EPluginRegistrationType::kHostRecord, name});
                 return handle;
             }
+            PluginRegistrationHandle RegisterAutomation(const String& name, u64 service_handle)
+            {
+                if (!_open || name.empty() || service_handle == 0 || _next_handle == 0)
+                    return {};
+                const PluginRegistrationHandle handle{_owner, _next_handle++};
+                _records.push_back({_owner, handle, EPluginRegistrationType::kAutomationMethod, name, service_handle});
+                return handle;
+            }
             bool Release(PluginRegistrationHandle handle)
             {
                 const auto found = Find(handle);
                 if (found == _records.end())
                     return false;
+                Detach(*found);
+                _records.erase(found);
+                return true;
+            }
+            bool ReleaseAutomation(u64 service_handle)
+            {
+                const auto found = std::find_if(_records.begin(), _records.end(), [service_handle](const auto& record)
+                    { return record._type == EPluginRegistrationType::kAutomationMethod
+                        && record._service_handle == service_handle; });
+                if (found == _records.end())
+                    return false;
+                Detach(*found);
                 _records.erase(found);
                 return true;
             }
             u32 ReleaseAll()
             {
                 const auto count = static_cast<u32>(_records.size());
+                for (const auto& record : _records)
+                    Detach(record);
                 _records.clear();
                 return count;
             }
@@ -59,7 +81,7 @@ namespace Ailu
                 _open = false;
                 const auto count = ReleaseAll();
                 if (count != 0)
-                    LOG_INFO("[Plugin] Host registrations released: token={} count={}", _owner._value, count);
+                    LOG_INFO("[Plugin] Registrations released: token={} count={}", _owner._value, count);
             }
             bool Contains(PluginRegistrationHandle handle) const
             {
@@ -67,7 +89,14 @@ namespace Ailu
                     { return record._handle == handle; }) != _records.end();
             }
             const Vector<PluginRegistrationRecord>& Records() const { return _records; }
+            bool IsOpen() const { return _open; }
+            void SetAutomationService(IPluginAutomationService* service) { _automation_service = service; }
         private:
+            void Detach(const PluginRegistrationRecord& record)
+            {
+                if (record._type == EPluginRegistrationType::kAutomationMethod && _automation_service != nullptr)
+                    _automation_service->UnregisterAutomationMethod(_owner._value, record._service_handle);
+            }
             Vector<PluginRegistrationRecord>::iterator Find(PluginRegistrationHandle handle)
             {
                 return std::find_if(_records.begin(), _records.end(), [handle](const auto& record)
@@ -77,6 +106,7 @@ namespace Ailu
             Vector<PluginRegistrationRecord> _records;
             u64 _next_handle = 1;
             bool _open = true;
+            IPluginAutomationService* _automation_service = nullptr;
         };
 
         class PluginModule final : public NonCopyable
@@ -170,7 +200,12 @@ namespace Ailu
             const PluginInfo& Info() const { return _info; }
             PluginToken Token() const { return _token; }
             bool IsActive() const { return _state == EPluginState::kActive; }
+            bool AcceptsAutomationRegistrations() const
+            {
+                return (_state == EPluginState::kLoading || _state == EPluginState::kActive) && _registrations.IsOpen();
+            }
             PluginRegistrationScope& Registrations() { return _registrations; }
+            void SetAutomationService(IPluginAutomationService* service) { _registrations.SetAutomationService(service); }
 
         private:
             bool Fail()
@@ -206,9 +241,18 @@ namespace Ailu
         private:
             bool& _busy;
         };
+
+        class CurrentModuleGuard final : public NonCopyable
+        {
+        public:
+            CurrentModuleGuard(PluginModule*& slot, PluginModule* module) : _slot(slot) { _slot = module; }
+            ~CurrentModuleGuard() { _slot = nullptr; }
+        private:
+            PluginModule*& _slot;
+        };
     }
 
-    class PluginManager::Impl final : public IPluginHost, public IPluginProgressHost
+    class PluginManager::Impl final : public IPluginHost, public IPluginProgressHost, public IPluginAutomationHost
     {
     public:
         void LogInfo(const char* message) noexcept override
@@ -229,7 +273,55 @@ namespace Ailu
             if (!IsMainThread() || !_progress_callback) return;
             try { _progress_callback(title, message, completed, state); } catch (...) {}
         }
+        u64 RegisterAutomationMethod(const char* method, const char* description,
+                                     EPluginAutomationPermission permission,
+                                     PluginAutomationHandler handler, void* user_data) noexcept override
+        {
+            if (!CheckOwner() || !_busy || _current_module == nullptr || _automation_service == nullptr ||
+                !_current_module->AcceptsAutomationRegistrations() || method == nullptr || !*method)
+                return 0;
+            u64 service_handle = 0;
+            try
+            {
+                service_handle = _automation_service->RegisterAutomationMethod(
+                    _current_module->Token()._value, method, description, permission, handler, user_data);
+                if (service_handle == 0)
+                    return 0;
+                const auto registration = _current_module->Registrations().RegisterAutomation(method, service_handle);
+                if (registration._value == 0)
+                {
+                    _automation_service->UnregisterAutomationMethod(_current_module->Token()._value, service_handle);
+                    return 0;
+                }
+                return service_handle;
+            }
+            catch (...)
+            {
+                if (service_handle != 0)
+                    _automation_service->UnregisterAutomationMethod(_current_module->Token()._value, service_handle);
+                return 0;
+            }
+        }
+        bool UnregisterAutomationMethod(u64 registration) noexcept override
+        {
+            if (!CheckOwner() || !_busy || _current_module == nullptr || registration == 0)
+                return false;
+            try
+            {
+                return _current_module->Registrations().ReleaseAutomation(registration);
+            }
+            catch (...)
+            {
+                return false;
+            }
+        }
+        u64 AutomationRegistryRevision() const noexcept override
+        {
+            return _automation_service != nullptr ? _automation_service->AutomationRegistryRevision() : 0u;
+        }
         ProgressCallback _progress_callback;
+        IPluginAutomationService* _automation_service = nullptr;
+        PluginModule* _current_module = nullptr;
         bool CheckOwner() const
         {
             if (IsMainThread())
@@ -282,6 +374,24 @@ namespace Ailu
         _impl->_progress_callback = std::move(callback);
     }
 
+    void PluginManager::SetAutomationService(IPluginAutomationService* service)
+    {
+        if (!_impl->CheckOwner() || _impl->_busy) return;
+        if (_impl->_automation_service != nullptr && service != _impl->_automation_service && !_impl->_plugins.empty())
+        {
+            LOG_WARNING("[Plugin] Automation service replacement rejected while plugins are loaded");
+            return;
+        }
+        _impl->_automation_service = service;
+        for (const auto& module : _impl->_plugins)
+            module->SetAutomationService(service);
+    }
+
+    u64 PluginManager::AutomationRegistryRevision() const
+    {
+        return _impl->CheckOwner() ? _impl->AutomationRegistryRevision() : 0u;
+    }
+
     bool PluginManager::Initialize()
     {
         if (!_impl->CheckOwner() || _impl->_busy)
@@ -321,8 +431,12 @@ namespace Ailu
             }
             // Allocate the manager entry before OnLoad starts plugin work.
             _impl->_plugins.reserve(_impl->_plugins.size() + 1);
-            if (!module->Activate({kPluginApiVersion, _impl.get()}))
-                return false;
+            module->SetAutomationService(_impl->_automation_service);
+            {
+                CurrentModuleGuard current_module(_impl->_current_module, module.get());
+                if (!module->Activate({kPluginApiVersion, _impl.get()}))
+                    return false;
+            }
             LOG_INFO("[Plugin] Loaded {} ({})", module->Info()._id, module->Info()._version);
             _impl->_plugins.push_back(std::move(module));
             return true;
@@ -342,7 +456,10 @@ namespace Ailu
         if (found == _impl->_plugins.end())
             return false;
         OperationGuard guard(_impl->_busy);
-        (*found)->Unload();
+        {
+            CurrentModuleGuard current_module(_impl->_current_module, found->get());
+            (*found)->Unload();
+        }
         LOG_INFO("[Plugin] Unloaded {}", plugin_id);
         _impl->_plugins.erase(found);
         return true;
@@ -396,7 +513,10 @@ namespace Ailu
             return;
         OperationGuard guard(_impl->_busy);
         for (const auto& module : _impl->_plugins)
+        {
+            CurrentModuleGuard current_module(_impl->_current_module, module.get());
             module->Tick(delta_time);
+        }
     }
 
     void PluginManager::Shutdown()
@@ -407,12 +527,17 @@ namespace Ailu
         while (!_impl->_plugins.empty())
         {
             auto& module = _impl->_plugins.back();
-            module->Unload();
+            {
+                CurrentModuleGuard current_module(_impl->_current_module, module.get());
+                module->Unload();
+            }
             LOG_INFO("[Plugin] Unloaded {}", module->Info()._id);
             _impl->_plugins.pop_back();
         }
         _impl->_initialized = false;
         _impl->_manifests.clear();
+        _impl->_current_module = nullptr;
+        _impl->_automation_service = nullptr;
     }
 
     bool PluginManager::IsLoaded(const String& plugin_id) const

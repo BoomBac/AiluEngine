@@ -131,6 +131,12 @@ namespace Ailu
         void SetMergeStrategy(EBindingMergeStrategy strategy) { _merge_strategy = strategy; }
         [[nodiscard]] EBindingMergeStrategy GetMergeStrategy() const { return _merge_strategy; }
 
+        // Deterministic test/gameplay override at the action layer. Bypasses
+        // device bindings; cleared by InputSystem::ClearActionOverrides().
+        void SetValueOverride(const InputValue &value) { _has_value_override = true; _value_override = value; }
+        void ClearValueOverride() { _has_value_override = false; _value_override = InputValue{}; }
+        [[nodiscard]] bool HasValueOverride() const { return _has_value_override; }
+
     private:
         void ResetFrameState();
         void ApplyInteractionResult(const InputInteractionResult &result, f64 time);
@@ -155,6 +161,8 @@ namespace Ailu
 
         InputValue _current_value;
         InputValue _previous_value;
+        InputValue _value_override;
+        bool _has_value_override = false;
 
         bool _enabled = false;
         bool _started_this_frame = false;

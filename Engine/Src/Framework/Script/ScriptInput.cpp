@@ -41,6 +41,12 @@ namespace Ailu
         const auto *action = application->GetInputSystem().FindAction(action_name);
         return action != nullptr && action->WasPerformedThisFrame();
     }
+    bool ScriptInput::HasAction(const String &action_name) const
+    {
+        auto *application = Application::Instance();
+        if (application == nullptr || application->GetInputSystemPtr() == nullptr) return false;
+        return application->GetInputSystem().FindAction(action_name) != nullptr;
+    }
     bool ScriptInput::IsDown(const String &action_name) const
     {
         auto *application = Application::Instance();

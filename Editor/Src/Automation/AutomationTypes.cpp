@@ -1,9 +1,108 @@
 #include "Automation/AutomationTypes.h"
 
+#include <cctype>
+#include <format>
+
 namespace Ailu
 {
     namespace Editor
     {
+        namespace
+        {
+            String Trim(StringView text)
+            {
+                size_t begin = 0u;
+                size_t end = text.size();
+                while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])))
+                    ++begin;
+                while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1u])))
+                    --end;
+                return String(text.substr(begin, end - begin));
+            }
+
+            bool ValidateObjectFields(const Vector<AutomationParamDesc> &fields, const AutomationObject &object,
+                                      const String &path, String &error)
+            {
+                for (const AutomationParamDesc &field : fields)
+                {
+                    const auto it = object.find(field._name);
+                    if (it == object.end())
+                    {
+                        if (field._required)
+                        {
+                            error = std::format("missing required argument '{}'", path.empty() ? field._name : path + "." + field._name);
+                            return false;
+                        }
+                        continue;
+                    }
+                    const String field_path = path.empty() ? field._name : path + "." + field._name;
+                    AutomationParamDesc value_schema = field;
+                    value_schema._name = field_path;
+                    if (!ValidateAutomationValue(value_schema, it->second, error))
+                        return false;
+                }
+                return true;
+            }
+
+            bool ValidateValueShape(const AutomationParamDesc &param, const AutomationValue &value,
+                                    const String &path, String &error)
+            {
+                switch (param._type)
+                {
+                    case EAutomationValueType::kBool:
+                        if (!value.IsBool()) error = std::format("argument '{}' must be boolean", path);
+                        break;
+                    case EAutomationValueType::kInteger:
+                        if (!value.IsInt()) error = std::format("argument '{}' must be integer", path);
+                        break;
+                    case EAutomationValueType::kFloat:
+                        if (!value.IsNumber()) error = std::format("argument '{}' must be number", path);
+                        break;
+                    case EAutomationValueType::kObject:
+                    case EAutomationValueType::kEntityReference:
+                    case EAutomationValueType::kAssetReference:
+                    case EAutomationValueType::kObjectReference:
+                        if (!value.IsObject()) error = std::format("argument '{}' must be a JSON object", path);
+                        break;
+                    case EAutomationValueType::kArray:
+                    case EAutomationValueType::kVector:
+                    case EAutomationValueType::kQuaternion:
+                    case EAutomationValueType::kColor:
+                        if (!value.IsArray()) error = std::format("argument '{}' must be a JSON array", path);
+                        break;
+                    case EAutomationValueType::kGuid:
+                    case EAutomationValueType::kEnum:
+                    case EAutomationValueType::kString:
+                        if (!value.IsString()) error = std::format("argument '{}' must be a string", path);
+                        break;
+                    default:
+                        break;
+                }
+                if (!error.empty())
+                    return false;
+
+                if (!param._enum_values.empty() && value.IsString())
+                {
+                    const auto it = std::find(param._enum_values.begin(), param._enum_values.end(), value.AsString());
+                    if (it == param._enum_values.end())
+                    {
+                        error = std::format("argument '{}' is not one of the allowed values", path);
+                        return false;
+                    }
+                }
+                if (param._has_range && value.IsNumber())
+                {
+                    const f64 number = value.AsFloat();
+                    if (number < param._minimum || number > param._maximum)
+                    {
+                        error = std::format("argument '{}' must be within [{}, {}]", path, param._minimum, param._maximum);
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }// namespace
+
         bool AutomationValue::AsBool(bool default_value) const
         {
             if (const bool *value = std::get_if<bool>(&_value))
@@ -209,6 +308,171 @@ namespace Ailu
                 return AsInt() == other.AsInt() && AsUInt() == other.AsUInt();
             }
             return false;
+        }
+
+        AutomationPermissionSet AutomationPermissionSet::ReadOnly()
+        {
+            return AutomationPermissionSet{};
+        }
+
+        AutomationPermissionSet AutomationPermissionSet::All()
+        {
+            AutomationPermissionSet policy;
+            policy._mask = static_cast<u32>(EAutomationPermission::kReadOnly) |
+                           static_cast<u32>(EAutomationPermission::kSafeWrite) |
+                           static_cast<u32>(EAutomationPermission::kDestructiveWrite) |
+                           static_cast<u32>(EAutomationPermission::kExternalEffect);
+            return policy;
+        }
+
+        AutomationPermissionSet AutomationPermissionSet::With(EAutomationPermission permission)
+        {
+            AutomationPermissionSet policy;
+            policy.Grant(permission);
+            return policy;
+        }
+
+        bool AutomationPermissionSet::Parse(StringView grants, AutomationPermissionSet &out, String &error)
+        {
+            out = AutomationPermissionSet::ReadOnly();
+            const String trimmed = Trim(grants);
+            if (trimmed.empty() || trimmed == "none")
+                return true;
+            if (trimmed == "all")
+            {
+                out = All();
+                return true;
+            }
+
+            size_t begin = 0u;
+            while (begin <= trimmed.size())
+            {
+                const size_t separator = trimmed.find(',', begin);
+                const String token = Trim(StringView(trimmed).substr(
+                    begin, separator == String::npos ? String::npos : separator - begin));
+                if (token.empty() || token == "read_only")
+                {
+                    // read_only is always implied.
+                }
+                else if (token == "safe_write")
+                    out.Grant(EAutomationPermission::kSafeWrite);
+                else if (token == "destructive_write")
+                    out.Grant(EAutomationPermission::kDestructiveWrite);
+                else if (token == "external_effect")
+                    out.Grant(EAutomationPermission::kExternalEffect);
+                else
+                {
+                    error = std::format("unknown automation permission '{}'", token);
+                    return false;
+                }
+                if (separator == String::npos)
+                    break;
+                begin = separator + 1u;
+            }
+            return true;
+        }
+
+        AutomationPermissionSet &AutomationPermissionSet::Grant(EAutomationPermission permission)
+        {
+            _mask |= static_cast<u32>(permission);
+            return *this;
+        }
+
+        bool AutomationPermissionSet::Allows(EAutomationPermission permission) const
+        {
+            if (permission == EAutomationPermission::kReadOnly)
+                return true;
+            return (_mask & static_cast<u32>(permission)) != 0u;
+        }
+
+        bool AutomationPermissionSet::Has(EAutomationPermission permission) const
+        {
+            return (_mask & static_cast<u32>(permission)) != 0u;
+        }
+
+        const char *AutomationPermissionToString(EAutomationPermission permission)
+        {
+            switch (permission)
+            {
+                case EAutomationPermission::kReadOnly: return "read_only";
+                case EAutomationPermission::kSafeWrite: return "safe_write";
+                case EAutomationPermission::kDestructiveWrite: return "destructive_write";
+                case EAutomationPermission::kExternalEffect: return "external_effect";
+            }
+            return "read_only";
+        }
+
+        const char *AutomationValueTypeToString(EAutomationValueType type)
+        {
+            switch (type)
+            {
+                case EAutomationValueType::kNull: return "null";
+                case EAutomationValueType::kBool: return "bool";
+                case EAutomationValueType::kInteger: return "integer";
+                case EAutomationValueType::kFloat: return "float";
+                case EAutomationValueType::kString: return "string";
+                case EAutomationValueType::kGuid: return "guid";
+                case EAutomationValueType::kEnum: return "enum";
+                case EAutomationValueType::kVector: return "vector";
+                case EAutomationValueType::kQuaternion: return "quaternion";
+                case EAutomationValueType::kColor: return "color";
+                case EAutomationValueType::kArray: return "array";
+                case EAutomationValueType::kObject: return "object";
+                case EAutomationValueType::kEntityReference: return "entity_ref";
+                case EAutomationValueType::kAssetReference: return "asset_ref";
+                case EAutomationValueType::kObjectReference: return "object_ref";
+            }
+            return "string";
+        }
+
+        const char *AutomationRunModeToString(EAutomationRunMode mode)
+        {
+            switch (mode)
+            {
+                case EAutomationRunMode::kAny: return "any";
+                case EAutomationRunMode::kEdit: return "edit";
+                case EAutomationRunMode::kPlay: return "play";
+            }
+            return "any";
+        }
+
+        bool ValidateAutomationValue(const AutomationParamDesc &param, const AutomationValue &value, String &error)
+        {
+            error.clear();
+            if (value.IsNull())
+                return true;
+
+            if (param._is_array)
+            {
+                if (!value.IsArray())
+                {
+                    error = std::format("argument '{}' must be a JSON array", param._name);
+                    return false;
+                }
+                // Scalar array item types remain permissive for compatibility
+                // with existing callers; declared object fields, enums and
+                // ranges are still validated per item.
+                const bool validate_items = param._type == EAutomationValueType::kObject ||
+                                            !param._enum_values.empty() || param._has_range;
+                if (!validate_items)
+                    return true;
+                const AutomationArray &array = value.AsArray();
+                for (size_t index = 0u; index < array.size(); ++index)
+                {
+                    AutomationParamDesc item_schema = param;
+                    item_schema._is_array = false;
+                    item_schema._name = std::format("{}[{}]", param._name, index);
+                    if (!ValidateAutomationValue(item_schema, array[index], error))
+                        return false;
+                }
+                return true;
+            }
+
+            if (!ValidateValueShape(param, value, param._name, error))
+                return false;
+            if (param._type == EAutomationValueType::kObject && !param._fields.empty() && value.IsObject())
+                return ValidateObjectFields(param._fields, value.AsObject(), param._name, error);
+            return true;
         }
     }// namespace Editor
 }// namespace Ailu

@@ -19,6 +19,8 @@ namespace Ailu
           _merge_strategy(other._merge_strategy),
           _current_value(other._current_value),
           _previous_value(other._previous_value),
+          _value_override(other._value_override),
+          _has_value_override(other._has_value_override),
           _enabled(other._enabled),
           _started_this_frame(other._started_this_frame),
           _performed_this_frame(other._performed_this_frame),
@@ -42,6 +44,8 @@ namespace Ailu
           _merge_strategy(other._merge_strategy),
           _current_value(other._current_value),
           _previous_value(other._previous_value),
+          _value_override(other._value_override),
+          _has_value_override(other._has_value_override),
           _enabled(other._enabled),
           _started_this_frame(other._started_this_frame),
           _performed_this_frame(other._performed_this_frame),
@@ -67,6 +71,8 @@ namespace Ailu
         _merge_strategy = other._merge_strategy;
         _current_value = other._current_value;
         _previous_value = other._previous_value;
+        _value_override = other._value_override;
+        _has_value_override = other._has_value_override;
         _enabled = other._enabled;
         _started_this_frame = other._started_this_frame;
         _performed_this_frame = other._performed_this_frame;
@@ -90,6 +96,8 @@ namespace Ailu
         _merge_strategy = other._merge_strategy;
         _current_value = other._current_value;
         _previous_value = other._previous_value;
+        _value_override = other._value_override;
+        _has_value_override = other._has_value_override;
         _enabled = other._enabled;
         _started_this_frame = other._started_this_frame;
         _performed_this_frame = other._performed_this_frame;
@@ -158,7 +166,7 @@ namespace Ailu
             return;
 
         _previous_value = _current_value;
-        _current_value = EvaluateBindings();
+        _current_value = _has_value_override ? _value_override : EvaluateBindings();
 
         const bool was_actuated = _previous_value.IsActuated(context._actuation_threshold);
         const bool is_actuated = _current_value.IsActuated(context._actuation_threshold);
