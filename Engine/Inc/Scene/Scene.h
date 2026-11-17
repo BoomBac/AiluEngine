@@ -88,6 +88,10 @@ namespace Ailu
             // 场景自身的 Asset GUID（从场景文件 _header._guid 解析），用于跨场景持久引用校验。
             const Guid &AssetGuid() const { return _asset_guid; }
             void SetAssetGuid(const Guid &guid) { _asset_guid = guid; }
+            // Optional screen-space game HUD asset. GameUIService instantiates it while this scene is
+            // the active runtime scene, and releases it with the scene.
+            const Guid &GameUIAssetGuid() const { return _game_ui_asset_guid; }
+            void SetGameUIAssetGuid(const Guid &guid) { _game_ui_asset_guid = guid; }
 
             // --- Compatibility wrappers ---
             void Attach(ECS::Entity current, ECS::Entity parent) { Reparent(current, parent); }
@@ -213,6 +217,7 @@ namespace Ailu
             Vector<BVHNode> _tlas_nodes;
             HashMap<Guid, ECS::Entity, GuidHasher> _guid_to_entity;
             Guid _asset_guid;
+            Guid _game_ui_asset_guid;
             Vector<PrefabInstance> _prefab_instances;
         };
 

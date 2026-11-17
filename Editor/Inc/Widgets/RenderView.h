@@ -196,6 +196,7 @@ namespace Ailu
             GENERATED_BODY()
         public:
             GameView();
+            ~GameView() override;
             void Update(f32 dt) final;
             void TickBackground(f32 dt) override;
         private:

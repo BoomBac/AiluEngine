@@ -103,6 +103,7 @@ namespace Ailu
             void UnRegisterInteractionZone(ZoneHandle handle);
             void UpdateInteractionZone(ZoneHandle handle, Vector4f rect);
             void ClearMouseCapture() { _capture_target = nullptr; }
+            void OnWindowLostFocus(Window *window);
         public:
             UIElement *_capture_target = nullptr;//记录按下时的目标,全局共享，element销毁时检查这个值
             UIElement *_focus_target = nullptr;  //记录按下时的目标,全局共享，element销毁时检查这个值
@@ -138,6 +139,7 @@ namespace Ailu
             {
                 Ref<Widget> _widget;
                 Weak<UIElement> _content;
+                UIElement *_previous_focus = nullptr;
                 std::function<void()> _on_close;
                 bool _is_modal = false;
                 bool _render_backdrop = true;

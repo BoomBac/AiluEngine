@@ -1576,6 +1576,7 @@ namespace Ailu
         inline static const String kHeader = "_header";
         inline static const String kSceneFormatVersion = "_scene_format_version";
         inline static const String kEntities = "_entities";
+        inline static const String kGameUIAssetGuid = "_game_ui_asset_guid";
         inline static const String kPrefabInstances = "_prefab_instances";
 
         void Serialize(FArchive &ar)
@@ -1583,6 +1584,7 @@ namespace Ailu
             SerializerWrapper<AssetDocumentHeader>::Serialize(&_header, ar, &kHeader);
             SerializerWrapper<u32>::Serialize(&_scene_format_version, ar, &kSceneFormatVersion);
             SerializerWrapper<Vector<SceneEntityDocument>>::Serialize(&_entities, ar, &kEntities);
+            SerializerWrapper<String>::Serialize(&_game_ui_asset_guid, ar, &kGameUIAssetGuid);
             SerializerWrapper<Vector<SceneManagement::PrefabInstance>>::Serialize(&_prefab_instances, ar, &kPrefabInstances);
         }
 
@@ -1595,6 +1597,8 @@ namespace Ailu
             if (json_ar == nullptr || json_ar->HasField(kSceneFormatVersion))
                 SerializerWrapper<u32>::Deserialize(&_scene_format_version, ar, &kSceneFormatVersion);
             SerializerWrapper<Vector<SceneEntityDocument>>::Deserialize(&_entities, ar, &kEntities);
+            if (json_ar == nullptr || json_ar->HasField(kGameUIAssetGuid))
+                SerializerWrapper<String>::Deserialize(&_game_ui_asset_guid, ar, &kGameUIAssetGuid);
             if (json_ar == nullptr || json_ar->HasField(kPrefabInstances))
                 SerializerWrapper<Vector<SceneManagement::PrefabInstance>>::Deserialize(&_prefab_instances, ar, &kPrefabInstances);
         }
@@ -1605,6 +1609,8 @@ namespace Ailu
         u32 _scene_format_version = 1u;
         APROPERTY()
         Vector<SceneEntityDocument> _entities;
+        APROPERTY()
+        String _game_ui_asset_guid;
         APROPERTY()
         Vector<SceneManagement::PrefabInstance> _prefab_instances;
     };

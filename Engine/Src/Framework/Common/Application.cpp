@@ -15,6 +15,7 @@
 #include "UI/UIRenderer.h"
 #include "UI/UIFramework.h"
 #include "UI/UILayer.h"
+#include "UI/GameUI.h"
 #include "pch.h"
 #include <Render/Gizmo.h>
 #ifdef AL_PLATFORM_WINDOWS
@@ -549,6 +550,10 @@ namespace Ailu
     {
         if (e._window == s_focus_window)
             s_focus_window = nullptr;
+        if (auto *ui_manager = UI::UIManager::Get())
+            ui_manager->OnWindowLostFocus(e._window);
+        if (auto *game_ui = UI::GameUIService::Get())
+            game_ui->OnWindowLostFocus(e._window);
         //s_target_lag = 1000.0f / 5.0f;
         return true;
     }
@@ -809,7 +814,17 @@ namespace Ailu
 #endif
         if (_input_system == nullptr)
             return;
+        if (!IsCpuOnly())
+        {
+            if (auto *game_ui = UI::GameUIService::Get())
+                game_ui->SyncInputRouting();
+        }
         _input_system->Update(delta_time);
+        if (!IsCpuOnly())
+        {
+            if (auto *game_ui = UI::GameUIService::Get())
+                game_ui->TickNavigation(delta_time);
+        }
         UI::UIManager::Get()->Update(delta_time);
 #if defined(SEPARATE_LOGIC_THREAD)
         PROFILE_BLOCK_CPU(Application_OnEvent)
@@ -905,6 +920,12 @@ namespace Ailu
     {
         PROFILE_BLOCK_CPU("Application::PreRender")
         _before_render_delegate.Invoke();
+        // Game UI follows any pre-render camera/view changes (for example automation captures).
+        if (!IsCpuOnly())
+        {
+            if (auto *game_ui = UI::GameUIService::Get())
+                game_ui->Tick();
+        }
     }
 
     void Application::RenderFrame()

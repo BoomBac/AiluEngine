@@ -133,12 +133,19 @@ namespace Ailu::Render
         void Render();
         // Configure before rendering starts; Editor keeps texture presentation by default.
         void SetWindowPresentation(bool enabled) { _present_to_window = enabled; }
+        bool IsPresentingToWindow() const { return _present_to_window; }
         void RequestWindowCapture(u64 session_id) { _window_capture_session.store(session_id); }
         virtual void Setup();
         void SetPreviewCamera(Camera *camera, RenderTexture *target);
         bool HasPreviewCamera() const { return _preview_camera != nullptr && _preview_target != nullptr; }
         Renderer *GetRenderer(u16 index = 0) { return index < _renderers.size() ? _renderers[index].get() : nullptr; };
         RenderTexture *GetTarget(u16 index = 0);
+        // LDR sRGB surface that receives the final scene image plus game HUD widgets. Both the editor
+        // GameView and the packaged Player consume this surface so layering and color encoding match.
+        RenderTexture *EnsureGameViewOutput(u16 width, u16 height);
+        RenderTexture *GetGameViewOutput() const { return _game_view_output.get(); };
+        // The image a view should display: HUD-composited when game UI is active, otherwise camera 0.
+        RenderTexture *GetGameViewTarget();
         void FrameCleanup();
         FrameResource *CurFrameResource() { return _cur_frame_res; }
         bool NeedWaitForRenderThread() const { return _is_need_wait_for_render_thread.load(); }
@@ -173,6 +180,8 @@ namespace Ailu::Render
         bool _is_preview_dirty = true;
         Vector<Scope<Renderer>> _renderers;
         Vector<RenderTexture *> _targets;
+        Ref<RenderTexture> _game_view_output;
+        Vector<Ref<RenderTexture>> _game_view_output_cache;
         bool _present_to_window = false;
         std::atomic<u64> _window_capture_session = 0u;
         FrameResource *_cur_frame_res;

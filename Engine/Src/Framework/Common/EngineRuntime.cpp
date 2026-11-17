@@ -16,6 +16,7 @@
 #include "Render/RenderPipeline.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
+#include "UI/GameUI.h"
 #include "UI/UIFramework.h"
 
 #include <limits>
@@ -136,6 +137,7 @@ namespace Ailu
             _gizmo_initialized = true;
             UI::UIManager::Init();
             _ui_initialized = true;
+            UI::GameUIService::Init();
             log_initialize_stage("audio_gizmo_ui");
         }
         _scenes = MakeScope<SceneManagement::SceneMgr>(_physics3d.get());
@@ -228,6 +230,8 @@ namespace Ailu
         }
         if (_ui_initialized)
         {
+            // Game UI instances must unregister before the manager releases its widget list.
+            UI::GameUIService::Shutdown();
             UI::UIManager::Shutdown();
             _ui_initialized = false;
         }

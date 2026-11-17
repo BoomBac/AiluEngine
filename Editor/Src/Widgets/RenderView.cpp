@@ -1,8 +1,10 @@
 #include "Widgets/RenderView.h"
 #include "Common/EditorIconButton.h"
+#include "Dock/DockManager.h"
 #include "Framework/Common/Allocator.hpp"
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/GameUI.h"
 #include "Render/Camera.h"
 #include "Render/AssetPreviewMaterial.h"
 #include "Render/RenderPipeline.h"
@@ -1695,6 +1697,12 @@ namespace Ailu
                     .Alignment(UI::EAlignment::kCenter, UI::EAlignment::kCenter);
         }
 
+        GameView::~GameView()
+        {
+            if (auto *game_ui = UI::GameUIService::Get())
+                game_ui->ClearEditorGameViewHost(ContentWidget());
+        }
+
         void GameView::Update(f32 dt)
         {
             RenderView::Update(dt);
@@ -1710,21 +1718,36 @@ namespace Ailu
                 Camera::sCurrent = Camera::sScene;
             _source->SetVisible(has_main_camera);
             _no_main_camera_text->SetVisible(!has_main_camera);
+            auto *game_ui = UI::GameUIService::Get();
+            Window *input_window = ContentWidget() != nullptr ? const_cast<Window *>(ContentWidget()->InputWindow()) : nullptr;
             if (!has_main_camera)
+            {
+                if (game_ui != nullptr)
+                    game_ui->SetEditorGameViewHost(input_window, ContentWidget(), Vector4f::kZero, false, false);
                 return;
+            }
 
             const Vector4f rect = _source->GetArrangeRect();
             constexpr f32 kMaxGameViewOutputSize = 4095.0f;
             const u16 output_width = static_cast<u16>(std::clamp(rect.z, 1.0f, kMaxGameViewOutputSize));
             const u16 output_height = static_cast<u16>(std::clamp(rect.w, 1.0f, kMaxGameViewOutputSize));
             main_camera->OutputSize(output_width, output_height);
-            SetSource(Render::RenderPipeline::Get().GetTarget(0));
+            SetSource(Render::RenderPipeline::Get().GetGameViewTarget());
+            if (game_ui != nullptr)
+            {
+                const bool host_active = is_playing && ContentWidget() != nullptr &&
+                                         ContentWidget()->_visibility == UI::EVisibility::kVisible;
+                const bool host_focused = host_active && DockManager::Get().IsDockFocused(GameView::StaticType()->FullName());
+                game_ui->SetEditorGameViewHost(input_window, ContentWidget(), rect, host_active, host_focused);
+            }
         }
         void GameView::TickBackground(f32 dt)
         {
             (void) dt;
             if (!Application::Get()._is_playing_mode && ContentWidget()->_visibility != UI::EVisibility::kVisible)
                 Camera::sCurrent = Camera::sScene;
+            if (auto *game_ui = UI::GameUIService::Get(); game_ui != nullptr && ContentWidget()->_visibility != UI::EVisibility::kVisible)
+                game_ui->SetEditorGameViewHost(nullptr, ContentWidget(), Vector4f::kZero, false, false);
         }
         void SceneView::UpdateCameraPreview()
         {

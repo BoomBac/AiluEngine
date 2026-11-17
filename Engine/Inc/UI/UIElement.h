@@ -28,6 +28,17 @@ namespace Ailu
             kCollapsed
         };
 
+        enum class EUINavigation : u8
+        {
+            kNone = 0u,
+            kPrevious,
+            kNext,
+            kUp,
+            kDown,
+            kLeft,
+            kRight
+        };
+
         class UIElement;
         class UIRenderer;
         struct AILU_API UIEvent
@@ -46,7 +57,10 @@ namespace Ailu
                 kKeyDown,
                 kKeyUp,
                 kTextInput,
-                kDropFiles
+                kDropFiles,
+                kNavigate,
+                kSubmit,
+                kCancel
             };
 
             EType _type;
@@ -56,6 +70,7 @@ namespace Ailu
             UIElement *_target = nullptr;
             UIElement *_current_target = nullptr;// 用于冒泡阶段
             u32 _key_code = 0u;                  // 按键事件使用
+            EUINavigation _nav_direction = EUINavigation::kNone;
             bool _is_handled = false;
             f32 _scroll_delta = 0.0f;// 滚轮滚动增量
             Vector<WString> _drop_files;
@@ -67,6 +82,7 @@ namespace Ailu
                        _target == other._target &&
                        _current_target == other._current_target && 
                     _key_code == other._key_code &&
+                    _nav_direction == other._nav_direction &&
                     _is_handled == other._is_handled &&
                        _scroll_delta == other._scroll_delta;
             }
@@ -103,6 +119,12 @@ namespace Ailu
                         return "TextInput";
                     case EType::kDropFiles:
                         return "DropFiles";
+                    case EType::kNavigate:
+                        return "Navigate";
+                    case EType::kSubmit:
+                        return "Submit";
+                    case EType::kCancel:
+                        return "Cancel";
                 }
                 return "Unknown";
             }
@@ -288,6 +310,9 @@ namespace Ailu
             void SetVisibility(EVisibility visibility);
             [[nodiscard]] bool IsVisible() const;
             [[nodiscard]] bool IsLayoutCollapsed() const { return _visibility == EVisibility::kCollapsed; }
+            // Pointer-events style switch for the element and its subtree.
+            void SetHitTestVisible(bool visible) { _is_hit_test_visible = visible; }
+            [[nodiscard]] bool IsHitTestVisible() const { return _is_hit_test_visible; }
             //分配局部空间
             void Arrange(f32 x, f32 y, f32 width, f32 height);
             void Arrange(Vector4f rect);
@@ -332,6 +357,10 @@ namespace Ailu
             ElementEvent::EventView OnTextInput();
             ElementEvent::EventView OnMouseScroll();
             ElementEvent::EventView OnFileDrop();
+            ElementEvent::EventView OnNavigate();
+            ElementEvent::EventView OnSubmit();
+            ElementEvent::EventView OnCancel();
+            [[nodiscard]] bool HasMouseEventListeners() const;
             //pos
             bool IsPointInside(Vector2f  mouse_pos) const;
             Vector2f GetWorldPosition() const;
@@ -346,6 +375,9 @@ namespace Ailu
             [[nodiscard]] f32 GetDepth() const { return _depth; }
             //焦点管理
             void RequestFocus();// 主动请求焦点
+            void SetFocusable(bool focusable) { _is_focusable = focusable; }
+            [[nodiscard]] bool IsFocusable() const { return _is_focusable; }
+            [[nodiscard]] bool CanReceiveFocus() const;
             //默认向上传递dirty,true则只标记子元素
             void InvalidatePaint();
             void InvalidateLayout(bool propagate_down = false);
@@ -410,7 +442,12 @@ namespace Ailu
         public:
             APROPERTY()
             EVisibility _visibility = EVisibility::kVisible;
+            // Authored hit-test participation. _state_flags holds transient interaction state and is
+            // not serialized, so click-through chrome must opt out through this persisted switch.
+            APROPERTY()
+            bool _is_hit_test_visible = true;
             u32 _state_flags = (u32)EUIElementState::kEnabled | (u32)EUIElementState::kVisible | (u32)EUIElementState::kMouseEvents;
+            bool _is_focusable = false;
         private:
             void OnVisualStateChanged(EUIVisualState old_state);
             void SynchronizeVisual(const UIControlVisual *from = nullptr, bool animate = true);

@@ -646,7 +646,7 @@ namespace Ailu
 
             for (const auto &entry: _submit_entries)
             {
-                if (entry._widget == nullptr || entry._widget->IsPopup())
+                if (entry._widget == nullptr || entry._widget->IsPopup() || entry._widget->IsGameUI())
                     continue;
                 auto *submit_color = get_submit_color(entry._color);
                 if (entry._use_texture_cache && entry._texture_cache_quad != nullptr)
@@ -681,7 +681,7 @@ namespace Ailu
             _popup_backdrop_block_index = 0u;
             for (const auto &entry: _submit_entries)
             {
-                if (entry._widget == nullptr || !entry._widget->IsPopup())
+                if (entry._widget == nullptr || !entry._widget->IsPopup() || entry._widget->IsGameUI())
                     continue;
                 auto *submit_color = get_submit_color(entry._color);
                 if (UIManager::Get()->ShouldRenderPopupBackdrop(entry._widget))
@@ -702,6 +702,40 @@ namespace Ailu
             //暂时所有文本都渲染到后备缓冲区
             //TextRenderer::Get()->Render(RenderTexture::s_backbuffer, cmd, _text_block);
             //_text_block->Clear();
+        }
+
+        void UIRenderer::RecordWidgets(CommandBuffer *cmd, const Vector<Widget *> &widgets)
+        {
+            if (cmd == nullptr)
+                return;
+            for (auto *widget: widgets)
+            {
+                if (widget == nullptr)
+                    continue;
+                const auto entry = std::find_if(_submit_entries.begin(), _submit_entries.end(),
+                                                [widget](const WidgetSubmitEntry &item)
+                                                { return item._widget == widget; });
+                if (entry == _submit_entries.end() || entry->_color == nullptr)
+                    continue;
+                const Vector2f scale = widget->GetViewportScale();
+                const Vector2f offset = widget->GetViewportOffset();
+                const Vector2f size = widget->GetSize();
+                const Vector4f clip_rect = widget->HasViewportTransform()
+                    ? Vector4f{offset.x, offset.y, std::max(0.0f, size.x * scale.x), std::max(0.0f, size.y * scale.y)}
+                    : Vector4f::kZero;
+                if (entry->_use_texture_cache && entry->_texture_cache_quad != nullptr)
+                {
+                    SubmitBlock(entry->_texture_cache_quad, cmd, entry->_color, entry->_depth,
+                                Vector2f::kZero, false, scale, offset, clip_rect);
+                    ++_stats._ui_texture_cache_composite_draw_count;
+                }
+                else
+                {
+                    for (auto *block: GetWidgetFrameBlocks(widget))
+                        SubmitBlock(block, cmd, entry->_color, entry->_depth,
+                                    Vector2f::kZero, false, scale, offset, clip_rect);
+                }
+            }
         }
 
         void UIRenderer::DrawQuad(Vector4f rect, const UIBrush& brush, f32 depth)
@@ -906,7 +940,16 @@ namespace Ailu
 
             const f32 width = static_cast<f32>(color->Width());
             const f32 height = static_cast<f32>(color->Height());
-            const Vector4f rect = element->GetArrangeRect();
+            Vector4f rect = element->GetArrangeRect();
+            if (widget->HasViewportTransform())
+            {
+                const Vector2f scale = widget->GetViewportScale();
+                const Vector2f offset = widget->GetViewportOffset();
+                rect.x = rect.x * scale.x + offset.x;
+                rect.y = rect.y * scale.y + offset.y;
+                rect.z *= scale.x;
+                rect.w *= scale.y;
+            }
             UIBrush resolved_brush = brush;
             resolved_brush._texture = color;
             resolved_brush._uv_rect = {rect.x / width, rect.y / height, rect.z / width, rect.w / height};
@@ -1415,7 +1458,9 @@ namespace Ailu
             SubmitBlock(backdrop_block, cmd, color, depth);
         }
 
-        void UIRenderer::SubmitBlock(DrawerBlock *b, CommandBuffer *cmd,RenderTexture* color,RenderTexture* depth, Vector2f origin, bool use_cache_materials)
+        void UIRenderer::SubmitBlock(DrawerBlock *b, CommandBuffer *cmd,RenderTexture* color,RenderTexture* depth,
+                                     Vector2f origin, bool use_cache_materials, Vector2f viewport_scale,
+                                     Vector2f viewport_offset, Vector4f viewport_clip_rect)
         {
             if (color == nullptr)
                 return;
@@ -1425,12 +1470,17 @@ namespace Ailu
                 return;
             f32 w = (f32) color->Width();
             f32 h = (f32) color->Height();
+            const f32 scale_x = viewport_scale.x > 0.0f ? viewport_scale.x : 1.0f;
+            const f32 scale_y = viewport_scale.y > 0.0f ? viewport_scale.y : 1.0f;
             CBufferPerCameraData cb_per_cam;
             Matrix4x4f view, proj;
-            f32 aspect = w / h;
-            f32 half_width = w * 0.5f, half_height = h * 0.5f;
             BuildViewMatrixLookToLH(view, Vector3f(0.f, 0.f, -50.f), Vector3f::kForward, Vector3f::kUp);
-            BuildOrthographicMatrix(proj, origin.x, origin.x + w, origin.y, origin.y + h, 1.f, 200.f);
+            BuildOrthographicMatrix(proj,
+                                    (origin.x - viewport_offset.x) / scale_x,
+                                    (origin.x + w - viewport_offset.x) / scale_x,
+                                    (origin.y - viewport_offset.y) / scale_y,
+                                    (origin.y + h - viewport_offset.y) / scale_y,
+                                    1.f, 200.f);
             cb_per_cam._MatrixVP = view * proj;
             cb_per_cam._ScreenParams = Vector4f(1.0f / w, 1.0f / h, w, h);
             CBufferPerObjectData per_obj_data;
@@ -1452,8 +1502,18 @@ namespace Ailu
             const auto upload_start = UIClock::now();
             _stats._ui_uploaded_bytes += b->SubmitVertexData();
             _stats._ui_gpu_upload_time += ElapsedMs(upload_start);
-            Rect full_rect(0u, 0u, (u16) w, (u16) h);
-            Rect prev_scissor = full_rect;
+            const Rect target_full_rect(0u, 0u, (u16) w, (u16) h);
+            Rect full_rect = target_full_rect;
+            if (viewport_clip_rect.z > 0.0f && viewport_clip_rect.w > 0.0f)
+            {
+                const f32 clip_left = std::clamp(std::floor(viewport_clip_rect.x - origin.x), 0.0f, w);
+                const f32 clip_top = std::clamp(std::floor(viewport_clip_rect.y - origin.y), 0.0f, h);
+                const f32 clip_right = std::clamp(std::ceil(viewport_clip_rect.x + viewport_clip_rect.z - origin.x), clip_left, w);
+                const f32 clip_bottom = std::clamp(std::ceil(viewport_clip_rect.y + viewport_clip_rect.w - origin.y), clip_top, h);
+                full_rect = Rect(static_cast<u16>(clip_left), static_cast<u16>(clip_top),
+                                 static_cast<u16>(clip_right), static_cast<u16>(clip_bottom));
+            }
+            Rect prev_scissor = target_full_rect;
             _stats._ui_draw_node_count += b->_nodes.size();
             const auto submit_start = UIClock::now();
             for (const auto& node: b->_nodes)
@@ -1473,6 +1533,8 @@ namespace Ailu
                 material->SetTexture("_MainTex", main_tex ? main_tex : Texture::s_p_default_white);
                 material->SetFloat("_MsdfPxRange", node._msdf_px_range);
                 Rect scissor = full_rect;
+                if (scissor.width <= scissor.left || scissor.height <= scissor.top)
+                    continue;
                 if (node._is_custom_scissor)
                 {
                     if (is_window_transformed)
@@ -1483,11 +1545,15 @@ namespace Ailu
                     }
                     else
                     {
-                        const f32 left = std::clamp(static_cast<f32>(node._scissor.left) - origin.x, 0.0f, w);
-                        const f32 top = std::clamp(static_cast<f32>(node._scissor.top) - origin.y, 0.0f, h);
+                        const f32 min_x = static_cast<f32>(full_rect.left);
+                        const f32 min_y = static_cast<f32>(full_rect.top);
+                        const f32 max_x = static_cast<f32>(full_rect.width);
+                        const f32 max_y = static_cast<f32>(full_rect.height);
+                        const f32 left = std::clamp(static_cast<f32>(node._scissor.left) * scale_x + viewport_offset.x - origin.x, min_x, max_x);
+                        const f32 top = std::clamp(static_cast<f32>(node._scissor.top) * scale_y + viewport_offset.y - origin.y, min_y, max_y);
                         // UI scissors use (left, top, right, bottom), despite the Rect field names.
-                        const f32 right = std::clamp(static_cast<f32>(node._scissor.width) - origin.x, left, w);
-                        const f32 bottom = std::clamp(static_cast<f32>(node._scissor.height) - origin.y, top, h);
+                        const f32 right = std::clamp(static_cast<f32>(node._scissor.width) * scale_x + viewport_offset.x - origin.x, left, max_x);
+                        const f32 bottom = std::clamp(static_cast<f32>(node._scissor.height) * scale_y + viewport_offset.y - origin.y, top, max_y);
                         if (right <= left || bottom <= top)
                             continue;
                         scissor = Rect(static_cast<u16>(left), static_cast<u16>(top), static_cast<u16>(right), static_cast<u16>(bottom));
@@ -1499,6 +1565,8 @@ namespace Ailu
                 ++_stats._ui_draw_call_count;
                 prev_scissor = scissor;
             }
+            if (prev_scissor != target_full_rect)
+                cmd->SetScissorRect(target_full_rect);
             _stats._ui_submit_time += ElapsedMs(submit_start);
         }
 

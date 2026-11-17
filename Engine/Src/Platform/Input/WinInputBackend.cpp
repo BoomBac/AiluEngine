@@ -5,6 +5,7 @@
  */
 
 #include "Platform/WinInputBackend.h"
+#include "Input/Devices/GamepadDevice.h"
 #include "Input/Devices/KeyboardDevice.h"
 #include "Input/Devices/MouseDevice.h"
 #include "Framework/Common/Log.h"
@@ -32,6 +33,12 @@ namespace Ailu
         input_system.RegisterDevice(std::move(mouse));
         LOG_INFO("WinInputBackend: Registered Mouse device (id={})", _mouse_device_id);
 
+        // Create gamepad device (player 0) so <Gamepad>/... bindings resolve cleanly.
+        auto gamepad = MakeScope<GamepadDevice>(0u);
+        _gamepad_device_id = gamepad->GetDeviceId();
+        input_system.RegisterDevice(std::move(gamepad));
+        LOG_INFO("WinInputBackend: Registered Gamepad device (id={})", _gamepad_device_id);
+
         _initialized = true;
         LOG_INFO("WinInputBackend: Initialized successfully");
     }
@@ -43,6 +50,7 @@ namespace Ailu
 
         input_system.RemoveDevice(_keyboard_device_id);
         input_system.RemoveDevice(_mouse_device_id);
+        input_system.RemoveDevice(_gamepad_device_id);
 
         _initialized = false;
         LOG_INFO("WinInputBackend: Shutdown complete");

@@ -2379,6 +2379,7 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
     }
 
     loaded_scene->MutablePrefabInstances() = doc._prefab_instances;
+    loaded_scene->SetGameUIAssetGuid(Guid(doc._game_ui_asset_guid));
 
     // 旧场景在内存中迁移，标记 Dirty 使下一次保存升级到 SceneRoot 格式。
     if (!has_entity_guids || !has_scene_root_order)
@@ -2399,6 +2400,7 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
     doc._header = MakeAssetDocumentHeader(context._asset);
     doc._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
     doc._prefab_instances = scene->PrefabInstances();
+    doc._game_ui_asset_guid = scene->GameUIAssetGuid().ToString();
 
     // 保存前校验身份索引；Release 发现缺失时修复，Debug 额外触发断言。
     const bool index_valid = scene->ValidateEntityGuidIndex();
@@ -2467,6 +2469,11 @@ bool SceneAssetHandler::Save(const AssetSaveContext &context)
             doc._header._dependencies.emplace_back(texture_guid, EAssetDependencyType::kRuntime);
         }
     }
+    if (!scene->GameUIAssetGuid().IsEmpty() &&
+        std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                     [&scene](const AssetDependency &dependency)
+                     { return dependency._guid == scene->GameUIAssetGuid(); }))
+        doc._header._dependencies.emplace_back(scene->GameUIAssetGuid(), EAssetDependencyType::kRuntime);
 
     // 按 GUID 字符串排序，减少 ECS dense storage 调整导致的无意义文件 diff。
     std::sort(doc._entities.begin(), doc._entities.end(),

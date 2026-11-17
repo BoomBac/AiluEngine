@@ -1,6 +1,7 @@
 #include <Windows.h>
 
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -56,11 +57,15 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
-    const fs::path root = fs::temp_directory_path() / L"Ailu Build CLI Smoke 中文";
+    const bool preserve_artifacts = argc >= 2;
+    const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
+    const fs::path root = artifact_parent / (L"BuildCliSmoke_" + std::to_wstring(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
     std::error_code error;
-    fs::remove_all(root, error);
+    if (!preserve_artifacts)
+        fs::remove_all(root, error);
     fs::create_directories(root / L"Assets/Scenes");
     fs::create_directories(root / L"Library");
     fs::create_directories(root / L"Config");
@@ -125,7 +130,8 @@ int main()
         QuoteArgument((root / L"Reports/no-player.json").wstring());
     Require(RunTool(tool_path, root, missing_player_arguments) == 3u, "missing no-build-player binary fails build");
 
-    fs::remove_all(root, error);
+    if (!preserve_artifacts)
+        fs::remove_all(root, error);
     std::cout << "PASS: AiluBuild CLI parsing, Unicode path, reports and exit codes\n";
     return 0;
 }

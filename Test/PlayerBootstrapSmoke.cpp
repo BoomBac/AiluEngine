@@ -17,10 +17,15 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
-    const std::filesystem::path fixture_root = std::filesystem::temp_directory_path() / "AiluEngine_PlayerBootstrapSmoke";
-    std::filesystem::remove_all(fixture_root);
+    const bool preserve_artifacts = argc >= 2;
+    const std::filesystem::path artifact_parent = preserve_artifacts
+        ? std::filesystem::absolute(std::filesystem::path(argv[1]))
+        : std::filesystem::temp_directory_path();
+    const std::filesystem::path fixture_root = artifact_parent / "PlayerBootstrapSmoke";
+    if (!preserve_artifacts)
+        std::filesystem::remove_all(fixture_root);
     std::filesystem::create_directories(fixture_root / "Data" / "Project");
     std::filesystem::create_directories(fixture_root / "UserData");
 
@@ -58,6 +63,7 @@ int main()
 
     ProjectManager::Shutdown();
     LogMgr::Shutdown();
-    std::filesystem::remove_all(fixture_root);
+    if (!preserve_artifacts)
+        std::filesystem::remove_all(fixture_root);
     return result;
 }

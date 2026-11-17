@@ -79,6 +79,9 @@ namespace Ailu
         [[nodiscard]] bool IsActive() const { return _active; }
         void SetActive(bool active) { _active = active; }
 
+        [[nodiscard]] bool IsUIContext() const { return _is_ui_context; }
+        void SetIsUIContext(bool is_ui) { _is_ui_context = is_ui; }
+
         // --- Action Maps ---
         [[nodiscard]] Vector<Ref<InputActionMap>> &GetActionMaps() { return _action_maps; }
         [[nodiscard]] const Vector<Ref<InputActionMap>> &GetActionMaps() const { return _action_maps; }
@@ -99,6 +102,7 @@ namespace Ailu
         bool _consume_input = true;
         bool _block_lower_contexts = false;
         bool _active = false;
+        bool _is_ui_context = false;
 
         Vector<Ref<InputActionMap>> _action_maps;
     };

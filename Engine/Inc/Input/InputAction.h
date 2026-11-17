@@ -72,6 +72,7 @@ namespace Ailu
         // --- Lifecycle ---
         void Enable();
         void Disable();
+        void ResetToNeutral();
         void Update(const InputActionUpdateContext &context);
 
         // --- Queries ---

@@ -1,7 +1,9 @@
 #include "BuildPipeline/PackageManifest.h"
+#include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
 
 #include "Assets/AssetDocument.h"
+#include "Framework/Common/Log.h"
 #include "Assets/MeshArtifact.h"
 #include "Objects/JsonArchive.h"
 #include "Render/PsoRecipeArtifact.h"
@@ -9,6 +11,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 
@@ -18,6 +21,30 @@ namespace
     using namespace Ailu;
 
     constexpr const char *kSceneGuid = "20000000-0000-0000-0000-000000000001";
+
+    class SmokeBuildReporter final : public Build::IBuildReporter
+    {
+    public:
+        explicit SmokeBuildReporter(std::ofstream &output) : _output(output) {}
+
+        void OnProgress(const Build::BuildProgressEvent &event) override
+        {
+            _output << "reporter: " << event._stage << " " << event._completed << "/" << event._total << " "
+                    << event._message << '\n';
+            _output.flush();
+        }
+
+        void OnDiagnostic(const Build::BuildDiagnostic &diagnostic) override
+        {
+            _output << "diagnostic: " << diagnostic._code << " " << diagnostic._message << '\n';
+            _output.flush();
+        }
+
+        bool IsCancellationRequested() const override { return false; }
+
+    private:
+        std::ofstream &_output;
+    };
 
     void Require(bool condition, const char *message)
     {
@@ -166,15 +193,28 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
-    const fs::path root = fs::temp_directory_path() /
-        ("AiluPackageBuilderSmoke_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::remove_all(root);
+    const bool preserve_artifacts = argc >= 2;
+    const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
+    const fs::path root = artifact_parent /
+        ("PackageBuilderSmoke_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path initial_directory = fs::current_path();
+    if (!preserve_artifacts)
+        fs::remove_all(root);
     fs::create_directories(root);
+    fs::current_path(root);
+    LogMgr::Init();
     CreateFixture(root);
+    std::ofstream progress_file(root / "smoke-progress.log", std::ios::binary | std::ios::trunc);
+    const auto mark_progress = [&progress_file](const char *stage)
+    {
+        progress_file << stage << '\n';
+        progress_file.flush();
+    };
 
     Ailu::Build::PackageBuildRequest request;
+    SmokeBuildReporter reporter(progress_file);
     request._project_file_path = (root / "BuildSmoke.ailuproject").wstring();
     request._profile_name = "windows_development";
     request._engine_asset_root = (root / "EngineRes").wstring();
@@ -182,8 +222,11 @@ int main()
     request._engine_config_path = (root / "Player/EngineConfig.json").wstring();
     request._output_directory = (root / "Build/Windows-x64/windows_development").wstring();
     request._build_id = "first";
+    request._reporter = &reporter;
 
+    mark_progress("before first package execution");
     const auto first = Ailu::Build::PackageBuilder::Execute(request);
+    mark_progress("after first package execution");
     Require(first._success, "first package stage");
     Require(first._cook_rebuilt_count == 4u && first._cook_cache_hit_count == 0u &&
                 first._cook_compatibility_count == 1u,
@@ -238,7 +281,9 @@ int main()
             "runtime skips a missing optional recipe");
     fs::copy_file(recipe_backup, packaged_recipe);
     request._build_id = "second";
+    mark_progress("before second package execution");
     const auto second = Ailu::Build::PackageBuilder::Execute(request);
+    mark_progress("after second package execution");
     Require(second._success, "second package stage");
     Require(second._cook_cache_hit_count == 4u && second._cook_rebuilt_count == 0u,
             "second package reuses all cook cache entries");
@@ -247,7 +292,9 @@ int main()
 
     fs::remove(root / "Library/PSO/recipes.bin");
     request._build_id = "no-recipe";
+    mark_progress("before package without recipe");
     const auto no_recipe = Ailu::Build::PackageBuilder::Execute(request);
+    mark_progress("after package without recipe");
     Require(no_recipe._success, "package without optional recipe succeeds");
     Ailu::Build::PackageManifest no_recipe_manifest;
     Require(Ailu::Build::PackageManifestReader::Load(no_recipe._manifest_path,
@@ -259,7 +306,9 @@ int main()
     fs::create_directories(root / "Library/PSO");
     WriteText(root / "Library/PSO/recipes.bin", "corrupt recipe");
     request._build_id = "corrupt-recipe";
+    mark_progress("before package with corrupt optional recipe");
     const auto corrupt_recipe = Ailu::Build::PackageBuilder::Execute(request);
+    mark_progress("after package with corrupt optional recipe");
     Require(corrupt_recipe._success, "corrupt optional recipe does not fail package");
     Require(std::any_of(corrupt_recipe._diagnostics.begin(), corrupt_recipe._diagnostics.end(),
                         [](const auto &diagnostic) { return diagnostic._code == "PSO_RECIPE_SKIPPED"; }),
@@ -267,7 +316,9 @@ int main()
 
     fs::remove(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png");
     request._build_id = "missing-font";
+    mark_progress("before missing font package");
     const auto missing_font = Ailu::Build::PackageBuilder::Execute(request);
+    mark_progress("after missing font package");
     Require(!missing_font._success, "missing native UI font fails the build");
     Require(std::any_of(missing_font._diagnostics.begin(), missing_font._diagnostics.end(), [](const auto &diagnostic)
                         { return diagnostic._code == "MISSING_PAYLOAD"; }), "missing font has a payload diagnostic");
@@ -276,12 +327,17 @@ int main()
     WriteText(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png", "runtime support fixture");
     fs::remove(root / "Assets/Scenes/main.almap");
     request._build_id = "failed";
+    mark_progress("before missing payload package");
     const auto failed = Ailu::Build::PackageBuilder::Execute(request);
+    mark_progress("after missing payload package");
     Require(!failed._success, "missing payload fails the build");
     Require(fs::exists(fs::path(second._package_path) / "Data/manifest.json"),
             "failed build preserves last successful package");
 
-    fs::remove_all(root);
+    LogMgr::Shutdown();
+    fs::current_path(initial_directory);
+    if (!preserve_artifacts)
+        fs::remove_all(root);
     std::cout << "PASS: PackageBuilder loose stage, manifest validation and rollback\n";
     return 0;
 }

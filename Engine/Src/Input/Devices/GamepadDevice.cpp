@@ -10,6 +10,14 @@
 #include "Input/Devices/GamepadDevice.h"
 #include "Framework/Common/Log.h"
 #include <algorithm>
+#include <cmath>
+#ifdef AL_PLATFORM_WINDOWS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#include <Xinput.h>
+#endif
 
 namespace Ailu
 {
@@ -112,21 +120,142 @@ namespace Ailu
         }
     }
 
+    void GamepadDevice::SetSimulatedEnabled(bool enabled)
+    {
+        _use_simulated = enabled;
+        if (!enabled)
+        {
+            _simulated_buttons.fill(false);
+            _simulated_axes.fill(0.0f);
+        }
+        else
+        {
+            _is_connected = true;
+        }
+    }
+
+    void GamepadDevice::SetSimulatedButton(EGamepadControl control, bool pressed)
+    {
+        const u16 index = static_cast<u16>(control);
+        if (index >= InputConstants::kMaxGamepadButtons)
+            return;
+        _use_simulated = true;
+        _is_connected = true;
+        _simulated_buttons[index] = pressed;
+    }
+
+    void GamepadDevice::SetSimulatedAxis(EGamepadControl control, f32 value)
+    {
+        const u16 raw_index = static_cast<u16>(control);
+        if (raw_index < static_cast<u16>(EGamepadControl::kLeftStickX))
+            return;
+        const u16 axis_index = raw_index - static_cast<u16>(EGamepadControl::kLeftStickX);
+        if (axis_index >= InputConstants::kMaxGamepadAxes)
+            return;
+        _use_simulated = true;
+        _is_connected = true;
+        _simulated_axes[axis_index] = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0.0f;
+    }
+
+    void GamepadDevice::ClearSimulatedState()
+    {
+        SetSimulatedEnabled(false);
+        _current_buttons.fill(false);
+        _previous_buttons.fill(false);
+        _current_axes.fill(0.0f);
+        _previous_axes.fill(0.0f);
+    }
+
     void GamepadDevice::Poll()
     {
         _previous_buttons = _current_buttons;
         _previous_axes = _current_axes;
+
+        if (_use_simulated)
+        {
+            _current_buttons = _simulated_buttons;
+            _current_axes = _simulated_axes;
+            _is_connected = true;
+            return;
+        }
 
         _is_connected = PollXInput();
     }
 
     bool GamepadDevice::PollXInput()
     {
-        // Phase 2: Implement XInput polling via XInputGetState()
-        // For now return neutral/default values and mark as disconnected
         for (auto &b : _current_buttons) b = false;
         for (auto &a : _current_axes) a = 0.0f;
+#ifdef AL_PLATFORM_WINDOWS
+        if (!_is_connected && _disconnect_probe_cooldown > 0u)
+        {
+            --_disconnect_probe_cooldown;
+            return false;
+        }
+        using PFN_XInputGetState = DWORD(WINAPI *)(DWORD, XINPUT_STATE *);
+        static PFN_XInputGetState s_xinput_get_state = []() -> PFN_XInputGetState
+        {
+            const char *dlls[] = {"xinput1_4.dll", "xinput9_1_0.dll", "xinput1_3.dll"};
+            for (const char *dll : dlls)
+            {
+                if (HMODULE module = ::LoadLibraryA(dll))
+                {
+                    if (auto fn = reinterpret_cast<PFN_XInputGetState>(::GetProcAddress(module, "XInputGetState")))
+                        return fn;
+                }
+            }
+            return nullptr;
+        }();
+        if (s_xinput_get_state == nullptr)
+        {
+            _disconnect_probe_cooldown = 120u;
+            return false;
+        }
+        XINPUT_STATE state{};
+        if (s_xinput_get_state(_player_index, &state) != ERROR_SUCCESS)
+        {
+            _disconnect_probe_cooldown = 60u;
+            return false;
+        }
+        _disconnect_probe_cooldown = 0u;
+        const XINPUT_GAMEPAD &gp = state.Gamepad;
+        _current_buttons[static_cast<u16>(EGamepadControl::kButtonSouth)] = (gp.wButtons & XINPUT_GAMEPAD_A) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kButtonEast)] = (gp.wButtons & XINPUT_GAMEPAD_B) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kButtonWest)] = (gp.wButtons & XINPUT_GAMEPAD_X) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kButtonNorth)] = (gp.wButtons & XINPUT_GAMEPAD_Y) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kLeftShoulder)] = (gp.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kRightShoulder)] = (gp.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kLeftThumb)] = (gp.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kRightThumb)] = (gp.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kStart)] = (gp.wButtons & XINPUT_GAMEPAD_START) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kBack)] = (gp.wButtons & XINPUT_GAMEPAD_BACK) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kDpadUp)] = (gp.wButtons & XINPUT_GAMEPAD_DPAD_UP) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kDpadDown)] = (gp.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kDpadLeft)] = (gp.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) != 0;
+        _current_buttons[static_cast<u16>(EGamepadControl::kDpadRight)] = (gp.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) != 0;
+
+        auto normalize_thumb = [](SHORT raw, SHORT deadzone) -> f32
+        {
+            const f32 val = static_cast<f32>(raw);
+            if (std::abs(val) <= static_cast<f32>(deadzone))
+                return 0.0f;
+            const f32 sign = val >= 0.0f ? 1.0f : -1.0f;
+            const f32 max_range = val >= 0.0f ? 32767.0f : 32768.0f;
+            return sign * std::clamp((std::abs(val) - deadzone) / (max_range - deadzone), 0.0f, 1.0f);
+        };
+        const u16 axis_base = static_cast<u16>(EGamepadControl::kLeftStickX);
+        _current_axes[static_cast<u16>(EGamepadControl::kLeftStickX) - axis_base] = normalize_thumb(gp.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        _current_axes[static_cast<u16>(EGamepadControl::kLeftStickY) - axis_base] = normalize_thumb(gp.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        _current_axes[static_cast<u16>(EGamepadControl::kRightStickX) - axis_base] = normalize_thumb(gp.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        _current_axes[static_cast<u16>(EGamepadControl::kRightStickY) - axis_base] = normalize_thumb(gp.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        _current_axes[static_cast<u16>(EGamepadControl::kLeftTrigger) - axis_base] = gp.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD
+            ? static_cast<f32>(gp.bLeftTrigger - XINPUT_GAMEPAD_TRIGGER_THRESHOLD) / (255.0f - XINPUT_GAMEPAD_TRIGGER_THRESHOLD) : 0.0f;
+        _current_axes[static_cast<u16>(EGamepadControl::kRightTrigger) - axis_base] = gp.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD
+            ? static_cast<f32>(gp.bRightTrigger - XINPUT_GAMEPAD_TRIGGER_THRESHOLD) / (255.0f - XINPUT_GAMEPAD_TRIGGER_THRESHOLD) : 0.0f;
+        return true;
+#else
         return false;
+#endif
     }
 
     InputValue GamepadDevice::ReadControl(u16 control_index) const

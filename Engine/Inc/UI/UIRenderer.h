@@ -117,6 +117,9 @@ namespace Ailu
             ~UIRenderer();
             void Prepare();
             void Record(CommandBuffer *cmd, RenderTexture *scene_color = nullptr, RenderTexture *scene_target = nullptr);
+            // Submit only the listed widgets into their own bound output target. Used by the game HUD pass,
+            // which owns its own command buffer and must not be mixed with the editor overlay pass.
+            void RecordWidgets(CommandBuffer *cmd, const Vector<Widget *> &widgets);
             void Render(CommandBuffer* cmd);
             using OverlayDrawCallback = std::function<void()>;
             void SetOverlayDrawCallback(OverlayDrawCallback callback) { _overlay_draw_callback = std::move(callback); }
@@ -197,7 +200,9 @@ namespace Ailu
             Render::Texture *GetOrCreateBackdropBlurTexture(Render::Texture *source, CommandBuffer *cmd);
             void SubmitPopupBackdrop(Widget *widget, CommandBuffer *cmd, RenderTexture *color, RenderTexture *depth);
             void SubmitBlock(DrawerBlock *block, CommandBuffer *cmd, RenderTexture *color, RenderTexture *depth = nullptr,
-                             Vector2f origin = Vector2f::kZero, bool use_cache_materials = false);
+                             Vector2f origin = Vector2f::kZero, bool use_cache_materials = false,
+                             Vector2f viewport_scale = Vector2f::kOne, Vector2f viewport_offset = Vector2f::kZero,
+                             Vector4f viewport_clip_rect = Vector4f::kZero);
         private:
             inline static const Matrix4x4f kIdentityMatrix = Matrix4x4f::Identity();
             u16 _frame_index = 0u;

@@ -14,6 +14,7 @@ namespace Ailu
         class Text;
         class Button;
         class InputBlock;
+        class ObjectAssetDropdown;
     }
     namespace Editor
     {
@@ -35,11 +36,13 @@ namespace Ailu
             void FocusCameraOnEntity(ECS::Entity entity);
             void OnDropAction(UI::TreeView* source, u64 source_item, u64 target_item);
             void UpdateSceneTitle(SceneManagement::Scene *scene);
+            void SyncGameUIAuthoring(SceneManagement::Scene *scene);
             void ExitTemporaryPrefabScene();
 
             UI::TreeView* _tree_view = nullptr;
             UI::InputBlock* _search_input = nullptr;
             UI::Text* _scene_title = nullptr;
+            UI::ObjectAssetDropdown* _game_ui_asset_dropdown = nullptr;
             UI::Button* _back_button = nullptr;
             UI::Button* _add_button = nullptr;
 

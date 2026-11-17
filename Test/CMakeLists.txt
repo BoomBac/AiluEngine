@@ -683,6 +683,20 @@ add_custom_command(TARGET UISliderHoverSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:UISliderHoverSmoke>"
     VERBATIM)
 
+# Game HUD runtime: WidgetAsset instances, scene ownership and the game output composite.
+add_executable(GameUIRuntimeSmoke GameUIRuntimeSmoke.cpp)
+ailu_configure_test_target(GameUIRuntimeSmoke)
+add_custom_command(TARGET GameUIRuntimeSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIRuntimeSmoke>"
+    VERBATIM)
+
+# Game UI M3: UIScaler presets, DPI invariance, Editor/Player viewport routing, blocking shield, keyboard & gamepad nav.
+add_executable(GameUIInputScalingSmoke GameUIInputScalingSmoke.cpp)
+ailu_configure_test_target(GameUIInputScalingSmoke)
+add_custom_command(TARGET GameUIInputScalingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIInputScalingSmoke>"
+    VERBATIM)
+
 # Editor progress state tests require no window, renderer or initialized runtime.
 add_executable(EditorProgressSmoke EditorProgressSmoke.cpp "${CMAKE_SOURCE_DIR}/Editor/Src/Common/EditorProgressService.cpp")
 target_include_directories(EditorProgressSmoke PRIVATE "${EDITOR_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Inc")
@@ -1152,6 +1166,8 @@ set(AILU_TEST_TARGETS
     DescriptorPageGrowthSmoke
     TaaGpuAcceptance
     UISliderHoverSmoke
+    GameUIRuntimeSmoke
+    GameUIInputScalingSmoke
     EditorProgressSmoke
     PlayerBootstrapSmoke
     BuildCliSmoke

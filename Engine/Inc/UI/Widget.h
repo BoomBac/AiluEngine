@@ -108,6 +108,27 @@ namespace Ailu
             void SetParent(Window *w) { _parent = w; };
             bool IsPopup() const { return _is_popup; }
             void SetPopup(bool is_popup) { _is_popup = is_popup; }
+            // Input routing window. Kept separate from _parent so game HUD widgets can receive
+            // window mouse/keyboard events without inheriting the window content scale.
+            const Window *InputWindow() const { return _input_window != nullptr ? _input_window : _parent; }
+            void SetInputWindow(Window *window) { _input_window = window; }
+            // Game HUD widgets are submitted by the game output pass, not by the editor overlay pass.
+            bool IsGameUI() const { return _is_game_ui; }
+            void SetGameUI(bool is_game_ui) { _is_game_ui = is_game_ui; }
+            // Runtime viewport transform: maps widget design/layout coordinates into output target pixels.
+            void SetViewportTransform(Vector2f scale, Vector2f offset);
+            [[nodiscard]] Vector2f GetViewportScale() const { return _viewport_scale; }
+            [[nodiscard]] Vector2f GetViewportOffset() const { return _viewport_offset; }
+            [[nodiscard]] bool HasViewportTransform() const;
+            // Optional sub-rectangle in InputWindow() coordinates (e.g. Editor GameView image rect).
+            void SetInputViewport(Vector4f rect, Vector2f output_size = Vector2f::kZero);
+            [[nodiscard]] Vector4f GetInputViewportRect() const { return _input_viewport_rect; }
+            [[nodiscard]] Vector2f GetInputOutputSize() const { return _input_output_size; }
+            [[nodiscard]] Vector2f WindowToLocalPosition(Vector2f window_pos) const;
+            [[nodiscard]] Vector2f LocalToWindowPosition(Vector2f local_pos) const;
+            [[nodiscard]] UIElement *HitTestWindow(Vector2f window_pos) const;
+            [[nodiscard]] bool HasHoverPath() const { return !_prev_hover_path.empty(); }
+            void ClearHoverState();
 
             bool operator<(const Widget &other) const { return _sort_order < other._sort_order; }
             bool operator>(const Widget &other) const { return _sort_order > other._sort_order; }
@@ -156,6 +177,7 @@ namespace Ailu
             Vector<UIElement*> _prev_hover_path;
             f32 _applied_content_scale = 1.0f;
             bool _is_popup = false;
+            bool _is_game_ui = false;
             // 双击检测状态
             std::chrono::steady_clock::time_point _last_click_time{};
             Vector2f _last_click_pos{-FLT_MAX, -FLT_MAX};
@@ -165,6 +187,11 @@ namespace Ailu
             i32 _double_click_time_ms = 400;    // 时间阈值(ms)
             f32 _double_click_max_dist = 4.0f;// 位置阈值(像素)
             Window *_parent;
+            Window *_input_window = nullptr;
+            Vector2f _viewport_scale = Vector2f::kOne;
+            Vector2f _viewport_offset = Vector2f::kZero;
+            Vector4f _input_viewport_rect = Vector4f::kZero;
+            Vector2f _input_output_size = Vector2f::kZero;
         };
 
     }// namespace UI

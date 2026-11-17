@@ -4,6 +4,7 @@
  */
 
 #include "Input/InputSystem.h"
+#include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
 #include <algorithm>
 #include <sstream>
@@ -131,12 +132,16 @@ namespace Ailu
 
         const EInputDeviceType target_type = type_it->second;
 
-        // Find the first matching device
-        for (const auto &device : _devices)
+        // Prefer connected devices, then fall back to registered descriptors (e.g. an unplugged gamepad).
+        for (const bool require_connected : {true, false})
         {
-            if (device->GetDeviceType() == target_type && device->IsConnected())
+            for (const auto &device : _devices)
             {
-                u16 control_index = device->FindControlIndex(control_name);
+                if (device->GetDeviceType() != target_type)
+                    continue;
+                if (require_connected && !device->IsConnected())
+                    continue;
+                const u16 control_index = device->FindControlIndex(control_name);
                 if (control_index != InputConstants::kInvalidControlIndex)
                 {
                     result._device = device.get();
@@ -435,10 +440,10 @@ namespace Ailu
             return;
         for (auto &device : _devices)
         {
+            // Poll all devices (even disconnected gamepads so hot-plug / simulated state can activate).
+            device->Poll();
             if (device->IsConnected())
             {
-                device->Poll();
-
                 // Track last active device (simple: last polled device that has any actuation)
                 // A more sophisticated implementation would check each control.
                 _last_active_device = device.get();
@@ -454,16 +459,53 @@ namespace Ailu
         action_ctx._time = _current_time;
         action_ctx._delta_time = delta_time;
 
-        for (auto &context : _active_contexts)
+        const InputRouteState &route_state = InputRouteState::Get();
+        const auto is_binding_consumed = [&](const InputBinding &binding, bool check_route_state) -> bool
         {
+            if (!binding._resolved_control.IsValid())
+                return false;
+            if (_consumption_state.IsConsumed(binding._resolved_control.Hash()))
+                return true;
+            if (!check_route_state || binding._resolved_control._device == nullptr)
+                return false;
+            switch (binding._resolved_control._device->GetDeviceType())
+            {
+            case EInputDeviceType::kMouse:
+                return route_state.IsConsumed(InputChannel::kMouse);
+            case EInputDeviceType::kKeyboard:
+                return route_state.IsConsumed(InputChannel::kKeyboard);
+            case EInputDeviceType::kGamepad:
+                return route_state.IsConsumed(InputChannel::kGamepad);
+            default:
+                return false;
+            }
+        };
+
+        for (size_t ctx_index = 0u; ctx_index < _active_contexts.size(); ++ctx_index)
+        {
+            auto &context = _active_contexts[ctx_index];
             if (!context->IsActive())
                 continue;
+
+            const bool check_route_state = !context->IsUIContext();
 
             // Update all action maps in this context
             for (auto &action_map : context->GetActionMaps())
             {
                 if (!action_map || !action_map->IsEnabled())
                     continue;
+
+                for (auto &action : action_map->GetActions())
+                {
+                    for (auto &binding : action.GetBindings())
+                        binding.SetConsumed(is_binding_consumed(binding, check_route_state));
+                    if (auto &composite = action.GetComposite())
+                    {
+                        for (auto *child : composite->GetChildBindings())
+                            if (child != nullptr)
+                                child->SetConsumed(is_binding_consumed(*child, check_route_state));
+                    }
+                }
 
                 action_map->Update(action_ctx);
 
@@ -508,7 +550,22 @@ namespace Ailu
 
             // Check if this context blocks lower contexts
             if (context->BlocksLowerContexts())
+            {
+                for (size_t lower_index = ctx_index + 1u; lower_index < _active_contexts.size(); ++lower_index)
+                {
+                    auto &lower_ctx = _active_contexts[lower_index];
+                    if (!lower_ctx || !lower_ctx->IsActive())
+                        continue;
+                    for (auto &action_map : lower_ctx->GetActionMaps())
+                    {
+                        if (!action_map || !action_map->IsEnabled())
+                            continue;
+                        for (auto &action : action_map->GetActions())
+                            action.ResetToNeutral();
+                    }
+                }
                 break;
+            }
         }
     }
 

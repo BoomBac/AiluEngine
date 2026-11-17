@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __BASIC_GEN_H__
 //Class Button begin...........................
-#define BASIC_GEN_H_23_GENERATED_BODY \
+#define BASIC_GEN_H_24_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Button_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::Button>();
 //Class Button end...........................
 
 //Class Text begin...........................
-#define BASIC_GEN_H_64_GENERATED_BODY \
+#define BASIC_GEN_H_65_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Text_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::Text>();
 //Class Text end...........................
 
 //Class Slider begin...........................
-#define BASIC_GEN_H_129_GENERATED_BODY \
+#define BASIC_GEN_H_130_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Slider_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::Slider>();
 //Class Slider end...........................
 
 //Class CheckBox begin...........................
-#define BASIC_GEN_H_172_GENERATED_BODY \
+#define BASIC_GEN_H_173_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_CheckBox_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::CheckBox>();
 //Class CheckBox end...........................
 
 //Class Border begin...........................
-#define BASIC_GEN_H_207_GENERATED_BODY \
+#define BASIC_GEN_H_208_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Border_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::Border>();
 //Class Border end...........................
 
 //Class InputBlock begin...........................
-#define BASIC_GEN_H_251_GENERATED_BODY \
+#define BASIC_GEN_H_252_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_InputBlock_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -101,7 +101,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::InputBlock>()
 //Class InputBlock end...........................
 
 //Class Image begin...........................
-#define BASIC_GEN_H_340_GENERATED_BODY \
+#define BASIC_GEN_H_341_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Image_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -115,6 +115,31 @@ class Image ;
 template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::Image>();
 //Class Image end...........................
+
+//Class ProgressBar begin...........................
+#define BASIC_GEN_H_386_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ProgressBar_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                virtual const Type  *GetType() override;
+                            namespace Ailu {class Type;}
+namespace Ailu::UI{
+class ProgressBar ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::UI::ProgressBar>();
+//Class ProgressBar end...........................
+
+//Enum EProgressDirection begin...........................
+const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EProgressDirection_Type();
+namespace Ailu::UI {
+enum class EProgressDirection : u8;
+}
+template<>
+AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::UI::EProgressDirection>();
+//Enum EProgressDirection end...........................
 
 #undef CURRENT_FILE_ID
 #define CURRENT_FILE_ID BASIC_GEN_H

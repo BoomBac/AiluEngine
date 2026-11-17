@@ -3,6 +3,7 @@
 #include "Framework/Events/KeyEvent.h"
 #include "Framework/Events/MouseEvent.h"
 #include "Framework/Events/WindowEvent.h"
+#include "UI/GameUI.h"
 #include "UI/Widget.h"
 #include "UI/UIFramework.h"
 #include "pch.h"
@@ -65,7 +66,10 @@ namespace Ailu
             const bool is_mouse_event = (e.GetCategoryFlags() & EEventCategory::kEventCategoryMouse) != 0;
             if (e.Handled() || (is_mouse_event && InputRouteState::Get().IsMouseCaptured()))
                 return;
-            static UIManager *s_mgr = UIManager::Get();
+            UIManager *s_mgr = UIManager::Get();
+            if (s_mgr == nullptr)
+                return;
+            GameUIService *game_ui = GameUIService::Get();
             Widget *cur_hover_widget = nullptr;
             if (e.GetEventType() == EEventType::kMouseButtonPressed)
                 s_mgr->SetFocusVisible(false);
@@ -122,7 +126,12 @@ namespace Ailu
                     for (i32 i = (i32) s_mgr->_widgets.size() - 1; i >= 0; --i)
                     {
                         Widget *widget = s_mgr->_widgets[i].get();
-                        if (widget->_visibility != EVisibility::kVisible || !widget->_is_receive_event || widget->Parent() != e._window ||
+                        const bool is_game_widget = widget->IsGameUI();
+                        const bool window_matches = widget->InputWindow() == e._window ||
+                            (is_game_widget && game_ui != nullptr && game_ui->OwnsWidget(widget) &&
+                             game_ui->IsEditorHostActive() && game_ui->ViewContext()._is_viewport_focused &&
+                             game_ui->ViewContext()._window == e._window);
+                        if (widget->_visibility != EVisibility::kVisible || !widget->_is_receive_event || !window_matches ||
                             (modal_widget != nullptr && widget != modal_widget))
                             continue;
                         UIElement *node = focused;
@@ -135,6 +144,14 @@ namespace Ailu
                         }
                     }
                 }
+                if (!ue._is_handled && modal_widget == nullptr && game_ui != nullptr &&
+                    e.GetEventType() == EEventType::kKeyPressed &&
+                    game_ui->HandleKeyPressed(ue._key_code, e._window))
+                {
+                    s_mgr->SetFocusVisible(true);
+                    e.SetHandled();
+                    InputRouteState::Get().Consume(InputChannel::kKeyboard);
+                }
                 return;
             }
             bool is_in_zone = false;
@@ -142,7 +159,7 @@ namespace Ailu
             {
                 if (zone._rect.z <= 0.0f || zone._rect.w <= 0.0f)
                     continue;
-                if (zone._owner != nullptr && zone._owner->Parent() != e._window)
+                if (zone._owner != nullptr && zone._owner->InputWindow() != e._window)
                     continue;
                 if (UIElement::IsPointInside(ue._mouse_position, zone._rect))
                 {
@@ -194,14 +211,41 @@ namespace Ailu
                     LOG_INFO("UILayer: drop files at {}", ue._mouse_position.ToString());
                 }
                 else {}
+                if (is_capture_sensitive_mouse_event && capture_target != nullptr && modal_widget == nullptr &&
+                    game_ui != nullptr && game_ui->OwnsElement(capture_target))
+                {
+                    const bool from_editor_host = game_ui->EditorHostWidget() != nullptr;
+                    if (game_ui->HandleMouseEvent(ue, e._window, from_editor_host, capture_target))
+                    {
+                        e.SetHandled();
+                        InputRouteState::Get().Consume(InputChannel::kMouse);
+                        return;
+                    }
+                }
+                bool routed_player_game_ui = false;
                 auto &widget = s_mgr->_widgets;
                 for (i32 i = (i32) widget.size() - 1; i >= 0; i--)
                 {
                     auto w = widget[i].get();
-                    if (w->_visibility != EVisibility::kVisible || w->_is_receive_event == false || w->Parent() != e._window)
+                    if (w->_visibility != EVisibility::kVisible || w->_is_receive_event == false || w->InputWindow() != e._window)
                         continue;
                     if (modal_widget != nullptr && w != modal_widget && !s_mgr->IsPopupAboveModal(w))
                         continue;
+                    if (w->IsGameUI() && game_ui != nullptr)
+                    {
+                        if (!routed_player_game_ui)
+                        {
+                            routed_player_game_ui = true;
+                            if (game_ui->HandleMouseEvent(ue, e._window, false, capture_target))
+                            {
+                                e.SetHandled();
+                                InputRouteState::Get().Consume(InputChannel::kMouse);
+                                cur_hover_widget = w;
+                                break;
+                            }
+                        }
+                        continue;
+                    }
                     if (is_capture_sensitive_mouse_event && is_capture_owner_widget(w))
                     {
                         dispatch_widget(w);
@@ -209,6 +253,16 @@ namespace Ailu
                     }
                     if (w->IsHover(ue._mouse_position))//上层已经生成了事件，下次就不再响应
                     {
+                        if (game_ui != nullptr && w == game_ui->EditorHostWidget() &&
+                            game_ui->HandleMouseEvent(ue, e._window, true, capture_target))
+                        {
+                            if (ue._type == UIEvent::EType::kMouseDown)
+                                s_mgr->BringToFront(w);
+                            e.SetHandled();
+                            InputRouteState::Get().Consume(InputChannel::kMouse);
+                            cur_hover_widget = w;
+                            break;
+                        }
                         dispatch_widget(w);
                         cur_hover_widget = w;
                         break;
@@ -227,7 +281,7 @@ namespace Ailu
                     for (i32 i = (i32) widget.size() - 1; i >= 0; i--)
                     {
                         auto w = widget[i].get();
-                        if (w->_visibility != EVisibility::kVisible || w->_is_receive_event == false || w->Parent() != e._window)
+                        if (w->_visibility != EVisibility::kVisible || w->_is_receive_event == false || w->InputWindow() != e._window)
                             continue;
                         if (modal_widget != nullptr && w != modal_widget && !s_mgr->IsPopupAboveModal(w))
                             continue;
@@ -253,6 +307,8 @@ namespace Ailu
             {
                 if (cur_hover_widget && cur_hover_widget != s_mgr->_pre_hover_widget || cur_hover_widget == nullptr)
                 {
+                    if (game_ui != nullptr && s_mgr->_pre_hover_widget == game_ui->EditorHostWidget())
+                        game_ui->ClearEditorHover();
                     UI::UIEvent ue;
                     ue._type = UIEvent::EType::kMouseExit;
                     ue._mouse_position = GetEventMousePosition(e);

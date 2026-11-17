@@ -583,6 +583,53 @@ namespace Ailu::Build
                     ++index;
                 }
             }
+            add_guid_field(document, "_game_ui_asset_guid", "GameUIAsset");
+            return true;
+        }
+
+        // Widget trees are self-describing JSON: every element carries _type_name, _name and _children.
+        // Only serialized resource fields are collected; the per-element _guid is identity, not a dependency.
+        void CollectWidgetElementReferences(BuildAssetNode &node, const JsonValue &element, const String &path)
+        {
+            if (!element.IsObject())
+                return;
+            if (element.HasMember("_texture_guid") && element["_texture_guid"].IsString())
+                AddReference(node, ParseGuid(String(element["_texture_guid"].GetString(),
+                                                      element["_texture_guid"].GetStringLength())),
+                             path + "._texture_guid");
+            if (!element.HasMember("_children") || !element["_children"].IsArray())
+                return;
+            u32 index = 0u;
+            for (const auto &child : element["_children"].GetArray())
+            {
+                String child_path = std::format("{}/{}", path, index);
+                if (child.IsObject() && child.HasMember("_name") && child["_name"].IsString())
+                {
+                    const String child_name(child["_name"].GetString(), child["_name"].GetStringLength());
+                    if (!child_name.empty())
+                        child_path = std::format("{}/{}", path, child_name);
+                }
+                CollectWidgetElementReferences(node, child, child_path);
+                ++index;
+            }
+        }
+
+        bool CollectWidgetJsonReferences(BuildAssetNode &node, const WString &system_path)
+        {
+            JsonDocument document;
+            if (!ReadJsonFile(system_path, document) || !document.IsObject())
+                return false;
+            if (!document.HasMember("_root") || !document["_root"].IsObject())
+                return true;
+            const JsonValue &root = document["_root"];
+            String root_path = "Root";
+            if (root.HasMember("_name") && root["_name"].IsString())
+            {
+                const String root_name(root["_name"].GetString(), root["_name"].GetStringLength());
+                if (!root_name.empty())
+                    root_path += "/" + root_name;
+            }
+            CollectWidgetElementReferences(node, root, root_path);
             return true;
         }
 
@@ -797,9 +844,13 @@ namespace Ailu::Build
                     node._build_inputs.emplace_back(ToWChar(String(document["_source_file"].GetString(),
                                                                     document["_source_file"].GetStringLength())));
             }
+            else if (HasSuffix(node._type, "::WidgetAsset") || HasSuffix(node._type, "::WidgetAssetDocument"))
+            {
+                return CollectWidgetJsonReferences(node, system_path);
+            }
             else if (HasSuffix(node._type, "::Skeleton") || HasSuffix(node._type, "::SkeletonAsset") ||
                      HasSuffix(node._type, "::InputActionAsset") ||
-                     HasSuffix(node._type, "::GraphAsset") || HasSuffix(node._type, "::WidgetAsset") ||
+                     HasSuffix(node._type, "::GraphAsset") ||
                      HasSuffix(node._type, "::StaticDiffuseProbeData"))
             {
                 // These documents currently have no additional typed runtime references beyond their header.

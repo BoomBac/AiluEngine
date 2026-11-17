@@ -155,6 +155,26 @@ namespace Ailu
         }
     }
 
+    void InputAction::ResetToNeutral()
+    {
+        _current_value = InputValue{};
+        _previous_value = InputValue{};
+        _phase = _enabled ? EInputActionPhase::kWaiting : EInputActionPhase::kDisabled;
+        ResetFrameState();
+
+        for (auto &binding : _bindings)
+            binding.ResetInteractions();
+
+        if (_default_interaction)
+            _default_interaction->Reset();
+
+        if (_composite)
+        {
+            for (auto *child : _composite->GetChildBindings())
+                child->ResetInteractions();
+        }
+    }
+
     // ========================================================================
     //  Per-frame update
     // ========================================================================

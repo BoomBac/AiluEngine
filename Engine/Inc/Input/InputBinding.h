@@ -58,7 +58,7 @@ namespace Ailu
         /// @brief Evaluate the value chain: Read control → run processors → return final value
         [[nodiscard]] InputValue Evaluate() const
         {
-            if (!_is_composite && !_resolved_control.IsValid())
+            if (_is_consumed || (!_is_composite && !_resolved_control.IsValid()))
                 return InputValue{};
 
             InputValue value = _resolved_control.Read();

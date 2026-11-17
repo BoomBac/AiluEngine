@@ -37,6 +37,9 @@ namespace
     constexpr const char *kWidgetGuid = "10000000-0000-0000-0000-00000000001a";
     constexpr const char *kProbeGuid = "10000000-0000-0000-0000-00000000001b";
     constexpr const char *kEmbeddedMeshGuid = "10000000-0000-0000-0000-00000000001c";
+    constexpr const char *kWidgetTextureGuid = "10000000-0000-0000-0000-00000000001d";
+    // Element identity GUIDs are serialized with the widget tree but are not asset references.
+    constexpr const char *kWidgetElementIdentityGuid = "10000000-0000-0000-0000-0000000000fe";
     constexpr const char *kEmbeddedMaterialGuid =
         "10000000-0000-0000-0000-00000000001c:EmbeddedMaterial:source:123";
 
@@ -99,7 +102,8 @@ namespace
             {"guid":"10000000-0000-0000-0000-000000000019","path":"project://Graphs/main.algraph","type":"Ailu::GraphAsset"},
             {"guid":"10000000-0000-0000-0000-00000000001a","path":"project://Widgets/main.alwidget","type":"Ailu::WidgetAsset"},
             {"guid":"10000000-0000-0000-0000-00000000001b","path":"project://Probes/main.alprobe","type":"Ailu::Render::StaticDiffuseProbeData"},
-            {"guid":"10000000-0000-0000-0000-00000000001c","path":"project://Meshes/embedded.almesh","type":"Ailu::Render::Mesh"}
+            {"guid":"10000000-0000-0000-0000-00000000001c","path":"project://Meshes/embedded.almesh","type":"Ailu::Render::Mesh"},
+            {"guid":"10000000-0000-0000-0000-00000000001d","path":"project://Textures/hud.altex","type":"Ailu::Render::Texture2D"}
         ]})");
     }
 
@@ -157,6 +161,7 @@ namespace
         entity._has_sprite_renderer_component = true;
         entity._sprite_renderer_component._sprite_guid = kSpriteGuid;
         scene._entities.emplace_back(entity);
+        scene._game_ui_asset_guid = kWidgetGuid;
         SaveDocument(root / "Assets/Scenes/main.almap", scene);
 
         MeshAssetDocument mesh;
@@ -199,6 +204,11 @@ namespace
             "_file":"build_input.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
             "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
 
+        WriteText(root / "Assets/Textures/hud.altex", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001d","_asset_type":"Ailu::Render::Texture2D","_asset_name":"hud","_dependencies":[]},
+            "_file":"hud.png","_import_setting":{"_content":"kColor","_is_srgb":true,"_generate_mipmap":true,
+            "_is_readable":false,"_max_size":"k2048x2048","_compression":"kAuto","_compression_quality":"kFast"}})");
+
         WriteText(root / "Assets/Scripts/main.alasset", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000000a","_asset_type":"Ailu::ScriptAsset","_asset_name":"main","_dependencies":[]},
             "_file":"main.lua"})");
@@ -234,7 +244,18 @@ namespace
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000017","_asset_type":"Ailu::SkeletonAsset","_asset_name":"main","_dependencies":[]},"_joints":[]})");
         WriteText(root / "Assets/Input/main.alinput", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000018","_asset_type":"Ailu::InputActionAsset","_asset_name":"main","_dependencies":[]},"_action_maps":[],"_contexts":[]})");
         WriteText(root / "Assets/Graphs/main.algraph", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000019","_asset_type":"Ailu::GraphAsset","_asset_name":"main","_dependencies":[]},"_version":1,"_schema_type":"FlowGraphSchema","_nodes":[],"_links":[],"_comments":[]})");
-        WriteText(root / "Assets/Widgets/main.alwidget", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001a","_asset_type":"Ailu::WidgetAsset","_asset_name":"main","_dependencies":[]},"_design_size":[1920,1080],"_root":null})");
+        WriteText(root / "Assets/Widgets/main.alwidget", R"({
+            "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001a","_asset_type":"Ailu::WidgetAsset","_asset_name":"main","_dependencies":[]},
+            "_design_size":[1920,1080],
+            "_root":{"_type_name":"Ailu::UI::Canvas","_name":"RootCanvas","_visibility":"kVisible",
+                "_guid":"10000000-0000-0000-0000-0000000000ff","_children":[
+                    {"_type_name":"Ailu::UI::Image","_name":"HudImage","_visibility":"kVisible",
+                     "_guid":"10000000-0000-0000-0000-0000000000fe",
+                     "_texture_guid":"10000000-0000-0000-0000-00000000001d","_children":[]},
+                    {"_type_name":"Ailu::UI::Image","_name":"Avatar","_visibility":"kVisible",
+                     "_guid":"10000000-0000-0000-0000-0000000000fd",
+                     "_texture_guid":"10000000-0000-0000-0000-00000000001d","_children":[]}
+                ]}})");
         WriteText(root / "Assets/Probes/main.alprobe", R"({"_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000001b","_asset_type":"Ailu::Render::StaticDiffuseProbeData","_asset_name":"main","_dependencies":[]},"_grid":{},"_coefficients":[],"_revision":0})");
 
         WriteText(root / "Assets/Sprites/main.alatlas", R"({
@@ -253,14 +274,16 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
     using namespace Ailu;
     Render::Mesh::ImportedMaterialInfo imported_material(0u, "EmbeddedMaterial");
     imported_material._source_id = 123u;
     Require(Render::GetImportedMaterialLocalId(imported_material) == "source:123",
             "source-based embedded material local id is stable");
-    const fs::path root = fs::temp_directory_path() / ("AiluBuildGraphSmoke_" + std::to_string(
+    const bool preserve_artifacts = argc >= 2;
+    const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
+    const fs::path root = artifact_parent / ("BuildAssetGraphSmoke_" + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root);
     CreateFixture(root);
@@ -275,9 +298,31 @@ int main()
 
     const auto first = Build::BuildAssetGraphCollector::Collect(request);
     Require(first._success, "valid graph collection");
-    Require(first._stats._asset_count == 20u, "unused asset excluded and the typed resource matrix is retained");
+    Require(first._stats._asset_count == 21u, "unused asset excluded and the typed resource matrix is retained");
     Require(first._stats._root_count == 16u, "scene and GUID additional asset roots are accepted");
     Require(first._stats._sub_asset_count == 2u, "sprite and embedded material sub-asset owners resolved");
+    const auto *widget_node = FindNode(first, kWidgetGuid);
+    Require(widget_node != nullptr, "widget asset node present");
+    bool found_widget_texture = false;
+    bool found_widget_avatar_texture = false;
+    bool found_widget_identity_reference = false;
+    for (const auto &reference : widget_node->_references)
+    {
+        if (reference._guid == Guid(kWidgetTextureGuid) &&
+            reference._origin_field == "Root/RootCanvas/HudImage._texture_guid")
+            found_widget_texture = true;
+        if (reference._guid == Guid(kWidgetTextureGuid) &&
+            reference._origin_field == "Root/RootCanvas/Avatar._texture_guid")
+            found_widget_avatar_texture = true;
+        if (reference._guid == Guid(kWidgetElementIdentityGuid))
+            found_widget_identity_reference = true;
+    }
+    Require(found_widget_texture && found_widget_avatar_texture,
+            "widget tree collects Image texture references per element with their origin path");
+    Require(!found_widget_identity_reference, "widget element identity GUIDs are not asset references");
+    Require(FindNode(first, kWidgetTextureGuid) != nullptr,
+            "scene HUD widget texture enters the package closure through the widget tree");
+    Require(widget_node->_package_required, "scene HUD widget is a runtime-required asset");
     Require(FindNode(first, kMaterialGuid) != nullptr, "material node present");
     Require(FindNode(first, kTextureGuid) != nullptr, "texture node present");
     Require(FindNode(first, kSpriteAssetGuid) != nullptr && FindNode(first, kClipGuid) != nullptr &&
@@ -400,6 +445,28 @@ int main()
     Require(found_missing_chain, "missing reference preserves a reference chain");
 
     CreateFixture(root);
+    std::string widget_with_missing_texture = ReadText(root / "Assets/Widgets/main.alwidget");
+    const size_t widget_texture_pos = widget_with_missing_texture.find(kWidgetTextureGuid);
+    Require(widget_texture_pos != std::string::npos, "widget missing texture fixture GUID");
+    widget_with_missing_texture.replace(widget_texture_pos, std::strlen(kWidgetTextureGuid),
+                                        "10000000-0000-0000-0000-0000000000aa");
+    WriteText(root / "Assets/Widgets/main.alwidget", widget_with_missing_texture);
+    const auto broken_widget = Build::BuildAssetGraphCollector::Collect(request);
+    bool found_widget_missing = false;
+    bool found_widget_origin = false;
+    for (const auto &diagnostic : broken_widget._diagnostics)
+    {
+        if (diagnostic._code != "MISSING_GUID")
+            continue;
+        found_widget_missing = true;
+        for (const auto &origin : diagnostic._reference_chain)
+            found_widget_origin = found_widget_origin || origin.find("_texture_guid") != String::npos;
+    }
+    Require(!broken_widget._success && found_widget_missing,
+            "missing WidgetAsset image texture fails collection");
+    Require(found_widget_origin, "missing widget texture diagnostic keeps its field origin");
+
+    CreateFixture(root);
     std::string legacy_scene = ReadText(root / "Assets/Scenes/main.almap");
     const size_t embedded_reference_pos = legacy_scene.find(kEmbeddedMaterialGuid);
     Require(embedded_reference_pos != std::string::npos, "legacy manifest scene reference fixture");
@@ -436,7 +503,8 @@ int main()
              diagnostic._severity == Build::EBuildDiagnosticSeverity::kError);
     Require(!legacy_strict._success && found_manifest_error, "legacy embedded material manifest fails in strict mode");
 
-    fs::remove_all(root);
+    if (!preserve_artifacts)
+        fs::remove_all(root);
     std::cout << "PASS: BuildAssetGraph CPU-only closure, diagnostics and deterministic reports\n";
     return 0;
 }

@@ -237,6 +237,8 @@ namespace Ailu
         }
         f32 Widget::ContentScale() const
         {
+            if (_is_game_ui)
+                return std::max(0.25f, _viewport_scale.x);
             return _parent != nullptr ? _parent->GetContentScale() : 1.0f;
         }
         void Widget::EnsureContentScale()
@@ -267,6 +269,93 @@ namespace Ailu
             if (_root)
                 _root->Translate(position);
             InvalidatePaint(EUIInvalidationReason::kTransform | EUIInvalidationReason::kPaint, _root.get());
+        }
+        void Widget::SetViewportTransform(Vector2f scale, Vector2f offset)
+        {
+            scale.x = std::max(0.0001f, scale.x);
+            scale.y = std::max(0.0001f, scale.y);
+            if (NearbyEqual(scale, _viewport_scale) && NearbyEqual(offset, _viewport_offset))
+                return;
+            _viewport_scale = scale;
+            _viewport_offset = offset;
+            EnsureContentScale();
+            InvalidatePaint(EUIInvalidationReason::kPaint, _root.get());
+        }
+        bool Widget::HasViewportTransform() const
+        {
+            return !NearbyEqual(_viewport_scale, Vector2f::kOne) || !NearbyEqual(_viewport_offset, Vector2f::kZero);
+        }
+        void Widget::SetInputViewport(Vector4f rect, Vector2f output_size)
+        {
+            _input_viewport_rect = rect;
+            _input_output_size = output_size;
+        }
+        Vector2f Widget::WindowToLocalPosition(Vector2f window_pos) const
+        {
+            Vector2f output_pos = window_pos;
+            if (_input_viewport_rect.z > 0.0f && _input_viewport_rect.w > 0.0f)
+            {
+                output_pos -= _input_viewport_rect.xy;
+                if (_input_output_size.x > 0.0f && _input_output_size.y > 0.0f)
+                {
+                    output_pos.x *= _input_output_size.x / _input_viewport_rect.z;
+                    output_pos.y *= _input_output_size.y / _input_viewport_rect.w;
+                }
+            }
+            Vector2f local_pos = output_pos;
+            if (_viewport_scale.x > 0.0f)
+                local_pos.x = (output_pos.x - _viewport_offset.x) / _viewport_scale.x;
+            if (_viewport_scale.y > 0.0f)
+                local_pos.y = (output_pos.y - _viewport_offset.y) / _viewport_scale.y;
+            return local_pos;
+        }
+        Vector2f Widget::LocalToWindowPosition(Vector2f local_pos) const
+        {
+            Vector2f output_pos{
+                local_pos.x * _viewport_scale.x + _viewport_offset.x,
+                local_pos.y * _viewport_scale.y + _viewport_offset.y};
+            if (_input_viewport_rect.z > 0.0f && _input_viewport_rect.w > 0.0f)
+            {
+                if (_input_output_size.x > 0.0f && _input_output_size.y > 0.0f)
+                {
+                    output_pos.x *= _input_viewport_rect.z / _input_output_size.x;
+                    output_pos.y *= _input_viewport_rect.w / _input_output_size.y;
+                }
+                output_pos += _input_viewport_rect.xy;
+            }
+            return output_pos;
+        }
+        UIElement *Widget::HitTestWindow(Vector2f window_pos) const
+        {
+            if (_root == nullptr || !IsHover(window_pos))
+                return nullptr;
+            const Vector2f local_pos = WindowToLocalPosition(window_pos);
+            const auto &children = _root->GetChildren();
+            for (auto it = children.rbegin(); it != children.rend(); ++it)
+            {
+                if (*it == nullptr)
+                    continue;
+                if (UIElement *hit = (*it)->HitTest(local_pos))
+                    return hit;
+            }
+            return nullptr;
+        }
+        void Widget::ClearHoverState()
+        {
+            if (_prev_hover_path.empty())
+                return;
+            for (auto it = _prev_hover_path.rbegin(); it != _prev_hover_path.rend(); ++it)
+            {
+                if (*it == nullptr)
+                    continue;
+                UIEvent e{};
+                e._type = UIEvent::EType::kMouseExit;
+                e._mouse_position = {-1.0f, -1.0f};
+                e._target = *it;
+                e._current_target = *it;
+                (*it)->OnEvent(e);
+            }
+            _prev_hover_path.clear();
         }
 
         bool Widget::DispatchEvent(UIEvent &e)
@@ -306,45 +395,56 @@ namespace Ailu
 
             if (event._type == UIEvent::EType::kMouseDown && IsHover(event._mouse_position))
             {
-                UI::UIManager::Get()->BringToFront(this);
+                // Game HUD/menu layering is owned by GameUIService sort keys. Reordering here would
+                // desync input priority from the game render order and steal clicks from a menu.
+                if (!IsGameUI())
+                    UI::UIManager::Get()->BringToFront(this);
             }
             UIElement *focus = UIManager::Get()->GetFocusedElement();
-            if (focus)
+            if (event._type == UIEvent::EType::kKeyDown || event._type == UIEvent::EType::kKeyUp ||
+                event._type == UIEvent::EType::kTextInput || event._type == UIEvent::EType::kNavigate ||
+                event._type == UIEvent::EType::kSubmit || event._type == UIEvent::EType::kCancel)
             {
-                if (event._type == UIEvent::EType::kKeyDown)
+                if (focus != nullptr)
                 {
                     UIEvent e(event);
-                    e._type = UIEvent::EType::kKeyDown;
-                    e._target = focus;
-                    e._key_code = event._key_code;
-                    event._is_handled = DispatchEvent(e);
-                }
-                else if (event._type == UIEvent::EType::kKeyUp)
-                {
-                    UIEvent e(event);
-                    e._type = UIEvent::EType::kKeyUp;
-                    e._target = focus;
-                    e._key_code = event._key_code;
-                    event._is_handled = DispatchEvent(e);
-                }
-                else if (event._type == UIEvent::EType::kTextInput)
-                {
-                    UIEvent e(event);
-                    e._type = UIEvent::EType::kTextInput;
                     e._target = focus;
                     event._is_handled = DispatchEvent(e);
                 }
+                return event._is_handled;
+            }
+            const Vector2f local_mouse_pos = WindowToLocalPosition(event._mouse_position);
+            Vector2f local_mouse_delta = event._mouse_delta;
+            if (HasViewportTransform() || (_input_viewport_rect.z > 0.0f && _input_viewport_rect.w > 0.0f))
+            {
+                f32 scale_x = _viewport_scale.x;
+                f32 scale_y = _viewport_scale.y;
+                if (_input_viewport_rect.z > 0.0f && _input_viewport_rect.w > 0.0f &&
+                    _input_output_size.x > 0.0f && _input_output_size.y > 0.0f)
+                {
+                    scale_x *= _input_viewport_rect.z / _input_output_size.x;
+                    scale_y *= _input_viewport_rect.w / _input_output_size.y;
+                }
+                if (scale_x > 0.0f) local_mouse_delta.x /= scale_x;
+                if (scale_y > 0.0f) local_mouse_delta.y /= scale_y;
             }
             UIElement *target = nullptr;
-            for (auto &ele: *_root)
+            if (_root != nullptr)
             {
-                target = ele->HitTest(event._mouse_position);
-                if (target)
-                    break;
+                const auto &children = _root->GetChildren();
+                for (auto it = children.rbegin(); it != children.rend(); ++it)
+                {
+                    if (*it == nullptr)
+                        continue;
+                    target = (*it)->HitTest(local_mouse_pos);
+                    if (target)
+                        break;
+                }
             }
             if (event._type == UIEvent::EType::kMouseDown)
             {
-                UIManager::Get()->SetFocus(target);
+                if (!IsGameUI() || target == nullptr || target->CanReceiveFocus())
+                    UIManager::Get()->SetFocus(target);
             }
             UIManager::Get()->_hover_target = target;
             // if (target)
@@ -373,7 +473,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseExit;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
                     e._target = _prev_hover_path[j - 1];
                     e._current_target = e._target;
                     _prev_hover_path[j - 1]->OnEvent(e);
@@ -387,7 +488,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseEnter;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
                     e._target = cur_hover_path[j];
                     e._current_target = e._target;
                     cur_hover_path[j]->OnEvent(e);
@@ -406,7 +508,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kDropFiles;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
                     e._target = target;
                     e._drop_files = event._drop_files;
                     event._is_handled = DispatchEvent(e);
@@ -416,7 +519,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseMove;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
                     if (UIManager::Get()->_capture_target)
                     {
                         e._target = UIManager::Get()->_capture_target;
@@ -432,7 +536,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseDown;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
                     e._target = target;
                     event._is_handled = DispatchEvent(e);
                     //LOG_INFO("Event stop at widget: {},event: {}", _name, e.ToString());
@@ -443,7 +548,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseUp;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
 
                     if (UIManager::Get()->_capture_target)
                     {
@@ -460,8 +566,8 @@ namespace Ailu
                             const bool same_btn = (_last_click_button == event._key_code);
                             const bool within_time = _last_click_time.time_since_epoch().count() != 0 &&
                                                      std::chrono::duration_cast<std::chrono::milliseconds>(now - _last_click_time).count() <= _double_click_time_ms;
-                            const f32 dx = event._mouse_position.x - _last_click_pos.x;
-                            const f32 dy = event._mouse_position.y - _last_click_pos.y;
+                            const f32 dx = local_mouse_pos.x - _last_click_pos.x;
+                            const f32 dy = local_mouse_pos.y - _last_click_pos.y;
                             const f32 dist2 = dx * dx + dy * dy;
                             const f32 max_dist2 = _double_click_max_dist * _double_click_max_dist;
                             const bool within_dist = dist2 <= max_dist2;
@@ -471,7 +577,8 @@ namespace Ailu
                                 // 生成双击事件（第二次点击）
                                 UIEvent dbl(event);
                                 dbl._type = UIEvent::EType::kMouseDoubleClick;
-                                dbl._mouse_position = event._mouse_position;
+                                dbl._mouse_position = local_mouse_pos;
+                                dbl._mouse_delta = local_mouse_delta;
                                 dbl._target = UIManager::Get()->_capture_target;
                                 dbl._key_code = event._key_code;
                                 event._is_handled = DispatchEvent(dbl);
@@ -484,14 +591,15 @@ namespace Ailu
                                 // 第一次点击或不满足双击条件 → 普通点击
                                 UIEvent click(event);
                                 click._type = UIEvent::EType::kMouseClick;
-                                click._mouse_position = event._mouse_position;
+                                click._mouse_position = local_mouse_pos;
+                                click._mouse_delta = local_mouse_delta;
                                 click._target = UIManager::Get()->_capture_target;
                                 click._key_code = event._key_code;
                                 event._is_handled = DispatchEvent(click);
 
                                 // 更新点击状态，等待潜在第二次点击
                                 _last_click_time = now;
-                                _last_click_pos = event._mouse_position;
+                                _last_click_pos = local_mouse_pos;
                                 _last_click_target = UIManager::Get()->_capture_target;
                                 _last_click_button = event._key_code;
                             }
@@ -505,7 +613,8 @@ namespace Ailu
                 {
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseScroll;
-                    e._mouse_position = event._mouse_position;
+                    e._mouse_position = local_mouse_pos;
+                    e._mouse_delta = local_mouse_delta;
                     e._target = target;
                     e._scroll_delta = event._scroll_delta;
                     event._is_handled = DispatchEvent(e);
@@ -520,7 +629,13 @@ namespace Ailu
         }
         bool Widget::IsHover(Vector2f pos) const
         {
-            return UIElement::IsPointInside(pos, Vector4f{_position.x, _position.y, _size.x, _size.y});
+            if (_input_viewport_rect.z > 0.0f && _input_viewport_rect.w > 0.0f &&
+                !UIElement::IsPointInside(pos, _input_viewport_rect))
+            {
+                return false;
+            }
+            const Vector2f local_pos = WindowToLocalPosition(pos);
+            return UIElement::IsPointInside(local_pos, Vector4f{_position.x, _position.y, _size.x, _size.y});
         }
         // namespace UI
     }// namespace UI

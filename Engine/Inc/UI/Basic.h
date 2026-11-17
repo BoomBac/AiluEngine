@@ -10,6 +10,7 @@ namespace Ailu
     namespace Render
     {
         class Texture;
+        class Texture2D;
         struct Font;
     }
 
@@ -366,6 +367,58 @@ namespace Ailu
         private:
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;
+        };
+
+        AENUM()
+        enum class EProgressDirection : u8
+        {
+            kLeftToRight,
+            kRightToLeft,
+            kBottomToTop,
+            kTopToBottom,
+        };
+
+        // Minimal retained-mode value bar. It paints a background and a normalized fill quad,
+        // so a value change invalidates paint only and never rebuilds the element tree.
+        ACLASS()
+        class AILU_API ProgressBar : public UIElement
+        {
+            GENERATED_BODY()
+        public:
+            ProgressBar();
+            void SetValue(f32 value);
+            f32 GetValue() const { return _value; }
+            void SetDirection(EProgressDirection direction);
+            EProgressDirection Direction() const { return _direction; }
+            void SetFillBrush(const UIBrush &brush);
+            void SetBackgroundBrush(const UIBrush &brush);
+            const UIBrush &FillBrush() const { return _fill; }
+            const UIBrush &BackgroundBrush() const { return _background; }
+            Vector2f MeasureDesiredSize() override;
+
+        private:
+            void RenderImpl(UIRenderer &r) override;
+            void PostDeserialize() override;
+            void OnPropertyChanged(const PropertyInfo &prop) override;
+            void ResolveBrushTexture(UIBrush &brush, Ref<Render::Texture2D> &texture_ref) const;
+            Vector4f ResolveFillRect() const;
+
+        public:
+            APROPERTY()
+            f32 _value = 1.0f;
+            APROPERTY()
+            EProgressDirection _direction = EProgressDirection::kLeftToRight;
+            APROPERTY()
+            UIBrush _background;
+            APROPERTY()
+            UIBrush _fill;
+            APROPERTY()
+            Vector4f _corner_radius = Vector4f::kZero;
+        private:
+            // Serialized brush GUIDs resolve through ResourceMgr; keep the runtime textures pinned
+            // for the element's lifetime so the raw pointer inside UIBrush cannot dangle.
+            Ref<Render::Texture2D> _background_texture;
+            Ref<Render::Texture2D> _fill_texture;
         };
     }// namespace UI
 }// namespace Ailu

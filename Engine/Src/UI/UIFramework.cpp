@@ -4,6 +4,7 @@
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
 #include "UI/UILayer.h"
+#include "UI/GameUI.h"
 #include "UI/Widget.h"
 #include "UI/Container.h"
 #include "UI/Basic.h"
@@ -335,6 +336,7 @@ namespace Ailu::UI
         PopupEntry entry;
         entry._widget = popup_widget;
         entry._content = root;
+        entry._previous_focus = _focus_target;
         entry._on_close = std::move(on_close);
         entry._is_modal = is_modal;
         entry._render_backdrop = render_backdrop;
@@ -443,6 +445,13 @@ namespace Ailu::UI
             entry._widget->_visibility = EVisibility::kHide;
             UnRegisterWidget(entry._widget.get());
             _pending_popup_destroy.push_back(entry._widget);
+        }
+        if (entry._previous_focus != nullptr && _focus_target == nullptr && !_is_shutting_down &&
+            !_is_force_closing_popups && entry._previous_focus->GetOwningWidget() != nullptr &&
+            entry._previous_focus->IsVisible() && entry._previous_focus->IsInteractiveEnabled() &&
+            entry._previous_focus->IsStateVisible())
+        {
+            SetFocus(entry._previous_focus);
         }
         if (entry._on_close)
             entry._on_close();
@@ -615,6 +624,13 @@ namespace Ailu::UI
             _hover_target = nullptr;
         if (_debug_highlight_target == element)
             _debug_highlight_target = nullptr;
+        if (auto *game_ui = GameUIService::Get())
+            game_ui->OnElementDestroying(element);
+        for (auto &popup : _popup_stack)
+        {
+            if (popup._previous_focus == element)
+                popup._previous_focus = nullptr;
+        }
         for (auto &w: _widgets)
         {
             std::erase(w->_prev_hover_path, element);
@@ -659,6 +675,43 @@ namespace Ailu::UI
             _interaction_zones[h._index]._rect = rect;
         }
     }
+    void UIManager::OnWindowLostFocus(Window *window)
+    {
+        if (_capture_target != nullptr)
+        {
+            Widget *owner = _capture_target->GetOwningWidget();
+            if (window == nullptr || owner == nullptr || owner->InputWindow() == window || owner->Parent() == window ||
+                owner->IsGameUI())
+            {
+                _capture_target->SetPressed(false);
+                _capture_target = nullptr;
+            }
+        }
+        if (_hover_target != nullptr)
+        {
+            Widget *owner = _hover_target->GetOwningWidget();
+            if (window == nullptr || owner == nullptr || owner->InputWindow() == window || owner->Parent() == window)
+            {
+                _hover_target->SetHovered(false);
+                _hover_target = nullptr;
+            }
+        }
+        for (auto &w : _widgets)
+        {
+            if (!w)
+                continue;
+            if (window != nullptr && w->InputWindow() != window && w->Parent() != window)
+                continue;
+            UIEvent exit_event{};
+            exit_event._type = UIEvent::EType::kMouseExitWindow;
+            exit_event._mouse_position = {-1.0f, -1.0f};
+            w->OnEvent(exit_event);
+        }
+        if (_pre_hover_widget != nullptr &&
+            (window == nullptr || _pre_hover_widget->InputWindow() == window || _pre_hover_widget->Parent() == window))
+            _pre_hover_widget = nullptr;
+    }
+
     void UIManager::ApplyFocusChange(UIElement *old_f, UIElement *new_f)
     {
         if (old_f)
@@ -696,6 +749,11 @@ namespace Ailu::UI
             _hover_target = nullptr;
         if (IsElementInWidget(_debug_highlight_target, widget))
             _debug_highlight_target = nullptr;
+        for (auto &popup : _popup_stack)
+        {
+            if (IsElementInWidget(popup._previous_focus, widget))
+                popup._previous_focus = nullptr;
+        }
 
         for (auto &w: _widgets)
         {

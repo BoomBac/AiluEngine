@@ -12,6 +12,7 @@
     "_root": {
         "_type_name": "Ailu::UI::Canvas",
         "_visibility": "kVisible",
+        "_is_hit_test_visible": true,
         "_guid": "",
         "_property_visual_override_flags": 3435973836,
         "_slot_obj": {
@@ -40,6 +41,7 @@
         "_children": [{
                 "_type_name": "Ailu::UI::ScrollView",
                 "_visibility": "kVisible",
+                "_is_hit_test_visible": true,
                 "_guid": "dec58da4-a322-447a-a709-37593847769c",
                 "_property_visual_override_flags": 0,
                 "_slot_obj": {

@@ -50,7 +50,7 @@ namespace Ailu
         kControlCount
     };
 
-    class GamepadDevice final : public InputDevice
+    class AILU_API GamepadDevice final : public InputDevice
     {
     public:
         explicit GamepadDevice(u32 player_index = 0);
@@ -63,6 +63,12 @@ namespace Ailu
 
         u32 GetPlayerIndex() const { return _player_index; }
 
+        // Deterministic input override for automated UI/gameplay harnesses.
+        void SetSimulatedEnabled(bool enabled);
+        void SetSimulatedButton(EGamepadControl control, bool pressed);
+        void SetSimulatedAxis(EGamepadControl control, f32 value);
+        void ClearSimulatedState();
+
     private:
         void BuildControlDescriptors();
         bool PollXInput();
@@ -70,12 +76,16 @@ namespace Ailu
     private:
         u32 _player_index = 0;
         bool _is_connected = false;
+        bool _use_simulated = false;
+        u32 _disconnect_probe_cooldown = 0u;
 
         // Per-frame state
         Array<bool, InputConstants::kMaxGamepadButtons> _current_buttons{};
         Array<bool, InputConstants::kMaxGamepadButtons> _previous_buttons{};
         Array<f32, InputConstants::kMaxGamepadAxes> _current_axes{};
         Array<f32, InputConstants::kMaxGamepadAxes> _previous_axes{};
+        Array<bool, InputConstants::kMaxGamepadButtons> _simulated_buttons{};
+        Array<f32, InputConstants::kMaxGamepadAxes> _simulated_axes{};
     };
 
 } // namespace Ailu

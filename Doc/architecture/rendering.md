@@ -238,6 +238,27 @@ Renderer::Render
 
 它们应视为 legacy/transitional code，除非任务明确是删除、迁移或兼容。
 
+### Game UI output composition
+
+Game HUD widgets are regular `UI::Widget` instances owned by `GameUIService`; they are marked with
+`Widget::SetGameUI(true)` and bound to a dedicated LDR sRGB `GameViewOutput` surface owned by `RenderPipeline`.
+
+Per frame, after camera rendering:
+
+1. `RenderPipeline` blits camera target 0 (display-linear presentation texture) into `GameViewOutput`.
+2. `UIRenderer::RecordGameUI` submits only game widgets into `GameViewOutput` in layer order with the
+   render-target load action set to `kLoad`. The pass uses a dedicated `GameUI` command buffer.
+3. The editor overlay pass (`UIRenderer::Record`) skips game widgets; the editor GameView displays
+   `RenderPipeline::GetGameViewTarget()`, which is `GameViewOutput` while game UI exists and camera target 0 otherwise.
+4. The packaged Player seeds its backbuffer from `GameViewOutput`, so Editor Play and Player share scene
+   encoding, HUD layering and blending semantics.
+
+The game widget pass must not run in the same command buffer that samples `GameViewOutput`, and UI record is
+executed serially whenever game UI exists (the editor normally records UI in parallel with camera rendering).
+`SceneView` continues to display raw camera target 0, so editor-only gizmos/scene views never include the HUD.
+Game UI uses a 1:1 viewport-sized layout in the first milestone; design-resolution scaling belongs to the
+UI scaler work.
+
 ## Renderer
 
 当前 `Renderer` 负责较多职责：

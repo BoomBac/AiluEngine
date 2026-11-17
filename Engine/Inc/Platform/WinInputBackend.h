@@ -37,6 +37,7 @@ namespace Ailu
         Window *_main_window = nullptr;
         u32 _keyboard_device_id = 0;
         u32 _mouse_device_id = 0;
+        u32 _gamepad_device_id = 0;
         bool _initialized = false;
     };
 

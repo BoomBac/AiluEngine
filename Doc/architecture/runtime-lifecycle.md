@@ -123,9 +123,16 @@ ResourceSystem
 ScriptSystem
 Physics3DRuntime
 SceneMgr
+GameUIService
 GraphicsContext
 audio / gizmo / UI initialization state
 ```
+
+`GameUIService` is initialized after `UIManager` and released before `UIManager::Shutdown()` so its widget
+instances unregister while the manager is still alive. Its `Tick()` runs on the main thread from
+`Application::PrepareRender()` after pre-render editor/automation hooks, before `RenderPipeline::Render()`.
+Scene-declared HUDs follow the active Play-mode runtime scene; persistent instances survive scene changes and
+are released by the service shutdown.
 
 其生命周期接口包括：
 

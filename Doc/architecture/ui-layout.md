@@ -128,6 +128,15 @@ tested. `kCollapsed` is excluded from parent layout and is also hidden. `SetVisi
 hidden-and-occupying-space behavior; use `SetVisibility(kCollapsed)` for no layout space. `SetVisible(true)` restores
 visible participation. The existing serialized `kVisible` and `kHide` values retain their numeric values.
 
+## Hit testing
+
+`UIElement::HitTest` walks children first and returns the deepest element under the point. A leaf is only returned when
+it participates in input: `_is_hit_test_visible` must be true and runtime `_state_flags` must keep
+`EUIElementState::kMouseEvents`. `_state_flags` holds transient interaction state and is not serialized, so authored
+click-through chrome uses the serialized `_is_hit_test_visible` flag (`SetHitTestVisible(false)`); it also excludes the
+whole subtree. A click-through background panel therefore cannot swallow clicks intended for sibling controls loaded
+from a WidgetAsset, and `ProgressBar` is non-hit-testable because it is a read-only display control.
+
 ## Containers and slots
 
 - `LinearBox` distributes remaining main-axis space among Fill children by nonnegative weight after fixed/auto sizes

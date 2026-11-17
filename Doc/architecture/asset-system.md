@@ -238,6 +238,15 @@ cache raw pointer forever
 
 修改 importer、shader include、material/texture、mesh dependency 等系统时，应尽量让依赖关系显式，而不是通过“全量 reload”解决。
 
+CPU-only build graph extraction also covers game UI assets:
+
+- `SceneAssetDocument._game_ui_asset_guid` is a runtime-required reference from the scene to its HUD widget asset.
+- `WidgetAsset` trees are walked as self-describing JSON. `Image._texture_guid` (and any future serialized
+  brush `_texture_guid`) becomes a runtime reference with an origin such as
+  `Root/RootCanvas/HealthBar._texture_guid`.
+- Per-element `UIElement._guid` is instance identity and must never be collected as an asset reference.
+- Missing referenced textures produce the existing `MISSING_GUID` diagnostic with the field-origin chain.
+
 ## Sub-assets
 
 ResourceMgr 支持 sub-asset register/unregister。

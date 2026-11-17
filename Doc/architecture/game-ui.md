@@ -1,0 +1,126 @@
+# Game UI runtime
+
+Game HUD/menu widgets are the same retained `Widget`/`UIElement` objects used by the Editor; they are not a second
+renderer or a world-space UI. This document describes how runtime game UI is owned, presented, driven by scripts and
+fed by input.
+
+## Ownership
+
+`GameUIService` (`Engine/Inc/UI/GameUI.h`) owns every runtime game widget instance:
+
+- `GameUIHandle { _index, _generation }` identifies a slot. Destroyed/reused slots bump the generation, so stale
+  handles fail instead of resolving to a different widget.
+- `EGameUIOwnership::kScene` instances are released when the active scene changes or shuts down.
+  `kPersistent` instances survive scene switches until explicitly destroyed.
+- A scene declares its HUD through `SceneAssetDocument._game_ui_asset_guid`; entering play mode instantiates the
+  referenced `WidgetAsset` and exposes it as the scene HUD handle (`GetSceneHudHandle`). Widget instantiation uses
+  `WidgetAsset::CreateInstance`, which clones the element tree and keeps the authored element GUIDs stable per
+  instance; instances never share element objects or the source asset.
+- `GameUIService` installs `UITheme::DefaultDark` only when no other theme is set. Packaged games therefore get
+  readable defaults, while the Editor keeps its own theme.
+
+## Presentation & scaling
+
+Game widgets are composited into `RenderPipeline::GameViewOutput` (sRGB LDR). The Editor displays that texture in
+GameView; the packaged Player presents the same surface to the window. Scene camera color remains a separate target.
+When game UI exists the UI record is serialized after scene rendering so HUD/menu ordering stays deterministic.
+
+`GameUIService::ComputeViewportTransform` maps each widget's `design_size` (or explicit `_reference_resolution`) to the
+target viewport via `EGameUIScaleMode`:
+
+- `kExpand` (default): uniformly scales by `min(view_w / design_w, view_h / design_h)` and expands layout along the
+  wider/taller axis so edge-anchored elements do not drift.
+- `kScaleWithScreenSize`: log-lerps width/height scale factors using `_match_width_or_height`.
+- `kLetterbox`: uniformly fits `design_size` centered with viewport offset and hardware scissor clipping.
+- `kConstantPixelSize`: 1:1 target pixels without scaling.
+
+The scale and offset are applied in `UIRenderer::SubmitBlock` (projection + custom scissor scaling/clipping) while layout
+and SDF radii remain in design coordinates. For game UI widgets (`Widget::IsGameUI()`), `Widget::ContentScale()` returns
+the runtime viewport scale factor instead of window DPI so text rasterization sharpens for viewport size without double
+scaling on high-DPI displays.
+
+## Input routing & navigation
+
+`Widget` keeps two window pointers: `_parent` (the window used for editor content scale) and `_input_window` (the
+window used only for event routing). `Widget::InputWindow()` prefers `_input_window` and falls back to `_parent`.
+`GameUIService` binds `_input_window` directly in Player (`IsPresentingToWindow()`); in the Editor, `GameView` reports
+its host window, `ContentWidget()`, arranged `_source` image rectangle, active flag and Dock focus state through
+`GameUIService::SetEditorGameViewHost`. `Widget::SetInputViewport` + `WindowToLocalPosition` / `LocalToWindowPosition`
+map Editor sub-rectangle or letterboxed Player coordinates cleanly back to design layout coordinates.
+
+`UILayer` filters widgets by `InputWindow() == event._window` and routes Editor `GameView` hits through
+`GameUIService::HandleMouseEvent` only inside the host sub-rectangle while `GameView` is active and not occluded by
+higher Editor panels. Non-blocking HUD instances (`kHud` default) consume pointer events only when hitting interactive
+controls (`Button`, `Slider`, `CheckBox`, `InputBlock`, `Dropdown`, scrolling lists/pickers, selectable text, or
+subscribed mouse handlers); decorative or empty regions pass pointer events through to gameplay (`InputRouteState`).
+
+Blocking instances (`kScreen` and `kPopup` default `EGameUIInputMode::kBlocking`) push the high-priority
+`__GameUI_Blocking` `InputContext` (`BlocksLowerContexts=true`, `IsUIContext=true`), consuming keyboard/gamepad
+channels and resetting blocked lower-priority `InputAction` bindings to neutral without clearing active gameplay
+contexts. Closing blocking widgets or losing window focus restores prior contexts and reliably clears `UIManager`
+mouse capture.
+
+`UIElement` supports focusability (`SetFocusable`, `CanReceiveFocus` checking visibility/enabled ancestors), separate
+`Focused` vs `Hovered` visual state (`UIManager::IsFocusVisible()`), and `OnNavigate` / `OnSubmit` / `OnCancel` events.
+Each `GameUIService` widget owns an independent Focus Scope, and `UIManager` popups save/restore `_previous_focus` on
+close. `GameUIService` handles keyboard navigation (`Tab`/`Shift+Tab`, arrow keys, `Enter`/`Space`, `Esc`) and drives
+gamepad `InputAction` navigation (`UI_Navigate`/`UI_NavigateDpad`/`UI_NavigateStick` with hold-repeat, `UI_Submit`,
+`UI_Cancel`) via `GamepadDevice` (XInput plus deterministic test simulation hooks).
+
+## Element handles and control API
+
+`GameUIElementHandle { GameUIHandle _widget, Guid _element }` is the stable element reference. Every operation
+resolves the widget by generation and the element by its authored GUID, so stale handles fail with a deterministic
+`false`/empty result instead of touching freed objects.
+
+C++ control surface (`GameUIService`):
+
+| Purpose | API |
+| --- | --- |
+| Lookup | `FindElement`, `FindElementByName` (ambiguity reported), `FindElementHandle`, `FindElementHandleByName` |
+| Text | `SetText`, `GetText` (Text and Button labels) |
+| Image | `SetImageTexture` (ResourceMgr-resolved, service-pinned texture) |
+| Progress | `SetProgress`, `GetProgress` (normalized `[0,1]`) |
+| Visibility | `SetElementVisible`, `IsElementVisible`, `ShowWidget`, `IsWidgetVisible` |
+| Lifetime | `DestroyWidget`, `DestroySceneWidgets` |
+| Events | `GetButtonClickView(GameUIElementHandle)` |
+
+`UI::ProgressBar` is a minimal retained control: `SetValue` clamps to `[0,1]`, normalizes non-finite values to zero,
+supports four fill directions and background/fill `UIBrush` values, and calls only `InvalidatePaint()` on value change.
+It is non-hit-testable by default. Brush GUIDs are resolved through `ResourceMgr` and pinned by the element.
+
+## Button events and script subscriptions
+
+`GameUIService::BindButtonChannels` creates an instance-owned `Delegate<>` for every `Button::OnMouseClick`. Scripts and
+native callers subscribe through `GetButtonClickView`. `Delegate::EventView` holds a weak reference to delegate state,
+so it remains safe to unsubscribe after the widget is destroyed; the stale view becomes a no-op and cannot alias a
+channel created when the instance slot is reused. The active instance owns channel state, with a temporary strong
+reference retained during dispatch so a callback may destroy its own widget safely.
+
+Lua (`Engine/Inc/Framework/Script/ScriptUI.h`, global table `ui`) wraps the C++ API with small value types and GUID-
+backed handles; it never exposes `UIElement*` or `Widget*` to Lua:
+
+| Lua | Meaning |
+| --- | --- |
+| `ui.create_widget(asset_path)` -> `hud` | instantiate a WidgetAsset as a scene-owned widget |
+| `ui.get_scene_hud()` -> `hud` | handle for the scene-declared HUD, invalid before it exists |
+| `hud:is_valid()`, `hud:show(bool)`, `hud:is_visible()`, `hud:destroy()` | widget lifetime/visibility |
+| `hud:find_text/image/progress_bar/button(name)` | typed element handle; invalid on missing/wrong type |
+| `text:set_text/get_text/set_visible/is_visible`, `image:set_texture/set_visible/is_visible` | data updates |
+| `bar:set_value/get_value/set_visible/is_visible` | progress updates |
+| `button:set_text/get_text/set_visible/is_visible`, `button:on_click(fn)`, `button:off(token)` | button events |
+
+`on_click` returns a subscription token. Subscriptions are owned by the invoking `ScriptSystem` instance: scene
+unload, component destroy and script reload all clear them before the Lua table is discarded. Callback guards also
+recheck that the instance still exists, is enabled and not faulted. Because `on_reload` replaces `on_create` on a
+reload rebuild, scripts that define `on_reload` initialize their own state there before binding UI elements.
+
+## Validation
+
+- `Test/GameUIRuntimeSmoke.cpp` covers element handles, instance isolation, scene ownership, serialized hit-test
+  flags, click routing, ProgressBar repaint counts, Lua data API, Lua click subscriptions and script hot reload.
+- `Test/GameUIInputScalingSmoke.cpp` covers the resolution matrix (`1280x720` to `3440x1440` and `800x600`), scaler
+  presets, DPI invariance (`1.0`/`1.5`/`2.0`), Editor GameView sub-rect routing/pass-through, blocking input context
+  shielding, mouse capture cancellation, keyboard navigation, UIManager popup focus restoration, and simulated
+  `GamepadDevice` action navigation.
+- Editor Play Mode and isolated Player acceptance runs verify scaled HUD layout and Dock/SceneView isolation.

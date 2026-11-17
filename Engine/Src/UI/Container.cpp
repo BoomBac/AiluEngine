@@ -88,7 +88,7 @@ namespace Ailu
 
         UIElement *Canvas::HitTest(Vector2f pos)
         {
-            if (!IsVisible())
+            if (!IsVisible() || !_is_hit_test_visible)
                 return nullptr;
             Vector2f lpos = TransformCoord(_inv_matrix, {pos, 0.0f}).xy;
             if (!IsPointInside(lpos))
@@ -99,7 +99,7 @@ namespace Ailu
                 if (auto *hit = (*it)->HitTest(pos))
                     return hit;
             }
-            return this;
+            return WantsMouseEvents() ? this : nullptr;
         }
 
         void Canvas::MeasureAndArrange(f32 dt)
@@ -1195,6 +1195,7 @@ namespace Ailu
         }
         Dropdown::Dropdown(const Vector<String> &items) : UIElement("Dropdown")
         {
+            SetFocusable(true);
             CreateContent();
             _items = items;
             OnMouseClick() += [this](UIEvent &e)

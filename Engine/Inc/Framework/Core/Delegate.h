@@ -7,6 +7,7 @@
 #include <vector>
 #include <algorithm>
 #include <mutex>
+#include <memory>
 
 namespace Ailu
 {
@@ -18,25 +19,25 @@ namespace Ailu
         using Handle = u32;
         static constexpr Handle kInvalidHandle = 0u;
 
-        Delegate() = default;
-
-        Delegate(Delegate&& other) noexcept
+    private:
+        struct State
         {
-            std::lock_guard<std::mutex> lock(other._mutex);
-            _handlers = std::move(other._handlers);
-            _next_id = other._next_id;
-            other._next_id = 1u;
-        }
+            Vector<std::pair<Handle, HandlerType>> _handlers;
+            Handle _next_id = 1u;
+            mutable std::mutex _mutex;
+        };
+
+    public:
+        Delegate() : _state(std::make_shared<State>()) {}
+
+        Delegate(Delegate&& other) noexcept : _state(std::move(other._state)) {}
 
         Delegate& operator=(Delegate&& other) noexcept
         {
             if (this == &other)
                 return *this;
 
-            std::scoped_lock lock(_mutex, other._mutex);
-            _handlers = std::move(other._handlers);
-            _next_id = other._next_id;
-            other._next_id = 1u;
+            _state = std::move(other._state);
             return *this;
         }
 
@@ -46,26 +47,43 @@ namespace Ailu
             EventView() = default;
             Handle Subscribe(HandlerType&& handler)
             {
-                return _delegate != nullptr ? _delegate->Subscribe(std::move(handler)) : kInvalidHandle;
+                const std::shared_ptr<State> state = _state.lock();
+                return state != nullptr ? Delegate::Subscribe(state, std::move(handler)) : kInvalidHandle;
             }
-            void Unsubscribe(Handle id) { if (_delegate != nullptr) _delegate->Unsubscribe(id); }
+            void Unsubscribe(Handle id)
+            {
+                const std::shared_ptr<State> state = _state.lock();
+                if (state != nullptr)
+                    Delegate::Unsubscribe(state, id);
+            }
             Handle operator+=(HandlerType&& handler) { return Subscribe(std::move(handler)); }
             void operator-=(Handle id) { Unsubscribe(id); }
 
         private:
             friend class Delegate;
-            explicit EventView(Delegate* d) : _delegate(d) {}
-            Delegate* _delegate = nullptr;
+            explicit EventView(const std::shared_ptr<State> &state) : _state(state) {}
+            std::weak_ptr<State> _state;
         };
 
-        EventView GetEventView() { return EventView(this); }
+        EventView GetEventView() { return EventView(_state); }
+        [[nodiscard]] bool HasSubscribers() const
+        {
+            const std::shared_ptr<State> state = _state;
+            if (state == nullptr)
+                return false;
+            std::lock_guard<std::mutex> lock(state->_mutex);
+            return !state->_handlers.empty();
+        }
 
         void Invoke(Args... args)
         {
+            const std::shared_ptr<State> state = _state;
+            if (state == nullptr)
+                return;
             Vector<std::pair<Handle, HandlerType>> handlers_copy;
             {
-                std::lock_guard<std::mutex> lock(_mutex);
-                handlers_copy = _handlers;
+                std::lock_guard<std::mutex> lock(state->_mutex);
+                handlers_copy = state->_handlers;
             }
 
             for (auto& [id, handler] : handlers_copy)
@@ -73,25 +91,23 @@ namespace Ailu
         }
 
     private:
-        Handle Subscribe(HandlerType&& handler)
+        static Handle Subscribe(const std::shared_ptr<State> &state, HandlerType&& handler)
         {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _handlers.emplace_back(_next_id, std::move(handler));
-            return _next_id++;
+            std::lock_guard<std::mutex> lock(state->_mutex);
+            state->_handlers.emplace_back(state->_next_id, std::move(handler));
+            return state->_next_id++;
         }
 
-        void Unsubscribe(Handle id)
+        static void Unsubscribe(const std::shared_ptr<State> &state, Handle id)
         {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _handlers.erase(std::remove_if(_handlers.begin(), _handlers.end(),
+            std::lock_guard<std::mutex> lock(state->_mutex);
+            state->_handlers.erase(std::remove_if(state->_handlers.begin(), state->_handlers.end(),
                                         [id](const auto& pair) { return pair.first == id; }),
-                            _handlers.end());
+                            state->_handlers.end());
         }
 
     private:
-        Vector<std::pair<Handle, HandlerType>> _handlers;
-        Handle _next_id = 1u;
-        std::mutex _mutex;
+        std::shared_ptr<State> _state;
     };
 
     template<typename Key, typename... Args>
@@ -131,6 +147,11 @@ namespace Ailu
         };
 
         EventView GetEventView() { return EventView(this); }
+        [[nodiscard]] bool HasSubscribers() const
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            return !_handlers.empty();
+        }
 
         void Invoke(const Key &key, Args... args)
         {

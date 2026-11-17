@@ -78,11 +78,14 @@ namespace
 
 }
 
-int main()
+int main(int argc, char **argv)
 {
-    const fs::path root = fs::temp_directory_path() /
-        ("AiluCookPipelineSmoke_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::remove_all(root);
+    const bool preserve_artifacts = argc >= 2;
+    const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
+    const fs::path root = artifact_parent /
+        ("CookPipelineSmoke_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (!preserve_artifacts)
+        fs::remove_all(root);
     WriteText(root / "Assets/Scenes/main.almap", "scene-v1\n");
     WriteText(root / "Assets/Scenes/main.bin", "sidecar-v1\n");
     WriteTextureFixture(root / "Assets/Textures/cooked.tga");
@@ -225,7 +228,8 @@ int main()
     Require(scene_record != fourth._records.end() && scene_record->_reason == Ailu::Build::ECookReason::kPayloadMissing,
             "changed source creates a new cache key");
 
-    fs::remove_all(root);
+    if (!preserve_artifacts)
+        fs::remove_all(root);
     std::cout << "PASS: CookPipeline key, atomic cache and hit/miss reason smoke\n";
     return 0;
 }

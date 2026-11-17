@@ -15,6 +15,7 @@ namespace Ailu
     {
         class Button;
         class CheckBox;
+        class Dropdown;
         class HorizontalBox;
         class InputBlock;
         class Text;
@@ -63,6 +64,11 @@ namespace Ailu
             void RefreshDirtyState();
             void RefreshWorkingState();
             void RebuildPreview();
+            void ApplyPreviewMockData();
+            Vector<String> ValidateWorkingAsset() const;
+            Vector2f PreviewLayoutSize() const;
+            Vector2f PreviewDisplaySize() const;
+            Vector2f PreviewScale() const;
             void DestroyPreview();
             void FitDesigner();
             void SetPreviewMode(bool is_preview);
@@ -134,13 +140,18 @@ namespace Ailu
             UI::Button *_redo_button = nullptr;
             UI::Button *_design_mode_button = nullptr;
             UI::Button *_preview_mode_button = nullptr;
+            UI::Button *_mock_data_button = nullptr;
             UI::Button *_fit_button = nullptr;
             UI::CheckBox *_grid_checkbox = nullptr;
+            UI::Dropdown *_viewport_dropdown = nullptr;
             WidgetDesignerPreview *_designer_preview = nullptr;
             UI::UIElement *_selected_element = nullptr;
             Guid _selected_guid = Guid::EmptyGuid();
             UI::UIElement *_hovered_element = nullptr;
             bool _is_preview_mode = false;
+            bool _mock_data_enabled = false;
+            Vector2f _preview_viewport_size = {1920.0f, 1080.0f};
+            String _validation_summary;
             bool _preview_rebuild_pending = false;
             bool _show_designer_grid = true;
             bool _designer_needs_fit = true;

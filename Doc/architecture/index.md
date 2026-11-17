@@ -26,6 +26,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Reflection/codegen | `reflection-codegen.md` | `AiluHeadTool`, reflection macros, generated files |
 | Editor/runtime boundary | `editor-runtime-boundary.md` | `EditorApp`, Editor modules, Engine public APIs |
 | UI layout | `ui-layout.md` | `UIElement`, `UISlot`, UI containers, `Widget` |
+| Game UI runtime | `game-ui.md` | `GameUIService`, `GameUIHandle`, `WidgetAsset` instances, Lua `ui` API |
 | Editor UI design language | [ui-design-system.md](ui-design-system.md) | B1 Light/Dark 设计契约、主题语义、控件规格与生成规则 |
 
 ## High-level dependency direction

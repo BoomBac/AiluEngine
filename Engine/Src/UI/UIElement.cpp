@@ -340,9 +340,17 @@ namespace Ailu
         }
         void UIElement::OnEvent(UIEvent &e)
         {
-            if (!_is_visible || !IsInteractiveEnabled() || !IsStateVisible() || !WantsMouseEvents())
+            if (!_is_visible || !IsInteractiveEnabled() || !IsStateVisible())
                 return;// 不可交互控件直接忽略
             if (e._is_handled)
+                return;
+            const bool is_non_mouse_event = e._type == UIEvent::EType::kKeyDown ||
+                                            e._type == UIEvent::EType::kKeyUp ||
+                                            e._type == UIEvent::EType::kTextInput ||
+                                            e._type == UIEvent::EType::kNavigate ||
+                                            e._type == UIEvent::EType::kSubmit ||
+                                            e._type == UIEvent::EType::kCancel;
+            if (!is_non_mouse_event && !WantsMouseEvents())
                 return;
             switch (e._type)
             {
@@ -393,7 +401,16 @@ namespace Ailu
                     _eventmap[UIEvent::EType::kMouseScroll].Invoke(e);
                     break;
                 case UIEvent::EType::kDropFiles:
-                        _eventmap[UIEvent::EType::kDropFiles].Invoke(e);
+                    _eventmap[UIEvent::EType::kDropFiles].Invoke(e);
+                    break;
+                case UIEvent::EType::kNavigate:
+                    _eventmap[UIEvent::EType::kNavigate].Invoke(e);
+                    break;
+                case UIEvent::EType::kSubmit:
+                    _eventmap[UIEvent::EType::kSubmit].Invoke(e);
+                    break;
+                case UIEvent::EType::kCancel:
+                    _eventmap[UIEvent::EType::kCancel].Invoke(e);
                     break;
                 default:
                 {
@@ -451,6 +468,47 @@ namespace Ailu
         ElementEvent::EventView UIElement::OnMouseClick()
         {
             return _eventmap[UIEvent::EType::kMouseClick].GetEventView();
+        }
+        ElementEvent::EventView UIElement::OnNavigate()
+        {
+            return _eventmap[UIEvent::EType::kNavigate].GetEventView();
+        }
+        ElementEvent::EventView UIElement::OnSubmit()
+        {
+            return _eventmap[UIEvent::EType::kSubmit].GetEventView();
+        }
+        ElementEvent::EventView UIElement::OnCancel()
+        {
+            return _eventmap[UIEvent::EType::kCancel].GetEventView();
+        }
+        bool UIElement::HasMouseEventListeners() const
+        {
+            static constexpr UIEvent::EType kMouseTypes[] = {
+                UIEvent::EType::kMouseDown,
+                UIEvent::EType::kMouseUp,
+                UIEvent::EType::kMouseClick,
+                UIEvent::EType::kMouseDoubleClick,
+                UIEvent::EType::kMouseScroll,
+                UIEvent::EType::kMouseMove,
+                UIEvent::EType::kDropFiles};
+            for (const UIEvent::EType type : kMouseTypes)
+            {
+                const auto it = _eventmap.find(type);
+                if (it != _eventmap.end() && it->second.HasSubscribers())
+                    return true;
+            }
+            return false;
+        }
+        bool UIElement::CanReceiveFocus() const
+        {
+            if (!_is_focusable || !IsInteractiveEnabled() || !IsStateVisible())
+                return false;
+            for (const UIElement *node = this; node != nullptr; node = node->GetParent())
+            {
+                if (!node->_is_visible || node->_visibility != EVisibility::kVisible)
+                    return false;
+            }
+            return true;
         }
         void UIElement::Arrange(f32 x, f32 y, f32 width, f32 height)
         {
@@ -718,7 +776,7 @@ namespace Ailu
 
         UIElement *UIElement::HitTest(Vector2f pos)
         {
-            if (!_is_visible)
+            if (!_is_visible || !_is_hit_test_visible)
                 return nullptr;
 
             Vector2f lpos = TransformCoord(_inv_matrix, {pos, 0.0f}).xy;
@@ -729,7 +787,8 @@ namespace Ailu
                 if (auto *hit = child->HitTest(pos))
                     return hit;
 
-            return this;
+            // Non-interactive backgrounds must not swallow clicks intended for later siblings.
+            return WantsMouseEvents() ? this : nullptr;
         }
         void UIElement::RequestFocus()
         {

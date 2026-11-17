@@ -121,6 +121,7 @@ namespace Ailu
             _name = "button";
             _text = nullptr;
             _icon = nullptr;
+            SetFocusable(true);
             _on_child_add += [this](UIElement *child)
             {
                 if (auto *text_child = dynamic_cast<Text *>(child); text_child != nullptr)
@@ -134,6 +135,16 @@ namespace Ailu
                     _text = nullptr;
                 if (child == _icon)
                     _icon = nullptr;
+            };
+            OnSubmit() += [this](UIEvent &e)
+            {
+                UIEvent click{};
+                click._type = UIEvent::EType::kMouseClick;
+                click._target = this;
+                click._current_target = this;
+                click._key_code = EKey::kRETURN;
+                OnEvent(click);
+                e._is_handled = true;
             };
             if (!text.empty())
                 SetText(text);
@@ -163,7 +174,7 @@ namespace Ailu
 
         UIElement *Button::HitTest(Vector2f pos)
         {
-            if (!IsVisible())
+            if (!IsVisible() || !_is_hit_test_visible)
                 return nullptr;
             Vector2f local_pos = TransformCoord(_inv_matrix, Vector3f{pos, 0.0f}).xy;
             return IsPointInside(local_pos) ? this : nullptr;
@@ -265,6 +276,13 @@ namespace Ailu
                     _text->_color = visual->_content_color;
                 }
                 r.DrawVisual(_arrange_rect, _matrix, *visual, this);
+                if (IsFocused() && !IsPressed() && UIManager::Get() != nullptr && UIManager::Get()->IsFocusVisible())
+                {
+                    const Color focus_color = _resolved_style._focused._border_color.a > 0.0f
+                                                  ? _resolved_style._focused._border_color
+                                                  : Color(0.18f, 0.52f, 0.86f, 1.0f);
+                    r.DrawBorder(_arrange_rect, _matrix, Vector4f(2.0f), visual->_corner_radius, focus_color);
+                }
             }
             for (auto& c: _children)
                 c->Render(r);
@@ -684,6 +702,9 @@ namespace Ailu
         {
             UIElement::PostDeserialize();
             _style_override.SetFontSize(_font_size);
+            // Reflection writes _text directly, so a layout built by the default constructor
+            // (whose placeholder text differs) must be rebuilt before the first paint.
+            MarkTextLayoutDirty();
             UpdateTextLayout();
         }
         void Text::OnPropertyChanged(const PropertyInfo &prop)
@@ -753,7 +774,18 @@ namespace Ailu
         }
         Slider::Slider(const String &name) : UIElement(name)
         {
-
+            SetFocusable(true);
+            OnNavigate() += [this](UIEvent &e)
+            {
+                if (e._nav_direction == EUINavigation::kLeft || e._nav_direction == EUINavigation::kRight)
+                {
+                    const f32 span = _range.y - _range.x;
+                    const f32 step = (std::isfinite(span) && span > 0.0f) ? span * 0.05f : 0.05f;
+                    const f32 delta = e._nav_direction == EUINavigation::kRight ? step : -step;
+                    SetValue(_value + delta, true);
+                    e._is_handled = true;
+                }
+            };
         }
 
         Slider::Slider(f32 min, f32 max, f32 value) : Slider()
@@ -807,7 +839,7 @@ namespace Ailu
         }
         UIElement *Slider::HitTest(Vector2f pos) 
         {
-            if (!IsVisible())
+            if (!IsVisible() || !_is_hit_test_visible)
                 return nullptr;
             Vector2f lpos = TransformCoord(_inv_matrix,Vector3f{pos,0.0f}).xy;
             Vector4f track_hit_rect = _bar_rect;
@@ -832,6 +864,13 @@ namespace Ailu
                 thumb = &_resolved_style._thumb_hovered;
             Vector4f thumb_corner = Vector4f(_resolved_style._thumb_corner_radius);
             r.DrawQuad(_dot_rect, _matrix, *thumb, thumb_corner);
+            if (IsFocused() && UIManager::Get() != nullptr && UIManager::Get()->IsFocusVisible())
+            {
+                const Color focus_color = _resolved_style._focused._border_color.a > 0.0f
+                                              ? _resolved_style._focused._border_color
+                                              : Color(0.18f, 0.52f, 0.86f, 1.0f);
+                r.DrawBorder(_arrange_rect, _matrix, Vector4f(2.0f), Vector4f(3.0f), focus_color);
+            }
         }
         Vector2f Slider::MeasureDesiredSize()
         {
@@ -900,9 +939,15 @@ namespace Ailu
 #pragma region CheckBox
         CheckBox::CheckBox() : UIElement("CheckBox")
         {
+            SetFocusable(true);
             OnMouseClick() += [this](UIEvent &e)
             {
                 SetChecked(_is_mixed || !_is_checked);
+            };
+            OnSubmit() += [this](UIEvent &e)
+            {
+                SetChecked(_is_mixed || !_is_checked);
+                e._is_handled = true;
             };
         }
 
@@ -961,6 +1006,13 @@ namespace Ailu
                 mark._type = EUIBrushType::kColor;
                 mark._tint = _resolved_style._mark_color;
                 r.DrawQuad(fill_rect, _matrix, mark);
+            }
+            if (IsFocused() && UIManager::Get() != nullptr && UIManager::Get()->IsFocusVisible())
+            {
+                const Color focus_color = _resolved_style._focused._border_color.a > 0.0f
+                                              ? _resolved_style._focused._border_color
+                                              : Color(0.18f, 0.52f, 0.86f, 1.0f);
+                r.DrawBorder(_arrange_rect, _matrix, Vector4f(2.0f), Vector4f(3.0f), focus_color);
             }
         }
         Vector2f CheckBox::MeasureDesiredSize()
@@ -1222,6 +1274,7 @@ namespace Ailu
 #pragma region InputBlock
         InputBlock::InputBlock(const String &content) : UIElement("InputBlock")
         {
+            SetFocusable(true);
             _is_selecting = false;
             _on_focus_gained += [this]()
             {
@@ -1373,11 +1426,18 @@ namespace Ailu
                     Application::Get().SetCursor(ECursorType::kArrow);
                     InvalidatePaint();
                 }
-                else if (e._key_code == EKey::kUP || e._key_code == EKey::kDOWN || e._key_code == EKey::kTAB)
+                else if (e._key_code == EKey::kUP || e._key_code == EKey::kDOWN || e._key_code == EKey::kTAB || e._key_code == EKey::kESCAPE)
                 {
                     return;
                 }
+                else
+                {
+                    if (_is_editing && e._key_code == EKey::kSPACE)
+                        e._is_handled = true;
+                    return;
+                }
 
+                e._is_handled = true;
                 _cursor_pos = ClampUtf8Boundary(_content, _cursor_pos);
                 KeepCursorVisible();
             };
@@ -1916,6 +1976,141 @@ namespace Ailu
             UIElement::OnPropertyChanged(prop);
             if (prop.Name() == "_texture_guid")
                 PostDeserialize();
+        }
+#pragma endregion
+
+#pragma region ProgressBar
+        ProgressBar::ProgressBar() : UIElement("ProgressBar")
+        {
+            // Read-only display control: it must not steal clicks from sibling HUD controls.
+            _is_hit_test_visible = false;
+            _background._type = EUIBrushType::kColor;
+            _background._tint = Color(0.10f, 0.11f, 0.13f, 1.0f);
+            _fill._type = EUIBrushType::kColor;
+            _fill._tint = Color(0.18f, 0.52f, 0.86f, 1.0f);
+        }
+
+        void ProgressBar::SetValue(f32 value)
+        {
+            const f32 normalized = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+            if (NearbyEqual(_value, normalized))
+                return;
+            _value = normalized;
+            // Value changes only affect the fill quad; do not force a layout or tree rebuild.
+            InvalidatePaint();
+        }
+
+        void ProgressBar::SetDirection(EProgressDirection direction)
+        {
+            if (_direction == direction)
+                return;
+            _direction = direction;
+            InvalidatePaint();
+        }
+
+        void ProgressBar::SetFillBrush(const UIBrush &brush)
+        {
+            _fill = brush;
+            ResolveBrushTexture(_fill, _fill_texture);
+            InvalidatePaint();
+        }
+
+        void ProgressBar::SetBackgroundBrush(const UIBrush &brush)
+        {
+            _background = brush;
+            ResolveBrushTexture(_background, _background_texture);
+            InvalidatePaint();
+        }
+
+        void ProgressBar::ResolveBrushTexture(UIBrush &brush, Ref<Render::Texture2D> &texture_ref) const
+        {
+            texture_ref.reset();
+            brush._texture = nullptr;
+            if (brush._type == EUIBrushType::kColor || brush._type == EUIBrushType::kNone || brush._texture_guid.empty())
+                return;
+            texture_ref = ResourceMgr::Get().Load<Render::Texture2D>(Guid(brush._texture_guid));
+            if (texture_ref == nullptr)
+            {
+                LOG_ERROR("ProgressBar '{}' brush texture asset '{}' failed to load", Name(), brush._texture_guid);
+                return;
+            }
+            brush._texture = texture_ref.get();
+        }
+
+        void ProgressBar::PostDeserialize()
+        {
+            UIElement::PostDeserialize();
+            if (!std::isfinite(_value))
+                _value = 0.0f;
+            _value = std::clamp(_value, 0.0f, 1.0f);
+            ResolveBrushTexture(_background, _background_texture);
+            ResolveBrushTexture(_fill, _fill_texture);
+        }
+
+        void ProgressBar::OnPropertyChanged(const PropertyInfo &prop)
+        {
+            UIElement::OnPropertyChanged(prop);
+            const String &name = prop.Name();
+            if (name == "_value")
+            {
+                if (!std::isfinite(_value))
+                    _value = 0.0f;
+                _value = std::clamp(_value, 0.0f, 1.0f);
+                InvalidatePaint();
+            }
+            else if (name == "_direction" || name == "_corner_radius")
+            {
+                InvalidatePaint();
+            }
+            else if (name == "_background" || name == "_fill")
+            {
+                PostDeserialize();
+                InvalidatePaint();
+            }
+        }
+
+        Vector4f ProgressBar::ResolveFillRect() const
+        {
+            const f32 clamped_value = std::isfinite(_value) ? std::clamp(_value, 0.0f, 1.0f) : 0.0f;
+            Vector4f rect = _content_rect;
+            switch (_direction)
+            {
+                case EProgressDirection::kRightToLeft:
+                    rect.x += rect.z * (1.0f - clamped_value);
+                    rect.z *= clamped_value;
+                    break;
+                case EProgressDirection::kBottomToTop:
+                    rect.y += rect.w * (1.0f - clamped_value);
+                    rect.w *= clamped_value;
+                    break;
+                case EProgressDirection::kTopToBottom:
+                    rect.w *= clamped_value;
+                    break;
+                case EProgressDirection::kLeftToRight:
+                default:
+                    rect.z *= clamped_value;
+                    break;
+            }
+            return rect;
+        }
+
+        void ProgressBar::RenderImpl(UIRenderer &r)
+        {
+            if (_background._type != EUIBrushType::kNone && _background._tint.a > 0.0f)
+                r.DrawQuad(_content_rect, _matrix, _background, _corner_radius);
+            if (_value <= 0.0f || _fill._type == EUIBrushType::kNone || _fill._tint.a <= 0.0f)
+                return;
+            r.DrawQuad(ResolveFillRect(), _matrix, _fill, _corner_radius);
+        }
+
+        Vector2f ProgressBar::MeasureDesiredSize()
+        {
+            Vector2f size{120.0f, 14.0f};
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                size.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                size.y = GetSlot()->_size.y;
+            return size;
         }
 #pragma endregion
     }// namespace UI

@@ -11,8 +11,10 @@ namespace Ailu
     {
         class Button;
         class Dropdown;
-            class InputBlock;
+        class InputBlock;
+        class ObjectAssetDropdown;
         class Text;
+        class VerticalBox;
     }
 
     namespace Editor
@@ -30,6 +32,8 @@ namespace Ailu
         private:
             void BuildUI();
             void RefreshProfiles();
+            void RefreshAdditionalAssets();
+            bool SaveAdditionalAssets(String &error);
             void StartBuild(bool run_after_build);
             void CancelBuild();
             void BrowseOutputDirectory();
@@ -41,6 +45,8 @@ namespace Ailu
             void SetStatus(const String &status);
 
             UI::Dropdown *_profile_dropdown = nullptr;
+            UI::ObjectAssetDropdown *_widget_asset_dropdown = nullptr;
+            UI::VerticalBox *_additional_assets_list = nullptr;
             UI::InputBlock *_output_input = nullptr;
             UI::Text *_target_text = nullptr;
             UI::Text *_summary_text = nullptr;
@@ -51,6 +57,7 @@ namespace Ailu
             UI::Button *_open_folder_button = nullptr;
             UI::Button *_browse_output_button = nullptr;
             Vector<String> _profile_names;
+            Vector<String> _additional_assets;
             u64 _build_task_id = 0u;
             u64 _last_transcript_line_id = 0u;
             u64 _last_task_revision = 0u;

@@ -7,6 +7,7 @@
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
 #include "Assets/PrefabAsset.h"
+#include "Assets/WidgetAsset.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -17,6 +18,7 @@
 #include "UI/TreeView.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/ObjectAssetDropdown.h"
 #include "UI/UIFramework.h"
 #include "UI/Style/UITheme.h"
 #include "Ext/imgui/imgui.h"
@@ -29,6 +31,41 @@ namespace Ailu
         using namespace UI;
         using SceneManagement::SceneMgr;
         using SceneManagement::Scene;
+
+        namespace
+        {
+            class SetSceneHudAssetCommand final : public ICommand
+            {
+            public:
+                SetSceneHudAssetCommand(Scene *scene, Guid asset_guid)
+                    : _lifetime(scene != nullptr ? scene->LifetimeReference() : std::weak_ptr<SceneManagement::SceneLifetimeReference>{}),
+                      _scene(scene), _before(scene != nullptr ? scene->GameUIAssetGuid() : Guid::EmptyGuid()),
+                      _after(std::move(asset_guid))
+                {
+                }
+
+                void Execute() override { Apply(_after); }
+                void Undo() override { Apply(_before); }
+                const String &ToString() const override { return s_name; }
+
+            private:
+                void Apply(const Guid &asset_guid)
+                {
+                    const auto lifetime = _lifetime.lock();
+                    Scene *scene = lifetime != nullptr && lifetime->_scene == _scene ? _scene : nullptr;
+                    if (scene == nullptr || scene->GameUIAssetGuid() == asset_guid)
+                        return;
+                    scene->SetGameUIAssetGuid(asset_guid);
+                    scene->MarkEdited();
+                }
+
+                inline static const String s_name = "Set Scene HUD Asset";
+                std::weak_ptr<SceneManagement::SceneLifetimeReference> _lifetime;
+                Scene *_scene = nullptr;
+                Guid _before = Guid::EmptyGuid();
+                Guid _after = Guid::EmptyGuid();
+            };
+        }
 
         // =========================================================================
         // SceneTreeDataSource
@@ -294,6 +331,7 @@ namespace Ailu
                 _observed_structure_revision = scene->StructureRevision();
                 _observed_edit_revision = scene->EditRevision();
                 UpdateSceneTitle(scene);
+                SyncGameUIAuthoring(scene);
             }
             else
             {
@@ -348,6 +386,27 @@ namespace Ailu
                     auto new_entity = scene->AddObject("GameObject");
                     Selection::SetSelection(new_entity);
                 }
+            };
+
+            auto *game_ui_row = vb->AddChild<HorizontalBox>();
+            game_ui_row->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFixed)
+                .Size(Vector2f(0.0f, 24.0f));
+            auto *game_ui_label = game_ui_row->AddChild<Text>("Scene HUD");
+            game_ui_label->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFixed, ESizePolicy::kFill)
+                .Size(Vector2f(72.0f, 0.0f)).Margin(Padding(8.0f, 0.0f, 4.0f, 0.0f));
+            _game_ui_asset_dropdown = game_ui_row->AddChild<ObjectAssetDropdown>(WidgetAsset::StaticType());
+            _game_ui_asset_dropdown->SetAllowNone(true);
+            _game_ui_asset_dropdown->SetStyleId("Editor.PropertyDropdown");
+            _game_ui_asset_dropdown->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill)
+                .Margin(Padding(2.0f, 1.0f, 4.0f, 1.0f));
+            _game_ui_asset_dropdown->_on_object_asset_selected += [this](Asset *, Object *, const Guid &guid)
+            {
+                Scene *scene = SceneMgr::Get().ActiveScene();
+                auto &scene_mgr = SceneMgr::Get();
+                if (scene == nullptr || scene_mgr.IsPlaying() || scene_mgr.IsSimulating() || scene_mgr.IsTemporaryScene())
+                    return;
+                if (scene->GameUIAssetGuid() != guid && g_pCommandMgr != nullptr)
+                    g_pCommandMgr->ExecuteCommand(MakeScope<SetSceneHudAssetCommand>(scene, guid));
             };
 
             auto *search_row = vb->AddChild<HorizontalBox>();
@@ -581,6 +640,7 @@ namespace Ailu
                 }
             }
             UpdateSceneTitle(scene);
+            SyncGameUIAuthoring(scene);
 
             u64 sel_rev = Selection::Revision();
             if (sel_rev != _observed_selection_revision)
@@ -824,6 +884,19 @@ namespace Ailu
                 title.push_back('*');
             _scene_title->SetText(std::format("{}  {} objects", title, scene->EntityNum()));
             _scene_title->_color = UIManager::Get()->GetTheme()->_colors._text_primary;
+        }
+
+        void WorldOutline::SyncGameUIAuthoring(Scene *scene)
+        {
+            if (_game_ui_asset_dropdown == nullptr)
+                return;
+            const auto &scene_mgr = SceneMgr::Get();
+            const bool can_edit = scene != nullptr && !scene_mgr.IsPlaying() && !scene_mgr.IsSimulating() &&
+                                  !scene_mgr.IsTemporaryScene();
+            _game_ui_asset_dropdown->SetInteractiveEnabled(can_edit);
+            const Guid selected_guid = scene != nullptr ? scene->GameUIAssetGuid() : Guid::EmptyGuid();
+            if (_game_ui_asset_dropdown->GetSelectedGuid() != selected_guid)
+                _game_ui_asset_dropdown->SetSelectedGuid(selected_guid, false);
         }
 
         void WorldOutline::ExitTemporaryPrefabScene()

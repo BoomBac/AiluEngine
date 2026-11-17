@@ -10,6 +10,7 @@
 #include "Framework/Common/Profiler.h"
 #include "Render/CommandBuffer.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
+#include "UI/GameUI.h"
 #include "UI/UIRenderer.h"
 #include "Render/FrameAllocator.h"
 #include "pch.h"
@@ -184,13 +185,19 @@ namespace Ailu::Render
             _renderers[0]->PrepareFrameViews(scene, _cameras);
 
         const bool render_ui = !Application::Get().IsOffscreen();
+        const bool has_game_ui = render_ui && UI::GameUIService::Get() != nullptr && UI::GameUIService::Get()->HasWidgets();
         auto ui_cmd = render_ui ? CommandBufferPool::Get("UI") : nullptr;
         if (render_ui)
             UI::UIRenderer::Get()->Prepare();
         auto record_ui = [this, ui_cmd]() mutable
         {
             PROFILE_BLOCK_CPU("UIRender")
-            auto *scene_color = _present_to_window && !_targets.empty() ? _targets.front() : nullptr;
+            // The window backbuffer is composited over the game output so the packaged Player and the
+            // editor GameView show the same scene + HUD layer.
+            auto *scene_color = _present_to_window
+                                    ? (_game_view_output != nullptr ? _game_view_output.get()
+                                                                    : (_targets.empty() ? nullptr : _targets.front()))
+                                    : nullptr;
             auto *scene_target = _present_to_window
                 ? RenderTexture::WindowBackBuffer(&Application::Get().GetWindow()) : nullptr;
             // Initialize windows while preserving the standalone scene beneath native UI.
@@ -226,7 +233,10 @@ namespace Ailu::Render
             }
         };
         JobGroup ui_group;
-        const bool is_parallel_ui_record = render_ui && !_present_to_window && _renderers[0]->_is_use_render_graph;
+        // The game HUD pass writes the game output target that the editor overlay samples in the same
+        // frame, so both passes stay on the main recording thread whenever game UI is present.
+        const bool is_parallel_ui_record = render_ui && !_present_to_window && _renderers[0]->_is_use_render_graph &&
+                                           !has_game_ui;
         if (is_parallel_ui_record)
             JobSystem::Get().Dispatch(ui_group, [record_ui]() mutable { record_ui(); });
 
@@ -249,6 +259,25 @@ namespace Ailu::Render
             }
             _targets.push_back(_renderers[0]->TargetTexture());
         }
+        // Composite the display-linear scene into the LDR sRGB game surface, then draw game HUD widgets
+        // on top. This pass must run after camera rendering and before the editor overlay pass samples it.
+        if (has_game_ui)
+        {
+            auto *scene_target = _targets.empty() ? nullptr : _targets.front();
+            auto *game_output = _game_view_output.get();
+            if (scene_target != nullptr && game_output != nullptr &&
+                game_output->Width() == scene_target->Width() && game_output->Height() == scene_target->Height())
+            {
+                PROFILE_BLOCK_CPU("GameUIComposite")
+                auto game_ui_cmd = CommandBufferPool::Get("GameUI");
+                game_ui_cmd->Blit(scene_target, game_output);
+                // The game surface carries the scene image; UI drawing must load instead of clearing it.
+                game_ui_cmd->SetRenderTargetLoadAction(game_output, ELoadStoreAction::kLoad);
+                UI::GameUIService::Get()->RecordGameUI(game_ui_cmd.get());
+                GraphicsContext::Get().ExecuteCommandBuffer(game_ui_cmd);
+                CommandBufferPool::Release(game_ui_cmd);
+            }
+        }
         if (is_parallel_ui_record)
             JobSystem::Get().Wait(ui_group);
         else if (render_ui)
@@ -264,6 +293,44 @@ namespace Ailu::Render
         if (index < _targets.size())
             return _targets[index];
         return nullptr;
+    }
+
+    RenderTexture *RenderPipeline::EnsureGameViewOutput(u16 width, u16 height)
+    {
+        if (width == 0u || height == 0u)
+            return nullptr;
+        if (_game_view_output != nullptr && _game_view_output->Width() == width &&
+            _game_view_output->Height() == height)
+            return _game_view_output.get();
+        for (auto &texture: _game_view_output_cache)
+        {
+            if (texture->Width() == width && texture->Height() == height)
+            {
+                _game_view_output = texture;
+                return _game_view_output.get();
+            }
+        }
+        // kDefault without the linear flag is an sRGB surface: hardware encodes UI colors on write,
+        // matching the swapchain composite path used by the packaged Player.
+        auto texture = RenderTexture::Create(width, height, "GameViewOutput", ERenderTargetFormat::kDefault);
+        if (texture == nullptr)
+        {
+            LOG_ERROR("RenderPipeline: failed to create the game view output surface {}x{}", width, height);
+            return nullptr;
+        }
+        // The editor GameView keeps a raw texture pointer until its next Update; cached surfaces stay
+        // alive so a resize cannot leave one frame referencing a destroyed texture.
+        _game_view_output_cache.emplace_back(texture);
+        _game_view_output = std::move(texture);
+        return _game_view_output.get();
+    }
+
+    RenderTexture *RenderPipeline::GetGameViewTarget()
+    {
+        auto *service = UI::GameUIService::Get();
+        if (service != nullptr && service->HasWidgets() && _game_view_output != nullptr)
+            return _game_view_output.get();
+        return GetTarget(0);
     }
     void RenderPipeline::RenderSingleCamera(const Camera &cam, Renderer &renderer, const Scene &scene)
     {

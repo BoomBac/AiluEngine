@@ -219,6 +219,10 @@ also appends a versioned optional physical-settings section after the legacy fie
 serializes its mode enums as their underlying byte values so scene document serialization does not depend on the
 runtime enum registry having initialized first.
 
+`SceneAssetDocument._game_ui_asset_guid` declares an optional screen-space HUD widget asset for the scene. It is
+not an ECS component: the scene owns the asset reference, Play-mode scene cloning copies it, and `GameUIService`
+instantiates/releases the HUD with the runtime scene. Older scenes without the field load as "no HUD".
+
 ## Current pressure point
 
 `Scene` 当前职责很重。

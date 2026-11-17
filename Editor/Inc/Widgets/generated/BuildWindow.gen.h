@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __BUILDWINDOW_GEN_H__
 //Class BuildWindow begin...........................
-#define BUILDWINDOW_GEN_H_23_GENERATED_BODY \
+#define BUILDWINDOW_GEN_H_25_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_BuildWindow_Type();\
                                 static const Type* GetPrivateStaticClass();\

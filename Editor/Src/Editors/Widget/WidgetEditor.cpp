@@ -12,6 +12,7 @@
 #include "UI/ColorPicker.h"
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
+#include "UI/GameUI.h"
 #include "UI/TreeView.h"
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
@@ -583,7 +584,7 @@ namespace Ailu
                 {
                     if (!_editor->_is_preview_mode)
                         DrawGrid(renderer, content_rect);
-                    const Vector2f size = _editor->WorkingAsset()->DesignSize() * _editor->_designer_zoom;
+                    const Vector2f size = _editor->PreviewDisplaySize() * _editor->_designer_zoom;
                     const Vector4f preview_rect(_editor->DesignToScreen(Vector2f::kZero), size);
                     if (_editor->_preview_render_texture != nullptr)
                         renderer.DrawImage(_editor->_preview_render_texture.get(), preview_rect);
@@ -1276,6 +1277,7 @@ namespace Ailu
             WidgetAsset *asset = GetAssetObject<WidgetAsset>();
             if (asset == nullptr)
                 return false;
+            _validation_summary.clear();
             SetPreviewMode(false);
             DestroyPreview();
             _asset = asset;
@@ -1328,6 +1330,14 @@ namespace Ailu
                 return;
 
             SyncRuntimeFromWorking();
+            const Vector<String> diagnostics = ValidateWorkingAsset();
+            _validation_summary.clear();
+            if (!diagnostics.empty())
+            {
+                _validation_summary = std::format("{} UI diagnostics; first: {}", diagnostics.size(), diagnostics.front());
+                for (const String &diagnostic : diagnostics)
+                    LOG_WARNING("WidgetEditor: {}", diagnostic);
+            }
             if (GetAsset() != nullptr && !GetAsset()->IsDirty())
                 GetAsset()->MarkModified();
         }
@@ -1352,6 +1362,7 @@ namespace Ailu
         {
             if (_asset == nullptr)
                 return;
+            _validation_summary.clear();
             if (IsDetailValueDragActive())
             {
                 if (GetAsset() != nullptr && !GetAsset()->IsDirty())
@@ -1650,6 +1661,40 @@ namespace Ailu
             _designer_zoom_label = designer_toolbar->AddChild<UI::Text>("100%");
             _designer_zoom_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
                                 .Size({52.0f, 0.0f});
+            auto *viewport_label = designer_toolbar->AddChild<UI::Text>("Target");
+            viewport_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
+                .Size({40.0f, 0.0f});
+            _viewport_dropdown = designer_toolbar->AddChild<UI::Dropdown>(
+                Vector<String>{"1920 x 1080", "1280 x 720", "1600 x 900", "3440 x 1440", "800 x 600"});
+            _viewport_dropdown->SetStyleId("Editor.PropertyDropdown");
+            _viewport_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
+                .Size({104.0f, 0.0f}).Margin({0.0f, 0.0f, 8.0f, 0.0f});
+            _viewport_dropdown->SetSelectedIndex(0, false);
+            _viewport_dropdown->_on_selected_changed += [this](i32 index)
+            {
+                static const std::array<Vector2f, 5> kViewportPresets = {
+                    Vector2f{1920.0f, 1080.0f}, Vector2f{1280.0f, 720.0f}, Vector2f{1600.0f, 900.0f},
+                    Vector2f{3440.0f, 1440.0f}, Vector2f{800.0f, 600.0f}};
+                if (index < 0 || index >= static_cast<i32>(kViewportPresets.size()))
+                    return;
+                _preview_viewport_size = kViewportPresets[static_cast<size_t>(index)];
+                _designer_needs_fit = true;
+                RebuildPreview();
+                RefreshDesigner();
+            };
+            _mock_data_button = designer_toolbar->AddChild<UI::Button>("Mock HUD");
+            _mock_data_button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
+                            .Size({82.0f, 0.0f}).Margin({0.0f, 0.0f, 8.0f, 0.0f});
+            _mock_data_button->OnMouseClick() += [this](UI::UIEvent &event)
+            {
+                _mock_data_enabled = !_mock_data_enabled;
+                if (_mock_data_enabled)
+                    ApplyPreviewMockData();
+                else
+                    RebuildPreview();
+                _mock_data_button->SetText(_mock_data_enabled ? "[Mock HUD]" : "Mock HUD");
+                event._is_handled = true;
+            };
             _designer_label = designer_toolbar->AddChild<UI::Text>("Open a Widget Asset to begin designing.");
             _designer_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             _designer_preview = designer->AddChild<WidgetDesignerPreview>(this);
@@ -2076,14 +2121,14 @@ namespace Ailu
             }
 
             const Vector2f design_size = WorkingAsset()->DesignSize();
-            const Vector2f preview_size = _designer_preview != nullptr ? _designer_preview->GetContentRect().zw : Vector2f::kZero;
+            const Vector2f preview_size = PreviewDisplaySize();
             _asset_name->SetText(WorkingAsset()->Name());
             _design_size->SetText(std::format("Design Size: {:.0f} x {:.0f}", design_size.x, design_size.y));
             if (_design_width_input != nullptr && !_design_width_input->IsEditing())
                 _design_width_input->SetContent(std::format("{:.0f}", design_size.x), false);
             if (_design_height_input != nullptr && !_design_height_input->IsEditing())
                 _design_height_input->SetContent(std::format("{:.0f}", design_size.y), false);
-            _preview_size->SetText(std::format("Preview Size: {:.0f} x {:.0f}", preview_size.x, preview_size.y));
+            _preview_size->SetText(std::format("Preview Target: {:.0f} x {:.0f}", preview_size.x, preview_size.y));
             _designer_zoom_label->SetText(std::format("{}%", static_cast<i32>(std::round(_designer_zoom * 100.0f))));
             _designer_label->SetText(_is_preview_mode ? "Preview: click and scroll the widget  Esc: Design" :
                                                                "Wheel: Zoom  Right drag: Pan  Ctrl: Disable Snap");
@@ -2114,6 +2159,8 @@ namespace Ailu
             }
 
             _is_preview_mode = is_preview;
+            _designer_needs_fit = true;
+            RebuildPreview();
             if (_preview_widget != nullptr)
                 _preview_widget->_is_receive_event = false;
             RefreshModeState();
@@ -2147,7 +2194,9 @@ namespace Ailu
             {
                 forwarded._mouse_position = ScreenToDesign(event._mouse_position) +
                                              _preview_widget->Root()->GetArrangeRect().xy;
-                forwarded._mouse_delta = _designer_zoom > 0.0f ? event._mouse_delta / _designer_zoom : event._mouse_delta;
+                const f32 preview_scale = PreviewScale().x;
+                const f32 screen_scale = _designer_zoom * preview_scale;
+                forwarded._mouse_delta = screen_scale > 0.0f ? event._mouse_delta / screen_scale : event._mouse_delta;
             }
             forwarded._target = nullptr;
             forwarded._current_target = nullptr;
@@ -2218,9 +2267,9 @@ namespace Ailu
             _preview_widget.reset();
             if (WorkingAsset() == nullptr) return;
 
-            const Vector2f design_size = WorkingAsset()->DesignSize();
-            const u16 width = static_cast<u16>(std::clamp(design_size.x, 1.0f, kMaxDesignSize));
-            const u16 height = static_cast<u16>(std::clamp(design_size.y, 1.0f, kMaxDesignSize));
+            const Vector2f layout_size = PreviewLayoutSize();
+            const u16 width = static_cast<u16>(std::clamp(layout_size.x, 1.0f, kMaxDesignSize));
+            const u16 height = static_cast<u16>(std::clamp(layout_size.y, 1.0f, kMaxDesignSize));
             if (_preview_render_texture == nullptr || _preview_render_texture->Width() != width ||
                 _preview_render_texture->Height() != height)
             {
@@ -2228,13 +2277,140 @@ namespace Ailu
             }
             _preview_widget = WorkingAsset()->CreateInstance();
             if (_preview_widget == nullptr) return;
-            _preview_widget->SetSize(design_size);
+            _preview_widget->SetSize(layout_size);
             _preview_widget->BindOutput(_preview_render_texture.get());
             _preview_widget->_is_receive_event = false;
             if (UI::UIManager::Get() != nullptr) UI::UIManager::Get()->RegisterWidget(_preview_widget);
             if (UI::UIElement *root = _preview_widget->Root(); root != nullptr)
                 root->InvalidateLayout(true);
             _preview_widget->Update(0.0f);
+            if (_mock_data_enabled)
+                ApplyPreviewMockData();
+        }
+
+        void WidgetEditor::ApplyPreviewMockData()
+        {
+            if (_preview_widget == nullptr || _preview_widget->Root() == nullptr)
+                return;
+
+            std::function<void(UI::UIElement *)> visit = [&](UI::UIElement *element)
+            {
+                if (element == nullptr)
+                    return;
+                String name = element->Name();
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch)
+                {
+                    return static_cast<char>(std::tolower(ch));
+                });
+                if (name == "healthtext")
+                {
+                    if (auto *text = element->As<UI::Text>(); text != nullptr)
+                        text->SetText("35 / 100");
+                }
+                else if (name == "ammotext")
+                {
+                    if (auto *text = element->As<UI::Text>(); text != nullptr)
+                        text->SetText("24");
+                }
+                else if (name == "healthbar")
+                {
+                    if (auto *bar = element->As<UI::ProgressBar>(); bar != nullptr)
+                        bar->SetValue(0.35f);
+                }
+                for (const auto &child : element->GetChildren())
+                    visit(child.get());
+            };
+            visit(_preview_widget->Root());
+        }
+
+        Vector<String> WidgetEditor::ValidateWorkingAsset() const
+        {
+            Vector<String> diagnostics;
+            if (WorkingAsset() == nullptr || WorkingRoot() == nullptr)
+                return diagnostics;
+
+            const Vector2f design_size = WorkingAsset()->DesignSize();
+            if (!std::isfinite(design_size.x) || !std::isfinite(design_size.y) || design_size.x <= 0.0f || design_size.y <= 0.0f)
+                diagnostics.emplace_back("Asset design size must be finite and positive.");
+
+            std::unordered_map<Guid, String, GuidHasher> guid_paths;
+            const auto check_texture = [&diagnostics](const String &element_path, const String &texture_guid)
+            {
+                if (texture_guid.empty())
+                    return;
+                const Guid guid(texture_guid);
+                if (guid.IsEmpty())
+                {
+                    diagnostics.emplace_back(std::format("{} has an invalid texture GUID '{}'", element_path, texture_guid));
+                    return;
+                }
+                if (ResourceMgr::Get().GuidToAssetPath(guid).empty())
+                    diagnostics.emplace_back(std::format("{} references missing texture {}", element_path, texture_guid));
+            };
+            const auto check_brush = [&check_texture](const String &element_path, const UI::UIBrush &brush,
+                                                       const char *brush_name)
+            {
+                if (brush._type == UI::EUIBrushType::kTexture || brush._type == UI::EUIBrushType::kNineSlice)
+                    check_texture(element_path + "." + brush_name, brush._texture_guid);
+            };
+
+            std::function<void(UI::UIElement *, const String &)> visit = [&](UI::UIElement *element, const String &parent_path)
+            {
+                if (element == nullptr)
+                    return;
+                const String element_name = element->Name().empty() ? element->GetType()->Name() : element->Name();
+                const String element_path = parent_path.empty() ? element_name : parent_path + "/" + element_name;
+                const Guid &element_guid = element->GuidValue();
+                if (!element_guid.IsEmpty())
+                {
+                    const auto [it, inserted] = guid_paths.emplace(element_guid, element_path);
+                    if (!inserted)
+                        diagnostics.emplace_back(std::format("{} duplicates element GUID from {} ({})", element_path,
+                                                             it->second, element_guid.ToString()));
+                }
+                if (auto *canvas_slot = dynamic_cast<UI::CanvasSlot *>(element->GetSlot().get()); canvas_slot != nullptr &&
+                    (!std::isfinite(canvas_slot->_size.x) || !std::isfinite(canvas_slot->_size.y) ||
+                     canvas_slot->_size.x < 0.0f || canvas_slot->_size.y < 0.0f ||
+                     !std::isfinite(canvas_slot->_position.x) || !std::isfinite(canvas_slot->_position.y)))
+                    diagnostics.emplace_back(std::format("{} has invalid CanvasSlot position/size", element_path));
+
+                if (auto *image = element->As<UI::Image>(); image != nullptr)
+                    check_texture(element_path, image->_texture_guid);
+                if (auto *progress_bar = element->As<UI::ProgressBar>(); progress_bar != nullptr)
+                {
+                    check_brush(element_path, progress_bar->BackgroundBrush(), "background");
+                    check_brush(element_path, progress_bar->FillBrush(), "fill");
+                }
+                for (const Ref<UI::UIElement> &child : element->GetChildren())
+                    visit(child.get(), element_path);
+            };
+            visit(WorkingRoot(), {});
+            return diagnostics;
+        }
+
+        Vector2f WidgetEditor::PreviewLayoutSize() const
+        {
+            if (WorkingAsset() == nullptr || !_is_preview_mode)
+                return WorkingAsset() != nullptr ? WorkingAsset()->DesignSize() : Vector2f::kZero;
+            UI::GameUIScalerConfig scaler;
+            return UI::GameUIService::ComputeViewportTransform(_preview_viewport_size, WorkingAsset()->DesignSize(),
+                                                               scaler)._layout_size;
+        }
+
+        Vector2f WidgetEditor::PreviewDisplaySize() const
+        {
+            if (WorkingAsset() == nullptr)
+                return Vector2f::kZero;
+            return _is_preview_mode ? _preview_viewport_size : WorkingAsset()->DesignSize();
+        }
+
+        Vector2f WidgetEditor::PreviewScale() const
+        {
+            if (WorkingAsset() == nullptr || !_is_preview_mode)
+                return Vector2f::kOne;
+            UI::GameUIScalerConfig scaler;
+            return UI::GameUIService::ComputeViewportTransform(_preview_viewport_size, WorkingAsset()->DesignSize(),
+                                                               scaler)._scale;
         }
 
         void WidgetEditor::DestroyPreview()
@@ -2261,11 +2437,11 @@ namespace Ailu
         {
             if (WorkingAsset() == nullptr || _designer_preview == nullptr) return;
             const Vector4f content_rect = _designer_preview->GetContentRect();
-            const Vector2f design_size = WorkingAsset()->DesignSize();
-            if (content_rect.z <= 0.0f || content_rect.w <= 0.0f || design_size.x <= 0.0f || design_size.y <= 0.0f)
+            const Vector2f display_size = PreviewDisplaySize();
+            if (content_rect.z <= 0.0f || content_rect.w <= 0.0f || display_size.x <= 0.0f || display_size.y <= 0.0f)
                 return;
-            _designer_zoom = std::clamp(std::min((content_rect.z - 24.0f) / design_size.x,
-                                                 (content_rect.w - 24.0f) / design_size.y), 0.05f, 8.0f);
+            _designer_zoom = std::clamp(std::min((content_rect.z - 24.0f) / display_size.x,
+                                                 (content_rect.w - 24.0f) / display_size.y), 0.05f, 8.0f);
             _designer_pan = Vector2f::kZero;
             _designer_needs_fit = false;
             RefreshDesigner();
@@ -2321,18 +2497,21 @@ namespace Ailu
         {
             if (_designer_preview == nullptr || WorkingAsset() == nullptr || _designer_zoom <= 0.0f) return Vector2f::kZero;
             const Vector4f content_rect = _designer_preview->GetContentRect();
-            const Vector2f preview_size = WorkingAsset()->DesignSize() * _designer_zoom;
+            const Vector2f preview_size = PreviewDisplaySize() * _designer_zoom;
             const Vector2f preview_origin = content_rect.xy + content_rect.zw * 0.5f + _designer_pan - preview_size * 0.5f;
-            return (screen_pos - preview_origin) / _designer_zoom;
+            const Vector2f display_pos = (screen_pos - preview_origin) / _designer_zoom;
+            const Vector2f scale = PreviewScale();
+            return {scale.x > 0.0f ? display_pos.x / scale.x : display_pos.x,
+                    scale.y > 0.0f ? display_pos.y / scale.y : display_pos.y};
         }
 
         Vector2f WidgetEditor::DesignToScreen(Vector2f design_pos) const
         {
             if (_designer_preview == nullptr || WorkingAsset() == nullptr) return Vector2f::kZero;
             const Vector4f content_rect = _designer_preview->GetContentRect();
-            const Vector2f preview_size = WorkingAsset()->DesignSize() * _designer_zoom;
+            const Vector2f preview_size = PreviewDisplaySize() * _designer_zoom;
             const Vector2f preview_origin = content_rect.xy + content_rect.zw * 0.5f + _designer_pan - preview_size * 0.5f;
-            return preview_origin + design_pos * _designer_zoom;
+            return preview_origin + design_pos * (PreviewScale() * _designer_zoom);
         }
 
         void WidgetEditor::RefreshDirtyState()
@@ -2345,7 +2524,8 @@ namespace Ailu
             }
 
             SetTitle("Widget Editor - " + _asset->Name() + (IsDirty() ? " *" : ""));
-            _status_text->SetText(IsDirty() ? "Unsaved changes" : "Saved");
+            const String save_state = IsDirty() ? "Unsaved changes" : "Saved";
+            _status_text->SetText(_validation_summary.empty() ? save_state : save_state + " | " + _validation_summary);
         }
 
         bool WidgetEditor::CanReparent(UI::UIElement *source, UI::UIElement *new_parent) const

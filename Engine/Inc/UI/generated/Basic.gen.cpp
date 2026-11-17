@@ -573,3 +573,171 @@ return Ailu::UI::Image::StaticType();
 return Ailu::UI::Image::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_Image(&Ailu::UI::Image::StaticType, "Ailu::UI::Image");
+const Ailu::Type* Ailu::UI::Z_Construct_ProgressBar_Type()
+{
+Ailu::UI::UIElement::StaticType();
+static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "ProgressBar";
+initializer._size = sizeof(Ailu::UI::ProgressBar);
+initializer._full_name = "Ailu::UI::ProgressBar";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::UI";
+initializer._base_name = "Ailu::UI::UIElement";
+initializer._constructor = []()->Ailu::UI::ProgressBar* {return new Ailu::UI::ProgressBar;};
+Meta meta_value;
+meta_value.Set("Category","");
+meta_value.Set("IsColor",false);
+meta_value.Set("IsRange",false);
+meta_value.Set("IsFloatRange",true);
+meta_value.Set("RangeMin",(f32)0);
+meta_value.Set("RangeMax",(f32)1);
+MemberBuilder builder_value;
+builder_value._name = "_value";
+builder_value._type_name = "f32";
+builder_value._offset = offsetof(ProgressBar,_value);
+builder_value._is_const = false;
+builder_value._is_static = false;
+builder_value._is_public = true;
+builder_value._is_pointer = false;
+builder_value._is_ref = false;
+builder_value._is_template = false;
+builder_value._meta = meta_value;
+builder_value._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_value._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_value));
+Meta meta_direction;
+meta_direction.Set("Category","");
+meta_direction.Set("IsColor",false);
+meta_direction.Set("IsRange",false);
+meta_direction.Set("IsFloatRange",true);
+meta_direction.Set("RangeMin",(f32)0);
+meta_direction.Set("RangeMax",(f32)1);
+MemberBuilder builder_direction;
+builder_direction._name = "_direction";
+builder_direction._type_name = "Ailu::UI::EProgressDirection";
+builder_direction._offset = offsetof(ProgressBar,_direction);
+builder_direction._is_const = false;
+builder_direction._is_static = false;
+builder_direction._is_public = true;
+builder_direction._is_pointer = false;
+builder_direction._is_ref = false;
+builder_direction._is_template = false;
+builder_direction._meta = meta_direction;
+builder_direction._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<EProgressDirection>);
+builder_direction._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<EProgressDirection>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_direction));
+Meta meta_background;
+meta_background.Set("Category","");
+meta_background.Set("IsColor",false);
+meta_background.Set("IsRange",false);
+meta_background.Set("IsFloatRange",true);
+meta_background.Set("RangeMin",(f32)0);
+meta_background.Set("RangeMax",(f32)1);
+MemberBuilder builder_background;
+builder_background._name = "_background";
+builder_background._type_name = "Ailu::UI::UIBrush";
+builder_background._offset = offsetof(ProgressBar,_background);
+builder_background._is_const = false;
+builder_background._is_static = false;
+builder_background._is_public = true;
+builder_background._is_pointer = false;
+builder_background._is_ref = false;
+builder_background._is_template = false;
+builder_background._meta = meta_background;
+builder_background._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<UIBrush>);
+builder_background._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<UIBrush>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_background));
+Meta meta_fill;
+meta_fill.Set("Category","");
+meta_fill.Set("IsColor",false);
+meta_fill.Set("IsRange",false);
+meta_fill.Set("IsFloatRange",true);
+meta_fill.Set("RangeMin",(f32)0);
+meta_fill.Set("RangeMax",(f32)1);
+MemberBuilder builder_fill;
+builder_fill._name = "_fill";
+builder_fill._type_name = "Ailu::UI::UIBrush";
+builder_fill._offset = offsetof(ProgressBar,_fill);
+builder_fill._is_const = false;
+builder_fill._is_static = false;
+builder_fill._is_public = true;
+builder_fill._is_pointer = false;
+builder_fill._is_ref = false;
+builder_fill._is_template = false;
+builder_fill._meta = meta_fill;
+builder_fill._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<UIBrush>);
+builder_fill._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<UIBrush>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_fill));
+Meta meta_corner_radius;
+meta_corner_radius.Set("Category","");
+meta_corner_radius.Set("IsColor",false);
+meta_corner_radius.Set("IsRange",false);
+meta_corner_radius.Set("IsFloatRange",true);
+meta_corner_radius.Set("RangeMin",(f32)0);
+meta_corner_radius.Set("RangeMax",(f32)1);
+MemberBuilder builder_corner_radius;
+builder_corner_radius._name = "_corner_radius";
+builder_corner_radius._type_name = "Vector4f";
+builder_corner_radius._offset = offsetof(ProgressBar,_corner_radius);
+builder_corner_radius._is_const = false;
+builder_corner_radius._is_static = false;
+builder_corner_radius._is_public = true;
+builder_corner_radius._is_pointer = false;
+builder_corner_radius._is_ref = false;
+builder_corner_radius._is_template = false;
+builder_corner_radius._meta = meta_corner_radius;
+builder_corner_radius._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector4f>);
+builder_corner_radius._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector4f>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_corner_radius));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::UI::ProgressBar::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_ProgressBar_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::UI::ProgressBar>()
+{
+return Ailu::UI::ProgressBar::StaticType();
+}
+    const Type *Ailu::UI::ProgressBar::GetType()
+{
+return Ailu::UI::ProgressBar::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_ProgressBar(&Ailu::UI::ProgressBar::StaticType, "Ailu::UI::ProgressBar");
+static std::unique_ptr<Ailu::Enum> s_enum_type_EProgressDirection = nullptr;
+//Enum EProgressDirection begin...........................
+const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EProgressDirection_Type()
+{
+if(s_enum_type_EProgressDirection == nullptr)
+{
+EnumInitializer initializer;
+initializer._name = "EProgressDirection";
+initializer._namespace = "Ailu::UI";
+initializer._full_name = "Ailu::UI::EProgressDirection";
+initializer._size = sizeof(Ailu::UI::EProgressDirection);
+initializer._str_to_enum_lut["kLeftToRight"] = 0;
+initializer._str_to_enum_lut["kRightToLeft"] = 1;
+initializer._str_to_enum_lut["kBottomToTop"] = 2;
+initializer._str_to_enum_lut["kTopToBottom"] = 3;
+s_enum_type_EProgressDirection = std::make_unique<Ailu::Enum>(initializer);
+Ailu::Enum::RegisterEnum(s_enum_type_EProgressDirection.get());
+}
+return s_enum_type_EProgressDirection.get();
+}
+static Ailu::EnumTypeRegister g_register_EProgressDirection(Z_Construct_Enum_Ailu_UI_EProgressDirection_Type);
+template<> const Ailu::Enum* Ailu::StaticEnum<Ailu::UI::EProgressDirection>()
+{
+return s_enum_type_EProgressDirection.get();
+}
+//Enum EProgressDirection end...........................
+

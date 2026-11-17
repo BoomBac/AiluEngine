@@ -282,10 +282,13 @@ namespace Ailu
                 return;
             }
             Render::RenderPipeline *pipeline = Render::RenderPipeline::Instance();
-            Render::RenderTexture *target = pipeline != nullptr ? pipeline->GetTarget(0) : nullptr;
+            // The game view must capture the HUD-composited surface that GameView actually displays.
+            Render::RenderTexture *target = pipeline != nullptr
+                ? (job._view_kind == EViewKind::kGame ? pipeline->GetGameViewTarget() : pipeline->GetTarget(0))
+                : nullptr;
             if (target == nullptr || target->Width() == 0u || target->Height() == 0u)
             {
-                FailJob(job, AutomationErrors::kEditorNotReady, "render target 0 is unavailable");
+                FailJob(job, AutomationErrors::kEditorNotReady, "view render target is unavailable");
                 return;
             }
 
