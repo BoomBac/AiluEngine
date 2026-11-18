@@ -64,6 +64,20 @@ namespace Ailu
         Vector<WString> _arguments;
 
         bool _require_project = true;
+        bool _ui_only = false;
+        WString _launcher_recent_file_path;
+        WString _launcher_config_dir;
+        WString _launcher_handoff_smoke_spec;
+        WString _ui_only_capture_directory;
+        bool _ui_only_native_input_smoke = false;
+        bool _ui_only_template_create_smoke = false;
+        bool _ui_only_template_close_smoke = false;
+        WString _ui_only_template_create_parent;
+        WString _ui_only_template_root;
+        bool _ui_only_window_smoke = false;
+        bool _ui_only_fail_after_theme = false;
+        bool _ui_only_fail_font_init = false;
+        String _ui_only_theme_preset = "Dark";
         bool _enable_audio = true;
         String _audio_device_name;
         u32 _audio_sample_rate = 48000u;
@@ -177,8 +191,11 @@ namespace Ailu
         static WString GetAppCachePath();
         static void SetAppCachePath(const WString &app_cache_path);
         static const WString &GetProjectRootPath();
+        static const WString &GetStoredProjectRootPath() { return s_project_root_path; }
         static void SetProjectRootPath(const WString &project_root_path);
         static void SetEngineConfigPath(const WString &engine_config_path, const WString &fallback_path = {});
+        static const WString &GetEngineConfigPath() { return s_engine_config_path; }
+        static const WString &GetEngineConfigFallbackPath() { return s_engine_config_fallback_path; }
         /// @brief 获取用户目录，c:/UserName/
         /// @return 用户目录
         static WString GetUserHomePath();
@@ -213,6 +230,8 @@ namespace Ailu
         bool ResizeOffscreenTarget(u32 width, u32 height);
         EApplicationGraphicsMode GetGraphicsMode() const { return _graphics_mode; }
         bool IsBatchMode() const { return _is_batch_mode; }
+        bool IsUIOnlyMode() const { return _ui_only_mode; }
+        u64 UIOnlyCaptureSession() const { return _ui_only_capture_session; }
         bool IsOffscreen() const { return _graphics_mode == EApplicationGraphicsMode::kOffscreen; }
         bool IsCpuOnly() const { return _graphics_mode == EApplicationGraphicsMode::kNone; }
         void RequestExit() { _state.store(EApplicationState::EApplicationState_Exit); }
@@ -269,11 +288,19 @@ namespace Ailu
         void PrepareRender();
         void RenderFrame();
         void RenderEditor();
+        void RenderUIOnly();
         void PresentFrame();
         void EndFrame();
         void LoadEngineConfig();
         void BeginCursorFrame();
         void SetCursorInternal(ECursorType type);
+        EngineRuntime *GetEngineRuntime() const { return _runtime.get(); }
+        bool InitializeProjectServicesForHandoff(const ApplicationInitContext &context);
+        void ShutdownProjectServicesForHandoff();
+        void SetUIOnlyMode(bool ui_only) { _ui_only_mode = ui_only; }
+        void SetCanPersistEngineConfig(bool allow) { _can_persist_engine_config = allow; }
+        bool CreateAndPushImGuiLayerForHandoff();
+        void DestroyImGuiLayerForRollback();
     protected:
         inline static Application *sp_instance = nullptr;
         inline static Window *s_focus_window = nullptr;
@@ -300,6 +327,10 @@ namespace Ailu
         ECursorPriority _cursor_priority = ECursorPriority::kFallback;
         bool _is_client_cursor_context = true;
         bool _is_batch_mode = false;
+        bool _ui_only_mode = false;
+        bool _can_persist_engine_config = true;
+        u64 _ui_only_capture_session = 0u;
+        u64 _ui_only_capture_warmup_frames = 60u;
         EApplicationGraphicsMode _graphics_mode = EApplicationGraphicsMode::kWindowed;
         f32 _fixed_delta_seconds = 0.0f;
     private:

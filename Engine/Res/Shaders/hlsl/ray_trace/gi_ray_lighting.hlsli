@@ -64,8 +64,9 @@ bool GIIsDirectLightOccluded(TraceSurface surface, uint light_index, LightSample
 }
 
 float3 GIEvaluateDirectLighting(TraceSurface surface, MaterialData material, uint sample_id_x, uint sample_id_y,
-                               uint frame_index, uint unified_light_count, float hit_distance)
+                               uint frame_index, uint unified_light_count, float hit_distance, out float3 emissive_direct)
 {
+    emissive_direct = 0.0f.xxx;
     if (unified_light_count == 0u)
         return 0.0f.xxx;
 
@@ -91,7 +92,24 @@ float3 GIEvaluateDirectLighting(TraceSurface surface, MaterialData material, uin
     const float3 albedo = GIReadMaterialAlbedo(material, surface._uv);
     const float metallic = GIReadMaterialMetallic(material, surface._uv);
     const float3 diffuse_brdf = Diffuse_Lambert(albedo * (1.0f - metallic));
-    return light_sample._radiance * diffuse_brdf * n_dot_l / light_sample._pdf;
+    const float3 result = light_sample._radiance * diffuse_brdf * n_dot_l / light_sample._pdf;
+    if (LoadUnifiedLight(light_index)._type == AL_UNIFIED_LIGHT_TYPE_TRIANGLE_AREA) emissive_direct = result;
+    return result;
+}
+
+float3 GIEvaluateDirectLighting(TraceSurface surface, MaterialData material, uint sample_id_x, uint sample_id_y,
+                               uint frame_index, uint unified_light_count, float hit_distance)
+{
+    float3 ignored;
+    return GIEvaluateDirectLighting(surface, material, sample_id_x, sample_id_y, frame_index, unified_light_count, hit_distance, ignored);
+}
+
+float3 GIEvaluateHitRadianceWithEmissiveDirect(TraceSurface surface, MaterialData material, uint sample_id_x, uint sample_id_y,
+                                             uint frame_index, uint unified_light_count, float hit_distance, out float3 emissive_direct)
+{
+    return max(GIReadMaterialEmission(material, surface._uv) +
+        GIEvaluateDirectLighting(surface, material, sample_id_x, sample_id_y, frame_index, unified_light_count, hit_distance, emissive_direct),
+        0.0f.xxx);
 }
 
 float3 GIEvaluateHitRadiance(TraceSurface surface, MaterialData material, uint sample_id_x, uint sample_id_y,

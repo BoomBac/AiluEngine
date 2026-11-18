@@ -1222,7 +1222,7 @@ namespace Ailu
 
         DockManager::DockManager()
         {
-            Application::Get()._on_window_resize += [this](Window* w,Vector2f size)
+            _window_resize_handle = Application::Get()._on_window_resize += [this](Window* w,Vector2f size)
             {
                 for (auto &n: _roots)
                 {
@@ -1411,27 +1411,34 @@ namespace Ailu
         
         DockManager::~DockManager()
         {
-            if (EditorApp::GetEditor()->IsBatchMode())
-                return;
-            _node_data_array._node_data.clear();
-            _next_serialize_node_id = DockNode::s_global_id;
-            for (auto& it: _float_nodes)
+            if (Application::Instance() != nullptr && _window_resize_handle != Delegate<Window *, Vector2f>::kInvalidHandle)
             {
-                auto &[w, nodes] = it;
-                for (auto& n : nodes)
+                Application::Get()._on_window_resize -= _window_resize_handle;
+                _window_resize_handle = Delegate<Window *, Vector2f>::kInvalidHandle;
+            }
+            const bool can_persist = EditorApp::GetEditor() != nullptr && EditorApp::GetEditor()->CanPersistWorkspace();
+            if (can_persist)
+            {
+                _node_data_array._node_data.clear();
+                _next_serialize_node_id = DockNode::s_global_id;
+                for (auto& it: _float_nodes)
                 {
-                    if (n && n->_is_valid)
-                        WriteNodeData(n.get());
+                    auto &[w, nodes] = it;
+                    for (auto& n : nodes)
+                    {
+                        if (n && n->_is_valid)
+                            WriteNodeData(n.get());
+                    }
                 }
+                SyncWindowPlacementArray();
+                SyncLayoutTemplateData();
+                JsonArchive ar;
+                for (auto p : DockNodeDataArray::StaticType()->GetProperties())
+                {
+                    p.Serialize(&_node_data_array, ar);
+                }
+                ar.Save(_dock_layout_path);
             }
-            SyncWindowPlacementArray();
-            SyncLayoutTemplateData();
-            JsonArchive ar;
-            for (auto p : DockNodeDataArray::StaticType()->GetProperties())
-            {
-                p.Serialize(&_node_data_array, ar);
-            }
-            ar.Save(_dock_layout_path);
             // Native destruction emits focus/close messages synchronously. Stop callbacks before
             // member teardown, and release render contexts while their Window pointers are still valid.
             for (const auto &window : _float_windows)

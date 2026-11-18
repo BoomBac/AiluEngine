@@ -74,11 +74,11 @@ CPU-only 和 packaged Player 使用明确分支保留原契约，不能为 UI-on
 
 ## Acceptance Criteria
 
-- [ ] 实际依赖与反向清理表已记录，ResourceSystem 别名处理正确。
-- [ ] R1–R5 有实际证据；没有项目域和工程服务的结论由状态/日志断言支持。
-- [ ] 内置资源与可写缓存路径显式，失败注入清理正确。
-- [ ] 原有完整入口和只读 Player 未被 UI-only 分支改变。
-- [ ] Debug 编译链接通过；相关架构事实、progress、diff 已更新检查。
+- [x] 实际依赖与反向清理表已记录，ResourceSystem 别名处理正确。
+- [x] R1–R5 有实际证据；没有项目域和工程服务的结论由状态/日志断言支持。
+- [x] 内置资源与可写缓存路径显式，失败注入清理正确。
+- [x] 原有完整入口和只读 Player 未被 UI-only 分支改变。
+- [x] Debug 编译链接通过；相关架构事实、progress、diff 已更新检查。
 
 ## Handoff
 

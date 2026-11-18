@@ -1,9 +1,12 @@
 #pragma kernel SurfelLightingSchedulePrepareCS
 #pragma kernel SurfelLightingScheduleCS
 #pragma kernel SurfelLightingUpdateCS
+#pragma kernel SurfelLightingSnapshotCS
+#pragma kernel SurfelLightingComposeCS
 #pragma kernel SurfelLightingResetCS
 #pragma kernel SurfelLightingInvalidateCS
-#pragma multi_compile SurfelLightingUpdateCS AL_RAY_QUERY_DXR_INLINE
+#pragma multi_compile SurfelLightingUpdateCS _ AL_RAY_QUERY_DXR_INLINE
+#pragma multi_compile SurfelLightingUpdateCS _ AL_SURFEL_TWO_BOUNCE
 
 #include "../common.hlsli"
 #include "../surfel_common.hlsli"
@@ -24,6 +27,16 @@ RWStructuredBuffer<SurfelHitCandidate> _SurfelHitCandidates;
 StructuredBuffer<SurfelOwnerData> _SurfelOwners;
 StructuredBuffer<uint2> _SurfelPrimitiveOwners;
 
+StructuredBuffer<SurfelLightingData> _SurfelFirstSnapshotRead;
+StructuredBuffer<SurfelData> _SurfelGeometrySnapshotRead;
+RWStructuredBuffer<SurfelLightingData> _SurfelFirstSnapshotWrite;
+RWStructuredBuffer<SurfelData> _SurfelGeometrySnapshotWrite;
+RWStructuredBuffer<SurfelSecondLightingData> _SurfelSecondLightingWrite;
+StructuredBuffer<SurfelSecondLightingData> _SurfelSecondLightingRead;
+RWStructuredBuffer<SurfelLightingData> _SurfelCombinedLighting;
+StructuredBuffer<uint2> _SurfelQueryGridCells;
+StructuredBuffer<uint> _SurfelQueryGridIndices;
+
 CBUFFER_START(SurfelLightingCB)
     uint _SurfelFrameIndex;
     uint _LightingSchedulePadding;
@@ -38,6 +51,12 @@ CBUFFER_START(SurfelLightingCB)
     uint _SurfelOwnerCount;
     uint _SurfelPrimitiveCount;
     uint _GenerateHitCandidates;
+    uint _SecondLightingReset;
+    uint _VisibilityLeafCount;
+    uint _SurfelGridResolution;
+    uint _SurfelCascadeCount;
+    float _SurfelBaseCellSize;
+    float4 _SurfelGridCenter;
     float4x4 _SurfelViewVP[4];
     uint _LightingDomainGlobal;
     uint _LightingDomainCount;
@@ -45,6 +64,59 @@ CBUFFER_START(SurfelLightingCB)
     float4 _LightingDomainMin[16];
     float4 _LightingDomainMax[16];
 CBUFFER_END
+
+#if defined(AL_SURFEL_TWO_BOUNCE)
+#include "../surfel_visibility.hlsli"
+#include "../surfel_visibility_bounds.hlsli"
+#define _SurfelPool _SurfelGeometrySnapshotRead
+#define _SurfelLighting _SurfelFirstSnapshotRead
+#define _SurfelState _SurfelStateRead
+#define _SurfelMaxCount _LightingMaxSurfelCount
+#define _SurfelQueryEnabled 1u
+#define _SurfelQueryDebugEnabled 0u
+#define _SurfelQueryDebugCounters _SurfelFrameState
+#include "../surfel_query.hlsli"
+#undef _SurfelPool
+#undef _SurfelLighting
+#undef _SurfelState
+#undef _SurfelMaxCount
+#undef _SurfelQueryEnabled
+#undef _SurfelQueryDebugEnabled
+#undef _SurfelQueryDebugCounters
+groupshared float3 s_second_irradiance[8];
+#endif
+
+[numthreads(256, 1, 1)]
+void SurfelLightingSnapshotCS(uint3 id : SV_DispatchThreadID)
+{
+    const uint index = id.x;
+    if (index >= _LightingMaxSurfelCount) return;
+    const SurfelData current = _SurfelPool[index];
+    const SurfelData previous = _SurfelGeometrySnapshotWrite[index];
+    SurfelLightingData first = _SurfelLighting[index];
+    const bool same_anchor = current._object_id == previous._object_id && current._owner_generation == previous._owner_generation &&
+        current._owner_transform_revision == previous._owner_transform_revision && current._transition_tick == previous._transition_tick &&
+        all(current._local_position == previous._local_position) && all(current._position == previous._position) &&
+        all(current._normal == previous._normal);
+    if (_SecondLightingReset != 0u || !same_anchor || first._history_count == 0u || (current._flags & kSurfelValid) == 0u)
+        _SurfelSecondLightingWrite[index] = (SurfelSecondLightingData)0;
+    // Donor seeds and an affected old field are not new first-order measurements.
+    if (first._history_count == 0u || _SecondLightingReset != 0u) first._flags = 0u;
+    _SurfelGeometrySnapshotWrite[index] = current;
+    _SurfelFirstSnapshotWrite[index] = first;
+}
+
+[numthreads(256, 1, 1)]
+void SurfelLightingComposeCS(uint3 id : SV_DispatchThreadID)
+{
+    const uint index = id.x;
+    if (index >= _LightingMaxSurfelCount) return;
+    SurfelLightingData combined = _SurfelLighting[index];
+    const float3 second = _SurfelSecondLightingRead[index]._irradiance;
+    // The NEE control variate is signed. Clamp the total, not E2 alone, to avoid a positive bias from noisy cancellation.
+    combined._irradiance = max(combined._irradiance + (all(isfinite(second)) ? second : 0.0f.xxx), 0.0f.xxx);
+    _SurfelCombinedLighting[index] = combined;
+}
 
 groupshared float3 s_irradiance[8];
 
@@ -247,6 +319,9 @@ void SurfelLightingUpdateCS(uint3 group_id : SV_GroupID, uint3 group_thread_id :
 
     const uint rays_per_surfel = clamp(_RaysPerSurfel, 1u, 8u);
     float3 irradiance_sample = 0.0f.xxx;
+#if defined(AL_SURFEL_TWO_BOUNCE)
+    float3 second_sample = 0.0f.xxx;
+#endif
     if (ray_index < rays_per_surfel)
     {
         const uint sequence_cursor = old_data._sequence_cursor;
@@ -302,9 +377,24 @@ void SurfelLightingUpdateCS(uint3 group_id : SV_GroupID, uint3 group_thread_id :
                         }
                     }
                     const MaterialData material = g_material_buffer[surface._material_index];
-                    incoming_radiance = GIEvaluateHitRadiance(
-                        surface, material, surfel_index, sample_cursor, sample_epoch,
-                        _UnifiedLightCount, hit_distance);
+#if defined(AL_SURFEL_TWO_BOUNCE)
+                    float3 emissive_direct;
+                    incoming_radiance = GIEvaluateHitRadianceWithEmissiveDirect(surface, material, surfel_index, sample_cursor, sample_epoch,
+                                                                              _UnifiedLightCount, hit_distance, emissive_direct);
+                    float3 first_irradiance;
+                    if (SampleSurfelIrradianceWithSupport(surface._world_position, surface._shading_normal, 1.0f, 1.5f, first_irradiance))
+                    {
+                        const float3 diffuse_albedo = saturate(GIReadMaterialAlbedo(material, surface._uv)) *
+                            (1.0f - GIReadMaterialMetallic(material, surface._uv));
+                        // Lambert / PI and the outer cosine PDF cancel. Only E1 is sampled, never the combined field.
+                        // Mesh emission already participates in the direct-light estimator at this hit. Remove that same
+                        // sampled NEE term before adding the E1 field, using its original sample/PDF without another shadow ray.
+                        second_sample = diffuse_albedo * max(first_irradiance, 0.0f.xxx) - emissive_direct * PI;
+                    }
+#else
+                    incoming_radiance = GIEvaluateHitRadiance(surface, material, surfel_index, sample_cursor, sample_epoch,
+                                                            _UnifiedLightCount, hit_distance);
+#endif
                     incoming_radiance += EvaluateSurfelSkyReflection(surface, material, surfel_index, sample_cursor, sample_epoch,
                                                                     hit_distance);
                 }
@@ -314,6 +404,9 @@ void SurfelLightingUpdateCS(uint3 group_id : SV_GroupID, uint3 group_thread_id :
     }
 
     s_irradiance[ray_index] = irradiance_sample;
+#if defined(AL_SURFEL_TWO_BOUNCE)
+    s_second_irradiance[ray_index] = all(isfinite(second_sample)) ? second_sample : 0.0f.xxx;
+#endif
     GroupMemoryBarrierWithGroupSync();
 
     if (ray_index == 0u)
@@ -359,6 +452,22 @@ void SurfelLightingUpdateCS(uint3 group_id : SV_GroupID, uint3 group_thread_id :
         old_data._flags &= ~kSurfelLightingUrgent;
         old_data._sample_count = sample_count;
         old_data._flags |= kSurfelLightingValid;
+#if defined(AL_SURFEL_TWO_BOUNCE)
+        float3 second_sum = 0.0f.xxx;
+        [unroll] for (uint second_index = 0u; second_index < 8u; ++second_index) second_sum += s_second_irradiance[second_index];
+        SurfelSecondLightingData second = _SurfelSecondLightingWrite[surfel_index];
+        const float second_elapsed = second._history_count > 0u
+            ? min(SurfelElapsedSeconds(_SurfelTimeTick, second._last_update_tick), 1.0f) : _SurfelDeltaSeconds;
+        // E1 keeps changing while it converges. E2 therefore always uses bounded, elapsed-time history.
+        const float second_weight = second._history_count > 0u ? 1.0f - pow(15.0f / 16.0f, 60.0f * second_elapsed) : 1.0f;
+        second._sampled_irradiance = lerp(second._sampled_irradiance, second_sum / (float)rays_per_surfel, second_weight);
+        second._irradiance = second._history_count > 0u
+            ? lerp(second._irradiance, second._sampled_irradiance, 1.0f - pow(0.75f, 60.0f * second_elapsed))
+            : second._sampled_irradiance;
+        second._history_count = min(second._history_count + rays_per_surfel, 64u);
+        second._last_update_tick = _SurfelTimeTick;
+        _SurfelSecondLightingWrite[surfel_index] = second;
+#endif
         _SurfelLighting[surfel_index] = old_data;
         InterlockedAdd(_SurfelFrameState[6u], 1u);
         InterlockedAdd(_SurfelFrameState[26u], rays_per_surfel);

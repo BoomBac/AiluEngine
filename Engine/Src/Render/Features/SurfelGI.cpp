@@ -214,6 +214,8 @@ namespace Ailu::Render
         if (_lighting_compute_shader != nullptr)
         {
             _lighting_update_kernel = _lighting_compute_shader->FindKernel("SurfelLightingUpdateCS");
+            _lighting_snapshot_kernel = _lighting_compute_shader->FindKernel("SurfelLightingSnapshotCS");
+            _lighting_compose_kernel = _lighting_compute_shader->FindKernel("SurfelLightingComposeCS");
             _lighting_schedule_prepare_kernel = _lighting_compute_shader->FindKernel("SurfelLightingSchedulePrepareCS");
             _lighting_schedule_kernel = _lighting_compute_shader->FindKernel("SurfelLightingScheduleCS");
             _lighting_reset_kernel = _lighting_compute_shader->FindKernel("SurfelLightingResetCS");
@@ -278,6 +280,12 @@ namespace Ailu::Render
             _settings._spawn_spacing_scale = std::clamp(component._spawn_spacing_scale, 0.5f, 3.0f);
             _settings._max_spawn_per_frame = std::clamp(component._max_spawn_per_frame, 1u, 4096u);
             _settings._lighting_enabled = component._lighting_enabled;
+            _settings._two_bounce = component._two_bounce;
+            if (_lighting_compute_shader != nullptr)
+            {
+                if (_settings._two_bounce) _lighting_compute_shader->EnableKeyword("AL_SURFEL_TWO_BOUNCE");
+                else _lighting_compute_shader->DisableKeyword("AL_SURFEL_TWO_BOUNCE");
+            }
             _settings._rays_per_surfel = std::clamp(component._rays_per_surfel, 1u, 8u);
             _settings._max_lighting_updates_per_frame =
                 std::clamp(component._max_lighting_updates_per_frame, 1u, 4096u);
@@ -310,9 +318,14 @@ namespace Ailu::Render
         const u32 cascade_count = ClampCascadeCount(_settings._cascade_count);
         if (_surfel_pool != nullptr && _resource_max_surfel_count == max_surfel_count &&
             _surfel_lighting != nullptr && _resource_grid_resolution == grid_resolution &&
-            _resource_cascade_count == cascade_count)
+            _resource_cascade_count == cascade_count && _resource_two_bounce == _settings._two_bounce)
             return;
 
+        _first_lighting_snapshot.reset();
+        _geometry_snapshot.reset();
+        _second_lighting.reset();
+        _combined_lighting.reset();
+        _resource_two_bounce = _settings._two_bounce;
         _surfel_pool.reset();
         _surfel_lighting.reset();
         _surfel_state.reset();
@@ -383,6 +396,16 @@ namespace Ailu::Render
                                      "SurfelGI_Pool");
         _surfel_lighting = create_buffer(EGPUBufferTarget::kStructured, sizeof(SurfelLightingData), max_surfel_count,
                                          "SurfelGI_Lighting");
+        if (_resource_two_bounce)
+        {
+            _first_lighting_snapshot = create_buffer(EGPUBufferTarget::kStructured, sizeof(SurfelLightingData), max_surfel_count,
+                                                     "SurfelGI_FirstLightingSnapshot");
+            _geometry_snapshot = create_buffer(EGPUBufferTarget::kStructured, sizeof(SurfelData), max_surfel_count, "SurfelGI_GeometrySnapshot");
+            _second_lighting = create_buffer(EGPUBufferTarget::kStructured, sizeof(SurfelSecondLightingData), max_surfel_count, "SurfelGI_SecondLighting");
+            _combined_lighting = create_buffer(EGPUBufferTarget::kStructured, sizeof(SurfelLightingData), max_surfel_count, "SurfelGI_CombinedLighting");
+            _geometry_snapshot->SetData(Vector<SurfelData>(max_surfel_count));
+            _second_lighting->SetData(Vector<SurfelSecondLightingData>(max_surfel_count));
+        }
         _lighting_schedule = create_buffer(EGPUBufferTarget::kStructured, sizeof(u32), max_surfel_count * 3u, "SurfelGI_LightingSchedule");
         _lighting_schedule_state = create_buffer(EGPUBufferTarget::kStructured, sizeof(u32), 6u, "SurfelGI_LightingScheduleState");
         _surfel_state = create_buffer(EGPUBufferTarget::kStructured, sizeof(u32), 6u, "SurfelGI_State");
@@ -742,6 +765,9 @@ namespace Ailu::Render
             if (buffer == nullptr || !buffer->IsReady())
                 return;
         }
+        if (_resource_two_bounce)
+            for (auto *buffer : {_first_lighting_snapshot.get(), _geometry_snapshot.get(), _second_lighting.get(), _combined_lighting.get()})
+                if (buffer == nullptr || !buffer->IsReady()) return;
         if (run_spawn && (_surfel_candidates == nullptr || !_surfel_candidates->IsReady() ||
                           _blue_noise_texture == nullptr || !_blue_noise_texture->IsReady()))
             return;
@@ -833,6 +859,7 @@ namespace Ailu::Render
                     seed_kernel, _compute_shader->ActiveVariant(seed_kernel), seed_fingerprint))
                     HashLightingValue(compatibility, seed_fingerprint);
                 HashLightingValue(compatibility, _settings._lighting_max_ray_distance);
+                HashLightingValue(compatibility, _settings._two_bounce);
                 HashLightingValue(compatibility, _use_inline_ray_tracing);
                 if (compatibility != _lighting_compatibility)
                 {
@@ -860,19 +887,16 @@ namespace Ailu::Render
         _last_rt_build_frame = frame;
     }
 
-    RDG::RGHandle SurfelGIFeature::RecordGather(RDG::RenderGraph &graph, const RenderingData &data)
+    RDG::RGHandle SurfelGIFeature::RecordVisibilityBounds(RDG::RenderGraph &graph, const RenderingData &data, u32 &leaf_count)
     {
-        auto *shader = _gather_compute_shader.get();
-        if (!_ready_for_current_view || _lighting_reset_pending || shader == nullptr || !shader->IsKernelValid(_gather_kernel) ||
-            shader->GetKernelVariantCompilationState(_gather_kernel, shader->ActiveVariant(_gather_kernel)) != EShaderVariantState::kReady ||
-            _scene_rt_proxy == nullptr || data._camera == nullptr || data._scene == nullptr)
-            return {};
-        auto *rt_scene = _use_inline_ray_tracing ? _scene_rt_proxy->GetScene() : nullptr;
-        if (_use_inline_ray_tracing && (!_scene_rt_proxy->HasRenderableScene() || rt_scene == nullptr || !rt_scene->IsReady())) return {};
-        auto *triangles = _use_inline_ray_tracing ? nullptr : data._scene->GetSceneMeshDataBuffer();
-        auto *tlas = _use_inline_ray_tracing ? nullptr : data._scene->GetTLASBuffer();
-        auto *blas = _use_inline_ray_tracing ? nullptr : data._scene->GetBLASBuffer();
-        if (!_use_inline_ray_tracing && (triangles == nullptr || tlas == nullptr || blas == nullptr)) return {};
+        // Reuse only within this graph: lighting and gather must consume the same current geometry certificate.
+        if (const auto existing = graph.GetBuffer("SurfelGI_VisibilityBounds"); existing.IsValid())
+        {
+            const auto primitive_count = data._primitive_data != nullptr ? data._primitive_data->size() : 0u;
+            leaf_count = 1u;
+            while (leaf_count < primitive_count && leaf_count <= (1u << 24u)) leaf_count <<= 1u;
+            return existing;
+        }
         auto *bounds_shader = _visibility_bounds_shader.get();
         if (bounds_shader == nullptr || data._primitive_data == nullptr || data._scene_primitive_buffer == nullptr ||
             !bounds_shader->IsKernelValid(_visibility_bounds_kernel) || !bounds_shader->IsKernelValid(_visibility_reduce_kernel)) return {};
@@ -900,7 +924,7 @@ namespace Ailu::Render
             }
         // Extraction rebuilds dense primitive data each frame. Every current primitive is bounded, including offscreen occluders.
         const u32 primitive_count = static_cast<u32>(data._primitive_data->size());
-        u32 leaf_count = 1u;
+        leaf_count = 1u;
         while (leaf_count < primitive_count && leaf_count <= (1u << 24u)) leaf_count <<= 1u;
         if (leaf_count < primitive_count || leaf_count > std::numeric_limits<u32>::max() / (4u * sizeof(Vector4f))) return {};
         BufferDesc bounds_desc{};
@@ -936,8 +960,29 @@ namespace Ailu::Render
                     cmd->Dispatch(shader, _visibility_reduce_kernel, std::min(groups, 65535u), CalculateDispatchCount(groups, 65535u), 1u);
                 }
             });
+        return bounds;
+    }
+
+    RDG::RGHandle SurfelGIFeature::RecordGather(RDG::RenderGraph &graph, const RenderingData &data)
+    {
+        auto *shader = _gather_compute_shader.get();
+        if (!_ready_for_current_view || _lighting_reset_pending || shader == nullptr || !shader->IsKernelValid(_gather_kernel) ||
+            shader->GetKernelVariantCompilationState(_gather_kernel, shader->ActiveVariant(_gather_kernel)) != EShaderVariantState::kReady ||
+            _scene_rt_proxy == nullptr || data._camera == nullptr || data._scene == nullptr)
+            return {};
+        auto *rt_scene = _use_inline_ray_tracing ? _scene_rt_proxy->GetScene() : nullptr;
+        if (_use_inline_ray_tracing && (!_scene_rt_proxy->HasRenderableScene() || rt_scene == nullptr || !rt_scene->IsReady())) return {};
+        auto *triangles = _use_inline_ray_tracing ? nullptr : data._scene->GetSceneMeshDataBuffer();
+        auto *tlas = _use_inline_ray_tracing ? nullptr : data._scene->GetTLASBuffer();
+        auto *blas = _use_inline_ray_tracing ? nullptr : data._scene->GetBLASBuffer();
+        if (!_use_inline_ray_tracing && (triangles == nullptr || tlas == nullptr || blas == nullptr)) return {};
+        u32 leaf_count = 0u;
+        const auto bounds = RecordVisibilityBounds(graph, data, leaf_count);
+        if (!bounds.IsValid()) return {};
+        const auto bounds_storage = bounds;
         const bool read_stats = _lighting_stats->_query_requested.exchange(false);
-        const auto pool = graph.Import(_surfel_pool.get()), lighting = graph.Import(_surfel_lighting.get());
+        auto *display_lighting = _resource_two_bounce ? _combined_lighting.get() : _surfel_lighting.get();
+        const auto pool = graph.Import(_surfel_pool.get()), lighting = graph.Import(display_lighting);
         const auto state = graph.Import(_surfel_state.get()), cells = graph.Import(_query_grid_cells.get());
         const auto indices = graph.Import(_query_grid_indices.get()), counters = graph.Import(_query_debug_counters.get());
         RDG::RGHandle result;
@@ -990,12 +1035,14 @@ namespace Ailu::Render
                 shader->SetTexture(kernel, "_CameraDepthTexture", graph.Resolve<Texture>(data._rg_handles._depth_target));
                 shader->SetTexture(kernel, "_CameraNormalsTexture", graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                 shader->SetTexture(kernel, "_SurfelIrradianceOutput", graph.Resolve<Texture>(texture));
-                shader->SetBuffer(kernel, "_SurfelPool", _surfel_pool.get()); shader->SetBuffer(kernel, "_SurfelLighting", _surfel_lighting.get());
+                shader->SetBuffer(kernel, "_SurfelPool", _surfel_pool.get());
+                shader->SetBuffer(kernel, "_SurfelLighting", _resource_two_bounce ? _combined_lighting.get() : _surfel_lighting.get());
                 shader->SetBuffer(kernel, "_SurfelState", _surfel_state.get()); shader->SetBuffer(kernel, "_SurfelQueryGridCells", _query_grid_cells.get());
                 shader->SetBuffer(kernel, "_SurfelQueryGridIndices", _query_grid_indices.get());
                 shader->SetBuffer(kernel, "_SurfelQueryDebugCounters", _query_debug_counters.get());
                 shader->SetMatrix("_GatherInverseVP", MatrixInverse(data._camera->GetViewProjJittered()));
                 shader->SetVector("_GatherSize", Vector4f(static_cast<f32>(data._width), static_cast<f32>(data._height), 0, 0));
+                shader->SetVector("_GatherSupportScale", _resource_two_bounce ? Vector4f(1.0f, 1.5f, 0, 0) : Vector4f(4.0f, 5.0f, 0, 0));
                 shader->SetVector("_SurfelGridCenter", Vector4f(_grid_center, 0));
                 shader->SetInt("_SurfelQueryEnabled", 1); shader->SetInt("_SurfelGridResolution", static_cast<i32>(_resource_grid_resolution));
                 shader->SetInt("_SurfelCascadeCount", static_cast<i32>(_resource_cascade_count));
@@ -1587,6 +1634,31 @@ namespace Ailu::Render
         const u32 update_budget = _feature->_settings._max_lighting_updates_per_frame;
         const u32 rays_per_surfel = _feature->_settings._rays_per_surfel;
         const f32 max_ray_distance = _feature->_settings._lighting_max_ray_distance;
+        const bool two_bounce = _feature->_resource_two_bounce;
+        const bool second_reset = _feature->_lighting_reset_pending || _feature->_lighting_domain._reasons != 0u;
+        u32 visibility_leaf_count = 0u;
+        RDG::RGHandle visibility_bounds;
+        if (two_bounce)
+        {
+            visibility_bounds = _feature->RecordVisibilityBounds(graph, rendering_data, visibility_leaf_count);
+            if (!visibility_bounds.IsValid()) { _feature->_ready_for_current_view = false; return; }
+        }
+        RDG::RGHandle first_snapshot, geometry_snapshot, second_lighting;
+        if (two_bounce)
+        {
+            auto *shader = _feature->_lighting_compute_shader.get();
+            for (const auto kernel : {_feature->_lighting_snapshot_kernel, _feature->_lighting_compose_kernel})
+                if (!shader->IsKernelValid(kernel) ||
+                    shader->GetKernelVariantCompilationState(kernel, shader->ActiveVariant(kernel)) != EShaderVariantState::kReady)
+                {
+                    _feature->_ready_for_current_view = false;
+                    return;
+                }
+            first_snapshot = graph.Import(_feature->_first_lighting_snapshot.get());
+            geometry_snapshot = graph.Import(_feature->_geometry_snapshot.get());
+            second_lighting = graph.Import(_feature->_second_lighting.get());
+        }
+
 
         if (_feature->_lighting_reset_pending)
         {
@@ -1690,6 +1762,31 @@ namespace Ailu::Render
             _feature->_lighting_domain = {};
         }
 
+        if (two_bounce)
+        {
+            graph.AddPass("Surfel Lighting Snapshot", RDG::PassDesc(RDG::EPassType::kCompute),
+                [&](RDG::RenderGraphBuilder &builder)
+                {
+                    builder.Read(surfel_pool, EResourceUsage::kReadSRV);
+                    surfel_lighting = builder.WriteAfter(surfel_lighting, EResourceUsage::kWriteUAV);
+                    first_snapshot = builder.WriteAfter(first_snapshot, EResourceUsage::kWriteUAV);
+                    geometry_snapshot = builder.WriteAfter(geometry_snapshot, EResourceUsage::kWriteUAV);
+                    second_lighting = builder.WriteAfter(second_lighting, EResourceUsage::kWriteUAV);
+                },
+                [this, second_reset](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+                {
+                    auto *shader = _feature->_lighting_compute_shader.get(); const auto kernel = _feature->_lighting_snapshot_kernel;
+                    shader->SetBuffer(kernel, "_SurfelPool", _feature->_surfel_pool.get());
+                    shader->SetBuffer(kernel, "_SurfelLighting", _feature->_surfel_lighting.get());
+                    shader->SetBuffer(kernel, "_SurfelFirstSnapshotWrite", _feature->_first_lighting_snapshot.get());
+                    shader->SetBuffer(kernel, "_SurfelGeometrySnapshotWrite", _feature->_geometry_snapshot.get());
+                    shader->SetBuffer(kernel, "_SurfelSecondLightingWrite", _feature->_second_lighting.get());
+                    shader->SetInt("_SecondLightingReset", second_reset ? 1 : 0);
+                    shader->SetInt("_LightingMaxSurfelCount", static_cast<i32>(_feature->_resource_max_surfel_count));
+                    cmd->Dispatch(shader, kernel, CalculateDispatchCount(_feature->_resource_max_surfel_count, 256u), 1u, 1u);
+                });
+        }
+
         const u32 time_tick = _feature->_time.Tick();
         const f32 delta_seconds = _feature->_time._delta_seconds;
         for (const bool prepare : {true, false})
@@ -1760,13 +1857,23 @@ namespace Ailu::Render
                 builder.Read(surfel_pool, EResourceUsage::kReadSRV);
                 builder.Read(surfel_state, EResourceUsage::kReadSRV);
                 builder.Read(active_surfel_indices, EResourceUsage::kReadSRV);
+                if (two_bounce)
+                {
+                    builder.Read(first_snapshot, EResourceUsage::kReadSRV);
+                    builder.Read(visibility_bounds, EResourceUsage::kReadSRV);
+                    builder.Read(geometry_snapshot, EResourceUsage::kReadSRV);
+                    builder.Read(graph.Import(_feature->_query_grid_cells.get()), EResourceUsage::kReadSRV);
+                    builder.Read(graph.Import(_feature->_query_grid_indices.get()), EResourceUsage::kReadSRV);
+                    second_lighting = builder.WriteAfter(second_lighting, EResourceUsage::kWriteUAV);
+                }
                 schedule = builder.WriteAfter(schedule, EResourceUsage::kWriteUAV);
                 schedule_state = builder.WriteAfter(schedule_state, EResourceUsage::kWriteUAV);
                 surfel_frame_state = builder.WriteAfter(surfel_frame_state, EResourceUsage::kWriteUAV);
                 surfel_lighting = builder.WriteAfter(surfel_lighting, EResourceUsage::kWriteUAV);
             },
             [this, use_inline_ray_tracing, rt_scene, primitive_data, material_data, unified_light_data,
-             unified_light_count, update_budget, rays_per_surfel, max_ray_distance, time_tick, delta_seconds, read_stats, generate_hits]
+             unified_light_count, update_budget, rays_per_surfel, max_ray_distance, time_tick, delta_seconds, read_stats, generate_hits,
+             visibility_bounds, visibility_leaf_count]
             (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
             {
                 auto *shader = _feature->_lighting_compute_shader.get();
@@ -1791,6 +1898,20 @@ namespace Ailu::Render
                 shader->SetInt("_SurfelOwnerCount", static_cast<i32>(_feature->_surface_owners.Owners().size()));
                 shader->SetInt("_SurfelPrimitiveCount", static_cast<i32>(_feature->_surface_owners.PrimitiveOwners().size()));
                 shader->SetInt("_GenerateHitCandidates", generate_hits ? 1 : 0);
+                if (_feature->_resource_two_bounce)
+                {
+                    shader->SetBuffer(kernel, "_SurfelFirstSnapshotRead", _feature->_first_lighting_snapshot.get());
+                    shader->SetBuffer(kernel, "_VisibilityBounds", graph.Resolve<GPUBuffer>(visibility_bounds));
+                    shader->SetInt("_VisibilityLeafCount", static_cast<i32>(visibility_leaf_count));
+                    shader->SetBuffer(kernel, "_SurfelGeometrySnapshotRead", _feature->_geometry_snapshot.get());
+                    shader->SetBuffer(kernel, "_SurfelSecondLightingWrite", _feature->_second_lighting.get());
+                    shader->SetBuffer(kernel, "_SurfelQueryGridCells", _feature->_query_grid_cells.get());
+                    shader->SetBuffer(kernel, "_SurfelQueryGridIndices", _feature->_query_grid_indices.get());
+                    shader->SetVector("_SurfelGridCenter", Vector4f(_feature->_grid_center, 0));
+                    shader->SetInt("_SurfelGridResolution", static_cast<i32>(_feature->_resource_grid_resolution));
+                    shader->SetInt("_SurfelCascadeCount", static_cast<i32>(_feature->_resource_cascade_count));
+                    shader->SetFloat("_SurfelBaseCellSize", _feature->_settings._base_cell_size);
+                }
                 shader->SetBuffer(kernel, "_SurfelPool", _feature->_surfel_pool.get());
                 shader->SetBuffer(kernel, "_SurfelStateRead", _feature->_surfel_state.get());
                 shader->SetBuffer(kernel, "_ActiveSurfelIndices", _feature->_active_surfel_indices.get());
@@ -1873,7 +1994,26 @@ namespace Ailu::Render
                         });
                 }
             });
-
+        if (two_bounce)
+        {
+            const auto combined = graph.Import(_feature->_combined_lighting.get());
+            graph.AddPass("Surfel Lighting Compose", RDG::PassDesc(RDG::EPassType::kCompute),
+                [&](RDG::RenderGraphBuilder &builder)
+                {
+                    surfel_lighting = builder.WriteAfter(surfel_lighting, EResourceUsage::kWriteUAV);
+                    builder.Read(second_lighting, EResourceUsage::kReadSRV);
+                    (void)builder.WriteAfter(combined, EResourceUsage::kWriteUAV);
+                },
+                [this](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+                {
+                    auto *shader = _feature->_lighting_compute_shader.get(); const auto kernel = _feature->_lighting_compose_kernel;
+                    shader->SetBuffer(kernel, "_SurfelLighting", _feature->_surfel_lighting.get());
+                    shader->SetBuffer(kernel, "_SurfelSecondLightingRead", _feature->_second_lighting.get());
+                    shader->SetBuffer(kernel, "_SurfelCombinedLighting", _feature->_combined_lighting.get());
+                    shader->SetInt("_LightingMaxSurfelCount", static_cast<i32>(_feature->_resource_max_surfel_count));
+                    cmd->Dispatch(shader, kernel, CalculateDispatchCount(_feature->_resource_max_surfel_count, 256u), 1u, 1u);
+                });
+        }
     }
 
     SurfelDebugPass::SurfelDebugPass(SurfelGIFeature &feature)

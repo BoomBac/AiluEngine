@@ -51,6 +51,13 @@ Editor config
 
 Editor-specific lifecycle 应在 Editor 层接入，而不是让 EngineRuntime 知道 Editor UI。
 
+EditorMain 在没有用户参数的情况下进入 UI-only launcher 启动路径；`--launcher-shell` 是该路径的验证入口。
+基础 Window、图形上下文、Engine/Editor 资源与原生 UI 初始化后，EditorApp 显示项目浏览窗口，不创建 Project、Scene、Camera、
+RenderPipeline 或工作区服务。`RecentProjectStore` 只读写 Editor 用户级 Launcher.json；`PreflightProject` 读取工程描述并返回校验结果，
+不调用 `ProjectManager::OpenProject`、不创建项目目录，也不改变当前工程。当前打开操作可保留一个预检成功的请求；实际工作区交接仍由后续 Editor 生命周期阶段消费。
+
+工程模板文件创建由 Engine `ProjectTemplate` API 承担，输入是受信模板根、模板 ID、已有父目录和工程名。它校验模板相对路径与工程文件名，复制模板到同父目录的 owner-marked 暂存目录，生成新的 `ProjectDescriptor` GUID 和默认 `ProjectSettings`，核验输出后提交为目标目录。该 API 不调用 `ProjectManager::CreateProject`、不挂载或切换当前工程；Editor Launcher 负责模板选择、创建表单和后续打开请求。模板内资产 GUID 保持不变，项目资源数据库属于各自项目域。
+
 Before initialization, an explicit `EditorApp::SetStartupDockLayoutPath` override can select an isolated Dock layout.
 DockManager retains that path for both load and save; an empty override keeps the source Editor layout behavior.
 The bounded M4 `--e2e-capture` entry point selects the executable-sibling layout staged by its runner, so fixed test-window
@@ -441,3 +448,14 @@ references for their own lifetimes; there is no static owning texture. Generated
 `Common/EditorIconAtlasData.h`. Runtime rendering uses UIRenderer image UVs and state tint, with no SVG/browser dependency.
 Scene/asset thumbnails keep their actual preview textures. Tree item presentations may supply a transient icon UV and tint;
 their defaults preserve the previous full-texture white-tint behavior.
+
+## Launcher-to-Workspace Handoff
+
+`EditorApp` coordinates same-process transition from launcher `kBrowsing` into `kWorkspaceReady` across async preflight and
+six ordered stages (`BindProject`, `MountAssets`, `RuntimeServices`, `LoadScene`, `EditorServices`, `CommitWorkspace`).
+`EditorApp::CanPersistWorkspace()` and `Application::_can_persist_engine_config` stay false until `CommitWorkspace`
+completes its first rendered workspace frame; uncommitted failure or cancellation triggers `RollbackProjectStages()` in
+reverse dependency order, drops project-domain previews (`AssetTypeRegistry::ClearProjectPreviews()`), detaches
+`DockManager`/`EditorLayer` subscriptions cleanly, restores launcher window geometry/config snapshots, and records
+`RecentProjectStore::RecordOpened()` only upon workspace commit. Direct CLI project launches retain `--scene` precedence
+above `_editor_config._scene_path`, whereas launcher handoff uses the project's `_startup_scene`.

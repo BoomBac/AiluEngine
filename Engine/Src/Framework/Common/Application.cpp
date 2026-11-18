@@ -4,12 +4,14 @@
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Framework/Common/JobSystem.h"
+#include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #ifdef DEAR_IMGUI
 #include "Framework/ImGui/ImGuiLayer.h"
+#include "Render/ImGuiRenderer.h"
 #endif
 #include "Platform/WinWindow.h"
 #include "UI/UIRenderer.h"
@@ -32,7 +34,12 @@
 #include "Objects/JsonArchive.h"
 #include "Render/Features/VolumetricClouds.h"
 #include "Render/Camera.h"
+#include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
+#include "Render/FrameResource.h"
+#include "Render/GpuResource.h"
+#include "Render/Texture.h"
+#include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
 #include "Project/ProjectManager.h"
 #include <cmath>
@@ -47,6 +54,11 @@ using namespace Ailu::Render;
 
 namespace Ailu
 {
+    namespace
+    {
+        constexpr u64 kUiOnlyCaptureWarmupFrames = 60u;
+    }
+
     Application::Application() = default;
     Application::~Application() = default;
     Physics3DRuntime *Application::GetPhysics3DRuntime() const { return _runtime ? _runtime->GetPhysics3DRuntime() : nullptr; }
@@ -224,6 +236,9 @@ namespace Ailu
             initialize_stage_timer.MarkLocal();
         };
         _is_batch_mode = init_ctx._batch;
+        _ui_only_mode = init_ctx._ui_only;
+        _can_persist_engine_config = !_ui_only_mode && !_is_batch_mode;
+        _ui_only_capture_warmup_frames = init_ctx._ui_only_window_smoke ? 120u : kUiOnlyCaptureWarmupFrames;
         _graphics_mode = init_ctx._graphics_mode;
         _fixed_delta_seconds = init_ctx._fixed_delta_seconds;
         if (init_ctx._graphics_mode == EApplicationGraphicsMode::kHiddenCompat)
@@ -243,26 +258,39 @@ namespace Ailu
             ProjectManager::Init();
             auto& proj_mgr = ProjectManager::Get();
             const bool is_packaged_player = init_ctx._runtime_mode == EApplicationRuntimeMode::kPackagedPlayer;
-            const bool project_opened = is_packaged_player
-                                            ? proj_mgr.OpenRuntimeProject(init_ctx._runtime_project_root,
-                                                                          init_ctx._runtime_asset_root,
-                                                                          init_ctx._runtime_user_data_root,
-                                                                          init_ctx._runtime_startup_scene)
-                                            : proj_mgr.OpenProject(init_ctx._project_file_path);
+            const bool project_opened = !init_ctx._require_project ||
+                                        (is_packaged_player
+                                             ? proj_mgr.OpenRuntimeProject(init_ctx._runtime_project_root,
+                                                                           init_ctx._runtime_asset_root,
+                                                                           init_ctx._runtime_user_data_root,
+                                                                           init_ctx._runtime_startup_scene)
+                                             : proj_mgr.OpenProject(init_ctx._project_file_path));
             if (!project_opened)
             {
                 LOG_ERROR(L"Open {} project failed!", is_packaged_player ? L"runtime" : L"editor");
                 return -1;
             }
-            Project& project = proj_mgr.CurrentProject();
-            s_project_root_path = GetProjectRootPath();
-            LOG_INFO(L"ProjectRoot: {}", s_project_root_path);
-            ResourceMgr::ConfigProject(&project);
-            if (is_packaged_player)
+            if (init_ctx._require_project)
             {
-                ResourceMgr::ConfigEngineResRoot(init_ctx._runtime_engine_root);
-                ResourceMgr::ConfigEditorResRoot(L"");
-                ResourceMgr::ConfigRuntimeManifest(init_ctx._runtime_manifest_path);
+                Project& project = proj_mgr.CurrentProject();
+                s_project_root_path = GetProjectRootPath();
+                LOG_INFO(L"ProjectRoot: {}", s_project_root_path);
+                ResourceMgr::ConfigProject(&project);
+                if (is_packaged_player)
+                {
+                    ResourceMgr::ConfigEngineResRoot(init_ctx._runtime_engine_root);
+                    ResourceMgr::ConfigEditorResRoot(L"");
+                    ResourceMgr::ConfigRuntimeManifest(init_ctx._runtime_manifest_path);
+                }
+                else
+                {
+                    const WString engine_res_root = init_ctx._runtime_engine_root.empty()
+                                                        ? GetAiluRoot() + L"Engine/Res/"
+                                                        : init_ctx._runtime_engine_root;
+                    ResourceMgr::ConfigEngineResRoot(engine_res_root);
+                    ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
+                }
+                LoadEngineConfig();
             }
             else
             {
@@ -271,9 +299,14 @@ namespace Ailu
                                                     : init_ctx._runtime_engine_root;
                 ResourceMgr::ConfigEngineResRoot(engine_res_root);
                 ResourceMgr::ConfigEditorResRoot(GetAiluRoot() + L"Editor/Res/");
+                ResourceMgr::ConfigRuntimeManifest(L"");
+                s_project_root_path.clear();
+                if (!s_engine_config_path.empty() || !s_engine_config_fallback_path.empty())
+                    LoadEngineConfig();
             }
-            LoadEngineConfig();
             _is_multi_thread_rendering.store(g_engine_config.isMultiThreadRender);
+            if (_ui_only_mode)
+                _is_multi_thread_rendering.store(false);
             if (_graphics_mode == EApplicationGraphicsMode::kNone)
                 _is_multi_thread_rendering.store(false);
         }
@@ -281,7 +314,7 @@ namespace Ailu
         //LogMgr::Get().AddAppender(new ConsoleAppender());
         if (_graphics_mode != EApplicationGraphicsMode::kOffscreen && _graphics_mode != EApplicationGraphicsMode::kNone)
         {
-            const String window_title = g_engine_config.isMultiThreadRender ? "AiluEngine -mt" : "AiluEngine";
+            const String window_title = g_engine_config.isMultiThreadRender && !_ui_only_mode ? "AiluEngine -mt" : "AiluEngine";
             _p_window = std::move(WindowFactory::Create(window_title, desc._window_width, desc._window_height,
                                                         desc._window_flags));
             _p_window->SetEventHandler(BIND_EVENT_HANDLER(OnEvent));
@@ -298,12 +331,37 @@ namespace Ailu
         //PushLayer(new UI::UILayer());
 #ifdef DEAR_IMGUI
         //初始化imgui gfx时要求imgui window已经初始化
-        if (_p_window != nullptr && init_ctx._runtime_mode != EApplicationRuntimeMode::kPackagedPlayer)
+        if (_p_window != nullptr && init_ctx._runtime_mode != EApplicationRuntimeMode::kPackagedPlayer && !_ui_only_mode)
             _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer);
 #endif// DEAR_IMGUI
         _runtime = MakeScope<EngineRuntime>();
-        if (!_runtime->Initialize(init_ctx, _p_window.get(), desc))
+        bool runtime_initialized = false;
+        if (init_ctx._require_project)
+            runtime_initialized = _runtime->Initialize(init_ctx, _p_window.get(), desc);
+        else
+        {
+            ResourceMgrInitConfig resource_config;
+            resource_config._engine_root = ResourceMgr::EngineResRootPath();
+            resource_config._editor_root = ResourceMgr::EditorResRootPath();
+            resource_config._cache_root = GetAppCachePath();
+            resource_config._cpu_only = init_ctx._graphics_mode == EApplicationGraphicsMode::kNone;
+            runtime_initialized = _runtime->InitializeBase(init_ctx, _p_window.get(), desc, resource_config);
+        }
+        if (!runtime_initialized)
             return -1;
+        if (init_ctx._ui_only && !_runtime->InitializeUIOnly())
+            return -1;
+        if (init_ctx._ui_only && !init_ctx._ui_only_capture_directory.empty())
+        {
+            Render::ImageCaptureSequenceDesc capture;
+            capture._frame_count = 1u;
+            capture._output_format = Render::EImageCaptureOutputFormat::kPng;
+            capture._output_directory = init_ctx._ui_only_capture_directory;
+            capture._file_prefix = "LauncherShell";
+            _ui_only_capture_session = Render::ImageCaptureService::BeginSequence(capture);
+            if (_ui_only_capture_session == 0u)
+                return -1;
+        }
         log_initialize_stage("engine_runtime");
 #ifdef DEAR_IMGUI
         if (_p_imgui_layer != nullptr)
@@ -331,6 +389,45 @@ namespace Ailu
         return 0;
     }
 
+    bool Application::InitializeProjectServicesForHandoff(const ApplicationInitContext &context)
+    {
+        return _runtime != nullptr && _runtime->InitializeProjectServices(context);
+    }
+
+    void Application::ShutdownProjectServicesForHandoff()
+    {
+        if (_runtime != nullptr)
+            _runtime->ShutdownProjectServices();
+    }
+
+    bool Application::CreateAndPushImGuiLayerForHandoff()
+    {
+#ifdef DEAR_IMGUI
+        if (_p_window != nullptr && !IsOffscreen() && !IsCpuOnly() && _p_imgui_layer == nullptr)
+        {
+            _p_imgui_layer = AL_NEW_TAG(EMemoryTag::kUi, ImGUILayer);
+            Render::ImGuiRenderer::Init();
+            PushLayer(_p_imgui_layer);
+        }
+#endif
+        return true;
+    }
+
+    void Application::DestroyImGuiLayerForRollback()
+    {
+#ifdef DEAR_IMGUI
+        if (_p_imgui_layer != nullptr)
+        {
+            if (_layer_stack != nullptr)
+                _layer_stack->PopLayer(_p_imgui_layer);
+            AL_DELETE(_p_imgui_layer);
+            _p_imgui_layer = nullptr;
+        }
+        if (!IsOffscreen())
+            Render::ImGuiRenderer::Shutdown();
+#endif
+    }
+
     Render::RenderTexture *Application::GetOffscreenTarget() const
     {
         return _runtime != nullptr ? _runtime->GetOffscreenTarget() : nullptr;
@@ -350,7 +447,7 @@ namespace Ailu
 
     void Application::Finalize()
     {
-        bool can_save_engine_config = !_is_batch_mode && !s_engine_config_path.empty();
+        bool can_save_engine_config = _can_persist_engine_config && !_is_batch_mode && !_ui_only_mode && !s_engine_config_path.empty();
         if (can_save_engine_config && ProjectManager::Get().HasOpenedProject())
             can_save_engine_config = !ProjectManager::Get().CurrentProject().IsReadOnly();
         if (can_save_engine_config)
@@ -655,6 +752,14 @@ namespace Ailu
     {
         if (!_is_handling_event.load())
             return;
+        if (_ui_only_mode && e.GetEventType() == EEventType::kKeyPressed &&
+            static_cast<KeyPressedEvent &>(e).GetKeyCode() == kESCAPE)
+        {
+            if (_p_window != nullptr)
+                _p_window->RequestClose();
+            e.SetHandled();
+            return;
+        }
         UpdatePlatformEventState(e);
         if (e.GetEventType() == EEventType::kWindowModalTick)
             return;
@@ -785,12 +890,56 @@ namespace Ailu
 
         UpdateResources(delta_time);
         UpdateLayers(delta_time);
-        UpdateScenes(delta_time);
-        PrepareRender();
-        RenderFrame();
+        if (_ui_only_mode)
+        {
+            RenderUIOnly();
+        }
+        else
+        {
+            UpdateScenes(delta_time);
+            PrepareRender();
+            RenderFrame();
+        }
         RenderEditor();
         PresentFrame();
         EndFrame();
+    }
+
+    void Application::RenderUIOnly()
+    {
+        if (_p_window == nullptr || _p_window->GetWidth() == 0u || _p_window->GetHeight() == 0u)
+            return;
+        Render::GraphicsContext::Get().ApplyPendingSwapChainResizes();
+        const auto backbuffers = Render::RenderTexture::WindowBackBuffersSnapshot();
+        if (backbuffers.empty())
+            return;
+        Render::GpuResourceRegistry::Get().Sync(Render::GraphicsContext::Get().GetFenceValueGPU());
+        Render::FrameResourceManager::Get().NewFrame();
+        UI::UIRenderer::Get()->Prepare();
+        auto command_buffer = Render::CommandBufferPool::Get("UIOnly");
+        for (auto *backbuffer : backbuffers)
+        {
+            command_buffer->SetRenderTarget(backbuffer);
+            command_buffer->ClearRenderTarget(Color(0.075f, 0.078f, 0.09f, 1.0f));
+        }
+        UI::UIRenderer::Get()->Record(command_buffer.get(), nullptr, nullptr);
+        if (_ui_only_capture_session != 0u && _frame_count >= _ui_only_capture_warmup_frames)
+        {
+            const auto status = Render::ImageCaptureService::GetStatus(_ui_only_capture_session);
+            if (status._state == Render::EImageCaptureState::kPending ||
+                status._state == Render::EImageCaptureState::kCapturing)
+            {
+                Render::ImageCaptureTextureDesc source;
+                source._debug_name = "LauncherShellBackbuffer";
+                source._has_explicit_restore_state = true;
+                source._restore_state = Render::EResourceState::kRenderTarget;
+                Render::ImageCaptureService::TryCapture(_ui_only_capture_session, *command_buffer,
+                                                        Render::RenderTexture::WindowBackBuffer(_p_window.get()), source);
+            }
+        }
+        Render::GraphicsContext::Get().ExecuteCommandBuffer(command_buffer);
+        Render::CommandBufferPool::Release(command_buffer);
+        Render::RenderTexture::s_backbuffer = Render::RenderTexture::WindowBackBuffer(_p_window.get());
     }
 
     void Application::BeginFrame()
@@ -945,7 +1094,7 @@ namespace Ailu
 #if defined(TRACY_ENABLE)
         ZoneScopedN("RenderImGui");
 #endif
-        if (_p_imgui_layer == nullptr)
+        if (_ui_only_mode || _p_imgui_layer == nullptr)
             return;
         _p_imgui_layer->Begin();
         for (Layer *layer: *_layer_stack)
@@ -963,7 +1112,13 @@ namespace Ailu
             g_pGfxContext->EndFrame();
         else
             g_pGfxContext->Present();
-        if (_is_multi_thread_rendering.load())
+        if (_ui_only_mode)
+        {
+            if (Render::g_pRenderTexturePool != nullptr)
+                Render::g_pRenderTexturePool->RelesaeUnusedRT();
+            Render::FrameResourceManager::Get().FrameCleanup();
+        }
+        if (_is_multi_thread_rendering.load() && !_ui_only_mode)
             Render::RenderPipeline::Get().SetRenderThreadFramePending(true);
         _render_lag -= s_target_lag;
     }

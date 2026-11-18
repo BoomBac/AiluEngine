@@ -54,6 +54,33 @@ namespace Ailu
         AssetArtifactKey _artifact_key;
         EAssetArtifactType _type = EAssetArtifactType::kUnknown;
     };
+
+    struct ResourceMgrProjectMountConfig
+    {
+        Path _project_root;
+        Path _project_asset_root;
+        Path _project_library_root;
+        Path _project_database_path;
+        Path _cache_root;
+        Path _fallback_cache_root;
+        bool _read_only = false;
+    };
+
+    struct ResourceMgrInitConfig
+    {
+        Path _engine_root;
+        Path _editor_root;
+        Path _project_root;
+        Path _project_asset_root;
+        Path _project_library_root;
+        Path _project_database_path;
+        Path _cache_root;
+        bool _mount_project = false;
+        bool _mount_editor = true;
+        bool _read_only = false;
+        bool _cpu_only = false;
+        bool _validate_builtin_roots = true;
+    };
     class AILU_API ISearchFilter
     {
     public:
@@ -211,6 +238,9 @@ namespace Ailu
         ResourceMgr();
         ~ResourceMgr();
         int Initialize(bool cpu_only = false);
+        int Initialize(const ResourceMgrInitConfig &config);
+        int MountProject(const ResourceMgrProjectMountConfig &config);
+        void UnmountProject(const Path &fallback_cache_root = {});
         void Finalize();
         void BeginShutdown();
         void Drain();
@@ -220,6 +250,7 @@ namespace Ailu
         auto End() { return _asset_db.end(); };
         u64 AssetNum() { return _asset_db.size(); }
         bool IsCpuOnly() const { return _cpu_only; }
+        bool HasMountedDomain(EAssetDomain domain) const;
         //在目标位置创建资产对象并将其注册
         Asset *CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite = true);
         void DeleteAsset(Asset *asset);
@@ -525,6 +556,8 @@ namespace Ailu
         TaskGroup _task_group;
         bool _is_shutting_down = false;
         bool _cpu_only = false;
+        bool _project_mounted = false;
+        bool _read_only = false;
     };
 
     using ResourceSystem = ResourceMgr;

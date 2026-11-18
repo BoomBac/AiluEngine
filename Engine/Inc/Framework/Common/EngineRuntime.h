@@ -9,6 +9,7 @@ namespace Ailu
     struct ApplicationInitContext;
     class Window;
     class ResourceMgr;
+    struct ResourceMgrInitConfig;
     using ResourceSystem = ResourceMgr;
     class ScriptSystem;
     class JobSystem;
@@ -39,6 +40,11 @@ namespace Ailu
         ~EngineRuntime();
 
         bool Initialize(const ApplicationInitContext &context, Window *window, const ApplicationDesc &desc);
+        bool InitializeBase(const ApplicationInitContext &context, Window *window, const ApplicationDesc &desc,
+                            const ResourceMgrInitConfig &resource_config);
+        bool InitializeProjectServices(const ApplicationInitContext &context);
+        void ShutdownProjectServices();
+        bool InitializeUIOnly();
         Physics3DRuntime *GetPhysics3DRuntime() const { return _physics3d.get(); }
         Render::RenderTexture *GetOffscreenTarget() const { return _offscreen_target.get(); }
         bool ResizeOffscreenTarget(u32 width, u32 height);
@@ -60,7 +66,10 @@ namespace Ailu
         bool _audio_initialized = false;
         bool _gizmo_initialized = false;
         bool _ui_initialized = false;
+        bool _ui_only_manager_owned = false;
+        bool _game_ui_initialized = false;
         bool _is_initialized = false;
+        bool _project_services_initialized = false;
         bool _is_shutting_down = false;
     };
 }

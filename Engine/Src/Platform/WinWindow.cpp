@@ -455,6 +455,13 @@ namespace Ailu
         SetWindowPos(_hwnd, nullptr, 0, 0, winW, winH,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    void WinWindow::SetMinimumClientSize(u16 w, u16 h)
+    {
+        _data._minimum_client_width = w;
+        _data._minimum_client_height = h;
+        SetWindowPos(_hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
     std::tuple<u16, u16> Ailu::WinWindow::GetWindowSize()
     {
         return std::tuple<u16, u16>((u16)_data.Width, (u16)_data.Height);
@@ -939,9 +946,9 @@ namespace Ailu
                 return 0;
             case WM_GETMINMAXINFO:
             {
+                auto *min_max_info = reinterpret_cast<MINMAXINFO *>(lParam);
                 if (_data._flags & EWindowFlags::kWindow_NoTitleBar)
                 {
-                    auto *min_max_info = reinterpret_cast<MINMAXINFO *>(lParam);
                     MONITORINFO monitor_info{sizeof(MONITORINFO)};
                     const HMONITOR monitor = MonitorFromWindow(_hwnd, MONITOR_DEFAULTTONEAREST);
                     if (GetMonitorInfo(monitor, &monitor_info))
@@ -953,8 +960,19 @@ namespace Ailu
                         min_max_info->ptMaxSize.x = work.right - work.left;
                         min_max_info->ptMaxSize.y = work.bottom - work.top;
                     }
-                    return 0;
                 }
+                if (_data._minimum_client_width != 0u || _data._minimum_client_height != 0u)
+                {
+                    RECT minimum_rect{0, 0, _data._minimum_client_width, _data._minimum_client_height};
+                    const DWORD style = static_cast<DWORD>(GetWindowLongPtr(_hwnd, GWL_STYLE));
+                    const DWORD extended_style = static_cast<DWORD>(GetWindowLongPtr(_hwnd, GWL_EXSTYLE));
+                    if (AdjustWindowRectEx(&minimum_rect, style, FALSE, extended_style))
+                    {
+                        min_max_info->ptMinTrackSize.x = minimum_rect.right - minimum_rect.left;
+                        min_max_info->ptMinTrackSize.y = minimum_rect.bottom - minimum_rect.top;
+                    }
+                }
+                return 0;
             }
             break;
             case WM_NCHITTEST://无边框窗口的移动/缩放

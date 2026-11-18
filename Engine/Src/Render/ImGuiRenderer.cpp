@@ -17,12 +17,20 @@ namespace Ailu
         static ImGuiRenderer *s_instance = nullptr;
         void ImGuiRenderer::Init()
         {
-            AL_ASSERT(s_instance == nullptr);
+            if (s_instance != nullptr)
+                return;
             s_instance = AL_NEW(ImGuiRenderer);
         }
         void ImGuiRenderer::Shutdown()
         {
+            if (s_instance == nullptr)
+                return;
             AL_DELETE(s_instance);
+            s_instance = nullptr;
+        }
+        bool ImGuiRenderer::IsInitialized()
+        {
+            return s_instance != nullptr;
         }
         ImGuiRenderer &ImGuiRenderer::Get()
         {

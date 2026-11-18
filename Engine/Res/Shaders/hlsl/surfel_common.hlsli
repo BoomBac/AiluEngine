@@ -58,6 +58,14 @@ bool UpdateSurfelOwner(SurfelOwnerData owner, inout SurfelData surfel)
     return all(isfinite(surfel._position)) && all(isfinite(surfel._normal)) && isfinite(surfel._radius) && surfel._radius > 0.0f;
 }
 
+struct SurfelSecondLightingData
+{
+    float3 _sampled_irradiance;
+    uint _history_count;
+    float3 _irradiance;
+    uint _last_update_tick;
+};
+
 struct SurfelLightingData
 {
     float3 _irradiance;

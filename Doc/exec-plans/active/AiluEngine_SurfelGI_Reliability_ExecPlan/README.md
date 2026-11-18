@@ -63,6 +63,7 @@
 - Engine/Inc/Render/RayTracing/SceneRayTracingProxy.h；Engine/Src/Render/RayTracing/SceneRayTracingProxy.cpp
 - Engine/Inc/Scene/{Scene.h,Entity.h,Component.h}；实际 extraction/skinning 调用链
 - Test/TaaEditorAcceptanceClient.mjs；Test/AnalyzeTaaSceneAcceptance.py；现有 Surfel 验证 artifacts
+- Test/SurfelVisibilityGpuAcceptance.cpp；Test/PrepareSurfelSingleCompatibility.py；Test/AnalyzeSurfelSingleCompatibility.py
 - [rendering](../../../architecture/rendering.md)、[render-graph](../../../architecture/render-graph.md)、
   [scene-ecs](../../../architecture/scene-ecs.md)、[threading](../../../architecture/threading.md)
 
@@ -76,7 +77,7 @@
 | [M3](m3-time-and-budget.md) | 时间一致的过渡、预算调度与公平性 | Passed；2026-11-11，真实三帧率、预算与 M0–M2 回归闭合 |
 | [M4](m4-coverage-and-views.md) | 新暴露覆盖、多视图生命周期 | Partial；核心覆盖通过，120 Hz 几何与补充证据未闭合 |
 | [M5](m5-visibility-and-detail.md) | 遮挡感知重建、细节与漏光控制 | Passed；2026-11-14，限定冻结gate与有界退化范围 |
-| [M6](m6-bounded-multibounce.md) | 有界两次漫反射、稳定能量传播 | M5 Passed |
+| [M6](m6-bounded-multibounce.md) | 有界两次漫反射、稳定能量传播 | Passed；2026-11-17，同输入native HDR对照0%，原two/资源/预算gate通过 |
 | [M7](m7-performance-and-integration.md) | 性能预算与集成验收、最终交付 | M6 Passed |
 
 ## Global Rules
@@ -96,7 +97,7 @@
 
 ## Current Milestone / Progress / Decision Log / Validation
 
-见 [progress.md](progress.md)。M0–M3已完成；M4 Partial且用户放行其M5 entry。2026-11-14 M5 v12完成原门槛与指定回归：完整HDR0.529842%/0.335382%，冻结order0%；当前gate为限定夹具/有界退化范围Passed。ROI外条带、unsupported布局/负缩放及性能范围明确保留；M4原120Hz FAIL未改，M6未启动。
+见 [progress.md](progress.md)。M0–M3已完成；M4 Partial且用户放行其M5 entry。2026-11-14 M5 v12完成原门槛与指定回归：完整HDR0.529842%/0.335382%，冻结order0%；当前gate为限定夹具/有界退化范围Passed。ROI外条带、unsupported布局/负缩放及性能范围明确保留；M4原120Hz FAIL未改，M6于2026-11-17完成原two/稳定性/资源/预算与修复后的同输入native single/M5对照，限定scope Passed；原独立population FAIL保留，M7未开始。
 
 ## Known Follow-ups
 
@@ -105,7 +106,7 @@
 
 ## Outcomes
 
-M0 已完成：局部梯度重建与独立显示照度滤波通过固定静态回归，详见 progress.md。M1 动态几何归属、M2 光照失效与有限历史已通过；M3 Passed（真实 30/60/120 Hz、预算与固定回归通过），M4 Partial（进入 M5 门槛 WAIVED_BY_USER），M5 Passed（限定冻结gate/有界退化范围），M6–M7 尚未实施。
+M0 已完成：局部梯度重建与独立显示照度滤波通过固定静态回归，详见 progress.md。M1 动态几何归属、M2 光照失效与有限历史已通过；M3 Passed（真实 30/60/120 Hz、预算与固定回归通过），M4 Partial（进入 M5 门槛 WAIVED_BY_USER），M5 Passed（限定冻结gate/有界退化范围），M6 Passed（有界two与同输入native compatibility、原门槛/预算范围；旧FAIL保留），M7尚未实施，整个计划仍active。
 所有阶段 Passed 后再将整个目录移至 completed；稳定设计归入 architecture。
 
 ## Resume Protocol

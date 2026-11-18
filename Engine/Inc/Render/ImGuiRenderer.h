@@ -12,6 +12,7 @@ namespace Ailu
         public:
             static void Init();
             static void Shutdown();
+            static bool IsInitialized();
             static ImGuiRenderer &Get();
             ImGuiRenderer();
             ~ImGuiRenderer();

@@ -45,6 +45,7 @@ namespace Ailu
 		virtual void SetWindowSize(u16 w,u16 h) = 0;
         // 根据期望的客户区大小调整整个窗口大小
 		virtual void SetClientSize(u16 w,u16 h) = 0;
+		virtual void SetMinimumClientSize(u16 w, u16 h) = 0;
         virtual std::tuple<u16, u16> GetWindowSize() = 0;
         virtual std::tuple<u16, u16> GetClientSize() = 0;
 		virtual void SetEventHandler(const EventHandler& handler) = 0;

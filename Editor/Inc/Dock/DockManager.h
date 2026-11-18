@@ -1,6 +1,7 @@
 ﻿#ifndef __DOCK_MGR_H__
 #define __DOCK_MGR_H__
 #include "DockWindow.h"
+#include "Framework/Core/Delegate.h"
 #include "generated/DockManager.gen.h"
 
 namespace Ailu
@@ -297,6 +298,7 @@ namespace Ailu
             u32 _default_split_center_id = 0xFFFFFFFFu;
             u32 _layout_revision = 0u;
             String _last_layout_backup_path;
+            Delegate<Window *, Vector2f>::Handle _window_resize_handle = Delegate<Window *, Vector2f>::kInvalidHandle;
         };
     }// namespace Editor
 }// namespace Ailu

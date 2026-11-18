@@ -59,6 +59,9 @@ namespace Ailu::Render
     }
     void Gizmo::Shutdown()
     {
+        if (s_pInstance == nullptr)
+            return;
+        s_geometry_draw_list.clear();
         AL_DELETE(s_pInstance->_text_renderer);
         AL_DELETE(s_pInstance);
     }

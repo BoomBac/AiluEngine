@@ -15,6 +15,7 @@ namespace Ailu
 		u32 GetHeight() const override;
         void SetWindowSize(u16 w, u16 h) final;
         void SetClientSize(u16 w, u16 h) final;
+        void SetMinimumClientSize(u16 w, u16 h) final;
         std::tuple<u16, u16> GetWindowSize() final;
         std::tuple<u16, u16> GetClientSize() final;
 		void SetEventHandler(const EventHandler& handler) override;
@@ -46,6 +47,8 @@ namespace Ailu
 		{
 			String Title;
 			u32 Width, Height;
+			u16 _minimum_client_width = 0u;
+			u16 _minimum_client_height = 0u;
 			bool VSync;
 			EventHandler Handler;
             u32 _flags;

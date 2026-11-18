@@ -67,13 +67,58 @@ UI Prepare/Record → 提交/Present → 帧完成。具体调用顺序复用并
 不使用 ImGui 覆盖模拟控件状态。120 帧只是稳定性 smoke，不宣称长时间稳定或性能达标。
 完成当前检查及 build-debug；记录 GPU 验证消息和退出顺序。
 
+## Current implementation and evidence (2026-11-17)
+
+- Added an explicit `--launcher-shell` path. It uses the M1 no-project base runtime, initializes UIManager independently,
+  skips loading the last Editor workspace config, mounts a real Widget tree with Text, InputBlock, Button and ScrollView,
+  and loads the selected Editor Dark/Light theme. Its recent rows are fixtures, not project browsing behavior. The button changes
+  visible text; the InputBlock starts empty and the list has enough rows to exercise scrolling.
+- UI-only frames update input/resources/layers, advance the existing FrameResourceManager GPU slot, call UIRenderer Prepare/Record,
+  submit via GraphicsContext and Present. Scene update, RenderPipeline, physics, scripts, audio, GameUIService and ImGui are skipped.
+  Render-resource cleanup runs after Present. UI-only cache data uses `%LOCALAPPDATA%/AiluEngine/Cache/Launcher/`; EngineConfig,
+  EditorConfig, Scene camera/controller creation and workspace cleanup are suppressed. The current ResourceMgr base path is shared
+  with M1; it loads the existing Engine/Editor resource databases and default resource set but does not create a Scene or Renderer.
+- Optional `--launcher-capture-dir` captures the actual window backbuffer through ImageCaptureService as PNG. Normal capture waits
+  60 application frames for resources/PSOs; the window smoke waits until frame 120, after resize/minimize/restore.
+- `--launcher-native-input-smoke` uses Win32 `SendInput` for button click, Unicode text entry and wheel scrolling, then checks the
+  Button delegate, InputBlock content and ScrollView offset. `--launcher-window-smoke` resizes the real HWND twice, minimizes it,
+  restores it from a timer thread and checks resize-event count, final application state and Widget/client-size agreement. Both are
+  explicit validation flags and are off in ordinary startup.
+- `--launcher-fail-font-init` redirects the Editor font URI root to a missing test path during theme loading. Theme loading reports
+  the missing TTF, the active state is not committed, and EditorApp Finalize closes UIManager, ResourceMgr and GraphicsContext.
+- `cmake --build --preset build-debug`: PASS after the final frame, theme-background and validation-hook changes.
+- A first launch failed because the default cache resolved under the read-only Editor output directory; this was corrected to the
+  user-level Launcher cache. That run briefly wrote its log into the workspace root; the tracked log was restored to its initial content,
+  so the first failure detail is recorded here but its full log is not retained.
+- A second run created `imgui.ini`; the cause (ImGui layer startup) was removed. The final consecutive lifecycle runs
+  `run-20261117-26/` through `run-20261117-28/` each reported `frames=120 normal_exit=true`, exited with code 0, left no process,
+  and wrote no ImGui config. GraphicsContext initialized on the NVIDIA GTX 1050.
+- Isolated UI startup exposed uninitialized EditorApp raw pointers during early Finalize. They now default to null. The failing
+  run and crash stack are retained at `run-20261117-04/`; the subsequent lifecycle runs pass.
+- Computer Use native control remained unavailable (`failed to connect native pipe`), so validation used the engine's GPU backbuffer
+  capture and explicit Win32 SendInput/HWND test harnesses instead. These inject OS input/messages into the real window; they are
+  automated native-path checks, not a person's manual interaction. `run-20261117-13/` and `run-20261117-20/` retain early smoke
+  failures caused by an overstrict initial size assertion and overlapping test phases; the assertion/schedule were corrected and
+  `run-20261117-22/` passes all three input/window/capture probes.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| U1 GPU UI shell and readable capture | PASS | Dark frame 120 after restore: `run-20261117-22/Capture/session_1/LauncherShell_0000.png`; Light frame 60: `run-20261117-16/Capture/session_1/LauncherShell_0000.png`; manifest records frame, dimensions and completed PNG |
+| U2 native input, button, scrolling and focus | PASS | `run-20261117-22/FileAppender_log.txt`: button_clicks=1, input=Probe, scroll_y=-76.9; matching captured image |
+| U3 resize/minimize/restore | PASS | Run 22: resize_events=3, minimized=true, state=Running, Widget size matches 1608x931 client after restore; capture at engine frame 120 after restore |
+| U4 repeated independent launch/exit | PASS | Final runs 26–28 each exit 0, no orphan process, crash log or ImGui config |
+| U5 Light/Dark | PASS | Readable Light run 16 and Dark run 17 captures at 1600x900; same geometry and theme-specific surface/text colors |
+| U6 font-resource initialization failure cleanup | PASS | Run 19 reports the deliberately missing Editor TTF twice through theme fallback, then exits 1 as expected; `DXGI live-object report` messages=0, no crash log |
+| Scene/project services and ImGui excluded | PASS by implementation path | `ApplicationInitContext::_ui_only`, `InitializeUIOnly`, EditorApp early return, no ImGui layer |
+| Final build and source checks | PASS | `cmake --build --preset build-debug`; `git diff --check` |
+
 ## Acceptance Criteria
 
-- [ ] U1–U6 均完成，实际 GPU 窗口和原生输入证据存在。
-- [ ] 没有 Scene/Camera/场景 Renderer、物理、脚本、音频或项目插件初始化。
-- [ ] UIRenderer 原有字体、几何、cache、GPU 同步语义保持；无第二套 renderer。
-- [ ] 无工程关闭不改用户工作区/工程；没有挂起 GPU 提交与 UI 悬空回调。
-- [ ] build-debug、相关架构事实与 progress/diff 检查完成。
+- [x] U1–U6 均完成，实际 GPU backbuffer 与 Win32 输入路径有证据。
+- [x] 没有 Scene/Camera/场景 Renderer、物理、脚本、音频或项目插件初始化。
+- [x] UIRenderer 原有字体、几何、cache、GPU 同步语义保持；无第二套 renderer。
+- [x] 无工程关闭不改用户工作区/工程；GPU 提交已等待，UI 测试回调已解绑。
+- [x] build-debug、相关架构事实与 progress/diff 检查完成。
 
 ## Handoff
 

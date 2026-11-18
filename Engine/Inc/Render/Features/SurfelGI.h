@@ -70,6 +70,15 @@ namespace Ailu::Render
     static_assert(sizeof(SurfelLightingData) == 80u,
                   "SurfelLightingData must match the HLSL structured buffer layout");
 
+    struct SurfelSecondLightingData
+    {
+        Vector3f _sampled_irradiance = Vector3f::kZero;
+        u32 _history_count = 0u;
+        Vector3f _irradiance = Vector3f::kZero;
+        u32 _last_update_tick = 0u;
+    };
+    static_assert(sizeof(SurfelSecondLightingData) == 32u, "SurfelSecondLightingData must match HLSL");
+
     struct SurfelCandidate
     {
         Vector3f _position = Vector3f::kZero;
@@ -116,6 +125,7 @@ namespace Ailu::Render
         f32 _spawn_spacing_scale = 1.25f;
         u32 _max_spawn_per_frame = 512u;
         bool _lighting_enabled = true;
+        bool _two_bounce = false;
         u32 _rays_per_surfel = 4u;
         u32 _max_lighting_updates_per_frame = 256u;
         f32 _lighting_max_ray_distance = 50.0f;
@@ -215,6 +225,7 @@ namespace Ailu::Render
         void RecordRayTracingUpdates(RDG::RenderGraph &graph);
         u64 _last_rt_build_frame = ~u64(0);
         RDG::RGHandle RecordGather(RDG::RenderGraph &graph, const RenderingData &data);
+        RDG::RGHandle RecordVisibilityBounds(RDG::RenderGraph &graph, const RenderingData &data, u32 &leaf_count);
         void SyncSceneSettings(const SceneManagement::Scene &scene);
         void EnsureGpuResources();
         void EnsureCandidateResources(u32 width, u32 height);
@@ -330,6 +341,13 @@ namespace Ailu::Render
 
         Ref<GPUBuffer> _surfel_pool;
         Ref<GPUBuffer> _surfel_lighting;
+        Ref<GPUBuffer> _first_lighting_snapshot;
+        Ref<GPUBuffer> _geometry_snapshot;
+        Ref<GPUBuffer> _second_lighting;
+        Ref<GPUBuffer> _combined_lighting;
+        bool _resource_two_bounce = false;
+        ComputeShaderKernelId _lighting_snapshot_kernel = kInvalidComputeShaderKernelId;
+        ComputeShaderKernelId _lighting_compose_kernel = kInvalidComputeShaderKernelId;
         Ref<GPUBuffer> _surfel_state;
         Ref<GPUBuffer> _surfel_free_list;
         Ref<GPUBuffer> _surfel_deferred_free_list;

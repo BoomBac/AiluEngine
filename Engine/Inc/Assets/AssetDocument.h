@@ -1026,6 +1026,8 @@ namespace Ailu
         APROPERTY()
         bool _lighting_enabled = true;
         APROPERTY()
+        bool _two_bounce = false;
+        APROPERTY()
         u32 _rays_per_surfel = 4u;
         APROPERTY()
         u32 _max_lighting_updates_per_frame = 256u;

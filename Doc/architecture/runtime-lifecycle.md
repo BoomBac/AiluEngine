@@ -35,6 +35,12 @@ Application
 
 `EngineRuntime` 集中管理主要 runtime subsystem 的生命周期。
 
+`EngineRuntime::Initialize()` 仍是完整 Editor/Player 兼容入口，并串联基础服务与工程服务初始化。
+`InitializeBase(context, window, desc, resource_config)` 可单独创建 ThreadPool、JobSystem、GraphicsContext 和 ResourceMgr；
+它不会创建 Physics3DRuntime、ScriptSystem、Audio、Gizmo、UIManager、GameUIService 或 SceneMgr。
+`InitializeProjectServices(context)` 在基础阶段成功后创建这些服务。旧完整入口保留 Physics3DRuntime 在图形/资源前初始化的顺序；
+单独调用工程服务入口时，Physics3DRuntime 在该阶段创建。
+
 Editor 通过 `EditorApp : Application` 在基础 runtime 上增加 Editor-only 服务，例如：
 
 - file watcher / reload integration；
@@ -71,6 +77,28 @@ and finally unloads the DLL. Scope metadata contains no plugin-owned cleanup clo
 - main/render thread synchronization；
 - frame/fixed update state；
 - shutdown orchestration。
+
+`ApplicationInitContext::_require_project=false` selects the no-project base path: Application still creates its window/input
+and global initialization state, configures Engine/Editor resource roots, and calls `EngineRuntime::InitializeBase` without opening
+a Project. It loads the configured global EngineConfig when a path is supplied. In this path EngineRuntime receives
+`Application::GetAppCachePath()` as the explicit writable resource-cache root.
+The ordinary `_require_project=true` path continues to open the project and call the full `EngineRuntime::Initialize` composition.
+
+`ApplicationInitContext::_ui_only=true` is an Editor launcher validation/startup mode layered on the no-project base path.
+After `InitializeBase`, `EngineRuntime::InitializeUIOnly()` creates `UIManager` without Physics3DRuntime, ScriptSystem,
+Audio, Gizmo, GameUIService or SceneMgr. `Application::LogicLoop` still updates input, resources and layers, then uses
+`RenderUIOnly` to advance the existing GPU frame slot, prepare/record `UIRenderer` into the current window backbuffers,
+submit through GraphicsContext and Present; it skips scene update and RenderPipeline. UI-only mode forces serialized
+render submission and does not create ImGui. Present completion is followed by the same frame-resource and temporary
+render-target cleanup responsibilities normally reached through RenderPipeline. UIManager shuts down after the Application
+GPU wait and before ResourceMgr/GraphicsContext teardown. This path is opt-in and does not change normal Editor or Player startup.
+
+`ApplicationInitContext::_ui_only_capture_directory` optionally starts a one-frame PNG sequence against the main window
+backbuffer after UIRenderer records UI-only commands. The service warms up for 60 application frames, or 120 when the
+explicit HWND resize/minimize smoke is enabled, and waits for GPU readback/encoding before shutdown. Editor's opt-in
+`--launcher-native-input-smoke` sends Win32 `SendInput` events to the launcher controls; `--launcher-window-smoke` resizes,
+minimizes and restores the same HWND. These validation switches are disabled in normal startup and do not start the
+AutomationPipeServer or Scene/RenderPipeline services.
 
 这意味着 `Application` 是“调度者”，不应成为任意 subsystem 业务逻辑的存放位置。
 
@@ -137,6 +165,8 @@ are released by the service shutdown.
 其生命周期接口包括：
 
 ```text
+InitializeBase
+InitializeProjectServices
 Initialize
 BeginShutdown
 Drain
@@ -304,6 +334,16 @@ before GPU drain can stall queue completion when the PIX GPU Capturer is loaded.
 After successful initialization, Editor's WinMain owns a local finalizer for the concrete EditorApp. Normal exits and
 handled C++ exceptions run EditorApp::Finalize before Application/EngineRuntime member destruction. Finalization is not
 retried after partial teardown failure. Partial initialization and fatal native exceptions remain separate failure paths.
+
+When `Editor.exe` starts in UI-only launcher mode (`_require_project=false`, `_ui_only=true`), `Application` keeps base
+`GraphicsContext`, `ResourceMgr` (Engine/Editor domains), `JobSystem`, `InputSystem`, and `UI::UIManager`
+(`_ui_only_manager_owned`) alive across project load failures. Launcher handoff mounts the project via
+`ResourceMgr::MountProject` / `UnmountProject` and starts/stops per-project runtime subsystems through
+`EngineRuntime::InitializeProjectServices` / `ShutdownProjectServices` (skipping `UIManager` re-init/teardown when
+launcher-owned) plus `Application::CreateAndPushImGuiLayerForHandoff` / `DestroyImGuiLayerForRollback`. While `_ui_only_mode`
+is true, `Application::RenderEditor()` skips ImGui frame recording even if `ImGUILayer` has been constructed during an
+uncommitted stage, and `D3DContext::GpuCommandWorker::Stop()` clears `_worker_thread` after join so `SetMultiThreadRendering`
+toggles safely across commit and rollback.
 
 ## Native window move/size frames
 

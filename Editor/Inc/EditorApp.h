@@ -16,11 +16,24 @@
 #include "Common/ConsoleCommandRegistry.h"
 #include "Framework/Common/JobSystem.h"
 #include "Automation/AutomationTypes.h"
+#include "Launcher/ProjectBrowser.h"
+#include "Project/ProjectTemplate.h"
+#include "Framework/Common/EngineConfig.h"
 #include <filesystem>
+#include <optional>
+#include <atomic>
+#include <mutex>
 #include "generated/EditorApp.gen.h"
 
 namespace Ailu
 {
+    namespace UI
+    {
+        class Button;
+        class InputBlock;
+        class Text;
+        class VerticalBox;
+    }
     class PluginManager;
     class GameplayRunSession;
     using Math::Vector2f;
@@ -110,6 +123,7 @@ namespace Ailu
 
         class InputLayer;
         class SceneLayer;
+        class LauncherRecentList;
         class FirstPersonCameraController;
         class EditorAutomationService;
         class EditorPluginAutomationHost;
@@ -117,8 +131,56 @@ namespace Ailu
         class ViewCaptureService;
         class AutomationGameplayService;
         class AgentDockService;
+        struct LauncherHandoffSmokeContext;
+
+        enum class EEditorLauncherState : u8
+        {
+            kBrowsing,
+            kPreflighting,
+            kLoadingProject,
+            kCommittingWorkspace,
+            kWorkspaceReady,
+            kRollingBack,
+            kShuttingDown,
+        };
+
+        enum class EProjectLoadStage : u8
+        {
+            kNone,
+            kBindProject,
+            kMountAssets,
+            kRuntimeServices,
+            kLoadScene,
+            kEditorServices,
+            kCommitWorkspace,
+        };
+
+        struct ProjectHandoffFailure
+        {
+            EProjectLoadStage _stage = EProjectLoadStage::kNone;
+            String _error_code;
+            String _message;
+            WString _project_file;
+        };
+
+        struct LauncherBaselineSnapshot
+        {
+            bool _captured = false;
+            EngineConfig _engine_config;
+            WString _engine_config_path;
+            WString _engine_config_fallback_path;
+            WString _app_cache_path;
+            WString _project_root_path;
+            EditorConfig _editor_config;
+            u32 _window_width = 1040u;
+            u32 _window_height = 680u;
+            String _window_title = "AiluEngine";
+            bool _theme_overridden = false;
+        };
+
         class EditorApp : public Ailu::Application
         {
+            friend struct LauncherHandoffSmokeContext;
             DECLARE_DELEGATE(on_file_changed, const std::filesystem::path &);
 
         public:
@@ -154,30 +216,84 @@ namespace Ailu
             void SaveEditorConfig();
             void WatchEditorThemeFiles();
             bool IsBatchMode() const { return _is_batch_mode; }
+            bool CanPersistWorkspace() const { return !_is_batch_mode && !IsUIOnlyMode() && _workspace_committed; }
+            EEditorLauncherState LauncherState() const { return _launcher_state; }
+            EProjectLoadStage LauncherLoadStage() const { return _launcher_load_stage; }
+            const std::optional<ProjectHandoffFailure> &LastHandoffFailure() const { return _last_handoff_failure; }
             const String &InitializationErrorCode() const { return _initialization_error_code; }
             const String &InitializationErrorMessage() const { return _initialization_error_message; }
+            bool LauncherInputSmokePassed() const
+            {
+                return _launcher_input_smoke_passed && _launcher_enter_smoke_passed && _launcher_tab_smoke_passed;
+            }
+            bool LauncherTemplateCreateSmokePassed() const { return _launcher_template_create_smoke_passed; }
+            bool LauncherTemplateCloseSmokePassed() const { return _launcher_template_close_smoke_passed; }
+            bool LauncherWindowSmokePassed() const { return _launcher_window_smoke_passed; }
+            bool LauncherHandoffSmokePassed() const { return _launcher_handoff_smoke_passed; }
+            bool HasLauncherOpenRequest() const { return _launcher_open_request.has_value(); }
+            const ProjectPreflightResult *LauncherOpenRequest() const
+            {
+                return _launcher_open_request ? &*_launcher_open_request : nullptr;
+            }
             void StartProgressDemo();
             PluginManager *GetPluginManager() { return _plugin_manager.get(); }
         private:
+            void OnEvent(Event &event) final;
             bool OnGetFocus(WindowFocusEvent &e) final;
             bool OnLostFocus(WindowLostFocusEvent &e) final;
-            void LoadEditorConfig(ApplicationDesc &desc);
+            bool OnWindowMinimize(WindowMinimizeEvent &e) final;
+            bool OnWindowResize(WindowResizeEvent &e) final;
+            void LoadEditorConfig(ApplicationDesc &desc, bool from_launcher_handoff = false);
             void LoadEditorResource();
             void ConfigureResourceReloading();
             void WatchDirectory();
             void ShutdownLogService();
+            void ShutdownEditorServices();
+            void RefreshLauncherRecentProjects();
+            void HandleLauncherOpen(const WString &project_file);
+            void CancelLauncherOpen();
+            void TickLauncherHandoff();
+            void SetLauncherControlsInteractive(bool enabled);
+            void CaptureLauncherBaselineSnapshot();
+            void DestroyLauncherUI();
+            bool RunStageBindProject(bool from_launcher, const ProjectPreflightResult &request, ApplicationDesc &desc,
+                                     String &out_error_code, String &out_error_message);
+            bool RunStageMountAssets(const ProjectPreflightResult &request, String &out_error_code,
+                                     String &out_error_message);
+            bool RunStageRuntimeServices(bool from_launcher, const ApplicationInitContext &ctx, String &out_error_code,
+                                         String &out_error_message);
+            bool RunStageLoadScene(bool from_launcher, const ApplicationInitContext &ctx, String &out_error_code,
+                                   String &out_error_message);
+            bool RunStageEditorServices(bool from_launcher, const ApplicationInitContext &ctx,
+                                        String &out_error_code, String &out_error_message);
+            bool RunStageCommitWorkspace(bool from_launcher, const ApplicationDesc &desc,
+                                         String &out_error_code, String &out_error_message);
+            void RollbackProjectStages(bool restore_launcher_ui);
+            void SaveAutomationSessionIfActive();
+            void TickLauncherHandoffSmoke();
+            void BrowseLauncherProjects();
+            void BrowseLauncherProjectParent();
+            void UpdateLauncherProjectPathPreview();
+            void ShowLauncherCreatePage(bool show);
+            void CreateLauncherProject();
+            void CancelLauncherProjectCreation();
+            void PollLauncherProjectCreation();
+            bool HandleLauncherNavigationKey(u8 key_code);
 
         private:
             inline static WString s_editor_config_path;
             inline static WString s_editor_root_path;
-            EditorLayer *_p_editor_layer;
-            InputLayer *_p_input_layer;
-            SceneLayer *_p_scene_layer;
+            EditorLayer *_p_editor_layer = nullptr;
+            InputLayer *_p_input_layer = nullptr;
+            SceneLayer *_p_scene_layer = nullptr;
             ApplicationDesc _desc;
-            Camera *_p_scene_camera;
+            ApplicationDesc _handoff_desc;
+            ApplicationInitContext _init_ctx;
+            Camera *_p_scene_camera = nullptr;
             String _opened_scene_path;
             EditorConfig _editor_config;
             WString _startup_dock_layout_path;
+            WString _previous_app_cache_path;
             Scope<FirstPersonCameraController> _camera_controller;
             FileWatchService _file_watch_service;
             Vector<std::filesystem::path> _watched_theme_paths;
@@ -200,11 +316,91 @@ namespace Ailu
             Delegate<>::Handle _gameplay_tick_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
             bool _is_resource_reload_configured = false;
+            bool _editor_registries_registered = false;
             bool _is_batch_mode = false;
+            bool _workspace_committed = false;
+            bool _launcher_theme_overridden = false;
+            EEditorLauncherState _launcher_state = EEditorLauncherState::kBrowsing;
+            EProjectLoadStage _launcher_load_stage = EProjectLoadStage::kNone;
+            LauncherBaselineSnapshot _launcher_baseline;
+            std::optional<ProjectHandoffFailure> _last_handoff_failure;
+            bool _stage_project_opened = false;
+            bool _stage_assets_mounted = false;
+            bool _stage_runtime_services = false;
+            bool _stage_imgui_attached = false;
+            bool _stage_input_layer_pushed = false;
+            bool _stage_editor_layer_pushed = false;
+            bool _stage_ui_mode_switched = false;
+            bool _stage_mt_switched = false;
+            bool _committing_frame_rendered = false;
+            bool _launcher_load_cancel_requested = false;
+            u64 _launcher_open_request_id = 0u;
+            std::thread _launcher_preflight_thread;
+            std::atomic_bool _launcher_preflight_result_ready = false;
+            std::mutex _launcher_preflight_mutex;
+            u64 _launcher_preflight_result_request_id = 0u;
+            std::optional<ProjectPreflightResult> _launcher_preflight_result;
             String _initialization_error_code;
             String _initialization_error_message;
             EditorProgressService _progress_service;
             Scope<EditorLogService> _log_service;
+            Ref<UI::Widget> _launcher_widget;
+            Scope<RecentProjectStore> _launcher_recent_store;
+            Vector<RecentProjectEntry> _launcher_recent_entries;
+            std::optional<ProjectPreflightResult> _launcher_open_request;
+            UI::VerticalBox *_launcher_recent_content = nullptr;
+            LauncherRecentList *_launcher_recent_list = nullptr;
+            UI::InputBlock *_launcher_input = nullptr;
+            UI::Button *_launcher_action = nullptr;
+            UI::Button *_launcher_cancel_load_button = nullptr;
+            UI::Button *_launcher_theme_button = nullptr;
+            UI::Button *_launcher_browse_button = nullptr;
+            UI::Button *_launcher_new_project_button = nullptr;
+            UI::Button *_launcher_create_action = nullptr;
+            UI::Button *_launcher_create_back_action = nullptr;
+            UI::Button *_launcher_project_parent_browse = nullptr;
+            UI::Text *_launcher_status = nullptr;
+            UI::VerticalBox *_launcher_browser_page = nullptr;
+            UI::VerticalBox *_launcher_create_page = nullptr;
+            UI::InputBlock *_launcher_project_name_input = nullptr;
+            UI::InputBlock *_launcher_project_parent_input = nullptr;
+            UI::Text *_launcher_project_path_preview = nullptr;
+            UI::Text *_launcher_create_status = nullptr;
+            u32 _launcher_button_click_count = 0u;
+            bool _launcher_input_smoke_passed = false;
+            bool _launcher_enter_smoke_passed = false;
+            bool _launcher_tab_smoke_passed = false;
+            bool _launcher_request_smoke_passed = false;
+            bool _launcher_window_smoke_passed = false;
+            bool _launcher_handoff_smoke_passed = false;
+            Scope<LauncherHandoffSmokeContext> _launcher_handoff_smoke;
+            bool _launcher_template_create_smoke_passed = false;
+            bool _launcher_template_close_smoke_passed = false;
+            bool _launcher_template_close_smoke_mode = false;
+            bool _launcher_template_close_smoke_observed_copy = false;
+            WString _launcher_template_close_smoke_parent;
+            std::filesystem::path _launcher_template_root;
+            bool _launcher_minimize_seen = false;
+            u32 _launcher_resize_event_count = 0u;
+            Delegate<>::Handle _launcher_input_smoke_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _launcher_template_create_smoke_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _launcher_window_smoke_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _launcher_create_poll_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _launcher_handoff_poll_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _launcher_after_update_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _launcher_handoff_smoke_handle = Delegate<>::kInvalidHandle;
+            std::thread _launcher_restore_thread;
+            std::thread _launcher_create_thread;
+            std::atomic_bool _launcher_create_cancel_requested = false;
+            std::atomic_bool _launcher_create_result_ready = false;
+            std::mutex _launcher_create_result_mutex;
+            std::optional<ProjectCreationResult> _launcher_create_result;
+            bool _launcher_create_in_progress = false;
+            bool _launcher_create_result_processed = false;
+            bool _launcher_create_last_succeeded = false;
+            bool _launcher_template_create_result_checked = false;
+            bool _launcher_template_create_capture_page_opened = false;
+            u32 _launcher_create_request_count = 0u;
             Scope<ConsoleCommandRegistry> _console_registry;
             Scope<EditorTaskService> _task_service;
             JobGroup _progress_demo_jobs;

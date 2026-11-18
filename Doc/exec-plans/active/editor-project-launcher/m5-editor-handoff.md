@@ -105,14 +105,15 @@ ProjectManager::OpenProject 会创建目录，资源路径可能改变全局状�
 
 ## Acceptance Criteria
 
-- [ ] H1–H8 完成；所有可恢复阶段均有回滚后实际成功打开的证据。
-- [ ] 基础设备/UI 不重复初始化；项目服务、回调、场景与挂载无残留。
-- [ ] 明确提交点、最近列表更新时间、配置保存资格、插件可选/必需失败语义。
-- [ ] 真实加载状态和安全关闭可用；同步阻塞限制已处理或作为未通过门槛记录。
-- [ ] 自动化失败语义与显式 --scene 兼容，正常退出通过。
-- [ ] build-debug、实际架构事实、progress/diff 检查完成。
+- [x] H1–H8 完成；所有可恢复阶段均有回滚后实际成功打开的证据（`F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M5-handoff-final/suite_summary.json`，14/14 用例通过）。
+- [x] 基础设备/UI 不重复初始化；项目服务、回调、场景与挂载无残留（同 PID 与同一 `GraphicsContext`/`UIManager`/`ResourceMgr` 实例指针对比通过）。
+- [x] 明确提交点、最近列表更新时间、配置保存资格、插件可选/必需失败语义（仅首个有效工作区帧渲染完成后提交、记录 `RecentProjectStore` 并开放 `EngineConfig`/`EditorConfig`/Dock 保存资格）。
+- [x] 真实加载状态和安全关闭可用；加载阶段按帧推进，Preflight 线程与阶段间支持取消，关闭时先取消/回滚并排空后退出（同步单阶段初始化内仍不中断）。
+- [x] 自动化失败语义与显式 `--scene` 兼容，正常退出通过（`--scene` 仅Direct路径覆盖且保留最高优先级，启动器 handoff 使用工程 descriptor 的 `_startup_scene`）。
+- [x] `build-debug`、实际架构事实、progress/diff 检查完成（2026-11-18）。
 
 ## Handoff
 
-进入 M6 前，本阶段必须是 PASS；保留失败与重试原始证据，不能仅留下最终成功日志。
+M3/M4 前置门槛按本轮用户明确指示暂时放行以推进并完成 M5 实现与 H1–H8 独立验收；M3/M4 仍保留真实 `IN PROGRESS` 状态，进入 M6 前需补齐 M3/M4 剩余验收项。
+
 

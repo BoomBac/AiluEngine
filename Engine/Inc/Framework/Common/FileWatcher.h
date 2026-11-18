@@ -54,6 +54,7 @@ namespace Ailu
 
         void SetEngineConfigPath(const WString &path);
         void SetConfigReloadCallback(ConfigReloadCallback callback);
+        void Clear();
         void ReloadForFile(const FileChangeEvent &event);
 
         u16 ReloadShaderDependencies(const WString &sys_path) const;
@@ -80,6 +81,7 @@ namespace Ailu
         void RegisterPathHandler(const WString &path, Handler handler);
         void RegisterExtensionHandler(const WString &ext, Handler handler);
         void AddPostDispatchHandler(Handler handler);
+        void Clear();
         void Dispatch(const FileChangeEvent &event) const;
 
     private:

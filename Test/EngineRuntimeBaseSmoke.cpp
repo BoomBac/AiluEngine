@@ -1,0 +1,192 @@
+#include "Framework/Common/Application.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "UI/UIFramework.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string_view>
+
+int main(int argc, char **argv)
+{
+    using namespace Ailu;
+
+    const std::string_view failure_argument = argc > 1 ? std::string_view(argv[1]) : std::string_view{};
+    const std::string_view failure_stage = failure_argument == "--fail-after-gpu" ? "after_gpu_runtime" :
+                                           failure_argument == "--fail-after-database" ? "after_asset_database" :
+                                           failure_argument == "--fail-after-handlers" ? "after_handlers" :
+                                           failure_argument == "--fail-after-cpu-metadata" ? "after_cpu_metadata" :
+                                                                                           std::string_view{};
+    const bool failure_mode = !failure_stage.empty();
+    const bool missing_engine_mode = argc > 1 && std::string_view(argv[1]) == "--fail-missing-engine";
+    const bool bad_cache_mode = argc > 1 && std::string_view(argv[1]) == "--fail-cache";
+    const bool missing_font_mode = argc > 1 && std::string_view(argv[1]) == "--fail-missing-font";
+    namespace fs = std::filesystem;
+    const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path run_root = fs::path(L"F:/AiluEngine/TestArtifacts/EditorProjectLauncher/EngineRuntimeBaseSmoke") /
+                              ("run-" + std::to_string(run_id));
+    fs::create_directories(run_root);
+    fs::current_path(run_root);
+    Application::SetAppCachePath((run_root / L"Cache").wstring());
+    LogMgr::Init();
+    LogMgr::Get().AddAppender(new FileAppender);
+
+    ApplicationInitContext context;
+    context._require_project = false;
+    context._graphics_mode = EApplicationGraphicsMode::kOffscreen;
+    ApplicationDesc desc;
+    desc._window_width = 320u;
+    desc._window_height = 200u;
+    desc._gameview_width = 320u;
+    desc._gameview_height = 200u;
+    int failures = 0;
+
+    if (missing_engine_mode)
+    {
+        context._graphics_mode = EApplicationGraphicsMode::kNone;
+        context._runtime_engine_root = (run_root / L"MissingEngine").wstring();
+        Application app;
+        if (app.Initialize(desc, context) == 0)
+        {
+            std::cerr << "FAIL missing Engine resource root was accepted\n";
+            ++failures;
+        }
+        app.Finalize();
+        if (Application::Instance() != nullptr)
+        {
+            std::cerr << "FAIL missing-root failure retained an Application singleton\n";
+            ++failures;
+        }
+        LogMgr::Shutdown();
+        std::cout << "Application missing Engine root smoke: " << failures << " failures\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    if (bad_cache_mode)
+    {
+        const fs::path cache_blocker = run_root / L"CacheBlocker";
+        std::ofstream blocker(cache_blocker, std::ios::binary);
+        blocker << "not a directory";
+        blocker.close();
+        Application::SetAppCachePath(cache_blocker.wstring());
+        Application app;
+        if (app.Initialize(desc, context) == 0)
+        {
+            std::cerr << "FAIL unavailable DDC cache root was accepted\n";
+            ++failures;
+        }
+        app.Finalize();
+        if (Application::Instance() != nullptr)
+        {
+            std::cerr << "FAIL cache-root failure retained an Application singleton\n";
+            ++failures;
+        }
+
+        ApplicationInitContext retry_context = context;
+        retry_context._graphics_mode = EApplicationGraphicsMode::kNone;
+        Application retry_app;
+        if (retry_app.Initialize(desc, retry_context) != 0)
+        {
+            std::cerr << "FAIL base could not retry after DDC cache-root failure\n";
+            ++failures;
+        }
+        retry_app.Finalize();
+        LogMgr::Shutdown();
+        std::cout << "Application cache-root failure smoke: " << failures << " failures\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    if (missing_font_mode)
+    {
+        if (argc < 3)
+        {
+            std::cerr << "FAIL missing Engine root argument for missing-font smoke\n";
+            LogMgr::Shutdown();
+            return 2;
+        }
+        context._runtime_engine_root = fs::path(argv[2]).wstring();
+        Application app;
+        if (app.Initialize(desc, context) == 0)
+        {
+            std::cerr << "FAIL missing built-in font atlas was accepted\n";
+            ++failures;
+        }
+        app.Finalize();
+        if (Application::Instance() != nullptr)
+        {
+            std::cerr << "FAIL missing-font failure retained an Application singleton\n";
+            ++failures;
+        }
+        LogMgr::Shutdown();
+        std::cout << "Application missing built-in font smoke: " << failures << " failures\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    if (failure_mode)
+    {
+        context._graphics_mode = failure_stage == "after_gpu_runtime" ? EApplicationGraphicsMode::kOffscreen
+                                                                         : EApplicationGraphicsMode::kNone;
+        _putenv_s("AILU_TEST_RESOURCE_INIT_FAILURE_STAGE", failure_stage.data());
+        Application failed_app;
+        if (failed_app.Initialize(desc, context) == 0)
+        {
+            std::cerr << "FAIL injected GPU resource initialization error was ignored\n";
+            ++failures;
+        }
+        failed_app.Finalize();
+        _putenv_s("AILU_TEST_RESOURCE_INIT_FAILURE_STAGE", "");
+        if (Application::Instance() != nullptr)
+        {
+            std::cerr << "FAIL failed initialization retained an Application singleton\n";
+            ++failures;
+        }
+
+        ApplicationInitContext retry_context = context;
+        retry_context._graphics_mode = EApplicationGraphicsMode::kNone;
+        Application retry_app;
+        if (retry_app.Initialize(desc, retry_context) != 0 || retry_app.GetPhysics3DRuntime() != nullptr ||
+            UI::UIManager::Get() != nullptr)
+        {
+            std::cerr << "FAIL CPU no-project base could not retry after injected GPU resource failure\n";
+            ++failures;
+        }
+        retry_app.Finalize();
+        LogMgr::Shutdown();
+        std::cout << "Application injected " << failure_stage << " smoke: " << failures << " failures\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    Application app;
+    if (app.Initialize(desc, context) != 0)
+    {
+        std::cerr << "FAIL no-project Application base initialization\n";
+        return 1;
+    }
+
+    {
+        ResourceMgr &resources = ResourceMgr::Get();
+        Path project_path;
+        if (!resources.HasMountedDomain(EAssetDomain::kEngine) ||
+            !resources.HasMountedDomain(EAssetDomain::kEditor) ||
+            resources.HasMountedDomain(EAssetDomain::kProject) ||
+            ResourceMgr::TryResolveAssetUri("project://Assets/Main.almap", project_path) || !project_path.empty() ||
+            app.GetPhysics3DRuntime() != nullptr ||
+            resources.Get<Render::Shader>("engine://Shaders/hlsl/default_ui.alasset") == nullptr ||
+            resources.Get<Render::Texture2D>("engine://Fonts/msdf/Open_Sans/atlas.png") == nullptr ||
+            Render::Texture::s_p_default_white == nullptr || UI::UIManager::Get() != nullptr)
+        {
+            std::cerr << "FAIL no-project base missing built-in resources or initialized project services\n";
+            ++failures;
+        }
+    }
+
+    app.Finalize();
+
+    LogMgr::Shutdown();
+
+    std::cout << "Application no-project base smoke: " << failures << " failures\n";
+    return failures == 0 ? 0 : 1;
+}

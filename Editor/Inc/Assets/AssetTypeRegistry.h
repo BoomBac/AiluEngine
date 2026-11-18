@@ -67,6 +67,7 @@ namespace Ailu
             void RegisterCreator(AssetCreatorDesc creator);
             const Vector<AssetCreatorDesc> &Creators() const;
             void BeginFrame();
+            void ClearProjectPreviews();
             // 启动时预览可能因为贴图/顶点缓冲/shader 变体还没就绪而生不出来。就绪并重试成功后
             // 这个版本号会自增，AssetBrowser 据此重建一次 item，把图标换成真正的预览。
             u32 PreviewRevision() const { return _preview_revision; }

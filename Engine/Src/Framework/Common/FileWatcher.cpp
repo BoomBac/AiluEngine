@@ -171,6 +171,12 @@ namespace Ailu
         _config_reload_callback = std::move(callback);
     }
 
+    void ResourceReloadService::Clear()
+    {
+        _engine_config_path.clear();
+        _config_reload_callback = nullptr;
+    }
+
     void ResourceReloadService::ReloadForFile(const FileChangeEvent &event)
     {
         if (!IsReloadableChange(event._type))
@@ -343,6 +349,14 @@ namespace Ailu
     void FileChangeDispatcher::AddPostDispatchHandler(Handler handler)
     {
         _post_dispatch_handlers.emplace_back(std::move(handler));
+    }
+
+    void FileChangeDispatcher::Clear()
+    {
+        _reload_service = nullptr;
+        _path_handlers.clear();
+        _extension_handlers.clear();
+        _post_dispatch_handlers.clear();
     }
 
     void FileChangeDispatcher::Dispatch(const FileChangeEvent &event) const

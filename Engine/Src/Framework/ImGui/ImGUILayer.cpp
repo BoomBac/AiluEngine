@@ -10,6 +10,7 @@
 #include "Ext/implot/implot.h"
 #include "Ext/imnodes/imnodes.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/ImGuiRenderer.h"
@@ -51,7 +52,7 @@ namespace Ailu
 		io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;     // Enable Keyboard Controls
 		//io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;      // Enable Gamepad Controls
 		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;         // Enable Docking
-        if (!Application::Get()._is_multi_thread_rendering.load())
+        if (!Application::Get()._is_multi_thread_rendering.load() && !g_engine_config.isMultiThreadRender)
         {
             io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;   // Enable Multi-Viewport / Platform Windows
             _is_viewports_active = true;
@@ -154,12 +155,14 @@ namespace Ailu
     void Ailu::ImGUILayer::ApplyViewportConfig()
     {
         ImGuiIO &io = ImGui::GetIO();
-        if (Application::Get()._is_multi_thread_rendering.load())
+        if (Application::Get()._is_multi_thread_rendering.load() ||
+            ImGui::GetPlatformIO().Platform_CreateWindow == nullptr)
         {
             if (_is_viewports_active)
             {
                 io.ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;
-                ImGui::DestroyPlatformWindows();
+                // Do not call ImGui::DestroyPlatformWindows() here: it strips MainViewport PlatformUserData
+                // while Platform_GetWindowDpiScale remains registered until ImGui_ImplWin32_Shutdown.
                 _is_viewports_active = false;
             }
             io.ConfigFlags &= ~ImGuiConfigFlags_ViewportsEnable;

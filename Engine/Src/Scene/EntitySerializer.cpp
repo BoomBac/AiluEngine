@@ -263,6 +263,7 @@ namespace Ailu::SceneManagement
             document._debug_opaque_disks = surfel_gi->_debug_opaque_disks;
             document._debug_irradiance_exposure = surfel_gi->_debug_irradiance_exposure;
             document._lighting_enabled = surfel_gi->_lighting_enabled;
+            document._two_bounce = surfel_gi->_two_bounce;
             document._rays_per_surfel = surfel_gi->_rays_per_surfel;
             document._max_lighting_updates_per_frame = surfel_gi->_max_lighting_updates_per_frame;
             document._lighting_hysteresis = surfel_gi->_lighting_hysteresis;

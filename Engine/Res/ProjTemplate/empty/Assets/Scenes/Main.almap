@@ -1,0 +1,13 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+        "_asset_type": "Ailu::SceneManagement::Scene",
+        "_asset_name": "Main",
+        "_dependencies": []
+    },
+    "_scene_format_version": 4,
+    "_entities": [],
+    "_game_ui_asset_guid": "",
+    "_prefab_instances": []
+}

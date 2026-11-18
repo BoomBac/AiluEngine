@@ -482,6 +482,28 @@ namespace Ailu
 
 	int ResourceMgr::Initialize(bool cpu_only)
 	{
+		ResourceMgrInitConfig config;
+		config._engine_root = s_engine_res_root_path;
+		config._editor_root = s_editor_res_root_path;
+		config._cpu_only = cpu_only;
+		config._validate_builtin_roots = false;
+		if (ProjectManager::Get().HasOpenedProject())
+		{
+			const Project &project = ProjectManager::Get().CurrentProject();
+			config._project_root = project.RootDirectory();
+			config._project_asset_root = project.AssetDirectory();
+			config._project_library_root = project.LibraryDirectory();
+			config._project_database_path = s_project_asset_database_path;
+			config._cache_root = project.LibraryDirectory();
+			config._mount_project = true;
+			config._read_only = project.IsReadOnly();
+			config._mount_editor = !project.IsReadOnly();
+		}
+		return Initialize(config);
+	}
+
+	int ResourceMgr::Initialize(const ResourceMgrInitConfig &config)
+	{
 		TimerBlock b("-----------------------------------------------------------ResourceMgr::Initialize");
 		TimeMgr initialize_stage_timer;
 		initialize_stage_timer.MarkLocal();
@@ -491,16 +513,69 @@ namespace Ailu
 					 initialize_stage_timer.GetElapsedSinceLastLocalMark());
 			initialize_stage_timer.MarkLocal();
 		};
-		_cpu_only = cpu_only;
+		_cpu_only = config._cpu_only;
+		_read_only = config._read_only;
+		if (config._mount_project && (config._project_root.empty() || config._project_asset_root.empty() ||
+		                              config._project_library_root.empty() || config._project_database_path.empty()))
+		{
+			LOG_ERROR("ResourceMgr: project mount requires both asset root and database path");
+			return -1;
+		}
+		_project_mounted = config._mount_project;
+		s_engine_res_root_path = config._engine_root.lexically_normal();
+		s_editor_res_root_path = config._editor_root.lexically_normal();
+		s_project_root_path = _project_mounted ? config._project_root.lexically_normal() : Path{};
+		s_project_asset_root_path = _project_mounted ? config._project_asset_root.lexically_normal() : Path{};
+		s_project_library_root_path = _project_mounted ? config._project_library_root.lexically_normal() : Path{};
+		s_project_asset_database_path = _project_mounted ? config._project_database_path.lexically_normal() : Path{};
 		Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
-		const bool read_only_project = ProjectManager::Get().HasOpenedProject() && ProjectManager::Get().CurrentProject().IsReadOnly();
 		AssetReferenceRuntime::SetHandleResolver([](const Guid &guid)
 		{
 			return ResourceMgr::Get().GetOrCreateAssetHandle<Object>(guid);
 		});
-		AL_ASSERT(!s_engine_res_root_path.empty());
-		if (!_cpu_only && !read_only_project)
-			_derived_data_cache = MakeScope<DerivedDataCache>(s_project_library_root_path);
+		if (s_engine_res_root_path.empty())
+		{
+			LOG_ERROR("ResourceMgr: Engine resource root is required");
+			return -1;
+		}
+		std::error_code path_error;
+		if (config._validate_builtin_roots &&
+		    (!std::filesystem::is_directory(s_engine_res_root_path, path_error) || path_error))
+		{
+			LOG_ERROR("ResourceMgr: Engine resource root is unavailable: {}", PathUtils::ToUtf8(s_engine_res_root_path));
+			return -1;
+		}
+		if (config._validate_builtin_roots && s_runtime_manifest_path.empty() &&
+		    !std::filesystem::is_regular_file(s_engine_res_root_path / "assetdb.alasset", path_error))
+		{
+			LOG_ERROR("ResourceMgr: Engine asset database is unavailable: {}",
+			          PathUtils::ToUtf8(s_engine_res_root_path / "assetdb.alasset"));
+			return -1;
+		}
+		if (config._validate_builtin_roots && config._mount_editor && !s_editor_res_root_path.empty())
+		{
+			path_error.clear();
+			if (!std::filesystem::is_directory(s_editor_res_root_path, path_error) || path_error ||
+			    !std::filesystem::is_regular_file(s_editor_res_root_path / "assetdb.alasset", path_error))
+			{
+				LOG_ERROR("ResourceMgr: Editor resources are unavailable under {}",
+				          PathUtils::ToUtf8(s_editor_res_root_path));
+				return -1;
+			}
+		}
+		if (!_cpu_only && !_read_only && !config._cache_root.empty())
+		{
+			try
+			{
+				_derived_data_cache = MakeScope<DerivedDataCache>(config._cache_root.wstring());
+			}
+			catch (const std::exception &error)
+			{
+				LOG_ERROR("ResourceMgr: cache root is unavailable at {}: {}",
+				          PathUtils::ToUtf8(config._cache_root), error.what());
+				return -1;
+			}
+		}
 		FileManager::SetCurPath(s_engine_res_root_path);
 		_lut_global_resources_by_type[Material::StaticType()] = {};
 		_lut_global_resources_by_type[Texture2D::StaticType()] = {};
@@ -527,7 +602,7 @@ namespace Ailu
 			s_engine_res_root_path / "assetdb.alasset",
 			true
 		});
-		if (!read_only_project)
+		if (config._mount_editor && !s_editor_res_root_path.empty())
 		{
 			_asset_domains.emplace_back(AssetMountDesc{
 				EAssetDomain::kEditor,
@@ -537,13 +612,9 @@ namespace Ailu
 				true
 			});
 		}
-		_asset_domains.emplace_back(AssetMountDesc{
-			EAssetDomain::kProject,
-			kPathScheme[2],
-			s_project_asset_root_path,
-			s_project_asset_database_path,
-			true
-		});
+		if (_project_mounted)
+			_asset_domains.emplace_back(AssetMountDesc{EAssetDomain::kProject, kPathScheme[2], s_project_asset_root_path,
+			                                           s_project_asset_database_path, true});
 		if (!s_runtime_manifest_path.empty())
 		{
 			TimeMgr runtime_manifest_timer;
@@ -879,9 +950,207 @@ namespace Ailu
 		return 0;
 	}
 
+        int ResourceMgr::MountProject(const ResourceMgrProjectMountConfig &config)
+        {
+                if (_is_shutting_down)
+                {
+                        LOG_ERROR("ResourceMgr::MountProject: ResourceMgr is shutting down");
+                        return -1;
+                }
+                if (_project_mounted)
+                {
+                        LOG_ERROR("ResourceMgr::MountProject: a project domain is already mounted");
+                        return -1;
+                }
+                if (config._project_root.empty() || config._project_asset_root.empty() ||
+                    config._project_library_root.empty() || config._project_database_path.empty())
+                {
+                        LOG_ERROR("ResourceMgr::MountProject: project mount requires root, asset, library, and database paths");
+                        return -1;
+                }
+
+                const Path prev_project_root = s_project_root_path;
+                const Path prev_project_asset_root = s_project_asset_root_path;
+                const Path prev_project_library_root = s_project_library_root_path;
+                const Path prev_project_database_path = s_project_asset_database_path;
+                const bool prev_read_only = _read_only;
+
+                s_project_root_path = config._project_root.lexically_normal();
+                s_project_asset_root_path = config._project_asset_root.lexically_normal();
+                s_project_library_root_path = config._project_library_root.lexically_normal();
+                s_project_asset_database_path = config._project_database_path.lexically_normal();
+                _read_only = config._read_only;
+
+                if (!_cpu_only && !_read_only && !config._cache_root.empty())
+                {
+                        try
+                        {
+                                _derived_data_cache = MakeScope<DerivedDataCache>(config._cache_root.wstring());
+                        }
+                        catch (const std::exception &error)
+                        {
+                                LOG_ERROR("ResourceMgr::MountProject: cache root is unavailable at {}: {}",
+                                          PathUtils::ToUtf8(config._cache_root), error.what());
+                                s_project_root_path = prev_project_root;
+                                s_project_asset_root_path = prev_project_asset_root;
+                                s_project_library_root_path = prev_project_library_root;
+                                s_project_asset_database_path = prev_project_database_path;
+                                _read_only = prev_read_only;
+                                return -1;
+                        }
+                }
+
+                _project_mounted = true;
+                _is_watching_directory = true;
+                _asset_domains.emplace_back(AssetMountDesc{
+                        EAssetDomain::kProject,
+                        kPathScheme[2],
+                        s_project_asset_root_path,
+                        s_project_asset_database_path,
+                        true
+                });
+                LoadAssetDB(_asset_domains.back());
+                if (ShouldInjectInitializationFailure("mount_project"))
+                {
+                        UnmountProject(config._fallback_cache_root);
+                        return InitializationFailure("mount_project");
+                }
+                if (_derived_data_cache != nullptr)
+                {
+                        Vector<Guid> live_asset_guids;
+                        live_asset_guids.reserve(_asset_db.size());
+                        for (const auto &[guid, asset] : _asset_db)
+                                live_asset_guids.emplace_back(guid);
+                        _derived_data_cache->RemoveOrphanArtifacts(live_asset_guids);
+                }
+                return 0;
+        }
+
+        void ResourceMgr::UnmountProject(const Path &fallback_cache_root)
+        {
+                _task_group.Wait();
+                _is_watching_directory = false;
+                s_p_file_watch_service = nullptr;
+                _asset_reload_listeners.clear();
+                _asset_changed_callbacks.clear();
+                while (!s_pending_save_assets.empty())
+                        s_pending_save_assets.pop();
+                while (!_pending_delete_assets.empty())
+                        _pending_delete_assets.pop();
+                while (!_pending_artifact_cleanup_guids.empty())
+                        _pending_artifact_cleanup_guids.pop();
+                while (!_sync_tasks.empty())
+                        _sync_tasks.pop();
+                while (!_async_tasks.empty())
+                        _async_tasks.pop();
+                s_fbx_source_import_cache.clear();
+
+                {
+                        std::lock_guard<std::mutex> lock(_asset_db_mutex);
+                        _pending_reload_requests.clear();
+                        std::unordered_set<Guid, GuidHasher> removed_project_guids;
+                        std::unordered_set<u32> removed_object_ids;
+                        for (auto it = _asset_db.begin(); it != _asset_db.end();)
+                        {
+                                Asset *asset = it->second.get();
+                                const bool is_project = asset != nullptr &&
+                                        (asset->_domain == EAssetDomain::kProject || asset->_asset_path.starts_with("project://"));
+                                if (!is_project)
+                                {
+                                        ++it;
+                                        continue;
+                                }
+                                removed_project_guids.insert(it->first);
+                                if (asset->_p_obj != nullptr)
+                                {
+                                        removed_object_ids.insert(asset->_p_obj->ID());
+                                        _object_to_asset.erase(asset->_p_obj->ID());
+                                }
+                                _asset_looktable.erase(asset->_asset_path);
+                                _asset_registry.Unregister(it->first);
+                                it = _asset_db.erase(it);
+                        }
+
+                        Vector<Guid> removed_sub_guids;
+                        for (auto it = _sub_asset_locations.begin(); it != _sub_asset_locations.end();)
+                        {
+                                if (removed_project_guids.contains(it->second._owner_guid))
+                                {
+                                        removed_sub_guids.push_back(it->first);
+                                        it = _sub_asset_locations.erase(it);
+                                }
+                                else
+                                {
+                                        ++it;
+                                }
+                        }
+                        for (const Guid &sub_guid : removed_sub_guids)
+                        {
+                                auto sub_it = _sub_assets.find(sub_guid);
+                                if (sub_it != _sub_assets.end())
+                                {
+                                        if (sub_it->second != nullptr)
+                                                _sub_asset_guids.erase(sub_it->second.get());
+                                        _sub_assets.erase(sub_it);
+                                }
+                        }
+
+                        for (auto it = _global_resources.begin(); it != _global_resources.end();)
+                        {
+                                const bool is_project_key = it->first.starts_with("project://");
+                                const bool is_project_obj = it->second != nullptr && removed_object_ids.contains(it->second->ID());
+                                if (is_project_key || is_project_obj)
+                                {
+                                        if (it->second != nullptr)
+                                                _object_to_asset.erase(it->second->ID());
+                                        it = _global_resources.erase(it);
+                                }
+                                else
+                                {
+                                        ++it;
+                                }
+                        }
+                        RebuildResourceLookups();
+                }
+
+                {
+                        std::lock_guard<std::mutex> lock(_importers_mutex);
+                        for (auto it = _importers.begin(); it != _importers.end();)
+                        {
+                                if (it->first.starts_with("project://"))
+                                        it = _importers.erase(it);
+                                else
+                                        ++it;
+                        }
+                }
+
+                std::erase_if(_asset_domains, [](const AssetMountDomain &mount)
+                {
+                        return mount._domain == EAssetDomain::kProject;
+                });
+                _project_mounted = false;
+                _read_only = false;
+                s_project_root_path.clear();
+                s_project_asset_root_path.clear();
+                s_project_library_root_path.clear();
+                s_project_asset_database_path.clear();
+                _derived_data_cache.reset();
+                if (!_cpu_only && !fallback_cache_root.empty())
+                {
+                        try
+                        {
+                                _derived_data_cache = MakeScope<DerivedDataCache>(fallback_cache_root.wstring());
+                        }
+                        catch (const std::exception &)
+                        {
+                                _derived_data_cache.reset();
+                        }
+                }
+        }
+
         void ResourceMgr::Finalize()
         {
-		if (ProjectManager::Get().HasOpenedProject() && ProjectManager::Get().CurrentProject().IsReadOnly())
+		if (!_project_mounted || _read_only)
 			return;
 		_is_watching_directory = false;
 		if (Application::Instance() == nullptr || !Application::Get().IsBatchMode())
@@ -946,6 +1215,12 @@ namespace Ailu
                 }
                 _asset_domains.clear();
                 _derived_data_cache.reset();
+        }
+
+        bool ResourceMgr::HasMountedDomain(EAssetDomain domain) const
+        {
+                return std::any_of(_asset_domains.begin(), _asset_domains.end(),
+                                   [domain](const AssetMountDomain &mount) { return mount._domain == domain; });
         }
 
 	void ResourceMgr::Tick(f32 delta_time)

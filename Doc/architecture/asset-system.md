@@ -153,6 +153,13 @@ project://
 
 路径转换应通过现有 ResourceMgr/path API。
 
+`ResourceMgrInitConfig` 显式指定 Engine、Editor、Project、数据库和缓存根，并控制 project/editor domain 挂载及只读状态。
+不挂载 project 时，ResourceMgr 不加入 project domain，`project://` URI 的 native resolver 返回失败；无缓存根时不会创建 DDC。
+`Initialize(bool)` 保留兼容语义，并从当前 ProjectManager 工程推导 project/cache 配置；独立基础宿主使用显式配置重载，不要求打开工程。
+`FileManager::SetCurPath` 只更新 FileManager 内部的相对路径基准，不改变进程 CWD。
+显式配置会验证 Engine 根及数据库、已启用的 Editor 根及数据库；DDC 目录创建异常返回初始化错误并包含 cache root，交给 EngineRuntime 回滚。
+兼容重载保留旧的缺失数据库容忍语义，以免改变已有 metadata-only fixtures。
+
 `AssetPath` aliases UTF-8 `String`; `SystemPath` aliases native `Path`. ResourceMgr's URI-to-GUID
 lookup table and runtime resource pool use UTF-8 keys. Runtime pool keys also include raw runtime IDs;
 encoding those IDs does not add a URI scheme or otherwise change their identity.

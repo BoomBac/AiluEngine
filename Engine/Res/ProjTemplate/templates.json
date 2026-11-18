@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "templates": [
+    {
+      "id": "empty",
+      "name": "Empty",
+      "description": "A clean project with a valid empty startup scene.",
+      "content_directory": "empty",
+      "project_descriptor": "empty.ailuproject",
+      "startup_scene": "project://Scenes/Main.almap"
+    }
+  ]
+}

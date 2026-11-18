@@ -809,6 +809,7 @@ namespace Ailu::RHI::DX12
             _cmd_wait_cv.notify_all();
             if (_worker_thread->joinable()) _worker_thread->join();
             AL_DELETE(_worker_thread);
+            _worker_thread = nullptr;
             LOG_INFO("Exit RenderThread")
         }
         // The command pool and descriptor manager are still alive here, including in single-thread mode.

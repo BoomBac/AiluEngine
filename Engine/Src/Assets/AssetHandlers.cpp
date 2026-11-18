@@ -2100,6 +2100,7 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
             component._debug_opaque_disks = document._debug_opaque_disks;
             component._debug_irradiance_exposure = document._debug_irradiance_exposure;
             component._lighting_enabled = document._lighting_enabled;
+            component._two_bounce = document._two_bounce;
             component._rays_per_surfel = document._rays_per_surfel;
             component._max_lighting_updates_per_frame = document._max_lighting_updates_per_frame;
             component._lighting_hysteresis = document._lighting_hysteresis;

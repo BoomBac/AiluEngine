@@ -365,8 +365,10 @@ int WINAPI WinMain(
 
     const bool requested_batch = std::find(context._arguments.begin(), context._arguments.end(), L"--batch") !=
                                  context._arguments.end();
+    const bool launcher_shell = context._arguments.size() == 1u ||
+        std::find(context._arguments.begin(), context._arguments.end(), L"--launcher-shell") != context._arguments.end();
     const StartupBatchInfo startup_batch = BuildStartupBatchInfo(context._arguments, requested_batch);
-    if (context._arguments.size() <= 1 || context._arguments[1].starts_with(L"--"))
+    if (!launcher_shell && (context._arguments.size() <= 1 || context._arguments[1].starts_with(L"--")))
     {
         WriteStartupFailureReport(startup_batch, "missing_project", "No project file specified.");
         PrintBatchError(L"No project file specified.");
@@ -375,8 +377,16 @@ int WINAPI WinMain(
         return requested_batch ? 2 : 1;
     }
 
-    context._project_file_path = std::filesystem::absolute(context._arguments[1]).lexically_normal().wstring();
-    context._require_project = true;
+    if (launcher_shell)
+    {
+        context._ui_only = true;
+        context._require_project = false;
+    }
+    else
+    {
+        context._project_file_path = std::filesystem::absolute(context._arguments[1]).lexically_normal().wstring();
+        context._require_project = true;
+    }
 
     // Explicit, bounded lifecycle verification; normal discovery/autoload stays in EditorApp.
     WString smoke_plugin_path;
@@ -397,6 +407,10 @@ int WINAPI WinMain(
     bool run_tests = false;
     String test_filter;
     WString report_path;
+    WString launcher_capture_directory;
+    WString launcher_recent_file_path;
+    WString launcher_config_dir;
+    WString launcher_handoff_smoke_spec;
     WString scene_path;
     f32 fixed_delta_seconds = 0.0f;
     u32 render_width = 0u;
@@ -407,9 +421,116 @@ int WINAPI WinMain(
     bool graphics_mode_specified = false;
     try
     {
-        for (size_t argument_index = 2; argument_index < context._arguments.size(); ++argument_index)
+        for (size_t argument_index = launcher_shell ? 1u : 2u; argument_index < context._arguments.size(); ++argument_index)
         {
             const auto& argument = context._arguments[argument_index];
+            if (argument == L"--launcher-shell") continue;
+            if (argument == L"--launcher-capture-dir")
+            {
+                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("launcher-capture-dir requires launcher-shell and a directory");
+                launcher_capture_directory = std::filesystem::absolute(context._arguments[argument_index])
+                                                 .lexically_normal().wstring();
+                continue;
+            }
+            if (argument == L"--launcher-recent-file")
+            {
+                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("launcher-recent-file requires launcher-shell and a file path");
+                launcher_recent_file_path = std::filesystem::absolute(context._arguments[argument_index])
+                                                .lexically_normal().wstring();
+                continue;
+            }
+            if (argument == L"--launcher-config-dir")
+            {
+                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("launcher-config-dir requires launcher-shell and a directory");
+                launcher_config_dir = std::filesystem::absolute(context._arguments[argument_index])
+                                          .lexically_normal().wstring();
+                if (!std::filesystem::is_directory(launcher_config_dir))
+                    throw std::invalid_argument("launcher-config-dir directory does not exist");
+                continue;
+            }
+            if (argument == L"--launcher-handoff-smoke")
+            {
+#ifndef _DEBUG
+                throw std::invalid_argument("launcher-handoff-smoke is only available in Debug builds");
+#else
+                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("launcher-handoff-smoke requires launcher-shell and a scenario JSON file");
+                launcher_handoff_smoke_spec = std::filesystem::absolute(context._arguments[argument_index])
+                                                  .lexically_normal().wstring();
+                if (!std::filesystem::is_regular_file(launcher_handoff_smoke_spec))
+                    throw std::invalid_argument("launcher-handoff-smoke spec file does not exist");
+#endif
+                continue;
+            }
+            if (argument == L"--launcher-template-create-smoke")
+            {
+                if (!launcher_shell || ++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("launcher-template-create-smoke requires launcher-shell and an existing parent directory");
+                context._ui_only_template_create_smoke = true;
+                context._ui_only_template_create_parent = std::filesystem::absolute(context._arguments[argument_index])
+                                                             .lexically_normal().wstring();
+                if (!std::filesystem::is_directory(context._ui_only_template_create_parent))
+                    throw std::invalid_argument("launcher-template-create-smoke parent directory does not exist");
+                continue;
+            }
+            if (argument == L"--launcher-template-close-smoke")
+            {
+#ifndef _DEBUG
+                throw std::invalid_argument("launcher-template-close-smoke is only available in Debug builds");
+#else
+                if (!launcher_shell || argument_index + 2u >= context._arguments.size() ||
+                    context._arguments[argument_index + 1u].empty() || context._arguments[argument_index + 2u].empty())
+                    throw std::invalid_argument("launcher-template-close-smoke requires launcher-shell, a parent, and a template root");
+                context._ui_only_template_close_smoke = true;
+                context._ui_only_template_create_parent = std::filesystem::absolute(context._arguments[++argument_index])
+                                                             .lexically_normal().wstring();
+                context._ui_only_template_root = std::filesystem::absolute(context._arguments[++argument_index])
+                                                     .lexically_normal().wstring();
+                if (!std::filesystem::is_directory(context._ui_only_template_create_parent) ||
+                    !std::filesystem::is_regular_file(std::filesystem::path(context._ui_only_template_root) / L"templates.json"))
+                    throw std::invalid_argument("launcher-template-close-smoke parent or template root is invalid");
+#endif
+                continue;
+            }
+            if (argument == L"--launcher-native-input-smoke")
+            {
+                if (!launcher_shell)
+                    throw std::invalid_argument("launcher-native-input-smoke requires launcher-shell");
+                context._ui_only_native_input_smoke = true;
+                continue;
+            }
+            if (argument == L"--launcher-window-smoke")
+            {
+                if (!launcher_shell)
+                    throw std::invalid_argument("launcher-window-smoke requires launcher-shell");
+                context._ui_only_window_smoke = true;
+                continue;
+            }
+            if (argument == L"--launcher-theme")
+            {
+                if (!launcher_shell || ++argument_index == context._arguments.size() ||
+                    (context._arguments[argument_index] != L"Dark" && context._arguments[argument_index] != L"Light"))
+                    throw std::invalid_argument("launcher-theme requires launcher-shell and Dark or Light");
+                context._ui_only_theme_preset = ToChar(context._arguments[argument_index]);
+                continue;
+            }
+            if (argument == L"--launcher-fail-after-theme")
+            {
+                if (!launcher_shell)
+                    throw std::invalid_argument("launcher-fail-after-theme requires launcher-shell");
+                context._ui_only_fail_after_theme = true;
+                continue;
+            }
+            if (argument == L"--launcher-fail-font-init")
+            {
+                if (!launcher_shell)
+                    throw std::invalid_argument("launcher-fail-font-init requires launcher-shell");
+                context._ui_only_fail_font_init = true;
+                continue;
+            }
             if (argument == L"--rhi-baseline") { rhi_baseline = true; continue; }
             if (argument == L"--rhi-statistics-off") { rhi_statistics = false; continue; }
             if (argument == L"--batch")
@@ -631,6 +752,10 @@ int WINAPI WinMain(
     }
     if (!scene_path.empty())
         context._scene_path = ToChar(scene_path);
+    context._ui_only_capture_directory = launcher_capture_directory;
+    context._launcher_recent_file_path = launcher_recent_file_path;
+    context._launcher_config_dir = launcher_config_dir;
+    context._launcher_handoff_smoke_spec = launcher_handoff_smoke_spec;
 
     if (profile_capture && !Profiler::IsEngineProfilerEnabled())
     {
@@ -858,6 +983,33 @@ int WINAPI WinMain(
     }
 
     app.Tick(16.6f);
+    const bool launcher_input_smoke_passed = !context._ui_only_native_input_smoke || app.LauncherInputSmokePassed();
+    const bool launcher_template_create_smoke_passed = !context._ui_only_template_create_smoke ||
+        app.LauncherTemplateCreateSmokePassed();
+    const bool launcher_template_close_smoke_passed = !context._ui_only_template_close_smoke ||
+        app.LauncherTemplateCloseSmokePassed();
+    const bool launcher_window_smoke_passed = !context._ui_only_window_smoke || app.LauncherWindowSmokePassed();
+    const bool launcher_handoff_smoke_passed = context._launcher_handoff_smoke_spec.empty() || app.LauncherHandoffSmokePassed();
+    bool launcher_capture_passed = true;
+    if (app.UIOnlyCaptureSession() != 0u)
+    {
+        Render::GraphicsContext::Get().WaitForGpu();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        Render::ImageCaptureStatus status;
+        do
+        {
+            Render::ImageCaptureService::Tick();
+            status = Render::ImageCaptureService::GetStatus(app.UIOnlyCaptureSession());
+            if (status._state == Render::EImageCaptureState::kCompleted ||
+                status._state == Render::EImageCaptureState::kFailed ||
+                status._state == Render::EImageCaptureState::kCancelled)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (std::chrono::steady_clock::now() < deadline);
+        launcher_capture_passed = status._state == Render::EImageCaptureState::kCompleted;
+        LOG_INFO("[LauncherShell] backbuffer_capture={} session={} error={}",
+                 launcher_capture_passed ? "PASS" : "FAIL", status._session_id, status._error);
+    }
     bool physics_passed = !physics_validation || (physics_run->Passed() && Tests::E2eFrameCapture::CaptureScene(*physics_validation / "final-frame"));
     physics_run.reset();
     const bool e2e_passed = !e2e_capture || (e2e_frames->Write(e2e_capture->_output_path) &&
@@ -919,14 +1071,21 @@ int WINAPI WinMain(
     if (!benchmark_passed) return 1;
     if (!e2e_passed) return 1;
     if (!physics_passed) return 1;
+    if (!launcher_capture_passed) return 1;
+    if (!launcher_input_smoke_passed) return 1;
+    if (!launcher_template_create_smoke_passed) return 1;
+    if (!launcher_template_close_smoke_passed) return 1;
+    if (!launcher_window_smoke_passed) return 1;
+    if (!launcher_handoff_smoke_passed) return 1;
     if (is_batch)
         return batch_exit_code;
     if (exit_after_frames != 0)
     {
         FileAppender file_appender;
-        file_appender.Print(LogMessage(ELogLevel::kInfo,
-            L"[Plugin] Editor lifecycle validation PASS: normal exit; module absent after Finalize.",
-            __FILE__, __LINE__, __FUNCTION__));
+        const WString message = app.IsUIOnlyMode()
+            ? std::format(L"[LauncherShell] lifecycle PASS: frames={} normal_exit=true", observed_frames)
+            : L"[Plugin] Editor lifecycle validation PASS: normal exit; module absent after Finalize.";
+        file_appender.Print(LogMessage(ELogLevel::kInfo, message, __FILE__, __LINE__, __FUNCTION__));
     }
     return 0;
 }

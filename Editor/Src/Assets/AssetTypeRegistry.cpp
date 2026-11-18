@@ -261,6 +261,18 @@ namespace Ailu
             RetryPendingPreviews();
         }
 
+        void AssetTypeRegistry::ClearProjectPreviews()
+        {
+            _preview_cache.clear();
+            _pending_previews.clear();
+            _pending_sub_previews.clear();
+            _sub_asset_preview_cache.clear();
+            for (auto &retired : _retired_previews)
+                retired.clear();
+            _retired_preview_index = 0u;
+            ++_preview_revision;
+        }
+
         void AssetTypeRegistry::CachePreview(Asset *asset, const Ref<Render::Texture> &preview)
         {
             if (asset == nullptr || preview == nullptr)

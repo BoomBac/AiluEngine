@@ -217,6 +217,32 @@ function(ailu_configure_test_target target_name)
 
     target_link_libraries(${target_name} PRIVATE ${AILU_FBXSDK_LINK_LIB})
 endfunction()
+add_executable(LauncherProjectBrowserSmoke EXCLUDE_FROM_ALL LauncherProjectBrowserSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/Launcher/ProjectBrowser.cpp")
+ailu_configure_test_target(LauncherProjectBrowserSmoke)
+target_link_libraries(LauncherProjectBrowserSmoke PRIVATE shell32 ole32)
+set_target_properties(LauncherProjectBrowserSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET LauncherProjectBrowserSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LauncherProjectBrowserSmoke>"
+    VERBATIM)
+add_executable(LauncherProjectTemplateSmoke EXCLUDE_FROM_ALL LauncherProjectTemplateSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/Launcher/ProjectBrowser.cpp")
+ailu_configure_test_target(LauncherProjectTemplateSmoke)
+target_link_libraries(LauncherProjectTemplateSmoke PRIVATE shell32 ole32)
+set_target_properties(LauncherProjectTemplateSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET LauncherProjectTemplateSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LauncherProjectTemplateSmoke>"
+    VERBATIM)
+add_executable(LauncherStartupSmokeRunner EXCLUDE_FROM_ALL LauncherStartupSmokeRunner.cpp)
+target_compile_features(LauncherStartupSmokeRunner PRIVATE cxx_std_20)
+target_link_libraries(LauncherStartupSmokeRunner PRIVATE user32)
+set_target_properties(LauncherStartupSmokeRunner PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(LauncherStartupSmokeRunner PRIVATE /utf-8)
+endif()
 add_executable(GpuWorkloadBenchmark EXCLUDE_FROM_ALL GpuWorkloadBenchmark.cpp)
 add_executable(Physics3DSceneSmoke EXCLUDE_FROM_ALL Physics3DSceneSmoke.cpp)
 ailu_configure_test_target(Physics3DSceneSmoke)
@@ -399,6 +425,13 @@ if (MSVC)
 endif()
 add_custom_command(TARGET AssetPathSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetPathSmoke>"
+    VERBATIM)
+
+add_executable(EngineRuntimeBaseSmoke EngineRuntimeBaseSmoke.cpp)
+target_link_libraries(EngineRuntimeBaseSmoke PRIVATE Engine)
+target_compile_definitions(EngineRuntimeBaseSmoke PRIVATE UNICODE _UNICODE)
+add_custom_command(TARGET EngineRuntimeBaseSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:EngineRuntimeBaseSmoke>"
     VERBATIM)
 
 add_executable(AssetImportEncodingSmoke AssetImportEncodingSmoke.cpp)
@@ -1133,6 +1166,7 @@ set(AILU_TEST_TARGETS
     AssetMigrationSmoke
     AssetImportEncodingSmoke
     AssetPathSmoke
+    EngineRuntimeBaseSmoke
     PathEncodingSmoke
     ShaderDependencyPathSmoke
     GltfPathSmoke

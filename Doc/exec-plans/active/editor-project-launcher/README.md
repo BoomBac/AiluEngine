@@ -84,7 +84,7 @@ UI-only 复用现有 GPU frame slot、命令池、fence、资源退休、合成�
 | Application::Initialize | 先打开工程、配置 ResourceMgr，再创建窗口/Runtime | 拆基础阶段，不是删除一次空路径判断 |
 | EngineRuntime::Initialize | jobs、物理、图形、资源、脚本、音频、UI、SceneMgr 集中创建 | 各阶段需完成标记及失败清理 |
 | EngineRuntime.h | ResourceSystem = ResourceMgr | 复用同一资源 owner |
-| ResourceMgr::Initialize | 使用项目 DDC、挂载 project 域、设置进程 CWD 并加载各域数据库 | 内置资源与项目挂载要显式拆开 |
+| ResourceMgr::Initialize | 通过 FileManager::SetCurPath 设置内部相对路径基准；默认按 ProjectManager 状态设置 DDC 并挂载 project 域，然后加载数据库 | 内置资源与项目挂载要显式拆开；FileManager 路径不等于进程 CWD |
 | UIManager/UIRenderer | Application 图层/帧号、默认材质、Shader、字体与 GPU slot 依赖 | 核实 UI 启动资源闭包和帧调度 |
 | Application 帧循环 | UpdateScenes/RenderFrame/PresentFrame 有 SceneMgr/RenderPipeline 假设 | 为 UI-only 建立明确执行路径 |
 | Application/EditorApp::Finalize | 全量关闭服务并可能保存 Engine/Editor 配置 | 分离工程回滚与最终退出；无工程不保存工作区 |
@@ -134,7 +134,7 @@ M1 可用专用最小宿主验证，不等待项目浏览 UI；M3 请求正确�
 
 - 用户当前消息提供的新版自定义指令优先于磁盘上尚未同步的旧指令。代码命名和 160 列规则照当前指令执行。
 - 保留 dirty checkout；先记录本任务触及文件的 diff/哈希，不 reset/checkout 覆盖无关修改。
-- 当前仅授权更新计划，未开始实现；后续开始时只执行当前里程碑。
+- 当前任务已获用户授权实施；只执行 progress 指定的当前里程碑。
 - 默认构建只用 `cmake --build --preset build-debug`，先最小验证再构建；不调用 build-develop。
 - 所有测试工程、日志、缓存、截图和报告使用 `F:/AiluEngine/TestArtifacts/EditorProjectLauncher/<run-id>/`。
 - 产品正常用户级数据与隔离测试数据分开；测试不得修改真实最近列表或配置。

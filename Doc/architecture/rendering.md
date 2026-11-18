@@ -538,6 +538,35 @@ The CPU publishes zero pending hits in that case.
 Donor inheritance requires the same owner/generation as well as the existing normal/plane/history checks. No valid donor retains the normal
 birth/maturity fade rather than seeding an unrelated surface. Geometry/lighting/candidate strides remain 96/80/72 bytes.
 
+The optional authored `SurfelGIComponent::_two_bounce` setting defaults to false. Single mode keeps the existing estimator and allocations.
+Its first-order scene-linear irradiance E1 includes surface emission, direct-light NEE at the primary surface hit, and reflected sky;
+primary environment misses remain zero because direct environment illumination belongs to IBL. Mesh emitters also participate in NEE,
+so E1 already contains emission paths with zero or one intervening diffuse reflection. The bounded extension adds the next reflection,
+not another copy of the first reflected-emitter path. Receiver albedo / PI and camera pre-exposure are applied only by the existing deferred consumer.
+
+Two-bounce mode snapshots the pre-update E1 pool and current geometry, traces the existing primary rays, and queries that immutable E1
+field at surface hits. It never queries the combined field. The extra cosine-sampled irradiance is diffuse albedo (clamped to [0,1])
+times queried E1, minus PI times the original sample's triangle-emitter NEE radiance. The shared GI helper returns that NEE partition
+without selecting another light or tracing another shadow ray. This removes overlapping emitter paths; nonmesh lights and reflected-sky
+paths keep their original responsibilities. The separate E2 history uses elapsed-time bounded estimation and display filtering.
+Finite signed correction samples are retained in that history; presentation clamps the sum E1 + E2 to nonnegative irradiance.
+Clamping E2 separately would bias the signed NEE cancellation upward.
+
+The secondary world-space query reuses the shared visibility, support weighting and tangent-plane reconstruction helpers, with local
+primary/fallback support scales 1/1.5. Two-bounce camera reconstruction uses the same local scales; single mode retains 4/5. Both retain the same 16-segment shared
+primary/fallback visibility cap. Bounds recording is reused by name only inside the current graph, with the latest produced handle;
+no graph handle is cached across cameras or frames. Ray-hit queries explicitly bind pool/grid/time/bounds and trace resources, independently of GBuffer state.
+
+`SurfelGIFeature` owns four optional structured buffers: E1 snapshot (80 bytes/slot), geometry snapshot (96), E2 history (32), and combined
+presentation lighting (80). This is 288 additional bytes per capacity slot, or 72 MiB at 262144 slots, excluding unchanged baseline pools.
+Snapshot, lighting update and composition declare their graph accesses explicitly. Optional buffers must be physically ready before use.
+Mode/capacity changes recreate the pools through the existing resource/fence lifetime protocol. Scene/reload/compatibility resets and any
+M2 change domain conservatively invalidate the entire E2 history; changed owner/generation/transform/anchor or zero real E1 history also
+invalidates that slot. E2 is not a placement donor. Single mode releases the optional wrappers; recorded native uses retire by their fences.
+The new bool uses normal reflection generation and constructor defaults for missing fields. The explicit scene document, serializer/asset handler and
+prefab instantiate/refresh mappings also carry it; component reflection alone does not cover .almap persistence. Existing geometry/E1/candidate strides are unchanged.
+Runtime/reference/cost acceptance is scoped by M6 of the active Surfel GI Reliability ExecPlan; these implementation facts do not certify arbitrary scenes or hardware.
+
 Five GPU budget words track frame stamp, successful births, live offscreen cached points, cumulative cache evictions and offscreen births this frame.
 CAS reservations bound total births by the authored per-frame spawn cap. Offscreen work uses at most one quarter of both that cap and pool
 capacity, and returns reservations after quota/allocation failure. Maintenance classifies every point against the prepared frustum union, including previously screen-born points. It promotes cached points

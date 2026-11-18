@@ -7,6 +7,7 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/ThreadPool.h"
+#include "Project/ProjectManager.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Platform/WinWindow.h"
 #include "Physics/3D/Physics3DRuntime.h"
@@ -44,8 +45,45 @@ namespace Ailu
 
     bool EngineRuntime::Initialize(const ApplicationInitContext &context, Window *window, const ApplicationDesc &desc)
     {
+        if (!_is_initialized)
+        {
+            ResourceMgrInitConfig resource_config;
+            resource_config._engine_root = ResourceMgr::EngineResRootPath();
+            resource_config._editor_root = ResourceMgr::EditorResRootPath();
+            resource_config._cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
+            if (ProjectManager::Get().HasOpenedProject())
+            {
+                const Project &project = ProjectManager::Get().CurrentProject();
+                resource_config._project_root = project.RootDirectory();
+                resource_config._project_asset_root = project.AssetDirectory();
+                resource_config._project_library_root = project.LibraryDirectory();
+                resource_config._project_database_path = Path(project.LibraryDirectory()) / "AssetDatabase.json";
+                resource_config._cache_root = project.LibraryDirectory();
+                resource_config._mount_project = true;
+                resource_config._mount_editor = !project.IsReadOnly();
+                resource_config._read_only = project.IsReadOnly();
+            }
+
+            // Preserve the established full-runtime initialization order for existing Editor/Player callers.
+            _physics3d = MakeScope<Physics3DRuntime>();
+            const auto physics_result = _physics3d->Initialize();
+            if (!physics_result)
+            {
+                LOG_ERROR("EngineRuntime: Physics3D initialization failed: {}", physics_result._message);
+                _physics3d.reset();
+                return false;
+            }
+            if (!InitializeBase(context, window, desc, resource_config))
+                return false;
+        }
+        return InitializeProjectServices(context);
+    }
+
+    bool EngineRuntime::InitializeBase(const ApplicationInitContext &context, Window *window,
+                                       const ApplicationDesc &desc, const ResourceMgrInitConfig &resource_config)
+    {
         if (_is_initialized)
-            return true;
+            return _resources != nullptr;
 
         TimeMgr initialize_stage_timer;
         initialize_stage_timer.MarkLocal();
@@ -62,16 +100,6 @@ namespace Ailu
         _thread_pool = MakeScope<Core::ThreadPool>(6u, "GlobalThreadPool");
         _job_system = MakeScope<JobSystem>(6u);
         log_initialize_stage("job_systems");
-
-        _physics3d = MakeScope<Physics3DRuntime>();
-        const auto physics_result = _physics3d->Initialize();
-        if (!physics_result)
-        {
-            LOG_ERROR("EngineRuntime: Physics3D initialization failed: {}", physics_result._message);
-            Shutdown();
-            return false;
-        }
-        log_initialize_stage("physics3d_runtime");
 
         const bool cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
         if (!cpu_only)
@@ -104,19 +132,54 @@ namespace Ailu
         log_initialize_stage("graphics_context");
 
         _resources = MakeScope<ResourceSystem>();
-        if (_resources->Initialize(cpu_only) != 0)
+        ResourceMgrInitConfig configured_resources = resource_config;
+        configured_resources._cpu_only = cpu_only;
+        if (_resources->Initialize(configured_resources) != 0)
         {
             Shutdown();
             return false;
         }
         log_initialize_stage("resource_system");
 
+        return true;
+    }
+
+    bool EngineRuntime::InitializeProjectServices(const ApplicationInitContext &context)
+    {
+        if (!_is_initialized || _resources == nullptr)
+            return false;
+        if (_project_services_initialized)
+            return true;
+        const bool cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
+
+        TimeMgr initialize_stage_timer;
+        initialize_stage_timer.MarkLocal();
+        auto log_initialize_stage = [&](const char *stage)
+        {
+            LOG_INFO("[StartupTiming] EngineRuntime stage={} ms={}", stage,
+                     initialize_stage_timer.GetElapsedSinceLastLocalMark());
+            initialize_stage_timer.MarkLocal();
+        };
+
+        if (!_physics3d)
+        {
+            _physics3d = MakeScope<Physics3DRuntime>();
+            const auto physics_result = _physics3d->Initialize();
+            if (!physics_result)
+            {
+                LOG_ERROR("EngineRuntime: Physics3D initialization failed: {}", physics_result._message);
+                ShutdownProjectServices();
+                return false;
+            }
+        }
+        log_initialize_stage("physics3d_runtime");
+
         if (!cpu_only)
         {
             _scripts = MakeScope<ScriptSystem>();
             if (_scripts->Initialize() != 0)
             {
-                Shutdown();
+                ShutdownProjectServices();
                 return false;
             }
             log_initialize_stage("script_system");
@@ -135,14 +198,88 @@ namespace Ailu
 
             Render::Gizmo::Initialize();
             _gizmo_initialized = true;
-            UI::UIManager::Init();
-            _ui_initialized = true;
+            if (!_ui_initialized)
+            {
+                UI::UIManager::Init();
+                _ui_initialized = true;
+            }
             UI::GameUIService::Init();
+            _game_ui_initialized = true;
             log_initialize_stage("audio_gizmo_ui");
         }
         _scenes = MakeScope<SceneManagement::SceneMgr>(_physics3d.get());
         log_initialize_stage("scene_manager");
+        _project_services_initialized = true;
         return true;
+    }
+
+    bool EngineRuntime::InitializeUIOnly()
+    {
+        if (!_is_initialized || _resources == nullptr || _ui_initialized)
+            return _ui_initialized;
+        UI::UIManager::Init();
+        _ui_initialized = true;
+        _ui_only_manager_owned = true;
+        return true;
+    }
+
+    void EngineRuntime::ShutdownProjectServices()
+    {
+        if (!_is_initialized)
+            return;
+
+        WaitForGpu();
+
+        if (_scenes)
+        {
+            SceneManagement::SceneShutdownContext context;
+            context._scripts = _scripts.get();
+            _scenes->ShutdownScenes(context);
+            _scenes.reset();
+        }
+
+        if (_physics3d)
+        {
+            _physics3d->BeginShutdown();
+            _physics3d->Drain();
+            const auto result = _physics3d->Shutdown();
+            if (result)
+                _physics3d.reset();
+            else
+                LOG_ERROR("EngineRuntime: Physics3D shutdown failed: {}", result._message);
+        }
+
+        if (_scripts)
+        {
+            _scripts->Finalize();
+            _scripts.reset();
+        }
+
+        if (_gizmo_initialized)
+        {
+            Render::Gizmo::Shutdown();
+            _gizmo_initialized = false;
+        }
+
+        if (_game_ui_initialized)
+        {
+            UI::GameUIService::Shutdown();
+            _game_ui_initialized = false;
+        }
+
+        if (_ui_initialized && !_ui_only_manager_owned)
+        {
+            UI::UIManager::Shutdown();
+            _ui_initialized = false;
+        }
+
+        if (_audio_initialized)
+        {
+            Audio::Shutdown();
+            _audio_initialized = false;
+        }
+
+        _project_services_initialized = false;
     }
 
     void EngineRuntime::BeginShutdown()
@@ -200,38 +337,10 @@ namespace Ailu
         Drain();
         Render::ImageCaptureService::Shutdown();
 
-        if (_scenes)
-        {
-            SceneManagement::SceneShutdownContext context;
-            context._scripts = _scripts.get();
-            _scenes->ShutdownScenes(context);
-        }
-        _scenes.reset();
-
-        if (_physics3d)
-        {
-            const auto result = _physics3d->Shutdown();
-            if (result)
-                _physics3d.reset();
-            else
-                LOG_ERROR("EngineRuntime: Physics3D shutdown failed: {}", result._message);
-        }
-
-        if (_scripts)
-        {
-            _scripts->Finalize();
-            _scripts.reset();
-        }
-
-        if (_gizmo_initialized)
-        {
-            Render::Gizmo::Shutdown();
-            _gizmo_initialized = false;
-        }
+        _ui_only_manager_owned = false;
+        ShutdownProjectServices();
         if (_ui_initialized)
         {
-            // Game UI instances must unregister before the manager releases its widget list.
-            UI::GameUIService::Shutdown();
             UI::UIManager::Shutdown();
             _ui_initialized = false;
         }
@@ -242,12 +351,6 @@ namespace Ailu
             _resources.reset();
         }
         _offscreen_target.reset();
-
-        if (_audio_initialized)
-        {
-            Audio::Shutdown();
-            _audio_initialized = false;
-        }
         if (_graphics)
         {
             if (_window)
@@ -259,6 +362,7 @@ namespace Ailu
         _job_system.reset();
         _thread_pool.reset();
         _window = nullptr;
+        _project_services_initialized = false;
         _is_initialized = false;
     }
 }

@@ -86,10 +86,12 @@ startup_scene 统一为 project://Scenes/Main.almap，目录字段按 ProjectDes
 ## Acceptance Criteria
 
 - [ ] T1–T7 完成，新建工程由正式 Editor 入口实际打开且正常退出。
-- [ ] Empty 模板闭合，工程 GUID/资产身份策略有明确证据。
+- [x] Empty 模板闭合，工程 GUID/资产身份策略有明确证据。
 - [ ] 创建不改变当前工程，不覆盖已有目录，不复制缓存，不删除已提交工程。
 - [ ] 错误/取消/并发提交路径有安全且可诊断结果。
-- [ ] 新建页双主题与原生操作可用，build-debug/progress/diff 检查完成。
+- [x] 新建页 Light/Dark 视觉及 Widget 合成事件路由可用，`build-debug`/progress/diff 检查完成（用户 2026-11-18 明确允许 OS 原生输入验收放行；不把合成事件证据描述为原生输入）。
+
+OS 输入验收政策：按用户 2026-11-18 的明确指示，本里程碑不阻塞于物理键鼠/Win32 输入验收。以 `Widget::OnEvent` 路由的鼠标按下/抬起、焦点文本输入事件和 Light/Dark backbuffer 视觉检查验收 UI 行为；源代码仍需单独标明 OS 输入未运行。
 
 ## Handoff
 

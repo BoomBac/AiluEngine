@@ -6,6 +6,25 @@
 前置：M2 PASS。此阶段不声称已经在同一进程打开工程；M5 承担实际加载。
 只读取 README、progress、本文件及 Editor 边界/Project/UI 对应源码。
 
+## Current Status（2026-11-17）
+
+状态：IN PROGRESS。启动意图、最近列表、只读预检、系统文件选择、UI 与 pending open request 已实现；`build-debug` 与定向 ProjectBrowser smoke 通过。
+无参数真实窗口已确认挂载，Escape 与 WM_CLOSE 关闭均以 Editor exit code 0 通过；Tab 从路径输入遍历到 Browse 的 smoke 通过。不得将 M3 标记 PASS，B3/B4/B5/B6 仍有缺口。
+
+| Gate | 当前状态 | 证据/缺口 |
+| --- | --- | --- |
+| B1 | PARTIAL | Batch 缺工程返回 exit 2 / `missing_project`；无参数启动、Escape 与 WM_CLOSE 正常退出已通过；带路径分流及其他无工程自动化选项仍需回归 |
+| B2 | PASS（隔离数据） | 空列表、坏 JSON、未来版本、32 项上限、大小写无关去重均由 ProjectBrowser smoke 覆盖；真实 LocalAppData 故障场景未测 |
+| B3 | PARTIAL | 有效、扩展名、缺失文件、坏 JSON、无效 GUID、未来 project version、缺失 startup scene、中文/空格路径覆盖；权限错误与 traversal 专项用例尚缺 |
+| B4 | PARTIAL | Win32 点击、输入、滚轮、Enter 错误预检、Tab 到 Browse、Escape 关闭及有效 pending request 有证据；文件对话框取消、双击及移除的原生交互未验收 |
+| B5 | PARTIAL | 预检为同步主线程读取，当前没有异步 generation callback，因此无过期 callback 可在关闭后更新 UI；长路径/网络路径响应未测 |
+| B6 | PARTIAL | smoke 覆盖中文/空格路径，并验证 descriptor 字节不变、移除 recent 不改 descriptor；完整 fixture 树、ProjectManager 当前状态与 Editor 配置 hash 尚未前后核对 |
+
+UI 证据位于 `F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M3-ui-run-20261117-l/`；产品数据未写入，测试 recent 文件使用 `--launcher-recent-file` 隔离。Dark capture 已目视检查；Light capture 已复核，但它是输入并滚动后的 32 条 missing fixture 状态，不代表默认首屏布局验收。
+无参数启动/关闭 runner 位于 Test/LauncherStartupSmokeRunner.cpp；Escape PASS 证据位于
+`F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M3-noarg-runner-20261117-j/`，WM_CLOSE PASS 证据位于
+`F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M3-noarg-runner-20261117-g/`。Computer Use native pipe 不可连接。
+
 ## Baseline / Target Outcome
 
 EditorMain 假定 argv[1] 是工程，Batch 启动失败有结构化报告；ProjectManager::OpenProject 会创建目录。
@@ -87,9 +106,9 @@ M3 的“打开请求正确”与 M5 的“工程成功打开”分开记录。
 
 ## Acceptance Criteria
 
-- [ ] B1–B6 完成；M2 无工程 UI 门槛继续成立。
-- [ ] 原生鼠标/键盘、Light/Dark 实际状态可用，列表全为真实数据。
-- [ ] 无参交互入口之外的自动化不会挂起等待用户；预检不改变 ProjectManager 当前工程。
+- [ ] B1–B6 完成；M2 无工程 UI 门槛继续成立。当前 B1/B3/B4/B5/B6 尚未完整验收。
+- [ ] 原生鼠标/键盘、Light/Dark 实际状态可用，列表全为真实数据。Tab 到 Browse 与 Escape smoke 通过；列表导航、原生文件选择器取消/recent 双击/Remove 尚未验收。
+- [ ] 无参交互入口之外的自动化不会挂起等待用户；预检不改变 ProjectManager 当前工程。Batch 缺工程与 no-arg close 已通过，带路径/自动化组合及 ProjectManager/config hash 尚缺。
 - [ ] 配置隔离、最近列表保存失败和过期任务有明确处理。
 - [ ] build-debug、文档/progress/diff 检查完成。
 

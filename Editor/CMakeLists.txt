@@ -97,5 +97,5 @@ add_dependencies(Editor Engine)
 add_dependencies(Editor ailu_reflection_codegen)
 target_link_libraries(Editor PRIVATE
     Engine
-    dxgi psapi
+    dxgi psapi shell32 ole32
     ${AILU_FBXSDK_LINK_LIB}) # msvcrtd.lib

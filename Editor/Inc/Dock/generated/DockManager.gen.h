@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __DOCKMANAGER_GEN_H__
 //Struct DockWindowPlacement begin...........................
-#define DOCKMANAGER_GEN_H_27_GENERATED_BODY \
+#define DOCKMANAGER_GEN_H_28_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_DockWindowPlacement_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ const class Ailu::Type* Ailu::StaticClass<struct Ailu::Editor::DockWindowPlaceme
 //Struct DockWindowPlacement end...........................
 
 //Struct DockNodeData begin...........................
-#define DOCKMANAGER_GEN_H_46_GENERATED_BODY \
+#define DOCKMANAGER_GEN_H_47_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_DockNodeData_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ const class Ailu::Type* Ailu::StaticClass<struct Ailu::Editor::DockNodeData>();
 //Struct DockNodeData end...........................
 
 //Struct DockNodeDataArray begin...........................
-#define DOCKMANAGER_GEN_H_83_GENERATED_BODY \
+#define DOCKMANAGER_GEN_H_84_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_DockNodeDataArray_Type();\
                                 static const Type* GetPrivateStaticClass();\

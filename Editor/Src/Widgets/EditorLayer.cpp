@@ -1299,7 +1299,7 @@ namespace Ailu
             s_prifile_wd = AL_NEW_TAG(EMemoryTag::kEditor, ProfileWindow);
             s_prifile_wd->_content_size = Vector2f(800.0f, 600.0f);
 
-            Selection::on_selection_changed += [this]()
+            _selection_changed_handle = Selection::on_selection_changed += [this]()
             {
                 _selected_entity = Selection::FirstEntity();
                 if (_selected_entity != ECS::kInvalidEntity)
@@ -1319,6 +1319,11 @@ namespace Ailu
 
         EditorLayer::~EditorLayer()
         {
+            if (_selection_changed_handle != Delegate<>::kInvalidHandle)
+            {
+                Selection::on_selection_changed -= _selection_changed_handle;
+                _selection_changed_handle = Delegate<>::kInvalidHandle;
+            }
             if (_deferred_lighting_capture_session_id != 0u)
             {
                 ImageCaptureService::Cancel(_deferred_lighting_capture_session_id);
@@ -1434,7 +1439,7 @@ namespace Ailu
             ar.Load(p);
             ar >> *_main_widget;
             FindFirstText(_main_widget.get());
-            dynamic_cast<EditorApp &>(Application::Get())._on_file_changed += [&](const fs::path &file)
+            _file_changed_handle = dynamic_cast<EditorApp &>(Application::Get())._on_file_changed += [this](const fs::path &file)
             {
                 const WString cur_path = PathUtils::FormatFilePath(file.wstring());
                 if (PathUtils::GetFileName(cur_path) == L"main_widget")
@@ -1476,13 +1481,21 @@ namespace Ailu
 
         void EditorLayer::OnDetach()
         {
+            if (Application::Instance() != nullptr &&
+                _file_changed_handle != Delegate<const std::filesystem::path &>::kInvalidHandle)
+            {
+                dynamic_cast<EditorApp &>(Application::Get())._on_file_changed -= _file_changed_handle;
+                _file_changed_handle = Delegate<const std::filesystem::path &>::kInvalidHandle;
+            }
             _progress_panel.reset();
-            if (_toolbar_widget)
+            if (_toolbar_widget && UI::UIManager::Get() != nullptr)
                 UI::UIManager::Get()->UnRegisterWidget(_toolbar_widget.get());
-            if (_status_bar_widget)
+            if (_status_bar_widget && UI::UIManager::Get() != nullptr)
                 UI::UIManager::Get()->UnRegisterWidget(_status_bar_widget.get());
-            if (_tool_rail_widget)
+            if (_tool_rail_widget && UI::UIManager::Get() != nullptr)
                 UI::UIManager::Get()->UnRegisterWidget(_tool_rail_widget.get());
+            if (_main_widget && UI::UIManager::Get() != nullptr)
+                UI::UIManager::Get()->UnRegisterWidget(_main_widget.get());
             _toolbar_widget.reset();
             _status_bar_widget.reset();
             _tool_rail_widget.reset();
@@ -1508,7 +1521,7 @@ namespace Ailu
             _status_left_text = nullptr;
             _status_right_text = nullptr;
             DockManager::Shutdown();
-            if (!EditorApp::GetEditor()->IsBatchMode())
+            if (_main_widget != nullptr && EditorApp::GetEditor() != nullptr && EditorApp::GetEditor()->CanPersistWorkspace())
             {
                 JsonArchive ar;
                 ar << *_main_widget;
@@ -1516,6 +1529,7 @@ namespace Ailu
                 LOG_INFO("Save widget to {}", PathUtils::ToUtf8(p));
                 ar.Save(p);
             }
+            _main_widget.reset();
         }
 
         void EditorLayer::StartRenderGraphCapture(const String &pass_name, const String &resource_name,

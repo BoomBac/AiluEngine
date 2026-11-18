@@ -1,12 +1,14 @@
 #pragma once
 #ifndef __EDITOR_LAYER_H__
 #define __EDITOR_LAYER_H__
+#include "Framework/Core/Delegate.h"
 #include "Framework/Events/Layer.h"
 #include "Framework/Events/Event.h"
 #include "Render/EditorDebugFeature.h"
 #include "Render/PickPass.h"
 #include "Scene/Entity.h"
 #include "Dock/DockManager.h"
+#include <filesystem>
 
 struct ImFont;
 namespace Ailu
@@ -132,6 +134,9 @@ namespace Ailu
             bool _is_end_gizmo_transform = true;
             Vector<Transform> _old_trans;
             ECS::Entity _selected_entity = ECS::kInvalidEntity;
+            Delegate<>::Handle _selection_changed_handle = Delegate<>::kInvalidHandle;
+            Delegate<const std::filesystem::path &>::Handle _file_changed_handle =
+                Delegate<const std::filesystem::path &>::kInvalidHandle;
 		};
 	}
 }

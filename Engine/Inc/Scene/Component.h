@@ -690,6 +690,8 @@ public:                                                                 \
             u32 _max_spawn_per_frame = 512u;
             APROPERTY()
             bool _lighting_enabled = true;
+            APROPERTY()
+            bool _two_bounce = false;
             APROPERTY(Range(1, 8))
             u32 _rays_per_surfel = 4u;
             APROPERTY(Range(1, 4096))

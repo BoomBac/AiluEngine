@@ -346,7 +346,7 @@ void SampleSurfelField(float3 world_position, float3 surface_normal, float suppo
                                 samples, geometry_confidence, cascade_query_count, candidate_count, visibility_remaining);
 }
 
-bool SampleSurfelIrradiance(float3 world_position, float3 surface_normal, out float3 irradiance)
+bool SampleSurfelIrradianceWithSupport(float3 world_position, float3 surface_normal, float primary_support, float fallback_support, out float3 irradiance)
 {
     irradiance = 0.0f.xxx;
     if (_SurfelQueryEnabled == 0u || _SurfelCascadeCount == 0u || _SurfelGridResolution == 0u ||
@@ -362,7 +362,7 @@ bool SampleSurfelIrradiance(float3 world_position, float3 surface_normal, out fl
     float geometry_confidence;
     uint cascade_query_count;
     uint candidate_count;
-    SampleSurfelField(world_position, surface_normal, 4.0f, high_watermark,
+    SampleSurfelField(world_position, surface_normal, primary_support, high_watermark,
                       samples, geometry_confidence,
                       cascade_query_count, candidate_count, visibility_remaining);
     // Sampling density is not visibility: normalize valid estimates without darkening sparse interiors.
@@ -373,7 +373,7 @@ bool SampleSurfelIrradiance(float3 world_position, float3 surface_normal, out fl
         float fallback_geometry_confidence;
         uint fallback_cascade_count;
         uint fallback_candidate_count;
-        SampleSurfelField(world_position, surface_normal, 5.0f, high_watermark,
+        SampleSurfelField(world_position, surface_normal, fallback_support, high_watermark,
                           fallback_samples, fallback_geometry_confidence,
                           fallback_cascade_count, fallback_candidate_count, visibility_remaining);
         const float fill_weight = saturate((kSurfelFallbackConfidence - geometry_confidence) /
@@ -395,6 +395,12 @@ bool SampleSurfelIrradiance(float3 world_position, float3 surface_normal, out fl
     // Fade only at the outer support boundary, retaining plane/normal rejection against light leaks.
     irradiance *= smoothstep(0.0f, 0.05f, geometry_confidence);
     return geometry_confidence > 1e-5f;
+}
+
+
+bool SampleSurfelIrradiance(float3 world_position, float3 surface_normal, out float3 irradiance)
+{
+    return SampleSurfelIrradianceWithSupport(world_position, surface_normal, 4.0f, 5.0f, irradiance);
 }
 
 

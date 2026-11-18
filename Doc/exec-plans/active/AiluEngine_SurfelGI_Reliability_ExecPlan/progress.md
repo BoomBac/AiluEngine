@@ -2,9 +2,10 @@
 
 ## Current Milestone
 
-**M5 — Passed，限定夹具/预算退化范围（2026-11-14）。** v12修复完成，全部原数值门槛及M5规定回归通过。M4 entry仍为WAIVED_BY_USER，技术状态Partial；原120Hz FAIL及缺失证据保留。M6 NotStarted。
-保留全部可见宽支持，以固定世界带宽和实际history/有效支持控制细节；未成熟场不随SPP改变相对重建权重。当前生产完整HDR两路0.529842%/0.335382%，冻结顺序两路0%。
-真实图像/曲线已检查；corner冻结ROI之外的条带降级仍有明确记录，本次不认证全图无伪影或任意生产mesh。Artifacts：`F:/AiluEngine/TestArtifacts/surfel_reliability/m5/repair_20261112_01/`，报告与完整版本边界见report.md / final12-acceptance.json。
+**M6 — Passed（2026-11-17，限定原夹具/预算/视觉scope）。** 有界two实现与原矩阵通过；single/M5兼容性对照已修复为相同输入的完整native HDR路径。
+三组AB/BA/AB均为原ROI平均HDR差0%，上游RGBAHalf/最终color逐bit相同；64帧input hashes一致，实际variant不同。+10% reference以8.815911%正确触发原1%门槛FAIL（EXPECTED_FAIL）。
+原独立population1.018361681% FAIL和所有中间无效控制仍保留；不以新结果追认原图或承诺独立运行可复现。生产GI/格式不改，Engine SHA仍77b09ad...。
+M5限定范围Passed；M4技术Partial、120Hz FAIL和scoped waiver不改。M7 NotStarted，本轮在M6 gate停止；计划仍active。
 
 ## Progress
 
@@ -16,8 +17,65 @@
 | M3 | Passed | 2026-11-11；真实三帧率、预算、原配置静态/细节、M1/M2 与 shutdown 回归通过 |
 | M4 | Partial | 核心覆盖/双视图/有界 cache 通过；真实 120 Hz 几何与补充验收证据未闭合，详见最终验收表 |
 | M5 | Passed | v12原门槛、完整HDR、静态/细节/M1/M2/预算/实际时间暴露通过；限定视觉/退化范围见下 |
-| M6 | NotStarted | M5已通过；本轮未启动，后续读取M6文档 |
-| M7 | NotStarted | 等待 M6 Passed |
+| M6 | Passed | 原two/稳定性/生命周期/成本通过；修复后同输入完整native HDR三组0%，负控制EXPECTED_FAIL；旧未匹配人口FAIL保留 |
+| M7 | NotStarted | M6已Passed；本轮停在gate，尚未进入性能/集成阶段 |
+
+### M6 compatibility repair — Passed (2026-11-17)
+
+报告：`F:/AiluEngine/TestArtifacts/surfel_reliability/m6/repair_single_20261117_01/report.md` / `acceptance.json`。
+原ROI [192,96,320,160]、512x256、native R11G11B10及平均HDR≤1%不变；本次修复对照输入控制，生产GI算法/能量/输出格式不改。
+
+| Gate | 新证据 | 结论 |
+| --- | --- | --- |
+| M5/current完整native显示链对照 | 3个独立population、AB/BA/AB、32帧/path；HDR差0%，RGBAHalf与最终color全捕获逐bit一致 | PASS，原1% |
+| 输入同一性 | 64连续帧的geometry/lighting（含history/cursor/epoch）/state/query-grid/bounds/camera/normals/R32 depth copy逐byte相同；实际variant不同 | PASS，排除只比较helper或误用同variant |
+| +10% reference灵敏度 | native HDR差8.815911%、gather差9.090967%，原1% energy gate为FAIL | EXPECTED_FAIL；证明能检出真实差异 |
+| 新host普通two分支 | 原独立参考最高RGB误差1.227305%、184 captures全finite、lighting/gather有效 | PASS，未影响默认分支 |
+| 构建/编译/runtime | 最终build-debug、matching host；52私有DXC；5个最终native/6155帧exit0/InfoQueue available1/errors0 | PASS；非GBV/replay/performance采样 |
+
+Engine仍77b09ad802eca6786caf787663148e4d04543da13de0bb2e050b84fb2230e09f，生产Engine源码与v7 seal一致。
+最终host SHA51d075dc82bc685f091630c33c7428b936b086691c2ff443fc230da7c7b69113；测试源码在source-final/manifest.json，所有run保留as-used source/binary记录。
+新增Prepare/AnalyzeSurfelSingleCompatibility.py；native mode为single-compatibility-ab/ba。私有shader从frame500冻结写入、query tick40960；M5入口来自封存源码，共享helpers须逐字相同。
+原1.018361681%独立population比较仍记FAIL；新的受控native gate闭合兼容性，不追认原图通过，也不承诺独立运行无噪声或R11蓝通道量化已消失。
+v7原能量/3000反馈帧/动态/持久化/生命周期/资源/成本证据仍绑定各自旧host与相同Engine/shader，不冒称全部在新test mode重跑；原同输入primary integrand零差异也保持独立证据层。
+首次D32/S8捕获缺失标TRANSPORT_INCOMPLETE；第二轮pragma置于kernel之前导致同variant，guard拦截为INVALID_CONTROL。两批均保留，不计Engine质量PASS。
+最终使用已有R32 CopyDepth副本，并确保kernel先声明再注册variant；生产/隔离shader全部恢复且hash一致。ordinary原生图像已检查；未保存用户scene/layout，无本任务native残留，保留无关dirty work。
+M6仅按原限定夹具/预算/视觉边界Passed；M4技术Partial/120Hz FAIL/scoped waiver不改，M7 NotStarted，整个计划仍active。以下v7/诊断checkpoint均为历史记录。
+
+### M6 v7 checkpoint — history (2026-11-17)
+
+**Partial**；报告：`F:/AiluEngine/TestArtifacts/surfel_reliability/m6/resume_20261117_01/report.md` / `acceptance.json`。
+
+| Gate | 实测结果 | 状态 |
+| --- | --- | --- |
+| single/M5原固定ROI、32 control帧 | 平均HDR差1.018361681%；RGB差0.940970%/0.940970%/1.174506% | **FAIL**，原≤1%不变 |
+| 封存M5/current同输入配对 | query/primary estimator三次native误差0，旧版信号非零 | 诊断PASS，不覆盖端到端FAIL |
+| 颜色 / .99白 / 凹室 | 最高约1.5%；三轮凹室最差5.70493%，moving8.76487% | PASS，原≤10% |
+| black / source-off / 材质 | 全图0；t90=.7503s、tail0；红→绿→红响应 | PASS |
+| 3000同相机连续反馈 | engine600..3599；全finite；max drift .129732%、periodic .043356% | PASS，预冻结5% |
+| 实际持久化/生命周期 | .almap save/reload、旧资产default、Prefab instantiate/refresh、mode/reload/scene/resize | PASS；1831帧；实际512x256→768x384→512x256 |
+| 资源/成本 | 重复off738/on742稳定；四池off0/default72MiB；新增filtered GPU median1.711496ms≤8ms | PASS，非total GPU residency/raw p95/Release |
+| build/shader/smoke/native | 完整build-debug+matching hosts、50DXC、四CPU smoke；18 native均exit0/InfoQueue available1/errors0 | PASS，非GBV/replay |
+
+Engine SHA `77b09ad802eca6786caf787663148e4d04543da13de0bb2e050b84fb2230e09f`；v7-source及每run的binary/shader snapshots保留。
+仅E1进入反馈；triangle-emitter原NEE样本作signed校正；合成时max(E1+E2,0)，不逐阶max(E2,0)。two camera/feedback支持1/1.5，single4/5。
+实际.almap显式document/serializer/handler及Prefab映射补齐，正常codegen。四池288bytes/slot；同1024updates/8192primary rays、max age7测成本，人口/cadence/gather差别单列报告，不宣称反馈免费。
+v6重复凹室最高11.8354% FAIL保留；v7修正signed截断偏差后重跑，不用旧通过repeat覆盖失败。
+已检查raw、production Deferred与temporal曲线；凹室局部条带保留，不作全图/任意生产mesh视觉认证。
+隔离shader已逐文件恢复生产，source seal mismatch0，当前及M5隔离03场景SHA仍19ae71ae...；未保存用户scene/layout。
+
+剩余仅single/M5原端到端gate：需相同geometry/lighting history、frame timing、pool输入的匹配native HDR对照；原ROI/≤1%不变。
+配对shader零差异只作诊断，不能代替整条字段/历史比较；不调物理能量拟合历史图、不挑选通过repeat。M6未Passed，M7 NotStarted，M4原Partial/120Hz FAIL及scoped waiver保留。
+
+### M6 single/M5 failure diagnosis — 2026-11-17
+
+只排查，生产源码/二进制未变；M6仍Partial，原1.018361681% FAIL不覆盖。
+报告：`F:/AiluEngine/TestArtifacts/surfel_reliability/m6/resume_20261117_01/diagnosis_single_20261117_01/report.md`。
+- 已确认独立场不一致：原eligible均值1402.72/1395.84；新同binary三次固定复测相对M5为+.553655%/-.176789%/+.024027%，全部报告；含原v7的同版本跨度1.197263%。
+- 输出量化是刚好越线的直接因素：灰色ROI每组262144点，R=G且B100%等于R截为5-bit尾数；R/G差.940965%，实际RGB均值差1.018358%。不是float32求均值误差，不换成R/G验收。
+- 无损实际池读出：local600两组1409/1411有效点，共同1409槽位无一位置相同；position集合只重叠253，ROI内receiver anchors43/45。slot又影响primary scramble。
+- 实测responsive比例0，history中位3480/3544，并非64-sample EMA卡住。原M5/current配对shader误差0仍仅为诊断，不代替端到端gate。
+- 5新native/6155帧均exit0/InfoQueue0；source seal一致，隔离shader已恢复。下一步匹配geometry/slot/history/sequence/time，并同时采RGBAHalf gather和最终R11颜色，区分字段差异与量化；原ROI/1%不变，不调能量拟合历史图。
 
 ### M5 最终验收 — 2026-11-14
 
@@ -476,16 +534,18 @@ CPU/HLSL lighting stride 仍为 64 bytes；两个原 padding 改为 history coun
 
 ## Blockers
 
+M6兼容性gate已通过新的同输入完整native对照闭合；原1.018361681%未匹配人口FAIL保留，不再将它解释为已证实的single能量回归。
 M5规定验收项已闭合；有限预算下的条带退化、unsupported布局/负缩放限制保留，不能扩大为全图视觉认证。
 M4仍无法通过原真实120Hz几何回归；Editor UI/低亮度绝对HDR/独立physical-fence内存补充证据仍未闭合，原FAIL和user waiver全部保留。
 
 ## Next Step
 
-本轮在M5验收gate结束，未开始M6。后续继续先读取README、本文件与M6文件；M4 follow-ups仍须在最终集成中处理。保留全部原型/transport/错误夹具失败，不重新解释为PASS。
+本轮在M6已完成gate停止；M7 NotStarted。后续按README/progress和对应M7文件恢复，不转移M6的native正确性为性能/集成通过。
+M4原120Hz与缺失证据、有限预算视觉退化及所有旧FAIL保留。
 
 ## Outcomes
 
-M0–M3封存Passed；M4 Partial（进入M5门槛WAIVED_BY_USER）；M5 v12按原门槛Passed，带已记录的有限预算视觉退化/支持范围。M6–M7 NotStarted，整个计划仍在active。
+M0–M3封存Passed；M4 Partial（进入M5门槛WAIVED_BY_USER）；M5 v12按原门槛Passed，带已记录的有限预算视觉退化/支持范围。M6 Passed（原two/预算与修复后的同输入native compatibility gate，保留旧FAIL和视觉范围），M7 NotStarted，整个计划仍在active。
 
 ## Repair checkpoint — 2026-11-13
 
@@ -526,3 +586,10 @@ M0–M3封存Passed；M4 Partial（进入M5门槛WAIVED_BY_USER）；M5 v12按�
 - D116：最终M1 13项、M2 1687 anchors / 844独立room points通过；sun29/sky32 reference ticks达90%，尾段98.3892%/94.3746%，object参考描述误差3.5577%；完整14255帧shader恢复、InfoQueue0/exit0。M3预算256/1024且同reported frame一sequence；turn1.9966s覆盖96.2158%、blocker1.9904s覆盖96.3135%，reference末帧实测8.9399s，未冒称4s。全部新cohort版本及实际帧数见final12-acceptance.json。
 - D117：启动器重复覆盖相同exe遇到mapped-file锁，submesh进程尚未创建；保留final12_submesh_launch_incomplete，只在哈希不同才复制，并只续跑缺失3例。接缝首次分析transport未就绪、plot脚本未生成的基础设施错误均保留，最终完整数据复算通过；不作为Engine质量FAIL或假PASS。
 - D118：源码/依赖/Editor as-run snapshots与当前checkout核对一致，生产shader无私有probe；46 DXC、标准Debug、同7a0026...cohort四CPU smokes通过。原图及profile/10%-90%宽度已检查，ROI外可见条带降级并保留计数；不认证全图无伪影、全材质、独立backend运行或120Hz性能。两隔离项目production shader已恢复，未保存用户scene/layout。M5标Passed的范围仅为原冻结gate及合同允许且已检查的有界退化；M4技术Partial不改，M6未启动。
+
+- D119 / 2026-11-17：M6默认false、E1/geometry快照、独立32-byte E2、只显示合成；先冻结288bytes/slot、2dispatch、0extra primary、query≤16segment、default72MiB、filtered GPU新增≤8ms。实际.almap/Prefab路径补齐，正常codegen。
+- D120：mesh-emitter原NEE样本作signed重叠校正；v6凹室重复FAIL后，v7仅在总和后截断，三轮凹室通过。旧失败/错误参考/无效single变体均保留。
+- D121：v7最终18 native均exit0/InfoQueue0；Debug、50DXC、四CPU smoke、3000同姿态反馈、动态/资源/成本通过。single/M5平均HDR1.018361681%仍FAIL；同输入query/primary estimator诊断0不覆盖。M6 Partial，M7未读未实施；生产shader恢复和hash核对完成。
+
+- D123 / 2026-11-17：修复验收输入控制，新增隔离shader准备/恢复与分析脚本；native读取完整pool/history/grid/bounds/camera及原生gather/color/normals/R32 depth copy。生产GI/格式未改，旧单次独立人口1.018361681% FAIL保留。
+- D124：D32/S8 capture缺失及pragma-before-kernel导致same-variant两批无效控制均保留；最终3组input-matched AB/BA/AB原生HDR0%，实际variant不同，+10% reference以8.815911% EXPECTED_FAIL证明灵敏度。普通two max1.227305%，Debug/52DXC/5个最终native exit0且InfoQueue0；Engine/生产源码与v7相同。M6按原scope Passed，M7未开始。

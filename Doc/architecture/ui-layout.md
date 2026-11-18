@@ -192,6 +192,8 @@ retains the active theme and font references. The old atlas/MSDF path remains av
 
 `Window::GetContentScale()` is the host-pixel-per-logical-unit contract. `WinWindow` derives it from
 `GetDpiForWindow`; the Debug automation method `editor.content_scale` can override it for controlled tests.
+`Window::SetMinimumClientSize()` specifies a native client-area minimum; `WinWindow` converts it to the outer tracking rectangle
+in `WM_GETMINMAXINFO`, including the active non-client frame.
 `Text`, `InputBlock` and `UITableElement` use the owning widget's scale for measurement, paint and caret/hit
 tests, and a scale change invalidates layout/paint and selects new size instances. The current process is not
 per-monitor DPI aware and Editor control geometry is not rescaled; 1.25/1.5 controlled runs validate text

@@ -18,6 +18,7 @@ RWTexture2D<float4> _SurfelIrradianceOutput;
 CBUFFER_START(SurfelGatherCB)
     float4x4 _GatherInverseVP;
     float4 _GatherSize;
+    float4 _GatherSupportScale;
     uint _SurfelQueryEnabled;
     uint _SurfelGridResolution;
     uint _SurfelCascadeCount;
@@ -43,6 +44,6 @@ void SurfelGatherCS(uint3 id : SV_DispatchThreadID)
     const float3 position = ComputeWorldSpacePosition(uv, depth, _GatherInverseVP);
     const float3 normal = UnpackNormal(_CameraNormalsTexture[id.xy]);
     float3 irradiance;
-    const bool valid = SampleSurfelIrradiance(position, normal, irradiance);
+    const bool valid = SampleSurfelIrradianceWithSupport(position, normal, _GatherSupportScale.x, _GatherSupportScale.y, irradiance);
     _SurfelIrradianceOutput[id.xy] = float4(irradiance, valid ? 1.0f : 0.0f);
 }
