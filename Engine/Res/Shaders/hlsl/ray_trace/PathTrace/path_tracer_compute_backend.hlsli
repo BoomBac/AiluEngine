@@ -129,4 +129,7 @@ bool IsPathOccluded(float3 ray_origin, float3 ray_direction, float max_t)
     return TraceAny(trace_ray);
 }
 
+#include "path_tracer_environment.hlsli"
+#include "path_tracer_core.hlsli"
+
 #endif // PATH_TRACER_COMPUTE_BACKEND_HLSLI

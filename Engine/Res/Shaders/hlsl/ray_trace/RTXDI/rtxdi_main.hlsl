@@ -92,7 +92,6 @@ AppendStructuredBuffer<uint>   _debug_ray_indices;
 // RWStructuredBuffer<Reservoir>  g_curr_reservoir;
 
 
-StructuredBuffer<MaterialData> g_material_buffer;
 TEXTURE2D(_MotionVectorTexture)
 //ConstantBuffer<UnifiedLightBufferConfig> _UnifiedLightConfig;
 
@@ -102,7 +101,7 @@ uint GetUnifiedLightCount()
     return _light_count;
 }
 
-#include "../path_tracer_light_common.hlsli"
+#include "../PathTrace/path_tracer_light_common.hlsli"
 
 // 固定的每层颜色
 static const float3 kDepthColors[kMaxDepth] =

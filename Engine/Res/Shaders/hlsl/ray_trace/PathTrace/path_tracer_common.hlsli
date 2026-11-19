@@ -1,7 +1,8 @@
 #ifndef PATH_TRACER_COMMON_HLSLI
 #define PATH_TRACER_COMMON_HLSLI
 
-#include "rt_common.hlsli"
+#include "../rt_common.hlsli"
+#include "path_tracer_bindings.hlsli"
 
 static const uint kPathHitMiss = 0u;
 static const uint kPathHitSurface = 1u;

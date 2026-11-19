@@ -377,7 +377,7 @@
     },
     {
       "guid": "d3075919-313e-45b5-8de1-fdf4247232dd",
-      "path": "engine://Shaders/hlsl/ray_trace/raytrace_gi.alasset",
+      "path": "engine://Shaders/hlsl/ray_trace/PathTrace/raytrace_gi.alasset",
       "type": "Ailu::Render::ComputeShader"
     },
     {
@@ -537,7 +537,7 @@
     },
     {
       "guid": "6af1af95-87d8-4cb4-8612-1a7a8d45d865",
-      "path": "engine://Shaders/hlsl/DXR/raytracing.alasset",
+      "path": "engine://Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset",
       "type": "Ailu::Render::RayTracingShader"
     }
   ]

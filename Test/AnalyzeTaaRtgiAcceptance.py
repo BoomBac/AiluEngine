@@ -68,7 +68,7 @@ def Main(root):
     gates['d3d12_error_corruption'] = validation['ERROR_CORRUPTION'] == '0'
     gates['world_capture_present'] = has_world
     gates['reactive_capture_present'] = has_reactive
-    shader_path = Path(__file__).resolve().parents[1] / 'Engine/Res/Shaders/hlsl/ray_trace/raytrace_gi.hlsl'
+    shader_path = Path(__file__).resolve().parents[1] / 'Engine/Res/Shaders/hlsl/ray_trace/PathTrace/raytrace_gi.hlsl'
     shader = shader_path.read_text(encoding='utf-8')
     gates['source_neighbor_jitter'] = 'floor(float2(pixel) - temporal_motion.xy * _ScreenParams.zw + 0.5)' not in shader
     for i, row in observations.items():

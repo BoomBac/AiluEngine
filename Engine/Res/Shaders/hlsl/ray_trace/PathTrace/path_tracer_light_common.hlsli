@@ -1,20 +1,13 @@
 #ifndef PATH_TRACER_LIGHT_COMMON_HLSLI
 #define PATH_TRACER_LIGHT_COMMON_HLSLI
 
-#include "rt_common.hlsli"
-#include "sampling.hlsli"
-#include "../geometry.hlsli"
-#include "../bindless.hlsli"
-#include "../sampler.hlsli"
-#include "../material_sampling.hlsli"
-#include "gpu_scene.hlsli"
+#include "../rt_common.hlsli"
+#include "../sampling.hlsli"
+#include "../../geometry.hlsli"
+#include "../../bindless.hlsli"
+#include "../../sampler.hlsli"
+#include "../../material_sampling.hlsli"
 #include "path_tracer_common.hlsli"
-
-#if defined(DXR)
-StructuredBuffer<uint> _PathLightLookup : register(t9, space0);
-#else
-StructuredBuffer<uint> _PathLightLookup;
-#endif
 
 float3 LoadBindlessFloat3(ByteAddressBuffer buffer, uint byte_offset)
 {
@@ -83,14 +76,6 @@ float GetUnifiedLightSelectionPMF(uint light_count)
 {
     return light_count > 0u ? rcp((float)light_count) : 0.0;
 }
-
-#if defined(PATH_TRACER_POWER_LIGHT_SAMPLING)
-#if defined(DXR)
-StructuredBuffer<UnifiedLightSamplingData> _UnifiedLightSamplingTable : register(t8, space0);
-#else
-StructuredBuffer<UnifiedLightSamplingData> _UnifiedLightSamplingTable;
-#endif
-#endif
 
 float GetPathUnifiedLightSelectionPMF(uint light_index, uint light_count)
 {
@@ -203,11 +188,7 @@ float3 EvaluateTriangleLightRadiance(SampleLightData light, float2 uv)
     if (valid_bindless_handle(light._emissive_map) && light._instance_index != 0xffffffffu)
     {
         const uint material_index = g_primitive_data[light._instance_index]._material_id;
-#if defined(DXR)
-        const MaterialData material = g_material_data[material_index];
-#else
         const MaterialData material = g_material_buffer[material_index];
-#endif
         radiance *= SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(light._emissive_map)],
             material._emission_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
     }

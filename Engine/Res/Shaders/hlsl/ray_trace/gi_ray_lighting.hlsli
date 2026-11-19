@@ -1,7 +1,7 @@
 #ifndef AIL_GI_RAY_LIGHTING_HLSLI
 #define AIL_GI_RAY_LIGHTING_HLSLI
 
-#include "path_tracer_light_common.hlsli"
+#include "PathTrace/path_tracer_light_common.hlsli"
 #include "../material_sampling.hlsli"
 
 float3 GIReadMaterialAlbedo(MaterialData material, float2 uv)

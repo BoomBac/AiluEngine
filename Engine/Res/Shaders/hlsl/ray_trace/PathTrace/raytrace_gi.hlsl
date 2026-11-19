@@ -1,11 +1,11 @@
-#include "rt_common.hlsli"
-#include "../Compute/cs_common.hlsli"
-#include "../bindless.hlsli"
-#include "../color_space_utils.hlsli"
-#include "sampling.hlsli"
-#include "hit.hlsli"
-#include "ray_surface.hlsli"
-#include "restir_di.hlsli"
+#include "../rt_common.hlsli"
+#include "../../Compute/cs_common.hlsli"
+#include "../../bindless.hlsli"
+#include "../../color_space_utils.hlsli"
+#include "../sampling.hlsli"
+#include "../hit.hlsli"
+#include "../ray_surface.hlsli"
+#include "../restir_di.hlsli"
 
 // ===== Ray Trace GI Debug 功能使用说明 =====
 //
@@ -40,6 +40,8 @@
 #pragma multi_compile PrimaryRay _ PATH_TRACER_POWER_LIGHT_SAMPLING
 #pragma multi_compile PrimaryRay _ PATH_TRACER_OIDN_GUIDES
 #pragma kernel Denoise
+
+#define PATH_TRACER_ENVIRONMENT_CDF
 
 #define MAX_ACCUMULATED_FRAMES 64
 #define MAX_REFERENCE_HISTORY_LENGTH 16777216u
@@ -126,7 +128,6 @@ StructuredBuffer<Reservoir>    g_prev_reservoir;
 RWStructuredBuffer<Reservoir>  g_curr_reservoir;
 
 
-StructuredBuffer<MaterialData> g_material_buffer;
 TEXTURE2D(_MotionVectorTexture)
 //ConstantBuffer<UnifiedLightBufferConfig> _UnifiedLightConfig;
 
@@ -136,12 +137,7 @@ uint GetUnifiedLightCount()
     return _light_count;
 }
 
-#include "path_tracer_light_common.hlsli"
-#include "path_tracer_material.hlsli"
-#include "path_tracer_environment.hlsli"
-#include "path_tracer_common.hlsli"
 #include "path_tracer_compute_backend.hlsli"
-#include "path_tracer_core.hlsli"
 
 // 固定的每层颜色
 static const float3 kDepthColors[kMaxDepth] =

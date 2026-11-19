@@ -1,15 +1,11 @@
 #ifndef PATH_TRACER_ENVIRONMENT_HLSLI
 #define PATH_TRACER_ENVIRONMENT_HLSLI
 
-#include "rt_common.hlsli"
-
-TextureCube _EnvironmentSky : register(t3, space0);
-#if defined(DXR)
-Texture2D<float4> _EnvironmentDistribution : register(t4, space0);
-#else
-Texture2D<float4> _EnvironmentDistribution;
-#endif
-RWTexture2D<float4> _EnvironmentDistributionOutput;
+#include "../rt_common.hlsli"
+#include "../sampling.hlsli"
+#include "../../sampler.hlsli"
+#define PATH_TRACER_ENVIRONMENT_BINDINGS
+#include "path_tracer_bindings.hlsli"
 
 float3 EvaluateEnvironmentRadiance(float3 direction);
 float3 RotatePathEnvironmentDirection(float3 direction);
@@ -195,6 +191,7 @@ float EnvironmentDistributionWeight(uint index, uint resolution)
     return EnvironmentLuminance(radiance) * CubeTexelSolidAngle(pixel, resolution);
 }
 
+#if defined(PATH_TRACER_ENVIRONMENT_CDF) && !defined(DXR)
 [numthreads(8, 8, 1)]
 void BuildEnvironmentWeights(uint3 dispatch_thread_id : SV_DispatchThreadID)
 {
@@ -247,6 +244,7 @@ void BuildEnvironmentCDF(uint3 dispatch_thread_id : SV_DispatchThreadID)
     }
     _EnvironmentDistributionOutput[uint2(width - 1u, height - 1u)].x = 1.0f;
 }
+#endif
 
 float3 RotatePathEnvironmentDirection(float3 direction)
 {

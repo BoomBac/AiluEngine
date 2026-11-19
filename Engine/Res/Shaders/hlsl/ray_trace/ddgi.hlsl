@@ -3,7 +3,6 @@
 
 #include "ddgi_common.hlsli"
 #include "ray_surface.hlsli"
-StructuredBuffer<MaterialData> g_material_buffer;
 #include "gi_ray_lighting.hlsli"
 
 StructuredBuffer<DDGIProbeData> _probe_data;

@@ -45,7 +45,7 @@ namespace Ailu::RHI::DX12
                 {
                         -1 + border, -1 + border * m_aspectRatio,
                         1.0f - border, 1 - border * m_aspectRatio};
-        m_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>("Shaders/hlsl/DXR/raytracing.alasset");
+        m_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>("Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
         if (m_raytracing_shader == nullptr)
         {
             LOG_ERROR("DXRSample: failed to create raytracing shader.");

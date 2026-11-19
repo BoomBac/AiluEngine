@@ -1,6 +1,7 @@
 #ifndef PATH_TRACER_DXR_BACKEND_HLSLI
 #define PATH_TRACER_DXR_BACKEND_HLSLI
 
+#include "path_tracer_bindings.hlsli"
 #include "path_tracer_common.hlsli"
 #include "path_tracer_material.hlsli"
 #include "path_tracer_light_common.hlsli"
@@ -131,7 +132,7 @@ PathHit MakeDxrPathSurfaceHit(RayPayload payload, float3 ray_direction)
     hit._shading_normal = shading_normal;
     float2 uv = triangle_data.uv0 * barycentrics.x + triangle_data.uv1 * barycentrics.y +
                 triangle_data.uv2 * barycentrics.z;
-    hit._material = CreatePathMaterial(g_material_data[primitive._material_id], uv);
+    hit._material = CreatePathMaterial(g_material_buffer[primitive._material_id], uv);
     ResolvePathSurfaceEmission(hit, ray_direction, uv, GetUnifiedLightCount());
     return hit;
 }
@@ -161,7 +162,7 @@ PathHit TracePathSegment(float3 ray_origin, float3 ray_direction, float max_t)
     if (payload._hit == 0u)
         return MakeDxrPathMiss();
     const PrimitiveData primitive = g_primitive_data[payload._primitive_index];
-    if (!IsPathMaterialTransmissive(g_material_data[primitive._material_id]))
+    if (!IsPathMaterialTransmissive(g_material_buffer[primitive._material_id]))
     {
         PathHit blocker = (PathHit)0;
         blocker._type = kPathHitSurface;

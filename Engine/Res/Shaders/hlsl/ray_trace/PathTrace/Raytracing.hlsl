@@ -16,35 +16,22 @@
 #pragma multi_compile _ PATH_TRACER_OIDN_GUIDES
 
 #if defined(AL_PACKAGE_SHADER_INTEROP)
-#include "../../ShaderInterop.h"
+#include "../../../ShaderInterop.h"
 #else
-#include "../../../../Inc/Render/ShaderInterop.h"
+#include "../../../../../Inc/Render/ShaderInterop.h"
 #endif
 
-#include "../ray_trace/rt_common.hlsli"
-#include "../ray_trace/sampling.hlsli"
-#include "../sampler.hlsli"
-#include "../bindless.hlsli"
+#include "path_tracer_bindings.hlsli"
+#include "../rt_common.hlsli"
+#include "../sampling.hlsli"
+#include "../../sampler.hlsli"
+#include "../../bindless.hlsli"
 
 #ifndef RAY_FLAG_NONE
 #define RAY_FLAG_NONE 0x0
 #endif
 
 // 路径最大顶点数（界面穿越次数）。
-RaytracingAccelerationStructure Scene : register(t0, space0);
-StructuredBuffer<MaterialData> g_material_data : register(t7);
-
-ConstantBuffer<CBufferPerSceneData> g_perSceneData : register(b0);
-ConstantBuffer<CBufferPerCameraData> g_perCamData : register(b1);
-ConstantBuffer<UnifiedLightBufferConfig> _UnifiedLightConfig : register(b2);
-cbuffer PathTracerSettings : register(b3)
-{
-    uint _enable_environment_nee;
-    uint _PathGuideSampleCount;
-};
-
-RWTexture2D<float4> RenderTarget : register(u0);
-
 uint GetUnifiedLightCount()
 {
     return _UnifiedLightConfig._light_count;
@@ -59,11 +46,6 @@ float3 RayUnproject(float2 screen_pos, float depth, float4x4 inv_vp)
     return world_pos.xyz;
 }
 
-#include "../ray_trace/path_tracer_material.hlsli"
-#include "../ray_trace/path_tracer_environment.hlsli"
-#include "../ray_trace/path_tracer_common.hlsli"
-#include "../ray_trace/path_tracer_light_common.hlsli"
-#include "../ray_trace/path_tracer_dxr_backend.hlsli"
-#include "../ray_trace/path_tracer_core.hlsli"
+#include "path_tracer_dxr_backend.hlsli"
 
 #endif // RAYTRACING_HLSL

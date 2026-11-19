@@ -5,16 +5,10 @@
 #include "path_tracer_environment.hlsli"
 #include "path_tracer_material.hlsli"
 #include "path_tracer_manifold.hlsli"
+#define PATH_TRACER_GUIDE_BINDINGS
+#include "path_tracer_bindings.hlsli"
 
 #if defined(PATH_TRACER_OIDN_GUIDES)
-#if defined(DXR)
-RWTexture2D<float4> _PathGuideAlbedo : register(u1);
-RWTexture2D<float4> _PathGuideNormal : register(u2);
-#else
-RWTexture2D<float4> _PathGuideAlbedo;
-RWTexture2D<float4> _PathGuideNormal;
-#endif
-
 void StorePathGuides(uint2 pixel, float4 albedo, float4 normal)
 {
     // Match Reference's box reconstruction filter; average unit sample normals without renormalizing the mean.

@@ -1,10 +1,11 @@
 #ifndef PATH_TRACER_MATERIAL_HLSLI
 #define PATH_TRACER_MATERIAL_HLSLI
 
-#include "rt_common.hlsli"
-#include "../bindless.hlsli"
-#include "../sampler.hlsli"
-#include "../material_sampling.hlsli"
+#include "../rt_common.hlsli"
+#include "../sampling.hlsli"
+#include "../../bindless.hlsli"
+#include "../../sampler.hlsli"
+#include "../../material_sampling.hlsli"
 
 float4 SamplePathTexture2D(uint texture_handle, uint sampler_index, float bias, float2 uv)
 {

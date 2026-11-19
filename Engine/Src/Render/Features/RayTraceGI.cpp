@@ -258,11 +258,11 @@ namespace Ailu
             _use_hardware_ray_tracing = GraphicsContext::Get().IsHardwareRayTracingSupported();
             if (_use_hardware_ray_tracing)
                 _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
-                    "Shaders/hlsl/DXR/raytracing.alasset");
+                    "Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
             ShaderImportSetting shader_setting;
             shader_setting._defer_compile = true;
             _gi_compute_shader =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/raytrace_gi.alasset",
+                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/PathTrace/raytrace_gi.alasset",
                                                                   &shader_setting);
             if (_use_power_weighted_light_sampling)
                 _gi_compute_shader->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
@@ -784,7 +784,7 @@ namespace Ailu
                         _gi_raytracing_shader->SetBuffer("g_rayGenCB", _raygen_data.get());
                         _gi_raytracing_shader->SetBuffer("g_perSceneData", data._p_per_scene_cbuf);
                         _gi_raytracing_shader->SetBuffer("g_perCamData", g_perCamData.get());
-                        _gi_raytracing_shader->SetBuffer("g_material_data", data._material_buffer);
+                        _gi_raytracing_shader->SetBuffer("g_material_buffer", data._material_buffer);
                         _gi_raytracing_shader->SetBuffer("_UnifiedLights", _scene_rt_proxy->GetUnifiedLightData());
                         _gi_raytracing_shader->SetBuffer("_PathLightLookup", _scene_rt_proxy->GetPathLightLookup());
                         _gi_raytracing_shader->SetBuffer("_UnifiedLightConfig", _scene_rt_proxy->GetUnifiedLightConfig());
