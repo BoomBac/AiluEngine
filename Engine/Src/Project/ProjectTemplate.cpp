@@ -105,10 +105,19 @@ namespace Ailu
                 out_message = "Enter a project name.";
                 return false;
             }
-            if (wide_name.back() == L'.' || wide_name.back() == L' ' || wide_name.find_first_of(L"<>:\"/\\|?*") != WString::npos)
+            if (wide_name.back() == L'.' || std::iswspace(wide_name.back()) != 0 ||
+                wide_name.find_first_of(L"<>:\"/\\|?*") != WString::npos)
             {
                 out_message = "The project name contains an invalid Windows filename character.";
                 return false;
+            }
+            for (const wchar_t character : wide_name)
+            {
+                if (character < 0x20u || character == 0x7Fu)
+                {
+                    out_message = "The project name contains an invalid control character.";
+                    return false;
+                }
             }
             const String stem = name.substr(0u, name.find('.'));
             String upper = stem;
@@ -293,7 +302,7 @@ namespace Ailu
             return Failure("invalid_parent", "Choose an existing writable parent directory without a link." );
         const auto destination = parent / std::filesystem::path(ToWChar(project_name));
         const auto final_project_file = destination / std::filesystem::path(ToWChar(project_name + ".ailuproject"));
-        if (final_project_file.wstring().size() >= 32767u)
+        if ((ToWChar(project_name) + L".ailuproject").size() > 255u || final_project_file.wstring().size() >= 32767u)
             return Failure("path_too_long", "The project path exceeds the Windows path limit." );
         if (std::filesystem::exists(destination, error) || error)
             return Failure("destination_exists", "The destination directory already exists." );

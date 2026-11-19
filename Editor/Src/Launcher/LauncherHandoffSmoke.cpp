@@ -10,6 +10,7 @@
 #include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
 #include "Scene/Scene.h"
+#include "Launcher/ProjectBrowser.h"
 #include "UI/Basic.h"
 #include "UI/UIFramework.h"
 
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <thread>
 
 namespace Ailu::Editor
 {
@@ -181,17 +183,125 @@ namespace Ailu::Editor
             writer.Bool(s._launcher_widget_alive);
             writer.EndObject();
         }
+
+        String ReadFileBytes(const fs::path &path)
+        {
+            std::ifstream input(path, std::ios::binary);
+            if (!input)
+                return {};
+            return String((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        }
+
+        bool MoveCursorToElementCenter(Window *window, UI::Widget *widget, UI::UIElement *element)
+        {
+            if (window == nullptr || widget == nullptr || element == nullptr)
+                return false;
+            const Vector4f rect = element->GetArrangeRect();
+            const f32 scale = widget->ContentScale();
+            POINT point{static_cast<LONG>((rect.x + rect.z * 0.5f) * scale),
+                        static_cast<LONG>((rect.y + rect.w * 0.5f) * scale)};
+            return ClientToScreen(static_cast<HWND>(window->GetNativeWindowPtr()), &point) != FALSE &&
+                   SetCursorPos(point.x, point.y) != FALSE;
+        }
+
+        bool SendLeftMouseClick()
+        {
+            INPUT input[2]{};
+            input[0].type = INPUT_MOUSE;
+            input[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            input[1].type = INPUT_MOUSE;
+            input[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            return SendInput(2u, input, sizeof(INPUT)) == 2u;
+        }
+
+        bool SendVirtualKey(WORD vk)
+        {
+            INPUT input[2]{};
+            input[0].type = INPUT_KEYBOARD;
+            input[0].ki.wVk = vk;
+            input[1].type = INPUT_KEYBOARD;
+            input[1].ki.wVk = vk;
+            input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+            return SendInput(2u, input, sizeof(INPUT)) == 2u;
+        }
+
+        void DispatchLauncherClick(HWND hwnd, Window *window, UI::Widget *widget, UI::UIElement *element,
+                                 bool use_sendinput)
+        {
+            if (use_sendinput)
+            {
+                if (MoveCursorToElementCenter(window, widget, element))
+                    SendLeftMouseClick();
+                return;
+            }
+            if (widget == nullptr || element == nullptr || !element->IsVisible())
+                return;
+            const Vector4f rect = element->GetArrangeRect();
+            const Vector2f pos = widget->LocalToWindowPosition({rect.x + rect.z * 0.5f, rect.y + rect.w * 0.5f});
+            UI::UIEvent down{};
+            down._mouse_position = pos;
+            down._key_code = VK_LBUTTON;
+            down._type = UI::UIEvent::EType::kMouseDown;
+            widget->OnEvent(down);
+            UI::UIEvent up{};
+            up._mouse_position = pos;
+            up._key_code = VK_LBUTTON;
+            up._type = UI::UIEvent::EType::kMouseUp;
+            widget->OnEvent(up);
+        }
+
+        void DispatchLauncherKey(HWND hwnd, WORD vk, bool use_sendinput)
+        {
+            if (use_sendinput)
+            {
+                SendVirtualKey(vk);
+                return;
+            }
+            if (hwnd != nullptr)
+            {
+                PostMessageW(hwnd, WM_KEYDOWN, vk, 0u);
+                PostMessageW(hwnd, WM_KEYUP, vk, 0u);
+            }
+        }
+
+        struct DialogSearch
+        {
+            HWND _owner = nullptr;
+            DWORD _pid = 0u;
+            HWND _dialog = nullptr;
+        };
+
+        BOOL CALLBACK FindOwnedDialogProc(HWND hwnd, LPARAM lparam)
+        {
+            auto *search = reinterpret_cast<DialogSearch *>(lparam);
+            DWORD pid = 0u;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid != search->_pid || !IsWindowVisible(hwnd))
+                return TRUE;
+            wchar_t cls[64]{};
+            GetClassNameW(hwnd, cls, 64);
+            wchar_t title[128]{};
+            GetWindowTextW(hwnd, title, 128);
+            if ((std::wstring_view(cls) == L"#32770" && GetWindow(hwnd, GW_OWNER) == search->_owner) ||
+                std::wstring_view(title) == L"Select an Ailu project")
+            {
+                search->_dialog = hwnd;
+                return FALSE;
+            }
+            return TRUE;
+        }
     }// namespace
 
     LauncherHandoffSmokeContext::~LauncherHandoffSmokeContext()
     {
-        if (_spec._scenario == "close_during_load" && _close_triggered && !_spec._result_json.empty())
+        if ((_spec._scenario == "close_during_load" || _spec._scenario == "close_during_preflight") &&
+            _close_triggered && !_spec._result_json.empty())
         {
             const bool clean = !ProjectManager::Get().HasOpenedProject() &&
                                !ResourceMgr::Get().HasMountedDomain(EAssetDomain::kProject);
             _passed = clean;
             if (!clean)
-                _error_detail = "Project remained open or mounted after close_during_load finalization.";
+                _error_detail = "Project remained open or mounted after close finalization.";
             WriteReport(nullptr, true);
         }
         if (s_prev_exception_filter != nullptr)
@@ -340,6 +450,20 @@ namespace Ailu::Editor
         writer.Bool(_cancel_triggered);
         writer.Key("close_triggered");
         writer.Bool(_close_triggered);
+        writer.Key("browser_nav_verified");
+        writer.Bool(_browser_nav_verified);
+        writer.Key("browser_single_click_verified");
+        writer.Bool(_browser_single_click_verified);
+        writer.Key("browser_missing_dblclick_verified");
+        writer.Bool(_browser_missing_dblclick_verified);
+        writer.Key("browser_remove_verified");
+        writer.Bool(_browser_remove_verified);
+        writer.Key("browser_dialog_cancel_verified");
+        writer.Bool(_browser_dialog_cancel_verified);
+        writer.Key("browser_config_unchanged_verified");
+        writer.Bool(_browser_config_unchanged_verified);
+        writer.Key("browser_input_transport");
+        writer.String(_browser_input_transport.c_str());
         writer.Key("error_detail");
         writer.String(_error_detail.c_str());
         writer.Key("captured_png_path");
@@ -387,6 +511,42 @@ namespace Ailu::Editor
                    !_commit_snapshot._launcher_widget_alive &&
                    _commit_snapshot._recent_count >= _initial_snapshot._recent_count &&
                    !_commit_snapshot._top_recent_project.empty();
+        }
+
+        if (_spec._scenario == "browser_native_interaction")
+        {
+            return _browser_nav_verified &&
+                   _browser_single_click_verified &&
+                   _browser_missing_dblclick_verified &&
+                   _browser_remove_verified &&
+                   _browser_dialog_cancel_verified &&
+                   _browser_config_unchanged_verified &&
+                   _commit_snapshot._captured &&
+                   _commit_snapshot._workspace_committed &&
+                   !_commit_snapshot._ui_only_mode &&
+                   _commit_snapshot._has_mounted_project &&
+                   _commit_snapshot._has_opened_project &&
+                   !_commit_snapshot._launcher_widget_alive;
+        }
+
+        if (_spec._scenario == "create_then_cancel_open")
+        {
+            std::error_code ec;
+            const bool created_on_disk = !_spec._open_project.empty() && fs::is_regular_file(_spec._open_project, ec) && !ec;
+            const bool created_valid = created_on_disk && PreflightProject(_spec._open_project)._is_valid;
+            return _create_triggered &&
+                   _cancel_triggered &&
+                   created_on_disk &&
+                   created_valid &&
+                   _rollback_snapshot._captured &&
+                   !_rollback_snapshot._workspace_committed &&
+                   _rollback_snapshot._ui_only_mode &&
+                   !_rollback_snapshot._has_mounted_project &&
+                   !_rollback_snapshot._has_opened_project &&
+                   _rollback_snapshot._pipeline_ptr == 0u &&
+                   _rollback_snapshot._plugin_manager_ptr == 0u &&
+                   _rollback_snapshot._launcher_widget_alive &&
+                   _rollback_snapshot._recent_count == _initial_snapshot._recent_count;
         }
 
         if (_spec._scenario == "fail_rollback_retry")
@@ -472,7 +632,7 @@ namespace Ailu::Editor
             if (frame < 2u)
                 return;
             CaptureSnapshot(app, _initial_snapshot);
-            if (_spec._scenario == "create_and_open")
+            if (_spec._scenario == "create_and_open" || _spec._scenario == "create_then_cancel_open")
             {
                 app.ShowLauncherCreatePage(true);
                 if (app._launcher_project_name_input != nullptr)
@@ -484,7 +644,326 @@ namespace Ailu::Editor
                 _phase = EPhase::kCreateProjectWait;
                 return;
             }
+            if (_spec._scenario == "browser_native_interaction")
+            {
+                if (!app._init_ctx._launcher_config_dir.empty())
+                {
+                    const fs::path cfg_dir(app._init_ctx._launcher_config_dir);
+                    _browser_editor_cfg_before = ReadFileBytes(cfg_dir / L"EditorConfig.json");
+                    _browser_engine_cfg_before = ReadFileBytes(cfg_dir / L"EngineConfig.json");
+                }
+                _browser_initial_recent_count = app._launcher_recent_entries.size();
+                _browser_step = 0u;
+                _browser_step_frame = frame;
+                _phase = EPhase::kBrowserDrive;
+                return;
+            }
             _phase = EPhase::kOpenInitial;
+        }
+
+        if (_phase == EPhase::kBrowserDrive)
+        {
+            const HWND hwnd = app.GetWindowPtr() != nullptr
+                ? static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()) : nullptr;
+            if (hwnd == nullptr || app._launcher_widget == nullptr)
+            {
+                _error_detail = "Launcher window or widget missing during browser_native_interaction.";
+                _passed = false;
+                _phase = EPhase::kFinished;
+                WriteReport(&app, true);
+                return;
+            }
+
+            if (_browser_step == 0u)
+            {
+                if (frame < 20u)
+                    return;
+                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetForegroundWindow(hwnd);
+                SetActiveWindow(hwnd);
+                if (!ProjectManager::Get().HasOpenedProject() &&
+                    app._launcher_recent_item_buttons.size() >= 10u &&
+                    UI::UIManager::Get() != nullptr &&
+                    UI::UIManager::Get()->GetFocusedElement() == app._launcher_input)
+                {
+                    MoveCursorToElementCenter(app.GetWindowPtr(), app._launcher_widget.get(), app._launcher_input);
+                    SendLeftMouseClick();
+                    _browser_step = 100u;
+                    _browser_step_frame = frame;
+                }
+                else
+                {
+                    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    _error_detail = "Initial browser state invalid (opened project, insufficient recent items, or initial focus).";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                }
+                return;
+            }
+            if (_browser_step == 100u && frame >= _browser_step_frame + 6u)
+            {
+                SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                _browser_using_sendinput = (GetForegroundWindow() == hwnd);
+                _browser_input_transport = _browser_using_sendinput ? "SendInput" : "Win32PostMessage+WidgetOnEvent";
+                DispatchLauncherKey(hwnd, VK_DOWN, _browser_using_sendinput);
+                _browser_step = 1u;
+                _browser_step_frame = frame;
+                return;
+            }
+            if (_browser_step == 1u && frame >= _browser_step_frame + 6u)
+            {
+                // Verify Down moved focus from input to row 0, then move Down to row 1 and End to last row.
+                if (app._launcher_selected_recent_index == 0 &&
+                    UI::UIManager::Get()->GetFocusedElement() == app._launcher_recent_item_buttons[0])
+                {
+                    DispatchLauncherKey(hwnd, VK_DOWN, _browser_using_sendinput);
+                    _browser_step = 2u;
+                    _browser_step_frame = frame;
+                }
+                else
+                {
+                    _error_detail = std::format(
+                        "VK_DOWN from input did not select recent row 0 (transport={} fg={} selected={} focused_is_input={}).",
+                        _browser_input_transport, GetForegroundWindow() == hwnd,
+                        app._launcher_selected_recent_index,
+                        UI::UIManager::Get()->GetFocusedElement() == app._launcher_input);
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                }
+                return;
+            }
+            if (_browser_step == 2u && frame >= _browser_step_frame + 4u)
+            {
+                if (app._launcher_selected_recent_index == 1)
+                {
+                    DispatchLauncherKey(hwnd, VK_END, _browser_using_sendinput);
+                    _browser_step = 3u;
+                    _browser_step_frame = frame;
+                }
+                else
+                {
+                    _error_detail = "VK_DOWN did not advance selection to recent row 1.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                }
+                return;
+            }
+            if (_browser_step == 3u && frame >= _browser_step_frame + 6u)
+            {
+                const i32 last_index = static_cast<i32>(app._launcher_recent_item_buttons.size()) - 1;
+                if (app._launcher_selected_recent_index == last_index &&
+                    app.LauncherRecentTargetOffset().y < -1.0f &&
+                    app.LauncherState() == EEditorLauncherState::kBrowsing)
+                {
+                    DispatchLauncherKey(hwnd, VK_HOME, _browser_using_sendinput);
+                    _browser_step = 4u;
+                    _browser_step_frame = frame;
+                }
+                else
+                {
+                    _error_detail = "VK_END did not select last recent row or scroll list.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                }
+                return;
+            }
+            if (_browser_step == 4u && frame >= _browser_step_frame + 8u)
+            {
+                if (app._launcher_selected_recent_index == 0 &&
+                    app.LauncherRecentTargetOffset().y > -1.0f &&
+                    app._launcher_input != nullptr &&
+                    ToWChar(app._launcher_input->GetContent()) == app._launcher_recent_item_paths[0])
+                {
+                    _browser_nav_verified = true;
+                    // Single click row 0: must select without launching.
+                    DispatchLauncherClick(hwnd, app.GetWindowPtr(), app._launcher_widget.get(),
+                                          app._launcher_recent_item_buttons[0], _browser_using_sendinput);
+                    _browser_step = 5u;
+                    _browser_step_frame = frame;
+                }
+                else
+                {
+                    _error_detail = "VK_HOME did not return selection/scroll to row 0.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                }
+                return;
+            }
+            if (_browser_step == 5u && frame >= _browser_step_frame + 4u)
+            {
+                _browser_single_click_verified =
+                    app._launcher_selected_recent_index == 0 &&
+                    app.LauncherState() == EEditorLauncherState::kBrowsing &&
+                    !app.HasLauncherOpenRequest();
+                if (!_browser_single_click_verified)
+                {
+                    _error_detail = "Single click on recent item unexpectedly triggered project open.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                    return;
+                }
+                // Double click missing row (row 1): click 1.
+                if (app._launcher_recent_item_buttons.size() >= 2u)
+                {
+                    DispatchLauncherClick(hwnd, app.GetWindowPtr(), app._launcher_widget.get(),
+                                          app._launcher_recent_item_buttons[1], _browser_using_sendinput);
+                    _browser_step = 6u;
+                    _browser_step_frame = frame;
+                }
+                return;
+            }
+            if (_browser_step == 6u && frame >= _browser_step_frame + 2u)
+            {
+                // Double click missing row (row 1): click 2.
+                DispatchLauncherClick(hwnd, app.GetWindowPtr(), app._launcher_widget.get(),
+                                      app._launcher_recent_item_buttons[1], _browser_using_sendinput);
+                _browser_step = 7u;
+                _browser_step_frame = frame;
+                return;
+            }
+            if (_browser_step == 7u && frame >= _browser_step_frame + 4u)
+            {
+                const String status_text = app._launcher_status != nullptr ? app._launcher_status->GetText() : String{};
+                _browser_missing_dblclick_verified =
+                    app.LauncherState() == EEditorLauncherState::kBrowsing &&
+                    status_text.find("file_missing") != String::npos;
+                if (!_browser_missing_dblclick_verified)
+                {
+                    _error_detail = "Double-clicking missing recent project did not stay browsing with file_missing.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                    return;
+                }
+                // Click Remove on row 2 (valid project on disk).
+                if (app._launcher_recent_remove_buttons.size() >= 3u)
+                {
+                    _browser_removed_project_file = fs::path(app._launcher_recent_item_paths[2]);
+                    _browser_removed_project_bytes = ReadFileBytes(_browser_removed_project_file);
+                    DispatchLauncherClick(hwnd, app.GetWindowPtr(), app._launcher_widget.get(),
+                                          app._launcher_recent_remove_buttons[2], _browser_using_sendinput);
+                    _browser_step = 8u;
+                    _browser_step_frame = frame;
+                }
+                return;
+            }
+            if (_browser_step == 8u && frame >= _browser_step_frame + 4u)
+            {
+                std::error_code ec;
+                const bool disk_preserved = !_browser_removed_project_file.empty() &&
+                    fs::is_regular_file(_browser_removed_project_file, ec) && !ec &&
+                    ReadFileBytes(_browser_removed_project_file) == _browser_removed_project_bytes;
+                _browser_remove_verified =
+                    app._launcher_recent_entries.size() + 1u == _browser_initial_recent_count &&
+                    disk_preserved;
+                if (!_browser_remove_verified)
+                {
+                    _error_detail = "Remove recent entry failed to update list or modified project file on disk.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                    return;
+                }
+                // Test IFileOpenDialog cancel: preserve input and focus.
+                if (app._launcher_input != nullptr && app._launcher_browse_button != nullptr &&
+                    UI::UIManager::Get() != nullptr)
+                {
+                    app._launcher_input->SetContent("KeepDialogCancelPath");
+                    UI::UIManager::Get()->SetFocus(app._launcher_browse_button);
+                    std::atomic_bool cancel_done = false;
+                    std::thread dialog_canceller([hwnd, &cancel_done]()
+                    {
+                        const DWORD pid = GetCurrentProcessId();
+                        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                        while (std::chrono::steady_clock::now() < deadline && !cancel_done.load())
+                        {
+                            DialogSearch search{hwnd, pid, nullptr};
+                            EnumWindows(FindOwnedDialogProc, reinterpret_cast<LPARAM>(&search));
+                            if (search._dialog != nullptr)
+                            {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                                PostMessageW(search._dialog, WM_CLOSE, 0u, 0);
+                                return;
+                            }
+                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                        }
+                    });
+                    app.BrowseLauncherProjects();
+                    cancel_done = true;
+                    dialog_canceller.join();
+                    _browser_dialog_cancel_verified =
+                        app._launcher_input->GetContent() == "KeepDialogCancelPath" &&
+                        UI::UIManager::Get()->GetFocusedElement() == app._launcher_browse_button &&
+                        app.LauncherState() == EEditorLauncherState::kBrowsing;
+                }
+                if (!_browser_dialog_cancel_verified)
+                {
+                    _error_detail = "Cancelling IFileOpenDialog altered input or focus.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                    return;
+                }
+                // Verify isolated configs & ProjectManager remained untouched across all browse/preflight actions.
+                if (!app._init_ctx._launcher_config_dir.empty())
+                {
+                    const fs::path cfg_dir(app._init_ctx._launcher_config_dir);
+                    _browser_config_unchanged_verified =
+                        !ProjectManager::Get().HasOpenedProject() &&
+                        ReadFileBytes(cfg_dir / L"EditorConfig.json") == _browser_editor_cfg_before &&
+                        ReadFileBytes(cfg_dir / L"EngineConfig.json") == _browser_engine_cfg_before;
+                }
+                else
+                {
+                    _browser_config_unchanged_verified = !ProjectManager::Get().HasOpenedProject();
+                }
+                if (!_browser_config_unchanged_verified)
+                {
+                    _error_detail = "ProjectManager or launcher config changed during browsing before commit.";
+                    _passed = false;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, true);
+                    app.GetWindow().RequestClose();
+                    return;
+                }
+                // Drain any pending window events from modal file dialog before double-clicking row 0.
+                _browser_step = 85u;
+                _browser_step_frame = frame;
+                return;
+            }
+            if (_browser_step == 85u && frame >= _browser_step_frame + 3u)
+            {
+                // Double-click valid recent row 0 to open and commit workspace: click 1.
+                DispatchLauncherClick(hwnd, app.GetWindowPtr(), app._launcher_widget.get(),
+                                      app._launcher_recent_item_buttons[0], _browser_using_sendinput);
+                _browser_step = 9u;
+                _browser_step_frame = frame;
+                return;
+            }
+            if (_browser_step == 9u && frame >= _browser_step_frame + 1u)
+            {
+                // Double-click valid recent row 0: click 2.
+                DispatchLauncherClick(hwnd, app.GetWindowPtr(), app._launcher_widget.get(),
+                                      app._launcher_recent_item_buttons[0], _browser_using_sendinput);
+                _phase = EPhase::kWaitInitialOutcome;
+                return;
+            }
+            return;
         }
 
         if (_phase == EPhase::kCreateProjectWait)
@@ -516,6 +995,27 @@ namespace Ailu::Editor
             if (app._launcher_input != nullptr)
                 app._launcher_input->SetContent(ToChar(_spec._open_project));
             app.HandleLauncherOpen(_spec._open_project);
+            if (_spec._scenario == "close_during_preflight")
+            {
+                if (app.LauncherState() == EEditorLauncherState::kPreflighting)
+                {
+                    CaptureSnapshot(app, _close_pre_snapshot);
+                    _close_triggered = true;
+                    _phase = EPhase::kFinished;
+                    WriteReport(&app, false);
+                    app._launcher_handoff_smoke_passed = true;
+                    if (app.GetWindowPtr() != nullptr)
+                        app.GetWindow().RequestClose();
+                    return;
+                }
+                _error_detail = "Launcher did not enter kPreflighting state.";
+                _passed = false;
+                _phase = EPhase::kFinished;
+                WriteReport(&app, true);
+                if (app.GetWindowPtr() != nullptr)
+                    app.GetWindow().RequestClose();
+                return;
+            }
             if (_spec._click_spam)
             {
                 const EEditorLauncherState state_after_first = app.LauncherState();
@@ -534,7 +1034,8 @@ namespace Ailu::Editor
 
         if (_phase == EPhase::kWaitInitialOutcome)
         {
-            if (_spec._scenario == "click_spam_cancel" && !_cancel_triggered)
+            if ((_spec._scenario == "click_spam_cancel" || _spec._scenario == "create_then_cancel_open") &&
+                !_cancel_triggered)
             {
                 const String current_state = LauncherStateName(app.LauncherState());
                 const String current_stage = LoadStageName(app.LauncherLoadStage());
@@ -543,6 +1044,19 @@ namespace Ailu::Editor
                     app.CancelLauncherOpen();
                     _cancel_triggered = true;
                 }
+            }
+
+            if (_spec._scenario == "close_during_preflight" && !_close_triggered &&
+                app.LauncherState() == EEditorLauncherState::kPreflighting)
+            {
+                CaptureSnapshot(app, _close_pre_snapshot);
+                _close_triggered = true;
+                _phase = EPhase::kFinished;
+                WriteReport(&app, false);
+                app._launcher_handoff_smoke_passed = true;
+                if (app.GetWindowPtr() != nullptr)
+                    app.GetWindow().RequestClose();
+                return;
             }
 
             if (_spec._scenario == "close_during_load" && !_close_triggered)

@@ -5,7 +5,7 @@
 //pixel: PSMain
 //Cull: Off
 //Queue: Transparent
-//Blend: Src,OneMinusSrc
+//Blend: Src,OneMinusSrc,One,OneMinusSrc
 //ZTest: Always
 //ZWrite: Off
 //pass end::

@@ -250,6 +250,10 @@ namespace Ailu
             void ShutdownLogService();
             void ShutdownEditorServices();
             void RefreshLauncherRecentProjects();
+            void SelectLauncherRecentItem(i32 index, bool focus_item);
+            void OpenLauncherRecentItem(i32 index);
+            Vector2f LauncherRecentScrollOffset() const;
+            Vector2f LauncherRecentTargetOffset() const;
             void HandleLauncherOpen(const WString &project_file);
             void CancelLauncherOpen();
             void TickLauncherHandoff();
@@ -345,8 +349,13 @@ namespace Ailu
             EditorProgressService _progress_service;
             Scope<EditorLogService> _log_service;
             Ref<UI::Widget> _launcher_widget;
+            UI::VerticalBox *_launcher_root = nullptr;
             Scope<RecentProjectStore> _launcher_recent_store;
             Vector<RecentProjectEntry> _launcher_recent_entries;
+            Vector<UI::Button *> _launcher_recent_item_buttons;
+            Vector<UI::Button *> _launcher_recent_remove_buttons;
+            Vector<WString> _launcher_recent_item_paths;
+            i32 _launcher_selected_recent_index = -1;
             std::optional<ProjectPreflightResult> _launcher_open_request;
             UI::VerticalBox *_launcher_recent_content = nullptr;
             LauncherRecentList *_launcher_recent_list = nullptr;

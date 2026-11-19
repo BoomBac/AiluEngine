@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <cwctype>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
+#include <windows.h>
 
 #include <Ext/rapidjson/inc/stringbuffer.h>
 #include <Ext/rapidjson/inc/writer.h>
@@ -50,6 +52,28 @@ namespace
         contents << input.rdbuf();
         return contents.str();
     }
+
+    uint64_t HashBytesFnv64(const std::string &bytes)
+    {
+        uint64_t hash = 14695981039346656037ull;
+        for (const unsigned char byte : bytes)
+        {
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
+    std::map<std::filesystem::path, uint64_t> SnapshotTreeHashes(const std::filesystem::path &root)
+    {
+        std::map<std::filesystem::path, uint64_t> snapshot;
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(root))
+        {
+            const auto relative = entry.path().lexically_relative(root);
+            snapshot[relative] = entry.is_regular_file() ? HashBytesFnv64(ReadText(entry.path())) : 0ull;
+        }
+        return snapshot;
+    }
 }
 
 int main(int argc, char **argv)
@@ -78,24 +102,63 @@ int main(int argc, char **argv)
         std::filesystem::create_directories(unicode_project_path.parent_path());
         Require(WriteDescriptor(unicode_project_path, 1u, Guid::Generate()), "failed to write Unicode path fixture");
 
-        std::set<std::filesystem::path> before;
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(root))
-            before.insert(entry.path().lexically_relative(root));
+        const auto before_hashes = SnapshotTreeHashes(root);
         const auto valid = PreflightProject(descriptor_path.wstring());
         Require(valid._is_valid && valid._display_name == "LauncherSmoke", "valid project descriptor rejected");
         const auto unicode_valid = PreflightProject(unicode_project_path.wstring());
         Require(unicode_valid._is_valid && unicode_valid._display_name == "LauncherSmoke",
                 "Unicode/space project path was rejected");
-        std::set<std::filesystem::path> after;
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(root))
-            after.insert(entry.path().lexically_relative(root));
-        Require(before == after, "preflight modified fixture files or directories");
+        const auto after_hashes = SnapshotTreeHashes(root);
+        Require(before_hashes == after_hashes, "preflight modified fixture files, contents, or directories");
         Require(ReadText(descriptor_path) == descriptor_before, "preflight modified project descriptor contents");
 
         const auto bad_extension = PreflightProject((root / L"ValidProject.json").wstring());
         Require(!bad_extension._is_valid && bad_extension._error_code == "invalid_extension", "invalid extension classification failed");
         const auto missing = PreflightProject((root / L"Missing.ailuproject").wstring());
         Require(!missing._is_valid && missing._error_code == "file_missing", "missing project classification failed");
+
+        const auto dir_as_project = root / L"DirAsProject.ailuproject";
+        std::filesystem::create_directories(dir_as_project);
+        const auto not_a_file = PreflightProject(dir_as_project.wstring());
+        Require(!not_a_file._is_valid && not_a_file._error_code == "not_a_file", "directory-as-project classification failed");
+
+        const auto locked_path = root / L"Locked.ailuproject";
+        Require(WriteDescriptor(locked_path, 1u, Guid::Generate()), "failed to write locked fixture");
+        HANDLE locked_handle = CreateFileW(locked_path.c_str(), GENERIC_READ | GENERIC_WRITE, 0u, nullptr,
+                                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        Require(locked_handle != INVALID_HANDLE_VALUE, "failed to acquire exclusive lock on fixture");
+        const auto unreadable = PreflightProject(locked_path.wstring());
+        CloseHandle(locked_handle);
+        Require(!unreadable._is_valid && unreadable._error_code == "unreadable_file",
+                "exclusively locked project must report unreadable_file distinct from invalid_json/file_missing");
+
+        {
+            const auto traversal_dir_path = root / L"TraversalDir.ailuproject";
+            ProjectDescriptor desc;
+            desc._file_version = 1u;
+            desc._project_name = "TraversalDir";
+            desc._project_guid = Guid::Generate();
+            desc._asset_directory = L"../outside";
+            JsonArchive archive;
+            for (const auto &property : ProjectDescriptor::StaticType()->GetProperties())
+                property.Serialize(&desc, archive);
+            std::ofstream out(traversal_dir_path, std::ios::binary | std::ios::trunc);
+            const String json = archive.SaveToString();
+            out.write(json.data(), static_cast<std::streamsize>(json.size()));
+            out.close();
+            const auto traversal = PreflightProject(traversal_dir_path.wstring());
+            Require(!traversal._is_valid && traversal._error_code == "invalid_directory",
+                    "descriptor directory traversal was not rejected");
+        }
+
+        {
+            const auto traversal_scene_path = root / L"TraversalScene.ailuproject";
+            Require(WriteDescriptor(traversal_scene_path, 1u, Guid::Generate(), L"project://../outside.almap"),
+                    "failed to write scene traversal fixture");
+            const auto traversal_scene = PreflightProject(traversal_scene_path.wstring());
+            Require(!traversal_scene._is_valid && traversal_scene._error_code == "invalid_directory",
+                    "startup scene project:// traversal was not rejected");
+        }
 
         const auto malformed_path = root / L"Malformed.ailuproject";
         std::ofstream(malformed_path, std::ios::binary) << "{";
@@ -187,8 +250,30 @@ int main(int argc, char **argv)
         std::ofstream(recent_path, std::ios::binary | std::ios::trunc) << R"({"version":2,"entries":[]})";
         Require(store.Load(entries, warning) && entries.empty() && !warning.empty(), "future recent list recovery failed");
 
-        Allocator::Shutdown();
-        LogMgr::Shutdown();
+        String seed_error;
+        Require(store.RecordOpened(descriptor_path.wstring(), "LauncherSmoke", seed_error), "seed recent list failed");
+        const String recent_before_readonly = ReadText(recent_path);
+        const DWORD original_attrs = GetFileAttributesW(recent_path.c_str());
+        Require(original_attrs != INVALID_FILE_ATTRIBUTES &&
+                SetFileAttributesW(recent_path.c_str(), original_attrs | FILE_ATTRIBUTE_READONLY) != FALSE,
+                "failed to set read-only attribute on recent file");
+        String save_fail_error;
+        const bool record_failed = !store.RecordOpened(unicode_project_path.wstring(), "UnicodeProject", save_fail_error);
+        const bool remove_failed = !store.Remove(descriptor_path.wstring(), save_fail_error);
+        SetFileAttributesW(recent_path.c_str(), original_attrs);
+        Require(record_failed && remove_failed && !save_fail_error.empty(),
+                "recent-store save failure must return false with diagnostic error");
+        Require(ReadText(recent_path) == recent_before_readonly,
+                "failed recent-store save must preserve existing recent file contents");
+
+        const auto regular_file_parent = root / L"RegularFileParent";
+        std::ofstream(regular_file_parent, std::ios::binary | std::ios::trunc) << "file";
+        RecentProjectStore bad_parent_store(regular_file_parent / L"Launcher.json");
+        String bad_parent_error;
+        Require(!bad_parent_store.RecordOpened(descriptor_path.wstring(), "LauncherSmoke", bad_parent_error) &&
+                !bad_parent_error.empty(),
+                "recent-store with unwritable parent must fail cleanly");
+
         std::cout << "LauncherProjectBrowserSmoke PASS\n";
         passed = true;
         }

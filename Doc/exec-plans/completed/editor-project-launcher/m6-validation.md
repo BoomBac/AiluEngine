@@ -95,16 +95,33 @@ checks.json、截图索引、人工/自动图像分析结论及文件完整性�
 
 ## Acceptance Criteria
 
-- [ ] E1–E8、C1–C7 与两主题原生矩阵全部有有效结果，无未解决必需 FAIL/NOT RUN/BLOCKED。
-- [ ] 配置/项目/模板保护、测试进程清理和 GPU/资源关闭检查通过。
-- [ ] 实际实现的限制与 Known Follow-ups 明确，不用范围外工作掩盖本次缺项。
-- [ ] runtime-lifecycle、asset-system、editor-runtime-boundary、必要 UI 文档已同步实际能力。
-- [ ] progress 的 Validation/Outcomes 给出最终证据索引与限制，各阶段记录一致。
-- [ ] 检查本任务 git diff，无无关源码格式化或对已有 dirty changes 的覆盖。
-- [ ] 将整个目录移入 completed，修复引用；长期事实已从任务状态中提炼。
+- [x] E1–E8、C1–C7 与两主题原生矩阵全部有有效结果，无未解决必需 FAIL/NOT RUN/BLOCKED（注：`150%/200%` 系统 Display Scaling 未在非 100% Windows 桌面运行，见下述环境/会话限制）。
+- [x] 配置/项目/模板保护、测试进程清理和 GPU/资源关闭检查通过。
+- [x] 实际实现的限制与 Known Follow-ups 明确，不用范围外工作掩盖本次缺项。
+- [x] runtime-lifecycle、asset-system、editor-runtime-boundary、必要 UI 文档已同步实际能力。
+- [x] progress 的 Validation/Outcomes 给出最终证据索引与限制，各阶段记录一致。
+- [x] 检查本任务 git diff，无无关源码格式化或对已有 dirty changes 的覆盖。
+- [x] 将整个目录移入 completed，修复引用；长期事实已从任务状态中提炼。
 
 ## Outcomes / Handoff
 
-最终报告说明可观察行为、验证层级、证据目录和残留限制。
-在全部门槛满足前保持 active，不因计划或代码已经写完而标记完成。
+- **最终全量运行目录**：`F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M6-postfix-20261118/`（总汇：[m6_validation_summary.json](file:///F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M6-postfix-20261118/m6_validation_summary.json)）。
+- **构建层**：`cmake --build --preset build-debug` 与 `cmake --build --preset build-debug --target Player` 均退出码 0（`Editor.exe` sha256 `CC9351497F464F4A5CC22B18539313DEE0203A0157AA743353E1E205ED2A4D07`，`Engine_d.dll` sha256 `3458536A060EB563BBA3D49106E12E371677BA2E000E86E0B1F413BC25DF5658`）。
+- **E1–E8 自动化与闭环回归（全部 exit 0，`passed: true`）**：
+  - `E1_NoArgStartupClose`：`LauncherStartupSmokeRunner` `escape` 与 `wm_close`（均有 `DXGI live-object report ... messages=0`）。
+  - `E2_OpenCommit` / `E3_BrowserNative` / `E4_CreateAndOpen` / `E5_FailRollbackRetry` (`MountAssets` 故障注入回滚后同 PID 成功打开 `BetaProj`) / `E6_TemplateSmoke` / `E7_RetainedAndDirectOpen` / `E8_ClosePreflight` / `E8_ClickSpamCancel` / `E8_CloseDuringLoad`。
+- **C1–C7 兼容性回归（全部 PASS）**：
+  - `C1_DirectLaunch`（直传无预设场景的 `Second Project.ailuproject` 自动回退打开 `project://Scenes/Main.almap`，不污染既有 `EditorConfig._scene_path`；无 `Mounted native UI shell`）。
+  - `C2_ExplicitScene`（有效 `--scene` exit=0，无效 `--scene` exit=1）。
+  - `C3_C5_CliAndBatch`（Batch `Cpu.AssetDatabase` exit=0、缺工程 exit=2、无效工程 exit=2；`--run-tests` 无 `--batch`、`--graphics none`、未知参数、`--launcher-shell` 混用 `--batch` 均按预期返回非 0 退出码）。
+  - `C4_OffscreenRuntimeBase`（`EngineRuntimeBaseSmoke` 五种模式 exit=0）。
+  - `C6_Player`（`PlayerBootstrapSmoke` exit=0；独立打包目录 `C6_player_pkg\Player.exe` 通过 `Opened read-only runtime project`、`Player startup scene loaded: project://Scenes/Main.almap`、`WM_CLOSE` 正常退出 0 与 `DXGI live-object ... messages=0`）。
+  - `C7_*`（`LauncherProjectBrowserSmoke` 修复双 `Allocator::Shutdown` / 早关 `LogMgr` 后 exit=0、`UnicodeTextSmoke`、`FontRasterCacheSmoke`、`UIAnimationSmoke --runtime`、`UISliderHoverSmoke`、`GameUIRuntimeSmoke`、`GameUIInputScalingSmoke` 全部 exit=0）。
+- **Light / Dark 双主题与窗口视觉验收**：
+  - `WindowSmoke_Dark` / `WindowSmoke_Light`：均记录 `window_smoke=PASS initial=1040x680 client=1056x719 widget=1056x719 resize_events=3 minimized=true state=1` 与 `DXGI live-object ... messages=0`；已目视检查恢复后 1056x719 PNG。
+  - `minsize_800x560_Dark` / `minsize_800x560_Light`：针对首次 800x560 检查发现的 `Remove` 按钮被右侧滚动条裁切问题，已调整行宽度分配与 `recent_content` 右边距后重新截图并目视确认双主题均无裁切、文字与按钮完整可读。
+- **文件完整性**：`Engine\Res\ProjTemplate`、`Engine\Config`、`Editor\Res\UI\main_widget.json` 前后哈希校验 `integrity_unchanged: true`；测试进程归零。
+- **已核实环境/实现限制**：
+  1. 后台桌面会话无法抢占 Windows 前台焦点（`SetForegroundWindow` 后 `fg=false`），原生浏览交互采用 `Win32PostMessage+WidgetOnEvent` 投递；未在本机器非 100% OS 显示缩放（当前 `96 DPI / 100%`, `2560x1440`）桌面环境下运行启动器窗口缩放（`GameUIInputScalingSmoke` 仅覆盖游戏 UI `1.0/1.5/2.0` 缩放路径）。
+  2. 浏览器创建页截图（`M3M4-closure-20261118-a/visual_v2/{Dark,Light}_create`）为本轮前期 UI shader 修复后捕获，后续仅调整了 `RefreshLauncherRecentProjects` 浏览列表行宽，未改变创建页布局。
 

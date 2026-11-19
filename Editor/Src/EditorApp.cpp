@@ -81,15 +81,41 @@ namespace Ailu
         {
         public:
             Vector2f ScrollOffset() const { return _current_offset; }
+            Vector2f TargetOffset() const { return _target_offset; }
+            void EnsureElementVisible(UI::UIElement *element)
+            {
+                if (element == nullptr || element->IsLayoutCollapsed())
+                    return;
+                const Vector4f item_rect = element->GetArrangeRect();
+                const f32 item_top = TransformCoord(_inv_matrix, Vector3f{item_rect.x, item_rect.y, 0.0f}).y;
+                const f32 item_bottom = TransformCoord(_inv_matrix, Vector3f{item_rect.x, item_rect.y + item_rect.w, 0.0f}).y;
+                const f32 viewport_height = GetScrollViewportSize().y;
+                if (viewport_height <= 0.0f)
+                    return;
+                const f32 top = item_top - _current_offset.y + _target_offset.y;
+                const f32 bottom = item_bottom - _current_offset.y + _target_offset.y;
+                f32 offset = _target_offset.y;
+                if (top < _content_rect.y)
+                    offset += _content_rect.y - top;
+                else if (bottom > _content_rect.y + viewport_height)
+                    offset -= bottom - (_content_rect.y + viewport_height);
+                offset = std::clamp(offset, _max_offset.y, 0.0f);
+                if (!NearbyEqual(offset, _target_offset.y))
+                {
+                    _target_offset.y = offset;
+                    InvalidateLayout();
+                    InvalidatePaint();
+                }
+            }
         };
 
         namespace
         {
             void CollectFocusableElements(UI::UIElement *element, Vector<UI::UIElement *> &out_elements)
             {
-                if (element == nullptr)
+                if (element == nullptr || !element->IsVisible())
                     return;
-                if (element->CanReceiveFocus())
+                if (element->CanReceiveFocus() && element->IsInteractiveEnabled())
                     out_elements.push_back(element);
                 for (const auto &child : element->GetChildren())
                     CollectFocusableElements(child.get(), out_elements);
@@ -389,6 +415,7 @@ namespace Ailu
                 }
                 _launcher_widget = MakeRef<UI::Widget>();
                 auto root = MakeRef<UI::VerticalBox>();
+                _launcher_root = root.get();
                 root->SetPadding({48.0f, 36.0f, 48.0f, 36.0f});
                 UI::UIBrush shell_background;
                 shell_background._type = UI::EUIBrushType::kColor;
@@ -409,6 +436,15 @@ namespace Ailu
                     _editor_config._theme_preset = _editor_config._theme_preset == "Light" ? "Dark" : "Light";
                     _launcher_theme_overridden = true;
                     InitializeEditorTheme();
+                    if (_launcher_root != nullptr)
+                    {
+                        const auto *active_theme = UI::UIManager::Get()->GetTheme();
+                        UI::UIBrush bg;
+                        bg._type = UI::EUIBrushType::kColor;
+                        bg._tint = active_theme != nullptr ? active_theme->_colors._surface : Color(0.12f, 0.12f, 0.12f, 1.0f);
+                        _launcher_root->GetStyleOverride().SetBackground(bg);
+                    }
+                    SelectLauncherRecentItem(_launcher_selected_recent_index, false);
                     theme_button->SetText(_editor_config._theme_preset == "Light" ? "Switch to Dark" : "Switch to Light");
                     event._is_handled = true;
                 };
@@ -465,6 +501,7 @@ namespace Ailu
                 recent_list->SetViewportHeight(280.0f);
                 auto recent_content = MakeRef<UI::VerticalBox>();
                 _launcher_recent_content = recent_content.get();
+                recent_content->SetPadding({0.0f, 0.0f, 18.0f, 0.0f});
                 recent_list->AddChild(recent_content);
                 auto *new_project_button = browser_page->AddChild<UI::Button>("New Project");
                 _launcher_new_project_button = new_project_button;
@@ -553,14 +590,59 @@ namespace Ailu
                 UpdateLauncherProjectPathPreview();
                 root->OnKeyDown() += [this](UI::UIEvent &event)
                 {
-                    if (event._key_code == VK_RETURN && _launcher_input != nullptr)
+                    if (event._key_code <= 0xFFu && HandleLauncherNavigationKey(static_cast<u8>(event._key_code)))
                     {
-                        HandleLauncherOpen(ToWChar(_launcher_input->GetContent()));
+                        event._is_handled = true;
+                        return;
+                    }
+                    if (event._key_code == VK_RETURN)
+                    {
+                        UI::UIElement *focused = UI::UIManager::Get() != nullptr
+                            ? UI::UIManager::Get()->GetFocusedElement() : nullptr;
+                        if (_launcher_create_page != nullptr && _launcher_create_page->IsVisible())
+                        {
+                            if (auto *button = dynamic_cast<UI::Button *>(focused))
+                            {
+                                UI::UIEvent submit{};
+                                submit._type = UI::UIEvent::EType::kSubmit;
+                                submit._target = button;
+                                submit._current_target = button;
+                                submit._key_code = VK_RETURN;
+                                button->OnEvent(submit);
+                            }
+                            else
+                                CreateLauncherProject();
+                        }
+                        else
+                        {
+                            const auto item_it = std::find(_launcher_recent_item_buttons.begin(),
+                                                           _launcher_recent_item_buttons.end(), focused);
+                            if (item_it != _launcher_recent_item_buttons.end())
+                            {
+                                OpenLauncherRecentItem(static_cast<i32>(
+                                    std::distance(_launcher_recent_item_buttons.begin(), item_it)));
+                            }
+                            else if (auto *button = dynamic_cast<UI::Button *>(focused))
+                            {
+                                UI::UIEvent submit{};
+                                submit._type = UI::UIEvent::EType::kSubmit;
+                                submit._target = button;
+                                submit._current_target = button;
+                                submit._key_code = VK_RETURN;
+                                button->OnEvent(submit);
+                            }
+                            else if (_launcher_input != nullptr)
+                            {
+                                HandleLauncherOpen(ToWChar(_launcher_input->GetContent()));
+                            }
+                        }
                         event._is_handled = true;
                     }
                     else if (event._key_code == VK_ESCAPE)
                     {
-                        if (GetWindowPtr() != nullptr)
+                        if (_launcher_create_page != nullptr && _launcher_create_page->IsVisible())
+                            CancelLauncherProjectCreation();
+                        else if (GetWindowPtr() != nullptr)
                             GetWindow().RequestClose();
                         event._is_handled = true;
                     }
@@ -568,8 +650,22 @@ namespace Ailu
                 _launcher_widget->AddToWidget(root);
                 _launcher_widget->SetSize({static_cast<f32>(desc._window_width), static_cast<f32>(desc._window_height)});
                 UI::UIManager::Get()->RegisterWidget(_launcher_widget);
+                if (_launcher_input != nullptr && UI::UIManager::Get() != nullptr)
+                    UI::UIManager::Get()->SetFocus(_launcher_input);
                 LOG_INFO("[LauncherShell] Mounted native UI shell without project services.");
-                _launcher_create_poll_handle = _before_update.Subscribe([this] { PollLauncherProjectCreation(); });
+                _launcher_create_poll_handle = _before_update.Subscribe([this]
+                {
+                    if (IsUIOnlyMode() && _launcher_widget != nullptr && UI::UIManager::Get() != nullptr &&
+                        UI::UIManager::Get()->GetFocusedElement() == nullptr)
+                    {
+                        UI::UIElement *fallback_focus = (_launcher_create_page != nullptr && _launcher_create_page->IsVisible())
+                            ? static_cast<UI::UIElement *>(_launcher_project_name_input)
+                            : static_cast<UI::UIElement *>(_launcher_input);
+                        if (fallback_focus != nullptr)
+                            UI::UIManager::Get()->SetFocus(fallback_focus);
+                    }
+                    PollLauncherProjectCreation();
+                });
                 if (init_ctx._ui_only_native_input_smoke)
                 {
                     const auto original_cursor = []()
@@ -855,11 +951,16 @@ namespace Ailu
             String warning;
             if (!_launcher_recent_store->Load(_launcher_recent_entries, warning))
                 warning = "Recent projects could not be loaded.";
+            _launcher_recent_item_buttons.clear();
+            _launcher_recent_remove_buttons.clear();
+            _launcher_recent_item_paths.clear();
+            _launcher_selected_recent_index = -1;
             _launcher_recent_content->ClearChildren();
             if (_launcher_recent_entries.empty())
                 _launcher_recent_content->AddChild<UI::Text>("No recent projects yet.");
             for (const auto &entry : _launcher_recent_entries)
             {
+                const i32 row_index = static_cast<i32>(_launcher_recent_item_buttons.size());
                 auto *row = _launcher_recent_content->AddChild<UI::HorizontalBox>();
                 SetLinearSlot(row, UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed, {900.0f, 34.0f});
                 String label = entry._display_name.empty() ? ToChar(PathUtils::GetFileName(entry._project_file)) : entry._display_name;
@@ -867,33 +968,146 @@ namespace Ailu
                 if (!std::filesystem::exists(entry._project_file, error) || error)
                     label += "  (missing)";
                 auto *open = row->AddChild<UI::Button>(label);
-                SetLinearSlot(open, UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed, {360.0f, 34.0f});
+                SetLinearSlot(open, UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed, {230.0f, 34.0f});
                 String project_path = ToChar(entry._project_file);
-                if (project_path.size() > 42u)
-                    project_path = project_path.substr(0u, 12u) + "..." + project_path.substr(project_path.size() - 27u);
+                if (project_path.size() > 36u)
+                    project_path = project_path.substr(0u, 10u) + "..." + project_path.substr(project_path.size() - 23u);
                 auto *path_label = row->AddChild<UI::Text>(project_path);
-                SetLinearSlot(path_label, UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed, {300.0f, 34.0f});
+                SetLinearSlot(path_label, UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed, {0.0f, 34.0f});
                 const WString project_file = entry._project_file;
-                open->OnMouseClick() += [this, project_file](UI::UIEvent &event)
+                _launcher_recent_item_buttons.push_back(open);
+                _launcher_recent_item_paths.push_back(project_file);
+                open->OnMouseClick() += [this, row_index](UI::UIEvent &event)
                 {
-                    if (_launcher_input != nullptr)
-                        _launcher_input->SetContent(ToChar(project_file));
-                    HandleLauncherOpen(project_file);
+                    if (event._key_code == VK_RETURN)
+                        OpenLauncherRecentItem(row_index);
+                    else
+                        SelectLauncherRecentItem(row_index, false);
+                    event._is_handled = true;
+                };
+                open->OnMouseDoubleClick() += [this, row_index](UI::UIEvent &event)
+                {
+                    OpenLauncherRecentItem(row_index);
                     event._is_handled = true;
                 };
                 auto *remove = row->AddChild<UI::Button>("Remove");
                 SetLinearSlot(remove, UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed, {88.0f, 34.0f});
-                remove->OnMouseClick() += [this, project_file](UI::UIEvent &event)
+                _launcher_recent_remove_buttons.push_back(remove);
+                remove->OnMouseClick() += [this, project_file, row_index](UI::UIEvent &event)
                 {
+                    const bool focus_was_remove = UI::UIManager::Get() != nullptr &&
+                        UI::UIManager::Get()->GetFocusedElement() == _launcher_recent_remove_buttons[static_cast<size_t>(row_index)];
                     String error;
                     if (!_launcher_recent_store->Remove(project_file, error) && _launcher_status != nullptr)
                         _launcher_status->SetText(error);
                     RefreshLauncherRecentProjects();
+                    if (focus_was_remove && UI::UIManager::Get() != nullptr)
+                    {
+                        if (!_launcher_recent_item_buttons.empty())
+                        {
+                            const i32 next_row = std::min(row_index,
+                                static_cast<i32>(_launcher_recent_item_buttons.size()) - 1);
+                            SelectLauncherRecentItem(next_row, true);
+                        }
+                        else if (_launcher_input != nullptr)
+                        {
+                            UI::UIManager::Get()->SetFocus(_launcher_input);
+                        }
+                    }
                     event._is_handled = true;
                 };
             }
             if (!warning.empty() && _launcher_status != nullptr)
                 _launcher_status->SetText(warning);
+        }
+
+        void EditorApp::SelectLauncherRecentItem(i32 index, bool focus_item)
+        {
+            if (index < 0 || index >= static_cast<i32>(_launcher_recent_item_buttons.size()))
+            {
+                _launcher_selected_recent_index = -1;
+                for (UI::Button *button : _launcher_recent_item_buttons)
+                {
+                    if (button != nullptr)
+                    {
+                        button->GetStyleOverride().ClearOverride(UI::EUIButtonStyleOverride::kNormal);
+                        button->InvalidateStyle();
+                    }
+                }
+                return;
+            }
+            _launcher_selected_recent_index = index;
+            const auto *ui_theme = UI::UIManager::Get() != nullptr ? UI::UIManager::Get()->GetTheme() : nullptr;
+            for (i32 i = 0; i < static_cast<i32>(_launcher_recent_item_buttons.size()); ++i)
+            {
+                UI::Button *button = _launcher_recent_item_buttons[static_cast<size_t>(i)];
+                if (button == nullptr)
+                    continue;
+                if (i == index && ui_theme != nullptr)
+                {
+                    UI::UIControlVisual selected_visual = ui_theme->_button_style._normal;
+                    selected_visual._background._type = UI::EUIBrushType::kColor;
+                    selected_visual._background._tint = ui_theme->_colors._surface_hovered;
+                    selected_visual._border_color = ui_theme->_colors._accent;
+                    selected_visual._border_width = Vector4f(1.0f);
+                    selected_visual._content_color = ui_theme->_colors._text_primary;
+                    button->GetStyleOverride().SetNormal(selected_visual);
+                }
+                else
+                {
+                    button->GetStyleOverride().ClearOverride(UI::EUIButtonStyleOverride::kNormal);
+                }
+                button->InvalidateStyle();
+            }
+            const WString &project_file = _launcher_recent_item_paths[static_cast<size_t>(index)];
+            if (_launcher_input != nullptr)
+                _launcher_input->SetContent(ToChar(project_file));
+            if (_launcher_status != nullptr)
+            {
+                std::error_code error;
+                if (!std::filesystem::exists(project_file, error) || error)
+                    _launcher_status->SetText("Selected recent project is missing on disk (file_missing).");
+                else
+                {
+                    const String &name = _launcher_recent_entries[static_cast<size_t>(index)]._display_name;
+                    _launcher_status->SetText(std::format("Selected {}. Double-click, press Enter, or click Open Project.",
+                                                          name.empty() ? ToChar(PathUtils::GetFileName(project_file)) : name));
+                }
+            }
+            UI::Button *selected_button = _launcher_recent_item_buttons[static_cast<size_t>(index)];
+            if (focus_item && selected_button != nullptr && UI::UIManager::Get() != nullptr)
+            {
+                UI::UIManager::Get()->SetFocusVisible(true);
+                UI::UIManager::Get()->SetFocus(selected_button);
+            }
+            if (_launcher_recent_list != nullptr && selected_button != nullptr)
+                _launcher_recent_list->EnsureElementVisible(selected_button);
+        }
+
+        void EditorApp::OpenLauncherRecentItem(i32 index)
+        {
+            if (index < 0 || index >= static_cast<i32>(_launcher_recent_item_paths.size()))
+                return;
+            SelectLauncherRecentItem(index, false);
+            const WString project_file = _launcher_recent_item_paths[static_cast<size_t>(index)];
+            std::error_code error;
+            if (!std::filesystem::exists(project_file, error) || error)
+            {
+                if (_launcher_status != nullptr)
+                    _launcher_status->SetText("Preflight failed: The project file does not exist. (file_missing)");
+                return;
+            }
+            HandleLauncherOpen(project_file);
+        }
+
+        Vector2f EditorApp::LauncherRecentScrollOffset() const
+        {
+            return _launcher_recent_list != nullptr ? _launcher_recent_list->ScrollOffset() : Vector2f::kZero;
+        }
+
+        Vector2f EditorApp::LauncherRecentTargetOffset() const
+        {
+            return _launcher_recent_list != nullptr ? _launcher_recent_list->TargetOffset() : Vector2f::kZero;
         }
 
         void EditorApp::HandleLauncherOpen(const WString &project_file)
@@ -1045,6 +1259,11 @@ namespace Ailu
                     ui_manager->UnRegisterWidget(_launcher_widget.get());
                 _launcher_widget.reset();
             }
+            _launcher_recent_item_buttons.clear();
+            _launcher_recent_remove_buttons.clear();
+            _launcher_recent_item_paths.clear();
+            _launcher_selected_recent_index = -1;
+            _launcher_root = nullptr;
             _launcher_recent_content = nullptr;
             _launcher_recent_list = nullptr;
             _launcher_input = nullptr;
@@ -1433,8 +1652,33 @@ namespace Ailu
             if (!is_cpu_only)
             {
                 Selection::RemoveSlection();
-                if (_opened_scene_path.empty())
-                    _opened_scene_path = ResolveStartupScenePath();
+                if (!ctx._scene_path.empty())
+                {
+                    _opened_scene_path = ctx._scene_path;
+                }
+                else
+                {
+                    const String startup_scene = ResolveStartupScenePath();
+                    if (!from_launcher && !_opened_scene_path.empty())
+                    {
+                        Path resolved_scene_path;
+                        std::error_code fs_error;
+                        if (!ResourceMgr::TryResolveAssetUri(_opened_scene_path, resolved_scene_path) ||
+                            !fs::exists(resolved_scene_path, fs_error) || fs_error)
+                        {
+                            if (!startup_scene.empty())
+                            {
+                                LOG_WARNING("[EditorApp] Cached scene '{}' not found in project; falling back to startup scene '{}'.",
+                                            _opened_scene_path, startup_scene);
+                                _opened_scene_path = startup_scene;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _opened_scene_path = startup_scene;
+                    }
+                }
 
                 if (_opened_scene_path.empty())
                 {
@@ -1900,6 +2144,14 @@ namespace Ailu
                 return;
             _launcher_browser_page->SetVisibility(show ? UI::EVisibility::kCollapsed : UI::EVisibility::kVisible);
             _launcher_create_page->SetVisibility(show ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+            if (auto *manager = UI::UIManager::Get())
+            {
+                UI::UIElement *next_focus = show
+                    ? static_cast<UI::UIElement *>(_launcher_project_name_input)
+                    : static_cast<UI::UIElement *>(_launcher_input);
+                if (next_focus != nullptr)
+                    manager->SetFocus(next_focus);
+            }
             if (show && _launcher_create_status != nullptr)
             {
                 Vector<ProjectTemplateInfo> templates;
@@ -2274,15 +2526,6 @@ namespace Ailu
         }
         void EditorApp::OnEvent(Event &event)
         {
-            if (IsUIOnlyMode() && event.GetEventType() == EEventType::kKeyPressed)
-            {
-                const u8 key_code = static_cast<KeyPressedEvent &>(event).GetKeyCode();
-                if (HandleLauncherNavigationKey(key_code))
-                {
-                    event.SetHandled();
-                    return;
-                }
-            }
             Application::OnEvent(event);
         }
 
@@ -2290,24 +2533,61 @@ namespace Ailu
         {
             const bool tab = key_code == VK_TAB;
             const bool vertical_navigation = key_code == VK_UP || key_code == VK_DOWN;
-            if (!tab && !vertical_navigation)
+            const bool edge_navigation = key_code == VK_HOME || key_code == VK_END;
+            if (!tab && !vertical_navigation && !edge_navigation)
                 return false;
             UI::UIManager *manager = UI::UIManager::Get();
             if (manager == nullptr)
                 return false;
             UI::UIElement *focused = manager->GetFocusedElement();
             if (focused == nullptr && tab)
-                focused = _launcher_input;
-            UI::UIElement *scope = _launcher_widget != nullptr ? _launcher_widget->Root() : nullptr;
-            if (vertical_navigation)
             {
+                focused = (_launcher_create_page != nullptr && _launcher_create_page->IsVisible())
+                    ? static_cast<UI::UIElement *>(_launcher_project_name_input)
+                    : static_cast<UI::UIElement *>(_launcher_input);
+            }
+            if (vertical_navigation || edge_navigation)
+            {
+                if (_launcher_browser_page == nullptr || !_launcher_browser_page->IsVisible() ||
+                    _launcher_recent_item_buttons.empty())
+                    return false;
                 bool focus_in_recent_list = false;
                 for (UI::UIElement *node = focused; node != nullptr; node = node->GetParent())
                     focus_in_recent_list |= node == _launcher_recent_list;
                 if (!focus_in_recent_list)
+                {
+                    if (key_code == VK_DOWN && focused == _launcher_input)
+                    {
+                        SelectLauncherRecentItem(0, true);
+                        return true;
+                    }
                     return false;
-                scope = _launcher_recent_list;
+                }
+                i32 current_row = _launcher_selected_recent_index;
+                for (i32 i = 0; i < static_cast<i32>(_launcher_recent_item_buttons.size()); ++i)
+                {
+                    if (_launcher_recent_item_buttons[static_cast<size_t>(i)] == focused ||
+                        (i < static_cast<i32>(_launcher_recent_remove_buttons.size()) &&
+                         _launcher_recent_remove_buttons[static_cast<size_t>(i)] == focused))
+                    {
+                        current_row = i;
+                        break;
+                    }
+                }
+                const i32 count = static_cast<i32>(_launcher_recent_item_buttons.size());
+                i32 next_row = 0;
+                if (key_code == VK_HOME)
+                    next_row = 0;
+                else if (key_code == VK_END)
+                    next_row = count - 1;
+                else if (key_code == VK_UP)
+                    next_row = current_row < 0 ? 0 : std::max(0, current_row - 1);
+                else
+                    next_row = current_row < 0 ? 0 : std::min(count - 1, current_row + 1);
+                SelectLauncherRecentItem(next_row, true);
+                return true;
             }
+            UI::UIElement *scope = _launcher_widget != nullptr ? _launcher_widget->Root() : nullptr;
             Vector<UI::UIElement *> candidates;
             CollectFocusableElements(scope, candidates);
             if (candidates.empty())
@@ -2328,15 +2608,24 @@ namespace Ailu
                 return true;
             }
             if (current_index < 0)
-                current_index = tab ? 0 : -1;
-            if (current_index < 0)
-                return false;
-            const bool backward = key_code == VK_UP ||
-                (tab && (Input::IsKeyDown(EKey::kSHIFT) || Input::IsKeyDownAccurate(EKey::kSHIFT)));
+                current_index = 0;
+            const bool backward = Input::IsKeyDown(EKey::kSHIFT) || Input::IsKeyDownAccurate(EKey::kSHIFT);
             const i32 count = static_cast<i32>(candidates.size());
             const i32 next_index = (current_index + (backward ? count - 1 : 1)) % count;
             manager->SetFocusVisible(true);
-            manager->SetFocus(candidates[static_cast<size_t>(next_index)]);
+            UI::UIElement *next_element = candidates[static_cast<size_t>(next_index)];
+            manager->SetFocus(next_element);
+            if (_launcher_recent_list != nullptr)
+            {
+                for (UI::UIElement *node = next_element; node != nullptr; node = node->GetParent())
+                {
+                    if (node == _launcher_recent_list)
+                    {
+                        _launcher_recent_list->EnsureElementVisible(next_element);
+                        break;
+                    }
+                }
+            }
             return true;
         }
 

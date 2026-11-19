@@ -7,7 +7,13 @@
 #include <fstream>
 #include <iostream>
 #include <atomic>
+#include <map>
 #include <thread>
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+
+#pragma comment(lib, "Advapi32.lib")
 
 #include <Ext/rapidjson/inc/document.h>
 
@@ -24,6 +30,89 @@ namespace
             std::exit(1);
         }
     }
+
+    uint64_t HashFileFnv64(const fs::path &path)
+    {
+        std::ifstream input(path, std::ios::binary);
+        uint64_t hash = 14695981039346656037ull;
+        char buffer[4096];
+        while (input.read(buffer, sizeof(buffer)) || input.gcount() > 0)
+        {
+            const std::streamsize count = input.gcount();
+            for (std::streamsize index = 0; index < count; ++index)
+            {
+                hash ^= static_cast<unsigned char>(buffer[index]);
+                hash *= 1099511628211ull;
+            }
+        }
+        return hash;
+    }
+
+    std::map<fs::path, uint64_t> SnapshotTreeHashes(const fs::path &root)
+    {
+        std::map<fs::path, uint64_t> snapshot;
+        for (const auto &entry : fs::recursive_directory_iterator(root))
+        {
+            const auto relative = entry.path().lexically_relative(root);
+            snapshot[relative] = entry.is_regular_file() ? HashFileFnv64(entry.path()) : 0ull;
+        }
+        return snapshot;
+    }
+
+    struct ScopedDenyDirWrite
+    {
+        fs::path _dir;
+        PSECURITY_DESCRIPTOR _sd = nullptr;
+        PACL _old_dacl = nullptr;
+        PACL _new_dacl = nullptr;
+        bool _active = false;
+
+        bool Apply(const fs::path &dir)
+        {
+            _dir = dir;
+            HANDLE token = nullptr;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+                return false;
+            DWORD size = 0;
+            GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+            std::vector<BYTE> user_buf(size);
+            if (!GetTokenInformation(token, TokenUser, user_buf.data(), size, &size))
+            {
+                CloseHandle(token);
+                return false;
+            }
+            CloseHandle(token);
+            PSID user_sid = reinterpret_cast<TOKEN_USER *>(user_buf.data())->User.Sid;
+            if (GetNamedSecurityInfoW(_dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                      nullptr, nullptr, &_old_dacl, nullptr, &_sd) != ERROR_SUCCESS)
+                return false;
+            EXPLICIT_ACCESSW ea{};
+            ea.grfAccessPermissions = FILE_ADD_SUBDIRECTORY | FILE_WRITE_DATA | FILE_ADD_FILE;
+            ea.grfAccessMode = DENY_ACCESS;
+            ea.grfInheritance = NO_INHERITANCE;
+            ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+            ea.Trustee.ptstrName = static_cast<LPWSTR>(user_sid);
+            if (SetEntriesInAclW(1, &ea, _old_dacl, &_new_dacl) != ERROR_SUCCESS)
+                return false;
+            if (SetNamedSecurityInfoW(const_cast<LPWSTR>(_dir.c_str()), SE_FILE_OBJECT,
+                                      DACL_SECURITY_INFORMATION, nullptr, nullptr, _new_dacl, nullptr) != ERROR_SUCCESS)
+                return false;
+            _active = true;
+            return true;
+        }
+
+        ~ScopedDenyDirWrite()
+        {
+            if (_active && _old_dacl != nullptr)
+                SetNamedSecurityInfoW(const_cast<LPWSTR>(_dir.c_str()), SE_FILE_OBJECT,
+                                      DACL_SECURITY_INFORMATION, nullptr, nullptr, _old_dacl, nullptr);
+            if (_new_dacl != nullptr)
+                LocalFree(_new_dacl);
+            if (_sd != nullptr)
+                LocalFree(_sd);
+        }
+    };
 }
 
 int main(int argc, char **argv)
@@ -44,6 +133,8 @@ int main(int argc, char **argv)
     Require(!fs::exists(artifact_root, error) && !error, "artifact directory must not already exist");
     fs::create_directories(artifact_root);
     std::cout << "artifact directory ready\n";
+
+    const auto template_hashes_before = SnapshotTreeHashes(template_root);
 
     Vector<ProjectTemplateInfo> templates;
     String load_error;
@@ -81,8 +172,91 @@ int main(int argc, char **argv)
 
     const auto conflict = CreateProjectFromTemplate(template_root, "empty", artifact_root.wstring(), "Second Project");
     Require(!conflict._succeeded && conflict._error_code == "destination_exists", "existing destination preserved");
-    const auto invalid_name = CreateProjectFromTemplate(template_root, "empty", artifact_root.wstring(), "CON");
-    Require(!invalid_name._succeeded && invalid_name._error_code == "invalid_name", "Windows reserved name rejected");
+    for (const char *bad_name : {"", "   ", "CON", "NUL", "COM1", "LPT1", "bad<name", "a/b", "a\\b", "foo.", "foo ", ".."})
+    {
+        const auto rejected = CreateProjectFromTemplate(template_root, "empty", artifact_root.wstring(), bad_name);
+        Require(!rejected._succeeded && rejected._error_code == "invalid_name", "invalid project name rejected");
+    }
+    {
+        const String long_name(250u, 'A');
+        const auto too_long = CreateProjectFromTemplate(template_root, "empty", artifact_root.wstring(), long_name);
+        Require(!too_long._succeeded && too_long._error_code == "path_too_long", "overlong component rejected");
+    }
+    {
+        const auto file_parent = artifact_root / L"parent-is-file.txt";
+        std::ofstream(file_parent, std::ios::binary | std::ios::trunc) << "not a dir";
+        const auto bad_parent = CreateProjectFromTemplate(template_root, "empty", file_parent.wstring(), "ChildProj");
+        Require(!bad_parent._succeeded && bad_parent._error_code == "invalid_parent", "file-as-parent rejected");
+    }
+    {
+        const auto unwritable_parent = artifact_root / L"unwritable-parent";
+        fs::create_directories(unwritable_parent);
+        ScopedDenyDirWrite deny_guard;
+        Require(deny_guard.Apply(unwritable_parent), "apply deny-write DACL on test parent directory");
+        const auto unwritable = CreateProjectFromTemplate(template_root, "empty", unwritable_parent.wstring(), "BlockedProj");
+        Require(!unwritable._succeeded && unwritable._error_code == "staging_failed",
+                "unwritable parent directory rejected cleanly");
+        Require(fs::is_empty(unwritable_parent), "unwritable parent directory left clean");
+    }
+
+    {
+        const auto bad_manifest_root = artifact_root / L"bad-manifest-root";
+        fs::create_directories(bad_manifest_root);
+        std::ofstream(bad_manifest_root / L"templates.json", std::ios::binary | std::ios::trunc) << "{not-json";
+        Vector<ProjectTemplateInfo> bad_templates;
+        String bad_error;
+        Require(!LoadProjectTemplates(bad_manifest_root, bad_templates, bad_error) && !bad_error.empty(),
+                "malformed template manifest rejected");
+    }
+    {
+        const auto future_manifest_root = artifact_root / L"future-manifest-root";
+        fs::create_directories(future_manifest_root);
+        std::ofstream(future_manifest_root / L"templates.json", std::ios::binary | std::ios::trunc)
+            << R"({"version":99,"templates":[]})";
+        Vector<ProjectTemplateInfo> future_templates;
+        String future_error;
+        Require(!LoadProjectTemplates(future_manifest_root, future_templates, future_error) && !future_error.empty(),
+                "future template manifest version rejected");
+    }
+    {
+        const auto dup_manifest_root = artifact_root / L"dup-manifest-root";
+        fs::copy(template_root, dup_manifest_root, fs::copy_options::recursive);
+        std::ofstream(dup_manifest_root / L"templates.json", std::ios::binary | std::ios::trunc)
+            << R"({"version":1,"templates":[)"
+            << R"({"id":"empty","name":"E1","description":"d","content_directory":"empty","project_descriptor":"empty.ailuproject","startup_scene":"project://Scenes/Main.almap"},)"
+            << R"({"id":"empty","name":"E2","description":"d","content_directory":"empty","project_descriptor":"empty.ailuproject","startup_scene":"project://Scenes/Main.almap"}]})";
+        Vector<ProjectTemplateInfo> dup_templates;
+        String dup_error;
+        Require(!LoadProjectTemplates(dup_manifest_root, dup_templates, dup_error) && !dup_error.empty(),
+                "duplicate template ID rejected");
+    }
+    {
+        const auto missing_scene_root = artifact_root / L"missing-scene-template-root";
+        fs::copy(template_root, missing_scene_root, fs::copy_options::recursive);
+        fs::remove(missing_scene_root / L"empty" / L"Assets" / L"Scenes" / L"Main.almap");
+        Vector<ProjectTemplateInfo> missing_scene_templates;
+        String missing_scene_error;
+        Require(LoadProjectTemplates(missing_scene_root, missing_scene_templates, missing_scene_error) &&
+                missing_scene_templates.size() == 1u && !missing_scene_templates.front()._is_available &&
+                !missing_scene_templates.front()._unavailable_reason.empty(),
+                "template with missing startup scene marked unavailable");
+        const auto missing_scene_create = CreateProjectFromTemplate(
+            missing_scene_root, "empty", artifact_root.wstring(), "MissingSceneProj");
+        Require(!missing_scene_create._succeeded && missing_scene_create._error_code == "template_unavailable" &&
+                !fs::exists(artifact_root / L"MissingSceneProj"),
+                "creation from template with missing startup scene rejected");
+    }
+    {
+        const auto traversal_template_root = artifact_root / L"traversal-template-root";
+        fs::copy(template_root, traversal_template_root, fs::copy_options::recursive);
+        std::ofstream(traversal_template_root / L"templates.json", std::ios::binary | std::ios::trunc)
+            << R"({"version":1,"templates":[{"id":"empty","name":"Escape","description":"d","content_directory":"../empty","project_descriptor":"empty.ailuproject","startup_scene":"project://Scenes/Main.almap"}]})";
+        Vector<ProjectTemplateInfo> traversal_templates;
+        String traversal_error;
+        Require(LoadProjectTemplates(traversal_template_root, traversal_templates, traversal_error) &&
+                traversal_templates.size() == 1u && !traversal_templates.front()._is_available,
+                "template content_directory traversal rejected");
+    }
 
     const auto linked_template_root = artifact_root / L"linked-template-root";
     fs::copy(template_root, linked_template_root, fs::copy_options::recursive);
@@ -209,6 +383,8 @@ int main(int argc, char **argv)
     Require(!fs::exists(artifact_root / L"Cancelled During Copy"), "cancelled copy was not committed");
     for (const auto &entry : fs::directory_iterator(artifact_root))
         Require(!entry.path().filename().wstring().starts_with(L".ailu-create-"), "cancelled copy staging cleaned");
+    const auto template_hashes_after = SnapshotTreeHashes(template_root);
+    Require(template_hashes_before == template_hashes_after, "template source tree was modified during tests");
     std::cout << "LauncherProjectTemplateSmoke PASS\n";
     return 0;
 }

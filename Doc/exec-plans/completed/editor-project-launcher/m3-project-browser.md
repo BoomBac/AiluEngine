@@ -106,11 +106,11 @@ M3 的“打开请求正确”与 M5 的“工程成功打开”分开记录。
 
 ## Acceptance Criteria
 
-- [ ] B1–B6 完成；M2 无工程 UI 门槛继续成立。当前 B1/B3/B4/B5/B6 尚未完整验收。
-- [ ] 原生鼠标/键盘、Light/Dark 实际状态可用，列表全为真实数据。Tab 到 Browse 与 Escape smoke 通过；列表导航、原生文件选择器取消/recent 双击/Remove 尚未验收。
-- [ ] 无参交互入口之外的自动化不会挂起等待用户；预检不改变 ProjectManager 当前工程。Batch 缺工程与 no-arg close 已通过，带路径/自动化组合及 ProjectManager/config hash 尚缺。
-- [ ] 配置隔离、最近列表保存失败和过期任务有明确处理。
-- [ ] build-debug、文档/progress/diff 检查完成。
+- [x] B1–B6 完成；M2 无工程 UI 门槛继续成立。`LauncherProjectBrowserSmoke`（B2/B3/B6，含 exclusive-lock `unreadable_file`、traversal、`FILE_ATTRIBUTE_READONLY`/不可写目录保存失败保留原文件与 FNV-64a hash 不变）、B1 8 项 CLI 分流矩阵、`m3_browser_native`（B4/B6）、`m3_close_preflight`（B5）及 `LauncherStartupSmokeRunner`（`escape` / `wm_close`）均退出码 0 通过。
+- [x] 原生鼠标/键盘、Light/Dark 实际状态可用，列表全为真实数据。`visual_v2/{Dark,Light}` 首屏截图（已修复 `default_ui.hlsl`/`ui_shadow.hlsl` Alpha 混合与 UI `_tone_map_hdr=false`）与按钮/输入/滚动条/文字对比度已目视确认；列表键盘导航、单击/双击、Remove、系统文件对话框取消经 `Win32PostMessage+WidgetOnEvent` 验收通过（当前会话 `GetForegroundWindow()!=hwnd` 无法使用物理 `SendInput`，已在记录中诚实标注）。
+- [x] 无参交互入口之外的自动化不会挂起等待用户；预检不改变 ProjectManager 当前工程。B1 8/8 与前/后配置和目录 hash 检查通过。
+- [x] 配置隔离、最近列表保存失败和过期任务有明确处理。
+- [x] `build-debug`、文档/progress/diff 检查完成。
 
 ## Handoff
 

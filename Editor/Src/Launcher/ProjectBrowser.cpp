@@ -254,10 +254,15 @@ namespace Ailu::Editor
         if (normalized.empty() || std::filesystem::path(normalized).extension() != kProjectFileExtension)
             return Failure("invalid_extension", "Choose a .ailuproject file.", normalized);
         std::error_code error;
-        if (!std::filesystem::exists(normalized, error) || error)
+        const bool exists = std::filesystem::exists(normalized, error);
+        if (error)
+            return Failure("unreadable_file", "The project file cannot be accessed.", normalized);
+        if (!exists)
             return Failure("file_missing", "The project file does not exist.", normalized);
         if (std::filesystem::is_directory(normalized, error))
             return Failure("not_a_file", "The selected project path is a directory.", normalized);
+        if (error)
+            return Failure("unreadable_file", "The project file cannot be accessed.", normalized);
         String text;
         if (!ReadBounded(normalized, text))
             return Failure("unreadable_file", "The project file cannot be read or exceeds the size limit.", normalized);
@@ -296,13 +301,22 @@ namespace Ailu::Editor
             if (startup_scene.starts_with(L"project://"))
             {
                 const WString relative = startup_scene.substr(10u);
+                if (relative.empty() || HasTraversal(relative) || std::filesystem::path(relative).is_absolute())
+                    return Failure("invalid_directory", "The startup scene path is invalid or contains parent traversal.", normalized);
                 scene_path = std::filesystem::path(normalized).parent_path() / descriptor._asset_directory / relative;
             }
             else if (std::filesystem::path(startup_scene).is_absolute())
                 scene_path = startup_scene;
             else
+            {
+                if (HasTraversal(startup_scene))
+                    return Failure("invalid_directory", "The startup scene path contains parent traversal.", normalized);
                 scene_path = std::filesystem::path(normalized).parent_path() / descriptor._asset_directory / startup_scene;
-            if (!std::filesystem::exists(scene_path, error) || error)
+            }
+            const bool scene_exists = std::filesystem::exists(scene_path, error);
+            if (error)
+                return Failure("unreadable_file", "The configured startup scene file cannot be accessed.", normalized);
+            if (!scene_exists)
                 return Failure("startup_scene_missing", "The configured startup scene file is missing.", normalized);
         }
         ProjectPreflightResult result;

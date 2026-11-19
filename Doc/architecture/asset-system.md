@@ -160,6 +160,8 @@ project://
 显式配置会验证 Engine 根及数据库、已启用的 Editor 根及数据库；DDC 目录创建异常返回初始化错误并包含 cache root，交给 EngineRuntime 回滚。
 兼容重载保留旧的缺失数据库容忍语义，以免改变已有 metadata-only fixtures。
 
+对于先以 base mode 启动、随后在同一进程挂载工程的场景，`ResourceMgr::MountProject(const ResourceMgrProjectMountConfig &)` 在保留已挂载 `engine://`、`editor://` 域的前提下追加 `kProject` 域、创建工程 DDC、加载工程 `AssetDatabase` 并清理孤立缓存；若挂载失败或工程加载回滚，`ResourceMgr::UnmountProject(fallback_cache_root)` 等待 `_task_group`、停止目录监视、仅移除 `project://` 资产/子资产/runtime resource 与 `AssetRegistry` 槽位、恢复回退缓存并保留内置域继续运行。
+
 `AssetPath` aliases UTF-8 `String`; `SystemPath` aliases native `Path`. ResourceMgr's URI-to-GUID
 lookup table and runtime resource pool use UTF-8 keys. Runtime pool keys also include raw runtime IDs;
 encoding those IDs does not add a URI scheme or otherwise change their identity.

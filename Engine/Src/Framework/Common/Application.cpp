@@ -358,6 +358,7 @@ namespace Ailu
             capture._output_format = Render::EImageCaptureOutputFormat::kPng;
             capture._output_directory = init_ctx._ui_only_capture_directory;
             capture._file_prefix = "LauncherShell";
+            capture._tone_map_hdr = false;
             _ui_only_capture_session = Render::ImageCaptureService::BeginSequence(capture);
             if (_ui_only_capture_session == 0u)
                 return -1;

@@ -372,8 +372,6 @@ int WINAPI WinMain(
     {
         WriteStartupFailureReport(startup_batch, "missing_project", "No project file specified.");
         PrintBatchError(L"No project file specified.");
-        if (!requested_batch)
-            MessageBoxW(nullptr, L"No project file specified.", L"Ailu Editor", MB_OK | MB_ICONERROR);
         return requested_batch ? 2 : 1;
     }
 
@@ -702,6 +700,11 @@ int WINAPI WinMain(
             }
             throw std::invalid_argument("Unknown Editor option");
         }
+        if (launcher_shell && (is_batch || list_tests || run_tests || profile_capture.has_value() ||
+            benchmark_capture.has_value() || e2e_capture.has_value() || physics_validation.has_value() ||
+            !smoke_plugin_path.empty() ||
+            (graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kWindowed)))
+            throw std::invalid_argument("launcher-shell cannot be combined with batch, test, capture, or non-windowed options");
         if (profile_capture && exit_after_frames != 0)
             throw std::invalid_argument("profile-capture cannot be combined with exit-after-frames");
         if (benchmark_capture && (profile_capture || exit_after_frames != 0 || is_batch || !smoke_plugin_path.empty() || rhi_baseline))

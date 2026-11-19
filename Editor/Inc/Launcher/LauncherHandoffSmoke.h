@@ -75,6 +75,7 @@ namespace Ailu::Editor
         {
             kInit,
             kCreateProjectWait,
+            kBrowserDrive,
             kOpenInitial,
             kWaitInitialOutcome,
             kOpenRetry,
@@ -96,6 +97,21 @@ namespace Ailu::Editor
         bool _cancel_triggered = false;
         bool _click_spam_verified = true;
         bool _create_triggered = false;
+        bool _browser_nav_verified = false;
+        bool _browser_single_click_verified = false;
+        bool _browser_missing_dblclick_verified = false;
+        bool _browser_remove_verified = false;
+        bool _browser_dialog_cancel_verified = false;
+        bool _browser_config_unchanged_verified = false;
+        bool _browser_using_sendinput = false;
+        String _browser_input_transport;
+        u32 _browser_step = 0u;
+        u64 _browser_step_frame = 0u;
+        size_t _browser_initial_recent_count = 0u;
+        std::filesystem::path _browser_removed_project_file;
+        String _browser_removed_project_bytes;
+        String _browser_editor_cfg_before;
+        String _browser_engine_cfg_before;
         u32 _workspace_warmup_frames = 0u;
         u64 _capture_id = 0u;
         u32 _capture_wait_frames = 0u;

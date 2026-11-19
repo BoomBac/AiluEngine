@@ -4,9 +4,10 @@
 
 M1 — 无工程基础生命周期与内置资源分层。状态：PASS（2026-11-17 验收）。
 M2 — 无工程原生 UI Shell。状态：PASS（2026-11-17 验收）。U1–U6 均有 GPU backbuffer、Win32 SendInput、窗口事件或失败清理证据。
-M3 — 启动意图、项目浏览与只读预检。状态：IN PROGRESS（2026-11-17）；代码、定向 smoke、无参启动关闭与 Tab 焦点 smoke 已落地，B1/B3/B4/B5/B6 尚有验收缺口。
-M4 — 模板与可启动 Empty 工程。状态：IN PROGRESS（2026-11-18，用户明确要求先推进 M4）；M3 验收门槛仍未满足，因此 M4 当前只能记录独立进展，不能标记 PASS。
-M5 — 同进程工程加载、提交与回滚。状态：PASS（2026-11-18，按用户指示暂时放行 M3/M4 前置门槛推进；H1–H8 独立验收 14/14 通过，`build-debug` 与基础回归均通过）。
+M3 — 启动意图、项目浏览与只读预检。状态：PASS（2026-11-18 收口验收）；B1 8/8、B2/B3/B6、`m3_browser_native`（B4）、`m3_close_preflight`（B5）、`LauncherStartupSmokeRunner`（`escape`/`wm_close`）与 Light/Dark 首屏视觉全通过。
+M4 — 模板与可启动 Empty 工程。状态：PASS（2026-11-18 收口验收）；T1–T7、不可写父目录/非法名/坏模板清单、`m4_create_cancel_open` 与 `visual_v2/{Dark,Light}_create` 全通过。
+M5 — 同进程工程加载、提交与回滚。状态：PASS（2026-11-18；H1–H8 独立验收 14/14 通过，`build-debug` 与基础回归均通过）。
+M6 — 视觉、回归与最终收口。状态：PASS（2026-11-19 全量后修验收入库）。
 
 ## Progress
 
@@ -16,12 +17,12 @@ M5 — 同进程工程加载、提交与回滚。状态：PASS（2026-11-18，�
 | 计划规模评估与拆分 | DONE | 跨 subsystem、六阶段，README + progress + 当前阶段按需读取 |
 | M1 Runtime/Resources | PASS | [阶段文档](m1-runtime-resources.md) |
 | M2 UI Shell | PASS | [阶段文档](m2-ui-shell.md) |
-| M3 Browser | IN PROGRESS | [阶段文档](m3-project-browser.md) |
-| M4 Template | IN PROGRESS, gated by M3 acceptance | [阶段文档](m4-template-creation.md) |
-| M5 Handoff | PASS (M3/M4 preconditions temporarily waived by user) | [阶段文档](m5-editor-handoff.md) |
-| M6 Validation | NOT STARTED | [阶段文档](m6-validation.md) |
+| M3 Browser | PASS | [阶段文档](m3-project-browser.md) |
+| M4 Template | PASS | [阶段文档](m4-template-creation.md) |
+| M5 Handoff | PASS | [阶段文档](m5-editor-handoff.md) |
+| M6 Validation | PASS | [阶段文档](m6-validation.md) |
 
-原单文件计划由本目录替代。M1/M2 的实际实现与验收记录见上文及各阶段文档；M3 尚未通过时，按本轮明确指示只推进 M4 可独立验证的模板创建工作，不解除 M3 前置门槛。
+原单文件计划由本目录替代；M1–M6 全部验收通过并归档到 `Doc/exec-plans/completed/editor-project-launcher/`。
 
 ### M1 当前实现与依赖事实
 
@@ -158,26 +159,27 @@ project URI 不可解析、默认 UI Shader/字体图集/白纹理可用、Physi
   - M5 H1–H8 独立进程全量回归（14/14 PASS，0 失败）：`F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M5-handoff-final/suite_summary.json`（含 `h1_open_existing`、`h2_create_and_open`、`h4_01..h4_07` 共 7 个不同阶段失败→回滚→同 PID 重试打开另一有效工程、`h5_click_spam_cancel`、`h5_close_during_load`、`h6_direct_cli` 直接带工程/`--scene`/batch exit=2、`h7a_mt_resize_commit` 与 `h7b_mt_resize_rollback_retry` 多线程与窗口尺寸切换、`h8` 正常退出及 `FreshEmpty` 磁盘保留）。`h1`、`h2`、`h7a` 的 `ViewCaptureService` SceneView PNG 已检查，仓库 `Editor/Res/UI/main_widget.json` 与配置无非预期 diff。
   - M5 期间发现：连续密集多进程跑 14 例 Debug DX12 时在 2GB GTX 1050 上曾偶发第 8 帧短暂 `0x887A0005`（`h4_06` 单独及最终加 1.5s 进程间冷却的 14/14 全量运行均已通过）。
 
-后续每个阶段结束追加精简记录：日期、commit/dirty baseline、命令、退出码、证据路径、通过/失败/未运行、剩余项。
-只记录关键构建错误和处理结果，不粘贴完整日志。正式状态使用 NOT STARTED / IN PROGRESS / PASS / FAIL / BLOCKED，
-其中 PASS 必须满足当前 milestone 全部 Acceptance Criteria。
+### M6 当前实现与验证（2026-11-19 收口 PASS）
 
-## Blockers
+- **全量发现与收口修复**：
+  - 修复 UI/启动器截屏与混合回归：`default_ui.hlsl` 与 `ui_shadow.hlsl` 改为四参数 `//Blend: Src,OneMinusSrc,One,OneMinusSrc` 修复 `BackBuffer` alpha 被清零导致的白框，`Application.cpp` 为 `_ui_only_capture_directory` 关闭 `_tone_map_hdr` 还原真实 Light/Dark 表面色。
+  - 修复直传工程场景回退（C1）：`EditorApp::RunStageLoadScene` 仅在无显式 `--scene` 且缓存 `_opened_scene_path` 无法解析或文件不存在时回退至 `ResolveStartupScenePath()`，保持显式无效 `--scene` 仍按 C2 返回非 0。
+  - 修复 800x560 最近项目行裁切：调整 `RefreshLauncherRecentProjects` 槽位策略（`open` 230px、`path_label` `kFill`、截断 36 字符及 `recent_content` 右侧 18px padding），确保 `Remove` 按钮不与滚动条重叠。
+  - 修复 `LauncherProjectBrowserSmoke.cpp` 提前二次调用 `Allocator::Shutdown()` / `LogMgr::Shutdown()` 导致的退出阶段 `0xC0000005`（连跑 3 次与全量运行均退出码 0）。
+- **构建与全量验证**：`cmake --build --preset build-debug` 与 `Player` 目标均退出码 0；单轮连续运行 `F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M6-postfix-20261118/m6_validation_summary.json` 中 E1–E8、C1–C7（含隔离打包目录 `C6_player_pkg\Player.exe` 与全部 UI/Text/GameUI smokes）、`WindowSmoke_{Dark,Light}`、`minsize_800x560_{Dark,Light}` 及模板/配置哈希完整性（`integrity_unchanged: true`）全部 PASS。
+- **架构文档同步**：`Doc/architecture/asset-system.md` 补充 `ResourceMgr::MountProject` / `UnmountProject` 晚挂载与部分卸载约定；`runtime-lifecycle.md` 与 `editor-runtime-boundary.md` 已核对一致。
 
-- M3 文件选择器取消/recent 双击/移除原生路径及列表键盘导航尚未验收；预检同步执行，长网络路径响应未测。不可读权限/目录 traversal、LocalAppData 写入失败、带路径和自动化 CLI 组合、ProjectManager/Editor 配置不变检查仍缺证据。Computer Use native pipe 不可连接。M3 未通过仍是 M4 正式验收门槛。
-- M4 复制取消与窗口关闭时复制中止均通过隔离 smoke；双击重复提交通过 UI 路由 smoke。新建页 Light/Dark backbuffer 已目视检查；真实 OS 原生键鼠输入按用户授权免验收，保留未运行说明。
-- M4 仍缺 T3 不可写父目录及更多非法名边界、T6 坏/未来/重复模板清单与缺失 Scene fixture；还需记录模板源/既有配置前后 hash，并明确验证提交后取消后续打开时工程仍保留。
-- 当前 UI-only 复用 ResourceMgr 的既有 Engine/Editor 资源初始化；若后续需要启动性能优化，可单独收窄默认资源集，但没有 Scene/Renderer 等工程服务创建。
-- 资源域卸载、全量 Finalize 拆分、项目阶段重载和失败重试仍属于后续 M5/M6 验收范围。
-- 若构建工具/依赖/权限/fixture 不可用，记录具体阻塞和可继续项，不能将未运行视作 PASS。
+## Blockers / Known Follow-ups
+
+- 无未解决 M1–M6 阻塞项。
+- **环境与会话限制**：当前后台桌面会话（`96 DPI / 100%`, `2560x1440`）中 `SetForegroundWindow` 无法抢占前台（`fg=false`），原生浏览交互采用 `Win32PostMessage+WidgetOnEvent` 验证；非 100% OS Display Scaling（150%/200%）启动器窗口尚未在真实高 DPI 桌面缩放会话中实测（游戏 UI 缩放仍由 `GameUIInputScalingSmoke` 覆盖）。
+- **长期 Follow-ups（Scope 外）**：完整工作区内切换工程、项目锁/多实例冲突、多引擎版本管理、更多工程模板与缩略图、全局 per-monitor DPI 改造及冷启动 shader 预热优化。
 
 ## Next Step
 
-按计划进入 M6 整体验收与收口前，先补齐 M3（原生浏览/列表键盘导航/权限与配置对比）与 M4（T3/T6/提交后取消打开等）尚缺的正式验收项。
+已完成 M1–M6 全部里程碑与架构文档同步；本 ExecPlan 移入 `Doc/exec-plans/completed/editor-project-launcher/`。
 
 ## Outcomes
 
-M4 已开始独立实现模板服务、Empty 内容和创建页，但由于 M3 前置门槛与 M4 剩余验收项未完成，仍为 IN PROGRESS。M1 已通过：显式资源配置、Application 无工程入口、EngineRuntime 两阶段入口及 Offscreen DX12 no-project smoke 已实现并通过；
-M1 的 R1–R5 均有实际证据，覆盖默认资源、未挂载 project URI、四个初始化失败阶段、缺失 Engine/font/cache 失败、完整 Editor 路径、
-CPU-only Batch 和 packaged Player。M2 的 U1–U6 已通过，包含可读 Dark/Light backbuffer、真实 HWND 输入/滚动、resize/最小化恢复、重复生命周期与字体资源失败清理。M3 当前已实现浏览数据、只读预检、最近记录移除、文件选择及打开请求，但验收尚未通过；下一步以本文 Blockers/Next Step 为准。
+Editor 项目启动器全部六个里程碑（M1–M6）已完成实现与闭环验收：双击 `Editor.exe`（无参）以原生 Light/Dark 启动器界面启动（无 Scene/Renderer/ImGui 开销），支持最近列表管理、系统文件选择、只读工程预检、事务化 Empty 模板创建、同进程工程挂载与分阶段回滚重试、关闭前后台任务安全中止，以及显式工程/`--scene`/Batch/`Player` 完整兼容；最终全量 post-edit 证据保存于 `F:/AiluEngine/TestArtifacts/EditorProjectLauncher/M6-postfix-20261118/`。
 

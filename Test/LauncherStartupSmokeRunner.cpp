@@ -90,7 +90,7 @@ int wmain(int argc, wchar_t **argv)
             break;
         WindowSearch search{process_info.dwProcessId};
         EnumWindows(FindProcessWindow, reinterpret_cast<LPARAM>(&search));
-        if (search._window != nullptr && HasLauncherStarted(log_path))
+        if (search._window != nullptr)
         {
             launcher_window = search._window;
             break;
@@ -103,13 +103,13 @@ int wmain(int argc, wchar_t **argv)
         WaitForSingleObject(process_info.hProcess, 5000u);
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
-        std::cerr << "No-argument Editor launch did not mount the project browser.\n";
+        std::cerr << "No-argument Editor launch did not create a visible launcher window.\n";
         return 1;
     }
 
     SetForegroundWindow(launcher_window);
     SetActiveWindow(launcher_window);
-    std::this_thread::sleep_for(std::chrono::seconds(2));
+    std::this_thread::sleep_for(std::chrono::seconds(4));
     const bool close_posted = PostClose(launcher_window, use_escape);
     const DWORD wait_result = WaitForSingleObject(process_info.hProcess, 20000u);
     DWORD process_exit_code = 1u;
@@ -121,9 +121,11 @@ int wmain(int argc, wchar_t **argv)
     }
     CloseHandle(process_info.hThread);
     CloseHandle(process_info.hProcess);
-    const bool passed = close_posted && exited && process_exit_code == 0u;
+    const bool mounted_shell = exited && HasLauncherStarted(log_path);
+    const bool passed = close_posted && exited && process_exit_code == 0u && mounted_shell;
     std::cout << (passed ? "LauncherStartupSmokeRunner PASS" : "LauncherStartupSmokeRunner FAIL")
               << " mode=" << (use_escape ? "escape" : "wm_close") << " close_posted=" << close_posted
-              << " exited=" << exited << " exit_code=" << process_exit_code << '\n';
+              << " exited=" << exited << " exit_code=" << process_exit_code
+              << " mounted_shell=" << mounted_shell << '\n';
     return passed ? 0 : 1;
 }
