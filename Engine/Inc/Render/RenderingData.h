@@ -313,7 +313,6 @@ namespace Ailu::Render
             RDG::RGHandle         _addi_shadow_maps;
             RDG::RGHandle         _point_light_shadow_maps;
             RDG::RGHandle         _ao_tex;
-            RDG::RGHandle         _surfel_coverage;
             RDG::RGHandle         _volumetric_fog_accum;
             RDG::RGHandle         _sky_view_lut;
             RDG::RGHandle         _environment_sky;
@@ -373,7 +372,6 @@ namespace Ailu::Render
             _rg_handles._pre_exposure_ev = {};
             _rg_handles._previous_pre_exposure_ev = {};
             _ddgi_lighting = {};
-            _rg_handles._surfel_coverage = {};
             _rg_handles._surface_primitive = {};
         }
     };

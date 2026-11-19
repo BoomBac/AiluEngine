@@ -2,14 +2,14 @@
 
 ## Current Milestone
 
-**M4 · Authoring + E2E** — `IN_PROGRESS`。M1、M2、M3 保持 `PASS`；M4.A 实现已落地、验收 `USER_SKIPPED`；当前推进 M4.B fixture/cook 工作流与 M4.C 通道寿命。
+**M4 · Authoring + E2E** — `M4.B/C/D PASS (自动化与 Cooked 包 E2E)；M4.A Editor 交互/物理手柄 USER_SKIPPED`。M1、M2、M3 保持 `PASS`。
 
 ## Progress
 
 - [x] M1：静态 HUD 运行时、GameView/Player 输出及依赖闭包。
 - [x] M2：C++ / Lua 安全控制接口与动态数据。
 - [x] M3：UIScaler、Input Routing、Navigation。
-- [ ] M4：Widget Editor 体验和 E2E / 性能验收。
+- [ ] M4：Widget Editor 体验和 E2E / 性能验收（M4.B fixture/Cooked `manifest_v1`、M4.C Reload/自毁/压力、M4.D 性能基线均已 `PASS`；M4.A Editor 交互 UI 与物理手柄保持 `USER_SKIPPED`）。
 
 ### M4.A 检查点
 
@@ -302,28 +302,24 @@ python TestArtifacts/GameUI/m1/run_player_acceptance.py --run-root ...\m2\player
 | M1 | PASS（`build-debug` EXIT=0） | PASS（GameUIRuntimeSmoke / BuildAssetGraphSmoke / UIAnimationSmoke / UISliderHoverSmoke / PlayerBootstrapSmoke / CookPipelineSmoke） | PASS（`editor-accept-08`） | PASS（loose_compat `player-accept-09`；cooked `manifest_v1` NOT RUN） | PASS（见上；UIWidgetPreviewRegression target NOT FOUND） | PASS |
 | M2 | PASS（`build-debug` EXIT=0；GameUIRuntimeSmoke/Script*/UI* 目标重建 EXIT=0） | PASS（GameUIRuntimeSmoke `m2/smoke-20`；ScriptSmoke；ScriptRegression 13/13；UISliderHoverSmoke；UIAnimationSmoke） | PASS（`m2/editor-03`（最终构建）与 `m2/editor-02`，Lua 驱动 `75 / 100`、`42 / 120`、bar 0.75、4 按钮） | PASS（loose_compat `m2/player-13`；hurt/heal/fire + PauseMenu 开/关截图；cooked `manifest_v1` NOT RUN）。最终重编译后的 Player 复跑遇 `0x887A0005` device removed / 空交换链，需机器复位后复跑。 | PASS（`m2/regression-03`） | PASS |
 | M3 | PASS（`build-debug` EXIT=0；全测试目标与 `Player`/`Editor` 构建 EXIT=0） | PASS（`GameUIInputScalingSmoke` EXIT=0：1280x720..3440x1440..800x600、4 缩放模式、DPI 1.0/1.5/2.0、Editor 子矩形/穿透、Blocking 屏蔽/捕获清理、键盘 + `GamepadDevice` 模拟导航；物理手柄 `NOT RUN`） | PASS（`m3/editor_run`：`editor_window_play.png`、`editor_game_hud.png`、`before_tab_click.png` 实机 `kExpand` 与 Dock 隔离验证；锁屏会话 `fg=0` 下 OS 鼠标注入跳过） | PASS（loose_compat `m3/player_stage` `1280x960` 4:3：`player_hud_1280x960.png`、`player_hurt_1280x960.png` 实机 4.0x `kExpand` 与脚本刷新验证；锁屏会话 OS 鼠标注入跳过） | PASS（`GameUIRuntimeSmoke`、`UISliderHoverSmoke`、`UIAnimationSmoke`、`ScriptSmoke`、`ScriptRegression` 13/13、`PlayerBootstrapSmoke`、`BuildAssetGraphSmoke`、`CookPipelineSmoke` 全 EXIT=0） | PASS |
-| M4 | PASS（`build-debug` EXIT=0，compile only） | USER_SKIPPED | USER_SKIPPED | USER_SKIPPED | USER_SKIPPED | IN_PROGRESS |
+| M4 | PASS（`build-debug` EXIT=0，含 Engine/Editor/12 Test targets） | PASS（`GameUIRuntimeSmoke` EXIT=0；`GameUIInputScalingSmoke` EXIT=0；`GameUIM4AcceptanceSmoke` EXIT=0） | USER_SKIPPED（M4.A Editor Mock/Preview/Save 交互 UI 流程；Play routing 已由 `m3/editor_run` 与 `GameUIInputScalingSmoke` 覆盖） | PASS（隔离 Cooked `manifest_v1` + 去源 `Assets/`：`GameUIM4AcceptanceSmoke --verify` `kPackagedPlayer` 启动 + Lua HUD 驱动 + `cooked_hud_1280x720_0000.png` + `PauseMenu` `additionalAssets` + 500×3 压力 + 1920×1080 性能基线，EXIT=0；物理手柄 `NOT RUN`） | PASS（`BuildAssetGraphSmoke`、`CookPipelineSmoke`、`PackageBuilderSmoke`、`PlayerBootstrapSmoke`、`BuildCliSmoke`、`ScriptSmoke`、`ScriptRegression` 13/13、`UISliderHoverSmoke`、`UIAnimationSmoke --runtime` 全 EXIT=0） | IN_PROGRESS（M4.B/C/D PASS；M4.A 交互 `USER_SKIPPED`） |
 
 日志/截图：M1 见 `F:\AiluEngine\TestArtifacts\GameUI\m1\{editor-accept-08,player-accept-09,regression-01,buildgraph-01,editor-01}\`；
 M2 见 `F:\AiluEngine\TestArtifacts\GameUI\m2\{smoke-20,editor-02,editor-03,player-13,regression-03}\`；
-M3 见 `F:\AiluEngine\TestArtifacts\GameUI\m3\{logs,captures,smoke-01,smoke-02,editor_run,player_stage,run_m3_acceptance.py}\`。
+M3 见 `F:\AiluEngine\TestArtifacts\GameUI\m3\{logs,captures,smoke-01,smoke-02,editor_run,player_stage,run_m3_acceptance.py}\`；
+M4 见 `F:\AiluEngine\TestArtifacts\GameUI\M4\{m4_acceptance_final,runtime_smoke_final,scaling_smoke_final,regression_final}\`（含 `perf\gameui_m4_perf.{json,csv}` 与 `capture\session_1\cooked_hud_1280x720_0000.png`）。
 验收驱动脚本位于 `TestArtifacts/GameUI/m1/`（`run_editor_acceptance.py`、`run_player_acceptance.py`），M3 驱动位于 `F:\AiluEngine\TestArtifacts\GameUI\m3\run_m3_acceptance.py`，不属于引擎生产代码。
 
 ## Blockers
 
-- `manifest_v1` cooked package + 删除源资产后的完整 Player 验收：按用户要求 `USER_SKIPPED`，由用户之后集中执行。
-- Editor Scene HUD authoring UI：World Outline 下拉与 Undo command 已实现；交互验收由用户集中执行。
-- PauseMenu 动态依赖：Build Window 已支持给 WidgetAsset 增删 `additionalAssets`；Cook 闭包验收 `USER_SKIPPED`。
-- Button/Cancel 通道已由实例持有，EventView 使用弱状态并在销毁后安全失效；压力/Reload 回归验收 `USER_SKIPPED`。
-- 最终构建后的 Player 截图复跑曾遇空交换链/首帧 PSO 不完成，记录过 `0x887A0005`；后续复跑按用户要求集中执行。
+- M4.A Widget Editor 交互式界面操作（Mock HUD 开关、拖拽编辑、Undo/Redo、手动保存/重载及 Build Window UI 点击）与物理手柄实机操作：`USER_SKIPPED`（待用户最终桌面交互抽检；此前 CUA 管道返回 `ERROR_FILE_NOT_FOUND`）。
 - Lua `on_click` 只能在脚本实例回调上下文内注册（`_currently_invoking_instance`）；在 `RunString` 等无实例上下文中
-  返回 0，属当前 ScriptSystem 合同，M3/M4 如需编辑器预览再评估。
+  返回 0，属当前 ScriptSystem 合同。
 
 ## Next Step
 
-1. 创建完整 Widget HUD fixture 与 Controller，覆盖 Scene HUD、动态 PauseMenu 和 `additionalAssets` 闭包。
-2. 继续 M4.C reload/异常路径的非交互代码工作，并补足通道资源计数/诊断（不运行压力验收）。
-3. 整理 cooked `manifest_v1`（移除源 Assets 目录）、手柄/鼠标路线与 M4 性能基线的集中验收步骤；按用户要求标记 `USER_SKIPPED`，由用户之后统一执行。
+1. 由用户在桌面实机上完成 M4.A Widget Editor 交互式操作及（如需）物理手柄抽检后，确认关闭本 ExecPlan 并移入 `Doc/exec-plans/completed/`。
+2. `build-debug`、`GameUIM4AcceptanceSmoke`（`m4_acceptance_final`）、`GameUIRuntimeSmoke`（`runtime_smoke_final`）、`GameUIInputScalingSmoke`（`scaling_smoke_final`）及全部 9 个回归测试（`regression_final`）均已验证 `EXIT=0`。
 
 ## Outcomes
 

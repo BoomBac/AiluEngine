@@ -266,7 +266,7 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 	float3 diffuse_gi_light = has_diffuse_gi
 	    ? AmbientLighting(surface, shading_data, diffuse_irradiance, 0.0.xxx, lut, diffuse_scale, dielectric_specular)
 	    : 0.0.xxx;
-	// Surfel supplies surface-reflected light only; direct diffuse and specular environment light stay in IBL.
+	// Diffuse GI supplies surface-reflected light only; direct diffuse and specular environment light stay in IBL.
 	light += voxel_shadow * (environment_light + diffuse_gi_light) * ao;
 #ifdef _VOXEL_GI_ON
 	light *= voxel_shadow;

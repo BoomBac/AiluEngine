@@ -106,7 +106,7 @@ GameUIService  (instances, ownership, layers, safe handles, UI commands)
 
 ## Current Milestone
 
-**M4 · Authoring + E2E**（进行中，M4.B/C 实现）。M1、M2、M3 均已 PASS；M4.A 交互验收标记 `USER_SKIPPED`，由用户之后集中完成。
+**M4 · Authoring + E2E**（M4.B Cooked `manifest_v1` E2E、M4.C Reload/自毁安全/500×3 压力与诊断、M4.D 1920×1080 性能基线均已 PASS；M4.A Editor 交互与物理手柄保持 `USER_SKIPPED`，待用户最终确认）。
 其他 Milestone 文件按需再读。
 
 ## Progress

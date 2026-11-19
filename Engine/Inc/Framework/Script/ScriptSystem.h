@@ -126,6 +126,7 @@ namespace Ailu
         sol::state &GetState() { return _lua; }
         const sol::state &GetState() const { return _lua; }
         bool Unsubscribe(ScriptSubscriptionHandle subscription_id);
+        [[nodiscard]] size_t ActiveSubscriptionCount() const { return _subscriptions.size(); }
         ScriptSubscriptionHandle BindPhysics3DContact(SceneManagement::Scene &scene, ECS::Entity entity, sol::protected_function callback);
         ScriptCollider2D::EventViews GetColliderEventViews(SceneManagement::Scene *scene, ECS::Entity entity);
         ScriptAnimator::AnimationEventRouter::EventView GetAnimatorEventView(SceneManagement::Scene *scene,

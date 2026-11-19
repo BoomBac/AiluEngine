@@ -197,6 +197,7 @@ namespace Ailu
         static void Init();
         static void Shutdown();
         static ResourceMgr& Get();
+        static ResourceMgr* TryGet();
         using ResourcePoolContainer = Map<String, Ref<Object>>;
         using ResourcePoolContainerIter = ResourcePoolContainer::iterator;
         using ResourcePoolLut = Map<u32, ResourcePoolContainer::iterator>;

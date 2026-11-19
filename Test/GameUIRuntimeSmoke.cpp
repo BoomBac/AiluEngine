@@ -680,6 +680,9 @@ return Probe
         auto *resume = root->AddChild<UI::Button>("Resume");
         resume->Name("ResumeButton");
         resume->GetSlotAs<UI::CanvasSlot>().Position({16.0f, 72.0f}).Size({120.0f, 32.0f});
+        auto *exit_btn = root->AddChild<UI::Button>("Exit");
+        exit_btn->Name("ExitButton");
+        exit_btn->GetSlotAs<UI::CanvasSlot>().Position({148.0f, 72.0f}).Size({120.0f, 32.0f});
         asset->SetRoot(root);
         return asset;
     }
@@ -885,16 +888,30 @@ function HUDController:bind_if_ready()
     self:refresh()
     self.pause_menu = ui.create_widget("project://Widgets/PauseMenu.alasset")
     if self.pause_menu:is_valid() then
+        self.pause_menu:set_blocking(true)
         self.pause_menu:show(false)
+        self.pause_menu:on_cancel(function()
+            if self.pause_menu:is_valid() then self.pause_menu:show(false) end
+        end)
         local resume = self.pause_menu:find_button("ResumeButton")
         if resume:is_valid() then
             resume:on_click(function()
                 if self.pause_menu:is_valid() then self.pause_menu:show(false) end
             end)
         end
+        local exit_btn = self.pause_menu:find_button("ExitButton")
+        if exit_btn:is_valid() then
+            exit_btn:on_click(function()
+                reg_hud_exit_requested = true
+                if self.pause_menu:is_valid() then self.pause_menu:show(false) end
+            end)
+        end
     end
     self.pause_button:on_click(function()
-        if self.pause_menu:is_valid() then self.pause_menu:show(true) end
+        if self.pause_menu:is_valid() then
+            self.pause_menu:show(true)
+            self.pause_menu:focus("ResumeButton")
+        end
     end)
     self.hurt_button:on_click(function()
         self.health = math.max(0, self.health - kDamagePerHit)
@@ -913,6 +930,14 @@ function HUDController:bind_if_ready()
 end
 
 function HUDController:on_update(dt)
+    self:bind_if_ready()
+end
+
+function HUDController:on_reload()
+    self.bound = false
+    self.pause_menu = nil
+    self.health = 75
+    self.ammo = 42
     self:bind_if_ready()
 end
 
@@ -967,6 +992,103 @@ return HUDController
         SceneAssetHandler scene_handler;
         IAssetHandler &handler = scene_handler;
         Require(handler.Save(save_context), "editor fixture scene saves with its HUD reference and controller");
+
+        std::filesystem::create_directories(project_dir / "Config");
+        std::ofstream(project_dir / "Config/BuildProfiles.json")
+            << R"({"version":1,"profiles":{"windows_development":{"platform":"windows_x64","configuration":"development","scenes":[")"
+            << kSceneAssetPath << R"("],"additionalAssets":[")" << kPauseMenuGuidText
+            << R"("],"dynamicReferencePolicy":"warn","packageFormat":"loose"}}})";
+    }
+
+    void CheckDiagnosticsAndSelfDestroy(UI::GameUIService &service, const HudAsset &hud)
+    {
+        const UI::GameUIHandle self_hud = service.CreateWidget(hud._asset, UI::EGameUIOwnership::kPersistent,
+                                                               UI::EGameUILayer::kScreen);
+        Require(self_hud.IsValid(), "self-destroy test widget created");
+        UI::Widget *widget = service.GetWidget(self_hud);
+        Require(widget != nullptr, "self-destroy test widget resolves");
+        widget->SetSize({320.0f, 180.0f});
+        widget->Update(0.0f);
+
+        const UI::GameUIElementHandle btn_handle = service.FindElementHandleByName(self_hud, "PauseButton", nullptr);
+        Require(btn_handle.IsValid(), "self-destroy pause button resolves");
+        bool destroyed_in_callback = false;
+        auto click_view = service.GetButtonClickView(btn_handle);
+        const Delegate<>::Handle sub = click_view.Subscribe([&]()
+        {
+            destroyed_in_callback = service.DestroyWidget(self_hud);
+        });
+        Require(sub != Delegate<>::kInvalidHandle, "self-destroy callback subscribes");
+
+        const UI::GameUIDiagnostics before = service.GetDiagnostics();
+        Require(before._active_widget_count == 1u && before._click_channel_count >= 4u &&
+                    before._click_subscriber_count == 1u && before._registered_game_widget_count == 1u,
+                "diagnostics report active game widget and click channel counts");
+
+        ClickElement(widget, service.FindElement(self_hud, btn_handle._element));
+        Require(destroyed_in_callback, "callback can safely destroy its own widget");
+        Require(!service.GetWidget(self_hud), "destroyed widget handle is immediately invalid");
+
+        const UI::GameUIDiagnostics after = service.GetDiagnostics();
+        Require(after._active_widget_count == 0u && after._click_channel_count == 0u &&
+                    after._click_subscriber_count == 0u && after._registered_game_widget_count == 0u,
+                "self-destroying callback leaves zero residual channels, widgets, or subscribers");
+    }
+
+    void CheckWidgetAssetReload(UI::GameUIService &service, const HudAsset &hud, Render::Camera *camera)
+    {
+        const Guid hud_guid(kHudAssetGuidText);
+        Asset *hud_asset_entry = ResourceMgr::Get().GetAsset(kHudAssetPath);
+        if (hud_asset_entry == nullptr)
+        {
+            auto loaded = ResourceMgr::Get().Load<WidgetAsset>(kHudAssetPath);
+            Require(loaded != nullptr, "MainHUD loads into ResourceMgr for reload check");
+            hud_asset_entry = ResourceMgr::Get().GetAsset(kHudAssetPath);
+        }
+        Require(hud_asset_entry != nullptr, "MainHUD asset entry exists in ResourceMgr");
+
+        auto reload_scene = MakeRef<SceneManagement::Scene>("GameUI_ReloadCheck");
+        reload_scene->SetGameUIAssetGuid(hud_guid);
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(reload_scene);
+        Render::Camera::sCurrent = camera;
+        Application::Get()._is_playing_mode = true;
+        service.Tick();
+
+        const UI::GameUIHandle old_hud = service.GetSceneHudHandle();
+        Require(old_hud.IsValid(), "reload test resolves initial scene HUD");
+        const UI::GameUIElementHandle old_text = service.FindElementHandleByName(old_hud, "HealthText", nullptr);
+        Require(old_text.IsValid(), "reload test resolves initial HealthText");
+
+        const UI::GameUIHandle dynamic_hud = service.CreateWidget(kHudAssetPath, UI::EGameUIOwnership::kScene);
+        Require(dynamic_hud.IsValid(), "reload test creates dynamic instance from path");
+
+        // Save modified WidgetAsset and trigger ResourceMgr::ReloadAsset.
+        HudAsset modified = MakeHudAsset();
+        if (auto *text_el = modified._asset->Root()->FindChildByGuid(modified._text_guid)->As<UI::Text>())
+            text_el->SetText("88 / 100");
+        Require(SaveWidgetAsset(modified._asset, hud_guid, kHudAssetPath), "modified WidgetAsset saves for reload");
+        Require(ResourceMgr::Get().ReloadAsset(hud_asset_entry), "ResourceMgr reloads WidgetAsset");
+
+        Require(service.GetWidget(old_hud) == nullptr, "old scene HUD handle is invalidated after WidgetAsset reload");
+        Require(service.GetWidget(dynamic_hud) == nullptr, "old dynamic handle is invalidated after WidgetAsset reload");
+        String text_value;
+        Require(!service.GetText(old_text._widget, old_text._element, text_value),
+                "old element handle fails after WidgetAsset reload");
+
+        const UI::GameUIHandle new_hud = service.GetSceneHudHandle();
+        Require(new_hud.IsValid() && !(new_hud == old_hud), "scene HUD is rebuilt with a new valid handle");
+        const UI::GameUIElementHandle new_text = service.FindElementHandleByName(new_hud, "HealthText", nullptr);
+        Require(new_text.IsValid() && service.GetText(new_text._widget, new_text._element, text_value) &&
+                    text_value == "88 / 100",
+                "rebuilt scene HUD reflects reloaded WidgetAsset data");
+
+        // Restore original fixture asset before leaving.
+        Require(SaveWidgetAsset(hud._asset, hud_guid, kHudAssetPath), "original WidgetAsset restored");
+        Require(ResourceMgr::Get().ReloadAsset(hud_asset_entry), "ResourceMgr reloads restored WidgetAsset");
+        auto empty_scene = MakeRef<SceneManagement::Scene>("GameUI_ReloadCheckDone");
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(empty_scene);
+        Render::Camera::sCurrent = camera;
+        service.Tick();
     }
 }// namespace
 
@@ -1053,6 +1175,8 @@ int wmain(int argc, wchar_t **argv)
         CheckRenderedOutput(app, *service, hud, declared_hud, smoke_texture.get(), capture_dir);
         CheckScriptClickAndReload(*service, hud, &camera, project_dir);
         CheckSceneOwnership(*service, hud, &camera);
+        CheckDiagnosticsAndSelfDestroy(*service, hud);
+        CheckWidgetAssetReload(*service, hud, &camera);
         WriteEditorFixture(hud, project_dir);
 
         service->ReleaseAll();

@@ -23,7 +23,6 @@
 #include "fullscreen_quad.hlsli"
 #include "static_diffuse_probe.hlsli"
 #include "ray_trace/ddgi_common.hlsli"
-#include "surfel_common.hlsli"
 
 
 TEXTURE2D(_GBuffer0)
@@ -50,19 +49,7 @@ PerMaterialCBufferBegin
     float _DDGI_UseProbeRelocation;
     float _DDGI_DebugMode;
     float _DDGI_Enabled;
-    uint _SurfelQueryEnabled;
 PerMaterialCBufferEnd
-
-Texture2D<float4> _SurfelIrradianceTexture;
-
-bool SampleSurfelIrradiance(float2 uv, float3 world_position, float3 normal, out float3 irradiance)
-{
-    irradiance = 0.0f.xxx;
-    if (_SurfelQueryEnabled == 0u) return false;
-    const float4 sample = _SurfelIrradianceTexture.SampleLevel(g_PointClampSampler, uv, 0.0f);
-    irradiance = sample.rgb;
-    return sample.a > 0.0f;
-}
 
 float3 SampleDDGIProbeIrradiance(uint probe_index, float3 direction)
 {
@@ -241,20 +228,12 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 	OrthonormalBasis(surface_data.wnormal,surface_data.tangent,surface_data.bitangent);
 	float3 ddgi_irradiance;
 	const bool has_ddgi_irradiance = SampleDDGIIrradiance(world_pos, surface_data.wnormal, ddgi_irradiance);
-	bool has_surfel_irradiance = false;
 	if (has_ddgi_irradiance)
 	    diffuse_irradiance = ddgi_irradiance;
-	else
-	{
-	    float3 surfel_irradiance;
-	    has_surfel_irradiance = SampleSurfelIrradiance(input.uv, world_pos, surface_data.wnormal, surfel_irradiance);
-	    if (has_surfel_irradiance)
-	        diffuse_irradiance = surfel_irradiance;
-	}
 	bool has_static_probe_irradiance = false;
 	#if defined(STATIC_DIFFUSE_PROBE_GPU)
 	    float3 static_probe_irradiance;
-	    if (!has_ddgi_irradiance && !has_surfel_irradiance &&
+	    if (!has_ddgi_irradiance &&
 	        SampleStaticDiffuseProbeIrradiance(world_pos, surface_data.wnormal, static_probe_irradiance))
 	    {
 	        diffuse_irradiance = static_probe_irradiance;
@@ -269,7 +248,7 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 #elif DEBUG_WORLDPOS
 	return float4(world_pos.xyz * GetPreExposure(),1);
 #else
-        const bool has_diffuse_gi = has_ddgi_irradiance || has_surfel_irradiance || has_static_probe_irradiance;
+        const bool has_diffuse_gi = has_ddgi_irradiance || has_static_probe_irradiance;
         float3 light = max(0.0, CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
                                                  environment_irradiance, has_diffuse_gi, 1.0, environment_data.a));
 	light += surface_data.emssive;

@@ -82,6 +82,8 @@ namespace Ailu
             Ref<Widget> OnWidgetDestroying(Widget *widget);
             Widget *GetPopupWidget() const;
             Widget *GetModalPopupWidget() const;
+            [[nodiscard]] size_t PopupCount() const { return _popup_stack.size(); }
+            [[nodiscard]] size_t RegisteredWidgetCount() const { return _widgets.size(); }
             u64 GetPopupGroupId(const Widget *widget) const;
             bool IsPointInsidePopupGroup(u64 popup_group_id, Vector2f position) const;
             bool IsPopupModal(const Widget *widget) const;

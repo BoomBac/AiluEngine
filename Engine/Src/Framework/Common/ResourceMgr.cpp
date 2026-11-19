@@ -324,6 +324,10 @@ namespace Ailu
 	{
 		return *g_pResourceMgr;
 	}
+	ResourceMgr *ResourceMgr::TryGet()
+	{
+		return g_pResourceMgr;
+	}
 
     void ResourceMgr::CheckResourceKey(StringView path)
     {

@@ -89,13 +89,22 @@ C++ control surface (`GameUIService`):
 supports four fill directions and background/fill `UIBrush` values, and calls only `InvalidatePaint()` on value change.
 It is non-hit-testable by default. Brush GUIDs are resolved through `ResourceMgr` and pinned by the element.
 
-## Button events and script subscriptions
+## Button events, reload safety & diagnostics
 
 `GameUIService::BindButtonChannels` creates an instance-owned `Delegate<>` for every `Button::OnMouseClick`. Scripts and
 native callers subscribe through `GetButtonClickView`. `Delegate::EventView` holds a weak reference to delegate state,
 so it remains safe to unsubscribe after the widget is destroyed; the stale view becomes a no-op and cannot alias a
 channel created when the instance slot is reused. The active instance owns channel state, with a temporary strong
-reference retained during dispatch so a callback may destroy its own widget safely.
+reference retained during dispatch so a callback may destroy its own widget safely. Likewise, `Widget::OnEvent` holds a
+`Ref<Object>` self-guard during dispatch, and `GameUIService` snapshots `_sorted_indices` and retains `Ref<Widget>`
+while dispatching input/navigation/cancel handlers so callbacks that destroy or churn instances cannot invalidate loops.
+
+`GameUIService::EnsureAssetReloadListener` subscribes to `ResourceMgr::AddAssetReloadedListener`: reloading a `Texture2D`
+drops `_bound_textures` so instances rebind safely, and reloading a `WidgetAsset` destroys stale runtime instances
+(bumping handle generations so old `GameUIHandle` values fail) and rebuilds the active Scene HUD when in play mode.
+`GameUIService::GetDiagnostics()` (`GameUIDiagnostics`) exposes active/total/free widget slots, click/cancel channel and
+subscriber counts, pinned textures, blocking widget/context state, registered game widgets, and `UIManager` popup stack
+counts (`UIManager::RegisteredWidgetCount`, `UIManager::PopupCount`).
 
 Lua (`Engine/Inc/Framework/Script/ScriptUI.h`, global table `ui`) wraps the C++ API with small value types and GUID-
 backed handles; it never exposes `UIElement*` or `Widget*` to Lua:
@@ -118,7 +127,12 @@ reload rebuild, scripts that define `on_reload` initialize their own state there
 ## Validation
 
 - `Test/GameUIRuntimeSmoke.cpp` covers element handles, instance isolation, scene ownership, serialized hit-test
-  flags, click routing, ProgressBar repaint counts, Lua data API, Lua click subscriptions and script hot reload.
+  flags, click routing, ProgressBar repaint counts, Lua data API, Lua click subscriptions, script/WidgetAsset hot reload,
+  callback self-destruction safety, and `GameUIDiagnostics`.
+- `Test/GameUIM4AcceptanceSmoke.cpp` validates isolated cooked `manifest_v1` packaging (with `PauseMenu` via
+  `additionalAssets` and source `Assets/` removed), Lua `HUDController.lua` + `PauseMenu` runtime/focus/error diagnostics,
+  500-iteration create/destroy, blocking open/close and scene enter/exit stress loops, and `1920x1080` `kOnDemand` vs
+  every-frame performance baselines.
 - `Test/GameUIInputScalingSmoke.cpp` covers the resolution matrix (`1280x720` to `3440x1440` and `800x600`), scaler
   presets, DPI invariance (`1.0`/`1.5`/`2.0`), Editor GameView sub-rect routing/pass-through, blocking input context
   shielding, mouse capture cancellation, keyboard navigation, UIManager popup focus restoration, and simulated

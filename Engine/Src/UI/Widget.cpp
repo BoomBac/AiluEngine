@@ -374,6 +374,8 @@ namespace Ailu
 
         bool Widget::OnEvent(UIEvent &event)
         {
+            // Keep the widget alive across callbacks that destroy or unregister it mid-dispatch.
+            Ref<Object> self_guard = weak_from_this().lock();
             // Designer previews deliberately disable global routing and still forward events directly.
             if (IsPopup() && !_is_receive_event) return false;
             RequestUpdate();
@@ -534,6 +536,7 @@ namespace Ailu
                 // 鼠标按下
                 else if (event._type == UIEvent::EType::kMouseDown)
                 {
+                    const bool was_owned = target != nullptr && target->GetOwningWidget() == this;
                     UIEvent e(event);
                     e._type = UIEvent::EType::kMouseDown;
                     e._mouse_position = local_mouse_pos;
@@ -541,7 +544,8 @@ namespace Ailu
                     e._target = target;
                     event._is_handled = DispatchEvent(e);
                     //LOG_INFO("Event stop at widget: {},event: {}", _name, e.ToString());
-                    UIManager::Get()->_capture_target = target;// 记录捕获目标
+                    if (!was_owned || (target != nullptr && target->GetOwningWidget() == this))
+                        UIManager::Get()->_capture_target = target;// 记录捕获目标
                 }
                 // 鼠标释放
                 else if (event._type == UIEvent::EType::kMouseUp)

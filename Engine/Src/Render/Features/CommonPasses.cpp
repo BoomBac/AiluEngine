@@ -1,5 +1,4 @@
 #include "Render/Features/CommonPasses.h"
-#include "Render/Features/SurfelGI.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ResourceMgr.h"
@@ -37,8 +36,6 @@ namespace Ailu::Render
 {
     namespace
     {
-        const ShaderPropertyId kSurfelQueryEnabledPropertyId = Shader::PropertyID("_SurfelQueryEnabled");
-
         struct QueuedDrawItem
         {
             PreparedDrawCommand _command{};
@@ -1069,18 +1066,6 @@ namespace Ailu::Render
     void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
         const bool use_shadow_maps = rendering_data._shadow_set != nullptr && rendering_data._shadow_set->_valid;
-        bool use_surfel_query = _surfel_gi != nullptr && _surfel_gi->_ready_for_current_view && !_surfel_gi->_lighting_reset_pending &&
-                                      _surfel_gi->_is_active &&
-                                      _surfel_gi->_has_active_component && _surfel_gi->_settings._enabled &&
-                                      _surfel_gi->_settings._lighting_enabled &&
-                                      _surfel_gi->_surfel_pool != nullptr &&
-                                      _surfel_gi->_surfel_lighting != nullptr &&
-                                      _surfel_gi->_surfel_state != nullptr &&
-                                      _surfel_gi->_query_grid_cells != nullptr &&
-                                      _surfel_gi->_query_grid_indices != nullptr &&
-                                      _surfel_gi->_query_debug_counters != nullptr;
-        const auto visible_irradiance = use_surfel_query ? _surfel_gi->RecordGather(graph, rendering_data) : RDG::RGHandle{};
-        use_surfel_query = use_surfel_query && visible_irradiance.IsValid();
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
                           builder.Read(rendering_data._rg_handles._gbuffers[0]);
@@ -1107,12 +1092,11 @@ namespace Ailu::Render
                               builder.Read(rendering_data._ddgi_lighting._distance_atlas_handle);
                           if (rendering_data._ddgi_lighting._probe_data_handle.IsValid())
                               builder.Read(rendering_data._ddgi_lighting._probe_data_handle);
-                          if (use_surfel_query) builder.Read(visible_irradiance);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                       },
-                          [this, use_surfel_query, visible_irradiance](RDG::RenderGraph &graph,
-                                                                                 CommandBuffer *cmd,
-                                                                                 const RenderingData &data)
+                          [this](RDG::RenderGraph &graph,
+                                 CommandBuffer *cmd,
+                                 const RenderingData &data)
                       {
                             _p_lighting_material->SetTexture("_GBuffer0", graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                             _p_lighting_material->SetTexture("_GBuffer1", graph.Resolve<Texture>(data._rg_handles._gbuffers[1]));
@@ -1153,9 +1137,6 @@ namespace Ailu::Render
                             GPUBuffer *ddgi_probe_data = data._ddgi_lighting._probe_data_handle.IsValid()
                                 ? graph.Resolve<GPUBuffer>(data._ddgi_lighting._probe_data_handle) : nullptr;
                             _p_lighting_material->SetBuffer("_DDGI_ProbeData", ddgi_probe_data);
-                            _p_lighting_material->SetInt(kSurfelQueryEnabledPropertyId, use_surfel_query ? 1 : 0);
-                            _p_lighting_material->SetTexture("_SurfelIrradianceTexture",
-                                use_surfel_query ? graph.Resolve<Texture>(visible_irradiance) : Texture::s_p_default_black);
                             cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
                             cmd->SetRenderTarget(data._rg_handles._color_target);
                             cmd->DrawFullScreenQuad(_p_lighting_material.get());
@@ -1178,8 +1159,6 @@ namespace Ailu::Render
         BindDDGILighting(_p_lighting_material.get(), rendering_data,
                          rendering_data._ddgi_lighting._irradiance_atlas_texture.get(),
                          rendering_data._ddgi_lighting._distance_atlas_texture.get());
-        _p_lighting_material->SetInt(kSurfelQueryEnabledPropertyId, 0);
-        _p_lighting_material->SetTexture("_SurfelIrradianceTexture", Texture::s_p_default_black);
         auto cmd = CommandBufferPool::Get("DeferredLightingPass");
         {
             PROFILE_BLOCK_GPU(cmd.get(), _name)

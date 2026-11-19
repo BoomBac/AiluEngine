@@ -257,6 +257,7 @@ namespace Ailu::UI
     {
         if (_is_shutting_down)
             return {};
+        EnsureAssetReloadListener();
         auto asset = ResourceMgr::Get().Load<WidgetAsset>(asset_path);
         if (asset == nullptr)
         {
@@ -285,6 +286,7 @@ namespace Ailu::UI
         auto *manager = UIManager::Get();
         if (manager == nullptr)
             return {};
+        EnsureAssetReloadListener();
         EnsureDefaultTheme();
         if (_view._output == nullptr)
             ApplyViewContext();
@@ -301,10 +303,14 @@ namespace Ailu::UI
         widget->SetPosition(Vector2f::kZero);
         widget->BindOutput(_view._output, nullptr);
 
+        Guid asset_guid = Guid::EmptyGuid();
+        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+            asset_guid = resources->GetAssetGuid(asset.get());
+
         SceneManagement::Scene *scene =
             ownership == EGameUIOwnership::kScene ? SceneManagement::SceneMgr::Get().ActiveScene() : nullptr;
         manager->RegisterWidget(widget);
-        const GameUIHandle handle = AddInstance(std::move(widget), asset, scene, ownership, layer);
+        const GameUIHandle handle = AddInstance(std::move(widget), asset, asset_guid, scene, ownership, layer);
         if (Instance *instance = Find(handle))
         {
             if (_view._size.x > 0.0f && _view._size.y > 0.0f)
@@ -547,8 +553,10 @@ namespace Ailu::UI
         if (active_index == kInvalidInstanceIndex)
             return false;
 
+        const GameUIHandle active_handle = MakeHandle(active_index);
         Instance &instance = _instances[active_index];
-        Widget *widget = instance._widget.get();
+        Ref<Widget> widget_guard = instance._widget;
+        Widget *widget = widget_guard.get();
         if (widget == nullptr || widget->Root() == nullptr)
             return false;
 
@@ -567,7 +575,7 @@ namespace Ailu::UI
             current = nullptr;
             if (!instance._focused_element_guid.IsEmpty())
             {
-                UIElement *saved = FindElement(MakeHandle(active_index), instance._focused_element_guid);
+                UIElement *saved = FindElement(active_handle, instance._focused_element_guid);
                 if (saved != nullptr && saved->CanReceiveFocus())
                     current = saved;
             }
@@ -626,8 +634,12 @@ namespace Ailu::UI
         if (next == nullptr)
             return false;
 
+        Instance *still_alive = Find(active_handle);
+        if (still_alive == nullptr || still_alive->_widget.get() != widget)
+            return false;
+
         manager->SetFocusVisible(true);
-        instance._focused_element_guid = next->GuidValue();
+        still_alive->_focused_element_guid = next->GuidValue();
         manager->SetFocus(next);
         return true;
     }
@@ -641,14 +653,14 @@ namespace Ailu::UI
         if (manager == nullptr)
             return false;
 
-        Instance &instance = _instances[active_index];
+        Ref<Widget> widget_guard = _instances[active_index]._widget;
         UIElement *focused = manager->GetFocusedElement();
-        if (!IsElementInWidgetTree(focused, instance._widget.get()) || !focused->CanReceiveFocus())
+        if (!IsElementInWidgetTree(focused, widget_guard.get()) || !focused->CanReceiveFocus())
         {
             ActivateScopeFocus(active_index);
             focused = manager->GetFocusedElement();
         }
-        if (focused == nullptr || !IsElementInWidgetTree(focused, instance._widget.get()) || !focused->CanReceiveFocus())
+        if (focused == nullptr || !IsElementInWidgetTree(focused, widget_guard.get()) || !focused->CanReceiveFocus())
             return false;
 
         manager->SetFocusVisible(true);
@@ -671,10 +683,12 @@ namespace Ailu::UI
         if (active_index == kInvalidInstanceIndex)
             return false;
 
-        Instance &instance = _instances[active_index];
+        const GameUIHandle active_handle = MakeHandle(active_index);
+        Ref<Widget> widget_guard = _instances[active_index]._widget;
+        const std::shared_ptr<Delegate<>> cancel_delegate = _instances[active_index]._cancel_delegate;
         auto *manager = UIManager::Get();
         UIElement *focused = manager != nullptr ? manager->GetFocusedElement() : nullptr;
-        if (IsElementInWidgetTree(focused, instance._widget.get()))
+        if (IsElementInWidgetTree(focused, widget_guard.get()))
         {
             UIEvent cancel_event{};
             cancel_event._type = UIEvent::EType::kCancel;
@@ -687,8 +701,7 @@ namespace Ailu::UI
                     return true;
             }
         }
-        const std::shared_ptr<Delegate<>> cancel_delegate = instance._cancel_delegate;
-        if (cancel_delegate != nullptr && cancel_delegate->HasSubscribers())
+        if (Find(active_handle) != nullptr && cancel_delegate != nullptr && cancel_delegate->HasSubscribers())
         {
             cancel_delegate->Invoke();
             return true;
@@ -759,8 +772,12 @@ namespace Ailu::UI
         if (capture_target != nullptr &&
             (ue._type == UIEvent::EType::kMouseMove || ue._type == UIEvent::EType::kMouseUp))
         {
-            for (const u32 index : _sorted_indices)
+            RebuildSortedIndices();
+            const Vector<u32> sorted_order = _sorted_indices;
+            for (const u32 index : sorted_order)
             {
+                if (index >= _instances.size())
+                    continue;
                 Instance &instance = _instances[index];
                 if (!instance._alive || instance._widget == nullptr)
                     continue;
@@ -772,7 +789,8 @@ namespace Ailu::UI
                         manager->ClearMouseCapture();
                     return false;
                 }
-                instance._widget->OnEvent(ue);
+                Ref<Widget> widget_guard = instance._widget;
+                widget_guard->OnEvent(ue);
                 ue._is_handled = true;
                 return true;
             }
@@ -791,12 +809,17 @@ namespace Ailu::UI
         }
 
         RebuildSortedIndices();
-        for (auto it = _sorted_indices.rbegin(); it != _sorted_indices.rend(); ++it)
+        const Vector<u32> sorted_order = _sorted_indices;
+        for (auto it = sorted_order.rbegin(); it != sorted_order.rend(); ++it)
         {
-            Instance &instance = _instances[*it];
+            const u32 instance_index = *it;
+            if (instance_index >= _instances.size())
+                continue;
+            Instance &instance = _instances[instance_index];
             if (!instance._alive || instance._widget == nullptr)
                 continue;
-            Widget *widget = instance._widget.get();
+            Ref<Widget> widget_guard = instance._widget;
+            Widget *widget = widget_guard.get();
             if (widget->_visibility != EVisibility::kVisible || !widget->_is_receive_event)
                 continue;
             if (!widget->IsHover(ue._mouse_position))
@@ -817,19 +840,32 @@ namespace Ailu::UI
 
             if (is_interactive)
             {
-                widget->OnEvent(ue);
-                if (ue._type == UIEvent::EType::kMouseDown && hit != nullptr && hit->CanReceiveFocus())
-                    instance._focused_element_guid = hit->GuidValue();
+                const GameUIHandle hit_handle = MakeHandle(instance_index);
+                const Guid hit_guid = hit != nullptr ? hit->GuidValue() : Guid::EmptyGuid();
+                const bool hit_focusable = hit != nullptr && hit->CanReceiveFocus();
+                widget_guard->OnEvent(ue);
+                if (ue._type == UIEvent::EType::kMouseDown && hit_focusable && !hit_guid.IsEmpty())
+                {
+                    if (Instance *still_alive = Find(hit_handle);
+                        still_alive != nullptr && still_alive->_widget.get() == widget &&
+                        FindElement(hit_handle, hit_guid) != nullptr)
+                    {
+                        still_alive->_focused_element_guid = hit_guid;
+                    }
+                }
             }
             else if (is_blocking && ue._type == UIEvent::EType::kMouseMove && widget->HasHoverPath())
             {
-                widget->ClearHoverState();
+                widget_guard->ClearHoverState();
             }
 
             // Clear hover on any lower GameUI widgets behind this blocking/interactive hit.
-            for (auto lower = std::next(it); lower != _sorted_indices.rend(); ++lower)
+            for (auto lower = std::next(it); lower != sorted_order.rend(); ++lower)
             {
-                Instance &lower_inst = _instances[*lower];
+                const u32 lower_index = *lower;
+                if (lower_index >= _instances.size())
+                    continue;
+                Instance &lower_inst = _instances[lower_index];
                 if (lower_inst._alive && lower_inst._widget != nullptr && lower_inst._widget->HasHoverPath())
                     lower_inst._widget->ClearHoverState();
             }
@@ -1057,6 +1093,15 @@ namespace Ailu::UI
     {
         if (_pre_blocking_focus == element)
             _pre_blocking_focus = nullptr;
+    }
+
+    void GameUIService::OnWidgetUnregistering(Widget *widget)
+    {
+        if (_pre_blocking_focus != nullptr && widget != nullptr &&
+            IsElementInWidgetTree(_pre_blocking_focus, widget))
+        {
+            _pre_blocking_focus = nullptr;
+        }
     }
 
     void GameUIService::ClearEditorHover()
@@ -1330,8 +1375,101 @@ namespace Ailu::UI
     {
         if (_is_shutting_down)
             return;
+        EnsureAssetReloadListener();
         ApplyViewContext();
         UpdateSceneOwnership();
+        SyncInputRouting();
+    }
+
+    GameUIDiagnostics GameUIService::GetDiagnostics() const
+    {
+        GameUIDiagnostics diag;
+        diag._active_widget_count = _instance_count;
+        diag._total_slot_count = static_cast<u64>(_instances.size());
+        diag._free_slot_count = static_cast<u64>(_free_slots.size());
+        diag._pinned_texture_count = static_cast<u64>(_bound_textures.size());
+        diag._blocking_context_pushed = _is_ui_blocking_context_pushed;
+        for (const Instance &instance : _instances)
+        {
+            if (!instance._alive)
+                continue;
+            diag._click_channel_count += static_cast<u64>(instance._click_bindings.size());
+            for (const ClickBinding &binding : instance._click_bindings)
+            {
+                if (binding._delegate != nullptr)
+                    diag._click_subscriber_count += static_cast<u64>(binding._delegate->SubscriberCount());
+            }
+            if (instance._cancel_delegate != nullptr)
+            {
+                ++diag._cancel_channel_count;
+                diag._cancel_subscriber_count += static_cast<u64>(instance._cancel_delegate->SubscriberCount());
+            }
+            if (instance._widget != nullptr &&
+                instance._widget->_visibility == EVisibility::kVisible &&
+                instance._input_mode == EGameUIInputMode::kBlocking)
+            {
+                ++diag._blocking_widget_count;
+            }
+        }
+        if (const auto *manager = UIManager::Get(); manager != nullptr)
+        {
+            diag._popup_stack_count = static_cast<u64>(manager->PopupCount());
+            for (const auto &widget : manager->_widgets)
+            {
+                if (widget != nullptr && widget->IsGameUI())
+                    ++diag._registered_game_widget_count;
+            }
+        }
+        return diag;
+    }
+
+    void GameUIService::EnsureAssetReloadListener()
+    {
+        if (_asset_reload_listener_id != 0u || _is_shutting_down)
+            return;
+        if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+        {
+            _asset_reload_listener_id = resources->AddAssetReloadedListener([this](Asset *asset)
+            {
+                OnAssetReloaded(asset);
+            });
+        }
+    }
+
+    void GameUIService::OnAssetReloaded(Asset *asset)
+    {
+        if (_is_shutting_down || asset == nullptr || asset->GetGuid().IsEmpty())
+            return;
+        if (asset->_asset_type == Render::Texture2D::StaticType())
+        {
+            if (!asset->_asset_path.empty())
+                _bound_textures.erase(asset->_asset_path);
+            return;
+        }
+        if (asset->_asset_type != WidgetAsset::StaticType())
+            return;
+
+        const Guid reloaded_guid = asset->GetGuid();
+        bool rebuild_auto_hud = _auto_scene != nullptr && _auto_scene->GameUIAssetGuid() == reloaded_guid;
+        Vector<u32> stale_indices;
+        for (u32 index = 0u; index < _instances.size(); ++index)
+        {
+            const Instance &instance = _instances[index];
+            if (instance._alive && instance._asset_guid == reloaded_guid)
+                stale_indices.push_back(index);
+        }
+        for (const u32 index : stale_indices)
+        {
+            if (_auto_hud.IsValid() && _auto_hud._index == index)
+                rebuild_auto_hud = true;
+            ReleaseInstance(index);
+        }
+        if (rebuild_auto_hud)
+        {
+            _auto_scene = nullptr;
+            _auto_hud = {};
+            UpdateSceneOwnership();
+        }
         SyncInputRouting();
     }
 
@@ -1340,6 +1478,12 @@ namespace Ailu::UI
         if (_is_shutting_down)
             return;
         _is_shutting_down = true;
+        if (_asset_reload_listener_id != 0u)
+        {
+            if (auto *resources = ResourceMgr::TryGet(); resources != nullptr)
+                resources->RemoveAssetReloadedListener(_asset_reload_listener_id);
+            _asset_reload_listener_id = 0u;
+        }
         if (auto *app = Application::Instance(); app != nullptr && app->GetInputSystemPtr() != nullptr)
         {
             if (app->GetInputSystem().FindContext(kGameUIBlockingContextName) != nullptr)
@@ -1538,8 +1682,8 @@ namespace Ailu::UI
         }
     }
 
-    GameUIHandle GameUIService::AddInstance(Ref<Widget> widget, Ref<WidgetAsset> asset, SceneManagement::Scene *scene,
-                                            EGameUIOwnership ownership, EGameUILayer layer)
+    GameUIHandle GameUIService::AddInstance(Ref<Widget> widget, Ref<WidgetAsset> asset, const Guid &asset_guid,
+                                            SceneManagement::Scene *scene, EGameUIOwnership ownership, EGameUILayer layer)
     {
         u32 index;
         if (!_free_slots.empty())
@@ -1556,6 +1700,7 @@ namespace Ailu::UI
         const u32 generation = instance._generation;
         instance._widget = std::move(widget);
         instance._asset = std::move(asset);
+        instance._asset_guid = asset_guid;
         instance._scene = scene;
         instance._ownership = ownership;
         instance._layer = layer;
@@ -1591,6 +1736,7 @@ namespace Ailu::UI
             _auto_hud = {};
         instance._widget.reset();
         instance._asset.reset();
+        instance._asset_guid = Guid::EmptyGuid();
         instance._scene = nullptr;
         instance._focused_element_guid = Guid::EmptyGuid();
         instance._cancel_delegate.reset();
@@ -1635,7 +1781,11 @@ namespace Ailu::UI
             {
                 auto asset = ResourceMgr::Get().Load<WidgetAsset>(active_scene->GameUIAssetGuid());
                 if (asset != nullptr)
+                {
                     _auto_hud = CreateWidget(asset, EGameUIOwnership::kScene, EGameUILayer::kHud);
+                    if (Instance *inst = Find(_auto_hud); inst != nullptr && inst->_asset_guid.IsEmpty())
+                        inst->_asset_guid = active_scene->GameUIAssetGuid();
+                }
                 if (!_auto_hud.IsValid())
                     LOG_ERROR("GameUIService: scene '{}' HUD asset {} failed to load or instantiate", active_scene->Name(),
                               active_scene->GameUIAssetGuid().ToString());

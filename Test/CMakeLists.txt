@@ -1,28 +1,4 @@
 project (Test)
-add_executable(SurfelTemporalSmoke EXCLUDE_FROM_ALL SurfelTemporalSmoke.cpp)
-target_compile_features(SurfelTemporalSmoke PRIVATE cxx_std_20)
-target_include_directories(SurfelTemporalSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
-set_target_properties(SurfelTemporalSmoke PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
-add_test(NAME SurfelTemporalSmoke COMMAND SurfelTemporalSmoke)
-add_executable(SurfelSurfaceOwnersSmoke EXCLUDE_FROM_ALL SurfelSurfaceOwnersSmoke.cpp)
-target_compile_features(SurfelSurfaceOwnersSmoke PRIVATE cxx_std_20)
-target_link_libraries(SurfelSurfaceOwnersSmoke PRIVATE Engine)
-set_target_properties(SurfelSurfaceOwnersSmoke PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
-add_custom_command(TARGET SurfelSurfaceOwnersSmoke POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelSurfaceOwnersSmoke>"
-    VERBATIM)
-add_test(NAME SurfelSurfaceOwnersSmoke COMMAND SurfelSurfaceOwnersSmoke)
-add_executable(SurfelLightingChangesSmoke EXCLUDE_FROM_ALL SurfelLightingChangesSmoke.cpp)
-target_compile_features(SurfelLightingChangesSmoke PRIVATE cxx_std_20)
-target_link_libraries(SurfelLightingChangesSmoke PRIVATE Engine)
-set_target_properties(SurfelLightingChangesSmoke PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
-add_custom_command(TARGET SurfelLightingChangesSmoke POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelLightingChangesSmoke>"
-    VERBATIM)
-add_test(NAME SurfelLightingChangesSmoke COMMAND SurfelLightingChangesSmoke)
 add_executable(JoltSdkSmoke EXCLUDE_FROM_ALL JoltSdkSmoke.cpp)
 target_compile_features(JoltSdkSmoke PRIVATE cxx_std_20)
 target_link_libraries(JoltSdkSmoke PRIVATE Jolt)
@@ -673,12 +649,6 @@ add_custom_command(TARGET DescriptorPageGrowthSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:DescriptorPageGrowthSmoke>"
     VERBATIM)
 ailu_configure_test_target(MotionVectorGpuAcceptance)
-add_executable(SurfelSurfaceGpuAcceptance EXCLUDE_FROM_ALL SurfelSurfaceGpuAcceptance.cpp)
-ailu_configure_test_target(SurfelSurfaceGpuAcceptance)
-target_link_libraries(SurfelSurfaceGpuAcceptance PRIVATE d3d12)
-add_custom_command(TARGET SurfelSurfaceGpuAcceptance POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelSurfaceGpuAcceptance>"
-    VERBATIM)
 target_link_libraries(MotionVectorGpuAcceptance PRIVATE d3d12)
 add_custom_command(TARGET MotionVectorGpuAcceptance POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MotionVectorGpuAcceptance>"
@@ -728,6 +698,13 @@ add_executable(GameUIInputScalingSmoke GameUIInputScalingSmoke.cpp)
 ailu_configure_test_target(GameUIInputScalingSmoke)
 add_custom_command(TARGET GameUIInputScalingSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIInputScalingSmoke>"
+    VERBATIM)
+
+# Game UI M4: cooked manifest_v1 runtime, 500x3 stress loops, popup focus order, error diagnostics, perf baseline.
+add_executable(GameUIM4AcceptanceSmoke GameUIM4AcceptanceSmoke.cpp)
+ailu_configure_test_target(GameUIM4AcceptanceSmoke)
+add_custom_command(TARGET GameUIM4AcceptanceSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIM4AcceptanceSmoke>"
     VERBATIM)
 
 # Editor progress state tests require no window, renderer or initialized runtime.
@@ -1202,6 +1179,7 @@ set(AILU_TEST_TARGETS
     UISliderHoverSmoke
     GameUIRuntimeSmoke
     GameUIInputScalingSmoke
+    GameUIM4AcceptanceSmoke
     EditorProgressSmoke
     PlayerBootstrapSmoke
     BuildCliSmoke
@@ -1237,25 +1215,3 @@ get_property(test_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(target_name IN LISTS test_directory_targets)
     set_property(TARGET ${target_name} PROPERTY FOLDER "Tests")
 endforeach()
-
-
-add_executable(SurfelLightingGpuAcceptance EXCLUDE_FROM_ALL SurfelLightingGpuAcceptance.cpp)
-ailu_configure_test_target(SurfelLightingGpuAcceptance)
-target_link_libraries(SurfelLightingGpuAcceptance PRIVATE d3d12 winmm)
-add_custom_command(TARGET SurfelLightingGpuAcceptance POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelLightingGpuAcceptance>"
-    VERBATIM)
-
-add_executable(SurfelCoverageGpuAcceptance EXCLUDE_FROM_ALL SurfelCoverageGpuAcceptance.cpp)
-ailu_configure_test_target(SurfelCoverageGpuAcceptance)
-target_link_libraries(SurfelCoverageGpuAcceptance PRIVATE d3d12 winmm)
-add_custom_command(TARGET SurfelCoverageGpuAcceptance POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelCoverageGpuAcceptance>"
-    VERBATIM)
-
-add_executable(SurfelVisibilityGpuAcceptance EXCLUDE_FROM_ALL SurfelVisibilityGpuAcceptance.cpp)
-ailu_configure_test_target(SurfelVisibilityGpuAcceptance)
-target_link_libraries(SurfelVisibilityGpuAcceptance PRIVATE d3d12 winmm)
-add_custom_command(TARGET SurfelVisibilityGpuAcceptance POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelVisibilityGpuAcceptance>"
-    VERBATIM)

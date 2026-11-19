@@ -754,6 +754,8 @@ namespace Ailu::UI
             if (IsElementInWidget(popup._previous_focus, widget))
                 popup._previous_focus = nullptr;
         }
+        if (auto *game_ui = GameUIService::Get())
+            game_ui->OnWidgetUnregistering(widget);
 
         for (auto &w: _widgets)
         {

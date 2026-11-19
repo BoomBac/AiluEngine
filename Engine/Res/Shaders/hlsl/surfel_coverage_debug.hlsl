@@ -18,7 +18,9 @@ static const float kInvalidCoverage = 1.0e20f;
 
 float4 PSMain(FullScreenPSInput input) : SV_TARGET
 {
-    float coverage = SAMPLE_TEXTURE2D_LOD(_BlitSourceTex, g_LinearClampSampler, input.uv, 0).r;
-    coverage = coverage >= kInvalidCoverage * 0.1f ? 0.0f : saturate(coverage);
+    float coverage = SAMPLE_TEXTURE2D_LOD(_BlitSourceTex, g_PointClampSampler, input.uv, 0).r;
+    if (coverage >= kInvalidCoverage * 0.1f)
+        discard;
+    coverage = saturate(coverage);
     return float4(coverage.xxx, 1.0f);
 }

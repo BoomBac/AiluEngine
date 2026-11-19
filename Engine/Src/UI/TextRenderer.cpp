@@ -43,10 +43,17 @@ namespace Ailu
             s_default_font = ResourceMgr::Get()._default_font.get();
             _bitmap_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
                                             "DefaultTextMaterial");
-            _bitmap_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
             _msdf_mat = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_text.alasset"),
                                           "DefaultTextMaterial");
-            _msdf_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
+            if (s_default_font != nullptr && !s_default_font->_pages.empty())
+            {
+                _bitmap_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
+                _msdf_mat->SetTexture("_MainTex", s_default_font->_pages[0]._texture.get());
+            }
+            else
+            {
+                LOG_ERROR("TextRenderer::Initialize: default font is missing or has no atlas pages");
+            }
             _msdf_mat->EnableKeyword("_MSDF");
             _default_block = AL_NEW_TAG(EMemoryTag::kUi, DrawerBlock, _bitmap_mat);
         }
@@ -95,7 +102,7 @@ namespace Ailu
 
         void TextRenderer::AppendTextLayout(const Render::TextLayoutResult &layout, Vector2f pos, Matrix4x4f matrix, Color color, Font *font, DrawerBlock *block)
         {
-            if (layout._glyphs.empty())
+            if (font == nullptr || layout._glyphs.empty())
                 return;
             // Snap hinted glyphs only at unit scale. Per-glyph snapping after scale makes spacing jump during a tween.
             const bool snap_raster_origins = layout._raster_size && std::abs(matrix[0][0] - 1.0f) < 0.000001f &&
@@ -166,11 +173,15 @@ namespace Ailu
                 block->_index_buf[i_base + 4] = v_base + 3;
                 block->_index_buf[i_base + 5] = v_base + 2;
 
+                Render::Texture *glyph_texture = atlas ? atlas.get()
+                    : (g._page < font->_pages.size() ? font->_pages[g._page]._texture.get() : nullptr);
+                if (glyph_texture == nullptr)
+                    continue;
                 UIRenderer::Get()->AppendNode(block,
                                               4u,
                                               6u,
                                               font->_is_msdf ? _msdf_mat.get() : _bitmap_mat.get(),
-                                              atlas ? atlas.get() : font->_pages[g._page]._texture.get(),
+                                              glyph_texture,
                                               font->_is_msdf ? font->_msdf_distance_range : 0.0f);
             }
         }

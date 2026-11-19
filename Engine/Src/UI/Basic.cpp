@@ -1968,7 +1968,11 @@ namespace Ailu
         {
             if (!_texture_guid.empty())
             {
-                SetTexture(ResourceMgr::Get().Load<Texture2D>(Guid(_texture_guid)).get());
+                const Guid guid(_texture_guid);
+                Ref<Texture2D> texture = guid.IsEmpty() ? nullptr : ResourceMgr::Get().Load<Texture2D>(guid);
+                if (texture == nullptr)
+                    LOG_ERROR("Image '{}' texture asset '{}' failed to load", Name(), _texture_guid);
+                SetTexture(texture.get());
             }
         }
         void Image::OnPropertyChanged(const PropertyInfo &prop)

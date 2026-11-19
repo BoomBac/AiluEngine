@@ -310,34 +310,30 @@ namespace Ailu::Editor
             FIELD("Opaque Debug Disks", _debug_opaque_disks);
             FIELD("Debug Irradiance", _debug_show_irradiance);
             RANGE("Debug Irradiance Exposure", _debug_irradiance_exposure, 0, 100);
-            ENUM_FIELD("Lighting Debug", _debug_lighting_mode, "Cascade / Status", "Irradiance",
-                "Sample Count", "Update Age");
+            ENUM_FIELD("Lighting Debug", _debug_lighting_mode, "Cascade / Status", "Fixture Irradiance",
+                "Fixture Sample Count", "Fixture Update Age");
             fields.back()._persistent = false;
             FIELD("Debug Coverage", _debug_coverage);
             FIELD("Draw Screen Tile Grid", _debug_draw_tile_grid);
             fields.back()._persistent = false;
-            FIELD("Manual Spawn", _manual_spawn);
-            fields.back()._persistent = false;
-            auto spawn = MakeInspectorField<T>("spawn_once", "Spawn Once", [](T &) { return false; },
-                [](T &c, bool) { c._manual_spawn = true; c._spawn_once_requested = true; });
-            spawn._persistent = false;
-            spawn._action = true;
-            fields.push_back(std::move(spawn));
-            RANGE("Base Cell Size", _base_cell_size, .001, 10);
-            RANGE("Cascade Count", _cascade_count, 1, 5);
-            RANGE("Grid Resolution", _grid_resolution, 8, 128);
-            RANGE("Target Pixel Radius", _target_pixel_radius, 1, 64);
-            RANGE("Spawn Coverage Threshold", _spawn_coverage_threshold, 0, 1);
-            RANGE("Spawn Spacing Scale", _spawn_spacing_scale, .5, 3);
-            RANGE("Max Spawn Per Frame", _max_spawn_per_frame, 1, 4096);
-            FIELD("Lighting Enabled", _lighting_enabled);
-            RANGE("Rays Per Surfel", _rays_per_surfel, 1, 8);
-            RANGE("Lighting Updates Per Frame", _max_lighting_updates_per_frame, 1, 4096);
-            RANGE("Lighting Max Ray Distance", _lighting_max_ray_distance, .01, std::numeric_limits<f32>::max());
-            RANGE("Spawn Normal Threshold", _spawn_normal_threshold, 0, 1);
-            RANGE("Blue Noise Strength", _blue_noise_strength, 0, 1);
-            RANGE("Max Surfel Count", _max_surfel_count, 1, std::numeric_limits<u32>::max());
             RANGE("Debug Cascade", _debug_cascade, -1, 4);
+            // Legacy algorithm fields preserved for asset compatibility; no runtime effect after M2.
+            FIELD("[Legacy / No Effect] Manual Spawn", _manual_spawn);
+            fields.back()._persistent = false;
+            RANGE("[Legacy / No Effect] Base Cell Size", _base_cell_size, .001, 10);
+            RANGE("[Legacy / No Effect] Cascade Count", _cascade_count, 1, 5);
+            RANGE("[Legacy / No Effect] Grid Resolution", _grid_resolution, 8, 128);
+            RANGE("[Legacy / No Effect] Target Pixel Radius", _target_pixel_radius, 1, 64);
+            RANGE("[Legacy / No Effect] Spawn Coverage Threshold", _spawn_coverage_threshold, 0, 1);
+            RANGE("[Legacy / No Effect] Spawn Spacing Scale", _spawn_spacing_scale, .5, 3);
+            RANGE("[Legacy / No Effect] Max Spawn Per Frame", _max_spawn_per_frame, 1, 4096);
+            FIELD("[Legacy / Not Implemented] Lighting Enabled", _lighting_enabled);
+            RANGE("[Legacy / No Effect] Rays Per Surfel", _rays_per_surfel, 1, 8);
+            RANGE("[Legacy / No Effect] Lighting Updates Per Frame", _max_lighting_updates_per_frame, 1, 4096);
+            RANGE("[Legacy / No Effect] Lighting Max Ray Distance", _lighting_max_ray_distance, .01, std::numeric_limits<f32>::max());
+            RANGE("[Legacy / No Effect] Spawn Normal Threshold", _spawn_normal_threshold, 0, 1);
+            RANGE("[Legacy / No Effect] Blue Noise Strength", _blue_noise_strength, 0, 1);
+            RANGE("[Legacy / No Effect] Max Surfel Count", _max_surfel_count, 1, std::numeric_limits<u32>::max());
         }
 
         void VxgiFields(const ComponentEditorContext &, Vector<InspectorField> &fields)

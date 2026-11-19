@@ -15,6 +15,7 @@
 
 namespace Ailu
 {
+    class Asset;
     class Event;
     class Window;
     class WidgetAsset;
@@ -137,6 +138,22 @@ namespace Ailu
             bool _is_viewport_focused = false;
         };
 
+        struct GameUIDiagnostics
+        {
+            u64 _active_widget_count = 0u;
+            u64 _total_slot_count = 0u;
+            u64 _free_slot_count = 0u;
+            u64 _click_channel_count = 0u;
+            u64 _click_subscriber_count = 0u;
+            u64 _cancel_channel_count = 0u;
+            u64 _cancel_subscriber_count = 0u;
+            u64 _pinned_texture_count = 0u;
+            u64 _blocking_widget_count = 0u;
+            u64 _registered_game_widget_count = 0u;
+            u64 _popup_stack_count = 0u;
+            bool _blocking_context_pushed = false;
+        };
+
         // Owns game HUD widget instances. It creates WidgetAsset instances, keeps them registered
         // in UIManager, and binds every instance to the game output target. Widget trees, layout,
         // animation and paint caches stay owned by the existing UI framework.
@@ -201,6 +218,7 @@ namespace Ailu
             void TickNavigation(f32 dt);
             void OnWindowLostFocus(Window *window);
             void OnElementDestroying(UIElement *element);
+            void OnWidgetUnregistering(Widget *widget);
             void ClearEditorHover();
 
             // --- M2 runtime element control -------------------------------------------------
@@ -233,6 +251,7 @@ namespace Ailu
             GameUIHandle GetSceneHudHandle() const { return _auto_hud; }
             [[nodiscard]] bool HasWidgets() const { return _instance_count > 0u; }
             [[nodiscard]] u64 WidgetCount() const { return _instance_count; }
+            [[nodiscard]] GameUIDiagnostics GetDiagnostics() const;
             [[nodiscard]] const GameUIViewContext &ViewContext() const { return _view; }
 
             // Submits the instances in layer order into their bound game output target.
@@ -251,6 +270,7 @@ namespace Ailu
             {
                 Ref<Widget> _widget;
                 Ref<WidgetAsset> _asset;
+                Guid _asset_guid = Guid::EmptyGuid();
                 SceneManagement::Scene *_scene = nullptr;
                 EGameUIOwnership _ownership = EGameUIOwnership::kScene;
                 EGameUILayer _layer = EGameUILayer::kHud;
@@ -269,8 +289,10 @@ namespace Ailu
             Instance *Find(GameUIHandle handle);
             const Instance *Find(GameUIHandle handle) const;
             GameUIHandle MakeHandle(u32 index) const;
-            GameUIHandle AddInstance(Ref<Widget> widget, Ref<WidgetAsset> asset, SceneManagement::Scene *scene,
-                                     EGameUIOwnership ownership, EGameUILayer layer);
+            GameUIHandle AddInstance(Ref<Widget> widget, Ref<WidgetAsset> asset, const Guid &asset_guid,
+                                     SceneManagement::Scene *scene, EGameUIOwnership ownership, EGameUILayer layer);
+            void EnsureAssetReloadListener();
+            void OnAssetReloaded(Asset *asset);
             void ReleaseInstance(u32 index);
             void BindButtonChannels(Instance &instance);
             void ReleaseButtonChannels(Instance &instance);
@@ -308,6 +330,7 @@ namespace Ailu
             GameUIHandle _auto_hud;
             u32 _next_order = 0u;
             u64 _instance_count = 0u;
+            u64 _asset_reload_listener_id = 0u;
             bool _was_playing = false;
             bool _is_shutting_down = false;
         };

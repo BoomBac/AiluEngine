@@ -119,7 +119,6 @@ namespace Ailu::Render
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         log_feature("SurfelGIFeature");
         _surfel_gi = _owned_features.back();
-        _lighting_pass->SetSurfelGI(static_cast<SurfelGIFeature *>(_surfel_gi));
         _owned_features.push_back(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
         log_feature("SpriteRenderFeature");
         _sprite = _owned_features.back();
@@ -372,7 +371,6 @@ namespace Ailu::Render
             hzb_desc._mip_num = Texture::MaxMipmapCount(hzb_desc._width, hzb_desc._height);
             _rendering_data._rg_handles._hzb = _rd_graph->CreateResource(hzb_desc, RenderResourceName::kHZB);
             _rendering_data._rg_handles._ao_tex = RDG::RGHandle{0u, 0u};
-            _rendering_data._rg_handles._surfel_coverage = RDG::RGHandle{0u, 0u};
             // 由 PostprocessStack 在注册阶段填充；未启用后处理时 FinalBlit 回退到 _color_target。
             _rendering_data._rg_handles._final_color = RDG::RGHandle{};
         }

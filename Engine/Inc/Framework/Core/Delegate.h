@@ -74,6 +74,14 @@ namespace Ailu
             std::lock_guard<std::mutex> lock(state->_mutex);
             return !state->_handlers.empty();
         }
+        [[nodiscard]] size_t SubscriberCount() const
+        {
+            const std::shared_ptr<State> state = _state;
+            if (state == nullptr)
+                return 0u;
+            std::lock_guard<std::mutex> lock(state->_mutex);
+            return state->_handlers.size();
+        }
 
         void Invoke(Args... args)
         {
