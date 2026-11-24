@@ -1,4 +1,6 @@
 #include "Render/AssetPreviewGenerator.h"
+#include "Render/ShaderInterop.h"
+#include "Render/ShaderInterop.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/AssetPreviewMaterial.h"
 #include "Render/Mesh.h"

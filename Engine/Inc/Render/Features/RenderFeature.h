@@ -4,8 +4,8 @@
 #include "Framework/Common/NonCopyable.h"
 #include "Objects/Object.h"
 #include "Render/RenderGraph/RenderGraphFwd.h"
+#include <atomic>
 #include "generated/RenderFeature.gen.h"
-
 namespace Ailu
 {
     namespace Render
@@ -92,17 +92,33 @@ namespace Ailu
         };
 
         class Renderer;
+        enum class ERenderFeatureOverride : u8
+        {
+            kDefault,
+            kDisabled,
+            kEnabled
+        };
+
         class AILU_API RenderFeature : public Object, public NonCopyable
         {
         public:
-            RenderFeature(const String &name): Object(name), _is_active(true){};
+            RenderFeature(const String &name) : Object(name) {};
             ~RenderFeature() {};
             virtual void AddRenderPasses(Renderer &renderer, const RenderingData & rendering_data) {};
-            bool IsActive() const { return _is_active; };
-            virtual void SetActive(bool is_active) { _is_active = is_active; };
+            bool IsActive(bool default_active = true) const
+            {
+                const auto value = ActiveOverride();
+                return value == ERenderFeatureOverride::kDefault ? default_active : value == ERenderFeatureOverride::kEnabled;
+            }
+            virtual void SetActive(bool is_active)
+            {
+                _active_override.store(is_active ? ERenderFeatureOverride::kEnabled : ERenderFeatureOverride::kDisabled);
+            }
+            void ClearActiveOverride() { _active_override.store(ERenderFeatureOverride::kDefault); }
+            ERenderFeatureOverride ActiveOverride() const { return _active_override.load(); }
 
-        protected:
-            bool _is_active;
+        private:
+            std::atomic<ERenderFeatureOverride> _active_override{ERenderFeatureOverride::kDefault};
         };
     }
 }// namespace Ailu

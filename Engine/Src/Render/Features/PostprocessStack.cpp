@@ -1,4 +1,5 @@
 #include "Render/Features/PostprocessStack.h"
+#include "Render/ShaderInterop.h"
 
 #include "Render/RenderingData.h"
 #include "Framework/Common/ResourceMgr.h"

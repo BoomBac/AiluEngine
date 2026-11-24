@@ -2,6 +2,7 @@
 #define __CORE_TYPE_H__
 #include "Framework/Core/String.h"
 #include "Framework/Core/SmartPtr.h"
+#include "Framework/Math/ALMath.hpp"
 #include "RenderConstants.h"
 #include "RHI/Types/Binding.h"
 #include <mutex>

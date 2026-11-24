@@ -51,8 +51,7 @@ namespace Ailu::Render
         _execute_pass.Setup(camera, frame_index, rendering_data._width, rendering_data._height, current_uv_jitter,
                             rendering_data._camera_data._camera_color_target_desc, params, quality,
                             rendering_data._pre_exposure);
-        if (renderer._is_use_render_graph)
-            renderer.EnqueuePass(&_prepare_pass);
+        renderer.EnqueuePass(&_prepare_pass);
         renderer.EnqueuePass(&_execute_pass);
     }
 

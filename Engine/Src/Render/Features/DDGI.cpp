@@ -1086,7 +1086,6 @@ namespace Ailu::Render
 
     DDGIFeature::DDGIFeature() : RenderFeature("DDGI")
     {
-        _is_active = true;
         _use_inline_ray_tracing = g_pGfxContext != nullptr && g_pGfxContext->IsInlineRayTracingSupported();
         _compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/ddgi.alasset");
         if (_compute_shader != nullptr)
@@ -1125,9 +1124,20 @@ namespace Ailu::Render
         _debug_pass = MakeScope<DDGIDebugPass>(*this);
     }
 
+    DDGIFeature::LightingBindingsPass::LightingBindingsPass(DDGIFeature &feature)
+        : RenderPass("DDGILightingBindings"), _feature(feature)
+    {
+        _event = ERenderPassEvent::kBeforeDeferedLighting;
+    }
+
+    void DDGIFeature::LightingBindingsPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    {
+        _feature.PrepareDeferredLighting(graph, rendering_data);
+    }
+
     void DDGIFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
     {
-        if (!_is_active || rendering_data._scene == nullptr)
+        if (!IsActive() || rendering_data._scene == nullptr)
             return;
 
         const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
@@ -1138,11 +1148,11 @@ namespace Ailu::Render
             _last_sync_frame = frame;
         }
 
-        if (_compute_shader == nullptr || _probe_trace_kernel == kInvalidComputeShaderKernelId ||
-            _volume_runtimes.empty())
-        {
+        if (_volume_runtimes.empty())
             return;
-        }
+        renderer.EnqueuePass(&_lighting_bindings);
+        if (_compute_shader == nullptr || _probe_trace_kernel == kInvalidComputeShaderKernelId)
+            return;
 
         // Periodic state report: "history_valid" stays false when the temporal swap never runs, and a
         // hysteresis that does not match the feature value means the compute constants never reached the
@@ -1243,9 +1253,6 @@ namespace Ailu::Render
     void DDGIFeature::PrepareDeferredLighting(RDG::RenderGraph &graph, RenderingData &rendering_data)
     {
         rendering_data._ddgi_lighting = {};
-        if (!_is_active || _volume_runtimes.empty())
-            return;
-
         const DDGIVolumeRuntime *fallback_runtime = nullptr;
         const DDGIVolumeRuntime *camera_runtime = nullptr;
         f32 camera_volume = std::numeric_limits<f32>::max();

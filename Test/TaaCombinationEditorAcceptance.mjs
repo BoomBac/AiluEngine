@@ -61,7 +61,7 @@ try {
     aa_mode: before.aa_mode, projection_type: before.projection_type,
     orthographic_size: before.orthographic_size, snap: true}));
   for (const feature of features.features)
-    await Rpc('render.set_feature_active', {name: feature.name, active: feature.active});
+    await Rpc('render.set_feature_active', {name: feature.name, active: feature.active, use_default: feature.override === null});
   Write('restored_scene.json', await Rpc('editor.get_state'));
 }
 

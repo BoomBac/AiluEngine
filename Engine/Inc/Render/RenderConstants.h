@@ -2,7 +2,8 @@
 #ifndef __D3DCONSTANTS__
 #define __D3DCONSTANTS__
 #include "AlgFormat.h"
-#include "ShaderInterop.h"
+#include "Framework/Core/String.h"
+#include "Framework/Core/String.h"
 #include <cstdint>
 #include <cstring>
 #include "generated/RenderConstants.gen.h"
@@ -121,35 +122,22 @@ namespace Ailu::Render
     {
         constexpr static u8 kFrameCount = 2u;
         constexpr static u16 kMaxMaterialDataCount = 512u;
-        constexpr static u32 kMaxRenderObjectCount = 2000u;
         constexpr static u32 kMaxScenePrimitiveCount = 131072u;
         constexpr static u32 kMaxSoftwareRayTracingPrimitiveCount = 65536u;
         constexpr static u32 kMaxStaticDiffuseProbeGroupCount = 256u;
         constexpr static u32 kMaxStaticDiffuseProbeCount = 16384u;
-        constexpr static u32 kMaxPassDataCount = 10u;
         constexpr static u32 kMaxTextureCount = 512u;
         constexpr static u8 kMaxUAVTextureCount = 10U;
         constexpr static u32 kMaxRenderTextureCount = 128u;
         constexpr static u32 KMaxDynamicVertexNum = 8192u;
         constexpr static u8 kMaxVertexAttrNum = 10u;
-        constexpr static u16 kMaxDirectionalLightNum = kMaxDirectionalLight;
-        constexpr static u16 kMaxPointLightNum = kMaxPointLight;
         constexpr static u16 kMaxPointShadowLightNum = 4u;
-        constexpr static u16 kMaxSpotLightNum = kMaxSpotLight;
-        constexpr static u16 kMaxAreaLightNum = kMaxAreaLight;
-        constexpr static u16 kMaxCascadeShadowMapSplitNum = kMaxCascadeShadowMapSplit;
+        constexpr static u16 kMaxCascadeShadowMapSplitNum = 4u;
 
         constexpr static u16 kMaxMRTNum = 8u;
 
         constexpr static u64 kMaxGpuTimerNum = 512u;
 
-        constexpr static u32 kPerMaterialDataSize = 256;//sizeof(ScenePerMaterialData);
-        constexpr static u32 kPerObjectDataSize = sizeof(CBufferPerObjectData);
-        constexpr static u32 kPerCameraDataSize = sizeof(CBufferPerCameraData);
-        constexpr static u32 kPerSceneDataSize = sizeof(CBufferPerSceneData);
-        //2 is pass count,create cbv for each pass
-        constexpr static u32 kPerFrameTotalSize = kPerSceneDataSize + kPerMaterialDataSize * kMaxMaterialDataCount * 2 + kPerCameraDataSize * kMaxPassDataCount +
-                                                  kPerObjectDataSize * kMaxRenderObjectCount;
         inline const static String kVSModel_5_0 = "vs_5_0";
         inline const static String kPSModel_5_0 = "ps_5_0";
         inline const static String kGSModel_5_0 = "gs_5_0";

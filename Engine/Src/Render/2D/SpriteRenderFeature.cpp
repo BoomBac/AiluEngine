@@ -8,12 +8,11 @@ namespace Ailu::Render
         : RenderFeature("SpriteRenderFeature")
     {
         _sprite_render_pass = MakeScope<SpriteRenderPass>();
-        _is_active = true;
     }
 
     void SpriteRenderFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
     {
-        if (!_is_active || !rendering_data._scene || !rendering_data._camera)
+        if (!IsActive() || !rendering_data._scene || !rendering_data._camera)
             return;
 
         renderer.EnqueuePass(_sprite_render_pass.get());

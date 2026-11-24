@@ -29,8 +29,8 @@ namespace Ailu
             RayTraceGI();
             ~RayTraceGI() = default;
             void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data);
-            void OnPropertyChanged(const PropertyInfo& prop) override;
-            void SetActive(bool is_active) override;
+            bool PrepareForView();
+            void SetPipelineActive(bool is_active);
             EDenoiserStatus DenoiserStatus() const;
             String DenoiserReason() const;
             PathTracingDenoiserDiagnostics DenoiserDiagnostics() const;
@@ -121,7 +121,7 @@ namespace Ailu
             AssetRef<ComputeShader> _gi_compute_shader;
             AssetRef<RayTracingShader> _gi_raytracing_shader;
             PathTracingDenoiserHost _denoiser_host;
-            std::shared_ptr<std::atomic<bool>> _denoiser_active_flag = std::make_shared<std::atomic<bool>>(true);
+            std::shared_ptr<std::atomic<bool>> _denoiser_active_flag = std::make_shared<std::atomic<bool>>(false);
             std::atomic<u64> _denoiser_activation_revision{0u};
             u64 _previous_denoiser_activation_revision = 0u;
             u64 _denoiser_frame_index = 0u;

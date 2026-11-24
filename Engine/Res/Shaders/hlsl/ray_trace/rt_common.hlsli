@@ -2,6 +2,11 @@
 #define RT_COMMON_HLSLI
 
 #include "../cbuffer.hlsli"
+#if defined(AL_PACKAGE_SHADER_INTEROP)
+#include "../../ShaderFeatureInterop.h"
+#else
+#include "../../../../Inc/Render/ShaderFeatureInterop.h"
+#endif
 
 struct DebugRay
 {

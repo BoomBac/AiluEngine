@@ -1,5 +1,6 @@
 #include "UI/DrawerBlock.h"
 #include "Render/GraphicsContext.h"
+#include "Render/ShaderInterop.h"
 
 namespace Ailu
 {
@@ -19,7 +20,7 @@ namespace Ailu
             _vbuf->EnableBindlessSRV(false);
             _ibuf = IndexBuffer::Create(nullptr, vert_num, std::format("block({})_ibuf", s_id_gen), true);
             _ibuf->EnableBindlessSRV(false);
-            _obj_cb = ConstantBuffer::Create(RenderConstants::kPerObjectDataSize);
+            _obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
             _vbuf->SetStream(nullptr, vert_num * sizeof(Vector3f), 0, true);
             _vbuf->SetStream(nullptr, vert_num * sizeof(Vector2f), 1, true);
             _vbuf->SetStream(nullptr, vert_num * sizeof(Vector4f), 2, true);

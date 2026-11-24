@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Render/Mesh.h"
+#include "Render/ShaderInterop.h"
 #include "Animation/SkeletonAsset.h"
 #include "Render/GraphicsContext.h"
 #include "Assets/Asset.h"
@@ -24,6 +25,13 @@ namespace Ailu::Render
     }
 
 #pragma region Mesh
+	Mesh::Mesh(Mesh &&) noexcept = default;
+	Mesh &Mesh::operator=(Mesh &&) noexcept = default;
+	std::span<const TriangleData> Mesh::GetTriangleData() const noexcept
+	{
+		return _triangle_data;
+	}
+
 	Mesh::Mesh()
 	{
 		_vertex_count = 0u;

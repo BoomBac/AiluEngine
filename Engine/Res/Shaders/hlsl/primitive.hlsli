@@ -3,6 +3,11 @@
 
 #include "cbuffer.hlsli"
 #include "spherical_harmonics.hlsli"
+#if defined(AL_PACKAGE_SHADER_INTEROP)
+#include "../ShaderFeatureInterop.h"
+#else
+#include "../../../Inc/Render/ShaderFeatureInterop.h"
+#endif
 
 // Fixed register contract, space0:
 //   b0: per-draw root constants (or the legacy per-object CBV for non-scene shaders)

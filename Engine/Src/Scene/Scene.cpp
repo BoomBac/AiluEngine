@@ -115,9 +115,6 @@ namespace Ailu::SceneManagement
         audio_sig.set(_register.GetComponentTypeID<ECS::TransformComponent>(), true);
         _register.RegisterSystem<ECS::AudioSystem>(audio_sig);
         _register.EntitySignatureChanged(_scene_root);
-        _register.RegisterOnComponentAdd<ECS::StaticMeshComponent>([](ECS::Entity entity){ RenderPipeline::Get().OnAddRenderObject(entity);
-        });
-        _register.RegisterOnComponentAdd<ECS::CSkeletonMesh>([](ECS::Entity entity){ RenderPipeline::Get().OnAddRenderObject(entity);});
         if (create_render_resources)
         {
             BufferDesc buf_desc;

@@ -18,7 +18,7 @@ namespace Ailu::RHI::DX12
         ~D3DRayTracingShader();
         const D3D12_DISPATCH_RAYS_DESC& GetDispatchDesc(u32 w,u32 h, u32 depth);
     private:
-        void DispatchRays(RHICommandBuffer *cmd, uint w, uint h, uint depth,
+        void DispatchRays(RHICommandBuffer *cmd, u32 w, u32 h, u32 depth,
                           const Render::DispatchBindingSnapshot &snapshot) final;
         bool RHICompileImpl(Render::ShaderVariantHash variant_hash, Render::EShaderCompilePolicy policy) final;
         struct DxrPipeline

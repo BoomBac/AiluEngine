@@ -5,6 +5,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Core/Containers/Map.h"
+#include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include "Objects/Object.h"
 #include "CoreType.h"

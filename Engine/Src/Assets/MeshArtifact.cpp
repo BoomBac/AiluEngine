@@ -1,4 +1,6 @@
 #include "Assets/MeshArtifact.h"
+#include "Render/ShaderInterop.h"
+#include "Render/ShaderInterop.h"
 
 #include "Framework/Common/Log.h"
 #include "pch.h"

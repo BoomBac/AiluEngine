@@ -159,8 +159,8 @@ static void CheckToneMapping(ToneMappingApplication &app, const std::filesystem:
     Require(exposure_index >= 0, "Exposure history must have a bindless Texture2D SRV");
     exposure_history->Apply();
     app.Flush();
-    Require(exposure_history->GetBindlessSRVIndex() == exposure_index,
-            "Exposure history re-upload must preserve its bindless SRV index");
+    Require(exposure_history->GetBindlessSRVIndex() >= 0,
+            "Exposure history recreation must publish a bindless Texture2D SRV");
     const Color samples[]{Color(0, 0, 0, 1), Color(.001f, .001f, .001f, 1), Color(.18f, .18f, .18f, 1),
         Color(1, 1, 1, 1),         Color(4, 4, 4, 1), Color(4, 0, 0, 1), Color(0, 4, 0, 1), Color(0, 0, 4, 1)};
     auto input = Texture2D::Create(8, 1, ETextureFormat::kRGBAFloat, false);

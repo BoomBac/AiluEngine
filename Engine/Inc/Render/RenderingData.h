@@ -29,6 +29,8 @@ namespace Ailu::Render
     class ConstantBuffer;
     class GPUBuffer;
     class Material;
+    struct PrimitiveData;
+    struct MaterialData;
 
     struct EnvironmentRuntimeData
     {
@@ -100,6 +102,7 @@ namespace Ailu::Render
         u16 _submesh_index = 0u;
         u16 _flags = 0u;
         u64 _entity_identity = 0u; // Complete ECS handle, including generation; _entity_id remains the legacy GPU index.
+        u32 _layer_mask = 1u;
     };
 
     struct RenderableObjectData
@@ -261,24 +264,23 @@ namespace Ailu::Render
     struct RenderingData
     {
     public:
-        RenderingData() {};
-        ConstantBuffer *_p_per_scene_cbuf;
-        ConstantBuffer *_p_per_camera_cbuf;
+        RenderingData() = default;
+        ConstantBuffer *_p_per_scene_cbuf = nullptr;
+        ConstantBuffer *_p_per_camera_cbuf = nullptr;
         GPUBuffer *_scene_primitive_buffer = nullptr;
         GPUBuffer *_material_buffer = nullptr;
         Vector<PrimitiveData> *_primitive_data = nullptr;
         const Vector<ScenePrimitive> *_scene_primitives = nullptr;
-        RTHandle _camera_color_target_handle;
-        RTHandle _camera_depth_target_handle;
-        RTHandle _final_rt_handle;
-        RTHandle _camera_opaque_tex_handle;
-        RTHandle _camera_depth_tex_handle;
-        RTHandle _motion_vector_tex_handle;
-        RenderTexture* _postprocess_input;
-        Rect _viewport, _scissor_rect;
+        RTHandle _camera_color_target_handle{};
+        RTHandle _camera_depth_target_handle{};
+        RTHandle _final_rt_handle{};
+        RTHandle _camera_opaque_tex_handle{};
+        RTHandle _camera_depth_tex_handle{};
+        RTHandle _motion_vector_tex_handle{};
+        RenderTexture *_postprocess_input = nullptr;
+        Rect _viewport{}, _scissor_rect{};
         GPUBuffer *_raster_area_light_buffer = nullptr;
-        u32 _width, _height;
-        u32 _pre_width, _pre_height;
+        u32 _width = 0u, _height = 0u;
         bool _is_res_changed = false;
         /*
           GBuffer0 (RG, 2通道) - 存储法线 (Packed)
@@ -323,14 +325,14 @@ namespace Ailu::Render
             RDG::RGHandle         _environment_transmittance_lut;
             RDG::RGHandle         _environment_mult_scatter_lut;
         } _rg_handles{};
-        CommandBuffer *cmd;
-        const CullResult *_cull_results;
+        CommandBuffer *cmd = nullptr;
+        const CullResult *_cull_results = nullptr;
         const ShadowSet *_shadow_set = nullptr;
         bool _render_shadow_maps = false;
         const SceneManagement::Scene *_scene = nullptr;
         const Camera *_camera = nullptr;
         CameraData _camera_data;
-        VoxelGIData _vxgi_data;
+        VoxelGIData _vxgi_data{};
         PostprocessSettings _postprocess_settings;
         const EnvironmentRuntimeData *_environment = nullptr;
         EDisplayOutput _display_output = EDisplayOutput::kHdrScRgb;
@@ -339,7 +341,7 @@ namespace Ailu::Render
         u16 _vxgi_debug_mipmap = 0u;
         DDGILightingData _ddgi_lighting;
         //temp
-        Vector4f _mainlight_world_position;
+        Vector4f _mainlight_world_position{};
         // 后处理之后的最终颜色：PostprocessStack 写入 _final_color，未启用后处理时回退到场景颜色 _color_target。
         // 注册顺序在后处理之后的叠加类 Pass（Gizmo / 编辑器 Debug / DDGI Debug 等）必须使用它；
         // 若写入 _color_target(_CameraColorAttachmentA)，该写入发生在 CopyColor 之后，不会进入最终画面。
@@ -372,6 +374,7 @@ namespace Ailu::Render
             _rg_handles._pre_exposure_ev = {};
             _rg_handles._previous_pre_exposure_ev = {};
             _ddgi_lighting = {};
+            _rg_handles._volumetric_fog_accum = {};
             _rg_handles._surface_primitive = {};
         }
     };

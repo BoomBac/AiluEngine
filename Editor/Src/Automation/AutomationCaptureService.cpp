@@ -46,6 +46,12 @@ namespace Ailu
                 return s_session;
             }
 
+            AutomationValue FeatureOverrideValue(const RenderFeature &feature)
+            {
+                const auto value = feature.ActiveOverride();
+                return value == ERenderFeatureOverride::kDefault ? AutomationValue() : AutomationValue(value == ERenderFeatureOverride::kEnabled);
+            }
+
             String StateToString(EImageCaptureState state)
             {
                 switch (state)
@@ -761,21 +767,18 @@ namespace Ailu
             {
                 AutomationMethodDesc desc;
                 desc._name = "render.set_feature_active";
-                desc._description =
-                    "Enable or disable a render feature by name (for example RayTraceGI). Some features, "
-                    "such as RayTraceGI, only register their render graph passes while active, so they must "
-                    "be turned on before render.capture_pass can target them.";
+                desc._description = "Override a render feature's requested state. The current pipeline and view determine whether it runs.";
                 desc._permission = EAutomationPermission::kExternalEffect;
                 desc._input_schema.AddParam("name", "Render feature name, e.g. 'RayTraceGI'.",
                                             EAutomationValueType::kString, true);
-                desc._input_schema.AddParam("active", "True to activate, false to deactivate.",
-                                            EAutomationValueType::kBool, true);
+                desc._input_schema.AddParam("active", "True to activate, false to deactivate.", EAutomationValueType::kBool, false);
+                desc._input_schema.AddParam("use_default", "Clear the override and use the pipeline default.", EAutomationValueType::kBool, false);
                 registry.Register("render.set_feature_active", std::move(desc), HandleSetFeatureActive);
             }
             {
                 AutomationMethodDesc desc;
                 desc._name = "render.list_features";
-                desc._description = "List render features with their active state.";
+                desc._description = "List render features, requested states, and overrides (null for the pipeline default).";
                 desc._permission = EAutomationPermission::kReadOnly;
                 registry.Register("render.list_features", std::move(desc), HandleListFeatures);
             }
@@ -1053,7 +1056,7 @@ namespace Ailu
                     if (arguments.contains("debug_target")) path_tracer->_debug_temporal_target = static_cast<u32>(arguments.at("debug_target").AsInt());
                     if (arguments.contains("output_size")) camera->OutputSize(static_cast<u16>(output_size.x), static_cast<u16>(output_size.y));
                     AutomationObject result;
-                    result.emplace("enabled", AutomationValue(renderer->_is_use_raytracing));
+                    result.emplace("enabled", AutomationValue(renderer->_is_use_raytracing.load()));
                     result.emplace("hardware_ray_tracing", AutomationValue(path_tracer->_use_hardware_ray_tracing));
                     result.emplace("hardware_supported", AutomationValue(hardware_supported));
                     const char *mode_name = "disabled";
@@ -1087,6 +1090,8 @@ namespace Ailu
             }
             const auto active_it = arguments.find("active");
             const bool active = active_it == arguments.end() || active_it->second.AsBool(true);
+            const auto default_it = arguments.find("use_default");
+            const bool use_default = default_it != arguments.end() && default_it->second.AsBool();
             const String target = name_it->second.AsString();
 
             RenderPipeline *pipeline = RenderPipeline::Instance();
@@ -1097,15 +1102,16 @@ namespace Ailu
                     AutomationErrors::kEditorNotReady, "render pipeline or renderer is not available"));
             }
 
-            for (RenderFeature *feature: renderer->GetFeatures())
+            if (auto *feature = renderer->FindFeature(target))
             {
-                if (feature == nullptr || feature->Name() != target)
-                    continue;
-                feature->SetActive(active);
-                LOG_INFO("[Automation] render feature '{}' active={}", target, active);
+                if (use_default)
+                    feature->ClearActiveOverride();
+                else
+                    feature->SetActive(active);
                 AutomationObject result;
                 result.emplace("name", AutomationValue(target));
-                result.emplace("active", AutomationValue(feature->IsActive()));
+                result.emplace("active", AutomationValue(renderer->IsFeatureRequested(*feature)));
+                result.emplace("override", FeatureOverrideValue(*feature));
                 return AutomationResult::Ok(AutomationValue(std::move(result)));
             }
 
@@ -1129,7 +1135,8 @@ namespace Ailu
                         continue;
                     AutomationObject entry;
                     entry.emplace("name", AutomationValue(feature->Name()));
-                    entry.emplace("active", AutomationValue(feature->IsActive()));
+                    entry.emplace("active", AutomationValue(renderer->IsFeatureRequested(*feature)));
+                    entry.emplace("override", FeatureOverrideValue(*feature));
                     features.emplace_back(AutomationValue(std::move(entry)));
                 }
             }

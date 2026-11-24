@@ -8,6 +8,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/Gizmo.h"
 #include "Render/Material.h"
+#include "Render/ShaderInterop.h"
 #include <Framework/Common/Profiler.h>
 #include <Framework/Common/ResourceMgr.h>
 #include <Framework/Common/Allocator.hpp>
@@ -216,8 +217,8 @@ namespace Ailu
             Render::CBufferPerObjectData per_obj_data;
             //per_obj_data._MatrixWorld = MatrixTranslation(-w * 0.5f, h * 0.5f, 0);
             per_obj_data._MatrixWorld = BuildIdentityMatrix();
-            memcpy(b->_obj_cb->GetData(), &per_obj_data, Render::RenderConstants::kPerObjectDataSize);
-            cmd->SetGlobalBuffer(Render::RenderConstants::kCBufNamePerCamera, &cb_per_cam, Render::RenderConstants::kPerCameraDataSize);
+            memcpy(b->_obj_cb->GetData(), &per_obj_data, sizeof(Render::CBufferPerObjectData));
+            cmd->SetGlobalBuffer(Render::RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(Render::CBufferPerCameraData));
             for (const auto &node: b->_nodes)
             {
                 cmd->DrawIndexed(b->_vbuf.get(), b->_ibuf.get(), b->_obj_cb.get(), node._mat, 0u, node._index_offset, node._index_num);
@@ -233,7 +234,7 @@ namespace Ailu
                 _default_block->SubmitVertexData();
             Render::CBufferPerObjectData per_obj_data;
             per_obj_data._MatrixWorld = BuildIdentityMatrix();
-            memcpy(_default_block->_obj_cb->GetData(), &per_obj_data, Render::RenderConstants::kPerObjectDataSize);
+            memcpy(_default_block->_obj_cb->GetData(), &per_obj_data, sizeof(Render::CBufferPerObjectData));
             for (const auto &node: _default_block->_nodes)
             {
                 cmd->DrawIndexed(_default_block->_vbuf.get(), _default_block->_ibuf.get(), _default_block->_obj_cb.get(), node._mat, 0u, node._index_offset, node._index_num);

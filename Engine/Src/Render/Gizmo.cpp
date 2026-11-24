@@ -10,6 +10,7 @@
 #include "Render/Mesh.h"
 #include "Render/Buffer.h"
 #include "Render/RenderingData.h"
+#include "Render/ShaderInterop.h"
 #include "pch.h"
 
 namespace Ailu::Render
@@ -522,7 +523,7 @@ namespace Ailu::Render
         s_pInstance->_instanced_mesh_renderers.clear();
         if (s_pInstance->_screen_vertex_num > 0)
         {
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &s_screen_camera_cb, RenderConstants::kPerCameraDataSize);
+            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &s_screen_camera_cb, sizeof(CBufferPerCameraData));
             s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_pos.data(), s_pInstance->_screen_vertex_num * sizeof(Vector3f), 0u, 0);
             s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_color.data(), s_pInstance->_screen_vertex_num * sizeof(Color), 1u, 0);
             Matrix4x4f view, proj;
@@ -573,7 +574,7 @@ namespace Ailu::Render
             cb_per_cam._MatrixVP = view * proj;
             cb_per_cam._MatrixVP_NoJitter = cb_per_cam._MatrixVP;
             cb_per_cam._ScreenParams = Vector4f(1.0f / w, 1.0f / h, w, h);
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, RenderConstants::kPerCameraDataSize);
+            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(CBufferPerCameraData));
             s_pInstance->_text_renderer->Render(cmd);
         }
     }

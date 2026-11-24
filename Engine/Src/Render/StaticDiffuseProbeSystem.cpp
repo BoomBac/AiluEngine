@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "Render/StaticDiffuseProbeSystem.h"
+#include "Render/ShaderFeatureInterop.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/RenderConstants.h"
 #include "Scene/Component.h"

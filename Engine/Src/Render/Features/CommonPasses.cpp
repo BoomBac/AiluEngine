@@ -11,6 +11,7 @@
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/Material.h"
 #include "Render/RenderConstants.h"
+#include "Render/ShaderInterop.h"
 #include "Render/RenderQueue.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
@@ -353,7 +354,7 @@ namespace Ailu::Render
             camera_data._ZBufferParams.z = view._type == EShadowViewType::kDirectional ? 1.0f : 0.0f;
             if (is_point_shadow)
                 camera_data._ZBufferParams = Vector4f(view._camera_near, view._camera_far, 0.0f, 0.0f);
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &camera_data, RenderConstants::kPerCameraDataSize);
+            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &camera_data, sizeof(CBufferPerCameraData));
 
             Vector<QueuedDrawItem> draw_items;
             for (const auto &[queue, objects] : view._cull_result)
@@ -720,7 +721,7 @@ namespace Ailu::Render
         //BuildPerspectiveFovLHMatrix(proj, 2.0 * atan((f32)size / ((f32)size - 0.5)), 1.0, 1.0, 100000);
         float scale = 20.0f;
         MatrixScale(_world_mat, scale, scale, scale);
-        _per_obj_cb = ConstantBuffer::Create(RenderConstants::kPerObjectDataSize);
+        _per_obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
         _per_obj_cb->SetData(reinterpret_cast<const u8 *>(&_world_mat), sizeof(Matrix4x4f));
         Vector3f targets[] =
                 {
@@ -744,13 +745,13 @@ namespace Ailu::Render
         {
             BuildViewMatrixLookToLH(view, center, targets[i], ups[i]);
             // Environment generation stores canonical radiance, independently of the view exposure history.
-            _camera_data[i] = {};
-            _camera_data[i]._pre_exposure_ev_texture_index = RenderConstants::kInvalidBindlessHandle;
-            _camera_data[i]._pre_exposure = 1.0f;
-            _camera_data[i]._MatrixVP = view * proj;
-            _camera_data[i]._CameraPos = {0.0f, 0.f, 0.f, 0.f};
-            _per_camera_cb[i] = ConstantBuffer::Create(RenderConstants::kPerCameraDataSize);
-            memcpy(_per_camera_cb[i]->GetData(), &_camera_data[i], RenderConstants::kPerCameraDataSize);
+            CBufferPerCameraData camera_data{};
+            camera_data._pre_exposure_ev_texture_index = RenderConstants::kInvalidBindlessHandle;
+            camera_data._pre_exposure = 1.0f;
+            camera_data._MatrixVP = view * proj;
+            camera_data._CameraPos = {0.0f, 0.f, 0.f, 0.f};
+            _per_camera_cb[i] = ConstantBuffer::Create(sizeof(CBufferPerCameraData));
+            memcpy(_per_camera_cb[i]->GetData(), &camera_data, sizeof(CBufferPerCameraData));
         }
         f32 mipmap_level = _prefilter_cubemap->MipmapLevel();
         for (f32 i = 0.0f; i < mipmap_level; i++)
@@ -1194,7 +1195,7 @@ namespace Ailu::Render
         _p_texture_material->SetCullMode(ECullMode::kFront);
         Matrix4x4f world_mat;
         MatrixScale(world_mat, 1000000.f, 1000000.f, 1000000.f);
-        _p_cbuffer = ConstantBuffer::Create(RenderConstants::kPerObjectDataSize);
+        _p_cbuffer = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
         _p_cbuffer->SetData(reinterpret_cast<u8 *>(&world_mat), sizeof(Matrix4x4f));
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeSkybox) + 25u);
     }
@@ -1808,7 +1809,7 @@ namespace Ailu::Render
         Vector<VertexBufferLayoutDesc> desc_list;
         desc_list.push_back({EVertexSemantic::kPosition, EShaderDateType::kFloat3, 0});
         desc_list.push_back({EVertexSemantic::kTexcoord0, EShaderDateType::kFloat2, 1});
-        _obj_cb = ConstantBuffer::Create(RenderConstants::kPerObjectDataSize);
+        _obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
         _vbuf = VertexBuffer::Create(desc_list, "ui_vbuf");
         _ibuf = IndexBuffer::Create(nullptr, vertex_count, "ui_ibuf", true);
         f32 box_w = 180.f, box_h = 30.f;
@@ -1854,8 +1855,8 @@ namespace Ailu::Render
             //cb_per_cam._ScreenParams = Vector4f( 1.0f / w, 1.0f / h,w, h);
             //CBufferPerObjectData per_obj_data;
             //per_obj_data._MatrixWorld = BuildIdentityMatrix();
-            //memcpy(_obj_cb->GetData(), &per_obj_data, RenderConstants::kPerObjectDataSize);
-            //cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera,&cb_per_cam,RenderConstants::kPerCameraDataSize);
+            //memcpy(_obj_cb->GetData(), &per_obj_data, sizeof(CBufferPerObjectData));
+            //cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(CBufferPerCameraData));
             //cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
             //cmd->DrawIndexed(_vbuf.get(), _ibuf.get(), _obj_cb.get(), _ui_default_mat.get());
         }

@@ -1,0 +1,106 @@
+#ifndef __SHADER_FEATURE_INTEROP__
+#define __SHADER_FEATURE_INTEROP__
+
+#include "ShaderInterop.h"
+
+#define AL_UNIFIED_LIGHT_TYPE_DIRECTIONAL 0u
+#define AL_UNIFIED_LIGHT_TYPE_POINT 1u
+#define AL_UNIFIED_LIGHT_TYPE_SPOT 2u
+#define AL_UNIFIED_LIGHT_TYPE_RECT_AREA 3u
+#define AL_UNIFIED_LIGHT_TYPE_TRIANGLE_AREA 4u
+#define AL_UNIFIED_LIGHT_FLAG_TWO_SIDED 0x1u
+
+#ifdef __cplusplus
+namespace Ailu::Render
+{
+#endif
+    struct PrimitiveGIData
+    {
+        float4 _sh[9];
+    };
+
+    struct StaticDiffuseProbeGroupData
+    {
+        float3 _position;
+        uint _probe_offset;
+        float3 _size;
+        uint _probe_count_x;
+        float3 _origin;
+        uint _probe_count_y;
+        float3 _spacing;
+        uint _probe_count_z;
+    };
+
+    struct StaticDiffuseProbeSHData
+    {
+        float4 _sh[9];
+    };
+
+    struct UnifiedLightData
+    {
+        uint _type;
+        uint _flags;
+        int _shadow_index;
+        int _emissive_map;
+
+        float3 _radiance;
+        float _range;
+
+        float3 _position;
+        float _source_radius;
+
+        float3 _direction;
+        float _spot_angle_scale;
+
+        float3 _shape_u;
+        float _spot_angle_offset;
+
+        float3 _shape_v;
+        uint _tri_index;
+
+        float4 _shadow_params;
+    };
+
+    struct UnifiedLightBufferConfig
+    {
+        uint _light_count;
+        uint _finite_light_count;
+        uint _triangle_light_count;
+        uint _sampling_table_count;
+    };
+
+    struct UnifiedLightSamplingData
+    {
+        float _pmf;
+        float _alias_probability;
+        uint _alias_index;
+        uint _padding;
+    };
+
+#ifdef __cplusplus
+    static_assert(sizeof(PrimitiveGIData) == 144u);
+    static_assert(offsetof(PrimitiveGIData, _sh) == 0u);
+    static_assert(sizeof(StaticDiffuseProbeGroupData) == 64u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _probe_offset) == 12u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _size) == 16u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _probe_count_x) == 28u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _origin) == 32u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _probe_count_y) == 44u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _spacing) == 48u);
+    static_assert(offsetof(StaticDiffuseProbeGroupData, _probe_count_z) == 60u);
+    static_assert(sizeof(StaticDiffuseProbeSHData) == 144u);
+    static_assert(offsetof(StaticDiffuseProbeSHData, _sh) == 0u);
+    static_assert(sizeof(UnifiedLightData) == 112u);
+    static_assert(offsetof(UnifiedLightData, _radiance) == 16u);
+    static_assert(offsetof(UnifiedLightData, _position) == 32u);
+    static_assert(offsetof(UnifiedLightData, _direction) == 48u);
+    static_assert(offsetof(UnifiedLightData, _shape_u) == 64u);
+    static_assert(offsetof(UnifiedLightData, _shape_v) == 80u);
+    static_assert(offsetof(UnifiedLightData, _shadow_params) == 96u);
+    static_assert(sizeof(UnifiedLightBufferConfig) == 16u);
+    static_assert(offsetof(UnifiedLightBufferConfig, _sampling_table_count) == 12u);
+    static_assert(sizeof(UnifiedLightSamplingData) == 16u);
+}
+#endif
+
+#endif // __SHADER_FEATURE_INTEROP__

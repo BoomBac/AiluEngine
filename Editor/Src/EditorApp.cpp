@@ -1913,7 +1913,12 @@ namespace Ailu
             if (_p_editor_layer != nullptr)
             {
                 if (_stage_editor_layer_pushed)
+                {
+                    SetMultiThreadRendering(false);
+                    if (g_pGfxContext != nullptr)
+                        g_pGfxContext->WaitForGpu();
                     GetLayerStack().PopLayer(_p_editor_layer);
+                }
                 AL_DELETE(_p_editor_layer);
                 _p_editor_layer = nullptr;
                 _stage_editor_layer_pushed = false;

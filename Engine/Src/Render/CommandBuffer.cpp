@@ -4,6 +4,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Render/CommandBuffer.h"
+#include "Render/ShaderInterop.h"
 #include <optional>
 #include <stdexcept>
 #include "Render/GfxCommand.h"
@@ -747,7 +748,7 @@ namespace Ailu::Render
             per_obj_data._MatrixWorld = world_matrix;
             per_obj_data._MatrixInvWorld = MatrixInverse(world_matrix);
             per_obj_data._MatrixWorld_Pre = per_obj_data._MatrixWorld;
-            SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), RenderConstants::kPerObjectDataSize);
+            SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), sizeof(CBufferPerObjectData));
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
             cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
             cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
@@ -799,7 +800,7 @@ namespace Ailu::Render
             per_obj_data._MatrixWorld = world_mat;
             per_obj_data._MatrixInvWorld = MatrixInverse(world_mat);
             per_obj_data._MatrixWorld_Pre = per_obj_data._MatrixWorld;
-            SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), RenderConstants::kPerObjectDataSize);
+            SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), sizeof(CBufferPerObjectData));
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
             cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
             cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());
@@ -811,7 +812,7 @@ namespace Ailu::Render
         }
         void DrawMesh(Mesh *mesh, Material *material, const CBufferPerObjectData &per_obj_data, u16 sub_mesh, u16 pass_index, u32 instance_count)
         {
-            SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), RenderConstants::kPerObjectDataSize);
+            SetGlobalBuffer(RenderConstants::kCBufNamePerObject, (u8 *) (&per_obj_data), sizeof(CBufferPerObjectData));
             auto cmd = CommandPool::Get().Alloc<CommandDraw>();
             cmd->_vb = GetBufferHandle(mesh->GetVertexBuffer().get());
             cmd->_ib = GetBufferHandle(mesh->GetIndexBuffer(sub_mesh).get());

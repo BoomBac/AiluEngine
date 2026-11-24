@@ -3,6 +3,7 @@
 #pragma once
 #include "RenderFeature.h"
 #include "Render/RenderingData.h"
+#include "Render/ShaderInterop.h"
 #include <functional>
 #include "generated/MiscPasses.gen.h"
 

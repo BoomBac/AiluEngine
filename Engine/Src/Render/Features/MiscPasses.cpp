@@ -5,6 +5,8 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/ResourceMgr.h"
 
+#include "Render/ShaderInterop.h"
+
 namespace Ailu
 {
     namespace Render

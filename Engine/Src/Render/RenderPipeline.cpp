@@ -23,58 +23,6 @@ namespace Ailu::Render
 {
     using SceneManagement::SceneMgr;
     
-#pragma region FramePacket
-    void ViewEntity::FormCamera(const Camera &cam, ViewEntity &entry)
-    {
-        entry._position = cam.Position();
-        entry._layer_mask = cam._layer_mask;
-        entry._frustum = cam.GetViewFrustum();
-        entry._cam_hash = cam.RuntimeId();
-        auto cam_cb_data = &entry._camera_data;
-        const Vector2D<u32> render_size = cam.RenderSize();
-        u32 pixel_width = render_size.x, pixel_height = render_size.y;
-        cam_cb_data->_ScreenParams = Vector4f(1.0f / (f32) pixel_width, 1.0f / (f32) pixel_height, (f32) pixel_width, (f32) pixel_height);
-        Camera::CalculateZBUfferAndProjParams(cam, cam_cb_data->_ZBufferParams, cam_cb_data->_ProjectionParams);
-        cam_cb_data->_CameraPos = cam.Position();
-        cam_cb_data->_MatrixV = cam.GetView();
-        cam_cb_data->_MatrixP = cam.GetProj();
-        cam_cb_data->_MatrixVP = cam.GetViewProjJittered();
-        cam_cb_data->_MatrixVP_NoJitter = cam.GetViewProjNoJitter();
-        cam_cb_data->_MatrixIVP = MatrixInverse(cam_cb_data->_MatrixVP);
-        cam_cb_data->_MatrixVP_Pre = cam.GetPrevViewProj();
-        auto &jitter = cam.GetJitter();
-        cam_cb_data->_matrix_jitter_x = jitter.x;
-        cam_cb_data->_matrix_jitter_y = jitter.y;
-        cam_cb_data->_uv_jitter_x = jitter.z;
-        cam_cb_data->_uv_jitter_y = jitter.w;
-        cam.GetCornerInWorld(cam_cb_data->_LT, cam_cb_data->_LB, cam_cb_data->_RT, cam_cb_data->_RB);
-    }
-    void ViewEntity::PushRenderNode(const RenderNode &node)
-    {
-        _render_nodes[_render_node_count++ % RenderConstants::kMaxRenderObjectCount] = node;
-    }
-    void ViewEntity::SortRenderNode()
-    {
-        if (_render_node_count > 1)
-        {
-            std::sort(_render_nodes.begin(), _render_nodes.begin() + _render_node_count, [](const RenderNode &a, const RenderNode &b)
-                      { return a._sqr_distance < b._sqr_distance; });
-        }
-    }
-    void FramePacket::CopyCameraConstBuffer(const ViewEntity &view)
-    {
-        if (!_cam_cb.contains(view._cam_hash))
-        {
-            _cam_cb[view._cam_hash] = ConstantBuffer::Create(RenderConstants::kPerCameraDataSize, std::format("CameraCB_{}", view._cam_hash));
-            LOG_INFO("Create CameraCB: {}", view._cam_hash);
-        }
-        memcpy(_cam_cb[view._cam_hash]->GetData(), &view._camera_data, RenderConstants::kPerCameraDataSize);
-    }
-    FramePacket::~FramePacket()
-    {
-    }
-#pragma endregion
-
 #pragma region RenderPipeline
     RenderPipeline::RenderPipeline()
     {
@@ -90,7 +38,6 @@ namespace Ailu::Render
         for (u32 frame_slot = 0u; frame_slot < _frame_res.size(); ++frame_slot)
             _frame_res[frame_slot].SetFrameSlot(frame_slot);
         _frame_res_manager = &FrameResourceManager::Get();
-        _cur_frame_packet = nullptr;
         _cur_frame_res = nullptr;
     }
     void RenderPipeline::Destory()
@@ -101,17 +48,7 @@ namespace Ailu::Render
     {
         const u32 cur_slot = _frame_res_manager->GetActiveFrameSlot();
         const u32 prev_slot = _frame_res_manager->GetPreviousFrameSlot();
-        _cur_frame_packet = &_frame_packets[cur_slot];
         _cur_frame_res = &_frame_res[cur_slot];
-        //ProcessPendingRenderObjects();
-        //{
-        //    PROFILE_BLOCK_CPU(CollectView)
-        //    CollectViews(*SceneMgr::Get().ActiveScene());
-        //}
-        // auto update_render_obj_job = JobSystem::Get().CreateJob("UpdateRenderObject",&RenderPipeline::UpdateRenderObject,this, 0u, (u32)_render_objs.size());
-        // auto update_vis_obj_job = JobSystem::Get().CreateJob("UpdateVisibilityObject", &RenderPipeline::UpdateVisibilityObject, this, 0u, (u32)_visiblity_objs.size());
-        // JobSystem::Get().AddDependency(update_render_obj_job,update_vis_obj_job);
-        // JobSystem::Get().Dispatch(update_render_obj_job);
         _targets.clear();
         _cameras.clear();
         if (Application::Get().IsOffscreen() && Camera::sCurrent != nullptr)
@@ -235,8 +172,7 @@ namespace Ailu::Render
         JobGroup ui_group;
         // The game HUD pass writes the game output target that the editor overlay samples in the same
         // frame, so both passes stay on the main recording thread whenever game UI is present.
-        const bool is_parallel_ui_record = render_ui && !_present_to_window && _renderers[0]->_is_use_render_graph &&
-                                           !has_game_ui;
+        const bool is_parallel_ui_record = render_ui && !_present_to_window && !has_game_ui;
         if (is_parallel_ui_record)
             JobSystem::Get().Dispatch(ui_group, [record_ui]() mutable { record_ui(); });
 
@@ -341,164 +277,9 @@ namespace Ailu::Render
         g_pRenderTexturePool->RelesaeUnusedRT();
         for (auto &r: _renderers)
             r->FrameCleanup();
-        if (_cur_frame_packet)
-            _cur_frame_packet->ClearView();
         SetRenderThreadFramePending(true);
         _frame_res_manager->FrameCleanup();
     }
-    void RenderPipeline::OnRenderObjectSubmeshCountChanged(u32 render_obj_id, u16 old_mesh_count, u32 new_mesh_count)
-    {
-        std::lock_guard<std::mutex> lock(_submesh_changed_lock);
-        if (old_mesh_count < new_mesh_count)
-        {
-            for (u16 i = old_mesh_count; i < new_mesh_count; i++)
-                _visiblity_objs.push_back(VisibilityObject(render_obj_id, i, new_mesh_count));
-        }
-        else
-        {
-            auto remove_start = std::remove_if(_visiblity_objs.begin(), _visiblity_objs.end(), [&](const VisibilityObject &obj) -> bool
-                                               { return obj._submesh >= new_mesh_count; });
-            _visiblity_objs.erase(remove_start, _visiblity_objs.end());
-        }
-        for (auto &it: _visiblity_objs)
-        {
-            if (it._render_obj_handle == render_obj_id)
-                it._submesh_count = new_mesh_count;
-        }
-    }
-    void RenderPipeline::UpdateRenderObject(u32 start, u32 end)
-    {
-        PROFILE_BLOCK_CPU("UpdateRenderObject")
-        const auto &r = SceneMgr::Get().ActiveScene()->GetRegister();
-        for (u32 i = start; i < end; i++)
-        {
-            auto &obj = _render_objs[i];
-            const ECS::TransformComponent *transf = r.GetComponent<ECS::TransformComponent>(obj._game_obj_handle);
-            obj._world_matrix = transf->GetWorldMatrix();
-            if (!obj._is_dynamic)
-                continue;
-            Mesh *new_mesh = nullptr;
-            if (obj._is_skin)
-            {
-                auto comp = r.GetComponent<ECS::CSkeletonMesh>(obj._game_obj_handle);
-                new_mesh = comp->_p_mesh.get();
-                obj._motion_type = comp->_motion_vector_type;
-            }
-            else
-            {
-                auto comp = r.GetComponent<ECS::StaticMeshComponent>(obj._game_obj_handle);
-                new_mesh = comp->_p_mesh.get();
-                obj._motion_type = comp->_motion_vector_type;
-            }
-            if (new_mesh != obj._mesh)
-            {
-                OnRenderObjectSubmeshCountChanged(obj._id, obj._mesh->SubmeshCount(), new_mesh->SubmeshCount());
-            }
-            obj._mesh = new_mesh;
-            const Vector<Ref<Material>> &new_materisl = obj._is_skin ? r.GetComponent<ECS::CSkeletonMesh>(obj._game_obj_handle)->_p_mats 
-                : r.GetComponent<ECS::StaticMeshComponent>(obj._game_obj_handle)->_p_mats;
-            obj._materials.resize(new_materisl.size());
-            for (u16 i = 0; i < new_materisl.size(); i++)
-                obj._materials[i] = new_materisl[i] ? new_materisl[i].get() : nullptr;
-        }
-    }
-    void RenderPipeline::UpdateVisibilityObject(u32 start, u32 end)
-    {
-        // PROFILE_BLOCK_CPU(UpdateVisibilityObject)
-        // for (u32 i = start; i < end; i++)
-        // {
-        //     auto &obj = _visiblity_objs[i];
-        //     const auto &render_obj = _render_objs[_render_obj_lut[obj._render_obj_handle]];
-        //     const auto &raw_bound = render_obj._mesh->BoundBox();
-        //     obj._bounding_box = raw_bound[obj._submesh + 1] * render_obj._world_matrix;
-        // }
-        // static Vector<WaitHandle> s_cull_task_handle(FramePacket::kMaxViewNum);
-        // u32 cur_view_count = 0u;
-        // for(u32 i = 0; i < _cur_frame_packet->GetViewNum(); ++i)
-        // {
-        //     auto& view = _cur_frame_packet->GetView(i);
-        //     auto job = JobSystem::Get().CreateJob(std::format("CullView_{}",i), &RenderPipeline::CullView, this,view);
-        //     //auto handle  = JobSystem::Get().Dispatch(job);
-        //     //JobSystem::Get().Wait(handle);
-        //     s_cull_task_handle[cur_view_count++] = std::move(JobSystem::Get().Dispatch(job));
-
-        // }
-        // for(u32 i = 0; i < _cur_frame_packet->GetViewNum(); ++i)
-        // {
-        //     JobSystem::Get().Wait(s_cull_task_handle[i]);
-        // }
-    }
-    void RenderPipeline::OnAddRenderObject(ECS::Entity e)
-    {
-        _pending_add_render_objs.push(e);
-    }
-    void RenderPipeline::CollectViews(const Scene&s)
-    {
-        const auto &r = s.GetRegister();
-        for (auto &cam: r.View<ECS::CCamera>())
-        {
-            auto &view_entry = _cur_frame_packet->FetchViewEntity();
-            ViewEntity::FormCamera(cam._camera, view_entry);
-            _cur_frame_packet->CopyCameraConstBuffer(view_entry);
-        }
-    }
-    void RenderPipeline::ProcessPendingRenderObjects()
-    {
-        const auto &r = SceneMgr::Get().ActiveScene()->GetRegister();
-        while (!_pending_add_render_objs.empty())
-        {
-            auto e = _pending_add_render_objs.front();
-            _pending_add_render_objs.pop();
-            if (auto comp = r.GetComponent<ECS::StaticMeshComponent>(e); comp != nullptr)
-            {
-                _render_objs.emplace_back(e, true, false, comp->_p_mesh ? comp->_p_mesh.get() : nullptr, comp->_p_mats);
-            }
-            else if (auto comp = r.GetComponent<ECS::CSkeletonMesh>(e); comp != nullptr)
-            {
-                auto p = &(comp->_p_mats);
-                _render_objs.emplace_back(e, true, true, comp->_p_mesh ? comp->_p_mesh.get() : nullptr, comp->_p_mats);
-            }
-            _render_obj_lut[(u32)e] = (u32)(_render_objs.size() - 1);
-            // std::sort(_render_objs.begin(),_render_objs.end());
-            // _dynamic_obj_start_pos = (u32)std::distance(_render_objs.begin(),std::find(_render_objs.begin(),_render_objs.end(),
-            //     [](const RenderObject& obj)->bool{return obj._is_dynamic;}));
-            auto &obj = _render_objs.back();
-            _visiblity_objs.emplace_back(obj._id, 0u, obj._mesh ? obj._mesh->SubmeshCount() : 0u);
-        }
-    }
-    void RenderPipeline::CullView(ViewEntity &view_entity)
-    {
-        PROFILE_BLOCK_CPU(std::format("CullView_{}",view_entity._cam_hash))
-        const auto &cam_vf = view_entity._frustum;
-        for (auto &vis_obj: _visiblity_objs)
-        {
-            if (ViewFrustum::Conatin(cam_vf, vis_obj._bounding_box) && vis_obj._layer_mask & view_entity._layer_mask)
-            {
-                if (RenderObject *render_obj = GetRenderObject(vis_obj._render_obj_handle); render_obj != nullptr)
-                {
-                    RenderNode node;
-                    node._game_obj_handle = (u32)GetRenderObject(vis_obj._render_obj_handle)->_game_obj_handle;
-                    node._sqr_distance = SqrMagnitude(render_obj->_world_pos - view_entity._position);
-                    node._render_obj_handle = vis_obj._render_obj_handle;
-                    node._submesh = vis_obj._submesh;
-                    node._mesh = render_obj->_mesh;
-                    if (vis_obj._submesh >= render_obj->_materials.size() ||
-                        render_obj->_materials[vis_obj._submesh] == nullptr)
-                        continue;
-                    node._mat = render_obj->_materials[vis_obj._submesh];
-                    view_entity.PushRenderNode(node);
-                }
-            }
-        }
-        view_entity.SortRenderNode();
-    }
-    RenderObject *RenderPipeline::GetRenderObject(u32 render_obj_handle)
-    {
-        if (_render_obj_lut.contains(render_obj_handle))
-            return &_render_objs[_render_obj_lut[render_obj_handle]];
-        return nullptr;
-    }
-
 #pragma endregion
 
 }// namespace Ailu

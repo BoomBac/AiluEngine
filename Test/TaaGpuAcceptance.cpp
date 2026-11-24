@@ -350,6 +350,270 @@ public:
 #include "TaaM8Acceptance.h"
 #include "PathLightLookupSmoke.h"
 
+static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &renderer, Scene &scene, Camera &camera)
+{
+    const Vector<String> expected_ids = {"TemporalAA", "SSAO", "RayTraceGI", "RTXDI", "VolumetricFog", "DDGI",
+                                         "SurfelGI", "SpriteRenderFeature", "SuperResolutionFeature"};
+    const auto builtins = renderer.GetFeatures();
+    const bool builtin_order = builtins.size() == expected_ids.size() &&
+        std::equal(builtins.begin(), builtins.end(), expected_ids.begin(),
+                   [&](const RenderFeature *feature, const String &id) { return renderer.FindFeature(id) == feature; });
+    RenderFeature extension("FeaturePolicyExtension");
+    RenderFeature duplicate(extension.Name());
+    const bool first_attach = renderer.AddFeature(&extension);
+    const bool duplicate_rejected = !renderer.AddFeature(&extension) && !renderer.AddFeature(&duplicate);
+    const bool attached = renderer.FindFeature(extension.Name()) == &extension;
+    const bool detached = renderer.RemoveFeature(&extension) && renderer.FindFeature(extension.Name()) == nullptr;
+    const bool reattached = renderer.AddFeature(&extension) && renderer.RemoveFeature(&extension);
+    const bool registry_valid = builtin_order && first_attach && duplicate_rejected && attached && detached && reattached &&
+                                !renderer.RemoveFeature(renderer.FindFeature("RayTraceGI")) && renderer.GetFeatures() == builtins;
+    std::cout << "feature registration pass=" << registry_valid << '\n';
+
+    auto *ssao = renderer.FindFeature("SSAO");
+    auto *fog = renderer.FindFeature("VolumetricFog");
+    auto *raytrace = static_cast<RayTraceGI *>(renderer.FindFeature("RayTraceGI"));
+    auto *ddgi = renderer.FindFeature("DDGI");
+    if (!registry_valid || !ssao || !fog || !raytrace || !ddgi)
+        return false;
+    raytrace->_use_hardware_ray_tracing = false;
+    raytrace->_accumulation_mode = EPathTracerAccumulationMode::kDisabled;
+    camera._anti_aliasing = EAntiAliasing::kNone;
+    camera._is_scene_camera = true;
+    const auto grid_shader = ResourceMgr::Get().Load<Shader>("Shaders/hlsl/plane_grid.alasset");
+    if (!grid_shader)
+        return false;
+    auto grid_material = MakeRef<Material>(grid_shader.get(), "GridPlane");
+    grid_material->SetFloat("_grid_alpha", 1.0f);
+    ResourceMgr::Get().RegisterResource("Runtime/Material/GridPlane", grid_material);
+
+    const auto volume_entity = scene.AddObject("Feature policy DDGI volume");
+    auto &volume = scene.GetRegister().AddComponent<ECS::DDGIVolumeComponent>(volume_entity);
+    volume._probe_count = {2u, 2u, 2u};
+    volume._draw_probes = false;
+    scene.AddObject(CreateTaaSceneMesh(true), Material::CreateStandard("Feature policy opaque"));
+    auto transparent = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/forwardlit.alasset"), "Feature policy transparent");
+    transparent->SetCullMode(ECullMode::kNone);
+    scene.AddObject(CreateTaaSceneMesh(false), transparent);
+
+    auto &assets = ResourceMgr::Get().GetMutableAssetRegistry();
+    auto texture = Texture2D::Create(8u, 8u, ETextureFormat::kRGBA32);
+    Vector<u8> pixels(8u * 8u * 4u, 255u);
+    texture->SetPixelData(pixels.data(), 0u, 0u);
+    texture->ApplySync();
+    const Guid texture_guid = Guid::Generate();
+    if (!assets.Publish(assets.GetOrCreateHandle<Texture2D>(texture_guid), texture, {}))
+        return false;
+    auto sprite = MakeRef<Sprite>("Feature policy sprite");
+    sprite->_texture.SetGuid(texture_guid);
+    const Guid sprite_guid = Guid::Generate();
+    const auto sprite_handle = assets.GetOrCreateHandle<Sprite>(sprite_guid);
+    if (!assets.Publish(sprite_handle, sprite, {}))
+        return false;
+    const auto sprite_entity = scene.AddObject("Feature policy sprite");
+    auto &sprite_component = scene.GetRegister().AddComponent<ECS::SpriteRendererComponent>(sprite_entity);
+    sprite_component._sprite_guid = sprite_component._sprite_handle_guid = sprite_guid;
+    sprite_component._sprite_handle = sprite_handle;
+
+    Camera probe(1.f, .1f, 100.f);
+    probe.OutputSize(64, 64);
+    probe._postprocess_enabled = false;
+    Camera after_probe(1.f, .1f, 100.f);
+    after_probe.OutputSize(64, 64);
+    after_probe._postprocess_enabled = false;
+    Camera ortho(1.f, .1f, 100.f, ECameraType::kOrthographic);
+    ortho.OutputSize(64, 64);
+    ortho._postprocess_enabled = false;
+
+    bool passed = true;
+    const auto expect = [&](const Camera &view, const char *label, bool expect_ssao, bool expect_fog, bool expect_raytrace, bool expect_ddgi = true)
+    {
+        const auto snapshots = renderer.GetRenderGraphDebugSnapshots();
+        const auto snapshot = std::find_if(snapshots.begin(), snapshots.end(), [&](const auto &entry)
+        {
+            return entry._camera_runtime_id == view.RuntimeId() && entry._frame_index == g_pGfxContext->GetFrameCount();
+        });
+        if (snapshot == snapshots.end() || snapshot->_execution_status != "Executed")
+        {
+            std::cerr << label << ": no executed RenderGraph snapshot\n";
+            passed = false;
+            return;
+        }
+        const auto find_pass = [&](const String &name) -> const RDG::RenderGraphPassSnapshot *
+        {
+            const auto pass = std::find_if(snapshot->_passes.begin(), snapshot->_passes.end(),
+                [&](const auto &entry) { return entry._name == name; });
+            return pass != snapshot->_passes.end() ? &*pass : nullptr;
+        };
+        const auto *integration = find_pass("VolumetricFog_LightIntegration");
+        const auto *lighting = find_pass("DeferredLightingPass");
+        const bool has_ssao = find_pass("SSAO Compute") != nullptr;
+        const bool has_fog = integration != nullptr;
+        const bool has_raytrace = find_pass("RayTrace GI") != nullptr;
+        const bool has_lighting = lighting != nullptr;
+        bool fog_version_matches = !expect_fog;
+        if (expect_fog && integration != nullptr)
+        {
+            const auto output = std::find_if(integration->_accesses.begin(), integration->_accesses.end(), [](const auto &access)
+            {
+                return access._is_output && access._resource_name == "VolumetricFogAccumTexture";
+            });
+            if (output != integration->_accesses.end())
+            {
+                fog_version_matches = true;
+                for (const char *consumer : {"VolumetricFog_Composite", "TransparentPass", "SpriteRenderPass", "GizmoPass"})
+                {
+                    const auto *pass = find_pass(consumer);
+                    const bool reads_output = pass != nullptr && std::any_of(pass->_accesses.begin(), pass->_accesses.end(), [&](const auto &access)
+                    {
+                        return !access._is_output && access._has_producer && access._handle == output->_handle;
+                    });
+                    if (!reads_output)
+                        std::cerr << label << ": missing current fog version in " << consumer << '\n';
+                    fog_version_matches &= reads_output;
+                }
+            }
+        }
+        u32 ddgi_bindings = 0u;
+        if (lighting != nullptr)
+            for (const auto &access : lighting->_accesses)
+                if (!access._is_output && access._resource_name.starts_with("DDGI_") &&
+                    (access._resource_name.find("Atlas") != String::npos || access._resource_name.ends_with("_ProbeData")))
+                    ++ddgi_bindings;
+        const bool ddgi_update = find_pass("DDGI Probe Trace") != nullptr;
+        const bool ddgi_matches = ddgi_bindings == (expect_ddgi && !expect_raytrace ? 3u : 0u) &&
+                                  ddgi_update == (expect_ddgi && &view == &camera);
+        const bool has_fog_resource = std::any_of(snapshot->_textures.begin(), snapshot->_textures.end(),
+            [](const auto &texture) { return texture._name == "VolumetricFogAccumTexture"; });
+        const bool matches = has_ssao == expect_ssao && has_fog == expect_fog && has_raytrace == expect_raytrace &&
+                             has_lighting != expect_raytrace && has_fog_resource == expect_fog && find_pass("RTXDIPass") == nullptr &&
+                             fog_version_matches && ddgi_matches;
+        std::cout << label << ": frame=" << g_pGfxContext->GetFrameCount() << " ssao=" << has_ssao << " fog=" << has_fog
+                  << " fog_version=" << fog_version_matches << " raytrace=" << has_raytrace << " raster_lighting=" << has_lighting
+                  << " ddgi_bindings=" << ddgi_bindings << " ddgi_update=" << ddgi_update << " pass=" << matches << std::endl;
+        std::cout << "pass order " << label << '=';
+        for (const auto &pass : snapshot->_passes)
+            std::cout << '|' << pass._name;
+        std::cout << std::endl;
+        passed &= matches;
+    };
+    const auto render_view = [&](Camera &view, const RenderRequest &request)
+    {
+        view.PrepareRenderFrame(g_pGfxContext->GetFrameCount(), renderer.GetTextureMipBias());
+        renderer.Render(view, scene, request);
+    };
+
+    u32 frame = 0;
+    app._after_render = [&]()
+    {
+        switch (++frame)
+        {
+            case 12:
+            {
+                expect(camera, "raster defaults", true, true, false);
+                DebugTexturePreviewSelection selected;
+                for (const auto &snapshot : renderer.GetRenderGraphDebugSnapshots())
+                {
+                    if (snapshot._camera_runtime_id != camera.RuntimeId())
+                        continue;
+                    for (const auto &pass : snapshot._passes)
+                    {
+                        if (pass._name != "DeferedGeometryPass")
+                            continue;
+                        for (const auto &access : pass._accesses)
+                            if (access._is_output && access._resource_name == "_GBuffer1")
+                                selected = {access._resource_name, pass._record_index, pass._name, access._access_index, true};
+                    }
+                }
+                passed &= !selected._resource_name.empty();
+                renderer.SetDebugTexturePreviewRequest(camera.RuntimeId(), selected._resource_name, selected._pass_record_index,
+                                                       selected._pass_name, 0u, selected._access_index, true);
+                renderer.SetDebugTextureThumbnailRequests(camera.RuntimeId(), {selected}, true);
+                ssao->SetActive(false);
+                fog->SetActive(false);
+                break;
+            }
+            case 13:
+            {
+                expect(camera, "raster overrides", false, false, false);
+                const auto preview = renderer.GetDebugTexturePreview();
+                const auto thumbnails = renderer.GetDebugTextureThumbnailResults();
+                u32 boundary_previews = 0u;
+                for (const auto &snapshot : renderer.GetRenderGraphDebugSnapshots())
+                    if (snapshot._camera_runtime_id == camera.RuntimeId())
+                        for (const auto &pass : snapshot._passes)
+                            if (pass._name == "RenderGraphTextureBoundaryPreview")
+                                boundary_previews += std::any_of(pass._accesses.begin(), pass._accesses.end(), [](const auto &access)
+                                {
+                                    return !access._is_output && access._resource_name == "_GBuffer1" && access._has_producer;
+                                });
+                const bool captured = boundary_previews == 2u && preview != nullptr && preview->Width() == camera.RenderSize().x &&
+                    preview->Height() == camera.RenderSize().y &&
+                    renderer.IsDebugTexturePreviewFrozen() && thumbnails.size() == 1u && thumbnails[0]._texture != nullptr &&
+                    thumbnails[0]._resource_name == "_GBuffer1" && thumbnails[0]._source_frame == g_pGfxContext->GetFrameCount();
+                std::cout << "texture debugger capture and freeze=" << captured << std::endl;
+                passed &= captured;
+                renderer.SetDebugTexturePreviewFrozen(false);
+                render_view(probe, MakeReflectionProbeRenderRequest(10.f));
+                expect(probe, "reflection probe", false, false, false);
+                render_view(after_probe, MakeCameraRenderRequest());
+                expect(after_probe, "raster overrides after probe", false, false, false);
+                bool other_view_recorded_preview = false;
+                for (const auto &snapshot : renderer.GetRenderGraphDebugSnapshots())
+                    if (snapshot._camera_runtime_id != camera.RuntimeId())
+                        other_view_recorded_preview |= std::any_of(snapshot._passes.begin(), snapshot._passes.end(), [](const auto &pass)
+                        {
+                            return pass._name == "RenderGraphTextureBoundaryPreview";
+                        });
+                renderer.SetDebugTexturePreviewRequest(0u, {});
+                renderer.SetDebugTextureThumbnailRequests(0u, {});
+                const bool isolated_and_cleared = !other_view_recorded_preview && !renderer.GetDebugTexturePreview() &&
+                                                  renderer.GetDebugTextureThumbnailResults().empty();
+                std::cout << "texture debugger view isolation and clear=" << isolated_and_cleared << std::endl;
+                passed &= isolated_and_cleared;
+                passed &= !renderer.IsFeatureRequested(*ssao) && !renderer.IsFeatureRequested(*fog);
+                ssao->ClearActiveOverride();
+                fog->ClearActiveOverride();
+                break;
+            }
+            case 14:
+                expect(camera, "raster defaults restored", true, true, false);
+                render_view(ortho, MakeCameraRenderRequest());
+                expect(ortho, "orthographic", true, false, false);
+                renderer._is_use_raytracing = true;
+                break;
+            case 15:
+                expect(camera, "path tracing default", false, false, true);
+                render_view(probe, MakeStaticDiffuseProbeRenderRequest(10.f));
+                expect(probe, "static diffuse probe", false, false, false);
+                passed &= renderer.IsFeatureRequested(*raytrace);
+                break;
+            case 16:
+                expect(camera, "path tracing after probe", false, false, true);
+                raytrace->SetActive(false);
+                break;
+            case 17:
+                expect(camera, "path tracing disabled fallback", true, true, false);
+                raytrace->ClearActiveOverride();
+                break;
+            case 18:
+                expect(camera, "path tracing reenabled", false, false, true);
+                renderer._is_use_raytracing = false;
+                break;
+            case 19:
+                expect(camera, "raster restored after path tracing", true, true, false);
+                ddgi->SetActive(false);
+                break;
+            case 20:
+                expect(camera, "ddgi disabled", true, true, false, false);
+                app.Stop();
+                break;
+        }
+    };
+    app.Run();
+    app._after_render = {};
+    return passed && frame == 20u;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     WString engine_res_root;
@@ -360,6 +624,7 @@ int wmain(int argc, wchar_t **argv)
     }
     if (argc != 4 && argc != 5) return 2;
     const bool render_graph = argc == 5 && WString(argv[4]) == L"--rg";
+    const bool feature_policy_mode = argc == 5 && WString(argv[4]) == L"--feature-policy";
     const bool control_mode = argc == 5 && WString(argv[4]) == L"--scene-controls";
     const bool transparent_mode = argc == 5 && WString(argv[4]) == L"--transparent";
     const bool cloud_mode = argc == 5 && WString(argv[4]) == L"--cloud";
@@ -426,8 +691,20 @@ int wmain(int argc, wchar_t **argv)
     SceneMgr::Get().OpenTemporaryScene(scene);
     Camera::sCurrent = &camera;
     auto *renderer = pipeline->GetRenderer();
+    if (feature_policy_mode)
+    {
+        const bool passed = VerifyRenderFeaturePolicy(app, *renderer, *scene, camera);
+        CheckValidationMessages();
+        std::cout << "D3D12 errors=" << s_gpu_error_count << '\n';
+        scene.reset();
+        RenderPipeline::Register(nullptr);
+        pipeline.reset();
+        Camera::sCurrent = Camera::sScene = Camera::sMain = nullptr;
+        s_debug_queue = nullptr;
+        app.Finalize();
+        return passed && s_gpu_error_count == 0u ? 0 : 1;
+    }
     for (auto *feature : renderer->GetFeatures()) feature->SetActive(false);
-    renderer->_is_use_render_graph = scene_mode;
     TemporalAA *scene_taa = nullptr;
     Scope<TaaSceneAcceptanceFeature> scene_feature;
     Scope<TaaTransparentAcceptance> transparent_feature;

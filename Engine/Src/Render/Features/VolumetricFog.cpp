@@ -7,6 +7,7 @@
 #include "Render/ShaderInterop.h"
 #include "Framework/Common/ResourceMgr.h"
 #include <cmath>
+#include <iterator>
 #include "Scene/Scene.h"
 #include "Scene/Component.h"
 #include "Render/Gizmo.h"
@@ -163,9 +164,10 @@ namespace Ailu
                 hash_bytes(&_max_local_lights, sizeof(_max_local_lights));
                 if (scene_data != nullptr)
                 {
-                    const u32 point_count = std::min(u32(RenderConstants::kMaxPointLightNum),
+                    const u32 point_count = std::min(static_cast<u32>(std::size(scene_data->_PointLights)),
                                                      u32(scene_data->_ActiveLightCount.y));
-                    const u32 spot_count = std::min(4u, u32(scene_data->_ActiveLightCount.z));
+                    const u32 spot_count = std::min(static_cast<u32>(std::size(scene_data->_SpotLights)),
+                                                    u32(scene_data->_ActiveLightCount.z));
                     hash_bytes(&point_count, sizeof(point_count));
                     hash_bytes(&spot_count, sizeof(spot_count));
                     hash_bytes(scene_data->_PointLights, point_count * sizeof(ShaderDirectionalAndPointLightData));
@@ -239,8 +241,9 @@ namespace Ailu
                 {
                     for (u32 light_type = 0u; light_type < 2u; ++light_type)
                     {
-                        const u32 capacity = light_type == 0u ? RenderConstants::kMaxPointLightNum
-                                                            : RenderConstants::kMaxSpotLightNum;
+                        const u32 capacity = static_cast<u32>(light_type == 0u
+                            ? std::size(scene_data->_PointLights)
+                            : std::size(scene_data->_SpotLights));
                         const u32 count = std::min(capacity, u32(scene_data->_ActiveLightCount[light_type + 1u]));
                         for (u32 light_index = 0u; light_index < count && _local_light_count < _max_local_lights;
                              ++light_index)
@@ -293,11 +296,12 @@ namespace Ailu
                     _history_state->_is_cur_a = !_history_state->_is_cur_a;
                 }
             });
-            graph.AddPass("VolumetricFog_LightIntegration", RDG::PassDesc(RDG::EPassType::kCompute), [&, this](RDG::RenderGraphBuilder &builder)
+            const auto fog_accum = graph.Import(_accum_texture);
+            graph.AddPass("VolumetricFog_LightIntegration", RDG::PassDesc(RDG::EPassType::kCompute), [&, this, fog_accum](RDG::RenderGraphBuilder &builder)
             {
                 builder.Read(_inject_handle, EResourceUsage::kWriteUAV);
                 //builder.Read(s_max_z_handle);
-                _accum_handle = builder.Write(rendering_data._rg_handles._volumetric_fog_accum, EResourceUsage::kWriteUAV);
+                _accum_handle = builder.Write(fog_accum, EResourceUsage::kWriteUAV);
                 rendering_data._rg_handles._volumetric_fog_accum = _accum_handle;
             },
             [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
@@ -565,7 +569,7 @@ namespace Ailu
             // would darken sprites by their screen position. Keep the shader path disabled.
             if (camera->Type() == ECameraType::kOrthographic)
             {
-                if (renderer._is_use_render_graph && rendering_data._p_per_camera_cbuf != nullptr)
+                if (rendering_data._p_per_camera_cbuf != nullptr)
                 {
                     auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf);
                     camera_data->_volumetric_fog_enabled = 0.0f;
@@ -599,7 +603,7 @@ namespace Ailu
             _volumetric_fog_cs->SetBool("_local_light_shadows", _local_light_shadows);
             const u64 camera_hash = camera->RuntimeId();
             const f32 fog_far = std::max(camera->Near() * 1.001f, std::min(camera->Far(), _fog_distance));
-            if (renderer._is_use_render_graph && rendering_data._p_per_camera_cbuf != nullptr)
+            if (rendering_data._p_per_camera_cbuf != nullptr)
             {
                 auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf);
                 camera_data->_volumetric_fog_far = fog_far;
@@ -656,8 +660,9 @@ namespace Ailu
                 const auto *lights = ConstantBuffer::As<CBufferPerSceneData>(rendering_data._p_per_scene_cbuf);
                 for (u32 type = 0u; type < 2u; ++type)
                 {
-                    const u32 capacity = type == 0u ? RenderConstants::kMaxPointLightNum
-                                                    : RenderConstants::kMaxSpotLightNum;
+                    const u32 capacity = static_cast<u32>(type == 0u
+                        ? std::size(lights->_PointLights)
+                        : std::size(lights->_SpotLights));
                     const u32 count = std::min(capacity, u32(lights->_ActiveLightCount[type + 1u]));
                     for (u32 index = 0u; index < count; ++index)
                     {

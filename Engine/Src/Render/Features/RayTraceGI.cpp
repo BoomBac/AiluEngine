@@ -1,4 +1,5 @@
 #include "Render/Features/RayTraceGI.h"
+#include "Render/ShaderInterop.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -256,25 +257,24 @@ namespace Ailu
         RayTraceGI::RayTraceGI() : RenderFeature("RayTraceGI")
         {
             _use_hardware_ray_tracing = GraphicsContext::Get().IsHardwareRayTracingSupported();
-            if (_use_hardware_ray_tracing)
-                _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
-                    "Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
-            ShaderImportSetting shader_setting;
-            shader_setting._defer_compile = true;
-            _gi_compute_shader =
-                    ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/ray_trace/PathTrace/raytrace_gi.alasset",
-                                                                  &shader_setting);
-            if (_use_power_weighted_light_sampling)
-                _gi_compute_shader->EnableKeyword("PATH_TRACER_POWER_LIGHT_SAMPLING");
-            _gi_pass = MakeScope<GIPass>(_gi_compute_shader, _gi_raytracing_shader);
-            if (!_gi_pass->EnsureActiveComputeVariants())
-                throw std::runtime_error("RayTraceGI active compute variants failed to compile");
-            _gi_compute_shader->SetInts("_PickPixel",{200,200});
-            _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
-            _gi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
         }
-        void RayTraceGI::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+
+        bool RayTraceGI::PrepareForView()
         {
+            if (!_gi_pass)
+            {
+                ShaderImportSetting shader_setting;
+                shader_setting._defer_compile = true;
+                _gi_compute_shader = ResourceMgr::Get().LoadAssetRef<ComputeShader>(
+                    "Shaders/hlsl/ray_trace/PathTrace/raytrace_gi.alasset", &shader_setting);
+                if (!_gi_compute_shader)
+                    return false;
+                if (GraphicsContext::Get().IsHardwareRayTracingSupported())
+                    _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
+                        "Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
+                _gi_pass = MakeScope<GIPass>(_gi_compute_shader, _gi_raytracing_shader);
+                LOG_INFO("RayTraceGI resources initialized on frame {}", GraphicsContext::Get().GetFrameCount());
+            }
             if (_gi_raytracing_shader != nullptr)
             {
                 if (_enable_mnee)
@@ -304,8 +304,14 @@ namespace Ailu
                 _gi_compute_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
             else
                 _gi_compute_shader->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
-            if (!_gi_pass->EnsureActiveComputeVariants())
-                return;
+            return _gi_pass->EnsureActiveComputeVariants();
+        }
+
+        void RayTraceGI::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+        {
+            _gi_compute_shader->SetBool("_show_debug", _is_show_debug);
+            _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
+            _gi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
             if (s_is_debug_collecting && s_global_frame_counter - s_debug_collect_begin_frame >= kCollectDebugFrameNum)
             {
                 s_is_debug_collecting = false;
@@ -355,37 +361,15 @@ namespace Ailu
             ++s_global_frame_counter;
         }
 
-        void Ailu::Render::RayTraceGI::OnPropertyChanged(const PropertyInfo &prop)
-        {
-            if (prop.Name() == "_is_show_debug")
-            {
-                _gi_compute_shader->SetBool("_show_debug", _is_show_debug);
-            }
-            else if (prop.Name() == "_enable_ris")
-            {
-                _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
-            }
-            else if (prop.Name() == "_enable_resampling")
-            {
-                _gi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
-            }
-            else {}
-        }
-
         EDenoiserStatus RayTraceGI::DenoiserStatus() const
         {
             std::lock_guard lock(_denoiser_diagnostics_mutex);
             return _denoiser_status;
         }
-        void RayTraceGI::SetActive(bool is_active)
+        void RayTraceGI::SetPipelineActive(bool is_active)
         {
-            if (_is_active == is_active) return;
-            RenderFeature::SetActive(is_active);
-            if (_gi_pass)
-            {
-                _gi_pass->_denoiser_active_flag->store(is_active);
+            if (_gi_pass && _gi_pass->_denoiser_active_flag->exchange(is_active) != is_active)
                 ++_gi_pass->_denoiser_activation_revision;
-            }
         }
         String RayTraceGI::DenoiserReason() const
         {

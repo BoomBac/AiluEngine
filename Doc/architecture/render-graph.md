@@ -221,6 +221,11 @@ RenderGraph validation 应尽可能在 Debug 下捕获：
 
 ## Debug and image capture
 
+Renderer owns a `RenderGraphTextureDebugger` for its lifetime. The component owns preview and thumbnail requests, generation checks,
+freeze state, and GPU preview targets. Renderer keeps the Editor-facing forwarding API and passes the active camera, graph, and
+graphics context explicitly. The component records the selected preview followed by thumbnails after presentation passes have been
+recorded and before graph execution. Graph callbacks retire before the component is destroyed.
+
 需要验证某个 pass/resource 输出时，使用 repository render capture skill。
 
 Capture 完成只证明数据被写出，不自动证明：

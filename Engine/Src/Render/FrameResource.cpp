@@ -5,6 +5,8 @@
 #include "Inc/Render/FrameResource.h"
 #include "Inc/Render/GraphicsContext.h"
 #include "Inc/Render/FrameAllocator.h"
+#include "Render/ShaderInterop.h"
+#include "Render/ShaderFeatureInterop.h"
 #include "RHI/DX12/UploadBuffer.h"
 #include <limits>
 #include <stdexcept>
@@ -70,7 +72,7 @@ namespace Ailu::Render
     {
         if (!_camera_cb_lut.contains(hash))
         {
-            auto cb = ConstantBuffer::Create(RenderConstants::kPerCameraDataSize);
+            auto cb = ConstantBuffer::Create(sizeof(CBufferPerCameraData));
             _camera_cb_refs.emplace_back(cb);
             _camera_cbs.emplace_back(cb.get());
             _camera_cbs.back()->Name(std::format("CameraCB_{}", hash));
@@ -83,7 +85,7 @@ namespace Ailu::Render
     {
         if (!_scene_cb_lut.contains(hash))
         {
-            auto cb = ConstantBuffer::Create(RenderConstants::kPerSceneDataSize);
+            auto cb = ConstantBuffer::Create(sizeof(CBufferPerSceneData));
             _scene_cb_refs.emplace_back(cb);
             _scene_cbs.emplace_back(cb.get());
             _scene_cb_lut[hash] = _scene_cbs.size() - 1;

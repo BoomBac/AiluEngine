@@ -4,7 +4,6 @@
 
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/Containers/Vector.h"
-#include "Render/ShaderInterop.h"
 #include "Render/StaticDiffuseProbeData.h"
 
 namespace Ailu::SceneManagement
@@ -14,6 +13,9 @@ namespace Ailu::SceneManagement
 
 namespace Ailu::Render
 {
+    struct StaticDiffuseProbeGroupData;
+    struct StaticDiffuseProbeSHData;
+
     class AILU_API StaticDiffuseProbeSystem : public NonCopyable
     {
     public:

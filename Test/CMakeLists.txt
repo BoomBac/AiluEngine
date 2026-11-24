@@ -1015,14 +1015,17 @@ add_executable(RayTraceGIPsoCacheGpuAcceptance RayTraceGIPsoCacheGpuAcceptance.c
 ailu_configure_test_target(RayTraceGIPsoCacheGpuAcceptance)
 target_link_libraries(RayTraceGIPsoCacheGpuAcceptance PRIVATE Engine d3d12 dxgi)
 
-add_executable(ShaderCookSmoke ShaderCookSmoke.cpp)
+add_executable(ShaderCookSmoke ShaderCookSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DShaderCompiler.cpp"
+    "${ENGINE_ROOT_PATH}/Src/RHI/DX12/DxcCompilerContext.cpp")
 add_executable(RhiHistoricalShaderSmoke EXCLUDE_FROM_ALL RhiHistoricalShaderSmoke.cpp
     "${ENGINE_ROOT_PATH}/Src/Render/ShaderArtifact.cpp")
 ailu_configure_test_target(RhiHistoricalShaderSmoke)
 target_link_libraries(RhiHistoricalShaderSmoke PRIVATE Engine)
 
 ailu_configure_test_target(ShaderCookSmoke)
-target_link_libraries(ShaderCookSmoke PRIVATE Engine)
+target_link_libraries(ShaderCookSmoke PRIVATE Engine
+    "${AILU_EXT_PACKAGES_DIR}/dxc/lib/x64/dxcompiler.lib" d3dcompiler dxguid)
 add_custom_command(TARGET ShaderCookSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderCookSmoke>")
 

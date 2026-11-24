@@ -204,39 +204,19 @@ GraphicsContext/RHI 负责 GPU execution。
 - invoking `Renderer::PrepareFrameViews`；
 - invoking `Renderer::Render`。
 
-### Legacy/transitional structures
+### Removed legacy scene representation
 
-`RenderPipeline` 仍保留：
+旧的 `RenderObject` / `VisibilityObject` / `ViewEntity` / `FramePacket` scene cache 与其 ECS callback 已删除。
+`SceneRenderPreparation` 从 ECS 构造 `ScenePrimitive`，是唯一有效的场景提取路径；`RenderPipeline` 不再维护额外的 render-object queue。
 
-```text
-RenderObject
-VisibilityObject
-RenderNode
-ViewEntity
-FramePacket camera data
-_render_objs
-_visiblity_objs
-CollectViews
-CullView
-UpdateRenderObject
-UpdateVisibilityObject
-ProcessPendingRenderObjects
-```
-
-但当前 `RenderPipeline::Setup()` 中旧的 collect/update job 路径已被注释掉。
-
-当前正常 frame path 会调用：
+当前 frame path 会调用：
 
 ```text
 Renderer::PrepareFrameViews
 Renderer::Render
 ```
 
-因此：
-
-**不要基于上述旧 RenderPipeline scene representation 开发新的 rendering feature。**
-
-它们应视为 legacy/transitional code，除非任务明确是删除、迁移或兼容。
+常规 Camera Scene Pass 只通过 RenderGraph 录制、执行和结束；不存在 `RenderGraph` 关闭时的传统 Camera Pass/TempRT 回退。
 
 ### Game UI output composition
 
@@ -265,7 +245,12 @@ UI scaler work.
 
 ### Scene extraction
 
-包括：
+Renderer 持有 `SceneRenderPreparation`。该组件负责场景提取、Primitive 与材质索引、静态探针缓存、灯光数据以及
+向当前 `FrameResource` 上传数据。它提供 `SceneRenderData` 供裁剪任务和渲染路径消费，GPU 缓冲仍由帧资源持有。
+Renderer 在切换帧槽时清除当前场景快照，并在视图裁剪等待结束及可见蒙皮准备后刷新 Primitive 和裁剪结果的顶点缓冲。
+每视图的灯光阴影绑定仍在 ShadowSet 准备之后执行。
+
+主要步骤：
 
 ```text
 BuildScenePrimitives
@@ -301,7 +286,11 @@ Cull
 shadow set culling
 ```
 
-新的 view/culling 功能优先接入这条路径，而不是旧 `ViewEntity`。
+每个 view 的 Camera layer mask 按 `(primitive_layer_mask & camera_layer_mask) != 0` 过滤；CustomVP 只跳过 Frustum 检查，不跳过 layer 过滤。
+Shadow view 使用 `EngineConfig::ShadowCaster` mask。新的 view/culling 功能接入这条路径。
+
+`BeginScene()` 依次准备视图目标和曝光设置，解析场景及相机数据，选择并排序 Pass，绑定视图资源，等待场景系统，再录制 RenderGraph。
+`DoRender()` 执行已录制的 view Graph；每个 Graph Execute 后调用 EndFrame。
 
 ### Systems and passes
 
@@ -330,6 +319,22 @@ RenderFeature
 ## RenderFeature
 
 `RenderFeature` 是当前较合理的可选渲染扩展点。
+
+Feature 的运行时启用覆盖有三种取值：按默认策略、显式关闭、显式开启。Editor 与自动化可设置或清除覆盖，
+Renderer 在视图准备时结合管线和相机用途决定实际调度。Raster 默认调度 SSAO 和体积雾，正交视图跳过体积雾。
+Path Tracing 默认调度 RayTraceGI，RTXDI 需要显式启用。Path Tracing 模式下显式关闭 RayTraceGI 时回退到 Raster。
+探针视图跳过上述四项，也不会因探针自身的调度限制修改 RayTraceGI 的 denoiser 激活状态。
+体积雾积分 Pass 在 RenderGraph 声明写入后发布累积纹理版本，合成、透明物体、Sprite 和 Gizmo 读取该版本。
+RenderingData 清除每视图的旧 handle。DDGI 在自身更新 Pass 之前准备 deferred lighting 的 atlas 和 probe data 绑定。
+探针或同帧后续视图可采样已存在的 atlas，探针更新仍由 DDGI 按每帧一次的策略控制。
+自动化 `render.list_features` 的 `active` 表示请求值，
+`override` 为布尔值或 null。执行状态以该视图的 RenderGraph Pass 为准。
+
+Renderer 的注册表保存 Feature 的注册 ID、视图策略和所有权。内置条目由 Renderer 持有，外部条目借用实例。
+借用方在渲染录制空闲时注册和解除借用，并在销毁实例前完成所需的渲染及 GPU 同步。Editor 在项目回滚或关闭时，
+通过现有渲染线程停止入口和 GPU 等待完成 Picking、Debug 的解除注册。
+RayTraceGI 的实例保留反射设置，shader 和 GIPass 在首个启用 Path Tracing 的非探针视图创建。当前变体准备失败时，
+该视图使用 Raster。重新启用复用已创建的资源。
 
 The Streamline DLSS and optional FidelityFX FSR DX12 backends share one temporal-mode resolver and RenderGraph SR
 feature. The resolver selects the effective mode and render size before `PrepareRenderFrame`, so jitter and frame
@@ -571,7 +576,7 @@ has equivalent hit coverage. The full unified-light list and alias NEE sampling 
 Path tracer bindless mesh and texture reads use `NonUniformResourceIndex`: hit instances, material texture handles
 and sampled-light resources can differ between rays in the same wave. This applies to both DXR and Compute tracing.
 
-Renderer owns the material-index namespace in `PrimitiveData` and the matching current-frame material buffer.
+`SceneRenderPreparation` owns the material-index namespace in `PrimitiveData` and uploads it to the matching current-frame material buffer.
 Compute and DXR path tracing consume that same buffer; DXR declares its RenderGraph read explicitly.
 SceneRayTracingProxy owns acceleration structures, geometry resources and light data, but does not rewrite material
 indices or maintain a second material table. Common material upload includes coverage alpha and transparent flags.
@@ -622,11 +627,10 @@ Renderer 当前仍硬编码大量 feature pointer。
 
 长期可以进一步 registry/factory 化，但普通功能任务不要顺手全面重构。
 
-### Duplicate historical rendering representation
+### View-scoped state
 
-RenderPipeline legacy `RenderObject/ViewEntity` 与当前 Renderer scene/view representation 共存。
-
-新代码必须选择当前 Renderer 路径。
+`RenderingData` 仍同时承载 Scene、View、Graph handles 与运行时指针；后续应继续按 View 明确隔离尺寸、历史和资源生命周期，
+不要把 temporary graph handles 或短命 view 状态放到跨帧共享容器。该边界在 Render Architecture ExecPlan M3 收口。
 
 ### Scene/render coupling
 

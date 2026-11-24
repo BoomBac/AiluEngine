@@ -24,6 +24,7 @@
 #include "Render/Gizmo.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GpuResource.h"
+#include "Render/ShaderInterop.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
 //#include <Framework/Common/Application.h>
@@ -1423,12 +1424,6 @@ namespace Ailu
         RenderView *render_view;
         void EditorLayer::OnAttach()
         {
-            auto r = Render::RenderPipeline::Get().GetRenderer();
-            r->AddFeature(&_pick);
-            r->AddFeature(&_editor_debug);
-            r->SetShadingMode(EShadingMode::kLit);
-
-
             DockManager::Init();
 
             _main_widget = MakeRef<UI::Widget>();
@@ -1477,10 +1472,20 @@ namespace Ailu
                         widget->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
 
             //DockManager::Get().AddDock(MakeRef<AIAssistantWindow>());
+            auto *renderer = Render::RenderPipeline::Get().GetRenderer();
+            renderer->AddFeature(&_pick);
+            renderer->AddFeature(&_editor_debug);
+            renderer->SetShadingMode(EShadingMode::kLit);
         }
 
         void EditorLayer::OnDetach()
         {
+            auto *pipeline = Render::RenderPipeline::Instance();
+            if (auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr)
+            {
+                renderer->RemoveFeature(&_pick);
+                renderer->RemoveFeature(&_editor_debug);
+            }
             if (Application::Instance() != nullptr &&
                 _file_changed_handle != Delegate<const std::filesystem::path &>::kInvalidHandle)
             {
@@ -2767,11 +2772,18 @@ namespace Ailu
                 }
                 if (ImGui::CollapsingHeader("Features"))
                 {
-                    for (auto feature: Render::RenderPipeline::Get().GetRenderer()->GetFeatures())
+                    auto *renderer = Render::RenderPipeline::Get().GetRenderer();
+                    for (auto *feature: renderer->GetFeatures())
                     {
-                        bool active = feature->IsActive();
-                        ImGui::Checkbox(feature->Name().c_str(), &active);
-                        feature->SetActive(active);
+                        bool active = renderer->IsFeatureRequested(*feature);
+                        if (ImGui::Checkbox(feature->Name().c_str(), &active))
+                            feature->SetActive(active);
+                        if (ImGui::BeginPopupContextItem())
+                        {
+                            if (ImGui::MenuItem("Use Pipeline Default"))
+                                feature->ClearActiveOverride();
+                            ImGui::EndPopup();
+                        }
                         auto *cur_type = feature->GetType();
                         ImGui::Text("Type: %s", cur_type->Name().c_str());
                         if (auto *ray_trace = dynamic_cast<Render::RayTraceGI *>(feature))
@@ -2882,7 +2894,10 @@ namespace Ailu
                 ImGui::Checkbox("ShowUIReflector", &s_show_ui_reflector);
                 ImGui::Checkbox("ShowResourceBrowser", &s_show_resource_browser);
                 ImGui::Checkbox("AllocatorDebug", &s_show_allocator_debug_panel);
-                ImGui::Checkbox("Raytracing Pipeline", &RenderPipeline::Get().GetRenderer()->_is_use_raytracing);
+                auto &raytracing = RenderPipeline::Get().GetRenderer()->_is_use_raytracing;
+                bool raytracing_enabled = raytracing.load();
+                if (ImGui::Checkbox("Raytracing Pipeline", &raytracing_enabled))
+                    raytracing.store(raytracing_enabled);
                 if (ImGui::Button("Capture RDG"))
                 {
                     RenderPipeline::Get().GetRenderer()->GetRenderGraph()._is_debug = true;
@@ -2899,7 +2914,6 @@ namespace Ailu
                 ImGui::TextUnformatted(is_packaging_player ? "legacy package task running" : "CLI build ready");
 
                 ImGui::Checkbox("Postprocess", &Camera::sCurrent->_postprocess_enabled);
-                //ImGui::Checkbox("UseRenderGraph", &RenderPipeline::Get().GetRenderer()->_is_use_render_graph);
 
                 // for (auto &info: ResourceMgr::Get().GetImportInfos())
                 // {
@@ -2951,7 +2965,7 @@ namespace Ailu
                     if (_selected_entity != ECS::kInvalidEntity)
                     {
                         ImGui::Checkbox("DrawMeshBVH", &s_draw_mesh_bvh);
-                        static auto draw_tri = [](float3 v0, float3 v1, float3 v2, Color c = Colors::kGreen)
+                        static auto draw_tri = [](Vector3f v0, Vector3f v1, Vector3f v2, Color c = Colors::kGreen)
                         {
                             Gizmo::DrawLine(v0, v1, c);
                             Gizmo::DrawLine(v1, v2, c);

@@ -104,7 +104,6 @@ namespace Ailu
             RDG::RGHandle _src_map_handle;
             RDG::RGHandle _radiance_handle;
             RDG::RGHandle _env_handle;
-            CBufferPerCameraData _camera_data[6];
             Ref<Mesh> _cube_mesh;
             Ref<ConstantBuffer> _per_camera_cb[6];
             Ref<ConstantBuffer> _per_obj_cb;

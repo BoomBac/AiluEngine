@@ -161,12 +161,11 @@ AGENTS.md
 
 `Renderer` 当前同时负责：
 
-- scene extraction；
-- material/light preparation；
+- orchestrating `SceneRenderPreparation` for scene extraction and material/light data；
 - view/culling；
 - RenderFeature ownership；
 - concrete render passes；
-- GI/shadow/environment systems；
+- shadow and environment systems；
 - RenderGraph recording。
 
 新增可选能力优先寻找 `RenderFeature`/pass registration 边界。

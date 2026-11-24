@@ -2,6 +2,7 @@
 
 #include "Assets/AssetArtifact.h"
 #include "Render/Mesh.h"
+#include "Render/ShaderInterop.h"
 
 namespace Ailu
 {

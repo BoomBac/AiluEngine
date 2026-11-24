@@ -1,6 +1,12 @@
 #ifndef __STATIC_DIFFUSE_PROBE_HLSLI__
 #define __STATIC_DIFFUSE_PROBE_HLSLI__
 
+#if defined(AL_PACKAGE_SHADER_INTEROP)
+#include "../ShaderFeatureInterop.h"
+#else
+#include "../../../Inc/Render/ShaderFeatureInterop.h"
+#endif
+
 StructuredBuffer<StaticDiffuseProbeGroupData> g_static_diffuse_probe_groups : register(t20);
 StructuredBuffer<StaticDiffuseProbeSHData> g_static_diffuse_probe_data : register(t21);
 

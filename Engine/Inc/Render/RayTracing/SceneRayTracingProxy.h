@@ -6,6 +6,7 @@
 #include "Render/RayTracing/RayTracingGeometry.h"
 #include "Render/RayTracing/RayTracingScene.h"
 #include "Render/RenderGraph/RenderGraphFwd.h"
+#include "Render/ShaderFeatureInterop.h"
 #include "Render/ShaderInterop.h"
 #include "Scene/Scene.h"
 

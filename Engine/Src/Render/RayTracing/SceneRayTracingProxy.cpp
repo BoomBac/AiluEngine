@@ -1,4 +1,5 @@
 #include "Render/RayTracing/SceneRayTracingProxy.h"
+#include "Render/ShaderInterop.h"
 #include "Scene/LightUnits.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Math/MathHash.hpp"
@@ -216,7 +217,7 @@ namespace Ailu::Render
             light._flags = light_data._is_two_side ? AL_UNIFIED_LIGHT_FLAG_TWO_SIDED : 0u;
             light._shadow_index = comp._shadow._is_cast_shadow ? 0 : -1;
             light._radiance = GetRadiometricLightColor(comp);
-            light._shadow_params = float4(0.0f, comp._shadow._constant_bias, comp._shadow._slope_bias, 0.0f);
+            light._shadow_params = Vector4f(0.0f, comp._shadow._constant_bias, comp._shadow._slope_bias, 0.0f);
 
             switch (comp._type)
             {

@@ -3,7 +3,7 @@ import {Rpc, Write, Capture, Delay} from './TaaEditorAcceptanceClient.mjs';
 
 const original_camera = await Rpc('editor.get_scene_camera');
 const original_settings = await Rpc('render.path_tracer_settings');
-const original_active = (await Rpc('render.list_features')).features.find(x => x.name === 'RayTraceGI').active;
+const original_feature = (await Rpc('render.list_features')).features.find(x => x.name === 'RayTraceGI');
 const fields = ['_denoiser', '_denoiser_quality', '_denoiser_use_guides'];
 const original_fields = {};
 const Property = async (property_path, ...value) => Rpc('render.feature_property', {
@@ -50,7 +50,7 @@ try {
 } finally {
   for (const field of fields) await Property(field, original_fields[field]);
   await Rpc('render.path_tracer_settings', original_settings);
-  await Rpc('render.set_feature_active', {name: 'RayTraceGI', active: original_active});
+  await Rpc('render.set_feature_active', {name: 'RayTraceGI', active: original_feature.active, use_default: original_feature.override === null});
   await Rpc('editor.set_scene_camera', {position: original_camera.target_position,
     pitch_degrees: original_camera.pitch_degrees, yaw_degrees: original_camera.yaw_degrees,
     fov_degrees: original_camera.fov_degrees, aa_mode: original_camera.aa_mode, snap: true});

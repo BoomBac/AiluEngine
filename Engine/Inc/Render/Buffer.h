@@ -12,7 +12,6 @@
 #include "PipelineState.h"
 #include "Framework/Common/Misc.h"
 #include "Framework/Math/ALMath.hpp"
-#include "Render/ShaderInterop.h"
 #include "RHI/Types/Buffer.h"
 #include "RHI/Types/BufferView.h"
 #include <atomic>
@@ -104,12 +103,6 @@ namespace Ailu
             u32 _start_index_location;
             i32 _base_vertex_location;
             u32 _start_instance_location;
-        };
-
-        struct PrimitiveIndirectDrawArguments
-        {
-            CBufferPrimitiveDrawData _primitive_draw_data{};
-            DrawIndexedArguments _draw_arguments{};
         };
 
         struct BufferDesc

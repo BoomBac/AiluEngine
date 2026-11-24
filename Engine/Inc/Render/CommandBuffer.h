@@ -107,6 +107,8 @@ namespace Ailu
     class Mesh;
     class GPUBuffer;
     struct GfxCommand;
+    struct CBufferPrimitiveDrawData;
+    struct CBufferPerObjectData;
     using ReadbackCallback = std::function<void(const u8*,u32)>;//also define in GfxCommand.h
 
     class AILU_API CommandBuffer : public Object

@@ -37,7 +37,7 @@ try {
   Write('completed.json', {scope: 'Stationary SR input/output, pre-overlay and fog controls; no scene save'});
 } finally {
   for (const feature of original_features.features)
-    if (feature.name === 'VolumetricFog') await Rpc('render.set_feature_active', {name: feature.name, active: feature.active});
+    if (feature.name === 'VolumetricFog') await Rpc('render.set_feature_active', {name: feature.name, active: feature.active, use_default: feature.override === null});
   await Rpc('editor.set_scene_camera', {position: original_camera.target_position,
     pitch_degrees: original_camera.pitch_degrees, yaw_degrees: original_camera.yaw_degrees,
     fov_degrees: original_camera.fov_degrees, aa_mode: original_camera.aa_mode,

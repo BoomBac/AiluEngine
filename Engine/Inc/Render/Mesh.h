@@ -26,6 +26,8 @@ namespace Ailu
 
     namespace Render
     {
+        struct TriangleData;
+
         ACLASS()
         class AILU_API Mesh : public Object
         {
@@ -97,8 +99,8 @@ namespace Ailu
 
             Mesh(const Mesh &) = delete;
             Mesh &operator=(const Mesh &) = delete;
-            Mesh(Mesh &&) noexcept = default;
-            Mesh &operator=(Mesh &&) noexcept = default;
+            Mesh(Mesh &&) noexcept;
+            Mesh &operator=(Mesh &&) noexcept;
 
         public:
             void SetVertices(std::span<const Vector3f> vertices);
@@ -148,7 +150,7 @@ namespace Ailu
             [[nodiscard]] u32 GetBVHNodeCount(u16 submesh_index) const noexcept;
 
             [[nodiscard]] std::span<const AABB> GetTriangleBounds() const noexcept { return _triangle_bounds; }
-            [[nodiscard]] std::span<const TriangleData> GetTriangleData() const noexcept { return _triangle_data; }
+            [[nodiscard]] std::span<const TriangleData> GetTriangleData() const noexcept;
             [[nodiscard]] std::span<const BVHNode> GetBVHNodes() const noexcept { return _bvh_nodes; }
 
             u32 GetVertexCount() const noexcept { return _vertex_count; }

@@ -1030,9 +1030,7 @@ namespace Ailu::Editor
             _thumbnail_labels.clear();
             _thumbnail_texture_refs.clear();
             _thumbnail_content->ClearChildren();
-            _status_text->SetText(renderer->_is_use_render_graph
-                ? "No RenderGraph execution snapshot has been published yet"
-                : "RenderGraph is disabled on the active Renderer");
+            _status_text->SetText("No RenderGraph execution snapshot has been published yet");
             return;
         }
         std::stable_sort(snapshots.begin(), snapshots.end(), [](const auto &lhs, const auto &rhs)

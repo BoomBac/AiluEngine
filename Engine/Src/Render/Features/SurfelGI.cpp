@@ -35,7 +35,6 @@ namespace Ailu::Render
     SurfelGIFeature::SurfelGIFeature()
         : RenderFeature("SurfelGI"), _debug_pass(*this)
     {
-        _is_active = true;
         _debug_disk_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_debug_disk.alasset");
         _coverage_debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_coverage_debug.alasset");
         _tile_grid_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_tile_grid.alasset");
@@ -110,7 +109,7 @@ namespace Ailu::Render
 
         if (renderer.IsRenderingProbe() || renderer.IsRenderingCubemap())
             return;
-        if (!_is_active || rendering_data._scene == nullptr || rendering_data._camera == nullptr)
+        if (!IsActive() || rendering_data._scene == nullptr || rendering_data._camera == nullptr)
             return;
 
         SyncSceneSettings(*rendering_data._scene);

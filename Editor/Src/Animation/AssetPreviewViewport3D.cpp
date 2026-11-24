@@ -5,6 +5,8 @@
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/ShaderInterop.h"
+#include "Render/ShaderInterop.h"
 #include "Render/Mesh.h"
 #include "Render/ResourcePool.h"
 #include "Render/Shader.h"

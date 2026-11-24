@@ -3,6 +3,7 @@
 //
 
 #include "Inc/Render/Features/VoxelGI.h"
+#include "Render/ShaderInterop.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/Material.h"
 #include "Render/GraphicsContext.h"

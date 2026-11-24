@@ -2,6 +2,7 @@
 #include "Common/Selection.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/CommandBuffer.h"
+#include "Render/ShaderInterop.h"
 #include <Framework/Common/ResourceMgr.h>
 #include <Render/Gizmo.h>
 #include <Render/GraphicsContext.h>
@@ -804,7 +805,7 @@ namespace Ailu
                     _pick_buf_depth = RenderTexture::Create(rendering_data._width, rendering_data._height, "pick_buffer_depth", ERenderTargetFormat::kDepth, false, false, false);
                     _pick_buf_depth->_store_action = ELoadStoreAction::kClear;
                 }
-                if (_is_active)
+                if (IsActive())
                 {
                     _pick.Setup(_pick_buf.get(), _pick_buf_depth.get());
                     renderer.EnqueuePass(&_pick);
@@ -813,7 +814,7 @@ namespace Ailu
         }
         void PickFeature::GetPickID(u16 x, u16 y, std::function<void(ECS::Entity,u32)> on_value_get) const
         {
-            if (_is_active)
+            if (IsActive())
             {
                 auto cmd = CommandBufferPool::Get("ReadbackPickBuffer");
                 _read_pickbuf->SetTexture("_PickBuffer", _pick_buf.get());

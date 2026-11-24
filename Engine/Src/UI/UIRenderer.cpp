@@ -11,6 +11,7 @@
 #include "UI/UIFramework.h"
 #include "UI/DragDrop.h"
 #include "Render/Material.h"
+#include "Render/ShaderInterop.h"
 #include <Framework/Common/Allocator.hpp>
 #include <Framework/Common/ResourceMgr.h>
 #include "Render/Shader.h"
@@ -109,7 +110,7 @@ namespace Ailu
         }
         UIRenderer::UIRenderer()
         {
-            _obj_cb = ConstantBuffer::Create(Render::RenderConstants::kPerObjectDataSize);
+            _obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
             _default_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/default_ui.alasset"),
                                                   "DefaultUIMaterial");
             _default_material->SetTexture("_MainTex", Render::Texture::s_p_default_white);
@@ -1487,8 +1488,8 @@ namespace Ailu
             per_obj_data._MatrixWorld = b->_window_transform;
             const bool is_window_transformed = !(b->_window_transform == Matrix4x4f::Identity());
             auto *object_buffer = is_window_transformed ? b->_obj_cb.get() : _obj_cb.get();
-            memcpy(object_buffer->GetData(), &per_obj_data, RenderConstants::kPerObjectDataSize);
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, RenderConstants::kPerCameraDataSize);
+            memcpy(object_buffer->GetData(), &per_obj_data, sizeof(CBufferPerObjectData));
+            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(CBufferPerCameraData));
             Color tint = Colors::kWhite;
             b->_mat->SetVector("_Color", tint);
             if (b->_mat.get() == _shadow_material.get())

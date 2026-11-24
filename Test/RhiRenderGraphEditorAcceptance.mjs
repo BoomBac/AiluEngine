@@ -124,7 +124,7 @@ try {
     return volumes;
   });
   for (const feature of features.features.filter(feature => feature.name === 'VolumetricFog'))
-    await Restore('feature_' + feature.name, () => Rpc('render.set_feature_active', {name: feature.name, active: feature.active}));
+    await Restore('feature_' + feature.name, () => Rpc('render.set_feature_active', {name: feature.name, active: feature.active, use_default: feature.override === null}));
   await Restore('features', () => Rpc('render.list_features'));
   await Restore('selection_window', () => WindowStep('clear_selection'));
   await Restore('selection', async () => {

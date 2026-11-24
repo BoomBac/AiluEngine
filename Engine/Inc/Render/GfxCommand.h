@@ -14,6 +14,7 @@
 #include "ImageCapture/ImageCaptureTypes.h"
 #include "MaterialDrawState.h"
 #include "RenderConstants.h"
+#include "Render/ShaderInterop.h"
 #include <atomic>
 #include <cstddef>
 #include <functional>

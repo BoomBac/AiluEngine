@@ -15,6 +15,7 @@
 #include "RHI/DX12/D3DContext.h"
 #include <d3d12sdklayers.h>
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -125,6 +126,18 @@ struct AcceptanceState
     ECS::SkinningSystem *_skinning = nullptr;
     bool _capture = false;
     Vector<ImageCaptureSessionId> _sessions;
+    bool _layer_test = false;
+    bool _layer_test_failed = false;
+    u32 _layer_test_index = 0u;
+    Camera *_layer_test_camera = nullptr;
+    Scene *_layer_test_scene = nullptr;
+    ECS::Entity _layer_test_entity = ECS::kInvalidEntity;
+    AcceptanceApplication *_app = nullptr;
+    bool _resolution_test = false;
+    bool _resolution_test_failed = false;
+    u32 _resolution_test_index = 0u;
+    Camera *_resolution_camera_a = nullptr;
+    Camera *_resolution_camera_b = nullptr;
 
     void Capture(CommandBuffer &cmd, Texture *texture, const String &suffix)
     {
@@ -136,6 +149,61 @@ struct AcceptanceState
         _sessions.push_back(ImageCaptureService::CaptureOnce(cmd, texture, source, sequence));
     }
 };
+
+struct LayerMaskCase
+{
+    u32 _primitive_mask;
+    u32 _camera_mask;
+    bool _custom_vp;
+    bool _expected_visible;
+    bool _expected_shadow_visible;
+    const char *_name;
+};
+
+static constexpr std::array<LayerMaskCase, 10> kLayerMaskCases{{
+    {1u, 0u, false, false, false, "camera mask zero"},
+    {1u, 1u, false, true, false, "layer one visible to camera one"},
+    {1u, 2u, false, false, false, "layer one hidden from camera two"},
+    {2u, 1u, false, false, false, "layer two hidden from camera one"},
+    {2u, 2u, false, true, false, "layer two visible to camera two"},
+    {3u, 2u, false, true, false, "combined layer mask"},
+    {1u, 2u, true, false, false, "custom VP keeps layer rejection"},
+    {1u, 1u, true, true, false, "custom VP keeps layer visibility"},
+    {1u, ~0u, false, true, false, "default layer does not match shadow caster"},
+    {65536u, ~0u, false, true, true, "shadow caster layer is culled into shadow view"}
+}};
+
+struct ResolutionCase
+{
+    u32 _camera_index;
+    u32 _width;
+    u32 _height;
+    bool _expected_changed;
+};
+
+static constexpr std::array<ResolutionCase, 6> kResolutionCases{{
+    {0u, 320u, 180u, true},
+    {1u, 640u, 360u, true},
+    {0u, 320u, 180u, false},
+    {1u, 640u, 360u, false},
+    {0u, 1280u, 720u, true},
+    {1u, 640u, 360u, false}
+}};
+
+static void SetLayerMaskCase(AcceptanceState &state)
+{
+    if (state._layer_test_index >= kLayerMaskCases.size())
+        return;
+    const auto &test_case = kLayerMaskCases[state._layer_test_index];
+    auto *tag = state._layer_test_scene->GetRegister().GetComponent<ECS::TagComponent>(state._layer_test_entity);
+    AL_ASSERT(tag != nullptr);
+    tag->_layer_mask = test_case._primitive_mask;
+    state._layer_test_camera->_layer_mask = test_case._camera_mask;
+    if (test_case._custom_vp)
+        state._layer_test_camera->SetViewAndProj(state._layer_test_camera->GetView(), state._layer_test_camera->GetProj());
+    else if (state._layer_test_camera->IsCustomVP())
+        state._layer_test_camera->LookTo(state._layer_test_camera->Forward(), state._layer_test_camera->Up());
+}
 
 class AcceptanceSkinningPass final : public RenderPass
 {
@@ -215,14 +283,72 @@ class AcceptanceFeature final : public RenderFeature
 {
 public:
     explicit AcceptanceFeature(AcceptanceState &state)
-        : RenderFeature("M2Acceptance"), _skinning(state), _before(state, true), _after(state, false) {}
-    void AddRenderPasses(Renderer &renderer, const RenderingData &) override
+        : RenderFeature("M2Acceptance"), _state(state), _skinning(state), _before(state, true), _after(state, false) {}
+    void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) override
     {
+        if (_state._layer_test && _state._layer_test_index < kLayerMaskCases.size() &&
+            rendering_data._camera == _state._layer_test_camera)
+        {
+            const auto &test_case = kLayerMaskCases[_state._layer_test_index];
+            bool is_visible = false;
+            bool is_shadow_visible = false;
+            for (const auto &view : renderer.FrameViews())
+            {
+                if (view._camera != _state._layer_test_camera)
+                    continue;
+                for (const auto &[queue, objects] : view._cull_result)
+                    is_visible |= std::any_of(objects.begin(), objects.end(), [this](const auto &object)
+                    {
+                        return object._entity == static_cast<u32>(_state._layer_test_entity);
+                    });
+            }
+            const auto *shadow_set = rendering_data._shadow_set;
+            u32 shadow_view_count = 0u;
+            if (shadow_set != nullptr)
+            {
+                shadow_view_count = static_cast<u32>(shadow_set->_views.size());
+                if (test_case._expected_shadow_visible && rendering_data._scene_primitives != nullptr &&
+                    !rendering_data._scene_primitives->empty())
+                    std::cout << "ShadowMask primitive=" << rendering_data._scene_primitives->front()._layer_mask
+                              << " view=" << shadow_set->_views.front()._camera._layer_mask << '\n' << std::flush;
+                for (const auto &shadow_view : shadow_set->_views)
+                    for (const auto &[queue, objects] : shadow_view._cull_result)
+                        is_shadow_visible |= std::any_of(objects.begin(), objects.end(), [this](const auto &object)
+                        {
+                            return object._entity == static_cast<u32>(_state._layer_test_entity);
+                        });
+            }
+            const bool passed = is_visible == test_case._expected_visible &&
+                is_shadow_visible == test_case._expected_shadow_visible;
+            std::cout << "LayerMask " << test_case._name << " visible=" << is_visible << " expected="
+                      << test_case._expected_visible << " shadow_visible=" << is_shadow_visible << " shadow_expected="
+                      << test_case._expected_shadow_visible << " shadow_views=" << shadow_view_count << '\n' << std::flush;
+            _state._layer_test_failed |= !passed;
+            ++_state._layer_test_index;
+            if (_state._layer_test_index == kLayerMaskCases.size())
+                _state._app->Stop();
+        }
+        if (_state._resolution_test && _state._resolution_test_index < kResolutionCases.size())
+        {
+            const auto &test_case = kResolutionCases[_state._resolution_test_index];
+            Camera *expected_camera = test_case._camera_index == 0u
+                ? _state._resolution_camera_a : _state._resolution_camera_b;
+            const bool passed = rendering_data._camera == expected_camera &&
+                rendering_data._is_res_changed == test_case._expected_changed;
+            std::cout << "ResolutionState camera=" << test_case._camera_index << " size=" << test_case._width << 'x'
+                      << test_case._height << " changed=" << rendering_data._is_res_changed << " expected="
+                      << test_case._expected_changed << '\n' << std::flush;
+            _state._resolution_test_failed |= !passed;
+            ++_state._resolution_test_index;
+            if (_state._resolution_test_index == kResolutionCases.size())
+                _state._app->Stop();
+        }
         renderer.EnqueuePass(&_skinning);
         renderer.EnqueuePass(&_before);
         renderer.EnqueuePass(&_after);
     }
 private:
+    AcceptanceState &_state;
     AcceptanceSkinningPass _skinning;
     AcceptanceCapturePass _before;
     AcceptanceCapturePass _after;
@@ -333,6 +459,9 @@ int wmain(int argc, wchar_t **argv)
     auto alpha_mesh = CreateQuad();
     std::cerr << "Deform mesh initialized\n" << std::flush;
     const auto entity = scene->AddObject(rigid_mesh, material);
+    auto *layer_tag = scene->GetRegister().GetComponent<ECS::TagComponent>(entity);
+    if (layer_tag == nullptr)
+        layer_tag = &scene->GetRegister().AddComponent<ECS::TagComponent>(entity);
     std::cerr << "Entity created\n" << std::flush;
     SceneMgr::Get().OpenTemporaryScene(scene);
     std::cerr << "Temporary scene opened\n" << std::flush;
@@ -347,8 +476,9 @@ int wmain(int argc, wchar_t **argv)
     std::cerr << "Capture feature registered\n" << std::flush;
 
     const Vector<String> phases{"rg_first", "rg_static", "rg_teleport_control", "rg_reset", "rg_rigid",
-        "rg_alpha_value", "rg_alpha_texture", "rg_alpha_tinted", "rg_cpu_deform", "legacy_static", "legacy_rigid",
-        "legacy_alpha_texture", "rg_cpu_skinning_move", "rg_cpu_skinning_hold", "rg_gpu_skinning_move", "rg_gpu_skinning_hold"};
+        "rg_alpha_value", "rg_alpha_texture", "rg_alpha_tinted", "rg_cpu_deform", "rg_static_repeat", "rg_rigid_repeat",
+        "rg_alpha_texture_repeat", "rg_cpu_skinning_move", "rg_cpu_skinning_hold", "rg_gpu_skinning_move", "rg_gpu_skinning_hold",
+        "layer_mask", "resolution_state"};
     u32 frame = 0, phase_index = 0, phase_frame = 0;
     const String selected_phase = argc == 5 ? std::filesystem::path(argv[4]).string() : "";
     if (!selected_phase.empty())
@@ -358,6 +488,29 @@ int wmain(int argc, wchar_t **argv)
             return 2;
         phase_index = static_cast<u32>(std::distance(phases.begin(), found));
     }
+    state._layer_test = selected_phase == "layer_mask";
+    state._layer_test_camera = &camera;
+    state._layer_test_scene = scene.get();
+    state._layer_test_entity = entity;
+    state._app = &app;
+    if (state._layer_test)
+    {
+        SetLayerMaskCase(state);
+        const auto light_entity = scene->AddObject("LayerMaskShadowLight");
+        auto &light = scene->GetRegister().AddComponent<ECS::LightComponent>(light_entity);
+        light._type = ECS::ELightType::kDirectional;
+        light._light._light_dir = Vector4f(0.f, -1.f, 0.f, 0.f);
+        light._shadow._is_cast_shadow = true;
+    }
+    Camera alternate_camera(16.f / 9.f, .1f, 100.f);
+    alternate_camera.SetLens(60.f, 16.f / 9.f, .1f, 100.f);
+    alternate_camera.Position({0, 0, -5});
+    alternate_camera.MarkDirty();
+    alternate_camera.RecalculateMatrix();
+    alternate_camera.OutputSize(640u, 360u);
+    state._resolution_test = selected_phase == "resolution_state";
+    state._resolution_camera_a = &camera;
+    state._resolution_camera_b = &alternate_camera;
     bool failed = false;
     // Resource warm-up uses a separate camera, so rg_first is the first submission of the test camera.
     Camera warmup = camera;
@@ -368,6 +521,11 @@ int wmain(int argc, wchar_t **argv)
     g_engine_config._enable_compute_skinning = false;
     app._prepare_render = [&]()
     {
+        if (state._layer_test || state._resolution_test)
+        {
+            state._skinning = nullptr;
+            return;
+        }
         state._skinning = phase_index >= 12 ? skinning.get() : nullptr;
         if (phase_index < 12)
             return;
@@ -393,6 +551,31 @@ int wmain(int argc, wchar_t **argv)
         if (frame == 1 || frame % 90 == 0)
             std::cerr << "Frame " << frame << '\n' << std::flush;
         state._capture = false;
+        if (state._layer_test)
+        {
+            if (state._layer_test_index >= kLayerMaskCases.size())
+            {
+                app.Stop();
+                return;
+            }
+            state._phase = "layer_mask";
+            Camera::sCurrent = &camera;
+            SetLayerMaskCase(state);
+            return;
+        }
+        if (state._resolution_test)
+        {
+            if (state._resolution_test_index >= kResolutionCases.size())
+            {
+                app.Stop();
+                return;
+            }
+            const auto &test_case = kResolutionCases[state._resolution_test_index];
+            Camera *selected_camera = test_case._camera_index == 0u ? &camera : &alternate_camera;
+            selected_camera->OutputSize(test_case._width, test_case._height);
+            Camera::sCurrent = selected_camera;
+            return;
+        }
         if (frame > 1800)
         {
             std::cerr << "Acceptance timeout\n";
@@ -431,7 +614,6 @@ int wmain(int argc, wchar_t **argv)
         }
         state._phase = phases[phase_index];
         Camera::sCurrent = &camera;
-        renderer->_is_use_render_graph = phase_index < 9 || phase_index >= 12;
         if (phase_frame++ == 0)
         {
             material->DisableKeyword("ALPHA_TEST");
@@ -518,6 +700,10 @@ int wmain(int argc, wchar_t **argv)
     CheckValidationMessages();
     std::cout << "D3D12 errors=" << s_gpu_error_count << '\n' << std::flush;
     failed |= s_gpu_error_count != 0u;
+    failed |= state._layer_test &&
+        (state._layer_test_failed || state._layer_test_index != kLayerMaskCases.size());
+    failed |= state._resolution_test &&
+        (state._resolution_test_failed || state._resolution_test_index != kResolutionCases.size());
     feature->SetActive(false);
     feature.reset();
     scene.reset();

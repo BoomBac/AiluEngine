@@ -77,6 +77,7 @@ namespace
         scene_data._MainlightWorldPosition = test_case._has_directional_light ? Vector3f(0.0f, 0.0f, -1.0f) : Vector3f::kZero;
         scene_data._ActiveLightCount.x = test_case._has_directional_light ? 1.0f : 0.0f;
         scene_data._DirectionalLights[0]._LightParam0 = kAngularRadiusDegrees;
+        scene_data._DeltaTime = Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
 
         CBufferPerCameraData camera_data{};
         camera_data._MatrixVP_NoJitter = camera.GetViewProjNoJitter();
@@ -90,6 +91,7 @@ namespace
 
         visibility_shader->SetFloat(Shader::PropertyID("_tan_half_fov_y"),
                                     std::tan(camera.VerticalFov() * Math::kDegToRad * 0.5f));
+        visibility_shader->SetFloat(Shader::PropertyID("_depth_tex_width"), static_cast<f32>(kDepthWidth));
         visibility_shader->SetFloat(Shader::PropertyID("_depth_tex_height"), static_cast<f32>(kDepthHeight));
         visibility_shader->SetTexture(visibility_kernel, "_CameraDepthTexture", depth.get());
         visibility_shader->SetTexture(visibility_kernel, "_SunVisibility", visibility);

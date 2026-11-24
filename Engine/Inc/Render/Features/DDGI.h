@@ -153,13 +153,22 @@ namespace Ailu
         bool _use_random_rotation = true;
 
         void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) final;
-        void PrepareDeferredLighting(RDG::RenderGraph &graph, RenderingData &rendering_data);
         bool PickProbe(const Camera &camera, const Math::Vector2f &screen_pos);
         void ClearProbeSelection();
         ECS::Entity GetSelectedProbeEntity() const { return _selected_probe_entity; }
         u32 GetSelectedProbeIndex() const { return _selected_probe_index; }
 
     private:
+        class LightingBindingsPass final : public RenderPass
+        {
+        public:
+            explicit LightingBindingsPass(DDGIFeature &feature);
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) override;
+        private:
+            DDGIFeature &_feature;
+        };
+
+        void PrepareDeferredLighting(RDG::RenderGraph &graph, RenderingData &rendering_data);
         void SyncSceneVolumes(const SceneManagement::Scene &scene);
         void EnsureGpuResources();
 
@@ -177,6 +186,7 @@ namespace Ailu
         AssetRef<ComputeShader> _relocation_compute_shader;
         ComputeShaderKernelId _probe_relocation_kernel = kInvalidComputeShaderKernelId;
         Scope<SceneRayTracingProxy> _scene_rt_proxy;
+        LightingBindingsPass _lighting_bindings{*this};
         Scope<DDGIProbeTracePass> _probe_trace_pass;
         Scope<DDGIProbeRadiancePass> _probe_radiance_pass;
         Scope<DDGIProbeBorderPass> _probe_border_pass;

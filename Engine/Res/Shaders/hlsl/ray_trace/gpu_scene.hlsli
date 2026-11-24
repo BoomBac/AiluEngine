@@ -2,8 +2,10 @@
 #define __GPU_SCENE__
 #if defined(AL_PACKAGE_SHADER_INTEROP)
 #include "../../ShaderInterop.h"
+#include "../../ShaderFeatureInterop.h"
 #else
 #include "../../../../Inc/Render/ShaderInterop.h"
+#include "../../../../Inc/Render/ShaderFeatureInterop.h"
 #endif
 
 StructuredBuffer<PrimitiveData> g_primitive_data : register(t1);

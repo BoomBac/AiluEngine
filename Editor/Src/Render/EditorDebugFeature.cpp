@@ -347,12 +347,11 @@ namespace Ailu::Render
 
     EditorDebugFeature::EditorDebugFeature() : RenderFeature("EditorDebug")
     {
-        _is_active = true;
     }
 
     void EditorDebugFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
     {
-        if (!_is_active || rendering_data._camera == nullptr || !rendering_data._camera->_is_scene_camera)
+        if (!IsActive() || rendering_data._camera == nullptr || !rendering_data._camera->_is_scene_camera)
             return;
         renderer.EnqueuePass(&_debug_pass);
     }

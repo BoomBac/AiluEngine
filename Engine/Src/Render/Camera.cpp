@@ -224,7 +224,7 @@ namespace Ailu::Render
         for (int i = 0; i < 6; i++)
         {
         	auto& p = vf._planes[i];
-        	float3 start = p_camera->Position();
+	    	Vector3f start = p_camera->Position();
         	Gizmo::DrawLine(p._point, p._point + p._normal,Color(1.0f,0.0f,1.0f,1.0f));
         }
     }

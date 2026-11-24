@@ -1,5 +1,7 @@
 #include "Render/ShadowSystem.h"
+#include "Render/ShaderInterop.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/EngineConfig.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 
@@ -10,6 +12,9 @@ namespace
 {
     using namespace Ailu;
     using namespace Ailu::Render;
+
+    static_assert(RenderConstants::kMaxCascadeShadowMapSplitNum == kMaxCascadeShadowMapSplit,
+                  "CPU cascade storage must match the ShaderInterop cascade limit");
 
     struct CascadeShadowInfo
     {
@@ -123,7 +128,7 @@ namespace
 
     u32 ShadowCasterLayer()
     {
-        return Application::Get().NameToLayer("ShadowCaster")._value;
+        return g_engine_config.ShadowCaster;
     }
 
     f32 ShadowBias(f32 value)
@@ -150,7 +155,7 @@ namespace Ailu::Render
         const u16 additional_shadow_resolution = static_cast<u16>(camera_shadow_resolution >> 1u);
         _additional_shadow_map = RenderTexture::Create(
             additional_shadow_resolution, additional_shadow_resolution,
-            RenderConstants::kMaxSpotLightNum + RenderConstants::kMaxAreaLightNum,
+            kMaxSpotLight + kMaxAreaLight,
             "_AdditionalShadowMap", ERenderTargetFormat::kShadowMap);
         _point_shadow_map = RenderTexture::Create(
             additional_shadow_resolution, "_PointShadowMap", ERenderTargetFormat::kShadowMap,
@@ -213,10 +218,10 @@ namespace Ailu::Render
         {
             if (light._type != ECS::ELightType::kSpot)
                 continue;
-            if (spot_light_index >= RenderConstants::kMaxSpotLightNum)
+            if (spot_light_index >= kMaxSpotLight)
                 break;
             if (light._shadow._is_cast_shadow && shadow_set._additional_shadow_num <
-                RenderConstants::kMaxSpotLightNum + RenderConstants::kMaxAreaLightNum)
+                kMaxSpotLight + kMaxAreaLight)
             {
                 ShadowView view;
                 view._type = EShadowViewType::kSpot;
@@ -246,7 +251,7 @@ namespace Ailu::Render
             if (light._type != ECS::ELightType::kArea)
                 continue;
             if (light._shadow._is_cast_shadow && shadow_set._additional_shadow_num <
-                RenderConstants::kMaxSpotLightNum + RenderConstants::kMaxAreaLightNum)
+                kMaxSpotLight + kMaxAreaLight)
             {
                 ShadowView view;
                 view._type = EShadowViewType::kArea;
@@ -286,7 +291,7 @@ namespace Ailu::Render
         {
             if (light._type != ECS::ELightType::kPoint)
                 continue;
-            if (point_light_index >= RenderConstants::kMaxPointLightNum)
+            if (point_light_index >= kMaxPointLight)
                 break;
             if (light._shadow._is_cast_shadow && point_shadow_map_index < RenderConstants::kMaxPointShadowLightNum)
             {

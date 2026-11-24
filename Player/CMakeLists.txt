@@ -97,6 +97,7 @@ add_custom_command(TARGET Player POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_RUNTIME_SCENE_FILE}" "$<TARGET_FILE_DIR:Player>/Data/Project/Scenes/minimal_scene.almap"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Player>/Data/Inc/Render"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInterop.h" "$<TARGET_FILE_DIR:Player>/Data/Inc/Render/ShaderInterop.h"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderFeatureInterop.h" "$<TARGET_FILE_DIR:Player>/Data/Inc/Render/ShaderFeatureInterop.h"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_DXC_DLL_DIR}/dxcompiler.dll" "$<TARGET_FILE_DIR:Player>/dxcompiler.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_DXC_DLL_DIR}/dxil.dll" "$<TARGET_FILE_DIR:Player>/dxil.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_PIX_DLL}" "$<TARGET_FILE_DIR:Player>/WinPixEventRuntime.dll"
@@ -122,7 +123,9 @@ add_custom_target(package_player
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_RUNTIME_SCENE_FILE}" "${PLAYER_PACKAGE_DIR}/Data/Project/Scenes/minimal_scene.almap"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${PLAYER_PACKAGE_DIR}/Data/Inc/Render"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Inc/Render/ShaderInterop.h"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderFeatureInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Inc/Render/ShaderFeatureInterop.h"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Engine/Shaders/ShaderInterop.h"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderFeatureInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Engine/Shaders/ShaderFeatureInterop.h"
     DEPENDS Player
     COMMENT "Staging minimal Player package"
     VERBATIM)

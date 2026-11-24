@@ -529,6 +529,11 @@ namespace Ailu::Build
                 !AddCopy(result, items, destinations, shader_interop.wstring(), "Inc/Render/ShaderInterop.h",
                          "runtime_support", Guid::EmptyGuid(), "shader compiler include"))
                 return false;
+            const fs::path shader_feature_interop = fs::path(engine_root).parent_path() / L"Inc/Render/ShaderFeatureInterop.h";
+            if (fs::is_regular_file(shader_feature_interop, error) &&
+                !AddCopy(result, items, destinations, shader_feature_interop.wstring(), "Inc/Render/ShaderFeatureInterop.h",
+                         "runtime_support", Guid::EmptyGuid(), "shader compiler include"))
+                return false;
             return true;
         }
 

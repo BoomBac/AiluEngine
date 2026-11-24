@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __MISCPASSES_GEN_H__
 //Class VolumeTexturePreviewPass begin...........................
-#define MISCPASSES_GEN_H_16_GENERATED_BODY \
+#define MISCPASSES_GEN_H_17_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_VolumeTexturePreviewPass_Type();\
                                 static const Type* GetPrivateStaticClass();\
