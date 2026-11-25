@@ -20,10 +20,17 @@
                     "items": {"type": "string"},
                     "default": [],
                     "description": "Explicit absolute include search directories for source navigation. Conditional branches are not evaluated."
-                }
+                },
+                "ailuShader.dxcPath": {"type": "string", "default": "", "description": "Explicit absolute SDK dxc executable path."},
+                "ailuShader.compilerOutputDirectory": {"type": "string", "default": "", "description": "Explicit task output directory under F:/AiluEngine/TestArtifacts."},
+                "ailuShader.compileProfiles": {"type": "object", "default": {}, "additionalProperties": {"type": "string"}, "description": "Explicit vertex/pixel/geometry DXC profiles. Unset stages prompt for a profile."},
+                "ailuShader.compileDefines": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Explicit NAME or NAME=value defines; runtime macros are never inferred."},
+                "ailuShader.compileTimeoutMs": {"type": "number", "default": 30000, "minimum": 1, "maximum": 600000},
+                "ailuShader.hlslVersion": {"type": "string", "enum": ["", "2016", "2017", "2018", "2021"], "default": ""}
             }
         },
         "commands": [
+            {"command": "ailuShader.compilePass", "title": "Ailu Shader: Compile Parsed Pass"},
             {
                 "command": "ailuShader.validateCurrentFile",
                 "title": "Ailu Shader: Validate Current File"

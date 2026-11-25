@@ -34,3 +34,41 @@ include guards are not evaluated: missing/macro includes and cycles are informat
 names return all matching source locations. Closed/changed documents discard stale asynchronous results; extension disposal cancels timers.
 
 Blend diagnostics accept the engine's existing two color factors or four color/alpha factors. No shader metadata producer is changed.
+
+## Explicit DXC source compilation
+
+`Ailu Shader: Compile Parsed Pass` chooses an entry from parsed metadata. Configure `ailuShader.dxcPath`, `compilerOutputDirectory`,
+`includeDirectories`, `compileDefines`, and stage-keyed `compileProfiles` (`vertex` / `pixel` / `geometry`). Unconfigured profiles prompt
+for an explicit shader model. Save the document first. The command exposes cancellation, compiler diagnostics in Problems, and a
+copyable PowerShell command in **Ailu Shader Compiler**. Runtime macros and runtime variant equivalence are unsupported.
+
+The independent CLI also accepts CS entries and supports a versioned JSON response input:
+
+```text
+node Tools/AiluShaderTools/out/src/compiler_cli.js @F:/AiluEngine/TestArtifacts/<task>/request.json
+```
+
+```json
+{
+  "schema": 1,
+  "dxc_path": "F:/path/to/existing/dxc.exe",
+  "source_file": "F:/path/to/shader.hlsl",
+  "output_root": "F:/AiluEngine/TestArtifacts/<task>/compiler",
+  "entry": "VSMain",
+  "profile": "vs_6_6",
+  "defines": ["EXPLICIT_DEFINE=1"],
+  "include_directories": ["F:/path/to/includes"],
+  "timeout_ms": 30000,
+  "language_version": "2021"
+}
+```
+
+Only schema 1 is accepted. `language_version` is optional; all other shown fields are required. Each invocation creates a unique
+directory containing the request, argv, logs, result and successful DXIL. Failure/cancellation/timeout return no successful artifact;
+the owned child is reaped before return. CLI exits are 0 success, 1 compiler/timeout failure, 130 cancellation, and 2 invalid request or
+environment error. Missing DXC is an environment error, never a passing compile. Output is restricted to an explicit task directory
+under `F:/AiluEngine/TestArtifacts` and never writes Engine shader caches.
+
+The verified local DXC 1.7.2308.7 does not advertise native `@file` in its help and rejected UTF-8/UTF-16 native response probes.
+The **tool's JSON response input** is expanded to a shell-free argv call; this does not claim native DXC response support. `-Fe` with
+explicit UTF-8 output preserves non-ASCII source paths for diagnostics even on a Windows ANSI console. Logs retain the exact command.

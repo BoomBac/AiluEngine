@@ -7,6 +7,7 @@ import { ShaderHoverProvider } from "./hover_provider";
 import { findField, loadSchema } from "./schema";
 import { ShaderFieldHighlighter } from "./field_highlighter";
 import { ShaderDocumentSymbolProvider } from "./document_symbol_provider";
+import { RegisterCompileCommand } from "./compile_command";
 
 const kSelector: vscode.DocumentSelector = [{language: "hlsl"}, {pattern: "**/*.hlsl"}, {pattern: "**/*.hlsli"}];
 
@@ -81,6 +82,7 @@ function insertPass(): void {
 export function activate(context: vscode.ExtensionContext): void {
     const schema = loadSchema(context.extensionPath);
     const index = new DocumentIndex(schema);
+    RegisterCompileCommand(context, index, schema);
     const diagnostics = vscode.languages.createDiagnosticCollection("ailu-shader");
     const highlighter = new ShaderFieldHighlighter(schema, document => index.get(document));
     const refresh = (document: vscode.TextDocument): void => {

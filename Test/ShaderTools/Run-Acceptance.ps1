@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $evidence_root, [switch] $package)
+param([Parameter(Mandatory)][string] $evidence_root, [string] $dxc_path, [switch] $package)
 $ErrorActionPreference = 'Stop'
 $worktree = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $tool_directory = Join-Path $worktree 'Tools/AiluShaderTools'
@@ -9,6 +9,12 @@ if (-not $evidence_root.StartsWith('F:\AiluEngine\TestArtifacts\', [StringCompar
 New-Item -ItemType Directory -Path $evidence_root -Force | Out-Null
 $env:npm_config_cache = Join-Path $evidence_root 'npm-cache'
 $env:npm_config_offline = 'true'
+$env:npm_config_update_notifier = 'false'
+if ($dxc_path) {
+    $env:SHADER_TOOLS_DXC = [IO.Path]::GetFullPath($dxc_path); $env:SHADER_TOOLS_EVIDENCE = $evidence_root
+    & $dxc_path --version *> (Join-Path $evidence_root 'dxc-version.log')
+    & $dxc_path -help *> (Join-Path $evidence_root 'dxc-help.log')
+}
 & npm.cmd --prefix $tool_directory test *> (Join-Path $evidence_root 'npm-test.log')
 $test_exit = $LASTEXITCODE
 Get-Content (Join-Path $evidence_root 'npm-test.log')

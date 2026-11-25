@@ -23,14 +23,14 @@ Shader 开发与诊断工具链 的唯一恢复与状态记录；详细范围见
 
 ## Current Milestone
 
-M0 — 现有扩展补强 · PASS；下一阶段 M1
+M1 — 独立 DXC 编译与错误导航 · PASS；下一阶段 M2
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | PASS | 本阶段独立提交（git log） | `s2\m0-acceptance-3\result.json` / VSIX |
-| M1 | NOT_STARTED | — | — |
+| M0 | PASS | `0bc76761` + review fix `97e608c1` | `s2\m0-acceptance-3\result.json` / `m0-review-fix-2` |
+| M1 | PASS | 本阶段独立提交（git log） | `s2\m1-acceptance-6\result.json` / VSIX / compiler fixture summary |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
 
@@ -42,6 +42,9 @@ M0 — 现有扩展补强 · PASS；下一阶段 M1
 | D001 | 2026-11-25 | 沿用当前 metadata producer；工具兼容二/四因子 Blend | 核实 Engine/Src/Render/Shader.cpp，未修改引擎或 HLSL |
 | D002 | 2026-11-25 | 异步、当前文档 include closure 索引；256 文件/64 层；分支/guard 不求值 | 不同步扫描仓库；缺失、宏 include、循环均 Information，不伪装编译错误 |
 | D003 | 2026-11-25 | M0 C++ build N/A | 仅 TS、schema 描述和独立 PS 验收脚本，无 C++/CMake 输入改动；协调者另调度新基线完整 Debug |
+| D004 | 2026-11-25 | DXC argv 编译 + 工具自有 schema=1 JSON response/replay；不称 native @ 支持 | DXC 1.7 本机 help 无 native @；UTF-8/UTF-16 原生 probe exit1，而 direct argv exit0 |
+| D005 | 2026-11-25 | 诊断定位读取 -Fe UTF-8 文件；stdio 保留原始文本 | 本机 ACP936 导致 console Unicode 路径损坏，-Fe 实测路径/行/列准确；无需新依赖 |
+| D006 | 2026-11-25 | M1 C++ build N/A | TS/JSON/PS only，无 C++、CMake 或运行时行为改变 |
 
 ## Surprises & Discoveries
 
@@ -50,6 +53,8 @@ M0 — 现有扩展补强 · PASS；下一阶段 M1
 - VSIX 打包成功，既有缺 repository/LICENSE 警告保留；未声称 VS Code 人工交互验收。
 - M0 review correction：记录打开根文档的 include closure；include 编辑/保存仅重建相关父文档，`.hlsli` 和 includeDirectories 配置变化也触发重建。
   include 的磁盘读取不调用 openTextDocument，避免创建根文档事件链；补父符号重命名、关闭根文档后丢弃异步结果的 fixture。
+- M1 保留原生 @response、Unicode console 和一处 fixture TS 类型错误的原始失败；最终验收未降低 oracle。
+- 真实取消区分启动前与已启动子进程，fixture 要求后者 started=true；不把未启动取消冒称进程终止。
 
 ## Validation
 
@@ -59,24 +64,29 @@ M0 — 现有扩展补强 · PASS；下一阶段 M1
 | 2026-11-25 | M0 | Invoke Cpu → Test/ShaderTools/Run-Acceptance.ps1 -evidence_root `<root>/m0-acceptance-3` -package | PASS | `m0-acceptance-3/result.json`, `npm-test.log`, `vsix.log`, `ailu-shader-tools.vsix` |
 | 2026-11-25 | M0 | npm test：TS 编译、旧 parser tests、仓库 81 shader regression、新 include fixtures | PASS，0 error / 2 warnings | 同上 |
 | 2026-11-25 | M0 | include fixtures：CRLF/Unicode、条件/循环/宏/缺失、边界/取消、outline、精确 F12、alias、无效字段、Blend | PASS | 同上 |
+| 2026-11-25 | M1 | Invoke Cpu → Run-Acceptance.ps1 -evidence_root `<root>/m1-acceptance-6` -dxc_path `<suite>/deps/Packages/dxc/bin/x64/dxc.exe` -package | PASS | `m1-acceptance-6/result.json`, `npm-test.log`, `vsix.log`, VSIX |
+| 2026-11-25 | M1 | 真实 VS/PS/CS；语法错/缺 include、Unicode/spaces 文件定位、退出码；启动前/在途取消、timeout、失败无成功产物 | PASS | `compiler-fixture-summary.json` + unique compiler runs |
+| 2026-11-25 | M1 | CLI @JSON response replay；schema 缺失/非1/结构错误拒绝；缺 SDK/越界输出拒绝 | PASS | 同上；各 invalid-request JSON 保留 |
+| 2026-11-25 | M1 | DXC --version/-help 与 native response 对照 | 1.7.2308.7；native @ UNSUPPORTED，工具 JSON response PASS | `m1-dxc-response-probe/result.json`; `m1-acceptance-6/dxc-help.log` |
 
 共享接入状态：NOT_RUN。实际 Editor/Player、GPU、人工操作分别记录。
 
 ## Blockers
 
-M0 无阻塞。完整 Engine/Editor Debug 由协调者串行调度；不得用旧 Suite 环境证据代替。
+M0/M1 无阻塞。完整 Engine/Editor Debug 由协调者串行调度；不得用旧 Suite 环境证据代替。
 
 ## Known Follow-ups
 
 源导航不实现预处理器；外部 include roots 需显式配置。VS Code 手工交互未运行，M0 交付 Gate 为 fixture + installable VSIX。
+M1 仅显式源码编译；未声称 runtime variant、Engine ShaderArtifact/PSO 等价；native DXC @response 不支持。
 
 ## Next Step
 
-M0 提交后读取 M1，仅在其 Entry Gate 满足后实现独立 DXC 编译与错误导航。
+M1 提交后读取 M2，继续反射/依赖/静态 Variant 工具。
 
 ## Outcomes
 
-M0 已交付兼容 metadata 消费、异步跨 include 索引、循环提示、Pass/Keyword outline、精确跳转和可安装 VSIX；其余阶段未执行。
+M0/M1 已交付 metadata/include 导航与显式 DXC CLI/extension 命令、版本化 JSON 请求重放、准确诊断和可安装 VSIX；M2/M3 未执行。
 
 ## Resume Protocol
 
