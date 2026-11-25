@@ -58,7 +58,7 @@ export function QuoteResponse(value: string): string {
     return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 
-export async function Compile(request: CompileRequest, signal?: AbortSignal): Promise<CompileResult> {
+export async function Compile(request: CompileRequest, signal?: AbortSignal, on_started?: (pid: number) => void): Promise<CompileResult> {
     for (const file of [request.dxc_path, request.source_file, request.output_root, ...request.include_directories]) {
         if (!path.isAbsolute(file)) throw new Error(`Explicit absolute path required: ${file}`);
         QuoteResponse(file);
@@ -100,7 +100,7 @@ export async function Compile(request: CompileRequest, signal?: AbortSignal): Pr
         let started = false;
         // DXC 1.7 does not expand native @files. Our CLI expands its versioned JSON request and passes argv without a shell.
         const child = spawn(request.dxc_path, args, {cwd: path.dirname(request.source_file), windowsHide: true, shell: false});
-        child.on("spawn", () => { started = true; });
+        child.on("spawn", () => { started = true; if (child.pid !== undefined) on_started?.(child.pid); });
         const stop = (reason: CompileResult["status"]): void => { if (!stopped) { stopped = true; status = reason; child.kill(); } };
         const timer = setTimeout(() => stop("TIMEOUT"), request.timeout_ms);
         const cancel = (): void => stop("CANCELLED");

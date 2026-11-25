@@ -55,6 +55,7 @@ M1 — 独立 DXC 编译与错误导航 · PASS；下一阶段 M2
   include 的磁盘读取不调用 openTextDocument，避免创建根文档事件链；补父符号重命名、关闭根文档后丢弃异步结果的 fixture。
 - M1 保留原生 @response、Unicode console 和一处 fixture TS 类型错误的原始失败；最终验收未降低 oracle。
 - 真实取消区分启动前与已启动子进程，fixture 要求后者 started=true；不把未启动取消冒称进程终止。
+- M1 review correction：在途取消由 owned DXC `spawn` 事件触发，保留 started=true 断言，移除固定 20ms 等待与慢 fixture。
 
 ## Validation
 

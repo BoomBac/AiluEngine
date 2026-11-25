@@ -58,12 +58,7 @@ export async function RunCompilerTests(): Promise<void> {
     assert.equal(timed_out.status, "TIMEOUT");
     assert.equal(timed_out.bytecode, null);
     const in_flight = new AbortController();
-    const slow_file = path.join(directory, "cancellable.hlsl");
-    await fs.writeFile(slow_file, Array.from({length: 30000}, (_, index) => `float Function${index}(float x) { return x * 0.9 + 1; }`).join("\n")
-        + "\nfloat4 VSMain(float4 p:POSITION):SV_Position{return p;}");
-    const pending = Compile({...request, source_file: slow_file}, in_flight.signal);
-    setTimeout(() => in_flight.abort(), 20);
-    const cancelled_in_flight = await pending;
+    const cancelled_in_flight = await Compile(request, in_flight.signal, () => in_flight.abort());
     assert.equal(cancelled_in_flight.status, "CANCELLED");
     assert.equal(cancelled_in_flight.bytecode, null);
     assert.equal(cancelled_in_flight.started, true, "in-flight cancellation must actually launch the owned DXC child");
