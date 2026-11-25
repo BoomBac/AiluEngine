@@ -18,6 +18,7 @@ export interface ShaderPassBlock {
 export interface ShaderFunctionSymbol {
     name: string;
     range: vscode.Range;
+    uri?: vscode.Uri;
 }
 
 export interface ShaderMetaDocument {
@@ -71,7 +72,7 @@ function parseSymbols(document: vscode.TextDocument): ShaderFunctionSymbol[] {
         const match = function_pattern.exec(line);
         if (!match)
             continue;
-        const start = match.index + match[0].indexOf(match[1]);
+        const start = match.index + match[0].lastIndexOf(match[1], match[0].indexOf("("));
         symbols.push({name: match[1], range: lineRange(line_number, start, start + match[1].length)});
     }
     return symbols;

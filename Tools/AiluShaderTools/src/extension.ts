@@ -6,6 +6,7 @@ import { DocumentIndex } from "./document_index";
 import { ShaderHoverProvider } from "./hover_provider";
 import { findField, loadSchema } from "./schema";
 import { ShaderFieldHighlighter } from "./field_highlighter";
+import { ShaderDocumentSymbolProvider } from "./document_symbol_provider";
 
 const kSelector: vscode.DocumentSelector = [{language: "hlsl"}, {pattern: "**/*.hlsl"}];
 
@@ -88,6 +89,10 @@ export function activate(context: vscode.ExtensionContext): void {
         const data = index.update(document);
         diagnostics.set(document.uri, provideDiagnostics(document, schema, data));
         highlighter.update(document);
+        void index.UpdateIncludes(document).then(included => {
+            if (included)
+                diagnostics.set(document.uri, provideDiagnostics(document, schema, included));
+        });
     };
     for (const document of vscode.workspace.textDocuments)
         refresh(document);
@@ -97,9 +102,11 @@ export function activate(context: vscode.ExtensionContext): void {
     const definition = new ShaderDefinitionProvider(schema, document => index.get(document));
     context.subscriptions.push(
         diagnostics,
+        index,
         vscode.languages.registerCompletionItemProvider(kSelector, completion, ":", ",", "{", " ", "["),
         vscode.languages.registerHoverProvider(kSelector, hover),
         vscode.languages.registerDefinitionProvider(kSelector, definition),
+        vscode.languages.registerDocumentSymbolProvider(kSelector, new ShaderDocumentSymbolProvider(document => index.get(document))),
         highlighter,
         vscode.workspace.onDidOpenTextDocument(refresh),
         vscode.window.onDidChangeActiveTextEditor(editor => {
@@ -113,6 +120,10 @@ export function activate(context: vscode.ExtensionContext): void {
             index.scheduleUpdate(event.document, data => {
                 diagnostics.set(event.document.uri, provideDiagnostics(event.document, schema, data));
                 highlighter.update(event.document);
+                void index.UpdateIncludes(event.document).then(included => {
+                    if (included)
+                        diagnostics.set(event.document.uri, provideDiagnostics(event.document, schema, included));
+                });
             });
             const change = event.contentChanges.length === 1 ? event.contentChanges[0] : undefined;
             if (change && vscode.window.activeTextEditor?.document.uri.toString() === event.document.uri.toString()

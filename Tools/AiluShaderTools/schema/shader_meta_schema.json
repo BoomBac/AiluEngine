@@ -48,7 +48,7 @@
         "Blend": {
             "type": "blend",
             "values": ["Src", "OneMinusSrc", "One", "Zero"],
-            "description": "Source and destination blend factors."
+            "description": "Source/destination color factors, optionally followed by source/destination alpha factors (two or four values)."
         },
         "Fill": {
             "type": "enum",

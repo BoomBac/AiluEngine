@@ -7,7 +7,10 @@ class Position {
 }
 
 class Range {
-    constructor(start, end) { this.start = start; this.end = end; }
+    constructor(start, end, end_line, end_character) {
+        this.start = typeof start === "number" ? new Position(start, end) : start;
+        this.end = typeof start === "number" ? new Position(end_line, end_character) : end;
+    }
     contains(position) {
         return (position.line > this.start.line || position.line === this.start.line && position.character >= this.start.character)
             && (position.line < this.end.line || position.line === this.end.line && position.character <= this.end.character);
@@ -27,6 +30,13 @@ const vscode_mock = {
     Range,
     Diagnostic,
     CompletionItem,
+    Location: class { constructor(uri, range) { this.uri = uri; this.range = range; } },
+    DocumentSymbol: class {
+        constructor(name, detail, kind, range, selectionRange) {
+            Object.assign(this, {name, detail, kind, range, selectionRange, children: []});
+        }
+    },
+    SymbolKind: {Module: 1, Enum: 9, Property: 6},
     CompletionItemKind: {Value: 12, Field: 4, Keyword: 17, TypeParameter: 25},
     SnippetString: class { constructor(value) { this.value = value; } },
     DiagnosticSeverity: {Error: 0, Warning: 1, Information: 2, Hint: 3}
@@ -66,6 +76,8 @@ for (const file of shaderFiles(shader_directory)) {
     const document = new FileDocument(fs.readFileSync(file, "utf8"));
     const data = parseShaderDocument(document, schema);
     const diagnostics = provideDiagnostics(document, schema, data);
+    for (const item of diagnostics.filter(item => item.severity === 0))
+        console.error(`${file}:${item.range.start.line + 1}: ${item.message}`);
     errors += diagnostics.filter(item => item.severity === 0).length;
     warnings += diagnostics.filter(item => item.severity === 1).length;
 }
@@ -73,3 +85,4 @@ if (errors > 0)
     throw new Error(`Repository shader regression found ${errors} error diagnostics.`);
 console.log(`Repository shader regression passed (${shaderFiles(shader_directory).length} files, ${warnings} warnings).`);
 console.log("Ailu Shader Tools parser tests passed.");
+require("../out/test/include_index.test.js").RunIncludeTests().catch(error => { console.error(error); process.exitCode = 1; });

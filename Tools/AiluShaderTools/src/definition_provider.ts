@@ -13,7 +13,7 @@ export class ShaderDefinitionProvider implements vscode.DefinitionProvider {
         const schema_entry = fieldSchema(this._schema, field);
         if (!schema_entry || schema_entry[1].type !== "shader_entry" || !field.value_range.contains(position))
             return [];
-        const symbol = data.symbols.find(item => item.name === field.value.trim());
-        return symbol ? [new vscode.Location(document.uri, symbol.range)] : [];
+        return data.symbols.filter(item => item.name === field.value.trim())
+            .map(symbol => new vscode.Location(symbol.uri ?? document.uri, symbol.range));
     }
 }

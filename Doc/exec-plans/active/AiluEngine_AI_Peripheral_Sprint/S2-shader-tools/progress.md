@@ -11,8 +11,11 @@ Shader 开发与诊断工具链 的唯一恢复与状态记录；详细范围见
 ## Baseline
 
 - Reference SHA: `61d80838f855df2d6ed6da53bbc3cde12963ea79`
-- Actual checkout SHA / branch / worktree: 待 M0 填写
-- 构建输出路径 / artifact root / fixture / baseline failures: 待 M0 填写
+- Actual checkout SHA: `7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8`; branch: `codex/ai-peripheral/ai-peripheral-dev-20261125/s2`.
+- Worktree: `F:\AiluEngine\Parallel\ai-peripheral-dev-20261125\worktrees\s2`; build/artifacts: Suite `build\s2` / `artifacts\s2`.
+- Evidence root: `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\ai-peripheral-dev-20261125\s2`; project/runtime are manifest-owned siblings.
+- Only managed preset bridge/user presets were dirty at start. Check PASS. Existing package-lock dependencies installed offline in the private task tree/cache.
+- Initial npm regression failed on five valid four-factor Blend fields in existing UI shaders; engine `Shader.cpp:1063` already supports four factors.
 
 ## Target Outcome / Relevant Files
 
@@ -20,13 +23,13 @@ Shader 开发与诊断工具链 的唯一恢复与状态记录；详细范围见
 
 ## Current Milestone
 
-M0 — 现有扩展补强 · NOT_STARTED
+M0 — 现有扩展补强 · PASS；下一阶段 M1
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | NOT_STARTED | — | — |
+| M0 | PASS | 本阶段独立提交（git log） | `s2\m0-acceptance-3\result.json` / VSIX |
 | M1 | NOT_STARTED | — | — |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
@@ -36,34 +39,42 @@ M0 — 现有扩展补强 · NOT_STARTED
 | ID | Date | Decision | Reason / Approval |
 |---|---|---|---|
 | D000 | — | 初始计划 | 无实现决策 |
+| D001 | 2026-11-25 | 沿用当前 metadata producer；工具兼容二/四因子 Blend | 核实 Engine/Src/Render/Shader.cpp，未修改引擎或 HLSL |
+| D002 | 2026-11-25 | 异步、当前文档 include closure 索引；256 文件/64 层；分支/guard 不求值 | 不同步扫描仓库；缺失、宏 include、循环均 Information，不伪装编译错误 |
+| D003 | 2026-11-25 | M0 C++ build N/A | 仅 TS、schema 描述和独立 PS 验收脚本，无 C++/CMake 输入改动；协调者另调度新基线完整 Debug |
 
 ## Surprises & Discoveries
 
-暂无。记录源码与文档差异、真实缺口及异常证据。
+- 原 extension 只索引当前文档；现增加递归 include entry completion/F12、全部重载位置及 Pass/Keyword document outline。
+- 原 npm 回归发现五个工具误报；保留 `m0-acceptance-1/2` 原始失败日志，补合法 2/4、非法 3/空值/无效枚举 fixture 后修正 consumer。
+- VSIX 打包成功，既有缺 repository/LICENSE 警告保留；未声称 VS Code 人工交互验收。
 
 ## Validation
 
 | Date | M | Command / oracle | Result | Evidence |
 |---|---|---|---|---|
-| — | — | 未运行 | NOT_RUN | — |
+| 2026-11-25 | M0 | PeripheralWorkspace Check | PASS | manifest/START-HERE + wrapper 输出 |
+| 2026-11-25 | M0 | Invoke Cpu → Test/ShaderTools/Run-Acceptance.ps1 -evidence_root `<root>/m0-acceptance-3` -package | PASS | `m0-acceptance-3/result.json`, `npm-test.log`, `vsix.log`, `ailu-shader-tools.vsix` |
+| 2026-11-25 | M0 | npm test：TS 编译、旧 parser tests、仓库 81 shader regression、新 include fixtures | PASS，0 error / 2 warnings | 同上 |
+| 2026-11-25 | M0 | include fixtures：CRLF/Unicode、条件/循环/宏/缺失、边界/取消、outline、精确 F12、alias、无效字段、Blend | PASS | 同上 |
 
 共享接入状态：NOT_RUN。实际 Editor/Player、GPU、人工操作分别记录。
 
 ## Blockers
 
-暂无已确认阻塞。资源锁、SDK/fixture、接口审批分别记录。
+M0 无阻塞。完整 Engine/Editor Debug 由协调者串行调度；不得用旧 Suite 环境证据代替。
 
 ## Known Follow-ups
 
-暂无已确认事项；任何共享接入需求写入 integration-request.md。
+源导航不实现预处理器；外部 include roots 需显式配置。VS Code 手工交互未运行，M0 交付 Gate 为 fixture + installable VSIX。
 
 ## Next Step
 
-确认共同基线、独立 worktree 与输出路径，阅读 M0 文件，固定 baseline 与测试 oracle。
+M0 提交后读取 M1，仅在其 Entry Gate 满足后实现独立 DXC 编译与错误导航。
 
 ## Outcomes
 
-尚未实施。维护者指南、功能范围、未通过检查和回滚方式待交付。
+M0 已交付兼容 metadata 消费、异步跨 include 索引、循环提示、Pass/Keyword outline、精确跳转和可安装 VSIX；其余阶段未执行。
 
 ## Resume Protocol
 
