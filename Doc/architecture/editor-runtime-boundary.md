@@ -459,3 +459,14 @@ reverse dependency order, drops project-domain previews (`AssetTypeRegistry::Cle
 `DockManager`/`EditorLayer` subscriptions cleanly, restores launcher window geometry/config snapshots, and records
 `RecentProjectStore::RecordOpened()` only upon workspace commit. Direct CLI project launches retain `--scene` precedence
 above `_editor_config._scene_path`, whereas launcher handoff uses the project's `_startup_scene`.
+
+
+## Asset Doctor peripheral panel
+
+The Window menu opens the reflected AssetDoctorWindow in the Editor module. It runs the explicit Python Asset Doctor CLI
+through EditorTaskService and reports progress through EditorProgressService. Its report reader dispatches a bounded immutable
+snapshot job through JobSystem; the worker captures plain shared state, never the panel or live Scene/ResourceMgr pointers.
+Main-thread polling applies matching-project results. Cancel/close cancels the owned child and discards pending reader results;
+discarding a future does not terminate the bounded worker. The panel exposes read-only diagnostics, dependency navigation and
+safe local source reveal. Full live workspace project switching remains an unavailable host integration, not a new panel-owned
+ProjectManager lifecycle. Standalone TestPlatform/ShaderTools/AssetDoctor tooling has no Engine-to-Editor dependency.

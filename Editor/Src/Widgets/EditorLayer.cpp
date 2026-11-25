@@ -2003,6 +2003,7 @@ namespace Ailu
                         DockManager::Get().AddDock(MakeRef<EditorPreferencesWindow>());
                 }});
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
+                window_entries.push_back({"Asset Doctor", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::AssetDoctorWindow"); }});
                 window_entries.push_back({"Render Graph Textures", []()
                 {
                     if (!DockManager::Get().ActivateDock("Ailu::Editor::RenderGraphTextureWindow") &&
