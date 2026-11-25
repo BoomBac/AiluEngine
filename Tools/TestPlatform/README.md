@@ -35,3 +35,11 @@ Use actual tasks/s1.json paths; output must be a fresh directory under F:/AiluEn
 ALL targets; other required targets are listed but not automatically built. Optional `-Ids`, `-Tags`, `-Manifest`, `-DryRun` select inventory cases.
 Raw CLI `run` refuses execution outside the adapter; dry-run is allowed and never launches a child. Resource ownership is a caller contract and
 must not be inferred from the adapter's declaration alone. GPU/Editor workflows still require coordinator scheduling and wrapper lease.
+
+Reports: run `python -B Tools/TestPlatform/report.py <results.json> --compare <older-results.json>` through the CPU Invoke wrapper. This writes
+summary.json/report.html next to results.json without overwriting existing reports. HTML is standalone, escapes all input and only links relative
+local evidence; missing files say unavailable. Durations and statuses are observations; the tool creates no performance/golden threshold.
+Run metadata records frozen baseline (task manifest), source HEAD and machine/Python. Old runs without metadata display unavailable.
+
+For durable native console capture, `capture.py --output <fresh-evidence-dir> -- <command> <args...>` redirects actual child handles to stdout.log/
+stderr.log and records the original exit in capture.json. This is useful when a wrapper child inherits console handles and evades Tee/Transcript.

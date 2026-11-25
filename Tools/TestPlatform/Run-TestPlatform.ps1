@@ -13,12 +13,19 @@ param(
     [switch] $DryRun
 )
 $ErrorActionPreference = 'Stop'
-# This audited adapter runs INSIDE PeripheralWorkspace Invoke. That caller owns the task and GPU/Desktop lease.
-$env:AILU_TEST_PLATFORM_RESOURCE = $Resource
+# This audited adapter runs INSIDE PeripheralWorkspace Invoke with the SAME resource. The caller holds the resource/task lease.
+$task_name = Split-Path $Worktree -Leaf
+$task_config_path = Join-Path (Split-Path (Split-Path $Worktree -Parent) -Parent) "tasks/$task_name.json"
+$task_config = Get-Content -LiteralPath $task_config_path -Raw | ConvertFrom-Json
+foreach ($item in @(@('worktree',$Worktree),@('binaries',$Binaries),@('build',$Build),@('project',$Project))) {
+    if ([IO.Path]::GetFullPath($task_config.($item[0])) -ne [IO.Path]::GetFullPath($item[1])) { throw "Task manifest path mismatch: $($item[0])" }
+}
 $arguments = @('-B', (Join-Path $PSScriptRoot 'platform.py'), 'run', '--manifest', $Manifest, '--output', $Output, '--jobs', "$Jobs",
     '--var', "worktree=$Worktree", '--var', "binaries=$Binaries", '--var', "build=$Build", '--var', "project=$Project")
 foreach ($id in $Ids) { $arguments += @('--id', $id) }
 foreach ($tag in $Tags) { $arguments += @('--tag', $tag) }
 if ($DryRun) { $arguments += '--dry-run' }
+$env:AILU_TEST_PLATFORM_RESOURCE = $Resource
+$env:AILU_TEST_PLATFORM_BASELINE = $task_config.baseline
 try { & $Python @arguments; exit $LASTEXITCODE }
-finally { Remove-Item Env:AILU_TEST_PLATFORM_RESOURCE -ErrorAction SilentlyContinue }
+finally { Remove-Item Env:AILU_TEST_PLATFORM_RESOURCE,Env:AILU_TEST_PLATFORM_BASELINE -ErrorAction SilentlyContinue }

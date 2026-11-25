@@ -5,6 +5,7 @@ import ctypes
 import datetime
 import json
 import os
+import socket
 from pathlib import Path
 import re
 import signal
@@ -138,7 +139,7 @@ def RunCase(entry, variables, directory, resource='Cpu'):
     started = time.monotonic()
     result = dict(id=entry['id'], category=entry['category'], resource=entry['resource'], status='BLOCKED', reason=None,
                   exit_code=None, oracle=entry['oracle'], required_targets=entry['required_targets'], directory=str(directory),
-                  command=None, duration_seconds=None)
+                  command=None, duration_seconds=None, expected_artifacts=entry.get('artifacts', []))
     tree = None
     try:
         if entry['verification'] != 'VERIFIED':
@@ -220,7 +221,12 @@ def RunSuite(cases, variables, output, jobs=1, resource='Cpu', dry_run=False):
             results = [future.result() for future in futures]
     report = dict(schema_version=1, run_id=output.name, created_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   status='PASS' if results and all(result['status'] == 'PASS' for result in results) else 'NOT_RUN' if dry_run or not results else 'FAIL',
-                  cases=results, resource=resource, jobs=jobs, variables=variables)
+                  cases=results, resource=resource, jobs=jobs, variables=variables,
+                  baseline_sha=os.environ.get('AILU_TEST_PLATFORM_BASELINE'), source_sha=None,
+                  machine=dict(hostname=socket.gethostname(), system=sys.platform, architecture=os.environ.get('PROCESSOR_ARCHITECTURE'), python=sys.version))
+    if variables.get('worktree'):
+        source = subprocess.run(['git', '-C', variables['worktree'], 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False)
+        report['source_sha'] = source.stdout.strip() if source.returncode == 0 else None
     WriteJson(output / 'results.json', report)
     return report
 
@@ -283,4 +289,6 @@ if __name__ == '__main__':
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(2)
+
+
 

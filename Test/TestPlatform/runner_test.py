@@ -77,6 +77,16 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             runner.RunSuite(cases, {}, self._root / 'one')
 
+    def test_cli_dry_run_records_machine_and_does_not_execute(self):
+        output = self._root / 'cli-dry'
+        process = subprocess.run([sys.executable, '-B', str(Path(runner.__file__)), 'run', '--dry-run', '--output', str(output),
+                                  '--tag', 'core-smoke'], capture_output=True, text=True)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        report = json.loads((output / 'results.json').read_text())
+        self.assertEqual(report['status'], 'NOT_RUN')
+        self.assertTrue(report['machine']['hostname'])
+        self.assertFalse((output / 'cpu.rhidevicecapssmoke').exists())
+
     def test_manifest_and_selection(self):
         manifest = runner.LoadManifest(runner.kDefaultManifest, Path(__file__).resolve().parents[2])
         self.assertEqual(len(manifest['cases']), 12)
@@ -100,4 +110,5 @@ class RunnerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
 

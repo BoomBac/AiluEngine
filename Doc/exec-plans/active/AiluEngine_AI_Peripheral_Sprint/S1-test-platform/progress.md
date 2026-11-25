@@ -2,96 +2,97 @@
 
 ## Purpose / Scope
 
-S1 independent test inventory, runner and reports. Scope and allowlist remain in README.md.
+Independent inventory, isolated Python standard library runner, offline reports and extension entry points. Scope/allowlist remain in README.md.
 
 ## Non-goals / Architecture Constraints
 
-No core/shared code changes, no new dependencies, no changes to native/benchmark oracles. All commands use the private S1 worktree.
+No Engine/shared registration/CMake/CI changes. Native/benchmark/image oracles stay authoritative; no new dependencies or thresholds.
 
 ## Baseline
 
-- Actual SHA: `7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8`.
+- Frozen SHA: `7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8`.
 - Branch: `codex/ai-peripheral/ai-peripheral-dev-20261125/s1`.
 - Worktree: `F:\AiluEngine\Parallel\ai-peripheral-dev-20261125\worktrees\s1`.
-- Build/binaries: Suite `build\s1` / `artifacts\s1`; project/runtime/evidence: `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\ai-peripheral-dev-20261125\s1`.
-- Initial dirty state: only environment-managed CMakePresets.json and CMakeUserPresets.json. Neither is committed.
-- Reference-plan SHA was older; actual source and command parameters were rechecked. Baseline failures: none found in M0 checks;
-  native workloads not yet run. Python command alias is not executable in the restricted shell; Node is available, no install required.
+- Suite build/artifacts: `F:\AiluEngine\Parallel\ai-peripheral-dev-20261125\build\s1` / `artifacts\s1`.
+- Evidence root: `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\ai-peripheral-dev-20261125\s1`.
+- Project/runtime: evidence root `project` / `runtime`. All paths validated against tasks/s1.json by the execution adapter.
+- Initial dirty: environment CMakePresets.json bridge/CMakeUserPresets.json only, never committed. No generated source dirty after build.
+- Reference-plan SHA is older. Rechecked actual native main/wmain, CMake targets, PowerShell params, Benchmark argparse and case definitions.
 
 ## Target Outcome / Relevant Files
 
-`Tools/TestPlatform/platform.py`, `cases.json`, README and `Test/TestPlatform/runner_test.py`.
+`Tools/TestPlatform/platform.py`, cases.json, Run-TestPlatform.ps1, report.py, capture.py, README; `Test/TestPlatform/*_test.py`.
 
 ## Current Milestone
 
-M1 PASS; ready for M2.
+M2 PASS; ready for M3.
 
 ## Milestones / Progress
 
-| M | Gate | Commit | Evidence |
+| M | Gate | Commit | Evidence relative to evidence root |
 |---|---|---|---|
-| M0 | PASS | 2d0dd6e1 | reports/m1-20261125/final-tests-transcript.log (durable replay) |
-| M1 | PASS | this milestone commit | reports/m1-20261125 |
-| M2 | NOT_STARTED | — | — |
+| M0 | PASS | 2d0dd6e1 | durable Python replay: reports/m2-20261125/unit-capture-final |
+| M1 | PASS | e1d854fd | reports/m1-20261125/native-run-b and native-run-c |
+| M2 | PASS | this milestone commit | reports/m2-20261125/unit-capture-final and native-run-e |
 | M3 | NOT_STARTED | — | — |
-
-Evidence paths below are relative to the S1 evidence root above.
 
 ## Decision Log
 
 | ID | Date | Decision | Reason / Approval |
 |---|---|---|---|
-| D001 | 2026-11-25 | Node standard library CLI | Existing local Node; no package install or C++ changes needed |
-| D002 | 2026-11-25 | Old panel/Release benchmark entries UNVERIFIED | Existing contracts touch checkout config / need unavailable Release prerequisites; never auto-run |
-| D003 | 2026-11-25 | Engine build N/A for M0 JS manifest implementation | Protocol permits own-language tests for pure tools; fresh full Debug baseline build separately scheduled by coordinator |
+| D001 | 2026-11-25 | No dependency install | Use existing local tools |
+| D002 | 2026-11-25 | Legacy panel/Release benchmark UNVERIFIED | Existing checkout writes/Release prerequisites not isolated and built |
+| D003 | 2026-11-25 | C++ rebuild N/A per pure Python milestone | Protocol permits language tests; fresh full default ALL Debug build separately completed |
+| D004 | 2026-11-25 | Migrate temporary M0 Node validator to Python | M1 expressly requires Python stdlib; one schema authority avoids drift |
+| D005 | 2026-11-25 | Match adapter and wrapper resource; GPU/Desktop jobs=1 | Wrapper owns common OS lock and task lease; no second lock implementation |
+| D006 | 2026-11-25 | Missing/skip/not-run never compared as PASS | History reports factual status/duration; no performance verdict |
 
 ## Surprises & Discoveries
 
-Existing GPU native timestamp accepts fresh --output, while PlayerBootstrapSmoke accepts an artifact parent argument. CPU types checks have no args.
-M0 records 12 real entries across all five categories; registration is not evidence that each workload ran.
+- GPU timestamp requires fresh --output. PlayerBootstrapSmoke is CPU only and accepts artifact-parent arg; it proves no Player visual behavior.
+- Some CMake test targets are EXCLUDE_FROM_ALL. Default full Debug builds Engine+Editor but not Player. No Player build/visual PASS is claimed.
+- Tee-Object and Start-Transcript did not capture native output inherited by wrapper child. Early validate.log/tests.log never persisted;
+  original build-debug-transcript.log contains only host transcript metadata. None are cited as full test/build output.
+- Coordinator corrected evidence collection using outer ProcessStartInfo stdout/stderr redirection. Fresh first build finished exit 0 in live tool output;
+  detailed first-build log was not captured. Incremental default ALL build has durable actual target output (below).
+- M2 actual CLI exposed a same-name stdlib platform import collision; replaced machine discovery with socket/sys/os and added actual CLI dry-run regression.
+  Failed native-run-d retains case outputs but no aggregate result; final native-run-e passed. Adapter parser regression was corrected before M2 acceptance.
 
 ## Validation
 
-| Date | M | Command / oracle | Result | Evidence |
-|---|---|---|---|---|
-| 2026-11-25 | M0 | PeripheralWorkspace Check | PASS | task manifest and Check stdout |
-| 2026-11-25 | M0 | wrapper Invoke node platform.mjs validate --var worktree=own-worktree | PASS: 12 cases / 5 categories | reports/m0-20261125/validate.log |
-| 2026-11-25 | M0 | wrapper Invoke node --test manifest.test.mjs | PASS: 2 tests, schema/id/path/placeholder/real oracle checks | reports/m0-20261125/tests.log |
+All paths below are real files/directories relative to the evidence root.
 
-Full fresh default ALL Debug build succeeded; incremental replay is preserved as reports/m0-20261125/build-debug-transcript.log (SHA256 AFAAC022C953EAE391298E3C9FF60392BD344F7981871838C8D91529213FD38D). Engine+Editor built; Player is EXCLUDE_FROM_ALL and its build/visual acceptance is NOT_RUN. Original Tee-Object files did not persist; M0 historical validate/test output was replayed to the M1 final transcript, never cited as an existing file.
-Shared integration, GPU, Editor, Player visual and benchmark acceptance remain NOT_RUN.
+| Stage | Command / oracle | Result | Evidence |
+|---|---|---|---|
+| M0 | Check; 12-entry inventory / five categories, schema/id/placeholder/real-source checks | PASS | replay in reports/m2-20261125/unit-capture-final/stderr.log |
+| Baseline build | wrapper Configure then full default Build build-debug | live exit 0; incremental durable replay PASS | reports/coordinator-build-capture-20261125-01/result.json and stdout.log |
+| M1 | fixed child success/exit7/exit23/missingSDK/timeout/cancel/resource/unverified/tree cleanup/concurrent paths | 6 tests PASS; now included in final 10-test suite | reports/m2-20261125/unit-capture-final |
+| M1 | native-run-a, CPU inventory | 4 PASS + 4 missing-target SKIP; aggregate FAIL preserved | reports/m1-20261125/native-run-a/results.json |
+| M1 | two runs core-smoke jobs=3 | 4/4 PASS each | reports/m1-20261125/native-run-b/results.json and native-run-c/results.json |
+| M2 | synthetic PASS/FAIL/SKIP/TIMEOUT, missing evidence, HTML escaping, relative links, path escape, history NOT_RUN | PASS; full suite 10 tests / 0 failures | reports/m2-20261125/unit-capture-final/capture.json, stderr.log |
+| M2 | actual core-smoke + HTML/JSON + compare native-run-b | 4/4 PASS; counts match native JSON, frozen baseline and machine recorded | reports/m2-20261125/native-run-e/results.json, summary.json, report.html |
+
+Actual CPU cases: RhiDeviceCapsSmoke, DescriptorLifetimeModelSmoke, RhiCommandTypesSmoke, RhiStateMappingSmoke. Native assertions/exit unchanged.
+Reports are standalone HTML with no remote content/scripts; links are relative, missing evidence says unavailable. Missing durations remain null.
+GPU, actual Editor/native input/MCP, Player visual and benchmarks: NOT_RUN. Shared integration Gate: NOT_RUN. No test classification substitutes for these.
 
 ## Blockers
 
-No M0 gate blocker. Legacy Editor runner and Release benchmark remain deliberately UNVERIFIED.
+No blocker for completed M0-M2. Legacy Editor and Release benchmark entries remain UNVERIFIED; only discoverable, never auto-executed.
 
 ## Known Follow-ups
 
-Public integration will be proposed separately. No shared registration changed.
+Public CI/registration glue belongs to maintainer; M3 will deliver integration request, not modify shared files.
 
 ## Next Step
 
-Read M2; implement aggregate reports/history comparison without reinterpreting underlying metrics.
+Read M3 and deliver local registration/CI patch/maintainer guide; retain independent Gate versus integration Gate distinction.
 
 ## Outcomes
 
-M0 usable inventory/list/validate delivered. Schema/duplicate/placeholder failures are rejected; no unknown command executes.
+Inventory 12 real entries; Python list/validate/run, tags/jobs/dry-run, explicit paths/environment, Windows Job process tree cleanup,
+per-case stdout/stderr/native exit/result, offline summary/report and factual two-run comparison. No Engine or shared source modification.
 
 ## Resume Protocol
 
-Read README, protocol, this progress and current M file. Do not reread other tasks or enter a later gate before PASS.
-
-### M1 implementation and validation
-
-- Python standard library implementation now owns all list/validate/run rules. Temporary M0 Node files removed to prevent validator drift.
-- Tags, dry-run, explicit path variables, fresh per-case cwd/TEMP/logs/results, environment allowlist and configurable CPU jobs implemented.
-- Audited PowerShell adapter runs inside matching PeripheralWorkspace Invoke resource lease; GPU/Desktop serialized under the common wrapper lock.
-- Windows Job is configured kill-on-close before supervisor releases the workload; descendants are cleaned even after successful parent exit.
-- Fixed child fixtures: success, native exit 7, abnormal exit 23, missing SDK/path SKIP, timeout+grandchild cleanup, successful abandoned child cleanup,
-  cancellation, resource waiting, UNVERIFIED refusal, concurrent independent logs and repeat-run no-overwrite. 6 unittest cases PASS.
-- Durable test evidence: reports/m1-20261125/final-tests-transcript.log; inventory replay: 12 entries / five categories.
-- Real native evidence: native-run-b and native-run-c under reports/m1-20261125, each 4/4 PASS at jobs=3: RhiDeviceCapsSmoke,
-  DescriptorLifetimeModelSmoke, RhiCommandTypesSmoke, RhiStateMappingSmoke. Native assertions and exit codes unchanged.
-- First native-run-a: 4 PASS / 4 declared missing target SKIP; overall FAIL preserved. No case deleted; core-smoke tag explicitly selects four ALL targets.
-- Build N/A for Python-only changes per protocol; full fresh baseline and incremental ALL Debug build already passed, no C++ touched/generated dirty.
-- D004: 2026-11-25 — M1 explicitly requires Python; migrated M0 implementation after locating existing Python 3.14.7. No install or exemption.
+Read task README, global protocol, this progress and current milestone. Use tasks/s1.json paths and actual durable evidence, never old console-only references.
