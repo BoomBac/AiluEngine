@@ -1,5 +1,6 @@
 param([Parameter(Mandatory)][ValidateSet('Configure','Build')][string] $action,
-      [Parameter(Mandatory)][string] $evidence_root)
+      [Parameter(Mandatory)][string] $evidence_root,
+      [string[]] $targets = @('AiluBuild', 'BuildAssetGraphSmoke'))
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $evidence_root)) { New-Item -ItemType Directory -Path $evidence_root | Out-Null }
 $worktree = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -16,7 +17,10 @@ $info.RedirectStandardOutput = $true
 $info.RedirectStandardError = $true
 $info.WorkingDirectory = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $expression = "& '$tool' -action $action -suite_root '$suite_root' -task '$task'"
-if ($action -eq 'Build') { $expression += " -targets @('AiluBuild','BuildAssetGraphSmoke')" }
+if ($action -eq 'Build') {
+    foreach ($target in $targets) { if ($target -notmatch '^[A-Za-z0-9_]+$') { throw 'Invalid target name' } }
+    $expression += " -targets @(" + (($targets | ForEach-Object { "'$_'" }) -join ',') + ')'
+}
 foreach ($argument in @('-NoProfile', '-Command', $expression)) { $info.ArgumentList.Add($argument) }
 $process = [Diagnostics.Process]::Start($info)
 $stdout = $process.StandardOutput.ReadToEndAsync()

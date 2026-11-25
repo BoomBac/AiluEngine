@@ -48,3 +48,14 @@ For producer evidence, coordinate the full build slot, use Record-ProducerBuild.
 M0–M3 evidence and exact milestone SHAs are maintained in progress.md. New-baseline Engine/AiluBuild/BuildAssetGraphSmoke were compiled and real graph output checked. Full ALL, Editor, Player, GPU/visual, Cook/package execution and cross-task integration are separate and were not run for S4.
 
 Post-review boundary regression: real dangling symlink slots and links inserted after mkdir are rejected with input hashes unchanged. Direct CreateReportFile tests exercise the OS creator independently of lstat. Fault injection verifies raw-handle and fd cleanup on transfer failures. Final suite is 18/18; the initial failed open(x) attempt and target proof remain in report-boundary-20261125-01.
+
+
+## Native panel follow-up (M4/M5)
+
+Reflected `Ailu::Editor::AssetDoctorWindow` is built by existing Editor GLOB/AHT. A shared Window-menu line is temporary coordinator-approved glue; it is not included in functional commits and must be reversed after acceptance. The reflected type can also be loaded by private Dock layout.
+
+Panel uses explicit Python executable/engine/output/optional graph paths and the currently opened project. Scan launches the existing CLI `report` command using EditorApp-owned EditorTaskService. Exit 0/1 may both produce valid diagnostic reports; other exits show process failure. It reads only immutable report snapshots via existing JobSystem, then applies them on the main/UI thread. Job captures only owned values/state, never panel or resource pointers. Cancel/close/project switch cancel the Python job object and discard the old report future; dropping the future does not stop an already-running bounded file reader. Global JobSystem Wait drains such jobs during normal shutdown. M5 must verify observed close/switch/late-result behavior.
+
+The adapter validates version/project/engine identity, limits reads to 32 MiB and 100k diagnostic/edge rows, and uses Windows filesystem equivalence for case variants. Native tables virtualize row painting; no per-diagnostic widget tree is created. Query any snapshot GUID independently of diagnostics; select a typed edge and Follow to navigate forward/reverse. A 64-step recent navigation history marks cycle revisits, while each display shows direct edges only.
+
+Source reveal is enabled only for a real local file beneath the verified project/engine roots. URL/UNC/foreign evidence is disabled. Open HTML uses the successfully loaded report's sibling file, not a later edited input string. No asset repair/deletion is exposed. Controls use existing B1 semantic styles and both themes await separate M5 native acceptance.

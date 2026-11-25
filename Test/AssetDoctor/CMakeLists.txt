@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 4.1)
+project(AssetDoctorModelSmoke LANGUAGES CXX)
+get_filename_component(AILU_TASK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+add_executable(AssetDoctorModelSmoke ModelSmoke.cpp "${AILU_TASK_ROOT}/Editor/Src/AssetDoctor/AssetDoctorReport.cpp")
+target_compile_features(AssetDoctorModelSmoke PRIVATE cxx_std_20)
+target_include_directories(AssetDoctorModelSmoke PRIVATE "${AILU_TASK_ROOT}/Editor/Inc" "${AILU_TASK_ROOT}/Engine")
+target_compile_definitions(AssetDoctorModelSmoke PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(AssetDoctorModelSmoke PRIVATE /utf-8 /W4)

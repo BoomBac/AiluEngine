@@ -1,11 +1,16 @@
-# S4 integration request
+# S4 native panel integration request
 
-## Current delivery
+## Exact shared glue / approval
 
-The standalone Python CLI and reports require no shared CMake, global registration, Engine API or another S-task integration. No shared patch was applied. Independent functional gates cover this standalone tool only; cross-task/production integration remains NOT_RUN.
+Coordinator explicitly approved a temporary one-line menu entry in this private Worktree only, adjacent to Build Profiles in `Editor/Src/Widgets/EditorLayer.cpp`. The attached `asset-doctor-menu.patch` calls existing `DockManager::EnsureDockVisible("Ailu::Editor::AssetDoctorWindow")`; no include/CMake/core registration is needed. AHT supplies class reflection and source GLOB compiles it.
 
-## Optional future Editor entry
+Original shared-file SHA256: `4d8666ffa00735e5e8271850047c737e6447d8da2b4609867beecdf9b5fc2b4a`.
 
-Not requested for implementation in this delivery: the milestone explicitly makes the AssetDoctor panel optional. If a maintainer later chooses a menu entry, its exact owner is `Editor/Src/EditorLayer.cpp` / current global window registration, to be rechecked at that time. It should launch an explicitly project-bound offline CLI or consume an immutable report, apply results on the UI thread and cancel/wait before project switch/window close. No direct worker access to ECS/ResourceMgr. A pending design is not presented as a working panel.
+Apply: `git apply --check <task>/asset-doctor-menu.patch`, then `git apply <task>/asset-doctor-menu.patch`.
+Rollback after native acceptance: `git apply --reverse --check <task>/asset-doctor-menu.patch`, then reverse apply. Compare original SHA256 and inspect diff; never reset/overwrite other edits. Shared EditorLayer must not be staged/committed.
 
-No production registration diff is required now; therefore there is no untested glue patch or rollback risk. Standalone rollback: revert only S4 commits. Proposed later registration would require separate review, B1 Light/Dark native acceptance and full build/adjacent regression before a production integration PASS.
+## Test / call direction / risk
+
+Suite Configure/Build build-debug Editor; Suite Invoke Desktop with own project/session and private dock layout; native Window → Asset Doctor opens the reflected panel. Editor UI launches an explicitly bound Python CLI through existing task service; no Engine-to-Editor dependency.
+
+One hardcoded menu-entry addition, adjacent-line conflict risk only. Final formal registration is pending maintainer integration; temporary glue validation is recorded separately. Revert only the one line; the independent panel/CLI can still be loaded by reflected dock layout.

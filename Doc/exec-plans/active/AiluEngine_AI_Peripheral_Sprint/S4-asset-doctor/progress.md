@@ -6,7 +6,7 @@ Read-only Asset Doctor. The task README owns scope/allowlist; this file is the i
 
 ## Non-goals / Architecture Constraints
 
-No asset repair/deletion/cache cleanup; no core/shared/CMake/producer contract change. Explicit project/engine inputs. The M3 Editor panel is optional and not part of this CLI delivery. Task documents stay in their agreed active allowlist pending maintainer integration bookkeeping.
+No asset repair/deletion/cache cleanup; no core/shared/CMake/producer contract change. Explicit project/engine inputs. M0–M3 omitted the then-optional panel; new D010 explicitly adds a native panel in M4/M5. Task documents stay in their agreed active allowlist pending maintainer integration bookkeeping.
 
 ## Baseline
 
@@ -23,7 +23,9 @@ No asset repair/deletion/cache cleanup; no core/shared/CMake/producer contract c
 
 ## Current Milestone
 
-M3 PASS, including post-review report-boundary fix (18/18 regression). Independent implementation complete; no automatic merge/push or cross-task integration.
+M4 — native Dock implementation PASS (compile/model gate); M5 native acceptance is next. User explicitly requested the formerly optional panel after standalone delivery; S2 GPU preview was cancelled and is out of scope.
+
+M0–M3 standalone PASS, including report-boundary fix (18/18 regression); native extension M5 still pending; no automatic merge/push or cross-task integration.
 
 ## Milestones / Progress
 
@@ -33,6 +35,9 @@ M3 PASS, including post-review report-boundary fix (18/18 regression). Independe
 | M1 | PASS | `5991ac39` | `reports/m1-20261125-02`; `reports/producer-20261125-02` / `-03` |
 | M2 | PASS | `d5a5b7f7` | `reports/m2-20261125-02` |
 | M3 | PASS | `987d0be4` plus independent report-boundary fix commit | `reports/m3-20261125-03`; `reports/producer-20261125-04` |
+
+| M4 | PASS | this native-panel milestone commit | `../s4-panel-followup/m4-build-04`, `m4-model-03`, `m4-cli-01` |
+| M5 | NOT_STARTED | — | native paired-theme acceptance pending |
 
 ## Decision Log
 
@@ -49,6 +54,11 @@ M3 PASS, including post-review report-boundary fix (18/18 regression). Independe
 
 | D009 | 2026-11-25 | Reports require a fresh directory, lstat slots and non-following exclusive file creation | Coordination review found dangling-symlink input writes. Windows Python open('x') alone followed a dangling link in a real fixture, requiring CREATE_NEW + OPEN_REPARSE_POINT at this narrow write boundary. |
 
+| D010 | 2026-11-25 | Implement real Asset Doctor Dock panel in M4/M5 | New user request supersedes D008 optional-panel omission. Reuse existing task/progress/CLI. Coordinator approved exact temporary menu patch for validation, never commit shared file. |
+
+| D011 | 2026-11-25 | Bounded report parse uses existing JobSystem; UI only polls immutable snapshot and virtualized table rows | Worker captures state/path values, never this/UI/ECS/ResourceMgr. Dropping a future discards the result; it does not terminate the bounded reader. Global JobSystem destructor Wait() drains before joining workers. |
+| D012 | 2026-11-25 | Navigation requires local existing file under verified project/engine roots | Imported report evidence is untrusted; URLs, UNC and foreign paths are never passed to shell. Project identity uses filesystem equivalent, including Windows drive/segment case variants. |
+
 ## Surprises & Discoveries
 
 - Build graph v1 has no roots/project identity; report selection is explicit and provenance coverage is partial.
@@ -59,6 +69,9 @@ M3 PASS, including post-review report-boundary fix (18/18 regression). Independe
 - A junction created by initial M0 validation initially remained in evidence and blocked the next environment Check. Only that verified test-created junction was removed without touching its target; fixtures now clean junctions in finally blocks. Subsequent Check PASS.
 
 - Report-boundary review reproduced a real input-side write through a dangling output-slot symlink. The first attempted fix using open('x') failed the after-mkdir injection fixture: `report-boundary-20261125-01/failure-target-proof.json` records the actual created 890-byte target and SHA256, confirming insertion happened rather than a path-comparison mistake. Failure logs and target remain as evidence. Final implementation uses fresh output directory creation, lstat slot refusal and Windows CREATE_NEW + OPEN_REPARSE_POINT. No input cleanup/deletion occurs.
+
+- New reflected headers require normal AHT generation before the first CMake configure because the source-tree generated files are enumerated. Wrapper Invoke ran the existing own-worktree AHT; no generated code was hand-edited. AHT misread one-line namespace forward declarations, causing a recorded compile failure; source headers now use the existing multiline namespace form and generated type is Ailu::Editor::AssetDoctorWindow.
+- Existing EditorTaskServiceSmoke initially crashed with AV -1073741819 because the audited runner omitted the existing official WindowsPowerShell/v1.0 directory needed by its explicit PowerShell case. Adding only that system directory made the same binary/oracle PASS. The -01 failure remains; this is a runner precondition correction, not an owner baseline failure. Actual panel child start/cancel/close/switch remains mandatory in M5. Existing EditorProgressSmoke passed.
 
 ## Validation
 
@@ -81,9 +94,15 @@ All dated 2026-11-25; commands are launched from this Worktree through the envir
 
 Permission-error classification and KeyboardInterrupt cancellation are injected at their seams, not claimed as native OS UI operations. Junction rejection/hardlinks and CLI subprocesses are real. Actual source directory hashes remain unchanged in fixed read-only fixtures. No GPU device is started.
 
+| M4 | Suite build-debug Editor + existing owner smoke targets | PASS compile/link, generated reflected type validated | `../s4-panel-followup/m4-build-04/Build.{stdout,stderr}.log`, `Build.result.json` |
+| M4 | Production C++ immutable report model | PASS 14/14: malformed/missing/foreign reports, case variants, healthy nodes, typed cycle edges, safe navigation | `../s4-panel-followup/m4-model-03/model.log`, `result.json` |
+| M4 | Existing offline CLI regressions | PASS 18/18 | `../s4-panel-followup/m4-cli-01/acceptance.log` |
+| M4 | Existing EditorProgressSmoke | PASS state/concurrency/lifetime | `../s4-panel-followup/m4-progress-service-01/smoke.result.json` |
+| M4 | Existing EditorTaskServiceSmoke, unchanged binary/oracle | PASS after audited runner includes official Windows PowerShell; -01 AV retained | `../s4-panel-followup/m4-task-service-02/smoke.result.json`, `smoke.stdout.log` |
+
 ## Blockers
 
-None for defined standalone M0–M3 gates. Full ALL/Editor/Player compilation, GPU/visual/native UI, real MCP, Cook/package execution and cross-task integration were not performed by S4 and are not claimed.
+No M4 blocker. The initial task-smoke runner PATH omission is corrected with unchanged binary/oracle; M5 actual panel process/lifetime acceptance remains pending. Full ALL/Editor/Player compilation, GPU/visual/native UI, real MCP, Cook/package execution and cross-task integration were not performed by S4 and are not claimed.
 
 ## Known Follow-ups
 
@@ -91,7 +110,7 @@ Nonblocking producer export gaps are in feature-requests.md. Optional future reg
 
 ## Next Step
 
-Coordinator reviews allowlist/commits/evidence and decides separate integration. Do not merge/push or start another Sprint task. Resume only from actual task branch and manifests.
+M4 commit then proceed to M5 real Editor/panel acceptance under the Desktop lease. Coordinator drives native CUA input; this agent owns process/fixture/RPC evidence. No shared line is committed. Do not merge/push or start another Sprint task. Resume only from actual task branch and manifests.
 
 ## Outcomes
 

@@ -1,4 +1,5 @@
-param([Parameter(Mandatory)][string] $evidence_root)
+param([Parameter(Mandatory)][string] $evidence_root,
+      [ValidateSet('BuildAssetGraphSmoke','EditorTaskServiceSmoke','EditorProgressSmoke')][string] $target = 'BuildAssetGraphSmoke')
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $evidence_root)) { New-Item -ItemType Directory -Path $evidence_root | Out-Null }
 $worktree = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -8,8 +9,8 @@ $manifest = Get-Content -Raw -LiteralPath (Join-Path $suite "tasks/$task.json") 
 if ($manifest.worktree -ne $worktree) { throw 'Worktree/manifest mismatch' }
 # Only this task's freshly built Engine and input-only SDK snapshot, plus system DLLs.
 $env:PATH = @("$suite\artifacts\$task\out\test\bin\x64\debug", "$suite\deps\Packages\dxc\bin\x64",
-              "$suite\deps\Packages\fbxsdk\lib\vs2019\x64\debug", "$worktree\Engine\Ext\pix", "$env:SystemRoot\System32") -join ';'
-$info = [Diagnostics.ProcessStartInfo]::new("$suite\artifacts\$task\out\test\bin\x64\debug\BuildAssetGraphSmoke.exe")
+              "$suite\deps\Packages\fbxsdk\lib\vs2019\x64\debug", "$worktree\Engine\Ext\pix", "$env:SystemRoot\System32", "$env:SystemRoot\System32\WindowsPowerShell\v1.0") -join ';'
+$info = [Diagnostics.ProcessStartInfo]::new("$suite\artifacts\$task\out\test\bin\x64\debug\$target.exe")
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardOutput = $true
