@@ -25,7 +25,11 @@
       "required_targets": [
         "RhiDeviceCapsSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
     },
     {
       "oracle": {
@@ -52,7 +56,11 @@
       "required_targets": [
         "DescriptorLifetimeModelSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
     },
     {
       "oracle": {
@@ -79,7 +87,10 @@
       "required_targets": [
         "RhiPipelineTypesSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
     },
     {
       "oracle": {
@@ -106,7 +117,11 @@
       "required_targets": [
         "RhiCommandTypesSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
     },
     {
       "oracle": {
@@ -133,7 +148,11 @@
       "required_targets": [
         "RhiStateMappingSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
     },
     {
       "oracle": {
@@ -160,7 +179,10 @@
       "required_targets": [
         "RhiBindingTypesSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
     },
     {
       "oracle": {
@@ -187,7 +209,10 @@
       "required_targets": [
         "RhiBufferTypesSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
     },
     {
       "oracle": {
@@ -214,7 +239,10 @@
       "required_targets": [
         "RhiTextureTypesSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
     },
     {
       "oracle": {
@@ -244,7 +272,10 @@
       "required_targets": [
         "GpuTimestampValidation"
       ],
-      "resource": "Gpu"
+      "resource": "Gpu",
+      "tags": [
+        "GPU"
+      ]
     },
     {
       "oracle": {
@@ -271,7 +302,10 @@
       "required_targets": [
         "PlayerBootstrapSmoke"
       ],
-      "resource": "Cpu"
+      "resource": "Cpu",
+      "tags": [
+        "Player"
+      ]
     },
     {
       "reason": "Legacy runner writes checkout configs; requires audited isolated adapter before execution",
@@ -307,7 +341,10 @@
         "${editor}/Editor.exe",
         "${project}/Peripheral.ailuproject"
       ],
-      "environment": {}
+      "environment": {},
+      "tags": [
+        "Editor"
+      ]
     },
     {
       "reason": "Existing benchmark requires Release binary and validated native adapter prerequisites; not built by build-debug",
@@ -344,7 +381,10 @@
       "required_paths": [
         "${binaries}/out/test/bin/x64/release/CpuWorkloadBenchmark.exe"
       ],
-      "environment": {}
+      "environment": {},
+      "tags": [
+        "Benchmark"
+      ]
     }
   ],
   "schema_version": 1

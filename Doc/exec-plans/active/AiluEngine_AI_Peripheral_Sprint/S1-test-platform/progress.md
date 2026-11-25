@@ -20,18 +20,18 @@ No core/shared code changes, no new dependencies, no changes to native/benchmark
 
 ## Target Outcome / Relevant Files
 
-`Tools/TestPlatform/platform.mjs`, `cases.json`, README and `Test/TestPlatform/*.test.mjs`.
+`Tools/TestPlatform/platform.py`, `cases.json`, README and `Test/TestPlatform/runner_test.py`.
 
 ## Current Milestone
 
-M0 PASS; ready for M1.
+M1 PASS; ready for M2.
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | PASS | this milestone commit | reports/m0-20261125 |
-| M1 | NOT_STARTED | — | — |
+| M0 | PASS | 2d0dd6e1 | reports/m1-20261125/final-tests-transcript.log (durable replay) |
+| M1 | PASS | this milestone commit | reports/m1-20261125 |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
 
@@ -58,7 +58,7 @@ M0 records 12 real entries across all five categories; registration is not evide
 | 2026-11-25 | M0 | wrapper Invoke node platform.mjs validate --var worktree=own-worktree | PASS: 12 cases / 5 categories | reports/m0-20261125/validate.log |
 | 2026-11-25 | M0 | wrapper Invoke node --test manifest.test.mjs | PASS: 2 tests, schema/id/path/placeholder/real oracle checks | reports/m0-20261125/tests.log |
 
-Full baseline Configure/build-debug is currently running in the coordinator-granted exclusive build slot; it is not used to claim native acceptance.
+Full fresh default ALL Debug build succeeded; incremental replay is preserved as reports/m0-20261125/build-debug-transcript.log (SHA256 AFAAC022C953EAE391298E3C9FF60392BD344F7981871838C8D91529213FD38D). Engine+Editor built; Player is EXCLUDE_FROM_ALL and its build/visual acceptance is NOT_RUN. Original Tee-Object files did not persist; M0 historical validate/test output was replayed to the M1 final transcript, never cited as an existing file.
 Shared integration, GPU, Editor, Player visual and benchmark acceptance remain NOT_RUN.
 
 ## Blockers
@@ -71,7 +71,7 @@ Public integration will be proposed separately. No shared registration changed.
 
 ## Next Step
 
-Read M1 and implement isolated execution, timeout/cancellation and failure evidence.
+Read M2; implement aggregate reports/history comparison without reinterpreting underlying metrics.
 
 ## Outcomes
 
@@ -80,3 +80,18 @@ M0 usable inventory/list/validate delivered. Schema/duplicate/placeholder failur
 ## Resume Protocol
 
 Read README, protocol, this progress and current M file. Do not reread other tasks or enter a later gate before PASS.
+
+### M1 implementation and validation
+
+- Python standard library implementation now owns all list/validate/run rules. Temporary M0 Node files removed to prevent validator drift.
+- Tags, dry-run, explicit path variables, fresh per-case cwd/TEMP/logs/results, environment allowlist and configurable CPU jobs implemented.
+- Audited PowerShell adapter runs inside matching PeripheralWorkspace Invoke resource lease; GPU/Desktop serialized under the common wrapper lock.
+- Windows Job is configured kill-on-close before supervisor releases the workload; descendants are cleaned even after successful parent exit.
+- Fixed child fixtures: success, native exit 7, abnormal exit 23, missing SDK/path SKIP, timeout+grandchild cleanup, successful abandoned child cleanup,
+  cancellation, resource waiting, UNVERIFIED refusal, concurrent independent logs and repeat-run no-overwrite. 6 unittest cases PASS.
+- Durable test evidence: reports/m1-20261125/final-tests-transcript.log; inventory replay: 12 entries / five categories.
+- Real native evidence: native-run-b and native-run-c under reports/m1-20261125, each 4/4 PASS at jobs=3: RhiDeviceCapsSmoke,
+  DescriptorLifetimeModelSmoke, RhiCommandTypesSmoke, RhiStateMappingSmoke. Native assertions and exit codes unchanged.
+- First native-run-a: 4 PASS / 4 declared missing target SKIP; overall FAIL preserved. No case deleted; core-smoke tag explicitly selects four ALL targets.
+- Build N/A for Python-only changes per protocol; full fresh baseline and incremental ALL Debug build already passed, no C++ touched/generated dirty.
+- D004: 2026-11-25 — M1 explicitly requires Python; migrated M0 implementation after locating existing Python 3.14.7. No install or exemption.
