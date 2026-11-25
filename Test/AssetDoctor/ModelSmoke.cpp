@@ -61,4 +61,3 @@ int wmain(int argc, wchar_t **argv)
     }
     catch (const std::exception &error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
 }
-

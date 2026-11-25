@@ -36,6 +36,8 @@ namespace Ailu::Editor
             auto *input = row->AddChild<UI::InputBlock>(initial);
             input->Name(name);
             input->SetCommitLogEnabled(false);
+            input->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
+            input->GetStyleOverride().SetFontSize(11.5f);
             input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
             return input;
         }
@@ -102,8 +104,9 @@ namespace Ailu::Editor
         _scan->SetStyleId("Primary");
         _cancel = Button(actions, "Cancel", "AssetDoctor.Cancel", 64.0f);
         _load = Button(actions, "Load", "AssetDoctor.Load", 64.0f);
-        _open = Button(actions, "Open HTML", "AssetDoctor.Open", 92.0f);
-        _reveal = Button(actions, "Reveal", "AssetDoctor.Reveal", 68.0f);
+        auto *report_actions = Row(root, 32.0f);
+        _open = Button(report_actions, "Open HTML", "AssetDoctor.Open", 92.0f);
+        _reveal = Button(report_actions, "Reveal", "AssetDoctor.Reveal", 68.0f);
         _scan->OnMouseClick() += [this](UI::UIEvent &event) { StartScan(); event._is_handled = true; };
         _cancel->OnMouseClick() += [this](UI::UIEvent &event) { CancelScan(); event._is_handled = true; };
         _load->OnMouseClick() += [this](UI::UIEvent &event) { LoadReport(); event._is_handled = true; };
@@ -117,7 +120,7 @@ namespace Ailu::Editor
         _severity->Name("AssetDoctor.Severity");
         _severity->SetSelectedIndex(0, false);
         _severity->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({134.0f, 24.0f});
-        _filter = filters->AddChild<UI::InputBlock>();
+        _filter = filters->AddChild<UI::InputBlock>(String{});
         _filter->Name("AssetDoctor.Filter");
         _filter->SetCommitLogEnabled(false);
         _filter->SetPlaceholder("Filter rule, source or evidence");
@@ -133,6 +136,8 @@ namespace Ailu::Editor
         UI::TableColumn rule; rule._name = "Rule / confidence"; rule._width = 310.0f; _table->AddColumn(rule);
         UI::TableColumn source; source._name = "Source evidence"; source._width = 700.0f; _table->AddColumn(source);
         _table->GetStyleOverride().SetRowHeight(26.0f);
+        _table->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
+        _table->GetStyleOverride().SetFontSize(11.5f);
         _table->SetDataSource(_findings_source.get());
         _table->_on_selection_changed += [this](i32 row)
         {
@@ -141,10 +146,12 @@ namespace Ailu::Editor
             RefreshDetails();
         };
         auto *query_row = Row(root);
-        _guid_input = query_row->AddChild<UI::InputBlock>();
+        _guid_input = query_row->AddChild<UI::InputBlock>(String{});
         _guid_input->Name("AssetDoctor.Guid");
         _guid_input->SetCommitLogEnabled(false);
-        _guid_input->SetPlaceholder("Exact GUID: query any snapshot resource, including healthy assets");
+        _guid_input->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
+        _guid_input->GetStyleOverride().SetFontSize(11.5f);
+        _guid_input->SetPlaceholder("Exact asset GUID");
         _guid_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
         auto *query = Button(query_row, "Query", "AssetDoctor.Query", 64.0f);
         query->OnMouseClick() += [this](UI::UIEvent &event) { QueryGuid(false); event._is_handled = true; };
@@ -164,6 +171,8 @@ namespace Ailu::Editor
         UI::TableColumn detail; detail._name = "Selected evidence / typed edges / coverage gaps (read-only)"; detail._width = 1600.0f;
         _detail_table->AddColumn(detail);
         _detail_table->GetStyleOverride().SetRowHeight(26.0f);
+        _detail_table->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
+        _detail_table->GetStyleOverride().SetFontSize(11.5f);
         _detail_table->SetDataSource(_details_source.get());
         _detail_table->_on_selection_changed += [this](i32 row)
         {
@@ -344,6 +353,7 @@ namespace Ailu::Editor
     void AssetDoctorWindow::RefreshDetails()
     {
         if (!_detail_table) return;
+        _detail_table->ClearSelection();
         auto &rows = _details_source->_rows;
         rows.clear();
         _detail_targets.clear();

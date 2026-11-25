@@ -19,7 +19,7 @@ The caller owns explicit input paths and returned dictionaries. Scan/Diagnose/Di
 
 ## Threading
 
-Single synchronous offline process; no Editor, ECS, ResourceMgr, GPU API, background runtime thread or global MCP session. Project switching means invoking the CLI with another explicit project. The optional Editor panel was not implemented; UI lifecycle/native input/B1 theme gates are N/A to this delivery, not a claimed panel PASS.
+Single synchronous offline process; no Editor, ECS, ResourceMgr, GPU API, background runtime thread or global MCP session. Project switching means invoking the CLI with another explicit project. M0–M3 omitted the then-optional panel; follow-up M4 implements the real native Dock. Current M5 accepted checks and the unwaived project-lifecycle blocker are documented below and in m5-panel-acceptance.md.
 
 ## Data Flow
 
@@ -58,4 +58,15 @@ Panel uses explicit Python executable/engine/output/optional graph paths and the
 
 The adapter validates version/project/engine identity, limits reads to 32 MiB and 100k diagnostic/edge rows, and uses Windows filesystem equivalence for case variants. Native tables virtualize row painting; no per-diagnostic widget tree is created. Query any snapshot GUID independently of diagnostics; select a typed edge and Follow to navigate forward/reverse. A 64-step recent navigation history marks cycle revisits, while each display shows direct edges only.
 
-Source reveal is enabled only for a real local file beneath the verified project/engine roots. URL/UNC/foreign evidence is disabled. Open HTML uses the successfully loaded report's sibling file, not a later edited input string. No asset repair/deletion is exposed. Controls use existing B1 semantic styles and both themes await separate M5 native acceptance.
+Source reveal is enabled only for a real local file beneath the verified project/engine roots. URL/UNC/foreign evidence is disabled. Open HTML uses the successfully loaded report's sibling file, not a later edited input string. No asset repair/deletion is exposed. Controls use existing B1 semantic styles. Scoped normal/540/318 native visual checks passed; overall M5 remains blocked by the missing safe project-transition/no-project host.
+
+
+## Native acceptance outcome and limits
+
+Actual native scan, filtering, independent healthy-resource dependency navigation, consecutive Follow/cycle, safe source reveal, report open, bad/foreign rejection, real Python cancel and close/reopen were exercised. Final action layout uses two rows, and short GUID hint/Mono role fit observed compact width 318. Private serialized Dock geometry setup and native scroll/maximize are identified separately. Native drag resize and horizontal movement attempts did not establish success; no global Dock/input fix was made. No complete focus-visible/held-pressed or widths below 318 certification.
+
+The current Light/Dark resource files are byte-identical to their B1 counterparts; exact hashes are in evidence. The coordinator viewed actual normal/compact Dark/Light PNGs, while the local reference HTML browser step remained policy-blocked. See m5-panel-acceptance.md for the per-check matrix and native fact logs. The immutable reader job is bounded and may finish after its future is discarded; no completion callback can target a destroyed panel.
+
+Run-PanelEditor.ps1 launches only this task's visible Editor under Suite Invoke Desktop with explicit external_effect host grant and own runtime project/session. It backs up/restores four private runtime files plus the source main_widget file saved by existing shutdown. Use a new evidence directory and optional real layout_fixture; no test-only control/report state is injected. Never use another task's process, real AiluTestProj, global MCP config or overlapping native input/RPC clients.
+
+Temporary Window-menu glue has been exactly reversed and original source SHA verified. The tested binary included that temporary row; the final committed shared source does not. Formal menu integration is pending; the reflected Dock can be created via a private layout. No integrated-production PASS is claimed. Remove/revert only S4 own native directories and milestone/fix commits, alongside its standalone paths; no core API/framework needs removal.

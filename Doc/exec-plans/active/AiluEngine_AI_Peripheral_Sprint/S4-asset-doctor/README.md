@@ -70,7 +70,7 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries
 
-唯一进度入口：[progress.md](progress.md)。初始 M0，所有阶段尚未执行。
+唯一进度入口：[progress.md](progress.md)。M0–M4 已通过相应独立 Gate；M5 原生面板验证保留项目切换/无项目宿主的公共入口阻塞，不能标整体完成。
 
 ## Validation
 
@@ -82,7 +82,7 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Outcomes
 
-尚未执行。结束时填写可用功能、未完成项、测试范围、回滚说明和维护者指南。
+已交付离线 CLI 与真实反射 Dock 面板；原生扫描、取消、诊断/依赖、导航/报告和双主题多尺寸检查见 progress/M5。M5 项目生命周期阻塞及正式菜单集成仍开放。
 
 ## Resume Protocol
 

@@ -23,9 +23,9 @@ No asset repair/deletion/cache cleanup; no core/shared/CMake/producer contract c
 
 ## Current Milestone
 
-M4 — native Dock implementation PASS (compile/model gate); M5 native acceptance is next. User explicitly requested the formerly optional panel after standalone delivery; S2 GPU preview was cancelled and is out of scope.
+M5 — **BLOCKED** on required safe live project-switch/no-project host support. Native panel implementation, normal/compact controls, loader/navigation/dependency, cancellation and scoped paired-theme checks have passed as detailed in m5-panel-acceptance.md. No requirement is waived; no new stage started.
 
-M0–M3 standalone PASS, including report-boundary fix (18/18 regression); native extension M5 still pending; no automatic merge/push or cross-task integration.
+M4 PASS `18bfaccd`. Final observed UI fixes are in the separate M5 delivery commit containing this record. Formal menu registration and cross-task integration remain NOT_RUN.
 
 ## Milestones / Progress
 
@@ -35,9 +35,8 @@ M0–M3 standalone PASS, including report-boundary fix (18/18 regression); nativ
 | M1 | PASS | `5991ac39` | `reports/m1-20261125-02`; `reports/producer-20261125-02` / `-03` |
 | M2 | PASS | `d5a5b7f7` | `reports/m2-20261125-02` |
 | M3 | PASS | `987d0be4` plus independent report-boundary fix commit | `reports/m3-20261125-03`; `reports/producer-20261125-04` |
-
-| M4 | PASS | this native-panel milestone commit | `../s4-panel-followup/m4-build-04`, `m4-model-03`, `m4-cli-01` |
-| M5 | NOT_STARTED | — | native paired-theme acceptance pending |
+| M4 | PASS | `18bfaccd` | `../s4-panel-followup/m4-build-04`, `m4-model-03`, `m4-cli-01` |
+| M5 | BLOCKED (partial accepted functionality) | own fixes/evidence commit containing this record | `../s4-panel-followup/native-review/native-actions-run03..07.md`; m5-build-03; m5-editor-07 |
 
 ## Decision Log
 
@@ -93,16 +92,23 @@ All dated 2026-11-25; commands are launched from this Worktree through the envir
 | M3 | Panel native input/theme/project-switch/window-close | N/A: optional panel absent | D008; CLI project switching tested independently |
 
 Permission-error classification and KeyboardInterrupt cancellation are injected at their seams, not claimed as native OS UI operations. Junction rejection/hardlinks and CLI subprocesses are real. Actual source directory hashes remain unchanged in fixed read-only fixtures. No GPU device is started.
-
 | M4 | Suite build-debug Editor + existing owner smoke targets | PASS compile/link, generated reflected type validated | `../s4-panel-followup/m4-build-04/Build.{stdout,stderr}.log`, `Build.result.json` |
 | M4 | Production C++ immutable report model | PASS 14/14: malformed/missing/foreign reports, case variants, healthy nodes, typed cycle edges, safe navigation | `../s4-panel-followup/m4-model-03/model.log`, `result.json` |
 | M4 | Existing offline CLI regressions | PASS 18/18 | `../s4-panel-followup/m4-cli-01/acceptance.log` |
 | M4 | Existing EditorProgressSmoke | PASS state/concurrency/lifetime | `../s4-panel-followup/m4-progress-service-01/smoke.result.json` |
 | M4 | Existing EditorTaskServiceSmoke, unchanged binary/oracle | PASS after audited runner includes official Windows PowerShell; -01 AV retained | `../s4-panel-followup/m4-task-service-02/smoke.result.json`, `smoke.stdout.log` |
 
+### M5 final native evidence
+
+Full current acceptance matrix is [m5-panel-acceptance.md](m5-panel-acceptance.md). Actual native action records are native-review/native-actions-run03.md through run07.md under the follow-up evidence root; each names its verified PID/binary/project. Independent source/report oracle is scan-oracle.json. Real scan produced 36 assets/33 findings/3 typed edges; filtering, safe file reveal, HTML open, invalid/foreign clear, healthy-node forward/reverse/consecutive Follow and cycle all passed. Real long-scan Cancel and close/reopen left no child or late replacement.
+
+Observed own UI defects were fixed: empty initial Filter/GUID content, detail-table selection reset, Mono typography, short hint, two action rows at compact width. Final Editor build m5-build-03 PASS. Actual 860/540/318 panel sizes in 1491×902 captures were inspected in both byte-equivalent B1 theme resources. Programmatic serialized narrow geometry is distinct from unsuccessful native drag/horizontal attempts; none is falsely certified. Browser reference rendering was blocked and not bypassed.
+
+All final runtime processes exited0; runs04–07 restored all five private config/source byte hashes. The approved menu line was removed with exact reverse patch, matching original EditorLayer SHA256 4d8666ffa00735e5e8271850047c737e6447d8da2b4609867beecdf9b5fc2b4a. menu-glue-restore.json records it. No shared source/preset/asset or evidence is committed. Initial main_widget prehash protection gap and normalized checkout-filter restoration are explicitly recorded in main-widget-restore.json; later exact-byte protection was added.
+
 ## Blockers
 
-No M4 blocker. The initial task-smoke runner PATH omission is corrected with unchanged binary/oracle; M5 actual panel process/lifetime acceptance remains pending. Full ALL/Editor/Player compilation, GPU/visual/native UI, real MCP, Cook/package execution and cross-task integration were not performed by S4 and are not claimed.
+Required M5 in-place workspace project switch/no-project native host remains BLOCKED: no safe public workspace entry exists. feature-requests.md names source evidence/owner/lifetime needs; direct ProjectManager mutation would bypass mount/runtime orchestration and is not used. Other validated checks do not convert this item to PASS.
 
 ## Known Follow-ups
 
@@ -110,7 +116,7 @@ Nonblocking producer export gaps are in feature-requests.md. Optional future reg
 
 ## Next Step
 
-M4 commit then proceed to M5 real Editor/panel acceptance under the Desktop lease. Coordinator drives native CUA input; this agent owns process/fixture/RPC evidence. No shared line is committed. Do not merge/push or start another Sprint task. Resume only from actual task branch and manifests.
+Coordinator reviews explicit commits/allowlist/evidence and the missing project lifecycle request. No further Editor run, integration, merge/push or other Sprint task. Resume M5 only with a safe owner-approved lifecycle host/entry; preserve current failed evidence and independent PASS levels.
 
 ## Outcomes
 
