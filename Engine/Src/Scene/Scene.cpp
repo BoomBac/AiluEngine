@@ -1,4 +1,5 @@
 #include "Scene/Scene.h"
+#include "Framework/Common/MemoryDebugService.h"
 #include "Animation/AnimationSystem.h"
 #include "Audio/AudioSystem.h"
 #include "Framework/Common/Application.h"
@@ -1507,13 +1508,17 @@ namespace Ailu::SceneManagement
         {
             _p_current = it->second.get();
             _p_current->_tlas_dirty = true;
+            MemoryDebugService::Get().RecordLifecycleMarker("scene_load", scene_path);
             return it->second;
         }
         auto s = ResourceMgr::Get().Load<Scene>(scene_path);
         _all_scene[scene_path] = s;
         _p_current = s.get();
         if (_p_current != nullptr)
+        {
             _p_current->_tlas_dirty = true;
+            MemoryDebugService::Get().RecordLifecycleMarker("scene_load", scene_path);
+        }
         return s;
         //bool test = false;
         //if (test)
@@ -1594,6 +1599,7 @@ namespace Ailu::SceneManagement
         InstantiateRuntimeMaterials(*_runtime_scene);
         _runtime_scene_src = _p_current;
         _p_current = _runtime_scene;
+        MemoryDebugService::Get().RecordLifecycleMarker("play_start", _runtime_scene->Name());
         if (_physics3d)
         {
             auto *physics = _runtime_scene->EnablePhysics3D(*_physics3d);
@@ -1634,6 +1640,7 @@ namespace Ailu::SceneManagement
         Camera::sCurrent = Camera::sScene;
         if (Application::Instance()) Application::Get()._is_playing_mode = false;
         _is_playing = _physics3d_paused = _physics3d_single_step = false;
+        MemoryDebugService::Get().RecordLifecycleMarker("play_stop");
     }
 
     void SceneMgr::ReleaseRetiredRuntimeScene()

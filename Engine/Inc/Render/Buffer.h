@@ -20,6 +20,7 @@
 
 namespace Ailu
 {
+    struct MemoryPoolStats;
     namespace Render
     {
         class CommandBuffer;
@@ -156,6 +157,8 @@ namespace Ailu
             virtual void ReadBackAsync(u8 *dst, u32 size, std::function<void()> on_complete) {};
             [[nodiscard]] bool IsRandomAccess() const { return RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kStorage); }
             [[nodiscard]] const RHI::BufferDesc &GetResourceDesc() const { return _resource_desc; }
+            [[nodiscard]] const BufferDesc &GetLegacyDesc() const { return _desc; }
+            [[nodiscard]] u64 DataGeneration() const { return _data_generation; }
             [[nodiscard]] u64 GetRequestedSize() const { return _resource_desc._size; }
             virtual RHI::ViewHandle GetOrCreateBufferView(const RHI::BufferViewDesc &desc, GPUBuffer *counter = nullptr)
             { throw std::logic_error("Buffer views are unsupported by this backend"); }
@@ -331,6 +334,7 @@ namespace Ailu
             static AILU_API ConstantBuffer *Acquire(u32 size);
             // Called only after this frame slot's final submission Fence has completed.
             static void ResetFrameSlot(u32 frame_slot);
+            static void CapturePoolStats(MemoryPoolStats &out);
 
         private:
             struct ConstbufferNode

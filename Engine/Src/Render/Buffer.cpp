@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Render/Buffer.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/LegacyBuffer.h"
 #include "Render/FrameResource.h"
 #include "Render/GraphicsContext.h"
@@ -425,6 +426,30 @@ namespace Ailu::Render
         if (!s_ConstBufferPool) return;
         for (auto &[size, node] : s_ConstBufferPool->_buffer_pool)
             if (node._frame_slot == frame_slot) node._is_available = true;
+    }
+
+    void ConstBufferPool::CapturePoolStats(MemoryPoolStats &out)
+    {
+        out = MemoryPoolStats{};
+        out._name = "ConstBufferPool";
+        out._domain = EMemoryPoolDomain::kGpuConstantPool;
+        if (!s_ConstBufferPool)
+            return;
+        for (const auto &[allocated_size, node] : s_ConstBufferPool->_buffer_pool)
+        {
+            ++out._total_count;
+            const u64 cap = node._buffer ? std::max<u64>(allocated_size, node._buffer->GetSize()) : static_cast<u64>(allocated_size);
+            out._capacity_bytes += cap;
+            if (!node._is_available)
+            {
+                ++out._in_use_count;
+                out._used_bytes += node._buffer ? node._buffer->GetRequestedSize() : cap;
+            }
+            else
+            {
+                ++out._cached_count;
+            }
+        }
     }
 	#pragma endregion
 }// namespace Ailu::Render

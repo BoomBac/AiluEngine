@@ -28,6 +28,7 @@ namespace Ailu::Render
         u64 PageSize() const { return _page_size; }
         u64 TotalSize() const { return _total_size; }
         u64 UsedSize() const { return _used_size; }
+        void CaptureStats(u64 &out_page_count, u64 &out_used_bytes, u64 &out_capacity_bytes, u64 &out_last_frame) const;
 
     private:
         struct Page
@@ -41,7 +42,7 @@ namespace Ailu::Render
         u64 AlignOffset(const Page &page, u64 offset, u64 align) const;
 
     private:
-        std::mutex _mutex;
+        mutable std::mutex _mutex;
         Vector<Page> _pages;
         u64 _page_size = kDefaultPageSize;
         u64 _current_page = 0u;

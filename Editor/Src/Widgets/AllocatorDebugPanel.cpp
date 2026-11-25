@@ -4,6 +4,7 @@
 #include "Ext/implot/implot.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/MemoryDebugService.h"
+#include "Render/GraphicsContext.h"
 
 #include <algorithm>
 #include <format>
@@ -227,7 +228,9 @@ namespace Ailu
                 return;
 
             auto &service = MemoryDebugService::Get();
-            static bool s_track_leaks = true;
+            const u64 current_frame = Render::GraphicsContext::Get().GetFrameCount();
+            service.NotifyDebugPanelVisible(current_frame);
+            bool track_live_allocs = service.IsTrackLeaksEnabled();
             static bool s_show_empty_pages = true;
             static bool s_show_system_allocs = true;
             static char s_search[256] = {};
@@ -253,7 +256,7 @@ namespace Ailu
             }
             ImGui::SameLine();
             if (ImGui::Button("Snapshot"))
-                service.CreateSnapshot();
+                service.CreateSnapshot(track_live_allocs);
             ImGui::SameLine();
             if (ImGui::Button("Clear Events"))
                 service.ClearEvents();
@@ -261,8 +264,8 @@ namespace Ailu
             ImGui::SetNextItemWidth(220.0f);
             ImGui::InputTextWithHint("##AllocatorSearch", "Search file, function, tag", s_search, sizeof(s_search));
             ImGui::SameLine();
-            if (ImGui::Checkbox("Track Leaks", &s_track_leaks))
-                service.SetTrackLeaks(s_track_leaks);
+            if (ImGui::Checkbox("Track Live Allocs", &track_live_allocs))
+                service.SetTrackLeaks(track_live_allocs);
             ImGui::SameLine();
             ImGui::Checkbox("Show Empty Pages", &s_show_empty_pages);
             ImGui::SameLine();
@@ -302,6 +305,43 @@ namespace Ailu
             ImGui::InputScalar("Max Size", ImGuiDataType_U64, &s_max_size);
 
             const auto &global = snapshot._global;
+            if (ImGui::CollapsingHeader("Process & Engine Memory Overview (Read-Only Telemetry)"))
+            {
+                static EngineMemoryStatsSnapshot s_overview_stats;
+                static f64 s_last_overview_time = -10.0;
+                const f64 now_sec = ImGui::GetTime();
+                if ((now_sec - s_last_overview_time) >= 1.0)
+                {
+                    s_overview_stats = service.CaptureEngineStats(true);
+                    s_last_overview_time = now_sec;
+                }
+                const String ws_str = s_overview_stats._process._working_set_bytes.has_value()
+                    ? FormatBytes(*s_overview_stats._process._working_set_bytes) : String("N/A");
+                const String priv_str = s_overview_stats._process._private_usage_bytes.has_value()
+                    ? FormatBytes(*s_overview_stats._process._private_usage_bytes) : String("N/A");
+                const String dxgi_local = s_overview_stats._dxgi._available
+                    ? std::format("{} / {}", FormatBytes(s_overview_stats._dxgi._local_current_usage_bytes),
+                                  FormatBytes(s_overview_stats._dxgi._local_budget_bytes))
+                    : String("Unavailable");
+                u64 pool_used = 0u;
+                u64 pool_cap = 0u;
+                for (const auto &p : s_overview_stats._pools)
+                {
+                    if (!p._shares_backing)
+                    {
+                        pool_used += p._used_bytes;
+                        pool_cap += p._capacity_bytes;
+                    }
+                }
+                ImGui::Text("Process WS: %s | Private Commit: %s | DXGI Local: %s",
+                            ws_str.c_str(), priv_str.c_str(), dxgi_local.c_str());
+                ImGui::Text("Pools (unique backing): %s / %s (%zu pools) | GPU Registry: alive=%llu retiring=%llu",
+                            FormatBytes(pool_used).c_str(), FormatBytes(pool_cap).c_str(),
+                            s_overview_stats._pools.size(),
+                            static_cast<unsigned long long>(s_overview_stats._gpu_summary._alive_count),
+                            static_cast<unsigned long long>(s_overview_stats._gpu_summary._retiring_count));
+                ImGui::TextDisabled("CLI: python Tools/MemoryDiagnostics/memory_diag.py status --pid <pid> --json");
+            }
             ImGui::Separator();
             const f64 fragmentation = global._reserved_bytes > 0u ? global._reserved_bytes / static_cast<f64>(std::max<u64>(global._requested_bytes, 1u)) : 0.0;
             static f32 s_summary_height = 68.0f;
@@ -337,7 +377,8 @@ namespace Ailu
             ImGui::SameLine();
             DrawSummaryCard("System Allocs", std::to_string(global._system_allocation_count));
             ImGui::SameLine();
-            DrawSummaryCard("Leaks", std::to_string(snapshot._allocations.size()), snapshot._allocations.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(1.0f, 0.35f, 0.35f, 1.0f));
+            DrawSummaryCard("Live Allocs Captured", std::to_string(snapshot._allocations.size()),
+                            snapshot._allocations.empty() ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(0.95f, 0.75f, 0.30f, 1.0f));
             ImGui::SameLine();
             DrawSummaryCard("Fragmentation", std::format("{:.2f}x", fragmentation));
             ImGui::EndChild();
@@ -520,9 +561,9 @@ namespace Ailu
             ImGui::EndChild();
             DrawVerticalSplitter("##AllocatorEventErrorSplitter", s_events_width, layout_width, s_bottom_row_height, 360.0f, 260.0f);
             ImGui::BeginChild("AllocatorErrorChild", ImVec2(0.0f, s_bottom_row_height), true);
-            ImGui::TextUnformatted("Leaks and Errors");
+            ImGui::TextUnformatted("Live Allocations & Allocator Errors");
             ImGui::Separator();
-            ImGui::Text("Leaks: %llu", static_cast<unsigned long long>(snapshot._allocations.size()));
+            ImGui::Text("Captured Live Allocs: %llu", static_cast<unsigned long long>(snapshot._allocations.size()));
             ImGui::Text("Double Free: %llu", static_cast<unsigned long long>(global._double_free_count));
             ImGui::Text("Invalid Free: %llu", static_cast<unsigned long long>(global._invalid_free_count));
             ImGui::Text("Guard Corruption: %llu", static_cast<unsigned long long>(global._guard_corruption_count));

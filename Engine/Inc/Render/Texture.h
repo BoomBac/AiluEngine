@@ -32,6 +32,7 @@
 namespace Ailu
 {
     class Window;
+    struct MemoryPoolStats;
     namespace Render
     {
         namespace TextureUtils
@@ -1016,6 +1017,7 @@ namespace Ailu
                 std::lock_guard lock(_mutex);
                 return static_cast<u32>(_pool.size());
             }
+            void CapturePoolStats(MemoryPoolStats &out) const;
             RTPool::iterator begin() { return _pool.begin(); }
             RTPool::iterator end() { return _pool.end(); }
             auto PersistentRTBegin() { return _persistent_rts.begin(); }

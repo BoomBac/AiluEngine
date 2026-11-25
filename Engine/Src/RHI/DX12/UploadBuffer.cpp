@@ -114,6 +114,38 @@ namespace Ailu::RHI::DX12
             page->Reset();
         }
     }
+
+    UploadBuffer::Stats UploadBuffer::CaptureStats() const
+    {
+        std::lock_guard lock(m_PagePoolMutex);
+        Stats stats;
+        stats._page_pool_count = static_cast<u64>(m_PagePool.size());
+        stats._available_page_count = std::min<u64>(stats._page_pool_count, static_cast<u64>(m_AvailablePages.size()));
+        stats._in_use_page_count = stats._page_pool_count - stats._available_page_count;
+        // Iterate m_PagePool only; m_AvailablePages holds aliases into the same Page instances.
+        for (const auto &page : m_PagePool)
+        {
+            if (!page)
+                continue;
+            stats._page_pool_capacity_bytes += static_cast<u64>(page->PageSize());
+            stats._page_pool_used_bytes += static_cast<u64>(page->UsedBytes());
+        }
+        stats._large_page_count = static_cast<u64>(m_LargePagePool.size());
+        for (const auto &page : m_LargePagePool)
+        {
+            if (!page)
+                continue;
+            stats._large_page_capacity_bytes += static_cast<u64>(page->PageSize());
+            stats._large_page_used_bytes += static_cast<u64>(page->UsedBytes());
+        }
+        stats._retire_page_count = static_cast<u64>(m_RetirePages.size());
+        for (const auto &page : m_RetirePages)
+        {
+            if (page)
+                stats._retire_page_bytes += static_cast<u64>(page->PageSize());
+        }
+        return stats;
+    }
     void UploadBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
     {
         if (rhi_cmd == nullptr)
@@ -252,6 +284,27 @@ namespace Ailu::RHI::DX12
             });
             LOG_WARNING("ReadbackBufferPool::Tick: Release {} readback buffer with {} byte.", old_size - _buffers.size(),old_data_size - _total_used);
         }
+    }
+
+    ReadbackBufferPool::Stats ReadbackBufferPool::CaptureStats() const
+    {
+        std::lock_guard lock(_mutex);
+        Stats stats;
+        stats._total_count = static_cast<u64>(_buffers.size());
+        stats._capacity_bytes = _total_used;
+        for (const auto &buf : _buffers)
+        {
+            if (!buf._lease.expired())
+            {
+                ++stats._in_use_count;
+                stats._used_bytes += buf._size;
+            }
+            else
+            {
+                ++stats._cached_count;
+            }
+        }
+        return stats;
     }
 #pragma endregion
 }// namespace Ailu

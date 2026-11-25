@@ -10,6 +10,7 @@
 #include "Assets/ScriptAsset.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
 #include "Physics/2D/Physics2DComponents.h"
@@ -531,6 +532,7 @@ return script
                 {"Cpu.AssetDatabase", "Assets", "none", ETestKind::kCpuAssetDatabase, 10u},
                 {"Cpu.SceneDocuments", "Serialization", "none", ETestKind::kCpuSceneDocuments, 30u},
                 {"Cpu.GpuAccessRejected", "Automation", "none", ETestKind::kCpuGpuAccessRejected, 5u},
+                {"Memory.AutomationTelemetry", "Automation", "none", ETestKind::kMemoryAutomationTelemetry, 5u},
                 {"Rendering.OffscreenFrameSingle", "Rendering", "offscreen", ETestKind::kOffscreenFrameSingle, 10u},
                 {"Rendering.PickingSceneSwitch", "Rendering", "hidden-compat", ETestKind::kPickingSceneSwitch, 90u},
                 {"Rendering.OffscreenFrameBoundary", "Rendering", "offscreen", ETestKind::kOffscreenFrameBoundary, 10u},
@@ -1674,6 +1676,149 @@ return script
                         result._error_code = "gpu_access_not_rejected";
                         result._error_message = "CPU-only ResourceMgr allowed a GPU-backed shader load";
                     }
+                    FinishCurrentTest(std::move(result));
+                    break;
+                }
+                case ETestKind::kMemoryAutomationTelemetry:
+                {
+                    TestResult result;
+                    result._name = test._name;
+                    const auto fail = [&](String code, String message)
+                    {
+                        result._status = "failed";
+                        result._error_code = std::move(code);
+                        result._error_message = std::move(message);
+                        FinishCurrentTest(std::move(result));
+                    };
+                    EditorAutomationService *automation = _app.GetAutomationService();
+                    if (automation == nullptr)
+                    {
+                        fail("automation_unavailable", "EditorAutomationService unavailable");
+                        break;
+                    }
+                    EditorAutomationRegistry &registry = automation->Registry();
+                    for (const char *name : {"memory.stats", "memory.status", "memory.snapshot", "memory.inventory"})
+                    {
+                        const AutomationMethodDesc *desc = registry.Find(name);
+                        if (desc == nullptr || desc->_permission != EAutomationPermission::kReadOnly)
+                        {
+                            fail("memory_method_missing", std::format("automation method '{}' missing or not read_only", name));
+                            break;
+                        }
+                    }
+                    if (result._status == "failed")
+                        break;
+
+                    const bool track_before = MemoryDebugService::Get().IsTrackLeaksEnabled();
+                    const AutomationResult stats_res = InvokeRegistryMethod(
+                        registry, "memory.status", {{"include_gpu", AutomationValue(false)}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (!stats_res._success || !stats_res._data.IsObject() ||
+                        !stats_res._data.AsObject().contains("freshness") ||
+                        !stats_res._data.AsObject().contains("scope") ||
+                        !stats_res._data.AsObject().contains("availability"))
+                    {
+                        fail("memory_status_failed", stats_res._error._message);
+                        break;
+                    }
+                    if (MemoryDebugService::Get().IsTrackLeaksEnabled() != track_before)
+                    {
+                        fail("side_effect_detected", "memory.status mutated IsTrackLeaksEnabled");
+                        break;
+                    }
+
+                    const AutomationResult snap_res = InvokeRegistryMethod(
+                        registry, "memory.snapshot", {{"include_gpu", AutomationValue(false)}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (!snap_res._success || !snap_res._data.IsObject() ||
+                        !snap_res._data.AsObject().contains("snapshot_id") ||
+                        !snap_res._data.AsObject().contains("sampling_interval"))
+                    {
+                        fail("memory_snapshot_failed", snap_res._error._message);
+                        break;
+                    }
+                    const String snap_id = snap_res._data.AsObject().at("snapshot_id").AsString();
+
+                    const AutomationResult inv_page = InvokeRegistryMethod(
+                        registry, "memory.inventory",
+                        {{"snapshot_id", AutomationValue(snap_id)}, {"domain", AutomationValue("pool")}, {"max_entries", AutomationValue(4)}, {"offset", AutomationValue(0)}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (!inv_page._success || !inv_page._data.IsObject() ||
+                        inv_page._data.AsObject().at("snapshot_id").AsString() != snap_id)
+                    {
+                        fail("memory_inventory_page_failed", inv_page._error._message);
+                        break;
+                    }
+
+                    const AutomationResult bad_offset = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"offset", AutomationValue(1)}, {"max_entries", AutomationValue(4)}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (bad_offset._success || bad_offset._error._code != AutomationErrors::kInvalidArgument)
+                    {
+                        fail("missing_snapshot_id_guard", "offset > 0 without snapshot_id should fail with invalid_argument");
+                        break;
+                    }
+
+                    const AutomationResult bad_limit = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"max_entries", AutomationValue(0)}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (bad_limit._success || bad_limit._error._code != AutomationErrors::kInvalidArgument)
+                    {
+                        fail("unbounded_limit_guard", "max_entries = 0 should fail with invalid_argument");
+                        break;
+                    }
+
+                    const AutomationResult unknown_snap = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"snapshot_id", AutomationValue("mem_snap_nonexistent")}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (unknown_snap._success || unknown_snap._error._code != AutomationErrors::kCaptureNotFound)
+                    {
+                        fail("unknown_snapshot_guard", "unknown snapshot_id should fail with capture_not_found");
+                        break;
+                    }
+
+                    const AutomationResult traversal = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"output_path", AutomationValue("../escape.json")}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (traversal._success || traversal._error._code != AutomationErrors::kPathNotAllowed)
+                    {
+                        fail("path_traversal_guard", "output_path with .. should fail with path_not_allowed");
+                        break;
+                    }
+
+                    const AutomationResult outside = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"output_path", AutomationValue("C:/Windows/Temp/ailu_forbidden.json")}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (outside._success || outside._error._code != AutomationErrors::kPathNotAllowed)
+                    {
+                        fail("outside_root_guard", "absolute output_path outside artifact root should fail with path_not_allowed");
+                        break;
+                    }
+
+                    const String rel_export = std::format("batch_probe_{}.json", std::chrono::steady_clock::now().time_since_epoch().count());
+                    const AutomationResult export_ok = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"snapshot_id", AutomationValue(snap_id)}, {"output_path", AutomationValue(rel_export)}},
+                        AutomationPermissionSet::ReadOnly());
+                    if (!export_ok._success || !export_ok._data.IsObject())
+                    {
+                        fail("controlled_export_failed", export_ok._error._message);
+                        break;
+                    }
+                    const String exported_file = export_ok._data.AsObject().at("output_path").AsString();
+
+                    const AutomationResult overwrite = InvokeRegistryMethod(
+                        registry, "memory.inventory", {{"snapshot_id", AutomationValue(snap_id)}, {"output_path", AutomationValue(rel_export)}},
+                        AutomationPermissionSet::ReadOnly());
+                    std::error_code rm_ec;
+                    std::filesystem::remove(exported_file, rm_ec);
+                    if (overwrite._success || overwrite._error._code != AutomationErrors::kPathNotAllowed)
+                    {
+                        fail("overwrite_guard", "re-exporting to same path should fail with path_not_allowed");
+                        break;
+                    }
+
+                    result._status = "passed";
+                    result._actual = "memory.stats/status/snapshot/inventory discovery, paging, path-safety and negative guards verified";
                     FinishCurrentTest(std::move(result));
                     break;
                 }

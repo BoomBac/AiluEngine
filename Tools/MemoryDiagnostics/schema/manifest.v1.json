@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Memory Diagnostics run manifest v1",
+  "type": "object",
+  "required": ["schema_version", "parser_version", "run_id", "status", "start_utc", "build", "workload", "host", "tools", "evidence"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "parser_version": {"const": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["running", "success", "partial", "failed", "blocked", "invalid_input"]},
+    "start_utc": {"type": "string", "format": "date-time"},
+    "end_utc": {"type": "string", "format": "date-time"},
+    "build": {"type": "object"},
+    "workload": {"type": "object"},
+    "host": {"type": "object"},
+    "tools": {"type": "object"},
+    "legacy_identity": {"type": "boolean"},
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "path", "sha256", "length_bytes"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "length_bytes": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$", "maxLength": 20}
+        }
+      }
+    }
+  }
+}

@@ -16,6 +16,10 @@
 #include "LegacyBuffer.h"
 #include "ResourcePool.h"
 
+namespace Ailu
+{
+    struct MemoryPoolStats;
+}
 namespace Ailu::Render
 {
     /// @brief 录制线程可用的帧作用域上传内存。数据在录制阶段写入GPU upload heap，GPU地址可在录制阶段获取。
@@ -117,6 +121,7 @@ namespace Ailu::Render
         FrameUploadAllocation AllocFrameUpload(u32 size, u32 alignment = 256u);
         /// @brief 在帧槽位(fence等待后)重置该槽位的上传缓冲区
         void ResetFrameUpload(u32 frame_slot);
+        void CapturePoolStats(Vector<MemoryPoolStats> &out) const;
     private:
         TexturePool _texture_pool;
         BufferPool _buffer_pool;

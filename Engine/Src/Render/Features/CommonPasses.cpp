@@ -1029,7 +1029,8 @@ namespace Ailu::Render
                             cmd->ClearRenderTarget(Colors::kBlack);
                             cmd->ClearRenderTarget(kZFar, 0u);
                         }
-                        cmd->DrawMesh(Mesh::s_sphere.lock().get(), _p_skybox_material.get(), _p_cbuffer.get(), 0, 1);
+                        if (auto sphere_mesh = Mesh::s_sphere.lock())
+                            cmd->DrawMesh(sphere_mesh.get(), _p_skybox_material.get(), _p_cbuffer.get(), 0, 1);
         });
     }
 #pragma endregion

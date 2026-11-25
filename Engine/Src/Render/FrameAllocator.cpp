@@ -108,4 +108,13 @@ namespace Ailu::Render
         _last_frame = frame_count;
         Reset();
     }
+
+    void FrameAllocator::CaptureStats(u64 &out_page_count, u64 &out_used_bytes, u64 &out_capacity_bytes, u64 &out_last_frame) const
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        out_page_count = static_cast<u64>(_pages.size());
+        out_used_bytes = _used_size;
+        out_capacity_bytes = _total_size;
+        out_last_frame = _last_frame;
+    }
 }

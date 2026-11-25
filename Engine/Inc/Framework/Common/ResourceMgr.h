@@ -30,6 +30,7 @@
 
 namespace Ailu
 {
+    struct CpuAssetPayloadStats;
     namespace Render
     {
         class Material;
@@ -38,6 +39,7 @@ namespace Ailu
 
 namespace Ailu
 {
+    struct CpuAssetPayloadStats;
     using Render::Mesh;
     using Render::SkeletonMesh;
     using Render::Material;
@@ -223,6 +225,7 @@ namespace Ailu
         static void ConfigRuntimeManifest(const Path &path);
         static bool HasRuntimeManifest() { return !s_runtime_manifest_path.empty(); }
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const;
+        void CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats);
 
         static Path GetResSysPath(const String &p);
         static String GetAssetUri(const Path &path);

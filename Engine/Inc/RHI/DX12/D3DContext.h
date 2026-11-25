@@ -288,6 +288,10 @@ namespace Ailu::RHI::DX12
 
         bool IsHardwareRayTracingSupported() const final;
         bool IsInlineRayTracingSupported() const final;
+        DxgiVideoMemoryStats QueryDxgiVideoMemoryStats() const final;
+        void QueryBackendPoolStats(Vector<MemoryPoolStats> &out) const final;
+        void QueryNativeResourceBackingInfo(const void *native_resource, std::optional<u64> &out_allocation_bytes,
+                                            u64 &out_backing_id, bool &out_is_dedicated) const final;
         void ReportDeviceRemoved(HRESULT operation_hr, const char *operation);
         static void ReportLiveObjects();
     private:

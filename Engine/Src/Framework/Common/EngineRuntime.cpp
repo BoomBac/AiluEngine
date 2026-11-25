@@ -1,4 +1,5 @@
 #include "Framework/Common/EngineRuntime.h"
+#include "Framework/Common/MemoryDebugService.h"
 
 #include "Audio/Audio.h"
 #include "Framework/Common/Application.h"
@@ -140,7 +141,7 @@ namespace Ailu
             return false;
         }
         log_initialize_stage("resource_system");
-
+        MemoryDebugService::Get().RecordLifecycleMarker("engine_ready", cpu_only ? "base_cpu_only" : "base");
         return true;
     }
 
@@ -210,6 +211,7 @@ namespace Ailu
         _scenes = MakeScope<SceneManagement::SceneMgr>(_physics3d.get());
         log_initialize_stage("scene_manager");
         _project_services_initialized = true;
+        MemoryDebugService::Get().RecordLifecycleMarker("engine_ready", cpu_only ? "cpu_only" : "project_services");
         return true;
     }
 

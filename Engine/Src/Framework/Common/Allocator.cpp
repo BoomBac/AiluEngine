@@ -884,6 +884,38 @@ namespace Ailu
         snapshot._peak_reserved_bytes = _peak_reserved_bytes;
     }
 
+    void Allocator::CaptureTelemetryStats(AllocatorTelemetryStats &stats) const
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        stats = AllocatorTelemetryStats{};
+        stats._available = true;
+        stats._requested_bytes = _total_allocated.load();
+        stats._peak_requested_bytes = _peak_allocated.load();
+        stats._total_allocation_count = _total_allocation_count;
+        stats._total_free_count = _total_free_count;
+        stats._system_allocation_count = _active_system_allocation_count;
+        stats._system_reserved_bytes = _active_system_reserved_bytes;
+
+        u64 page_count = 0u;
+        u64 cached_empty_page_count = 0u;
+        u64 reserved_bytes = 0u;
+        _page_mgr.CaptureGlobalStats(page_count, cached_empty_page_count, reserved_bytes);
+        reserved_bytes += _active_system_reserved_bytes;
+        _peak_reserved_bytes = std::max(_peak_reserved_bytes, reserved_bytes);
+        stats._page_count = page_count;
+        stats._cached_empty_page_count = cached_empty_page_count;
+        stats._reserved_bytes = reserved_bytes;
+        stats._peak_reserved_bytes = _peak_reserved_bytes;
+#ifdef _DEBUG
+        stats._detailed_tracking_available = true;
+        stats._active_allocation_count = static_cast<u64>(_allocations.size());
+#else
+        stats._detailed_tracking_available = false;
+        stats._detailed_unavailable_reason = "Per-allocation tracking is disabled in non-Debug builds";
+        stats._active_allocation_count = _total_allocation_count >= _total_free_count ? (_total_allocation_count - _total_free_count) : 0u;
+#endif
+    }
+
     void Allocator::CaptureBinSnapshots(Vector<AllocatorBinSnapshot> &snapshots) const
     {
         std::lock_guard<std::mutex> lock(_mutex);

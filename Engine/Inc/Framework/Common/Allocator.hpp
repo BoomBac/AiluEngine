@@ -9,6 +9,7 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Common/Assert.h"
 #include "Framework/Common/MemoryDebugTypes.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 
 #include <atomic>
 #include <limits>
@@ -202,6 +203,7 @@ namespace Ailu
         void CaptureArenaSnapshots(Vector<AllocatorArenaSnapshot> &snapshots) const;
         bool CapturePageSnapshot(u64 page_address, AllocatorPageSnapshot &snapshot) const;
         void CaptureActiveAllocations(Vector<AllocatorAllocationSnapshot> &snapshots) const;
+        void CaptureTelemetryStats(AllocatorTelemetryStats &stats) const;
         void CaptureRecentEvents(Vector<MemoryDebugEvent> &events, u32 max_count) const;
         void ClearMemoryDebugEvents();
 

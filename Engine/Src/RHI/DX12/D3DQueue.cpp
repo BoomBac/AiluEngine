@@ -1,4 +1,5 @@
 #include "RHI/DX12/D3DContext.h"
+#include "Framework/Common/MemoryDebugService.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/dxhelper.h"
 #include "Framework/Common/EngineConfig.h"
@@ -255,6 +256,7 @@ namespace Ailu::RHI::DX12
             ThrowIfFailed(event_hr);
             WaitForSingleObjectEx(_p_cmd_buffer_fence_event, INFINITE, FALSE);
         }
+        MemoryDebugService::Get().RecordLifecycleMarker("gpu_idle", std::format("fence={}", _fence_value.load()));
     }
 
     void D3DContext::WaitForFenceImpl(u64 fence_value)

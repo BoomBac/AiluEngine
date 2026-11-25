@@ -46,6 +46,13 @@
     "cpu.graph.chain": {"version": 1, "adapter": "cpu", "native_case": "graph.chain", "configuration": "Release", "sizes": [10,100,1000]},
     "cpu.graph.fanin8": {"version": 1, "adapter": "cpu", "native_case": "graph.fanin8", "configuration": "Release", "sizes": [10,100,1000]},
     "cpu.empty": {"version": 1, "adapter": "cpu", "native_case": "empty", "configuration": "Release", "sizes": [10,100,1000]},
-    "cpu.suite": {"version": 1, "adapter": "cpu-suite", "configuration": "Release", "sample_limit": 10000}
+    "cpu.suite": {"version": 1, "adapter": "cpu-suite", "configuration": "Release", "sample_limit": 10000},
+    "memory.editor.empty": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"},
+    "memory.editor.small_scene": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"},
+    "memory.editor.baseline3d": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"},
+    "memory.scene_reload": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"},
+    "memory.resize": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"},
+    "memory.idle_long": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"},
+    "memory.overhead": {"version": 1, "adapter": "memory", "configuration": "Debug", "cases_file": "Test/MemoryBenchmarkCases.json"}
   }
 }

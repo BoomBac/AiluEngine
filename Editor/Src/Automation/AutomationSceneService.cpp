@@ -423,6 +423,14 @@ namespace Ailu
                 registry.Register("scene.inspect_entities", std::move(desc), HandleInspectEntity);
             }
             }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "scene.open";
+                desc._description = "Switch the active Editor scene by project/engine scene path (e.g. project://Scenes/EmptyEditor.almap).";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._input_schema.AddParam("scene_path", "Scene asset path.", EAutomationValueType::kString, true);
+                registry.Register("scene.open", std::move(desc), HandleOpenScene);
+            }
         }
 
         AutomationResult AutomationSceneService::HandleGetState(EditorAutomationContext &, const AutomationObject &)
@@ -1092,6 +1100,24 @@ namespace Ailu
                 mesh_data.emplace("material_slots", AutomationValue(std::move(material_slots)));
                 result.emplace("mesh_data", AutomationValue(std::move(mesh_data)));
             }
+            return AutomationResult::Ok(AutomationValue(std::move(result)));
+        }
+
+        AutomationResult AutomationSceneService::HandleOpenScene(EditorAutomationContext &, const AutomationObject &arguments)
+        {
+            const auto path_it = arguments.find("scene_path");
+            if (path_it == arguments.end() || !path_it->second.IsString() || path_it->second.AsString().empty())
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "scene_path must be a non-empty string");
+            const String &scene_path = path_it->second.AsString();
+            Selection::RemoveSlection();
+            const Ref<Scene> opened = SceneMgr::Get().OpenScene(scene_path);
+            if (!opened)
+                return AutomationResult::Fail(AutomationErrors::kSceneNotFound, std::format("Failed to open scene '{}'", scene_path));
+            AutomationObject result;
+            result.emplace("scene_path", AutomationValue(scene_path));
+            result.emplace("scene_name", AutomationValue(opened->Name()));
+            result.emplace("scene_guid", AutomationValue(opened->AssetGuid().ToString()));
+            result.emplace("entity_count", AutomationValue(static_cast<i64>(opened->EntityNum())));
             return AutomationResult::Ok(AutomationValue(std::move(result)));
         }
     }// namespace Editor

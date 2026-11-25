@@ -2,6 +2,7 @@
 #include "RHI/DX12/D3DDeviceCaps.h"
 #include "RHI/DX12/D3DContext.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/MemoryDebugService.h"
 //#include "Ext/imgui/backends/imgui_impl_dx12.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/JobSystem.h"
@@ -1529,6 +1530,107 @@ namespace Ailu::RHI::DX12
     bool D3DContext::IsHardwareRayTracingSupported() const { return _is_hardware_ray_tracing_supported; }
     bool D3DContext::IsInlineRayTracingSupported() const { return _is_inline_ray_tracing_supported; }
 
+    DxgiVideoMemoryStats D3DContext::QueryDxgiVideoMemoryStats() const
+    {
+        DxgiVideoMemoryStats stats;
+        if (_p_adapter == nullptr)
+        {
+            stats._unavailable_reason = "DXGI adapter is not initialized";
+            return stats;
+        }
+        DXGI_ADAPTER_DESC3 desc{};
+        if (FAILED(_p_adapter->GetDesc3(&desc)))
+        {
+            stats._unavailable_reason = "IDXGIAdapter4::GetDesc3 failed";
+            return stats;
+        }
+        DXGI_QUERY_VIDEO_MEMORY_INFO local_info{};
+        DXGI_QUERY_VIDEO_MEMORY_INFO non_local_info{};
+        if (FAILED(_p_adapter->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local_info)))
+        {
+            stats._unavailable_reason = "IDXGIAdapter4::QueryVideoMemoryInfo(LOCAL) failed";
+            return stats;
+        }
+        if (FAILED(_p_adapter->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &non_local_info)))
+        {
+            stats._unavailable_reason = "IDXGIAdapter4::QueryVideoMemoryInfo(NON_LOCAL) failed";
+            return stats;
+        }
+        stats._available = true;
+        stats._adapter_name = ToChar(desc.Description);
+        stats._adapter_luid_low = static_cast<u64>(desc.AdapterLuid.LowPart);
+        stats._adapter_luid_high = static_cast<i32>(desc.AdapterLuid.HighPart);
+        stats._node_index = 0u;
+        stats._local_budget_bytes = local_info.Budget;
+        stats._local_current_usage_bytes = local_info.CurrentUsage;
+        stats._local_available_for_reservation_bytes = local_info.AvailableForReservation;
+        stats._local_current_reservation_bytes = local_info.CurrentReservation;
+        stats._non_local_budget_bytes = non_local_info.Budget;
+        stats._non_local_current_usage_bytes = non_local_info.CurrentUsage;
+        stats._non_local_available_for_reservation_bytes = non_local_info.AvailableForReservation;
+        stats._non_local_current_reservation_bytes = non_local_info.CurrentReservation;
+        return stats;
+    }
+
+    void D3DContext::QueryBackendPoolStats(Vector<MemoryPoolStats> &out) const
+    {
+        if (_readback_pool != nullptr)
+        {
+            const auto rb = _readback_pool->CaptureStats();
+            MemoryPoolStats pool;
+            pool._name = "ReadbackBufferPool";
+            pool._domain = EMemoryPoolDomain::kGpuReadback;
+            pool._total_count = rb._total_count;
+            pool._in_use_count = rb._in_use_count;
+            pool._cached_count = rb._cached_count;
+            pool._used_bytes = rb._used_bytes;
+            pool._capacity_bytes = rb._capacity_bytes;
+            out.push_back(std::move(pool));
+        }
+        if (g_pRenderTexturePool != nullptr)
+        {
+            MemoryPoolStats rt_pool;
+            g_pRenderTexturePool->CapturePoolStats(rt_pool);
+            out.push_back(std::move(rt_pool));
+        }
+        {
+            MemoryPoolStats cb_pool;
+            ConstBufferPool::CapturePoolStats(cb_pool);
+            out.push_back(std::move(cb_pool));
+        }
+    }
+
+    void D3DContext::QueryNativeResourceBackingInfo(const void *native_resource, std::optional<u64> &out_allocation_bytes,
+                                                    u64 &out_backing_id, bool &out_is_dedicated) const
+    {
+        out_allocation_bytes.reset();
+        out_backing_id = 0u;
+        out_is_dedicated = true;
+        if (m_device == nullptr || native_resource == nullptr)
+            return;
+        ComPtr<ID3D12Resource> resource;
+        if (FAILED(static_cast<IUnknown *>(const_cast<void *>(native_resource))->QueryInterface(IID_PPV_ARGS(&resource))) ||
+            resource == nullptr)
+        {
+            return;
+        }
+        const D3D12_RESOURCE_DESC desc = resource->GetDesc();
+        const D3D12_RESOURCE_ALLOCATION_INFO alloc_info = m_device->GetResourceAllocationInfo(0u, 1u, &desc);
+        if (alloc_info.SizeInBytes != UINT64_MAX && alloc_info.SizeInBytes > 0u)
+            out_allocation_bytes = static_cast<u64>(alloc_info.SizeInBytes);
+        out_backing_id = reinterpret_cast<u64>(resource.Get());
+        D3D12_HEAP_PROPERTIES heap_props{};
+        D3D12_HEAP_FLAGS heap_flags = D3D12_HEAP_FLAG_NONE;
+        if (FAILED(resource->GetHeapProperties(&heap_props, &heap_flags)))
+        {
+            out_is_dedicated = false;
+        }
+        else if ((heap_flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER)) != 0u)
+        {
+            out_is_dedicated = false;
+        }
+    }
+
     void D3DContext::ReportDeviceRemoved(HRESULT operation_hr, const char *operation)
     {
         if (m_device == nullptr)
@@ -2147,6 +2249,7 @@ namespace Ailu::RHI::DX12
             RHICommandBufferPool::ReleaseCompletedTrackedResources();
             ctx->_swapchain->Resize((u16) new_width, (u16) new_height);
             ctx->WaitForGpu(m_commandQueue.Get());
+            MemoryDebugService::Get().RecordLifecycleMarker("resize", std::format("{}x{}", new_width, new_height));
         }
     }
 

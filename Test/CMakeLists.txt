@@ -413,6 +413,26 @@ add_custom_command(TARGET EngineRuntimeBaseSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:EngineRuntimeBaseSmoke>"
     VERBATIM)
 
+add_executable(MemoryTelemetrySmoke MemoryTelemetrySmoke.cpp)
+target_link_libraries(MemoryTelemetrySmoke PRIVATE Engine)
+target_compile_definitions(MemoryTelemetrySmoke PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(MemoryTelemetrySmoke PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET MemoryTelemetrySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MemoryTelemetrySmoke>"
+    VERBATIM)
+
+add_executable(MemoryDiagnosticFixture EXCLUDE_FROM_ALL MemoryDiagnosticFixture.cpp)
+target_link_libraries(MemoryDiagnosticFixture PRIVATE Engine)
+target_compile_definitions(MemoryDiagnosticFixture PRIVATE UNICODE _UNICODE)
+if (MSVC)
+    target_compile_options(MemoryDiagnosticFixture PRIVATE /utf-8)
+endif()
+add_custom_command(TARGET MemoryDiagnosticFixture POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MemoryDiagnosticFixture>"
+    VERBATIM)
+
 add_executable(AssetImportEncodingSmoke AssetImportEncodingSmoke.cpp)
 ailu_configure_test_target(AssetImportEncodingSmoke)
 target_link_libraries(AssetImportEncodingSmoke PRIVATE Engine ole32)
@@ -1224,7 +1244,9 @@ set(AILU_TEST_TARGETS
     PathTracingDenoiserSmoke
     OidnGpuRenderGraphSmoke
     SamplerSmoke
-    SunVisibilityGpuSmoke)
+    SunVisibilityGpuSmoke
+    MemoryTelemetrySmoke
+    MemoryDiagnosticFixture)
 list(APPEND AILU_TEST_TARGETS JoltSdkSmoke)
 list(APPEND AILU_TEST_TARGETS Physics3DWorldSmoke Physics3DFaultSmoke)
 list(APPEND AILU_TEST_TARGETS Physics3DSceneSmoke Physics3DRetirementSmoke Physics3DSerializationSmoke Physics3DGameplaySmoke Physics3DScriptSmoke Physics3DDeliverySmoke)

@@ -3,6 +3,7 @@
 #define __GFX_CONTEXT_H__
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 #include "RHI/Types/Sampler.h"
 #include <functional>
 
@@ -96,6 +97,21 @@ namespace Ailu
 
             virtual bool IsHardwareRayTracingSupported() const = 0;
             virtual bool IsInlineRayTracingSupported() const = 0;
+            virtual DxgiVideoMemoryStats QueryDxgiVideoMemoryStats() const
+            {
+                DxgiVideoMemoryStats stats;
+                stats._unavailable_reason = "Backend does not expose DXGI adapter telemetry";
+                return stats;
+            }
+            virtual void QueryBackendPoolStats(Vector<MemoryPoolStats> &out) const { (void) out; }
+            virtual void QueryNativeResourceBackingInfo(const void *native_resource, std::optional<u64> &out_allocation_bytes,
+                                                        u64 &out_backing_id, bool &out_is_dedicated) const
+            {
+                (void) native_resource;
+                out_allocation_bytes.reset();
+                out_backing_id = 0u;
+                out_is_dedicated = true;
+            }
 
         protected:
         };

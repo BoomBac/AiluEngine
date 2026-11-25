@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "allocator_modules": [
+    "ntdll.dll",
+    "kernel32.dll",
+    "kernelbase.dll",
+    "ucrtbase.dll",
+    "ucrtbased.dll",
+    "vcruntime140.dll",
+    "vcruntime140d.dll",
+    "vcruntime140_1.dll",
+    "vcruntime140_1d.dll",
+    "msvcp140.dll",
+    "msvcp140d.dll",
+    "msvcrt.dll"
+  ],
+  "wrapper_function_prefixes": [
+    "operator new",
+    "operator new[]",
+    "std::",
+    "@ILT",
+    "malloc",
+    "calloc",
+    "realloc",
+    "_malloc",
+    "_calloc",
+    "_realloc",
+    "RtlAllocateHeap",
+    "HeapAlloc"
+  ],
+  "wrapper_file_patterns": [
+    "\\allocator.",
+    "\\memorydebug",
+    "\\vc\\tools\\",
+    "\\windows kits\\",
+    "\\ucrt\\",
+    "\\msvc\\"
+  ],
+  "driver_modules": [
+    "nvwgf2umx.dll",
+    "nvgpucomp64.dll",
+    "nvldumdx.dll",
+    "nvspcap64.dll",
+    "d3d12.dll",
+    "d3d12core.dll",
+    "dxgi.dll"
+  ],
+  "debug_tooling_modules": [
+    "dbghelp.dll",
+    "winpixgpucapturer.dll",
+    "winpixeventruntime.dll",
+    "d3d12sdklayers.dll"
+  ],
+  "subsystem_rules": [
+    {
+      "subsystem": "Allocator",
+      "modules": [],
+      "file_patterns": ["\\allocator.", "\\memorydebug"],
+      "function_prefixes": ["Ailu::Allocator", "Ailu::Core::Allocator"]
+    },
+    {
+      "subsystem": "Shader",
+      "modules": ["d3dcompiler_47.dll", "dxcompiler.dll", "dxil.dll", "dxilconv.dll"],
+      "file_patterns": ["\\shader"],
+      "function_prefixes": ["Ailu::Render::Shader", "Shader"]
+    },
+    {
+      "subsystem": "Asset",
+      "modules": ["libfbxsdk.dll"],
+      "file_patterns": ["\\assets\\", "\\resourcemgr", "\\assetregistry"],
+      "function_prefixes": ["Ailu::ResourceMgr", "Ailu::Asset"]
+    },
+    {
+      "subsystem": "Renderer/RHI",
+      "modules": [],
+      "file_patterns": ["\\render\\", "\\rhi\\"],
+      "function_prefixes": ["Ailu::Render::", "Ailu::RHI::", "ShadowSystem::", "FrameResource::"]
+    },
+    {
+      "subsystem": "Scene",
+      "modules": [],
+      "file_patterns": ["\\scene\\", "\\framework\\"],
+      "function_prefixes": ["Ailu::Scene", "Ailu::ECS"]
+    },
+    {
+      "subsystem": "UI",
+      "modules": [],
+      "file_patterns": ["\\ui\\", "\\widgets\\", "\\imgui\\"],
+      "function_prefixes": ["Ailu::UI::", "ImGui::"]
+    },
+    {
+      "subsystem": "Editor",
+      "modules": ["editor.exe"],
+      "file_patterns": ["\\editor\\"],
+      "function_prefixes": ["Ailu::Editor"]
+    }
+  ]
+}

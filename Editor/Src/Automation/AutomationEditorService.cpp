@@ -1,5 +1,6 @@
 #include "Automation/AutomationEditorService.h"
 
+#include "Automation/AutomationJson.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/ViewCaptureService.h"
 #include "Common/EditorLogService.h"
@@ -7,6 +8,7 @@
 #include "Common/Selection.h"
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "Project/ProjectManager.h"
@@ -23,9 +25,12 @@
 #include "Widgets/UIAnimationDemo.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
 
 namespace Ailu
 {
@@ -34,6 +39,298 @@ namespace Ailu
 #ifdef _DEBUG
         void RegisterThemePreview(EditorAutomationRegistry &registry);
 #endif
+
+        namespace
+        {
+            String ToLowerAscii(StringView text)
+            {
+                String out(text);
+                std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                return out;
+            }
+
+            bool ContainsCaseInsensitive(StringView haystack, StringView needle)
+            {
+                if (needle.empty())
+                    return true;
+                return ToLowerAscii(haystack).find(ToLowerAscii(needle)) != String::npos;
+            }
+
+            bool IsPathWithinRoot(const std::filesystem::path &root, const std::filesystem::path &target)
+            {
+                auto root_it = root.begin();
+                auto target_it = target.begin();
+                for (; root_it != root.end(); ++root_it, ++target_it)
+                {
+                    if (target_it == target.end())
+                        return false;
+#if defined(_WIN32)
+                    if (ToLowerAscii(root_it->string()) != ToLowerAscii(target_it->string()))
+                        return false;
+#else
+                    if (*root_it != *target_it)
+                        return false;
+#endif
+                }
+                return target_it != target.end();
+            }
+
+            bool ResolveControlledMemoryArtifactPath(StringView raw_path, std::filesystem::path &out_root,
+                                                     std::filesystem::path &out_dest, String &out_error)
+            {
+                if (raw_path.empty())
+                {
+                    out_error = "output_path must not be empty";
+                    return false;
+                }
+                std::filesystem::path candidate{String(raw_path)};
+                for (const auto &part : candidate)
+                {
+                    if (part == "..")
+                    {
+                        out_error = "output_path must not contain '..' path traversal";
+                        return false;
+                    }
+                }
+                const std::filesystem::path base_root = ProjectManager::Get().HasOpenedProject()
+                    ? (std::filesystem::path(ProjectManager::Get().CurrentProject().RootDirectory()) / "Saved" / "Automation" / "MemoryDiagnostics")
+                    : (std::filesystem::path(Application::GetAppCachePath()) / "Automation" / "MemoryDiagnostics");
+                std::error_code ec;
+                out_root = std::filesystem::weakly_canonical(base_root, ec);
+                if (ec)
+                    out_root = base_root.lexically_normal();
+
+                std::filesystem::path combined;
+                if (candidate.is_relative())
+                {
+                    if (candidate.has_root_name() || candidate.has_root_directory())
+                    {
+                        out_error = "relative output_path must not specify a drive or root directory";
+                        return false;
+                    }
+                    combined = out_root / candidate;
+                }
+                else
+                {
+                    combined = candidate;
+                }
+
+                out_dest = std::filesystem::weakly_canonical(combined, ec);
+                if (ec)
+                    out_dest = combined.lexically_normal();
+
+                if (!IsPathWithinRoot(out_root, out_dest))
+                {
+                    out_error = std::format("output_path '{}' must stay within controlled artifact root '{}'",
+                                            raw_path, out_root.string());
+                    return false;
+                }
+                if (ToLowerAscii(out_dest.extension().string()) != ".json")
+                {
+                    out_error = "output_path must use a .json extension";
+                    return false;
+                }
+                if (std::filesystem::exists(out_dest, ec))
+                {
+                    out_error = std::format("refusing to overwrite existing diagnostic file '{}'", out_dest.string());
+                    return false;
+                }
+                return true;
+            }
+
+            AutomationValue OptU64ToAutomation(const std::optional<u64> &val, const String &reason)
+            {
+                return AutomationValue(AutomationObject{
+                    {"available", AutomationValue(val.has_value())},
+                    {"value", val.has_value() ? AutomationValue(*val) : AutomationValue(nullptr)},
+                    {"reason", val.has_value() ? AutomationValue(nullptr) : AutomationValue(reason)}});
+            }
+
+            AutomationObject BuildPoolObject(const MemoryPoolStats &p)
+            {
+                return AutomationObject{
+                    {"name", AutomationValue(p._name)},
+                    {"domain", AutomationValue(MemoryPoolDomainToCString(p._domain))},
+                    {"slot_index", AutomationValue(p._slot_index)},
+                    {"in_use_count", AutomationValue(p._in_use_count)},
+                    {"pending_fence_count", AutomationValue(p._pending_fence_count)},
+                    {"cached_count", AutomationValue(p._cached_count)},
+                    {"total_count", AutomationValue(p._total_count)},
+                    {"used_bytes", AutomationValue(p._used_bytes)},
+                    {"capacity_bytes", AutomationValue(p._capacity_bytes)},
+                    {"retired_bytes", AutomationValue(p._retired_bytes)},
+                    {"pending_fence_value", AutomationValue(p._pending_fence_value)},
+                    {"completed_fence_value", AutomationValue(p._completed_fence_value)},
+                    {"fence_pending", AutomationValue(p._fence_pending)},
+                    {"shares_backing", AutomationValue(p._shares_backing)},
+                    {"backing_group", AutomationValue(p._backing_group)},
+                    {"notes", AutomationValue(p._notes)}};
+            }
+
+            AutomationObject BuildGpuResourceObject(const GpuResourceInventoryEntry &e)
+            {
+                return AutomationObject{
+                    {"handle_index", AutomationValue(e._handle_index)},
+                    {"handle_generation", AutomationValue(e._handle_generation)},
+                    {"native_resource_id", AutomationValue(std::format("0x{:X}", e._native_resource_id))},
+                    {"shared_backing_id", AutomationValue(std::format("0x{:X}", e._shared_backing_id))},
+                    {"native_version", AutomationValue(e._native_version)},
+                    {"name", AutomationValue(e._name)},
+                    {"owner_tag", AutomationValue(e._owner_tag)},
+                    {"kind", AutomationValue(GpuInventoryKindToCString(e._kind))},
+                    {"state", AutomationValue(GpuResourceLifecycleStateToCString(e._state))},
+                    {"ownership", AutomationValue(GpuBackingOwnershipToCString(e._ownership))},
+                    {"logical_bytes", AutomationValue(e._logical_bytes)},
+                    {"native_allocation_bytes", e._native_allocation_bytes.has_value() ? AutomationValue(*e._native_allocation_bytes) : AutomationValue(nullptr)},
+                    {"native_allocation_reason", e._native_allocation_bytes.has_value() ? AutomationValue(nullptr) : AutomationValue(e._native_allocation_unavailable_reason)},
+                    {"used_bytes", AutomationValue(e._used_bytes)},
+                    {"create_frame", AutomationValue(e._create_frame)},
+                    {"last_used_frame", AutomationValue(e._last_used_frame)},
+                    {"retire_fence", AutomationValue(e._retire_fence)},
+                    {"buffer_size", AutomationValue(e._buffer_size)},
+                    {"buffer_element_count", AutomationValue(e._buffer_element_count)},
+                    {"buffer_element_stride", AutomationValue(e._buffer_element_stride)},
+                    {"width", AutomationValue(e._width)},
+                    {"height", AutomationValue(e._height)},
+                    {"depth", AutomationValue(e._depth)},
+                    {"mip_levels", AutomationValue(e._mip_levels)},
+                    {"array_size", AutomationValue(e._array_size)},
+                    {"sample_count", AutomationValue(e._sample_count)},
+                    {"dimension", AutomationValue(e._dimension)},
+                    {"format", AutomationValue(e._format)},
+                    {"usage_flags", AutomationValue(e._usage_flags)}};
+            }
+
+            AutomationObject BuildAvailabilitySummary(const EngineMemoryStatsSnapshot &stats, bool include_gpu)
+            {
+                auto domain_status = [](bool available, const String &reason) -> AutomationValue
+                {
+                    return AutomationValue(AutomationObject{
+                        {"available", AutomationValue(available)},
+                        {"reason", available ? AutomationValue(nullptr) : AutomationValue(reason)}});
+                };
+                return AutomationObject{
+                    {"process", domain_status(stats._process._working_set_bytes.has_value(), stats._process._unavailable_reason)},
+                    {"allocator", domain_status(stats._allocator._available, "Allocator telemetry unavailable")},
+                    {"allocator_detailed", domain_status(stats._allocator._detailed_tracking_available, stats._allocator._detailed_unavailable_reason)},
+                    {"dxgi", domain_status(stats._dxgi._available, stats._dxgi._unavailable_reason)},
+                    {"pools", domain_status(include_gpu && stats._gpu_summary._available, stats._gpu_summary._unavailable_reason)},
+                    {"cpu_assets", domain_status(stats._cpu_assets._available, stats._cpu_assets._unavailable_reason)},
+                    {"gpu_summary", domain_status(stats._gpu_summary._available, stats._gpu_summary._unavailable_reason)}};
+            }
+
+            AutomationObject BuildMemoryStatsPayload(const EngineMemoryStatsSnapshot &stats, bool include_gpu)
+            {
+                AutomationArray pools;
+                pools.reserve(stats._pools.size());
+                for (const auto &p : stats._pools)
+                    pools.emplace_back(AutomationValue(BuildPoolObject(p)));
+
+                AutomationArray markers;
+                markers.reserve(stats._recent_markers.size());
+                for (const auto &m : stats._recent_markers)
+                {
+                    markers.emplace_back(AutomationValue(AutomationObject{
+                        {"sequence", AutomationValue(m._sequence)},
+                        {"frame", AutomationValue(m._frame)},
+                        {"time_sec", AutomationValue(m._time_sec)},
+                        {"category", AutomationValue(m._category)},
+                        {"detail", AutomationValue(m._detail)}}));
+                }
+
+                AutomationObject dxgi{
+                    {"available", AutomationValue(stats._dxgi._available)},
+                    {"reason", stats._dxgi._available ? AutomationValue(nullptr) : AutomationValue(stats._dxgi._unavailable_reason)},
+                    {"adapter_name", AutomationValue(stats._dxgi._adapter_name)},
+                    {"adapter_luid_low", AutomationValue(stats._dxgi._adapter_luid_low)},
+                    {"adapter_luid_high", AutomationValue(static_cast<i64>(stats._dxgi._adapter_luid_high))},
+                    {"node_index", AutomationValue(stats._dxgi._node_index)},
+                    {"local_budget_bytes", stats._dxgi._available ? AutomationValue(stats._dxgi._local_budget_bytes) : AutomationValue(nullptr)},
+                    {"local_current_usage_bytes", stats._dxgi._available ? AutomationValue(stats._dxgi._local_current_usage_bytes) : AutomationValue(nullptr)},
+                    {"local_available_for_reservation_bytes", stats._dxgi._available ? AutomationValue(stats._dxgi._local_available_for_reservation_bytes) : AutomationValue(nullptr)},
+                    {"local_current_reservation_bytes", stats._dxgi._available ? AutomationValue(stats._dxgi._local_current_reservation_bytes) : AutomationValue(nullptr)},
+                    {"non_local_budget_bytes", stats._dxgi._available ? AutomationValue(stats._dxgi._non_local_budget_bytes) : AutomationValue(nullptr)},
+                    {"non_local_current_usage_bytes", stats._dxgi._available ? AutomationValue(stats._dxgi._non_local_current_usage_bytes) : AutomationValue(nullptr)}};
+
+                AutomationObject allocator_obj{
+                    {"available", AutomationValue(stats._allocator._available)},
+                    {"detailed_tracking_available", AutomationValue(stats._allocator._detailed_tracking_available)},
+                    {"detailed_unavailable_reason", stats._allocator._detailed_tracking_available ? AutomationValue(nullptr) : AutomationValue(stats._allocator._detailed_unavailable_reason)},
+                    {"requested_bytes", OptU64ToAutomation(stats._allocator._requested_bytes, "Unavailable")},
+                    {"reserved_bytes", OptU64ToAutomation(stats._allocator._reserved_bytes, "Unavailable")},
+                    {"peak_requested_bytes", OptU64ToAutomation(stats._allocator._peak_requested_bytes, "Unavailable")},
+                    {"peak_reserved_bytes", OptU64ToAutomation(stats._allocator._peak_reserved_bytes, "Unavailable")},
+                    {"active_allocation_count", OptU64ToAutomation(stats._allocator._active_allocation_count, stats._allocator._detailed_unavailable_reason)},
+                    {"total_allocation_count", OptU64ToAutomation(stats._allocator._total_allocation_count, "Unavailable")},
+                    {"total_free_count", OptU64ToAutomation(stats._allocator._total_free_count, "Unavailable")},
+                    {"page_count", OptU64ToAutomation(stats._allocator._page_count, "Unavailable")},
+                    {"cached_empty_page_count", OptU64ToAutomation(stats._allocator._cached_empty_page_count, "Unavailable")},
+                    {"system_allocation_count", OptU64ToAutomation(stats._allocator._system_allocation_count, "Unavailable")},
+                    {"system_reserved_bytes", OptU64ToAutomation(stats._allocator._system_reserved_bytes, "Unavailable")},
+                    {"saved_snapshot_count", AutomationValue(stats._allocator._saved_snapshot_count)},
+                    {"saved_snapshot_capacity", AutomationValue(stats._allocator._saved_snapshot_capacity)}};
+
+                AutomationObject cpu_assets{
+                    {"available", AutomationValue(stats._cpu_assets._available)},
+                    {"reason", stats._cpu_assets._available ? AutomationValue(nullptr) : AutomationValue(stats._cpu_assets._unavailable_reason)},
+                    {"asset_count", AutomationValue(stats._cpu_assets._asset_count)},
+                    {"sub_asset_count", AutomationValue(stats._cpu_assets._sub_asset_count)},
+                    {"mesh_count", AutomationValue(stats._cpu_assets._mesh_count)},
+                    {"mesh_cpu_bytes", AutomationValue(stats._cpu_assets._mesh_cpu_bytes)},
+                    {"mesh_cpu_capacity_bytes", AutomationValue(stats._cpu_assets._mesh_cpu_capacity_bytes)},
+                    {"texture_count", AutomationValue(stats._cpu_assets._texture_count)},
+                    {"texture_cpu_bytes", AutomationValue(stats._cpu_assets._texture_cpu_bytes)},
+                    {"shader_count", AutomationValue(stats._cpu_assets._shader_count)},
+                    {"material_count", AutomationValue(stats._cpu_assets._material_count)},
+                    {"runtime_cooked_payload_count", AutomationValue(stats._cpu_assets._runtime_cooked_payload_count)},
+                    {"total_tracked_cpu_bytes", AutomationValue(stats._cpu_assets._total_tracked_cpu_bytes)},
+                    {"total_tracked_cpu_capacity_bytes", AutomationValue(stats._cpu_assets._total_tracked_cpu_capacity_bytes)},
+                    {"coverage_note", AutomationValue(stats._cpu_assets._coverage_note)}};
+
+                const auto &svc = MemoryDebugService::Get();
+                AutomationObject freshness{
+                    {"mode", AutomationValue("on_demand_read_only")},
+                    {"live_on_call", AutomationValue(true)},
+                    {"sample_frame", AutomationValue(stats._frame)},
+                    {"sample_time_sec", AutomationValue(stats._time_sec)},
+                    {"service_refresh_interval_sec", AutomationValue(static_cast<f64>(svc.RefreshInterval()))},
+                    {"service_paused", AutomationValue(svc.IsPaused())},
+                    {"detailed_tracking_enabled", AutomationValue(svc.IsTrackLeaksEnabled())}};
+
+                return AutomationObject{
+                    {"frame", AutomationValue(stats._frame)},
+                    {"time_sec", AutomationValue(stats._time_sec)},
+                    {"build_config", AutomationValue(stats._build_config)},
+                    {"freshness", AutomationValue(std::move(freshness))},
+                    {"scope", AutomationValue(include_gpu ? "process_allocator_dxgi_pools_cpu_assets_gpu_summary" : "process_allocator_cpu_assets")},
+                    {"availability", AutomationValue(BuildAvailabilitySummary(stats, include_gpu))},
+                    {"process", AutomationValue(AutomationObject{
+                        {"working_set_bytes", OptU64ToAutomation(stats._process._working_set_bytes, stats._process._unavailable_reason)},
+                        {"private_usage_bytes", OptU64ToAutomation(stats._process._private_usage_bytes, stats._process._unavailable_reason)},
+                        {"peak_working_set_bytes", OptU64ToAutomation(stats._process._peak_working_set_bytes, stats._process._unavailable_reason)}})},
+                    {"allocator", AutomationValue(std::move(allocator_obj))},
+                    {"dxgi", AutomationValue(std::move(dxgi))},
+                    {"pools", AutomationValue(std::move(pools))},
+                    {"cpu_assets", AutomationValue(std::move(cpu_assets))},
+                    {"gpu_summary", AutomationValue(AutomationObject{
+                        {"available", AutomationValue(stats._gpu_summary._available)},
+                        {"reason", stats._gpu_summary._available ? AutomationValue(nullptr) : AutomationValue(stats._gpu_summary._unavailable_reason)},
+                        {"alive_count", AutomationValue(stats._gpu_summary._alive_count)},
+                        {"retiring_count", AutomationValue(stats._gpu_summary._retiring_count)},
+                        {"pending_add_count", AutomationValue(stats._gpu_summary._pending_add_count)},
+                        {"total_count", AutomationValue(stats._gpu_summary._total_count)}})},
+                    {"recent_markers", AutomationValue(std::move(markers))}};
+            }
+
+            AutomationResult HandleMemoryStatsRequest(EditorAutomationContext &, const AutomationObject &arguments)
+            {
+                bool include_gpu = true;
+                if (auto it = arguments.find("include_gpu"); it != arguments.end() && it->second.IsBool())
+                    include_gpu = it->second.AsBool();
+                const auto stats = MemoryDebugService::Get().CaptureEngineStats(include_gpu);
+                return AutomationResult::Ok(AutomationValue(BuildMemoryStatsPayload(stats, include_gpu)));
+            }
+        }// namespace
 
         void RegisterEditorAutomationMethods(EditorAutomationRegistry &registry, ViewCaptureService *view_capture)
         {
@@ -517,6 +814,326 @@ namespace Ailu
                             {"plugin_id", AutomationValue(plugin_id)},
                             {"loaded", AutomationValue(manager->IsLoaded(plugin_id))},
                             {"loaded_count", AutomationValue(manager->LoadedPluginCount())}}));
+                    });
+            }
+
+            {
+                AutomationMethodDesc desc;
+                desc._name = "memory.stats";
+                desc._description = "Read bounded O(1) engine memory telemetry across process, allocator, DXGI, pools, CPU assets, and GPU summary with freshness and availability.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("include_gpu", "Include GPU DXGI/pool/registry telemetry (default true).", EAutomationValueType::kBool, false);
+                registry.Register("memory.stats", std::move(desc), HandleMemoryStatsRequest);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "memory.status";
+                desc._description = "Read bounded O(1) engine memory status summary (alias of memory.stats with freshness, scope, and availability).";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("include_gpu", "Include GPU DXGI/pool/registry telemetry (default true).", EAutomationValueType::kBool, false);
+                registry.Register("memory.status", std::move(desc), HandleMemoryStatsRequest);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "memory.snapshot";
+                desc._description = "Capture a bounded read-only engine memory DTO snapshot at the main-thread safe point and return snapshot_id for consistent inventory pagination.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("include_gpu", "Include GPU DXGI/pool/registry telemetry and inventory (default true).", EAutomationValueType::kBool, false);
+                desc._input_schema.AddParam("ttl_sec", "Snapshot cache TTL in seconds [1, 600] (default 120).", EAutomationValueType::kFloat, false)
+                    .SetRange(1.0, 600.0);
+                registry.Register("memory.snapshot", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        bool include_gpu = true;
+                        f64 ttl_sec = kMemoryTelemetrySnapshotDefaultTtlSec;
+                        if (auto it = arguments.find("include_gpu"); it != arguments.end() && it->second.IsBool())
+                            include_gpu = it->second.AsBool();
+                        if (auto it = arguments.find("ttl_sec"); it != arguments.end())
+                            ttl_sec = it->second.AsFloat(kMemoryTelemetrySnapshotDefaultTtlSec);
+
+                        const auto &svc = MemoryDebugService::Get();
+                        const EngineTelemetrySnapshotRecord record = svc.CreateTelemetrySnapshot(include_gpu, ttl_sec);
+                        AutomationObject out = BuildMemoryStatsPayload(record._inventory._stats, include_gpu);
+                        out.emplace("snapshot_id", AutomationValue(record._snapshot_id));
+                        out.emplace("sequence", AutomationValue(record._sequence));
+                        out.emplace("ttl_sec", AutomationValue(record._ttl_sec));
+                        out.emplace("expires_in_sec", AutomationValue(record._expires_in_sec));
+                        out.emplace("cache_count", AutomationValue(svc.TelemetrySnapshotCacheCount()));
+                        out.emplace("cache_capacity", AutomationValue(kMemoryTelemetrySnapshotCacheCapacity));
+                        out.emplace("sampling_interval", AutomationValue(AutomationObject{
+                            {"start_frame", AutomationValue(record._start_frame)},
+                            {"end_frame", AutomationValue(record._end_frame)},
+                            {"start_time_sec", AutomationValue(record._start_time_sec)},
+                            {"end_time_sec", AutomationValue(record._end_time_sec)}}));
+                        out.emplace("inventory_counts", AutomationValue(AutomationObject{
+                            {"gpu_resources", AutomationValue(static_cast<u64>(record._inventory._gpu_resources.size()))},
+                            {"pools", AutomationValue(static_cast<u64>(record._inventory._stats._pools.size()))},
+                            {"cpu_assets", AutomationValue(record._inventory._stats._cpu_assets._asset_count)}}));
+                        return AutomationResult::Ok(AutomationValue(std::move(out)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "memory.inventory";
+                desc._description = "Read bounded, snapshot-consistent memory inventory filtered by domain/owner/type or export JSON into the controlled diagnostic artifact directory.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("snapshot_id", "Snapshot ID returned by memory.snapshot or page 0 of memory.inventory (required when offset > 0).", EAutomationValueType::kString, false);
+                auto &domain_param = desc._input_schema.AddParam("domain", "Inventory domain filter: all, gpu_resource, pool, or cpu_asset (default gpu_resource).", EAutomationValueType::kString, false);
+                domain_param._enum_values = {"all", "gpu_resource", "pool", "cpu_asset"};
+                desc._input_schema.AddParam("owner", "Optional case-insensitive owner substring filter (owner_tag / pool name).", EAutomationValueType::kString, false);
+                desc._input_schema.AddParam("type", "Optional case-insensitive resource kind or pool domain filter.", EAutomationValueType::kString, false);
+                desc._input_schema.AddParam("max_entries", "Finite page limit ([1, 1024] inline, [1, 8192] for controlled file export; default 256).", EAutomationValueType::kInteger, false)
+                    .SetRange(1.0, static_cast<f64>(kMemoryInventoryMaxExportLimit));
+                desc._input_schema.AddParam("offset", "Pagination offset (default 0; requires snapshot_id when > 0).", EAutomationValueType::kInteger, false)
+                    .SetRange(0.0, 1000000.0);
+                desc._input_schema.AddParam("include_retiring", "Include fence-retiring GPU resources (default true).", EAutomationValueType::kBool, false);
+                desc._input_schema.AddParam("output_path", "Optional .json path restricted inside the controlled MemoryDiagnostics artifact directory (no traversal or overwrite).", EAutomationValueType::kString, false);
+                registry.Register("memory.inventory", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        String snapshot_id;
+                        String domain = "gpu_resource";
+                        String owner_filter;
+                        String type_filter;
+                        u32 max_entries = kMemoryInventoryDefaultLimit;
+                        u32 offset = 0u;
+                        bool include_retiring = true;
+                        String output_path;
+
+                        if (auto it = arguments.find("snapshot_id"); it != arguments.end() && it->second.IsString())
+                            snapshot_id = it->second.AsString();
+                        if (auto it = arguments.find("domain"); it != arguments.end() && it->second.IsString())
+                            domain = it->second.AsString();
+                        if (auto it = arguments.find("owner"); it != arguments.end() && it->second.IsString())
+                            owner_filter = it->second.AsString();
+                        if (auto it = arguments.find("type"); it != arguments.end() && it->second.IsString())
+                            type_filter = it->second.AsString();
+                        if (auto it = arguments.find("offset"); it != arguments.end() && it->second.IsInt())
+                            offset = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
+                        if (auto it = arguments.find("include_retiring"); it != arguments.end() && it->second.IsBool())
+                            include_retiring = it->second.AsBool();
+                        if (auto it = arguments.find("output_path"); it != arguments.end() && it->second.IsString())
+                            output_path = it->second.AsString();
+
+                        const bool is_export = !output_path.empty();
+                        if (auto it = arguments.find("max_entries"); it != arguments.end() && it->second.IsInt())
+                        {
+                            const i64 raw_limit = it->second.AsInt();
+                            const u32 upper = is_export ? kMemoryInventoryMaxExportLimit : kMemoryInventoryMaxPageLimit;
+                            if (raw_limit <= 0 || raw_limit > static_cast<i64>(upper))
+                            {
+                                return AutomationResult::Fail(
+                                    AutomationErrors::kInvalidArgument,
+                                    std::format("max_entries must be within [1, {}]", upper));
+                            }
+                            max_entries = static_cast<u32>(raw_limit);
+                        }
+                        else if (is_export)
+                        {
+                            max_entries = 4096u;
+                        }
+
+                        if (offset > 0u && snapshot_id.empty())
+                        {
+                            return AutomationResult::Fail(
+                                AutomationErrors::kInvalidArgument,
+                                "snapshot_id is required when offset > 0 to avoid cross-sample pagination drift");
+                        }
+
+                        std::filesystem::path artifact_root;
+                        std::filesystem::path resolved_dest;
+                        if (is_export)
+                        {
+                            String path_error;
+                            if (!ResolveControlledMemoryArtifactPath(output_path, artifact_root, resolved_dest, path_error))
+                                return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(path_error));
+                        }
+
+                        const auto &svc = MemoryDebugService::Get();
+                        EngineTelemetrySnapshotRecord record;
+                        if (!snapshot_id.empty())
+                        {
+                            String err_code;
+                            String err_msg;
+                            if (!svc.QueryTelemetrySnapshot(snapshot_id, record, err_code, err_msg))
+                            {
+                                const char *mapped_code = err_code == "snapshot_expired"
+                                    ? AutomationErrors::kTimeout
+                                    : AutomationErrors::kCaptureNotFound;
+                                AutomationError err = AutomationError::Make(mapped_code, std::move(err_msg));
+                                err._details.emplace("snapshot_id", AutomationValue(snapshot_id));
+                                err._details.emplace("reason", AutomationValue(err_code));
+                                return AutomationResult::Fail(std::move(err));
+                            }
+                        }
+                        else
+                        {
+                            record = svc.CreateTelemetrySnapshot(true);
+                        }
+
+                        const String owner_lower = ToLowerAscii(owner_filter);
+                        const String type_lower = ToLowerAscii(type_filter);
+
+                        Vector<const GpuResourceInventoryEntry *> filtered_gpu;
+                        if (domain == "gpu_resource" || domain == "all")
+                        {
+                            filtered_gpu.reserve(record._inventory._gpu_resources.size());
+                            for (const auto &e : record._inventory._gpu_resources)
+                            {
+                                if (!include_retiring && e._state == EGpuResourceLifecycleState::kRetiring)
+                                    continue;
+                                if (!owner_lower.empty() && !ContainsCaseInsensitive(e._owner_tag, owner_lower) &&
+                                    !ContainsCaseInsensitive(e._name, owner_lower))
+                                    continue;
+                                if (!type_lower.empty() && ToLowerAscii(GpuInventoryKindToCString(e._kind)) != type_lower)
+                                    continue;
+                                filtered_gpu.push_back(&e);
+                            }
+                        }
+
+                        Vector<const MemoryPoolStats *> filtered_pools;
+                        if (domain == "pool" || domain == "all")
+                        {
+                            filtered_pools.reserve(record._inventory._stats._pools.size());
+                            for (const auto &p : record._inventory._stats._pools)
+                            {
+                                if (!owner_lower.empty() && !ContainsCaseInsensitive(p._name, owner_lower) &&
+                                    !ContainsCaseInsensitive(p._backing_group, owner_lower))
+                                    continue;
+                                if (!type_lower.empty() && ToLowerAscii(MemoryPoolDomainToCString(p._domain)) != type_lower)
+                                    continue;
+                                filtered_pools.push_back(&p);
+                            }
+                        }
+
+                        AutomationArray gpu_entries;
+                        AutomationArray pool_entries;
+                        u64 total_matching = 0u;
+                        u64 returned_count = 0u;
+                        bool has_more = false;
+                        u64 next_offset = 0u;
+
+                        if (domain == "gpu_resource" || domain == "all")
+                        {
+                            const u64 gpu_total = static_cast<u64>(filtered_gpu.size());
+                            const u64 start = std::min<u64>(offset, gpu_total);
+                            const u64 end = std::min<u64>(start + max_entries, gpu_total);
+                            gpu_entries.reserve(static_cast<size_t>(end - start));
+                            for (u64 i = start; i < end; ++i)
+                                gpu_entries.emplace_back(AutomationValue(BuildGpuResourceObject(*filtered_gpu[i])));
+                            if (domain == "gpu_resource")
+                            {
+                                total_matching = gpu_total;
+                                returned_count = end - start;
+                                has_more = end < gpu_total;
+                                next_offset = end;
+                            }
+                        }
+                        if (domain == "pool" || domain == "all")
+                        {
+                            const u64 pool_total = static_cast<u64>(filtered_pools.size());
+                            const u64 start = domain == "pool" ? std::min<u64>(offset, pool_total) : 0u;
+                            const u64 end = domain == "pool" ? std::min<u64>(start + max_entries, pool_total) : pool_total;
+                            pool_entries.reserve(static_cast<size_t>(end - start));
+                            for (u64 i = start; i < end; ++i)
+                                pool_entries.emplace_back(AutomationValue(BuildPoolObject(*filtered_pools[i])));
+                            if (domain == "pool")
+                            {
+                                total_matching = pool_total;
+                                returned_count = end - start;
+                                has_more = end < pool_total;
+                                next_offset = end;
+                            }
+                        }
+                        if (domain == "all")
+                        {
+                            total_matching = static_cast<u64>(filtered_gpu.size());
+                            returned_count = static_cast<u64>(gpu_entries.size());
+                            has_more = (offset + returned_count) < total_matching;
+                            next_offset = offset + returned_count;
+                        }
+                        else if (domain == "cpu_asset")
+                        {
+                            total_matching = record._inventory._stats._cpu_assets._available ? 1u : 0u;
+                            returned_count = offset == 0u ? total_matching : 0u;
+                            has_more = false;
+                            next_offset = returned_count;
+                        }
+
+                        const auto &gs = record._inventory._stats._gpu_summary;
+                        AutomationObject summary{
+                            {"available", AutomationValue(gs._available)},
+                            {"alive_count", AutomationValue(gs._alive_count)},
+                            {"retiring_count", AutomationValue(gs._retiring_count)},
+                            {"pending_add_count", AutomationValue(gs._pending_add_count)},
+                            {"total_count", AutomationValue(gs._total_count)},
+                            {"returned_count", AutomationValue(static_cast<u64>(gpu_entries.size()))},
+                            {"total_logical_bytes", AutomationValue(gs._total_logical_bytes)},
+                            {"unique_native_backing_bytes", AutomationValue(gs._unique_native_backing_bytes)},
+                            {"truncated", AutomationValue(has_more || gs._truncated)}};
+
+                        AutomationObject pagination{
+                            {"snapshot_id", AutomationValue(record._snapshot_id)},
+                            {"expires_in_sec", AutomationValue(record._expires_in_sec)},
+                            {"domain", AutomationValue(domain)},
+                            {"offset", AutomationValue(offset)},
+                            {"max_entries", AutomationValue(max_entries)},
+                            {"total_matching_count", AutomationValue(total_matching)},
+                            {"returned_count", AutomationValue(returned_count)},
+                            {"has_more", AutomationValue(has_more)},
+                            {"next_offset", has_more ? AutomationValue(next_offset) : AutomationValue(nullptr)}};
+
+                        AutomationObject payload{
+                            {"snapshot_id", AutomationValue(record._snapshot_id)},
+                            {"expires_in_sec", AutomationValue(record._expires_in_sec)},
+                            {"frame", AutomationValue(record._inventory._stats._frame)},
+                            {"time_sec", AutomationValue(record._inventory._stats._time_sec)},
+                            {"build_config", AutomationValue(record._inventory._stats._build_config)},
+                            {"domain", AutomationValue(domain)},
+                            {"summary", AutomationValue(summary)},
+                            {"pagination", AutomationValue(pagination)},
+                            {"gpu_resources", AutomationValue(std::move(gpu_entries))}};
+                        if (domain == "pool" || domain == "all")
+                            payload.emplace("pools", AutomationValue(std::move(pool_entries)));
+                        if (domain == "cpu_asset" || domain == "all")
+                        {
+                            const auto &ca = record._inventory._stats._cpu_assets;
+                            payload.emplace("cpu_assets", AutomationValue(AutomationObject{
+                                {"available", AutomationValue(ca._available)},
+                                {"asset_count", AutomationValue(ca._asset_count)},
+                                {"sub_asset_count", AutomationValue(ca._sub_asset_count)},
+                                {"mesh_count", AutomationValue(ca._mesh_count)},
+                                {"mesh_cpu_bytes", AutomationValue(ca._mesh_cpu_bytes)},
+                                {"texture_count", AutomationValue(ca._texture_count)},
+                                {"texture_cpu_bytes", AutomationValue(ca._texture_cpu_bytes)},
+                                {"total_tracked_cpu_bytes", AutomationValue(ca._total_tracked_cpu_bytes)},
+                                {"coverage_note", AutomationValue(ca._coverage_note)}}));
+                        }
+
+                        if (is_export)
+                        {
+                            std::error_code ec;
+                            if (resolved_dest.has_parent_path())
+                                std::filesystem::create_directories(resolved_dest.parent_path(), ec);
+                            std::ofstream file(resolved_dest, std::ios::binary | std::ios::trunc);
+                            if (!file.is_open())
+                                return AutomationResult::Fail(AutomationErrors::kCommandFailed, "Failed to open controlled memory inventory output_path");
+                            const String serialized = AutomationJson::Write(AutomationValue(payload));
+                            file.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
+                            file.flush();
+                            const bool write_ok = file.good();
+                            file.close();
+                            if (!write_ok)
+                                return AutomationResult::Fail(AutomationErrors::kCommandFailed, "Failed while writing memory inventory JSON");
+                            return AutomationResult::Ok(AutomationValue(AutomationObject{
+                                {"exported", AutomationValue(true)},
+                                {"snapshot_id", AutomationValue(record._snapshot_id)},
+                                {"output_path", AutomationValue(resolved_dest.string())},
+                                {"artifact_root", AutomationValue(artifact_root.string())},
+                                {"pagination", AutomationValue(std::move(pagination))},
+                                {"summary", AutomationValue(std::move(summary))}}));
+                        }
+                        return AutomationResult::Ok(AutomationValue(std::move(payload)));
                     });
             }
 

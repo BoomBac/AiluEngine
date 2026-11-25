@@ -79,6 +79,7 @@ namespace Ailu
                 kCpuAssetDatabase,
                 kCpuSceneDocuments,
                 kCpuGpuAccessRejected,
+                kMemoryAutomationTelemetry,
                 kOffscreenFrameSingle,
                 kOffscreenFrameBoundary,
                 kOffscreenFrameStress,

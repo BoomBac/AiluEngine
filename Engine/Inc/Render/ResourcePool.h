@@ -192,6 +192,39 @@ namespace Ailu::Render
         auto begin() { return _pool.begin(); }
         auto end() { return _pool.end(); }
         u32 Size() const { return static_cast<u32>(_pool.size()); }
+
+        struct PoolStats
+        {
+            u64 _total_count = 0u;
+            u64 _in_use_count = 0u;
+            u64 _available_count = 0u;
+            u64 _in_use_bytes = 0u;
+            u64 _available_bytes = 0u;
+        };
+
+        PoolStats CaptureStats() const
+        {
+            PoolStats stats;
+            for (const auto &entry : _pool)
+            {
+                const auto &handle = entry.second;
+                if (handle._res == nullptr)
+                    continue;
+                const u64 bytes = handle._res->GetSize();
+                ++stats._total_count;
+                if (handle._is_available)
+                {
+                    ++stats._available_count;
+                    stats._available_bytes += bytes;
+                }
+                else
+                {
+                    ++stats._in_use_count;
+                    stats._in_use_bytes += bytes;
+                }
+            }
+            return stats;
+        }
     private:
         static constexpr u64 MaxSleepFrames = 500;
     private:

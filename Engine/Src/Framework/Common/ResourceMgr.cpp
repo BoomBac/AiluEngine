@@ -1,4 +1,5 @@
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
 
 #include "BuildPipeline/PackageManifest.h"
@@ -3105,5 +3106,116 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		{
 			f();
 		}
+	}
+
+	void ResourceMgr::CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats)
+	{
+		out_stats = CpuAssetPayloadStats{};
+		out_stats._available = true;
+		out_stats._coverage_note = "Known CPU asset containers under ResourceMgr only (Mesh vectors/BVH, Texture pixel staging, RuntimeCookedPayloads); does not cover general C++/STL allocations or force disk reads.";
+		Vector<Ref<Object>> snapshot_objects;
+		{
+			std::lock_guard<std::mutex> lock(_asset_db_mutex);
+			out_stats._asset_count = static_cast<u64>(_asset_db.size());
+			out_stats._sub_asset_count = static_cast<u64>(_sub_assets.size());
+			out_stats._runtime_cooked_payload_count = static_cast<u64>(_runtime_cooked_payloads.size());
+			snapshot_objects.reserve(_global_resources.size() + _sub_assets.size());
+			for (const auto &[path, obj] : _global_resources)
+			{
+				if (obj != nullptr)
+					snapshot_objects.push_back(obj);
+			}
+			for (const auto &[guid, obj] : _sub_assets)
+			{
+				if (obj != nullptr)
+					snapshot_objects.push_back(obj);
+			}
+		}
+
+		// Deduplicate shared Ref<Object> pointers across _global_resources and _sub_assets without keeping locks or holding persistent refs.
+		std::sort(snapshot_objects.begin(), snapshot_objects.end(), [](const Ref<Object> &a, const Ref<Object> &b) { return a.get() < b.get(); });
+		snapshot_objects.erase(std::unique(snapshot_objects.begin(), snapshot_objects.end(),
+										   [](const Ref<Object> &a, const Ref<Object> &b) { return a.get() == b.get(); }),
+							   snapshot_objects.end());
+
+		for (const auto &obj : snapshot_objects)
+		{
+			if (const auto *mesh = dynamic_cast<const Render::Mesh *>(obj.get()))
+			{
+				++out_stats._mesh_count;
+				u64 used_bytes = 0u;
+				u64 cap_bytes = 0u;
+				auto add_vec = [&](const auto &vec, u64 elem_size)
+				{
+					used_bytes += static_cast<u64>(vec.size()) * elem_size;
+					cap_bytes += static_cast<u64>(vec.capacity()) * elem_size;
+				};
+				const auto verts = mesh->GetVertices();
+				const auto norms = mesh->GetNormals();
+				const auto tangs = mesh->GetTangents();
+				const auto cols = mesh->GetColors();
+				used_bytes += static_cast<u64>(verts.size()) * sizeof(Vector3f);
+				cap_bytes += static_cast<u64>(verts.size()) * sizeof(Vector3f);
+				used_bytes += static_cast<u64>(norms.size()) * sizeof(Vector3f);
+				cap_bytes += static_cast<u64>(norms.size()) * sizeof(Vector3f);
+				used_bytes += static_cast<u64>(tangs.size()) * sizeof(Vector4f);
+				cap_bytes += static_cast<u64>(tangs.size()) * sizeof(Vector4f);
+				used_bytes += static_cast<u64>(cols.size()) * sizeof(Color);
+				cap_bytes += static_cast<u64>(cols.size()) * sizeof(Color);
+				for (u8 uv_ch = 0u; uv_ch < Render::Mesh::kMaxUVChannels; ++uv_ch)
+				{
+					const auto uvs = mesh->GetUVs(uv_ch);
+					used_bytes += static_cast<u64>(uvs.size()) * sizeof(Vector2f);
+					cap_bytes += static_cast<u64>(uvs.size()) * sizeof(Vector2f);
+				}
+				for (u16 sub = 0u; sub < mesh->SubmeshCount(); ++sub)
+				{
+					const auto indices = mesh->GetIndices(sub);
+					used_bytes += static_cast<u64>(indices.size()) * sizeof(u32);
+					cap_bytes += static_cast<u64>(indices.size()) * sizeof(u32);
+				}
+				const auto bounds = mesh->BoundBox();
+				add_vec(bounds, sizeof(AABB));
+				const auto tri_bounds = mesh->GetTriangleBounds();
+				used_bytes += static_cast<u64>(tri_bounds.size()) * sizeof(AABB);
+				cap_bytes += static_cast<u64>(tri_bounds.size()) * sizeof(AABB);
+				const auto bvh = mesh->GetBVHNodes();
+				used_bytes += static_cast<u64>(bvh.size()) * sizeof(BVHNode);
+				cap_bytes += static_cast<u64>(bvh.size()) * sizeof(BVHNode);
+				out_stats._mesh_cpu_bytes += used_bytes;
+				out_stats._mesh_cpu_capacity_bytes += cap_bytes;
+			}
+			else if (const auto *tex = dynamic_cast<const Render::Texture *>(obj.get()))
+			{
+				++out_stats._texture_count;
+				const auto phys = tex->GetPhysicalTextureDesc();
+				if (phys._extent._width > 0u && phys._extent._height > 0u)
+				{
+					u64 tex_bytes = 0u;
+					for (u16 mip = 0u; mip < tex->MipmapLevel(); ++mip)
+					{
+						if (!tex->IsValidMipmap(mip))
+							continue;
+						const u32 mw = std::max<u32>(1u, phys._extent._width >> mip);
+						const u32 mh = std::max<u32>(1u, phys._extent._height >> mip);
+						const u32 md = phys._dimension == RHI::ETextureDimension::k3D ? std::max<u32>(1u, phys._extent._depth >> mip) : 1u;
+						RHI::FormatFootprint fp{};
+						if (RHI::CalculateFormatFootprint(phys._format, mw, mh, md, fp) == RHI::EFormatStatus::kSuccess)
+							tex_bytes += fp._total_bytes * std::max<u32>(1u, phys._array_layers);
+					}
+					out_stats._texture_cpu_bytes += tex_bytes;
+				}
+			}
+			else if (dynamic_cast<const Render::Shader *>(obj.get()) != nullptr || dynamic_cast<const Render::ComputeShader *>(obj.get()) != nullptr)
+			{
+				++out_stats._shader_count;
+			}
+			else if (dynamic_cast<const Render::Material *>(obj.get()) != nullptr)
+			{
+				++out_stats._material_count;
+			}
+		}
+		out_stats._total_tracked_cpu_bytes = out_stats._mesh_cpu_bytes + out_stats._texture_cpu_bytes;
+		out_stats._total_tracked_cpu_capacity_bytes = out_stats._mesh_cpu_capacity_bytes + out_stats._texture_cpu_bytes;
 	}
 }// namespace Ailu

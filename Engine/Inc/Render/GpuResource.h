@@ -16,6 +16,11 @@
 #include <atomic>
 #include <type_traits>
 #include "generated/GpuResource.gen.h"
+namespace Ailu
+{
+    struct GpuResourceInventoryEntry;
+    struct GpuResourceInventorySummary;
+}
 namespace Ailu::Render
 {
     inline constexpr u32 kInvalidGpuHandleIndex = UINT32_MAX;
@@ -132,9 +137,15 @@ namespace Ailu::Render
         void Sync(u64 completed_fence);
         GpuResourcePendingStats GetPendingStats() const;
         GpuResourceSyncStats GetSyncStats() const;
+        void CaptureQuickSummary(GpuResourceInventorySummary &out_summary) const;
+        void CaptureInventory(GpuResourceInventorySummary &out_summary, Vector<GpuResourceInventoryEntry> &out_entries,
+                              u32 max_entries = 512u, u32 offset = 0u, bool include_retiring = true) const;
         void Clear();
 
     private:
+        mutable std::mutex _slot_snapshot_mutex;
+        std::atomic<u64> _alive_slot_count{0u};
+        std::atomic<u64> _retiring_slot_count{0u};
 #if defined(_DEBUG)
         std::atomic<bool> _is_syncing{false};
         std::atomic<u64> _sync_count{0u};
@@ -258,6 +269,13 @@ namespace Ailu::Render
         }
         EGpuResType GetResourceType() const {return _res_type;}
         bool IsReady();
+        u64 CreateFrame() const { return _create_frame; }
+        u64 LastUsedFrame() const { return _last_used_frame.load(std::memory_order_relaxed); }
+        void TouchUsageFrame(u64 frame)
+        {
+            if (_last_used_frame.load(std::memory_order_relaxed) != frame)
+                _last_used_frame.store(frame, std::memory_order_relaxed);
+        }
     public:
         //GpuResUsageTrack _usage_track;
     protected:
@@ -267,6 +285,8 @@ namespace Ailu::Render
         inline static u64 s_total_mem_size = 0u;
         u64 _mem_size = 0u;
         u64 _created_fence = ~u64(0);
+        u64 _create_frame = 0u;
+        std::atomic<u64> _last_used_frame{0u};
         GpuResourceHandle _handle;
         // 必须显式初始化：未初始化时 GetResourceType() 会返回调试填充值，
         // 依赖资源类型分派的逻辑（例如常量缓冲绑定）会随之走错分支。

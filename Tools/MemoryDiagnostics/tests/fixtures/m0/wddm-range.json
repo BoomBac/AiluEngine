@@ -1,0 +1,10 @@
+{
+  "region_id": "VAD1",
+  "event_id": 1,
+  "api": "CreateAllocation.return",
+  "paired": true,
+  "owner_module": "nvwgf2umx",
+  "owner": "ShadowSystem",
+  "byte_length": 100663296,
+  "working_set_bytes": 0
+}

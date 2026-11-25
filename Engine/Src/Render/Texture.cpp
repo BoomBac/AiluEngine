@@ -1,4 +1,5 @@
 #include "Render/Texture.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/LegacyTexture.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Application.h"
@@ -1253,6 +1254,40 @@ namespace Ailu::Render
     {
         std::lock_guard lock(_mutex);
         _persistent_rts.erase(rt_id);
+    }
+
+    void RenderTexturePool::CapturePoolStats(MemoryPoolStats &out) const
+    {
+        std::lock_guard lock(_mutex);
+        out = MemoryPoolStats{};
+        out._name = "RenderTexturePool";
+        out._domain = EMemoryPoolDomain::kGpuRenderTargetPool;
+        const u64 completed_fence = g_pGfxContext != nullptr ? g_pGfxContext->GetFenceValueGPU() : 0u;
+        out._completed_fence_value = completed_fence;
+        for (const auto &kv : _pool)
+        {
+            const RTInfo &info = kv.second;
+            const u64 bytes = info._rt != nullptr ? info._rt->GetSize() : 0u;
+            ++out._total_count;
+            out._capacity_bytes += bytes;
+            if (!info._is_available)
+            {
+                ++out._in_use_count;
+                out._used_bytes += bytes;
+            }
+            else if (info._pending_fence || (info._fence_value > completed_fence))
+            {
+                ++out._pending_fence_count;
+                out._retired_bytes += bytes;
+                out._fence_pending = true;
+                out._pending_fence_value = std::max(out._pending_fence_value, info._fence_value);
+            }
+            else
+            {
+                ++out._cached_count;
+            }
+        }
+        out._notes = std::format("persistent_rt_count={}", _persistent_rts.size());
     }
 #pragma endregion
     //----------------------------------------------------------RenderTexturePool---------------------------------------------------------------------

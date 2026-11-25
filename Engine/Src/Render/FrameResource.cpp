@@ -5,6 +5,7 @@
 #include "Inc/Render/FrameResource.h"
 #include "Inc/Render/GraphicsContext.h"
 #include "Inc/Render/FrameAllocator.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
 #include "RHI/DX12/UploadBuffer.h"
@@ -391,6 +392,158 @@ namespace Ailu::Render
     {
         _texture_pool.ReleaseUnused();
         _buffer_pool.ReleaseUnused();
+    }
+
+    void FrameResourceManager::CapturePoolStats(Vector<MemoryPoolStats> &out) const
+    {
+        const u64 completed_fence = GraphicsContext::Get().GetFenceValueGPU();
+        const u64 cpu_fence = GraphicsContext::Get().GetFenceValueCPU();
+        (void) cpu_fence;
+
+        for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
+        {
+            const u64 slot_fence = _frame_slot_fence_values[slot];
+            const bool slot_fence_pending = (slot != _active_slot) && (slot_fence > completed_fence);
+            if (_frame_allocators[slot] != nullptr)
+            {
+                u64 page_count = 0u;
+                u64 used_bytes = 0u;
+                u64 capacity_bytes = 0u;
+                u64 last_frame = 0u;
+                _frame_allocators[slot]->CaptureStats(page_count, used_bytes, capacity_bytes, last_frame);
+                MemoryPoolStats pool;
+                pool._name = std::format("FrameAllocator.Slot{}", slot);
+                pool._domain = EMemoryPoolDomain::kCpuFrameAllocator;
+                pool._slot_index = slot;
+                pool._in_use_count = (slot == _active_slot) ? page_count : 0u;
+                pool._pending_fence_count = slot_fence_pending ? page_count : 0u;
+                pool._cached_count = (!slot_fence_pending && slot != _active_slot) ? page_count : 0u;
+                pool._total_count = page_count;
+                pool._used_bytes = used_bytes;
+                pool._capacity_bytes = capacity_bytes;
+                pool._pending_fence_value = slot_fence;
+                pool._completed_fence_value = completed_fence;
+                pool._fence_pending = slot_fence_pending;
+                pool._notes = std::format("last_frame={}; active_slot={}", last_frame, slot == _active_slot);
+                out.push_back(std::move(pool));
+            }
+        }
+
+        {
+            std::lock_guard lock(_frame_upload_mutex);
+            for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
+            {
+                const u64 slot_fence = _frame_slot_fence_values[slot];
+                const bool slot_fence_pending = (slot != _active_slot) && (slot_fence > completed_fence);
+                if (_frame_upload_buffers[slot] == nullptr)
+                    continue;
+                const auto *upload_buf = static_cast<const RHI::DX12::UploadBuffer *>(_frame_upload_buffers[slot].get());
+                const auto stats = upload_buf->CaptureStats();
+                const String group = std::format("FrameUploadBuffer.Slot{}", slot);
+
+                MemoryPoolStats page_pool;
+                page_pool._name = std::format("{}.PagePool", group);
+                page_pool._domain = EMemoryPoolDomain::kGpuUpload;
+                page_pool._slot_index = slot;
+                page_pool._in_use_count = stats._in_use_page_count;
+                page_pool._pending_fence_count = slot_fence_pending ? stats._in_use_page_count : 0u;
+                page_pool._cached_count = stats._available_page_count;
+                page_pool._total_count = stats._page_pool_count;
+                page_pool._used_bytes = stats._page_pool_used_bytes;
+                page_pool._capacity_bytes = stats._page_pool_capacity_bytes;
+                page_pool._pending_fence_value = slot_fence;
+                page_pool._completed_fence_value = completed_fence;
+                page_pool._fence_pending = slot_fence_pending;
+                page_pool._backing_group = group;
+                page_pool._notes = "Unique backing across PagePool (AvailablePages share same Page objects)";
+                out.push_back(std::move(page_pool));
+
+                if (stats._large_page_count > 0u || stats._retire_page_count > 0u)
+                {
+                    MemoryPoolStats large_pool;
+                    large_pool._name = std::format("{}.LargeAndRetirePages", group);
+                    large_pool._domain = EMemoryPoolDomain::kGpuUpload;
+                    large_pool._slot_index = slot;
+                    large_pool._in_use_count = stats._large_page_count;
+                    large_pool._pending_fence_count = stats._retire_page_count;
+                    large_pool._total_count = stats._large_page_count + stats._retire_page_count;
+                    large_pool._used_bytes = stats._large_page_used_bytes;
+                    large_pool._capacity_bytes = stats._large_page_capacity_bytes + stats._retire_page_bytes;
+                    large_pool._retired_bytes = stats._retire_page_bytes;
+                    large_pool._pending_fence_value = slot_fence;
+                    large_pool._completed_fence_value = completed_fence;
+                    large_pool._fence_pending = stats._retire_page_count > 0u || slot_fence_pending;
+                    large_pool._backing_group = std::format("{}.LargePages", group);
+                    out.push_back(std::move(large_pool));
+                }
+            }
+        }
+
+        {
+            const auto tex_stats = _texture_pool.CaptureStats();
+            u64 pending_retired_tex = 0u;
+            u64 pending_retired_tex_bytes = 0u;
+            u64 max_tex_fence = 0u;
+            for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
+            {
+                pending_retired_tex += static_cast<u64>(_retired_texture_frees[slot].size());
+                if (!_retired_texture_frees[slot].empty())
+                    max_tex_fence = std::max(max_tex_fence, _frame_slot_fence_values[slot]);
+                for (const auto &h : _retired_texture_frees[slot])
+                {
+                    if (h._res != nullptr)
+                        pending_retired_tex_bytes += h._res->GetSize();
+                }
+            }
+            MemoryPoolStats pool;
+            pool._name = "FrameResource.TexturePool";
+            pool._domain = EMemoryPoolDomain::kGpuTransientPool;
+            pool._slot_index = _active_slot;
+            pool._total_count = tex_stats._total_count;
+            pool._pending_fence_count = pending_retired_tex;
+            pool._cached_count = tex_stats._available_count;
+            pool._in_use_count = tex_stats._in_use_count > pending_retired_tex ? (tex_stats._in_use_count - pending_retired_tex) : 0u;
+            pool._used_bytes = tex_stats._in_use_bytes > pending_retired_tex_bytes ? (tex_stats._in_use_bytes - pending_retired_tex_bytes) : 0u;
+            pool._retired_bytes = pending_retired_tex_bytes;
+            pool._capacity_bytes = tex_stats._in_use_bytes + tex_stats._available_bytes;
+            pool._pending_fence_value = max_tex_fence;
+            pool._completed_fence_value = completed_fence;
+            pool._fence_pending = pending_retired_tex > 0u && max_tex_fence > completed_fence;
+            out.push_back(std::move(pool));
+        }
+
+        {
+            const auto buf_stats = _buffer_pool.CaptureStats();
+            u64 pending_retired_buf = 0u;
+            u64 pending_retired_buf_bytes = 0u;
+            u64 max_buf_fence = 0u;
+            for (u32 slot = 0u; slot < kFrameResourceSlotCount; ++slot)
+            {
+                pending_retired_buf += static_cast<u64>(_retired_buffer_frees[slot].size());
+                if (!_retired_buffer_frees[slot].empty())
+                    max_buf_fence = std::max(max_buf_fence, _frame_slot_fence_values[slot]);
+                for (const auto &h : _retired_buffer_frees[slot])
+                {
+                    if (h._res != nullptr)
+                        pending_retired_buf_bytes += h._res->GetSize();
+                }
+            }
+            MemoryPoolStats pool;
+            pool._name = "FrameResource.BufferPool";
+            pool._domain = EMemoryPoolDomain::kGpuTransientPool;
+            pool._slot_index = _active_slot;
+            pool._total_count = buf_stats._total_count;
+            pool._pending_fence_count = pending_retired_buf;
+            pool._cached_count = buf_stats._available_count;
+            pool._in_use_count = buf_stats._in_use_count > pending_retired_buf ? (buf_stats._in_use_count - pending_retired_buf) : 0u;
+            pool._used_bytes = buf_stats._in_use_bytes > pending_retired_buf_bytes ? (buf_stats._in_use_bytes - pending_retired_buf_bytes) : 0u;
+            pool._retired_bytes = pending_retired_buf_bytes;
+            pool._capacity_bytes = buf_stats._in_use_bytes + buf_stats._available_bytes;
+            pool._pending_fence_value = max_buf_fence;
+            pool._completed_fence_value = completed_fence;
+            pool._fence_pending = pending_retired_buf > 0u && max_buf_fence > completed_fence;
+            out.push_back(std::move(pool));
+        }
     }
 #pragma endregion
 

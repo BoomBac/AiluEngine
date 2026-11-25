@@ -236,6 +236,15 @@ def Main(argv=None):
         from E2eBenchmark import RunE2e
         fixture_case = ReadJson(kRepo / "Test/E2eBenchmarkCases.json")["cases"][case["fixture_case"]]
         return RunE2e(options, dict(fixture_case, **{key: value for key, value in case.items() if key not in fixture_case}))[0]
+    if case["adapter"] == "memory":
+        from MemoryBenchmark import RunMemoryBenchmark
+        mem_case = ReadJson(kRepo / case.get("cases_file", "Test/MemoryBenchmarkCases.json"))["cases"][options.case]
+        options.vmmap = getattr(options, "vmmap", None)
+        options.baseline_dir = getattr(options, "baseline_dir", None)
+        options.save_baseline = getattr(options, "save_baseline", False)
+        options.cycles = getattr(options, "cycles", None)
+        options.duration_sec = getattr(options, "duration_sec", None)
+        return RunMemoryBenchmark(options, dict(mem_case, id=options.case))[0]
     if case["adapter"] in ("gpu", "gpu-suite"):
         from GpuBenchmark import RunGpu, RunGpuSuite
         if options.sample_frames > 10000: raise ValueError("GPU collector limited to10000 samples")

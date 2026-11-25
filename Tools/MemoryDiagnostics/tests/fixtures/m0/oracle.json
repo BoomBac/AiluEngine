@@ -1,0 +1,13 @@
+{
+  "baseline_total_bytes": {
+    "commit": 2609356800,
+    "private": 2205245440,
+    "working_set": 1424084992
+  },
+  "write_combine_bytes": 902811648,
+  "private_rw_bytes": 23560192,
+  "private_rw_queue_bytes": 16883712,
+  "heap_requested_bytes": 256,
+  "heap_overhead_bytes": 48,
+  "shadow_write_combine_bytes": 100663296
+}
