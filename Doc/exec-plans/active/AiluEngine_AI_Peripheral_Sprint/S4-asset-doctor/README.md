@@ -64,11 +64,13 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 | M0 | [只读扫描与 schema](m0-scan.md) | NOT_STARTED |
 | M1 | [诊断与引用图](m1-rules.md) | NOT_STARTED |
 | M2 | [磁盘与缓存分析](m2-size.md) | NOT_STARTED |
-| M3 | [CLI 与 Editor 入口](m3-presentation.md) | NOT_STARTED |
+| M3 | [CLI 与 Editor 入口](m3-presentation.md) | PASS standalone |
+| M4 | [新增原生 Dock 与生命周期](m4-native-panel.md) | see progress |
+| M5 | [原生输入与双主题验收](m5-panel-acceptance.md) | see progress |
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries
 
-唯一进度入口：[progress.md](progress.md)。初始 M0，所有阶段尚未执行。
+唯一进度入口：[progress.md](progress.md)。M0–M4 已通过相应独立 Gate；M5 原生面板验证保留项目切换/无项目宿主的公共入口阻塞，不能标整体完成。
 
 ## Validation
 
@@ -80,8 +82,10 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Outcomes
 
-尚未执行。结束时填写可用功能、未完成项、测试范围、回滚说明和维护者指南。
+已交付离线 CLI 与真实反射 Dock 面板；原生扫描、取消、诊断/依赖、导航/报告和双主题多尺寸检查见 progress/M5。M5 项目生命周期阻塞及正式菜单集成仍开放。
 
 ## Resume Protocol
 
 阅读根 AGENTS、全局协议、本 README、progress、当前 M 文件及对应源码。仅当前 M Gate PASS 后再加载下一阶段。
+
+2026-11-25 follow-up: 用户明确要求实现原生 Asset Doctor Dock；以 M4/M5 扩展，覆盖此前可选面板范围。S2 GPU preview已取消，不在本任务。公共菜单仅使用协调者批准的临时单行patch进行私有验收，正式注册待集成。
