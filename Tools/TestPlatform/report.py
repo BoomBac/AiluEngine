@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import html
 import json
+import os
 from pathlib import Path
 import sys
 from urllib.parse import quote
@@ -70,6 +71,40 @@ def Compare(before_file, after_file):
                 interpretation='Status and wall-duration observations only; no performance, golden-image or significance verdict')
 
 
+def OpenExclusive(file):
+    """Reserve a report output without following an existing final-component link; the returned stream owns the handle."""
+    if os.name == 'nt':
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        # GENERIC_WRITE, no sharing, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT.
+        handle = kernel.CreateFileW(str(file), 0x40000000, 0, None, 1, 0x00200080, None)
+        if handle == ctypes.c_void_p(-1).value:
+            error = ctypes.get_last_error()
+            if error in (80, 183):
+                raise FileExistsError(error, 'Report output already exists', str(file))
+            raise ctypes.WinError(error)
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+        except BaseException:
+            kernel.CloseHandle(handle)
+            raise
+        # open_osfhandle transferred ownership; only the descriptor/stream may close the handle now.
+    else:
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o666)
+    try:
+        return os.fdopen(fd, 'w', encoding='utf-8', newline='\n')
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def Generate(run_file, comparison=None):
     run_file = Path(run_file).resolve()
     summary = Summarize(run_file)
@@ -78,7 +113,7 @@ def Generate(run_file, comparison=None):
     destination = run_file.parent
     summary_file = destination / 'summary.json'
     html_file = destination / 'report.html'
-    if summary_file.exists() or html_file.exists():
+    if any(file.exists() or file.is_symlink() for file in (summary_file, html_file)):
         raise FileExistsError('Report already exists; preserve previous evidence')
     esc = lambda value: html.escape('unavailable' if value is None else str(value), quote=True)
     rows = []
@@ -105,8 +140,11 @@ def Generate(run_file, comparison=None):
            esc(json.dumps(summary['machine'], indent=2)) + '</pre><table><tr><th>Case</th><th>Status</th><th>Native exit</th>' + \
            '<th>Seconds</th><th>Diagnosis</th><th>Evidence</th></tr>' + ''.join(rows) + '</table>' + compare_html + \
            '<p>Native oracles remain authoritative. Missing evidence and unexecuted cases never establish acceptance.</p></html>'
-    summary_file.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    html_file.write_text(page, encoding='utf-8')
+    # Exclusive creation prevents races and refuses dangling symlinks without following them.
+    # Reserve both outputs before writing; a failed second reservation leaves an empty first file as evidence.
+    with OpenExclusive(summary_file) as summary_stream, OpenExclusive(html_file) as html_stream:
+        summary_stream.write(json.dumps(summary, indent=2, ensure_ascii=False) + '\n')
+        html_stream.write(page)
     return dict(summary=str(summary_file), html=str(html_file), counts=summary['counts'])
 
 

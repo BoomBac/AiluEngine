@@ -113,3 +113,20 @@ Read task README, global protocol, this progress and current milestone. Use task
 - Final review also made Windows environment allowlist names case-insensitive and avoids launching queued work after cancellation.
   Original report CSS line-wrap syntax failure is retained in unit-capture-final; corrected code passes unit-capture-final-pass (13/13).
   Final native profile evidence is quick-profile-final (4/4 PASS); no failed artifact was overwritten.
+
+### Post-delivery coordination fix — report output ownership and links
+
+- Review found final report paths used exists()+write_text(), which could follow a dangling symlink and overwrite a path won by another writer.
+- First correction using Python open('x') still followed a newly injected dangling link on this Windows/Python 3.14 installation. Real failures
+  are retained under reports/report-exclusive-fix-20261125/unit-capture and unit-capture-pass; no thresholds or fixture assertions were relaxed.
+- Final OpenExclusive uses Windows CreateFileW CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT and no sharing. Existing ordinary files, links and
+  dangling links are refused atomically at final-component creation. POSIX fallback uses O_CREAT|O_EXCL plus O_NOFOLLOW when available (not run here).
+- Ownership: raw HANDLE is closed if CRT descriptor conversion fails. After conversion the descriptor owns the HANDLE; stream construction failure
+  closes that descriptor once. Successful stream owns final close. Both outputs are reserved before content writes; second reservation failure may
+  retain the empty first file as evidence, never overwrite the competing owner or follow a link. Existing reports are never deleted/replaced.
+- New fixtures create actual dangling symlinks for summary.json/report.html, inject file/link after preflight for each output, verify external target
+  remains absent and concurrent file content unchanged, and verify HANDLE→fd/stream failure release by reopening no-share files plus exact fd close.
+- Full suite: 16 tests / 0 failures, including original 13. Durable stdout/stderr/exit: reports/report-exclusive-fix-20261125/windows-capture.
+- Pure Python boundary fix: C++ build N/A per protocol; previous default ALL Engine+Editor build evidence and non-runtime acceptance limits unchanged.
+- Scope remains S1 report implementation/tests/progress/guide only. This fix is a separate follow-up commit after 4a8284f6; no shared module or S4
+  code dependency was introduced, no merge/push performed.

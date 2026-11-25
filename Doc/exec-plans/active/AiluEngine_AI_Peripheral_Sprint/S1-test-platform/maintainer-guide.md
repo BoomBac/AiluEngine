@@ -64,3 +64,8 @@ Real end-to-end quick profile: reports/m3-20261125/quick-profile-final/{results.
 M2 history/report evidence: reports/m2-20261125/native-run-e. First 4 PASS+4 SKIP FAIL is retained at m1-20261125/native-run-a.
 Default ALL build native stdout/exit evidence: reports/coordinator-build-capture-20261125-01. Engine+Editor PASS; Player is excluded from ALL.
 GPU, actual Editor/MCP/native input, Player visual, Release Benchmark, live CI and shared integration are NOT_RUN.
+
+Report output boundary follow-up: Windows final files are reserved with CreateFileW CREATE_NEW|OPEN_REPARSE_POINT and share=0, so dangling links
+and competing writers are refused at creation. Raw HANDLE ownership transfers to CRT fd then text stream; each failure path closes its current owner.
+If reserving the second output fails, the empty first reservation may remain as failure evidence; no competing path is deleted or overwritten.
+Regression evidence: reports/report-exclusive-fix-20261125/windows-capture, 16 tests PASS (original 13 plus links/race/handle ownership).
