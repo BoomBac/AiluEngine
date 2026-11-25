@@ -109,9 +109,102 @@ class ScanAcceptance(unittest.TestCase):
         link = self._project / 'Assets/link'
         import subprocess
         subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(outside)], check=True, capture_output=True)
-        report = self.Scan()
+        try:
+            report = self.Scan()
+        finally:
+            link.rmdir()
         self.assertNotIn('escaped', {item['guid'] for item in report['assets']})
         self.assertIn('UNSAFE_PATH', {item['code'] for item in report['diagnostics']})
+
+
+    def test_malformed_metadata_and_duplicate_local_identity(self):
+        Write(self._project / 'Assets/mesh.alasset', Document('mesh', 'Ailu::Render::Mesh', _embedded_materials=None))
+        Write(self._project / 'Assets/atlas.alasset', Document('atlas', 'Ailu::SpriteAtlas', _sprites=[{'_guid': 'dup'}, {'_guid': 'dup'}]))
+        self.assertTrue({'INVALID_METADATA', 'DUPLICATE_SUBASSET_IDENTITY'} <= {item['code'] for item in self.Scan()['diagnostics']})
+        Write(self._project / 'Assets/mesh.alasset', Document('mesh', 'Ailu::Render::Mesh',
+              _embedded_materials=[{'_local_id': '0', '_slot': 0, '_legacy_slots': None}]))
+        report = self.Scan()
+        self.assertEqual(sum(item['code'] == 'DUPLICATE_SUBASSET_IDENTITY' for item in report['diagnostics']), 1)
+        Write(self._project / 'Assets/atlas.alasset', Document('atlas', 'Ailu::SpriteAtlas', _sprites=42))
+        self.assertIn('INVALID_METADATA', {item['code'] for item in self.Scan()['diagnostics']})
+
+    def test_ancestor_junction_rejected(self):
+        import subprocess
+        link = self._root / 'project-alias'
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(self._project)], check=True, capture_output=True)
+        try:
+            with self.assertRaises(doctor.InputError):
+                doctor.Scan(link / 'Fixture.ailuproject', self._engine)
+        finally:
+            link.rmdir()
+        engine_parent = self._root / 'engine-parent'
+        engine_parent.mkdir()
+        (engine_parent / 'assets').mkdir()
+        engine_link = self._root / 'engine-alias'
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(engine_link), str(engine_parent)], check=True, capture_output=True)
+        try:
+            with self.assertRaises(doctor.InputError):
+                doctor.Scan(self._project_file, engine_link / 'assets')
+        finally:
+            engine_link.rmdir()
+
+    def test_diagnostics_graph_chain_types_owner_and_unused(self):
+        Write(self._project / 'Assets/source.alasset', Document('source'))
+        Write(self._project / 'Assets/shared.alasset', Document('shared', 'Ailu::SpriteAtlas', _sprites=[{'_guid': 'sub'}]))
+        Write(self._project / 'Assets/unused.alasset', Document('unused'))
+        graph = self._root / 'graph.json'
+        def Node(guid, references):
+            return {'guid': guid, 'references': references}
+        def Edge(guid, kind='runtime_required', owner=''):
+            return {'guid': guid, 'ownerGuid': owner, 'kind': kind, 'origin': 'Fixture.' + guid}
+        Write(graph, {'version': 1, 'nodes': [Node('source', [Edge('sub', owner='shared'), Edge('missing', 'optional_runtime')]),
+                                             Node('shared', [Edge('source', 'build_input')])]})
+        dependency = self._root / 'dependency-report.json'
+        Write(dependency, {'version': 1, 'success': False, 'diagnostics': [{'code': 'DYNAMIC_REFERENCE', 'severity': 'warning',
+              'source': 'fixture.lua', 'assetGuid': 'source', 'referenceChain': ['source'], 'message': 'dynamic path'}]})
+        scan = self.Scan(graph)
+        report = doctor.Diagnose(scan, dependency)
+        self.assertEqual(doctor.ReferenceChain(report, 'source', 'shared'), ['source', 'shared'])
+        self.assertIsNone(doctor.ReferenceChain(report, 'source', 'unreachable'))
+        self.assertEqual({edge['kind'] for edges in report['forward'].values() for edge in edges},
+                         {'runtime_required', 'build_input', 'optional_runtime'})
+        self.assertEqual(report['reverse']['shared'][0]['guid'], 'sub')
+        rules = {item['rule_id'] for item in report['diagnostics']}
+        self.assertTrue({'REFERENCE_CYCLE', 'MISSING_REFERENCE', 'BUILD_GRAPH.DYNAMIC_REFERENCE'} <= rules)
+        self.assertTrue(all({'rule_id', 'severity', 'evidence', 'confidence'} <= item.keys() for item in report['diagnostics']))
+        self.assertFalse(report['unused_candidates'][0]['safe_to_delete'])
+        self.assertEqual(scan, self.Scan(graph))
+        self.assertEqual(report, doctor.Diagnose(scan, dependency))
+
+    def test_long_reference_chain_is_iterative(self):
+        graph = self._root / 'deep.json'
+        count = 1500
+        nodes = [{'guid': str(index), 'references': [{'guid': str((index + 1) % count), 'ownerGuid': '',
+                  'kind': 'runtime_required', 'origin': 'next'}]} for index in range(count)]
+        Write(graph, {'version': 1, 'nodes': nodes})
+        report = doctor.Diagnose(self.Scan(graph))
+        self.assertEqual(len(doctor.ReferenceChain(report, '0', str(count - 1))), count)
+        self.assertIn('REFERENCE_CYCLE', {item['rule_id'] for item in report['diagnostics']})
+
+
+    def test_cloud_tags_are_storage_not_path_aliases(self):
+        from types import SimpleNamespace
+        cloud = SimpleNamespace(st_file_attributes=1024, st_reparse_tag=0x9000601a)
+        junction = SimpleNamespace(st_file_attributes=1024, st_reparse_tag=0xa0000003)
+        with patch.object(Path, 'lstat', return_value=cloud):
+            self.assertFalse(doctor.IsLink(self._project))
+        with patch.object(Path, 'lstat', return_value=junction):
+            self.assertTrue(doctor.IsLink(self._project))
+
+    def test_invalid_database_uri_header_and_dependency_metadata(self):
+        asset = Document('document-guid')
+        asset['_header']['_dependencies'] = None
+        Write(self._project / 'Assets/one.alasset', asset)
+        Write(self._project / 'Library/AssetDatabase.json', {'assets': [
+            {'guid': 'database-guid', 'path': 'project://one.alasset', 'type': 'WrongType'},
+            {'guid': 'bad', 'path': 'project://../escape.alasset', 'type': 'Material'}]})
+        report = doctor.Diagnose(self.Scan())
+        self.assertTrue({'INVALID_URI', 'HEADER_MISMATCH', 'INVALID_METADATA'} <= {item['rule_id'] for item in report['diagnostics']})
 
 
 if __name__ == '__main__':

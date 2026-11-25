@@ -23,14 +23,14 @@ Task README; implementation `Tools/AssetDoctor/asset_doctor.py`, acceptance `Tes
 
 ## Current Milestone
 
-M0 PASS; ready for M1.
+M1 PASS; ready for M2.
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | PASS | milestone commit containing this record | `reports/m0-20261125-01/result.json` |
-| M1 | NOT_STARTED | — | — |
+| M0 | PASS | `bd5f2d13` | `reports/m0-20261125-01/result.json` |
+| M1 | PASS | milestone commit containing this record | `reports/m1-20261125-02`, `reports/producer-20261125-02`, `reports/producer-20261125-03` |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
 
@@ -42,9 +42,14 @@ M0 PASS; ready for M1.
 | D002 | 2026-11-25 | Preserve opaque GUID and embedded identity strings | Verified Guid.cpp accepts nonempty strings; UUID-only validation would reject valid embedded materials. |
 | D003 | 2026-11-25 | Engine compilation N/A for standalone Python M0 | No C++/CMake/Engine inputs changed, per parallel protocol section 5. New-baseline full debug build is coordinated separately and is not replaced by old environment evidence. |
 
+| D004 | 2026-11-25 | Diagnose builds partial static indexes; outside-closure candidates always safe_to_delete=false | Existing graph v1 lacks roots, project identity and complete dynamic script closure. |
+| D005 | 2026-11-25 | Allow Cloud reparse tags, reject aliases including ancestors | Same tag mask as existing environment tool, Python lstat st_reparse_tag; real junction regressions retained. |
+
 ## Surprises & Discoveries
 
-Build graph v1 lacks roots and project identity. No root inference or deletion claims; graph coverage is explicitly partial. Native path API and serialized field spellings are consumed without modifying producers.
+Build graph v1 lacks roots and project identity. No root inference or deletion claims; graph coverage is explicitly partial. Native path API and serialized field spellings are consumed without modifying producers. Actual producer smoke uses legacy document suffixes (.almap/.almat/.almesh etc.); scanner also reads AssetDB-registered document paths regardless of suffix.
+
+The first producer native Invoke failed -1073741515 because dependency DLL search paths were absent. S4-owned audited runner supplies only own binary directory, read-only SDK snapshot, own PIX DLL and System32. No shared script changed. Initial Tee-Object did not capture inherited native OS handles; incremental Configure/Build were repeated with redirected outer-process handles and real log files verified. First full build completed but its stdout was only in the tool transcript; retained file logs explicitly cover the actual incremental run.
 
 ## Validation
 
@@ -56,9 +61,14 @@ Build graph v1 lacks roots and project identity. No root inference or deletion c
 
 The fixture checks repeated result equality, pre/post file SHA256, Unicode, opaque and missing/duplicate GUIDs, malformed JSON, permission-error classification, embedded materials/sprite subassets, empty input, path traversal/absolute paths and an actual Windows junction escape. Permission denial is injected at the read seam; junction rejection is a real filesystem check.
 
+| 2026-11-25 | M1 | Suite Invoke Cpu → Run-Acceptance.ps1 | PASS 11/11, includes 1500-node cycle, actual ancestor junctions, malformed arrays, duplicate same-document identity and cloud-tag classification | `reports/m1-20261125-02/acceptance.log` |
+| 2026-11-25 | M1 | Suite Configure + Build build-debug targets AiluBuild/BuildAssetGraphSmoke | PASS (Engine linked); full ALL/Editor/Player NOT_RUN | `reports/producer-20261125-02/{Configure,Build}.{stdout,stderr}.log`, exit-code JSON |
+| 2026-11-25 | M1 | New-baseline BuildAssetGraphSmoke CPU producer, explicit isolated fixture | PASS | `reports/producer-20261125-03/smoke.result.json`, stdout/stderr |
+| 2026-11-25 | M1 | Verify-ProducerGraph.py against actual producer reports | PASS: 21 nodes, 15 references, 2 mapped diagnostics; hash d437482ab28afe1f | `reports/producer-20261125-03/adapter-result.json` |
+
 ## Blockers
 
-None for M0. GPU/Editor/Player, real Cook and integration have not run and are not claimed.
+None for M0/M1. GPU/Editor/Player, real Cook and integration have not run and are not claimed.
 
 ## Known Follow-ups
 
@@ -66,11 +76,11 @@ Graph provenance cannot be verified against a project with the existing export. 
 
 ## Next Step
 
-Read M1 only after M0 commit; implement diagnostic/reference rules against fixed fixtures.
+Read M2 after M1 commit; implement read-only physical disk/cache accounting with unavailable values explicit.
 
 ## Outcomes
 
-M0 delivered deterministic read-only inventory and producer format adapters with source locations and coverage gaps. No shared/core edits.
+M0/M1 deliver read-only inventory, typed forward/reverse edges, iterative cycle detection and shortest chains, evidence-backed rules, producer diagnostic mapping and conservative unused candidates. No shared/core edits.
 
 ## Resume Protocol
 

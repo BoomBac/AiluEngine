@@ -18,3 +18,9 @@ No timestamp is emitted in the inventory, so the same input yields identical ser
 ## Validation
 
 Invoke `Test/AssetDoctor/Run-Acceptance.ps1 -evidence_root <new F:/AiluEngine/TestArtifacts/... directory> -python <existing python.exe>` through the Suite `PeripheralWorkspace.ps1 -action Invoke -resource Cpu` wrapper. It sets only the audited fixture evidence variable and disables bytecode writes. Python 3.10+ is required. No Engine link, GPU, Editor, package installation or CMake registration is required for the standalone reader.
+
+`Diagnose(scan, dependency_report=None)` returns an enriched report without mutating the inventory. Every diagnostic carries `rule_id`, severity, evidence and confidence. References retain producer kind/origin and resolve subasset owners for graph traversal. `ReferenceChain(report, source_guid, target_guid)` returns a deterministic shortest GUID chain or null. Cycles use iterative DFS. Unused entries are only outside the explicitly supplied closure and always `safe_to_delete=false`.
+
+Input-only OneDrive Cloud-family reparse tags are supported using the same `0xffff0fff` mask as the environment tool. Junctions, symlinks and other reparse tags, including in input ancestors, are rejected. No asset producer or core API changed.
+
+The optional `dependency_report` consumes the existing version-1 `dependency-report.json` and retains producer evidence verbatim under `BUILD_GRAPH.<code>`. Actual new-baseline `BuildAssetGraphSmoke` output is checked by `Test/AssetDoctor/Verify-ProducerGraph.py`; it preserves graph hash, all node/reference fields used by the adapter and producer diagnostics.
