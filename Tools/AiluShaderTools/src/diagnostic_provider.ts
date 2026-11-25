@@ -87,9 +87,9 @@ function validateField(field: ShaderMetaField, schema: ShaderMetaSchema, result:
                 field.value_range, vscode.DiagnosticSeverity.Hint));
         }
     } else if (field_info.type === "blend") {
-        const parts = field.value.split(",").map(item => item.trim()).filter(Boolean);
-        if (parts.length !== 2 || parts.some(item => !field_info.values?.includes(item)))
-            result.push(diagnostic("AILU_SHADER_002", "Blend expects two factors separated by a comma.", field.value_range,
+        const parts = field.value.split(",").map(item => item.trim());
+        if ((parts.length !== 2 && parts.length !== 4) || parts.some(item => !field_info.values?.includes(item)))
+            result.push(diagnostic("AILU_SHADER_002", "Blend expects two color factors or four color/alpha factors separated by commas.", field.value_range,
                 vscode.DiagnosticSeverity.Error));
     } else if (field_info.type === "color_mask" && !canonicalValue(field_info, field.value)) {
         result.push(diagnostic("AILU_SHADER_002", `Invalid ColorMask value "${field.value}".`, field.value_range,

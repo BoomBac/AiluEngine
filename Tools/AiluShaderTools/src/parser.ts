@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
 import { findField, ShaderFieldSchema, ShaderMetaSchema } from "./schema";
+import { MaskComments } from "./source_graph";
+import { ParseMetadataField } from "./metadata_source";
 
 export interface ShaderMetaField {
     key: string;
@@ -18,6 +20,7 @@ export interface ShaderPassBlock {
 export interface ShaderFunctionSymbol {
     name: string;
     range: vscode.Range;
+    uri?: vscode.Uri;
 }
 
 export interface ShaderMetaDocument {
@@ -46,32 +49,23 @@ function isMarker(line: string, marker: string): boolean {
 }
 
 function parseField(document: vscode.TextDocument, line_number: number, line: string): ShaderMetaField | undefined {
-    const match = /^(\s*\/\/\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*):(.*)$/.exec(line);
-    if (!match)
-        return undefined;
-    const key_start = match[1].length;
-    const key_end = key_start + match[2].length;
-    const value_start = key_end + match[3].length + 1;
-    return {
-        key: match[2],
-        value: match[4].trim(),
-        line: line_number,
-        key_range: lineRange(line_number, key_start, key_end),
-        value_range: lineRange(line_number, value_start, line.length)
-    };
+    const field = ParseMetadataField(line, line_number);
+    return field ? {key: field.key, value: field.value, line: field.line,
+        key_range: lineRange(line_number, field.key_start, field.key_end), value_range: lineRange(line_number, field.value_start, field.value_end)} : undefined;
 }
 
 function parseSymbols(document: vscode.TextDocument): ShaderFunctionSymbol[] {
     const symbols: ShaderFunctionSymbol[] = [];
+    const lines = MaskComments(Array.from({length: document.lineCount}, (_, line) => document.lineAt(line).text).join("\n")).split("\n");
     const function_pattern = /\b(?:void|float(?:[1-4](?:x[1-4])?)?|half(?:[1-4](?:x[1-4])?)?|double|int(?:[1-4])?|uint(?:[1-4])?|bool(?:[1-4])?|[A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:\:\s*[^\{;]+)?\s*(?=[\{;]|$)/;
     for (let line_number = 0; line_number < document.lineCount; ++line_number) {
-        const line = document.lineAt(line_number).text;
+        const line = lines[line_number];
         if (/^\s*\/\//.test(line) || /^\s*#/.test(line))
             continue;
         const match = function_pattern.exec(line);
         if (!match)
             continue;
-        const start = match.index + match[0].indexOf(match[1]);
+        const start = match.index + match[0].lastIndexOf(match[1], match[0].indexOf("("));
         symbols.push({name: match[1], range: lineRange(line_number, start, start + match[1].length)});
     }
     return symbols;
@@ -140,15 +134,7 @@ export function parseShaderDocument(document: vscode.TextDocument, schema: Shade
             }
             continue;
         }
-        const keyword_match = /^\s*\/\/\s*multi_compile(?:\s+(.*))?$/i.exec(line);
-        const field = keyword_match ? {
-            key: "multi_compile",
-            value: keyword_match[1]?.trim() ?? "",
-            line: line_number,
-            key_range: lineRange(line_number, line.toLowerCase().indexOf("multi_compile"),
-                line.toLowerCase().indexOf("multi_compile") + "multi_compile".length),
-            value_range: lineRange(line_number, keyword_match[1] ? line.indexOf(keyword_match[1]) : line.length, line.length)
-        } : parseField(document, line_number, line);
+        const field = parseField(document, line_number, line);
         if (field && current_pass) {
             current_pass.fields.push(field);
             fields.push(field);
