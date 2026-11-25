@@ -131,16 +131,16 @@ struct RenderPassContext
 
 ## Current Milestone
 
-仅 M2 Accepted 后启动。第一步必须先做字段用途清单，不得直接机械搜索替换。
+M3 USER_RELEASED。用户于 2026-11-24 明确放行并说明后续自行验证；剩余原生验收不再阻塞 M4，但不改记完整验收 PASS。下一执行阶段为 M4，尚未开始实现。
 
 ## Progress
 
-- [ ] 旧 `RenderingData` 字段和调用图清单
-- [ ] SceneFrame/SceneRenderData 只含 Scene 数据
-- [ ] ViewContext/ViewState/GraphResources 拥有关系明确
-- [ ] per-view FeatureFlags → ShaderInterop/HLSL 同步
-- [ ] 所有 Pass/Feature/Graph/Editor 参数一次性切换
-- [ ] 多 Camera/Probe/Scene/Resize 回归与资源生命周期检查
+- [x] 旧 `RenderingData` 字段和调用图清单（`m3-field-audit.md`，逐字段引用与递归 Graph/DDGI/legacy 说明）
+- [x] SceneFrame/SceneRenderData 只含 Scene 数据
+- [x] ViewContext/ViewState/GraphResources 拥有关系明确（逐 View Feature GPU 回归仍有失败，见 progress.md）
+- [x] per-view Environment IBL FeatureFlags → ShaderInterop/HLSL 同步（Scene/View CB 隔离运行检查通过）
+- [x] 所有 Pass/Feature/Graph/Editor 参数一次性切换（无旧类型或兼容 overload；基础编译通过）
+- [x] 多 Camera/Probe/Scene/Resize 自动化回归与资源生命周期检查（原生 Preview/Picking 输入单列待验收）
 
 ## Decision Log
 
@@ -156,14 +156,14 @@ struct RenderPassContext
 
 ## Validation
 
-- [ ] 所有 M1/M2 用例仍通过；编译所有 Engine Features、Editor Picks、Automation、ShaderInterop/HLSL。
-- [ ] 相机 A/B 分辨率交替（例如 1280×720/640×480）连续 10 帧，A/B 的历史、Cull、Exposure 不互串。
-- [ ] A 与 B 使用相反 LayerMask 与不同 Postprocess，切换渲染次序结果一致。
-- [ ] 摄像机与 ReflectionProbe/StaticDiffuseProbe 的提交顺序颠倒时，主相机环境光/IBL FeatureFlags 结果一致。
+- [x] Engine Features、Editor Picks、Automation、Player、ShaderInterop/HLSL 编译通过；M1/M2 已有 LayerMask/Resize/Feature/Graph 用例通过，TAA 夹具已迁移并通过 85 对数值检查。
+- [x] A/B 交替分辨率连续 140 帧，包含双相机 TAA 实际调度 20 帧；历史 Owner、Cull、CB、Graph 资源隔离检查通过。
+- [x] A/B 相反 LayerMask/IBL flags、不同 Postprocess、相反次序的自动化检查通过。
+- [x] Camera/ReflectionProbe/StaticDiffuseProbe 的 CB/flags 隔离通过；实际 12 个 cube face、12 份独立 CameraCB 通过。证据层级为 GPU 运行与常量检查，未声称逐像素 IBL 对比。
 - [ ] Scene 切换、Editor Preview 激活/关闭、Camera 销毁重建后无旧 View 引用与 GPU 资源使用错误。
 - [ ] Graph Debug 各 View 显示其自己的资源名称、尺寸、Pass 和有效相机身份。
-- [ ] 逐字段审计确认旧 `RenderingData` 无活跃定义与老接口；临时/历史资源所有权检查通过，Release/Resize 后无缓存无限增长。
-- [ ] PIX/RenderDoc 或现有 GPU 验证工具无明显 lifetime/resource state 错误；记录命令与结果。
+- [x] 字段审计及旧类型/接口清理通过；独立资源、Resize、销毁及 idle 回收窗口自动化检查通过。
+- [x] 默认完整范围 D3D12 errors=0；raster-only 单 Probe GBV errors=0；RG-CONTRACT 29 checks PASS。保留此前全部 FAIL/中断，未声称全功能 GBV 或硬件 DXR 通过。
 
 ## Known Follow-ups
 
@@ -171,8 +171,15 @@ M4 处理异步 Capture 请求与 Camera Stack 生命周期，因此 M3 只保�
 
 ## Outcomes
 
-待执行；填写字段迁移清单、测试证据与合入 commit 于 `progress.md`。
+历史 checkpoint（本机续做之前）：实现、构建、自动化 GPU/数值及 Editor 显示验证已完成。原生 Picking、Preview 激活/关闭、Graph 控件交互未验收（CUA 系统访问被拒绝）；当时 M3 尚未 Accepted、M4 不得开始。后续状态以本节末尾及 `progress.md` D016 为准。
+
+2026-11-24 本机续做补充：CUA 已可用，并取得 Picking/Preview、Scene 切换、Dark/Light Graph 资源选择与冻结/恢复的原生证据。
+修复 GPU worker 直接调用 Selection 的线程错误，以及 batch 缺少 GPU drain 导致 ImGui 销毁崩溃；
+`Rendering.PickingSceneSwitch` 在 hidden-compat 下通过正常命中、相同实体 handle 跨 Scene 旧结果拒绝、新 Scene 命中及主线程完成检查，最终进程退出码为 0。
+最终 Debug build 通过，Graph 搜索初值已修复。物理 Esc 停止 Computer Use 后没有继续输入；最终 Graph 搜索/清除、独立 View 来源切换及原生收尾仍未验收。
+上述为本机续做时的验收状态；用户随后于 2026-11-24 明确放行 M3，状态更新为 USER_RELEASED，剩余原生验证由用户自行完成。
+本机详细证据与失败复现保留在 `progress.md` 的本机 checkpoint；该授权不补记未运行检查为 PASS。
 
 ## Resume Protocol
 
-仅在 M2 Accepted 后进入本阶段；每次续做先对照字段迁移清单和本文件的“关键边界检查”，修好当前阻塞再继续。
+本阶段已按用户授权 USER_RELEASED，后续执行从 M4 文档恢复。只有用户反馈 M3 验证问题或后续实现直接影响本阶段行为时，再针对相关项回查字段清单、关键边界及已有证据。

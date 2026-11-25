@@ -57,6 +57,10 @@ it before Application/runtime teardown; its embedded PickFeature, PickPass and S
 materials while ResourceMgr, the graphics context and Allocator are still alive. Destroying only the base subobject
 would leave the derived feature's property blocks allocated through allocator shutdown.
 
+`EditorApp::ShutdownEditorServices` stops render-thread work and waits for the GPU before releasing Editor rendering
+owners, including ImGui and asset previews. This boundary also applies to batch mode, which can own ImGui GPU buffers
+without creating an EditorLayer; the wait must not depend on that layer's existence.
+
 The Editor manager scans Engine/Project Plugins roots after base initialization and explicitly loads autoload
 manifests. Each module owns an Engine-side registration scope. Shutdown stops Tick/new registration entry,
 releases host records, calls OnUnload (including worker/job drain), destroys the plugin instance, clears exports

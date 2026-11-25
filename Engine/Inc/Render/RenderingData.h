@@ -54,13 +54,6 @@ namespace Ailu::Render
         Color _ground_color = Color(0.08f, 0.06f, 0.04f, 1.0f);
     };
 
-    enum class EShaderingMode : u8
-    {
-        kShader,
-        kWireFrame,
-        kShaderedWireFrame
-    };
-
     AENUM()
     enum class ERenderLayer : u8
     {
@@ -128,6 +121,36 @@ namespace Ailu::Render
         kStaticDiffuseProbe
     };
 
+enum class ERenderPath : u8
+{
+    kDeferred,
+    kPathTracing,
+    kForward
+};
+
+inline constexpr ERenderPath ResolveRenderPath(ERenderPurpose purpose, bool request_path_tracing,
+                                               bool path_tracing_ready)
+{
+    return purpose == ERenderPurpose::kCamera && request_path_tracing && path_tracing_ready
+               ? ERenderPath::kPathTracing
+               : ERenderPath::kDeferred;
+}
+
+struct ResolvedRenderViewConfig
+{
+    ERenderPath _path = ERenderPath::kDeferred;
+    ERenderPurpose _purpose = ERenderPurpose::kCamera;
+    bool _is_perspective = true;
+    bool _enable_shadows = true;
+    bool _enable_postprocess = true;
+    bool _render_sky = true;
+    bool _is_scene_camera = false;
+    bool _is_cubemap = false;
+    bool _is_lit = true;
+    bool _is_wireframe = false;
+    bool _is_debug_voxel = false;
+};
+
     enum ERenderFeature : u32
     {
         kRenderFeatureStaticDiffuseGi = 1u << 0u,
@@ -172,6 +195,16 @@ namespace Ailu::Render
         return request;
     }
 
+    inline u64 MakeRenderViewId(u64 scene_id, u64 camera_id, ERenderPurpose purpose, u32 face_index = 0u)
+    {
+        u64 view_id = scene_id;
+        const auto combine = [&view_id](u64 value) { view_id ^= value + 0x9e3779b97f4a7c15ull + (view_id << 6u) + (view_id >> 2u); };
+        combine(camera_id);
+        combine(static_cast<u64>(purpose));
+        combine(face_index);
+        return view_id;
+    }
+
     enum class EDirectionalShadowMode : u8
     {
         kNone,
@@ -197,17 +230,12 @@ namespace Ailu::Render
         bool _is_custom_vp = false;
     };
 
-    struct SceneRenderData
-    {
-        const SceneManagement::Scene *_scene = nullptr;
-        const Vector<ScenePrimitive> *_primitives = nullptr;
-        const Vector<PrimitiveData> *_primitive_data = nullptr;
-        const Vector<MaterialData> *_material_data = nullptr;
-    };
-
     struct ViewRenderData
     {
-        const Camera *_camera = nullptr;
+        u64 _camera_runtime_id = 0u;
+        u64 _scene_id = 0u;
+        u64 _view_id = 0u;
+        Matrix4x4f _view_projection{};
         ERenderViewType _view_type = ERenderViewType::kCamera;
         u64 _frame_index = 0u;
         ViewCullInput _input;
@@ -261,16 +289,84 @@ namespace Ailu::Render
     class CommandBuffer;
     class Camera;
 
-    struct RenderingData
+    struct RenderGraphResources
     {
-    public:
-        RenderingData() = default;
-        ConstantBuffer *_p_per_scene_cbuf = nullptr;
-        ConstantBuffer *_p_per_camera_cbuf = nullptr;
+        RDG::RGHandle _raster_area_lights;
+        Vector<RDG::RGHandle> _gbuffers = Vector<RDG::RGHandle>(4u);
+        RDG::RGHandle _surface_primitive;
+        // _color_target 始终是 _CameraColorAttachmentA：场景 Pass 在注册阶段对它 Write，在录制阶段直接绑定它。
+        // 后处理链（Bloom/ToneMapping）的输出写入 _final_color，FinalBlit 使用 _final_color，
+        // 这样 PostprocessStack 不会把 _color_target 改写成另一个资源，导致注册在它之前的 Pass 绑错目标。
+        RDG::RGHandle         _color_target;
+        RDG::RGHandle         _color_tex;
+        RDG::RGHandle         _upscaled_color;
+        RDG::RGHandle         _taa_color;
+        RDG::RGHandle         _taa_history_color; // Jittered accumulation; _taa_color is stable presentation.
+        RDG::RGHandle         _taa_opaque_color;
+        RDG::RGHandle         _taa_reactive;
+        RDG::RGHandle         _pre_exposure_ev;
+        RDG::RGHandle         _previous_pre_exposure_ev;
+        RDG::RGHandle         _final_color;
+        RDG::RGHandle         _final_depth;
+        RDG::RGHandle         _depth_target;
+        RDG::RGHandle         _depth_tex;
+        RDG::RGHandle         _motion_vector_tex;
+        RDG::RGHandle         _hzb;
+        RDG::RGHandle         _main_light_shadow_map;
+        RDG::RGHandle         _addi_shadow_maps;
+        RDG::RGHandle         _point_light_shadow_maps;
+        RDG::RGHandle         _ao_tex;
+        RDG::RGHandle         _volumetric_fog_accum;
+        RDG::RGHandle         _sky_view_lut;
+        RDG::RGHandle         _environment_sky;
+        RDG::RGHandle         _environment_background;
+        RDG::RGHandle         _environment_sh;
+        RDG::RGHandle         _environment_diffuse;
+        RDG::RGHandle         _environment_specular;
+        RDG::RGHandle         _environment_transmittance_lut;
+        RDG::RGHandle         _environment_mult_scatter_lut;
+        DDGILightingData _ddgi_lighting{};
+    };
+
+    struct SceneRenderData
+    {
         GPUBuffer *_scene_primitive_buffer = nullptr;
         GPUBuffer *_material_buffer = nullptr;
         Vector<PrimitiveData> *_primitive_data = nullptr;
         const Vector<ScenePrimitive> *_scene_primitives = nullptr;
+        const SceneManagement::Scene *_scene = nullptr;
+        VoxelGIData _vxgi_data{};
+        const EnvironmentRuntimeData *_environment = nullptr;
+        bool _is_debug_voxel = false;
+        u16 _vxgi_debug_mipmap = 0u;
+        Vector4f _mainlight_world_position{};
+        ConstantBuffer *_base_scene_cbuf = nullptr;
+        const Vector<ScenePrimitive> *_primitives = nullptr;
+        const Vector<MaterialData> *_material_data = nullptr;
+        u64 _frame_index = 0u;
+    };
+
+    class FrameResource;
+    struct RenderFrameContext
+    {
+        u64 _frame_index = 0u;
+        FrameResource *_frame_resource = nullptr;
+    };
+
+    // Camera, cull and shadow borrows remain valid through synchronous Graph recording/execution only.
+    struct RenderViewContext
+    {
+        u64 _view_id = 0u;
+        u64 _source_camera_id = 0u;
+        u64 _request_sequence = 0u;
+        u64 _scene_identity = 0u;
+        u32 _array_slice = 0u;
+        RenderRequest _request{};
+        ResolvedRenderViewConfig _config{};
+        bool _is_cubemap = false;
+        Ref<RenderTexture> _output_texture;
+        ConstantBuffer *_p_per_scene_cbuf = nullptr;
+        ConstantBuffer *_p_per_camera_cbuf = nullptr;
         RTHandle _camera_color_target_handle{};
         RTHandle _camera_depth_target_handle{};
         RTHandle _final_rt_handle{};
@@ -287,61 +383,26 @@ namespace Ailu::Render
           GBuffer1 (RGBA, 4通道) - 存储颜色 (RGB) 和 粗糙度 (A)
           GBuffer2 (RGBA, 4通道) - 存储自发光颜色 (RGB) 和 金属度 (A)
           GBuffer3 (RGBA, 4通道) - 存储选中的 diffuse irradiance (RGB)，A 保留*/
-        Vector<RTHandle> _gbuffers;
-        struct
-        {
-            RDG::RGHandle _raster_area_lights;
-            Vector<RDG::RGHandle> _gbuffers;
-            RDG::RGHandle _surface_primitive;
-            // _color_target 始终是 _CameraColorAttachmentA：场景 Pass 在注册阶段对它 Write，在录制阶段直接绑定它。
-            // 后处理链（Bloom/ToneMapping）的输出写入 _final_color，FinalBlit 使用 _final_color，
-            // 这样 PostprocessStack 不会把 _color_target 改写成另一个资源，导致注册在它之前的 Pass 绑错目标。
-            RDG::RGHandle         _color_target;
-            RDG::RGHandle         _color_tex;
-            RDG::RGHandle         _upscaled_color;
-            RDG::RGHandle         _taa_color;
-            RDG::RGHandle         _taa_history_color; // Jittered accumulation; _taa_color is stable presentation.
-            RDG::RGHandle         _taa_opaque_color;
-            RDG::RGHandle         _taa_reactive;
-            RDG::RGHandle         _pre_exposure_ev;
-            RDG::RGHandle         _previous_pre_exposure_ev;
-            RDG::RGHandle         _final_color;
-            RDG::RGHandle         _final_depth;
-            RDG::RGHandle         _depth_target;
-            RDG::RGHandle         _depth_tex;
-            RDG::RGHandle         _motion_vector_tex;
-            RDG::RGHandle         _hzb;
-            RDG::RGHandle         _main_light_shadow_map;
-            RDG::RGHandle         _addi_shadow_maps;
-            RDG::RGHandle         _point_light_shadow_maps;
-            RDG::RGHandle         _ao_tex;
-            RDG::RGHandle         _volumetric_fog_accum;
-            RDG::RGHandle         _sky_view_lut;
-            RDG::RGHandle         _environment_sky;
-            RDG::RGHandle         _environment_background;
-            RDG::RGHandle         _environment_sh;
-            RDG::RGHandle         _environment_diffuse;
-            RDG::RGHandle         _environment_specular;
-            RDG::RGHandle         _environment_transmittance_lut;
-            RDG::RGHandle         _environment_mult_scatter_lut;
-        } _rg_handles{};
-        CommandBuffer *cmd = nullptr;
+        Vector<RTHandle> _gbuffers = Vector<RTHandle>(4u);
+
         const CullResult *_cull_results = nullptr;
         const ShadowSet *_shadow_set = nullptr;
         bool _render_shadow_maps = false;
-        const SceneManagement::Scene *_scene = nullptr;
         const Camera *_camera = nullptr;
         CameraData _camera_data;
-        VoxelGIData _vxgi_data{};
         PostprocessSettings _postprocess_settings;
-        const EnvironmentRuntimeData *_environment = nullptr;
         EDisplayOutput _display_output = EDisplayOutput::kHdrScRgb;
         f32 _pre_exposure = 1.0f;
-        bool _is_debug_voxel = false;
-        u16 _vxgi_debug_mipmap = 0u;
-        DDGILightingData _ddgi_lighting;
         //temp
-        Vector4f _mainlight_world_position{};
+    };
+
+    struct RenderPassContext
+    {
+        RenderFrameContext _frame{};
+        // Buffers are FrameResource-owned; arrays are SceneRenderPreparation-owned.
+        SceneRenderData _scene_data{};
+        RenderViewContext _view{};
+        RenderGraphResources _rg_handles{};
         // 后处理之后的最终颜色：PostprocessStack 写入 _final_color，未启用后处理时回退到场景颜色 _color_target。
         // 注册顺序在后处理之后的叠加类 Pass（Gizmo / 编辑器 Debug / DDGI Debug 等）必须使用它；
         // 若写入 _color_target(_CameraColorAttachmentA)，该写入发生在 CopyColor 之后，不会进入最终画面。
@@ -361,24 +422,7 @@ namespace Ailu::Render
         {
             return _rg_handles._final_depth.IsValid() ? _rg_handles._final_depth : _rg_handles._depth_target;
         }
-        void Reset()
-        {
-            _postprocess_input = nullptr;
-            _motion_vector_tex_handle = RTHandle{};
-            _rg_handles._taa_color = {};
-            _rg_handles._upscaled_color = {};
-            _rg_handles._final_depth = {};
-            _rg_handles._taa_history_color = {};
-            _rg_handles._taa_opaque_color = {};
-            _rg_handles._taa_reactive = {};
-            _rg_handles._pre_exposure_ev = {};
-            _rg_handles._previous_pre_exposure_ev = {};
-            _ddgi_lighting = {};
-            _rg_handles._volumetric_fog_accum = {};
-            _rg_handles._surface_primitive = {};
-        }
     };
 }// namespace Ailu
-
 
 #endif// !RENDERING_DATA_H__

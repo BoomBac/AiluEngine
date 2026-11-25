@@ -36,16 +36,16 @@ namespace Ailu::Render
             _color_domain_material = MakeRef<Material>(_color_domain_shader.get(), "SuperResolutionColorDomain");
     }
 
-    void StreamlineSrPass::OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data)
+    void StreamlineSrPass::OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data)
     {
         const RDG::RGHandle color = rendering_data._rg_handles._color_tex;
         const RDG::RGHandle depth = rendering_data._rg_handles._depth_tex;
         const RDG::RGHandle motion_vectors = rendering_data._rg_handles._motion_vector_tex;
         const RDG::RGHandle pre_exposure_ev = rendering_data._rg_handles._pre_exposure_ev;
-        if (!color.IsValid() || !depth.IsValid() || !motion_vectors.IsValid() || rendering_data._camera == nullptr)
+        if (!color.IsValid() || !depth.IsValid() || !motion_vectors.IsValid() || rendering_data._view._camera == nullptr)
             return;
 
-        const Camera* camera = rendering_data._camera;
+        const Camera* camera = rendering_data._view._camera;
         const Vector2D<u32> output_size = camera->OutputSize();
         if (output_size.x == 0u || output_size.y == 0u)
             return;
@@ -74,7 +74,7 @@ namespace Ailu::Render
                     *scene_linear_output = builder.Write(scene_linear_input, EResourceUsage::kWriteRTV);
                 },
                 [this, color, pre_exposure_ev, scene_linear_output]
-                (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderingData&)
+                (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderPassContext&)
                 {
                     Texture* source = pass_graph.Resolve<Texture>(color);
                     Texture* exposure = pass_graph.Resolve<Texture>(pre_exposure_ev);
@@ -107,20 +107,22 @@ namespace Ailu::Render
                 *vendor_output_seed = builder.Write(vendor_output, EResourceUsage::kWriteRTV);
             },
             [vendor_input, vendor_output_seed](RDG::RenderGraph& pass_graph, CommandBuffer* cmd,
-                                               const RenderingData&)
+                                               const RenderPassContext&)
             {
                 cmd->Blit(vendor_input, *vendor_output_seed);
             });
 
         const bool use_fsr = camera->IsFsrSRActive();
         const f32 vendor_pre_exposure = normalize_gpu_pre_exposure
-            ? 1.0f : SanitizePreExposure(rendering_data._pre_exposure);
+            ? 1.0f : SanitizePreExposure(rendering_data._view._pre_exposure);
         const ESuperResolutionColorDomain input_domain = normalize_gpu_pre_exposure
             ? ESuperResolutionColorDomain::kSceneLinear
             : ESuperResolutionColorDomain::kPreExposedSceneLinear;
-        const SuperResolutionFrameData frame_data = SuperResolution::Snapshot(
+        SuperResolutionFrameData frame_data = SuperResolution::Snapshot(
             *camera, g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u, vendor_pre_exposure,
             input_domain);
+        frame_data._reset_revision = MakeRenderViewId(rendering_data._view._view_id, frame_data._reset_revision,
+                                                     rendering_data._view._request._purpose);
         auto vendor_output_written = std::make_shared<RDG::RGHandle>();
         graph.AddPass("SuperResolutionEvaluate", RDG::PassDesc(),
             [vendor_input, depth, motion_vectors, vendor_output_seed, vendor_output_written]
@@ -132,7 +134,7 @@ namespace Ailu::Render
                 *vendor_output_written = builder.WriteAfter(*vendor_output_seed, EResourceUsage::kWriteUAV);
             },
             [vendor_input, depth, motion_vectors, vendor_output_written, frame_data, use_fsr]
-            (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderingData&)
+            (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderPassContext&)
             {
                 Texture* color_texture = pass_graph.Resolve<Texture>(vendor_input);
                 Texture* depth_texture = pass_graph.Resolve<Texture>(depth);
@@ -173,7 +175,7 @@ namespace Ailu::Render
                 *output_written = builder.Write(output, EResourceUsage::kWriteRTV);
             },
             [this, vendor_output_written, pre_exposure_ev, output_written, normalize_gpu_pre_exposure]
-            (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderingData&)
+            (RDG::RenderGraph& pass_graph, CommandBuffer* cmd, const RenderPassContext&)
             {
                 Texture* source = pass_graph.Resolve<Texture>(*vendor_output_written);
                 RenderTexture* output_texture = pass_graph.Resolve<RenderTexture>(*output_written);
@@ -203,9 +205,15 @@ namespace Ailu::Render
 
     StreamlineSrFeature::StreamlineSrFeature() : RenderFeature("SuperResolutionFeature") {}
 
-    void StreamlineSrFeature::AddRenderPasses(Renderer& renderer, const RenderingData& rendering_data)
+    bool StreamlineSrFeature::SupportsView(const ResolvedRenderViewConfig &view_config) const
     {
-        if (rendering_data._camera != nullptr && rendering_data._camera->IsTemporalUpscalingActive())
+        return view_config._purpose == ERenderPurpose::kCamera;
+    }
+
+    void StreamlineSrFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                              const ResolvedRenderViewConfig &)
+    {
+        if (rendering_data._view._camera != nullptr && rendering_data._view._camera->IsTemporalUpscalingActive())
             renderer.EnqueuePass(&_pass);
     }
 }

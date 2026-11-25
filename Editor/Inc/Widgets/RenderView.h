@@ -15,6 +15,7 @@ namespace Ailu
         class Mesh;
         class Material;
         class Camera;
+        class Texture;
         class RenderTexture;
         class VolumeTexturePreviewPass;
     }// namespace Render
@@ -49,6 +50,7 @@ namespace Ailu
         protected:
             UI::Canvas *_view_canvas = nullptr;
             UI::Image *_source = nullptr;
+            Ref<Render::Texture> _source_texture;
             bool _use_view_inset = false;
             f32 _view_inset = 0.0f;
             Vector2f _last_synced_size = Vector2f::kZero;
@@ -221,7 +223,7 @@ namespace Ailu
             f32 _slice = 0.0f;                      // [0,1]
             i32 _axis = 2;                          // 0=X,1=Y,2=Z
             i32 _mip = 0;
-            Render::VolumeTexturePreviewPass *_pass;
+            Ref<Render::VolumeTexturePreviewPass> _pass;
             OrbitCameraController _orbit_controller;
         };
     }

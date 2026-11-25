@@ -10,9 +10,15 @@ namespace Ailu::Render
         _sprite_render_pass = MakeScope<SpriteRenderPass>();
     }
 
-    void SpriteRenderFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+    bool SpriteRenderFeature::SupportsView(const ResolvedRenderViewConfig &view_config) const
     {
-        if (!IsActive() || !rendering_data._scene || !rendering_data._camera)
+        return view_config._purpose == ERenderPurpose::kCamera && view_config._path != ERenderPath::kForward;
+    }
+
+    void SpriteRenderFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                              const ResolvedRenderViewConfig &)
+    {
+        if (!IsActive() || !rendering_data._scene_data._scene || !rendering_data._view._camera)
             return;
 
         renderer.EnqueuePass(_sprite_render_pass.get());

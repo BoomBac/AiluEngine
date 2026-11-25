@@ -123,7 +123,7 @@ namespace Ailu
                 }
             }
 
-            u64 BuildPathTracerHistorySignature(const RenderingData &rendering_data, bool enable_mnee,
+            u64 BuildPathTracerHistorySignature(const RenderPassContext &rendering_data, bool enable_mnee,
                                                 bool enable_power_weighted_light_sampling, bool enable_ris,
                                                 bool enable_resampling, bool enable_environment_nee,
                                                 EPathTracerAccumulationMode accumulation_mode)
@@ -135,14 +135,15 @@ namespace Ailu
                 hasher.Add(enable_resampling);
                 hasher.Add(enable_environment_nee);
                 hasher.Add(accumulation_mode);
-                hasher.Add(rendering_data._width);
-                hasher.Add(rendering_data._height);
-                if (rendering_data._p_per_camera_cbuf != nullptr)
-                    hasher.Add(ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf)->_TextureManualMipBias);
+                hasher.Add(rendering_data._view._view_id);
+                hasher.Add(rendering_data._view._width);
+                hasher.Add(rendering_data._view._height);
+                if (rendering_data._view._p_per_camera_cbuf != nullptr)
+                    hasher.Add(ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf)->_TextureManualMipBias);
 
-                if (rendering_data._camera != nullptr)
+                if (rendering_data._view._camera != nullptr)
                 {
-                    const Camera &camera = *rendering_data._camera;
+                    const Camera &camera = *rendering_data._view._camera;
                     hasher.Add(camera.Type());
                     hasher.Add(camera.Aspect());
                     hasher.Add(camera.Near());
@@ -155,9 +156,9 @@ namespace Ailu
                             hasher.Add(projection[row][column]);
                 }
 
-                if (rendering_data._scene != nullptr)
+                if (rendering_data._scene_data._scene != nullptr)
                 {
-                    const auto &scene = *rendering_data._scene;
+                    const auto &scene = *rendering_data._scene_data._scene;
                     hasher.Add(scene.StructureRevision());
                     AddRenderableHistory<ECS::StaticMeshComponent>(hasher, scene);
                     AddRenderableHistory<ECS::CSkeletonMesh>(hasher, scene);
@@ -202,9 +203,9 @@ namespace Ailu
                     }
                 }
 
-                if (rendering_data._environment != nullptr)
+                if (rendering_data._scene_data._environment != nullptr)
                 {
-                    const auto &environment = *rendering_data._environment;
+                    const auto &environment = *rendering_data._scene_data._environment;
                     hasher.AddPointer(environment._source);
                     hasher.Add(environment._source_revision);
                     hasher.Add(environment._intensity);
@@ -216,11 +217,11 @@ namespace Ailu
                     hasher.Add(environment._ground_color);
                 }
 
-                if (rendering_data._primitive_data != nullptr)
+                if (rendering_data._scene_data._primitive_data != nullptr)
                 {
-                    const u64 primitive_count = rendering_data._primitive_data->size();
+                    const u64 primitive_count = rendering_data._scene_data._primitive_data->size();
                     hasher.Add(primitive_count);
-                    for (const PrimitiveData &primitive : *rendering_data._primitive_data)
+                    for (const PrimitiveData &primitive : *rendering_data._scene_data._primitive_data)
                     {
                         for (u32 row = 0u; row < 4u; ++row)
                             for (u32 column = 0u; column < 4u; ++column)
@@ -234,11 +235,11 @@ namespace Ailu
                     }
                 }
 
-                if (rendering_data._scene_primitives != nullptr)
+                if (rendering_data._scene_data._scene_primitives != nullptr)
                 {
-                    const u64 primitive_count = rendering_data._scene_primitives->size();
+                    const u64 primitive_count = rendering_data._scene_data._scene_primitives->size();
                     hasher.Add(primitive_count);
-                    for (const ScenePrimitive &primitive : *rendering_data._scene_primitives)
+                    for (const ScenePrimitive &primitive : *rendering_data._scene_data._scene_primitives)
                     {
                         hasher.Add(primitive._entity_id);
                         hasher.Add(primitive._submesh_index);
@@ -259,9 +260,9 @@ namespace Ailu
             _use_hardware_ray_tracing = GraphicsContext::Get().IsHardwareRayTracingSupported();
         }
 
-        bool RayTraceGI::PrepareForView()
+        bool RayTraceGI::PrepareForView(u64 view_id, u64 frame_index)
         {
-            if (!_gi_pass)
+            if (!_gi_compute_shader)
             {
                 ShaderImportSetting shader_setting;
                 shader_setting._defer_compile = true;
@@ -272,7 +273,6 @@ namespace Ailu
                 if (GraphicsContext::Get().IsHardwareRayTracingSupported())
                     _gi_raytracing_shader = ResourceMgr::Get().LoadAssetRef<RayTracingShader>(
                         "Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset");
-                _gi_pass = MakeScope<GIPass>(_gi_compute_shader, _gi_raytracing_shader);
                 LOG_INFO("RayTraceGI resources initialized on frame {}", GraphicsContext::Get().GetFrameCount());
             }
             if (_gi_raytracing_shader != nullptr)
@@ -304,11 +304,31 @@ namespace Ailu
                 _gi_compute_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
             else
                 _gi_compute_shader->DisableKeyword("PATH_TRACER_OIDN_GUIDES");
-            return _gi_pass->EnsureActiveComputeVariants();
+            std::erase_if(_view_passes, [frame_index](const auto &entry)
+            {
+                return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;
+            });
+            auto &entry = _view_passes[view_id];
+            entry._last_used_frame = frame_index;
+            if (entry._pass == nullptr)
+                entry._pass = MakeScope<GIPass>(_gi_compute_shader, _gi_raytracing_shader);
+            return entry._pass->EnsureActiveComputeVariants();
         }
 
-        void RayTraceGI::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+        bool RayTraceGI::SupportsView(const ResolvedRenderViewConfig &view_config) const
         {
+            return view_config._path == ERenderPath::kPathTracing && view_config._purpose == ERenderPurpose::kCamera;
+        }
+
+        void RayTraceGI::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                         const ResolvedRenderViewConfig &)
+        {
+            const auto view = _view_passes.find(rendering_data._view._view_id);
+            if (view == _view_passes.end())
+                return;
+            auto *gi_pass = view->second._pass.get();
+            if (gi_pass->_denoiser_active_flag->exchange(true) != true)
+                ++gi_pass->_denoiser_activation_revision;
             _gi_compute_shader->SetBool("_show_debug", _is_show_debug);
             _gi_compute_shader->SetBool("_enable_ris", _enable_ris);
             _gi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
@@ -317,25 +337,25 @@ namespace Ailu
                 s_is_debug_collecting = false;
                 _debug_pos = {-1.0f, -1.0f};
             }
-            _gi_pass->_debug_pos = _debug_pos;
-            _gi_pass->_accumulation_mode = _accumulation_mode;
-            _gi_pass->_denoiser = _denoiser;
-            _gi_pass->_denoiser_use_guides = _denoiser_use_guides;
+            gi_pass->_debug_pos = _debug_pos;
+            gi_pass->_accumulation_mode = _accumulation_mode;
+            gi_pass->_denoiser = _denoiser;
+            gi_pass->_denoiser_use_guides = _denoiser_use_guides;
             {
                 std::lock_guard lock(_denoiser_diagnostics_mutex);
-                _denoiser_status = _gi_pass->_denoiser_host.Status();
-                _denoiser_reason = _gi_pass->_denoiser_host.Reason();
-                _denoiser_diagnostics = _gi_pass->_denoiser_host.Diagnostics();
+                _denoiser_status = gi_pass->_denoiser_host.Status();
+                _denoiser_reason = gi_pass->_denoiser_host.Reason();
+                _denoiser_diagnostics = gi_pass->_denoiser_host.Diagnostics();
             }
-            _gi_pass->_denoiser_quality = _denoiser_quality;
-            _gi_pass->_denoiser_sample_interval = _denoiser_sample_interval;
-            _gi_pass->_use_hardware_ray_tracing = _use_hardware_ray_tracing;
-            _gi_pass->_enable_mnee = _enable_mnee;
-            _gi_pass->_use_power_weighted_light_sampling = _use_power_weighted_light_sampling;
-            _gi_pass->_enable_ris = _enable_ris;
-            _gi_pass->_enable_resampling = _enable_resampling;
-            _gi_pass->_enable_environment_nee = _enable_environment_nee;
-            _gi_pass->_debug_temporal_target = _debug_temporal_target;
+            gi_pass->_denoiser_quality = _denoiser_quality;
+            gi_pass->_denoiser_sample_interval = _denoiser_sample_interval;
+            gi_pass->_use_hardware_ray_tracing = _use_hardware_ray_tracing;
+            gi_pass->_enable_mnee = _enable_mnee;
+            gi_pass->_use_power_weighted_light_sampling = _use_power_weighted_light_sampling;
+            gi_pass->_enable_ris = _enable_ris;
+            gi_pass->_enable_resampling = _enable_resampling;
+            gi_pass->_enable_environment_nee = _enable_environment_nee;
+            gi_pass->_debug_temporal_target = _debug_temporal_target;
             _gi_compute_shader->SetInts("_PickPixel", {(i32)_debug_pos.x, (i32)_debug_pos.y});
             if (_debug_pos.x >= 0 && _debug_pos.y >= 0)
             {
@@ -351,13 +371,13 @@ namespace Ailu
             }
             _gi_compute_shader->SetInt("_debug_hit_box_idx", _debug_hit_box);
 
-            if (_gi_pass->CanUseHardwareRayTracing())
+            if (gi_pass->CanUseHardwareRayTracing())
             {
-                _gi_pass->PrepareHardwareRayTracingScene(rendering_data);
+                gi_pass->PrepareHardwareRayTracingScene(rendering_data);
             }
 
-            _gi_pass->_debug_line_mat->SetInt("_debug_hit_box_idx", _debug_hit_box);
-            renderer.EnqueuePass(_gi_pass.get());
+            gi_pass->_debug_line_mat->SetInt("_debug_hit_box_idx", _debug_hit_box);
+            renderer.EnqueuePass(gi_pass);
             ++s_global_frame_counter;
         }
 
@@ -366,15 +386,21 @@ namespace Ailu
             std::lock_guard lock(_denoiser_diagnostics_mutex);
             return _denoiser_status;
         }
-        void RayTraceGI::SetPipelineActive(bool is_active)
+        void RayTraceGI::SetPipelineActive(bool is_active, u64 view_id)
         {
-            if (_gi_pass && _gi_pass->_denoiser_active_flag->exchange(is_active) != is_active)
-                ++_gi_pass->_denoiser_activation_revision;
+            const auto view = _view_passes.find(view_id);
+            if (view != _view_passes.end() && view->second._pass->_denoiser_active_flag->exchange(is_active) != is_active)
+                ++view->second._pass->_denoiser_activation_revision;
         }
         String RayTraceGI::DenoiserReason() const
         {
             std::lock_guard lock(_denoiser_diagnostics_mutex);
             return _denoiser_reason;
+        }
+        u64 RayTraceGI::GetViewDispatchCount(u64 view_id) const
+        {
+            const auto view = _view_passes.find(view_id);
+            return view != _view_passes.end() ? view->second._pass->_primary_dispatch_count : 0u;
         }
         PathTracingDenoiserDiagnostics RayTraceGI::DenoiserDiagnostics() const
         {
@@ -386,13 +412,10 @@ namespace Ailu
 
 #pragma region GIPass
 
-        Ref<ConstantBuffer> g_perCamData;
-        CBufferPerCameraData g_camData;
 
         GIPass::GIPass(const AssetRef<ComputeShader> &cs, const AssetRef<RayTracingShader> &rt_shader) :
             _gi_compute_shader(cs), _gi_raytracing_shader(rt_shader), RenderPass("GIPass")
         {
-            g_perCamData = ConstantBuffer::Create(sizeof(CBufferPerCameraData), "PerCamData");
 
 
             _debug_line_mat = MakeRef<Material>(
@@ -421,8 +444,6 @@ namespace Ailu
             _arg_buffer = GPUBuffer::Create(EGPUBufferTarget::kIndirectArguments, sizeof(DrawArguments), 1u, "RayDebugArgsBuffer");
             DrawArguments draw_arg{0u, 1u, 0, 0u};
             _arg_buffer->SetData((const u8 *) &draw_arg, sizeof(DrawArguments));
-            _gi_compute_shader->SetBuffer("_debug_rays", _debug_buffer.get());
-            _gi_compute_shader->SetBuffer("_debug_ray_indices", &*_debug_index_buffer);
         }
 
         bool GIPass::EnsureActiveComputeVariants()
@@ -446,21 +467,21 @@ namespace Ailu
             return _use_hardware_ray_tracing && g_pGfxContext != nullptr && g_pGfxContext->IsHardwareRayTracingSupported() && _gi_raytracing_shader != nullptr;
         }
 
-        void GIPass::PrepareHardwareRayTracingScene(const RenderingData &rendering_data)
+        void GIPass::PrepareHardwareRayTracingScene(const RenderPassContext &rendering_data)
         {
-            auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            auto *scene = rendering_data._scene_data._scene;
             if (scene == nullptr || _scene_rt_proxy == nullptr)
                 return;
 
-            _scene_rt_proxy->Sync(scene, rendering_data._primitive_data, rendering_data._scene_primitive_buffer,
-                                  rendering_data._scene_primitives);
+            _scene_rt_proxy->Sync(scene, rendering_data._scene_data._primitive_data, rendering_data._scene_data._scene_primitive_buffer,
+                                  rendering_data._scene_data._scene_primitives);
         }
 
-        void GIPass::UpdateRayGenData(const RenderingData &rendering_data)
+        void GIPass::UpdateRayGenData(const RenderPassContext &rendering_data)
         {
             _raygen_cb.viewport = {-1.0f, -1.0f, 1.0f, 1.0f};
             const f32 border = 0.1f;
-            const f32 aspect_ratio = rendering_data._height == 0u ? 1.0f : static_cast<f32>(rendering_data._width) / static_cast<f32>(rendering_data._height);
+            const f32 aspect_ratio = rendering_data._view._height == 0u ? 1.0f : static_cast<f32>(rendering_data._view._width) / static_cast<f32>(rendering_data._view._height);
             _raygen_cb.stencil = {
                 -1.0f + border,
                 -1.0f + border * aspect_ratio,
@@ -469,18 +490,16 @@ namespace Ailu
             _raygen_data->SetData(reinterpret_cast<const u8 *>(&_raygen_cb), sizeof(RayGenConstantBuffer));
         }
 
-        void GIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+        void GIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
         {
-            static Matrix4x4f s_prev_view_proj = Matrix4x4f::Identity();
-            static u32 s_frame_counter = 0u;
-            const auto &camera = *rendering_data._camera;
+            const auto &camera = *rendering_data._view._camera;
             const auto &cur_vp_mat = camera.GetViewProjNoJitter();
             bool is_camera_dirty = false;
             for (u32 i = 0; i < 4; i++)
             {
                 for (u32 j = 0; j < 4; j++)
                 {
-                    if (!NearbyEqual(s_prev_view_proj[i][j], cur_vp_mat[i][j],1e-4f))
+                    if (!NearbyEqual(_previous_view_proj[i][j], cur_vp_mat[i][j],1e-4f))
                     {
                         is_camera_dirty = true;
                         break;
@@ -498,11 +517,11 @@ namespace Ailu
                                                                            _use_power_weighted_light_sampling,
                                                                            _enable_ris, _enable_resampling,
                                                                            _enable_environment_nee, _accumulation_mode);
-            const Vector3f camera_position = rendering_data._camera->Position();
-            const Vector3f camera_forward = rendering_data._camera->Forward();
-            const Vector3f camera_up = rendering_data._camera->Up();
+            const Vector3f camera_position = rendering_data._view._camera->Position();
+            const Vector3f camera_forward = rendering_data._view._camera->Forward();
+            const Vector3f camera_up = rendering_data._view._camera->Up();
             // Small camera motion remains reprojected by stage 2; only a discontinuous camera cut resets all pixels.
-            const bool camera_changed = _has_previous_camera && _previous_camera != rendering_data._camera;
+            const bool camera_changed = _has_previous_camera && _previous_view_id != rendering_data._view._view_id;
             const bool explicit_reset = _has_previous_camera &&
                 _previous_camera_reset_revision != camera.GetTemporalHistoryResetRevision();
             const bool camera_cut = _has_previous_camera &&
@@ -523,10 +542,10 @@ namespace Ailu
             {
                 _gi_compute_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
                 if (_gi_raytracing_shader) _gi_raytracing_shader->EnableKeyword("PATH_TRACER_OIDN_GUIDES");
-                if (!_guide_albedo || _guide_albedo->Width() != rendering_data._width ||
-                    _guide_albedo->Height() != rendering_data._height)
+                if (!_guide_albedo || _guide_albedo->Width() != rendering_data._view._width ||
+                    _guide_albedo->Height() != rendering_data._view._height)
                 {
-                    TextureDesc desc(rendering_data._width, rendering_data._height, ERenderTargetFormat::kRGBAFloat);
+                    TextureDesc desc(rendering_data._view._width, rendering_data._view._height, ERenderTargetFormat::kRGBAFloat);
                     desc._is_random_access = true;
                     desc._is_linear = true;
                     _guide_albedo = RenderTexture::Create(desc, "PathTrace FirstHit Albedo");
@@ -573,27 +592,27 @@ namespace Ailu
                                              current_uv_jitter.x, current_uv_jitter.y);
             if (is_camera_dirty || reset_history)
             {
-                s_frame_counter = 0u;
+                _frame_counter = 0u;
             }
             else
-                ++s_frame_counter;
+                ++_frame_counter;
             _previous_accumulation_mode = _accumulation_mode;
             _has_previous_accumulation_mode = true;
-            s_prev_view_proj = camera.GetViewProjNoJitter();
+            _previous_view_proj = camera.GetViewProjNoJitter();
             _last_history_signature = history_signature;
             _has_history_signature = true;
             _previous_camera_position = camera_position;
             _previous_camera_forward = camera_forward;
             _previous_camera_up = camera_up;
-            _previous_camera = rendering_data._camera;
+            _previous_view_id = rendering_data._view._view_id;
             _previous_camera_reset_revision = camera.GetTemporalHistoryResetRevision();
             _has_previous_camera = true;
             _raw_path_trace_handle = graph.Import(_raw_path_trace_texture.get());
             _environment_distribution_handle = graph.Import(_environment_distribution_texture.get());
-            Texture *environment_source = rendering_data._environment != nullptr ?
-                rendering_data._environment->_sky_cubemap.get() : nullptr;
-            const u64 environment_revision = rendering_data._environment != nullptr ?
-                rendering_data._environment->_source_revision : 0u;
+            Texture *environment_source = rendering_data._scene_data._environment != nullptr ?
+                rendering_data._scene_data._environment->_sky_cubemap.get() : nullptr;
+            const u64 environment_revision = rendering_data._scene_data._environment != nullptr ?
+                rendering_data._scene_data._environment->_source_revision : 0u;
             if (_environment_distribution_dirty || environment_source != _environment_distribution_source ||
                 environment_revision != _environment_distribution_revision)
             {
@@ -607,7 +626,7 @@ namespace Ailu
                         _environment_distribution_handle = builder.Write(_environment_distribution_handle,
                                                                          EResourceUsage::kWriteUAV);
                     },
-                    [this](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &data)
+                    [this](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &data)
                     {
                         Texture *distribution = pass_graph.Resolve<Texture>(_environment_distribution_handle);
                         _gi_compute_shader->SetTexture(_kernel_build_environment_weights, "_EnvironmentSky",
@@ -629,10 +648,13 @@ namespace Ailu
             _history_prev_handle = graph.Import(_is_history_a ? _history_texture_b.get() : _history_texture_a.get());
             _history_curr_handle = graph.Import(_is_history_a ? _history_texture_a.get() : _history_texture_b.get());
             _temporal_debug_handle = graph.Import(_temporal_debug_texture.get());
-            _gi_compute_shader->SetInt("_frame_index", s_frame_counter);
+            _gi_compute_shader->SetInt("_frame_index", _frame_counter);
             if (reset_history)
                 _temporal_history_valid = false;
             _gi_compute_shader->SetBool("_temporal_history_valid", _temporal_history_valid);
+            if (reset_history || shader_changed || render_gap)
+                _reservoir_history_valid = false;
+            _gi_compute_shader->SetBool("_reservoir_history_valid", _reservoir_history_valid);
             _gi_compute_shader->SetInt("_accumulation_mode", static_cast<i32>(_accumulation_mode));
             _gi_compute_shader->SetInt("_debug_temporal_target", (i32)_debug_temporal_target);
             _gi_compute_shader->SetBool("_enable_environment_nee", _enable_environment_nee);
@@ -641,8 +663,8 @@ namespace Ailu
 
             const bool use_hardware_ray_tracing = CanUseHardwareRayTracing();
             if (!use_hardware_ray_tracing && _scene_rt_proxy != nullptr)
-                _scene_rt_proxy->SyncLightCache(SceneManagement::SceneMgr::Get().ActiveScene(),
-                                               rendering_data._primitive_data, rendering_data._scene_primitives);
+                _scene_rt_proxy->SyncLightCache(rendering_data._scene_data._scene,
+                                               rendering_data._scene_data._primitive_data, rendering_data._scene_data._scene_primitives);
             GPUBuffer *prev_reservoir = _is_cur_a ? _reservoir_b.get() : _reservoir_a.get();
             GPUBuffer *curr_reservoir = _is_cur_a ? _reservoir_a.get() : _reservoir_b.get();
             GPUBuffer *prev_surface_buffer = _is_cur_a ? _surface_buffer_b.get() : _surface_buffer_a.get();
@@ -699,7 +721,7 @@ namespace Ailu
                         {
                             if (auto *instance_data = _scene_rt_proxy->GetPrimitiveData(); instance_data != nullptr)
                                 builder.Read(builder.Import(instance_data));
-                            if (auto *material_data = rendering_data._material_buffer; material_data != nullptr)
+                            if (auto *material_data = rendering_data._scene_data._material_buffer; material_data != nullptr)
                                 builder.Read(builder.Import(material_data));
                             _scene_rt_proxy->AddRayTracingResourceReads(builder);
                         }
@@ -721,13 +743,18 @@ namespace Ailu
                     },
                     [this, use_hardware_ray_tracing, prev_reservoir, curr_reservoir, camera_uv_jitter,
                      raw_executed, accumulation_enabled, use_guides,
-                     camera_ptr = rendering_data._camera](RDG::RenderGraph &graph, CommandBuffer *cmd,
-                                                          const RenderingData &data)
+                     camera_ptr = rendering_data._view._camera](RDG::RenderGraph &graph, CommandBuffer *cmd,
+                                                          const RenderPassContext &data)
                     {
                     auto *output = graph.Resolve<Texture>(_raw_path_trace_handle);
                     // A newly resized Raw texture may still be awaiting GPU creation. Skipping the dispatch
                     // prevents a missing UAV binding from retaining the distribution builder's UAV.
                     if (output == nullptr || !output->IsReady())
+                        return;
+                    // A second View may create these buffers this frame. Native recording jobs must not leave their root slots unbound.
+                    if (!use_hardware_ray_tracing &&
+                        (!_debug_buffer->IsReady() || !_debug_index_buffer->IsReady() ||
+                         !prev_reservoir->IsReady() || !curr_reservoir->IsReady()))
                         return;
                     if (use_guides)
                     {
@@ -743,32 +770,13 @@ namespace Ailu
                             output == nullptr || !rt_scene->IsReady())
                             return;
 
-                        const Camera &cam = *camera_ptr;
-                        f32 f = cam.Far(), n = cam.Near();
-                        u32 pixel_width = cam.OutputSize().x, pixel_height = cam.OutputSize().y;
-                        g_camData._ScreenParams = Vector4f(1.0f / (f32) pixel_width, 1.0f / (f32) pixel_height, (f32) pixel_width, (f32) pixel_height);
-                        Camera::CalculateZBUfferAndProjParams(cam, g_camData._ZBufferParams, g_camData._ProjectionParams);
-                        g_camData._CameraPos = cam.Position();
-                        g_camData._MatrixV = cam.GetView();
-                        g_camData._MatrixP = cam.GetProj();
-                        g_camData._MatrixVP = cam.GetViewProjJittered();
-                        g_camData._MatrixVP_NoJitter = cam.GetViewProjNoJitter();
-                        g_camData._MatrixIVP = MatrixInverse(g_camData._MatrixVP);
-                        g_camData._MatrixVP_Pre = cam.GetPrevViewProj();
-                        const auto &jitter = cam.GetJitter();
-                        g_camData._matrix_jitter_x = jitter.x;
-                        g_camData._matrix_jitter_y = jitter.y;
-                        g_camData._uv_jitter_x = jitter.z;
-                        g_camData._uv_jitter_y = jitter.w;
-                        g_perCamData->SetData(reinterpret_cast<const u8 *>(&g_camData), sizeof(CBufferPerCameraData));
-            
                         _gi_raytracing_shader->SetScene(rt_scene);
                         _gi_raytracing_shader->SetInt("_enable_environment_nee", _enable_environment_nee ? 1 : 0);
                         _gi_raytracing_shader->SetBuffer("g_primitive_data", _scene_rt_proxy->GetPrimitiveData());
                         _gi_raytracing_shader->SetBuffer("g_rayGenCB", _raygen_data.get());
-                        _gi_raytracing_shader->SetBuffer("g_perSceneData", data._p_per_scene_cbuf);
-                        _gi_raytracing_shader->SetBuffer("g_perCamData", g_perCamData.get());
-                        _gi_raytracing_shader->SetBuffer("g_material_buffer", data._material_buffer);
+                        _gi_raytracing_shader->SetBuffer("g_perSceneData", data._view._p_per_scene_cbuf);
+                        _gi_raytracing_shader->SetBuffer("g_perCamData", data._view._p_per_camera_cbuf);
+                        _gi_raytracing_shader->SetBuffer("g_material_buffer", data._scene_data._material_buffer);
                         _gi_raytracing_shader->SetBuffer("_UnifiedLights", _scene_rt_proxy->GetUnifiedLightData());
                         _gi_raytracing_shader->SetBuffer("_PathLightLookup", _scene_rt_proxy->GetPathLightLookup());
                         _gi_raytracing_shader->SetBuffer("_UnifiedLightConfig", _scene_rt_proxy->GetUnifiedLightConfig());
@@ -786,13 +794,14 @@ namespace Ailu
                             _gi_raytracing_shader->SetTexture("_PathGuideAlbedo", _guide_albedo.get());
                             _gi_raytracing_shader->SetTexture("_PathGuideNormal", _guide_normal.get());
                         }
-                        cmd->DispatchRays(_gi_raytracing_shader.get(), rt_scene, static_cast<u16>(data._width), static_cast<u16>(data._height), 1u);
+                        cmd->DispatchRays(_gi_raytracing_shader.get(), rt_scene, static_cast<u16>(data._view._width), static_cast<u16>(data._view._height), 1u);
+                        ++_primary_dispatch_count;
                         *raw_executed = true;
                         if (!accumulation_enabled) _is_cur_a = !_is_cur_a;
                         return;
                     }
 
-                    Vector4f params = {1.0f, 1.0f, (f32) (data._width), (f32) (data._height)};
+                    Vector4f params = {1.0f, 1.0f, (f32) (data._view._width), (f32) (data._view._height)};
                     params.x /= params.z;
                     params.y /= params.w;
                     u16 w = (u16) params.z, h = (u16) params.w;
@@ -828,8 +837,8 @@ namespace Ailu
                         _gi_compute_shader->SetTexture(_kernel_primary_ray, "_EnvironmentSky", environment_sky);
                         _gi_compute_shader->SetTexture(_kernel_primary_ray, "_EnvironmentDistribution",
                                                        graph.Resolve<Texture>(_environment_distribution_handle));
-                        //_gi_compute_shader->SetBuffer("_debug_rays", _debug_buffer.get());
-                        //_gi_compute_shader->SetBuffer("_debug_ray_indices", &*_debug_index_buffer);
+                        _gi_compute_shader->SetBuffer("_debug_rays", _debug_buffer.get());
+                        _gi_compute_shader->SetBuffer("_debug_ray_indices", _debug_index_buffer.get());
                         auto light_count = _scene_rt_proxy->GetUnifiedLightCount();
                         _gi_compute_shader->SetInt("_light_count", light_count);
                         _gi_compute_shader->SetInts("_GI_TileOffset", {(i32) tile_offset_x, (i32) tile_offset_y});
@@ -849,7 +858,9 @@ namespace Ailu
                         _gi_compute_shader->SetBuffer(_kernel_primary_ray, "g_curr_reservoir",
                                                       curr_reservoir);
                         cmd->Dispatch(_gi_compute_shader.get(), _kernel_primary_ray, x, y, 1);
+                        ++_primary_dispatch_count;
                         *raw_executed = true;
+                        _reservoir_history_valid = true;
                         if (!accumulation_enabled) _is_cur_a = !_is_cur_a;
                     } });
             }
@@ -871,7 +882,7 @@ namespace Ailu
                     _temporal_debug_handle = builder.Write(_temporal_debug_handle, EResourceUsage::kWriteUAV);
                 },
                 [this, prev_surface_buffer, curr_surface_buffer, camera_uv_jitter, current_uv_jitter, raw_executed](
-                    RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                    RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                 {
                     if (!*raw_executed)
                     {
@@ -885,7 +896,7 @@ namespace Ailu
                     cmd->UavBarrier(prev_surface_buffer);
                 if (curr_surface_buffer != nullptr)
                     cmd->UavBarrier(curr_surface_buffer);
-                Vector4f params = {1.0f, 1.0f, (f32) (data._width), (f32) (data._height)};
+                Vector4f params = {1.0f, 1.0f, (f32) (data._view._width), (f32) (data._view._height)};
                 params.x /= params.z;
                 params.y /= params.w;
                 u16 w = (u16) params.z, h = (u16) params.w;
@@ -921,8 +932,8 @@ namespace Ailu
             }
             PathTracingDenoiserInput denoiser_input;
             denoiser_input._radiance = _history_curr_handle;
-            denoiser_input._width = rendering_data._width;
-            denoiser_input._height = rendering_data._height;
+            denoiser_input._width = rendering_data._view._width;
+            denoiser_input._height = rendering_data._view._height;
             denoiser_input._frame_index = _denoiser_frame_index;
             denoiser_input._sample_count = _reference_sample_count;
             denoiser_input._raw_executed = raw_executed;
@@ -952,7 +963,7 @@ namespace Ailu
                 {
                     builder.Read(display_target);
                     rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
-                }, [display_target](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                }, [display_target](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                 {
                     cmd->Blit(display_target, data._rg_handles._color_target);
                 });
@@ -964,8 +975,10 @@ namespace Ailu
                         builder.Read(builder.Import(_debug_buffer.get()), EResourceUsage::kCopySrc);
                         debug_arg_handle = builder.Write(builder.Import(_arg_buffer.get()), EResourceUsage::kCopyDst);
                     },
-                    [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                    [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                               {
+                        if (!_debug_buffer->IsReady() || !_arg_buffer->IsReady())
+                            return;
                         cmd->CopyCounterValue(&*_debug_buffer, &*_arg_buffer, offsetof(DrawArguments, DrawArguments::_vertex_count_per_instance));
                     });
                 graph.AddPass("Debug Ray", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
@@ -976,8 +989,10 @@ namespace Ailu
                         rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                         rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
                     }, 
-                    [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                    [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                               { 
+                        if (!_debug_buffer->IsReady() || !_arg_buffer->IsReady())
+                            return;
                         _debug_line_mat->SetBuffer("_ray_list", _debug_buffer.get());
                         cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kLoad);
                         cmd->SetRenderTargetLoadAction(data._rg_handles._depth_target, ELoadStoreAction::kLoad);
@@ -987,7 +1002,7 @@ namespace Ailu
             }
         }
 
-        bool GIPass::MakesureTarget(const RenderingData &rendering_data)
+        bool GIPass::MakesureTarget(const RenderPassContext &rendering_data)
         {
             bool recreated = false;
             if (_environment_distribution_texture == nullptr)
@@ -998,11 +1013,11 @@ namespace Ailu
                     ERenderTargetFormat::kRGBAFloat, false, true, true);
                 _environment_distribution_dirty = true;
             }
-            if (_raw_path_trace_texture == nullptr || _raw_path_trace_texture->Width() != rendering_data._width || _raw_path_trace_texture->Height() != rendering_data._height)
+            if (_raw_path_trace_texture == nullptr || _raw_path_trace_texture->Width() != rendering_data._view._width || _raw_path_trace_texture->Height() != rendering_data._view._height)
             {
                 TextureDesc desc;
-                desc._width = rendering_data._width;
-                desc._height = rendering_data._height;
+                desc._width = rendering_data._view._width;
+                desc._height = rendering_data._view._height;
                 desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
                 desc._is_random_access = true;
                 desc._mip_num = 1;
@@ -1014,7 +1029,7 @@ namespace Ailu
                 _temporal_history_valid = false;
                 recreated = true;
                 BufferDesc buf_desc;
-                buf_desc._element_num = rendering_data._width * rendering_data._height;
+                buf_desc._element_num = rendering_data._view._width * rendering_data._view._height;
                 buf_desc._element_size = 40u;//sizeof(Reservoir) restir_di.hlsli
                 buf_desc._size = buf_desc._element_num * buf_desc._element_size;
                 buf_desc._is_random_write = true;

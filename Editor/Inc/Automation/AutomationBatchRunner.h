@@ -20,6 +20,7 @@ namespace Ailu
     {
         class EditorApp;
         class E2EGameAcceptance;
+        class EditorPickingAcceptance;
 
         struct AutomationBatchOptions
         {
@@ -89,6 +90,7 @@ namespace Ailu
                 kOffscreenGraphFinalCapture,
                 kPsoPreviewCapture,
                 kPsoRecipeBudget,
+                kPickingSceneSwitch,
                 kDeliberateFailure,
                 kDeliberateTimeout,
             };
@@ -146,6 +148,7 @@ namespace Ailu
             Ref<Render::RenderTexture> _pso_preview_target;
             Ref<Render::Shader> _pso_reload_shader;
             Ref<Render::Material> _pso_reload_material;
+            Ref<EditorPickingAcceptance> _picking_acceptance;
             u8 _pso_reload_stage = 0;
             u64 _pso_recipe_processed = 0u;
             u64 _graph_capture_session = 0u;

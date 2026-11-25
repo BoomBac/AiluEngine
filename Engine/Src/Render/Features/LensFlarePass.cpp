@@ -76,7 +76,7 @@ namespace Ailu::Render
     }
 
     RDG::RGHandle LensFlarePass::Record(RDG::RenderGraph &graph, RDG::RGHandle source, RDG::RGHandle visibility,
-                                         const RenderingData &rendering_data, const LensFlareSettings &settings)
+                                         const RenderPassContext &rendering_data, const LensFlareSettings &settings)
     {
         if (!settings._enabled || _material == nullptr || _element_buffer == nullptr || settings._elements.empty())
             return source;
@@ -116,14 +116,14 @@ namespace Ailu::Render
                                 1.0f / static_cast<f32>(source_desc._width),
                                 1.0f / static_cast<f32>(source_desc._height));
         Vector4f sun_screen_pos = Vector4f::kZero;
-        if (rendering_data._camera != nullptr)
+        if (rendering_data._view._camera != nullptr)
         {
-            const Vector3f sun_direction(-rendering_data._mainlight_world_position.x,
-                                         -rendering_data._mainlight_world_position.y,
-                                         -rendering_data._mainlight_world_position.z);
-            const Vector4f view_direction = Math::TransformVector(rendering_data._camera->GetView(),
+            const Vector3f sun_direction(-rendering_data._scene_data._mainlight_world_position.x,
+                                         -rendering_data._scene_data._mainlight_world_position.y,
+                                         -rendering_data._scene_data._mainlight_world_position.z);
+            const Vector4f view_direction = Math::TransformVector(rendering_data._view._camera->GetView(),
                                                                    Vector4f(sun_direction, 0.0f));
-            const Vector4f sun_clip = Math::TransformVector(rendering_data._camera->GetProjNoJitter(), view_direction);
+            const Vector4f sun_clip = Math::TransformVector(rendering_data._view._camera->GetProjNoJitter(), view_direction);
             if (sun_clip.w > 1.0e-6f && std::isfinite(sun_clip.x) && std::isfinite(sun_clip.y) &&
                 std::isfinite(sun_clip.w))
                 sun_screen_pos = Vector4f(sun_clip.x / sun_clip.w * 0.5f + 0.5f,
@@ -140,7 +140,7 @@ namespace Ailu::Render
                 *output = builder.Write(source);
             }, [this, visibility, output, element_buffer, element_count, intensity, aperture_blade_count,
                 aperture_rotation, viewport, sun_screen_pos]
-               (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+               (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 cmd->SetRenderTargetLoadAction(*output, ELoadStoreAction::kLoad);
                 cmd->SetRenderTarget(pass_graph.Resolve<RenderTexture>(*output));

@@ -14,6 +14,7 @@
 #include "Scene/Scene.h"
 
 #include <iterator>
+#include <cstring>
 #include <unordered_map>
 
 namespace Ailu::Render
@@ -35,34 +36,42 @@ namespace Ailu::Render
     }
 
     GPUBuffer *SceneRenderPreparation::PrepareViewLights(u64 scene_hash, u64 camera_runtime_id,
-                                                        const ShadowSet *shadow_set, FrameResource &frame_resource)
+                                                        const ShadowSet *shadow_set, FrameResource &frame_resource, ConstantBuffer &view_scene_cbuf)
     {
-        ApplyShadowSetToLightData(scene_hash, shadow_set, frame_resource);
+        view_scene_cbuf.SetData(frame_resource.GetSceneCB(scene_hash)->GetData(), sizeof(CBufferPerSceneData));
+        auto view_area_lights = _raster_area_lights;
+        ApplyShadowSetToLightData(shadow_set, view_scene_cbuf, view_area_lights);
         // Shadow matrices are per view; keep uploads separate across frame slots, scenes and cameras.
         auto *area_buffer = frame_resource.GetAreaLightBuffer(scene_hash, camera_runtime_id,
-                                                       static_cast<u32>(_raster_area_lights.size()));
+                                                       static_cast<u32>(view_area_lights.size()));
         const ShaderArealLightData empty_area{};
-        if (_raster_area_lights.empty())
+        if (view_area_lights.empty())
             area_buffer->SetData(reinterpret_cast<const u8 *>(&empty_area), sizeof(empty_area));
         else
-            area_buffer->SetData(_raster_area_lights);
+            area_buffer->SetData(view_area_lights);
         return area_buffer;
     }
 
-    void SceneRenderPreparation::Prepare(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data,
-                                         const RenderRequest &request, u64 frame_index)
+    void SceneRenderPreparation::Prepare(const Scene &s, FrameResource &frame_resource, const EnvironmentRuntimeData &environment, u64 frame_index)
     {
+        if (_scene_render_data._scene != &s)
+            _gi_cache.clear();
+        _scene_render_data = {};
+        _environment = environment;
+        _scene_render_data._environment = &_environment;
         PrepareMaterial(s, frame_resource);
-        BuildScenePrimitives(s, frame_resource, rendering_data);
-        PrepareScene(s, frame_resource, rendering_data, request, frame_index);
-        PrepareLight(s, frame_resource, rendering_data);
+        BuildScenePrimitives(s, frame_resource);
+        PrepareScene(s, frame_resource, frame_index);
+        PrepareLight(s, frame_resource);
         _scene_render_data._scene = &s;
         _scene_render_data._primitives = &_scene_primitives;
         _scene_render_data._primitive_data = &_primitive_data;
         _scene_render_data._material_data = &_material_data_cache;
+        _prepared_frame = frame_index;
+        _scene_render_data._frame_index = frame_index;
     }
 
-    void SceneRenderPreparation::BuildScenePrimitives(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data)
+    void SceneRenderPreparation::BuildScenePrimitives(const Scene &s, FrameResource &frame_resource)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.BuildPrimitives")
         _scene_primitives.clear();
@@ -252,10 +261,10 @@ namespace Ailu::Render
             static_probe_group_buffer->SetData(_static_diffuse_probe_groups);
         if (!_static_diffuse_probe_data.empty())
             static_probe_data_buffer->SetData(_static_diffuse_probe_data);
-        rendering_data._scene_primitive_buffer = primitive_buffer;
-        rendering_data._material_buffer = frame_resource.GetMaterialBuffer();
-        rendering_data._primitive_data = &_primitive_data;
-        rendering_data._scene_primitives = &_scene_primitives;
+        _scene_render_data._scene_primitive_buffer = primitive_buffer;
+        _scene_render_data._material_buffer = frame_resource.GetMaterialBuffer(s.HashCode());
+        _scene_render_data._primitive_data = &_primitive_data;
+        _scene_render_data._scene_primitives = &_scene_primitives;
         Shader::SetGlobalBuffer("g_primitive_data", primitive_buffer);
         ComputeShader::SetGlobalBuffer("g_primitive_data", primitive_buffer);
         Shader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi_buffer);
@@ -266,6 +275,33 @@ namespace Ailu::Render
         ComputeShader::SetGlobalBuffer("g_static_diffuse_probe_data", static_probe_data_buffer);
         frame_resource.ResetPrimitiveIndices();
         Shader::SetGlobalBuffer("g_instance_primitive_indices", frame_resource.GetPrimitiveIndexBuffer());
+    }
+
+    void SceneRenderPreparation::BindGlobals(FrameResource &frame_resource) const
+    {
+        const auto &s = *_scene_render_data._scene;
+        Shader::SetGlobalBuffer("g_primitive_data", _scene_render_data._scene_primitive_buffer);
+        ComputeShader::SetGlobalBuffer("g_primitive_data", _scene_render_data._scene_primitive_buffer);
+        auto *primitive_gi = frame_resource.GetScenePrimitiveGIDataBuffer(s.HashCode());
+        Shader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi);
+        ComputeShader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi);
+        auto *probe_groups = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.HashCode());
+        auto *probe_data = frame_resource.GetStaticDiffuseProbeDataBuffer(s.HashCode());
+        Shader::SetGlobalBuffer("g_static_diffuse_probe_groups", probe_groups);
+        Shader::SetGlobalBuffer("g_static_diffuse_probe_data", probe_data);
+        ComputeShader::SetGlobalBuffer("g_static_diffuse_probe_groups", probe_groups);
+        ComputeShader::SetGlobalBuffer("g_static_diffuse_probe_data", probe_data);
+        Shader::SetGlobalBuffer("g_instance_primitive_indices", frame_resource.GetPrimitiveIndexBuffer());
+        auto *scene_buffer = s.GetSceneMeshDataBuffer();
+        ComputeShader::SetGlobalBuffer("g_scene", scene_buffer);
+        ComputeShader::SetGlobalBuffer("g_tlas_buffer", s.GetTLASBuffer());
+        ComputeShader::SetGlobalBuffer("g_blas_buffer", s.GetBLASBuffer());
+        ComputeShader::SetGlobalBuffer("g_material_buffer", _scene_render_data._material_buffer);
+        ComputeShader::SetGlobalInt("_scene_bindless_idx", scene_buffer ? scene_buffer->GetBindlessSRVIndex() : RenderConstants::kInvalidBindlessHandle);
+        ComputeShader::SetGlobalInt("_tlas_count", s.GetTLASNodeCount());
+        ComputeShader::SetGlobalInt("_blas_count", s.GetBLASNodeCount());
+        ComputeShader::SetGlobalInt("_inst_count", static_cast<u32>(_primitive_data.size()));
+        ComputeShader::SetGlobalInt("_tri_count", s.TriangleCount());
     }
 
     void SceneRenderPreparation::RefreshScenePrimitiveVertexBuffers(Vector<ViewRenderData> &views)
@@ -291,6 +327,8 @@ namespace Ailu::Render
         }
         for (auto &view : views)
         {
+            if (_scene_render_data._scene == nullptr || view._scene_id != _scene_render_data._scene->HashCode())
+                continue;
             for (auto &[queue, objects] : view._cull_result)
             {
                 (void)queue;
@@ -306,28 +344,26 @@ namespace Ailu::Render
         }
     }
 
-    void SceneRenderPreparation::PrepareScene(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data,
-                                              const RenderRequest &request, u64 frame_index)
+    void SceneRenderPreparation::PrepareScene(const Scene &s, FrameResource &frame_resource, u64 frame_index)
     {
         auto scene_data_buffer = s.GetSceneMeshDataBuffer();
         ComputeShader::SetGlobalBuffer("g_scene", scene_data_buffer);
         ComputeShader::SetGlobalBuffer("g_tlas_buffer", s.GetTLASBuffer());
         ComputeShader::SetGlobalBuffer("g_blas_buffer", s.GetBLASBuffer());
-        ComputeShader::SetGlobalBuffer("g_material_buffer", frame_resource.GetMaterialBuffer());
+        ComputeShader::SetGlobalBuffer("g_material_buffer", frame_resource.GetMaterialBuffer(s.HashCode()));
         ComputeShader::SetGlobalInt("_scene_bindless_idx", scene_data_buffer ? scene_data_buffer->GetBindlessSRVIndex() : RenderConstants::kInvalidBindlessHandle);
         ComputeShader::SetGlobalInt("_tlas_count", s.GetTLASNodeCount());
         ComputeShader::SetGlobalInt("_blas_count", s.GetBLASNodeCount());
         ComputeShader::SetGlobalInt("_inst_count", static_cast<u32>(_primitive_data.size()));
         ComputeShader::SetGlobalInt("_tri_count", s.TriangleCount());
-        rendering_data._p_per_scene_cbuf = frame_resource.GetSceneCB(s.HashCode());
-        auto scene_data = ConstantBuffer::As<CBufferPerSceneData>(rendering_data._p_per_scene_cbuf);
+        _scene_render_data._base_scene_cbuf = frame_resource.GetSceneCB(s.HashCode());
+        auto scene_data = ConstantBuffer::As<CBufferPerSceneData>(_scene_render_data._base_scene_cbuf);
+        std::memset(static_cast<void *>(scene_data), 0, sizeof(*scene_data));
         scene_data->g_IndirectLightingIntensity = s._light_data._indirect_lighting_intensity;
-        scene_data->g_EnvironmentIntensity = rendering_data._environment != nullptr ? rendering_data._environment->_intensity : 1.0f;
-        scene_data->g_EnvironmentRotation = rendering_data._environment != nullptr ? rendering_data._environment->_rotation : 0.0f;
-        scene_data->g_EnvironmentEnabled = rendering_data._environment != nullptr &&
-                                            rendering_data._environment->_enable_ibl &&
-                                            (request._feature_flags & kRenderFeatureEnvironmentIbl) != 0u
-            ? 1.0f : 0.0f;
+        scene_data->g_EnvironmentIntensity = _scene_render_data._environment != nullptr && _scene_render_data._environment->_enable_ibl
+            ? _scene_render_data._environment->_intensity : 0.0f;
+        scene_data->g_EnvironmentRotation = _scene_render_data._environment != nullptr ? _scene_render_data._environment->_rotation : 0.0f;
+        scene_data->_environment_padding = 0.0f;
         f32 t = TimeMgr::Get().TickTimeSinceLoad, dt = TimeMgr::Get().s_delta_time, sdt = TimeMgr::Get().s_smooth_delta_time;
         scene_data->_Time = Vector4f(t / 20, t, t * 2, (f32) frame_index);
         scene_data->_SinTime = Vector4f(sin(t / 8), sin(t / 4), sin(t / 2), sin(t));
@@ -336,7 +372,7 @@ namespace Ailu::Render
         scene_data->_FrameIndex = (u32)frame_index;
     }
 
-    void SceneRenderPreparation::PrepareLight(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data)
+    void SceneRenderPreparation::PrepareLight(const Scene &s, FrameResource &frame_resource)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.Light")
         _raster_area_lights.clear();
@@ -374,7 +410,7 @@ namespace Ailu::Render
                 per_scene_cbuf_data->_DirectionalLights[direction_light_index]._LightParam0 = light_data._angular_radius;
                 per_scene_cbuf_data->_MainlightWorldPosition = light_data._light_dir.xyz;
                 per_scene_cbuf_data->_MainlightColor = light_radiometric_color;
-                rendering_data._mainlight_world_position = per_scene_cbuf_data->_MainlightWorldPosition;
+                _scene_render_data._mainlight_world_position = per_scene_cbuf_data->_MainlightWorldPosition;
                 ++direction_light_index;
             }
             else if (comp._type == ECS::ELightType::kPoint)
@@ -455,16 +491,16 @@ namespace Ailu::Render
         {
             per_scene_cbuf_data->_MainlightWorldPosition = Vector3f(0.0f, 1.0f, 0.0f);
             per_scene_cbuf_data->_MainlightColor = Colors::kBlack.xyz;
-            rendering_data._mainlight_world_position = per_scene_cbuf_data->_MainlightWorldPosition;
+            _scene_render_data._mainlight_world_position = per_scene_cbuf_data->_MainlightWorldPosition;
         }
         for (const auto &vxgi: s.GetRegister().View<ECS::CVXGI>())
         {
-            rendering_data._vxgi_data._center = vxgi._center;
-            rendering_data._vxgi_data._grid_num = vxgi._grid_num;
-            rendering_data._vxgi_data._grid_size = vxgi._grid_size;
-            rendering_data._vxgi_data._size = vxgi._size;
-            rendering_data._is_debug_voxel = vxgi._is_draw_voxel;
-            rendering_data._vxgi_debug_mipmap = vxgi._mipmap;
+            _scene_render_data._vxgi_data._center = vxgi._center;
+            _scene_render_data._vxgi_data._grid_num = vxgi._grid_num;
+            _scene_render_data._vxgi_data._grid_size = vxgi._grid_size;
+            _scene_render_data._vxgi_data._size = vxgi._size;
+            _scene_render_data._is_debug_voxel = vxgi._is_draw_voxel;
+            _scene_render_data._vxgi_debug_mipmap = vxgi._mipmap;
             per_scene_cbuf_data->g_VXGI_Center.xyz = vxgi._center;
             per_scene_cbuf_data->g_VXGI_GridNum.xyz = vxgi._grid_num;
             per_scene_cbuf_data->g_VXGI_GridSize.xyz = vxgi._grid_size;
@@ -596,21 +632,22 @@ namespace Ailu::Render
         };
         collect_materials(s.GetRegister().View<ECS::StaticMeshComponent>());
         collect_materials(s.GetRegister().View<ECS::CSkeletonMesh>());
-        frame_resource.GetMaterialBuffer()->SetData(
+        frame_resource.GetMaterialBuffer(s.HashCode())->SetData(
             (u8*)_material_data_cache.data(),
             (u32)(_material_data_cache.size() * sizeof(MaterialData)));
     }
 
-    void SceneRenderPreparation::ApplyShadowSetToLightData(u64 scene_hash, const ShadowSet *shadow_set, FrameResource &frame_resource)
+    void SceneRenderPreparation::ApplyShadowSetToLightData(const ShadowSet *shadow_set, ConstantBuffer &view_scene_cbuf,
+                                                          Vector<ShaderArealLightData> &view_area_lights)
     {
-        auto *scene_cb_data = ConstantBuffer::As<CBufferPerSceneData>(frame_resource.GetSceneCB(scene_hash));
+        auto *scene_cb_data = ConstantBuffer::As<CBufferPerSceneData>(&view_scene_cbuf);
         for (u16 i = 0u; i < std::size(scene_cb_data->_DirectionalLights); ++i)
             scene_cb_data->_DirectionalLights[i]._shadowmap_index = -1;
         for (u16 i = 0u; i < std::size(scene_cb_data->_PointLights); ++i)
             scene_cb_data->_PointLights[i]._shadowmap_index = -1;
         for (u16 i = 0u; i < std::size(scene_cb_data->_SpotLights); ++i)
             scene_cb_data->_SpotLights[i]._shadowmap_index = -1;
-        for (auto &light : _raster_area_lights)
+        for (auto &light : view_area_lights)
             light._shadowmap_index = -1;
         if (shadow_set == nullptr || !shadow_set->_valid)
             return;
@@ -644,9 +681,9 @@ namespace Ailu::Render
                 }
                 break;
             case EShadowViewType::kArea:
-                if (view._light_index < _raster_area_lights.size())
+                if (view._light_index < view_area_lights.size())
                 {
-                    auto &light = _raster_area_lights[view._light_index];
+                    auto &light = view_area_lights[view._light_index];
                     light._shadowmap_index = view._target_slice;
                     light._ShadowDistance = view._camera_far;
                     light._shadow_matrix = view._shadow_matrix;

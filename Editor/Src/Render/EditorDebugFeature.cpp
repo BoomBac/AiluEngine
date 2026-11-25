@@ -120,13 +120,13 @@ namespace Ailu::Render
             "Shaders/hlsl/light_probe_preview.alasset");
     }
 
-    void EditorDebugPass::DrawLightProbeGroups(const RenderingData &rendering_data)
+    void EditorDebugPass::DrawLightProbeGroups(const RenderPassContext &rendering_data)
     {
-        if (rendering_data._scene == nullptr)
+        if (rendering_data._scene_data._scene == nullptr)
             return;
 
         auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-        if (scene == nullptr || scene != rendering_data._scene)
+        if (scene == nullptr || scene != rendering_data._scene_data._scene)
             return;
 
         auto &registry = scene->GetRegister();
@@ -235,14 +235,14 @@ namespace Ailu::Render
         }
     }
 
-    void EditorDebugPass::DrawDDGIVolumes(const RenderingData &rendering_data)
+    void EditorDebugPass::DrawDDGIVolumes(const RenderPassContext &rendering_data)
     {
         return;
-        if (rendering_data._scene == nullptr)
+        if (rendering_data._scene_data._scene == nullptr)
             return;
 
         auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-        if (scene == nullptr || scene != rendering_data._scene)
+        if (scene == nullptr || scene != rendering_data._scene_data._scene)
             return;
 
         auto &registry = scene->GetRegister();
@@ -304,7 +304,7 @@ namespace Ailu::Render
         }
     }
 
-    void EditorDebugPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void EditorDebugPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
         {
@@ -315,7 +315,7 @@ namespace Ailu::Render
             color_target = builder.Write(color_target);
             rendering_data.FinalDepthHandle() = builder.Write(rendering_data.FinalDepthHandle(),
                                                                        EResourceUsage::kDSV);
-        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &pass_rendering_data)
+        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &pass_rendering_data)
         {
             cmd->SetRenderTargetLoadAction(pass_rendering_data.FinalColorHandle(), ELoadStoreAction::kLoad);
             cmd->SetRenderTargetLoadAction(pass_rendering_data.FinalDepthHandle(), ELoadStoreAction::kLoad);
@@ -331,27 +331,20 @@ namespace Ailu::Render
         });
     }
 
-    void EditorDebugPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto cmd = CommandBufferPool::Get("EditorDebugPass");
-        cmd->Clear();
-        cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-        cmd->SetViewport(rendering_data._viewport);
-        cmd->SetScissorRect(rendering_data._scissor_rect);
-        DrawLightProbeGroups(rendering_data);
-        DrawDDGIVolumes(rendering_data);
-        Gizmo::Submit(cmd.get(), &rendering_data);
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
 
     EditorDebugFeature::EditorDebugFeature() : RenderFeature("EditorDebug")
     {
     }
 
-    void EditorDebugFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+    bool EditorDebugFeature::SupportsView(const ResolvedRenderViewConfig &view_config) const
     {
-        if (!IsActive() || rendering_data._camera == nullptr || !rendering_data._camera->_is_scene_camera)
+        return view_config._is_scene_camera;
+    }
+
+    void EditorDebugFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                             const ResolvedRenderViewConfig &view_config)
+    {
+        if (!IsActive() || rendering_data._view._camera == nullptr || !view_config._is_scene_camera)
             return;
         renderer.EnqueuePass(&_debug_pass);
     }

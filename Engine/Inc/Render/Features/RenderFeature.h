@@ -11,7 +11,8 @@ namespace Ailu
     namespace Render
     {
         class GraphicsContext;
-        struct RenderingData;
+        struct RenderPassContext;
+        struct ResolvedRenderViewConfig;
         class Material;
         class Mesh;
         class Texture;
@@ -59,10 +60,7 @@ namespace Ailu
             /// 执行RenderGraph setup工作，声明输入输出
             /// </summary>
             /// <param name="graph"></param>
-            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data) = 0;
-            virtual void Execute(GraphicsContext *context, RenderingData &rendering_data) = 0;
-            virtual void BeginPass(GraphicsContext *context) = 0;
-            virtual void EndPass(GraphicsContext *context) = 0;
+            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) = 0;
             virtual const String &GetName() const = 0;
             virtual const bool IsActive() const = 0;
             virtual const void SetActive(bool is_active) = 0;
@@ -74,13 +72,7 @@ namespace Ailu
         public:
             RenderPass() : Object(), _is_active(true) {};
             RenderPass(const String &name) : Object(name), _is_active(true) {};
-            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data) override {};
-            virtual void Execute(GraphicsContext *context, RenderingData &rendering_data) override {};
-            virtual void BeginPass(GraphicsContext *context) override {};
-            virtual void EndPass(GraphicsContext *context) override
-            {
-
-            };
+            virtual void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) override {};
             virtual const String &GetName() const final { return _name; };
             virtual const bool IsActive() const final { return _is_active; };
             virtual const void SetActive(bool is_active) final { _is_active = is_active; };
@@ -104,7 +96,9 @@ namespace Ailu
         public:
             RenderFeature(const String &name) : Object(name) {};
             ~RenderFeature() {};
-            virtual void AddRenderPasses(Renderer &renderer, const RenderingData & rendering_data) {};
+            virtual bool SupportsView(const ResolvedRenderViewConfig &view_config) const = 0;
+            virtual void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                         const ResolvedRenderViewConfig &view_config) {};
             bool IsActive(bool default_active = true) const
             {
                 const auto value = ActiveOverride();

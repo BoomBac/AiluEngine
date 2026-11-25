@@ -52,32 +52,32 @@ namespace Ailu::Render
         }
     }
 
-    RenderTexture *AutoExposurePass::GetPreExposureTexture(const Camera &camera) const
+    RenderTexture *AutoExposurePass::GetPreExposureTexture(const Camera &camera, u64 view_id) const
     {
         const auto state_it = _camera_states.find(camera.RuntimeId());
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         if (state_it == _camera_states.end() || !state_it->second._has_rendered ||
             !state_it->second._history_valid ||
-            state_it->second._camera_identity != &camera || frame_index != state_it->second._last_render_frame + 1u)
+            state_it->second._camera_reset_revision != camera.GetTemporalHistoryResetRevision() || state_it->second._view_id != view_id || frame_index != state_it->second._last_render_frame + 1u)
             return nullptr;
         const CameraExposureState &state = state_it->second;
         return (state._write_a ? state._history_b : state._history_a).get();
     }
 
-    RenderTexture *AutoExposurePass::GetPreviousPreExposureTexture(const Camera &camera) const
+    RenderTexture *AutoExposurePass::GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const
     {
         const auto state_it = _camera_states.find(camera.RuntimeId());
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         if (state_it == _camera_states.end() || !state_it->second._has_rendered ||
             !state_it->second._previous_pre_exposure_valid ||
-            state_it->second._camera_identity != &camera || frame_index != state_it->second._last_render_frame + 1u)
+            state_it->second._camera_reset_revision != camera.GetTemporalHistoryResetRevision() || state_it->second._view_id != view_id || frame_index != state_it->second._last_render_frame + 1u)
             return nullptr;
         const CameraExposureState &state = state_it->second;
         return (state._write_a ? state._history_a : state._history_b).get();
     }
 
     RDG::RGHandle AutoExposurePass::Record(RDG::RenderGraph &graph, RDG::RGHandle source,
-                                           const RenderingData &rendering_data, const Camera &camera,
+                                           const RenderPassContext &rendering_data, const Camera &camera,
                                            const AutoExposureSettings &settings)
     {
         if (!_shader || _clear_histogram_kernel == kInvalidComputeShaderKernelId ||
@@ -114,14 +114,19 @@ namespace Ailu::Render
             return {};
 
         const bool pre_exposure_valid = state._has_rendered && state._history_valid &&
-                                        state._camera_identity == &camera &&
+                                        state._view_id == rendering_data._view._view_id &&
+                                        state._camera_reset_revision == camera_reset_revision &&
                                         frame_index == state._last_render_frame + 1u;
         const bool skipped_or_duplicate_frame = state._has_rendered &&
             (frame_index <= state._last_render_frame || frame_index != state._last_render_frame + 1u);
-        const bool reset_history = !state._has_rendered || state._camera_identity != &camera ||
+        const bool reset_history = !state._has_rendered ||
+                                   state._view_id != rendering_data._view._view_id ||
+                                   state._source_width != source_desc._width || state._source_height != source_desc._height ||
                                    state._camera_reset_revision != camera_reset_revision || skipped_or_duplicate_frame;
         const bool history_valid = state._history_valid && !reset_history;
-        state._camera_identity = &camera;
+        state._view_id = rendering_data._view._view_id;
+        state._source_width = source_desc._width;
+        state._source_height = source_desc._height;
         state._camera_reset_revision = camera_reset_revision;
         state._history_valid = history_valid;
 
@@ -153,7 +158,7 @@ namespace Ailu::Render
             {
                 *histogram_cleared = builder.Write(histogram, EResourceUsage::kWriteUAV);
             },
-            [this, histogram_cleared](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+            [this, histogram_cleared](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 GPUBuffer *buffer = pass_graph.Resolve<GPUBuffer>(*histogram_cleared);
                 if (buffer == nullptr)
@@ -175,7 +180,7 @@ namespace Ailu::Render
             },
             [this, source, history_read, histogram_built, source_desc, dispatch_x, dispatch_y,
              pre_exposure_valid, metering_mode]
-            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 Texture *source_texture = pass_graph.Resolve<Texture>(source);
                 GPUBuffer *histogram_buffer = pass_graph.Resolve<GPUBuffer>(*histogram_built);
@@ -234,7 +239,7 @@ namespace Ailu::Render
              camera_reset_revision, camera_params, control_limits, exposure_limits, photometric_calibration,
              low_percentile, high_percentile, speed_brighten, speed_darken, delta_time, exposure_valid,
              exposure_mode, metering_mode, pre_exposure_valid]
-            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 GPUBuffer *histogram_buffer = pass_graph.Resolve<GPUBuffer>(*histogram_built);
                 Texture *history_texture = pass_graph.Resolve<Texture>(history_read);

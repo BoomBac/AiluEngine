@@ -44,6 +44,9 @@ Native Present records optional ImGui drawing only when a window, ImGui context 
 Packet decoding, readback and frame scheduling remain existing facade orchestration. RenderGraph and immediate recording continue to share
 `D3DCommandBuffer`, state tracking and the same submission path. Native FSR/Streamline and other SDK integrations retain backend escape hatches
 for native device/list and external state/fence handoff; native callbacks must preserve explicit resource access, state and lifetime contracts.
+The worker calls `Application::CleanupSubmittedRenderFrame` at its submission boundary after recorded lists have been submitted.
+Immediate recording on the main thread calls `Application::WaitForPendingRenderFrame` before publishing registry resources.
+Application resolves the active pipeline at those boundaries. The wait joins CPU recording, while native resource retirement still follows the GPU fence.
 
 PIX capture ends after all registered windows have presented, so choosing a later focused window does not truncate its presentation.
 Capture uses the focused Engine window when present and otherwise the application's primary window, including requests from diagnostic tools that hold native focus.
@@ -541,6 +544,19 @@ another copy. Cancellation or Fence-ready command cleanup releases both caches. 
 the shared GPUBuffer native pointer. Backend recording must resolve through `D3DCommandBuffer::ResolveBufferResource`
 or `GetGPUVirtualAddress(command)`; the no-command native accessor exposes the base allocation for discovery.
 The existing frontend mutation / record-job join boundary still applies.
+
+### Allocation-only buffer readiness
+
+`GPUBuffer::CreateSync` distinguishes synchronous native allocation from GPU initialization. A new buffer factory call accepts no initial data;
+for ordinary storage, CPU allocation/views suffice and the factory sets created fence 0, so an unrelated in-flight queue fence cannot suppress
+its first valid command recording. The physical `RHI::BufferDesc` overload applies this allocation-only rule to GPUOnly, CPUUpload and CPUReadback.
+The legacy overload checks the normalized descriptor: Append and IndirectArguments may imply Counter, whose zero-initialization records a GPU copy.
+Those buffers retain their actual creation fence and cannot report ready before that initialization completes.
+
+FrameResource uses this factory for its primitive-index and Scene structured buffers, plus first allocation or growth of per-View area-light buffers.
+The asynchronous `Create` path, later versioned `SetData` copies, registry publication and native retirement remain unchanged. No global GPU wait is added;
+created fence 0 describes allocation readiness only and never certifies later uploads or GPU results. `BUFFER-READBACK` includes a gated DIRECT-queue
+regression that distinguishes allocation-only readiness from normalized implicit-counter initialization; the existence of that check is not a runtime PASS.
 
 ConstBufferPool leases become reusable only when FrameResourceManager returns to their slot after waiting for its
 final submission Fence. Frame count age alone does not publish a free lease. Requested bytes are refreshed on

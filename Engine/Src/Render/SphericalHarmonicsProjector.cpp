@@ -57,19 +57,21 @@ namespace Ailu::Render
         if (!_initialized || !cubemap.IsValid())
             return {};
 
-        _cubemap_handle = cubemap;
+        const auto partial_handle = graph.Import(_partial.get());
+        const auto output_handle = graph.Import(_output.get());
+        RDG::RGHandle projected{};
         graph.AddPass("SphericalHarmonicsProject", RDG::PassDesc{RDG::EPassType::kCompute},
                       [&](RDG::RenderGraphBuilder &builder)
                       {
-                          builder.Read(_cubemap_handle);
-                          _partial_handle = builder.Write(builder.Import(_partial.get()), EResourceUsage::kWriteUAV);
-                          _output_handle = builder.Write(builder.Import(_output.get()), EResourceUsage::kWriteUAV);
+                          builder.ReadRange(cubemap, EResourceUsage::kReadSRV, 0u, 1u, 0u, 6u);
+                          (void)builder.Write(partial_handle, EResourceUsage::kWriteUAV);
+                          projected = builder.Write(output_handle, EResourceUsage::kWriteUAV);
                       },
-                      [this](RDG::RenderGraph &render_graph, CommandBuffer *cmd, const RenderingData &data)
+                      [this, cubemap, partial_handle, output_handle](RDG::RenderGraph &render_graph, CommandBuffer *cmd, const RenderPassContext &data)
                       {
-                          auto *cubemap_texture = render_graph.Resolve<Texture>(_cubemap_handle);
-                          auto *partial = render_graph.Resolve<GPUBuffer>(_partial_handle);
-                          auto *output = render_graph.Resolve<GPUBuffer>(_output_handle);
+                          auto *cubemap_texture = render_graph.Resolve<Texture>(cubemap);
+                          auto *partial = render_graph.Resolve<GPUBuffer>(partial_handle);
+                          auto *output = render_graph.Resolve<GPUBuffer>(output_handle);
                           if (cubemap_texture == nullptr || partial == nullptr || output == nullptr)
                               return;
                           const u32 projection_size = GetProjectionSize(cubemap_texture);
@@ -90,7 +92,7 @@ namespace Ailu::Render
                           cmd->Dispatch(_shader.get(), _reduce_kernel, 1u, 1u, 1u);
                           cmd->RequireState(output, EResourceState::kAllShaderResource);
                       });
-        return _output_handle;
+        return projected;
     }
 
     void SphericalHarmonicsProjector::Execute(CommandBuffer *cmd, Texture *cubemap, GPUBuffer *output)

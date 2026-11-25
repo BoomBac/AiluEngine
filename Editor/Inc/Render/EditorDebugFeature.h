@@ -18,12 +18,11 @@ namespace Ailu
         public:
             EditorDebugPass();
 
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
-            void DrawLightProbeGroups(const RenderingData &rendering_data);
-            void DrawDDGIVolumes(const RenderingData &rendering_data);
+            void DrawLightProbeGroups(const RenderPassContext &rendering_data);
+            void DrawDDGIVolumes(const RenderPassContext &rendering_data);
 
         private:
             AssetRef<Shader> _light_probe_preview_shader;
@@ -38,7 +37,9 @@ namespace Ailu
         public:
             EditorDebugFeature();
 
-            void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) final;
+            bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+            void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                 const ResolvedRenderViewConfig &view_config) final;
 
         private:
             EditorDebugPass _debug_pass;

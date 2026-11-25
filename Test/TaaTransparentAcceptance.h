@@ -8,7 +8,7 @@ class TaaM5BillboardPass final : public RenderPass
 {
 public:
     TaaM5BillboardPass() : RenderPass("M5BillboardRaster") { _event = static_cast<ERenderPassEvent>(480u); }
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (!_enabled)
             return;
@@ -21,7 +21,7 @@ public:
             builder.Read(input_color, EResourceUsage::kWriteRTV);
             builder.Read(depth, EResourceUsage::kDSV);
             *output_color = builder.Write(input_color);
-        }, [this, output_color, depth, matrix](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+        }, [this, output_color, depth, matrix](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             auto *color_target = pass_graph.Resolve<RenderTexture>(*output_color);
             auto *depth_target = pass_graph.Resolve<RenderTexture>(depth);
@@ -121,7 +121,8 @@ public:
             scene.SetEntityEnabled(entity, false);
     }
 
-    void AddRenderPasses(Renderer &renderer, const RenderingData &) override
+    bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
+    void AddRenderPasses(Renderer &renderer, const RenderPassContext &, const ResolvedRenderViewConfig &) override
     {
         renderer.EnqueuePass(&_billboard_pass);
         renderer.EnqueuePass(this);
@@ -160,7 +161,7 @@ public:
         _camera.RecalculateMatrix();
     }
 
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (_sample >= kSampleCount)
             return;
@@ -180,7 +181,7 @@ public:
             builder.Read(motion);
             builder.Read(reactive);
         }, [this, current, output, motion, reactive, sample, jitter, previous]
-           (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+           (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             Capture(*cmd, pass_graph.Resolve<Texture>(current), sample, "current");
             Capture(*cmd, pass_graph.Resolve<Texture>(output), sample, "resolved");

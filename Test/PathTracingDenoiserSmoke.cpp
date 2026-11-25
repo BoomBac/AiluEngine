@@ -45,7 +45,7 @@ namespace
             graph.AddPass(
                     "Synthetic HDR", RDG::PassDesc(),
                     [&](RDG::RenderGraphBuilder &builder) { handle = builder.Write(handle); },
-                    [](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+                    [](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
                     { cmd->ClearRenderTarget(Color(2.0f, 0.25f, 0.5f, 1.0f)); });
             PathTracingDenoiserOutput output;
             output._display_texture = handle;
@@ -100,7 +100,7 @@ int main()
         graph.AddPass(
                 "Debug GI synthetic consumer", RDG::PassDesc(),
                 [output](RDG::RenderGraphBuilder &builder) { builder.Read(output._display_texture); },
-                [](RDG::RenderGraph &, CommandBuffer *, const RenderingData &) {});
+                [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
         Require(graph.Compile(), "Synthetic producer/consumer graph must compile");
         host.Reset();
         input._generation = host.Generation();

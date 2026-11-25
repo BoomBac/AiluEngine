@@ -156,6 +156,9 @@ joining. Required rendering may wait for its specific pipeline. Shutdown cancels
 before releasing device/cache state; running driver compilation is not interruptible. See `rhi-dx12.md` for the
 configuration switch, pending/ready/error publication and recorded-command native lifetime rules.
 
+Shader 实例可能在资源加载线程创建、在 registry retirement/shutdown 时销毁。实例集合的注册、注销与两处全局关键字遍历使用同一把锁；
+遍历期间锁住借用的 Shader 指针，未注册的 cooked/default 临时 Shader 不参与注销。这只保护实例集合及其遍历寿命，不将任意 Material/Scene 修改变成线程安全操作。
+
 ## Physics3D synchronization
 
 Physics3DRuntime owns a bounded SDK job pool with zero workers (tasks execute on the caller; nonzero configuration is rejected).

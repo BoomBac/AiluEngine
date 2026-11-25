@@ -395,6 +395,7 @@ namespace Ailu::Render
         //void ExtractValidShaderProperty(u16 pass_index,ShaderVariantHash variant_hash);
     private:
         inline static std::atomic<u16> s_global_shader_unique_id = 0u;
+        bool _is_registered_instance = false;
         inline static std::map<String, std::tuple<Matrix4x4f *, u32>> s_global_matrix_bind_info{};
         inline static std::set<Shader *> s_all_shaders{};
         inline static ShaderGlobalResourceRegistry s_global_res_registry;

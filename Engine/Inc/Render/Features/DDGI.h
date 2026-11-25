@@ -28,7 +28,7 @@ namespace Ailu
     {
     public:
         explicit DDGIProbeTracePass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -38,7 +38,7 @@ namespace Ailu
     {
     public:
         explicit DDGIProbeRadiancePass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -48,7 +48,7 @@ namespace Ailu
     {
     public:
         explicit DDGIProbeBorderPass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -58,7 +58,7 @@ namespace Ailu
     {
     public:
         explicit DDGIProbeDistancePass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -68,7 +68,7 @@ namespace Ailu
     {
     public:
         explicit DDGIProbeDistanceBorderPass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -78,7 +78,7 @@ namespace Ailu
     {
     public:
         explicit DDGIProbeRelocationPass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -88,7 +88,7 @@ namespace Ailu
     {
     public:
         explicit DDGITemporalSwapPass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         DDGIFeature *_feature = nullptr;
@@ -98,7 +98,7 @@ namespace Ailu
     {
     public:
         explicit DDGIDebugPass(DDGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
         bool IsAvailable() const;
 
     private:
@@ -152,7 +152,9 @@ namespace Ailu
         APROPERTY()
         bool _use_random_rotation = true;
 
-        void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) final;
+        bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+        void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                             const ResolvedRenderViewConfig &view_config) final;
         bool PickProbe(const Camera &camera, const Math::Vector2f &screen_pos);
         void ClearProbeSelection();
         ECS::Entity GetSelectedProbeEntity() const { return _selected_probe_entity; }
@@ -163,12 +165,12 @@ namespace Ailu
         {
         public:
             explicit LightingBindingsPass(DDGIFeature &feature);
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) override;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) override;
         private:
             DDGIFeature &_feature;
         };
 
-        void PrepareDeferredLighting(RDG::RenderGraph &graph, RenderingData &rendering_data);
+        void PrepareDeferredLighting(RDG::RenderGraph &graph, RenderPassContext &rendering_data);
         void SyncSceneVolumes(const SceneManagement::Scene &scene);
         void EnsureGpuResources();
 

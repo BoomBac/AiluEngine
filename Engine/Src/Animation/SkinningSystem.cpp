@@ -356,7 +356,7 @@ namespace Ailu::ECS
         return _compute_shader->IsKernelValid(_kernel);
     }
 
-    void SkinningSystem::RecordRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderingData &data)
+    void SkinningSystem::RecordRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderPassContext &data)
     {
         (void)data;
         _output_handles.clear();
@@ -423,7 +423,7 @@ namespace Ailu::ECS
                       },
                       [this, palette_handle, job_handle](Render::RDG::RenderGraph &render_graph,
                                                          Render::CommandBuffer *cmd,
-                                                         const Render::RenderingData &render_data)
+                                                         const Render::RenderPassContext &render_data)
                       {
                           (void)render_graph;
                           (void)render_data;

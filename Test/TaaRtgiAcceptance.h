@@ -29,7 +29,8 @@ public:
         _failed |= _reconstruction_kernel == kInvalidComputeShaderKernelId;
     }
 
-    void AddRenderPasses(Renderer &renderer, const RenderingData &) override { renderer.EnqueuePass(this); }
+    bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
+    void AddRenderPasses(Renderer &renderer, const RenderPassContext &, const ResolvedRenderViewConfig &) override { renderer.EnqueuePass(this); }
 
     void Prepare(u32 sample)
     {
@@ -70,7 +71,7 @@ public:
         }
     }
 
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (_failed || _sample >= kSampleCount) return;
         graph._is_debug = true;
@@ -82,12 +83,12 @@ public:
         const auto normal = data._rg_handles._gbuffers[0];
         const auto reactive = data._rg_handles._taa_reactive;
         TextureDesc world_desc;
-        world_desc._width = data._width;
-        world_desc._height = data._height;
+        world_desc._width = data._view._width;
+        world_desc._height = data._view._height;
         world_desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
         world_desc._is_random_access = true;
         world_desc._fixed_size = true;
-        if (!_world || _world->Width() != data._width || _world->Height() != data._height)
+        if (!_world || _world->Width() != data._view._width || _world->Height() != data._view._height)
             _world = RenderTexture::Create(world_desc, "M7WorldReconstruction");
         const auto world = graph.Import(_world.get());
         auto world_output = std::make_shared<RDG::RGHandle>();
@@ -97,7 +98,7 @@ public:
                 builder.Read(depth); builder.Read(normal);
                 *world_output = builder.Write(world, EResourceUsage::kWriteUAV);
             }, [this, depth, normal, world_output]
-               (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+               (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
             {
                 _reconstruction->SetTexture(_reconstruction_kernel, "_AcceptanceDepth",
                                             pass_graph.Resolve<Texture>(depth));
@@ -106,7 +107,7 @@ public:
                 _reconstruction->SetTexture(_reconstruction_kernel, "_AcceptanceWorld",
                                             pass_graph.Resolve<Texture>(*world_output));
                 const auto [x, y, z] = _reconstruction->CalculateDispatchNum(
-                    _reconstruction_kernel, rendering_data._width, rendering_data._height, 1u);
+                    _reconstruction_kernel, rendering_data._view._width, rendering_data._view._height, 1u);
                 cmd->Dispatch(_reconstruction.get(), _reconstruction_kernel, x, y, z);
             });
         graph.AddPass("M7Capture", {},
@@ -116,7 +117,7 @@ public:
             if (reactive.IsValid()) builder.Read(reactive);
             builder.Read(*world_output);
         }, [this, current, resolved, motion, depth, reactive, world_output]
-           (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+           (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             Capture(*cmd, pass_graph.Resolve<Texture>(current), "current");
             Capture(*cmd, pass_graph.Resolve<Texture>(resolved), "resolved");

@@ -46,7 +46,7 @@ namespace Ailu::Render
     {
     public:
         explicit SurfelDebugPass(SurfelGIFeature &feature);
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
         SurfelGIFeature *_feature = nullptr;
@@ -59,7 +59,9 @@ namespace Ailu::Render
 
     public:
         SurfelGIFeature();
-        void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) final;
+        bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+        void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                             const ResolvedRenderViewConfig &view_config) final;
 
         SurfelDebugSource &DebugSource() { return _debug_source; }
         const SurfelDebugSource &DebugSource() const { return _debug_source; }

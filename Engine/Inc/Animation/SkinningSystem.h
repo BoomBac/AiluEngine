@@ -55,7 +55,7 @@ namespace Ailu::ECS
         void SetEntityPose(u32 entity, PoseHandle pose_handle);
         SkinHandle Acquire(Render::SkeletonMesh *mesh, PoseHandle pose_handle, u32 entity);
         void PrepareVisibleSkinning(const Render::CullResult &cull_results);
-        void RecordRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderingData &data);
+        void RecordRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderPassContext &data);
 
         [[nodiscard]] const Vector<Render::RDG::RGHandle> &GetRenderGraphOutputHandles() const noexcept
         {

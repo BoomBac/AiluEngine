@@ -8,7 +8,7 @@
 
 namespace Ailu::Render
 {
-    struct RenderingData;
+    struct RenderPassContext;
     class Camera;
     class Material;
     class Shader;

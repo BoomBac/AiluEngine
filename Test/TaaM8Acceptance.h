@@ -121,7 +121,8 @@ public:
         _cloud->SetActive(false);
     }
 
-    void AddRenderPasses(Renderer &renderer, const RenderingData &) override { renderer.EnqueuePass(this); }
+    bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
+    void AddRenderPasses(Renderer &renderer, const RenderPassContext &, const ResolvedRenderViewConfig &) override { renderer.EnqueuePass(this); }
 
     void Prepare(u32 sample)
     {
@@ -196,7 +197,7 @@ public:
         TimeMgr::TickTimeSinceLoad = 0.f;
     }
 
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (!_started || _finished || (!_long_run && _sample >= kSampleCount)) return;
         graph._is_debug = true;
@@ -213,7 +214,7 @@ public:
             if (resolved.IsValid()) builder.Read(resolved);
             if (reactive.IsValid()) builder.Read(reactive);
         }, [this, current, resolved, motion, reactive](RDG::RenderGraph &pass_graph, CommandBuffer *cmd,
-                                                       const RenderingData &rendering_data)
+                                                       const RenderPassContext &rendering_data)
         {
             Capture(*cmd, pass_graph.Resolve<Texture>(current), "current");
             Capture(*cmd, pass_graph.Resolve<Texture>(motion), "motion");
@@ -221,8 +222,8 @@ public:
             if (reactive.IsValid()) Capture(*cmd, pass_graph.Resolve<Texture>(reactive), "reactive");
             const auto jitter = _view->GetJitter();
             _observations << _sample << ',' << _sample / kCaseFrames << ',' << _sample % kCaseFrames << ',' << _mask
-                          << ',' << g_pGfxContext->GetFrameCount() << ',' << rendering_data._width << ','
-                          << rendering_data._height << ',' << (_view == &_main_camera ? 1 : 0) << ',' << jitter.z << ','
+                          << ',' << g_pGfxContext->GetFrameCount() << ',' << rendering_data._view._width << ','
+                          << rendering_data._view._height << ',' << (_view == &_main_camera ? 1 : 0) << ',' << jitter.z << ','
                           << jitter.w << ',' << _expected_seed << ',' << static_cast<u32>(_view->_anti_aliasing)
                           << ',' << _object_x << ',' << _elapsed << ',' << _taa->GetHistoryCameraCount() << ','
                           << RenderTexture::TotalGPUMemerySize();
@@ -248,7 +249,7 @@ public:
     void AfterRender()
     {
         if (!_started || _finished || (!_long_run && _sample >= kSampleCount)) return;
-        const auto stats = _renderer.GetRenderGraph().GetCompileStats();
+        const auto stats = _renderer.GetRenderGraphCompileStats();
         const auto &state = RenderingStates::RenderData();
         const auto gpu = Profiler::Get().GetPassGPUTime();
         const auto time = [&](const String &name)

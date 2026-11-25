@@ -8,7 +8,7 @@
 
 namespace Ailu::Render
 {
-    struct RenderingData;
+    struct RenderPassContext;
     class Shader;
     class Material;
 
@@ -17,7 +17,7 @@ namespace Ailu::Render
     public:
         ToneMappingPass();
 
-        RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderingData &rendering_data,
+        RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,
                              const ToneMappingSettings &settings, RDG::RGHandle exposure_ev, f32 scalar_exposure);
 
     private:

@@ -2,6 +2,7 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Scene/Component.h"
+#include "Scene/RenderSystem.h"
 #include "Render/StaticDiffuseProbeData.h"
 
 using namespace Ailu;
@@ -86,10 +87,15 @@ namespace Ailu::Editor
         auto *clear = AddButtonRow(context._content, "Clear Bake", "Clear Static SH");
         clear->OnMouseClick() += [editor_context](UIEvent &)
         {
+            if (editor_context._is_current && !editor_context._is_current())
+                return;
             if (auto *component = editor_context.GetComponent<ECS::CLightProbeGroup>(); component != nullptr)
             {
+                if (auto *lighting = editor_context.Registry().GetSystem<ECS::LightingSystem>(); lighting != nullptr)
+                    lighting->CancelStaticProbeBake(editor_context._entity);
                 component->_baked_data = Guid::EmptyGuid();
                 component->_bake_requested = false;
+                component->_capture_bake_requested = false;
                 editor_context.MarkSceneDirty();
             }
             editor_context.RequestRebuild();

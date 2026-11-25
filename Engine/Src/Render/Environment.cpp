@@ -235,7 +235,7 @@ namespace Ailu::Render
             SetFallbackRuntime();
     }
 
-    void EnvironmentSystem::RecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void EnvironmentSystem::RecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         rendering_data._rg_handles._environment_sky = graph.Import(_runtime._sky_cubemap.get());
         rendering_data._rg_handles._environment_background = graph.Import(_runtime._background_latlong != nullptr
@@ -254,7 +254,7 @@ namespace Ailu::Render
                 builder.Read(rendering_data._rg_handles._environment_mult_scatter_lut);
                 rendering_data._rg_handles._sky_view_lut = builder.Write(rendering_data._rg_handles._sky_view_lut,
                                                                           EResourceUsage::kWriteUAV);
-            }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 auto *sky_lut = graph.Resolve<RenderTexture>(data._rg_handles._sky_view_lut);
                 _lut_generator->SetTexture(_sky_lut_kernel, "_TexTransmittanceLUT",
@@ -262,7 +262,7 @@ namespace Ailu::Render
                 _lut_generator->SetTexture(_sky_lut_kernel, "_TexMultScatterLUT",
                                            graph.Resolve<Texture>(data._rg_handles._environment_mult_scatter_lut));
                 _lut_generator->SetTexture(_sky_lut_kernel, "_SkyLightLUT", sky_lut);
-                _lut_generator->SetVector("_MainLightPosition", data._mainlight_world_position);
+                _lut_generator->SetVector("_MainLightPosition", data._scene_data._mainlight_world_position);
                 cmd->Dispatch(_lut_generator.get(), _sky_lut_kernel, _sky_lut_size.x / 16u, _sky_lut_size.y / 16u, 1u);
             });
             _sky_lut_dirty = false;
@@ -274,6 +274,9 @@ namespace Ailu::Render
             _runtime._diffuse_irradiance = _cube_map_pass->_radiance_map;
             _runtime._specular_prefilter = _cube_map_pass->_prefilter_cubemap;
             _runtime._diffuse_sh = _diffuse_projector.Output();
+            // Lighting must consume the versions produced by the filter passes recorded above.
+            rendering_data._rg_handles._environment_diffuse = graph.Import(_runtime._diffuse_irradiance.get());
+            rendering_data._rg_handles._environment_specular = graph.Import(_runtime._specular_prefilter.get());
             rendering_data._rg_handles._environment_sh =
                 _diffuse_projector.RecordRenderGraph(graph, rendering_data._rg_handles._environment_sky);
         }
@@ -284,57 +287,4 @@ namespace Ailu::Render
             _sky_lut_dirty = false;
     }
 
-    void EnvironmentSystem::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        if (!_resources_dirty && !_sky_lut_dirty)
-            return;
-        if (_runtime._is_texture_source || _lut_generator == nullptr || _sky_view_lut == nullptr)
-        {
-            if (_resources_dirty && _cube_map_pass != nullptr)
-            {
-                _cube_map_pass->Execute(context, rendering_data);
-                _runtime._sky_cubemap = _cube_map_pass->IsSourceCubemap() ? _source_ref : _cube_map_pass->_src_cubemap;
-                _runtime._diffuse_irradiance = _cube_map_pass->_radiance_map;
-                _runtime._specular_prefilter = _cube_map_pass->_prefilter_cubemap;
-                _runtime._diffuse_sh = _diffuse_projector.Output();
-                auto cmd = CommandBufferPool::Get("EnvironmentSHProject");
-                _diffuse_projector.Execute(cmd.get(), _runtime._sky_cubemap.get(), _diffuse_projector.Output().get());
-                context->ExecuteCommandBuffer(cmd);
-                CommandBufferPool::Release(cmd);
-                BindDiffuseSH();
-            }
-            _resources_dirty = false;
-            _sky_lut_dirty = false;
-            return;
-        }
-        if (_sky_lut_dirty)
-        {
-            auto cmd = CommandBufferPool::Get("EnvironmentSkyLUT");
-            _lut_generator->SetTexture(_sky_lut_kernel, "_TexTransmittanceLUT", _transmittance_lut.get());
-            _lut_generator->SetTexture(_sky_lut_kernel, "_TexMultScatterLUT", _mult_scatter_lut.get());
-            _lut_generator->SetTexture(_sky_lut_kernel, "_SkyLightLUT", _sky_view_lut.get());
-            _lut_generator->SetVector("_MainLightPosition", rendering_data._mainlight_world_position);
-            cmd->RequireState(_sky_view_lut.get(), EResourceState::kUnorderedAccess);
-            cmd->Dispatch(_lut_generator.get(), _sky_lut_kernel, _sky_lut_size.x / 16u, _sky_lut_size.y / 16u, 1u);
-            cmd->RequireState(_sky_view_lut.get(), EResourceState::kCommon);
-            context->ExecuteCommandBuffer(cmd);
-            CommandBufferPool::Release(cmd);
-            _runtime._sky_view_lut = _sky_view_lut;
-            _sky_lut_dirty = false;
-        }
-        if (_resources_dirty && _cube_map_pass != nullptr)
-        {
-            _cube_map_pass->Execute(context, rendering_data);
-            _runtime._sky_cubemap = _cube_map_pass->IsSourceCubemap() ? _source_ref : _cube_map_pass->_src_cubemap;
-            _runtime._diffuse_irradiance = _cube_map_pass->_radiance_map;
-            _runtime._specular_prefilter = _cube_map_pass->_prefilter_cubemap;
-            _runtime._diffuse_sh = _diffuse_projector.Output();
-            auto cmd = CommandBufferPool::Get("EnvironmentSHProject");
-            _diffuse_projector.Execute(cmd.get(), _runtime._sky_cubemap.get(), _diffuse_projector.Output().get());
-            context->ExecuteCommandBuffer(cmd);
-            CommandBufferPool::Release(cmd);
-            BindDiffuseSH();
-        }
-        _resources_dirty = false;
-    }
 }

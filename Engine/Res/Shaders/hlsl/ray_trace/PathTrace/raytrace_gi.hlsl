@@ -70,6 +70,7 @@ CBUFFER_START(ComputeCB)
     uint _prev_surface_buffer_idx;
     uint _curr_surface_buffer_idx;
     bool _temporal_history_valid;
+    bool _reservoir_history_valid;
     uint _debug_temporal_target;
     int _accumulation_mode;
     float4 _CameraUvJitter; // previous UV jitter.xy, current UV jitter.zw
@@ -514,7 +515,7 @@ bool IsValidTemporalNeighbor(Surface current, Surface history, float expected01_
 
 Reservoir TemporalReuse(uint2 pixel,Reservoir r,Surface surface,inout RandomCtx ctx,out float3 debug_color)
 {
-    if (!valid_bindless_handle(_prev_surface_buffer_idx) || r.M == 0u)
+    if (!_reservoir_history_valid || !valid_bindless_handle(_prev_surface_buffer_idx) || r.M == 0u)
         return r;
     debug_color = float3(0, 0, 0);
     Reservoir state = InitReservoir();

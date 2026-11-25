@@ -54,7 +54,7 @@ M1 是总计划的第一个可独立验收阶段；内部顺序如下，不再�
 
 ### 实施顺序
 
-1. **记录基线**：使用当前可成功构建的项目配置（记录编译器、宏、启动场景），启动 Editor/Player；抓取默认 Scene、2 摄像机、不同分辨率、ScenePreview、Probe、Debug Snapshot。标注哪些场景当前不存在，临时搭建最小 Case。
+1. **记录基线**：使用当前可成功构建的项目配置（记录编译器、宏、启动场景），后台启动 Editor 并用 `ailu-render-frame-validation` 抓取默认 Scene、2 摄像机、不同分辨率、ScenePreview、Probe、Debug Snapshot。按 progress.md 的 D007 不采集 Player 图像基线或验收。标注哪些场景当前不存在，临时搭建最小 Case。
 2. **删除旧模型**：从 `RenderPipeline.h/.cpp` 移除 `RenderObject/VisibilityObject/RenderNode/ViewEntity/FramePacket`，以及它们的相关成员、`UpdateRenderObject`、`UpdateVisibilityObject`、`OnRenderObjectSubmeshCountChanged`、`ProcessPendingRenderObjects`、`CollectViews/CullView`、`GetRenderObject`、`OnAddRenderObject`。移除 `Setup()/FrameCleanup` 中 `_cur_frame_packet` 的操作。
 3. **删除旧事件注册**：从 `Scene.cpp` 移除 2 处已无消费者的 `RegisterOnComponentAdd<StaticMeshComponent/CSkeletonMesh>`；保持当前 `SceneRenderPreparation` 从 ECS 构造 Primitive 的唯一有效路径。
 4. **RenderGraph-only**：删除 `_is_use_render_graph`，删除 `PrepareViewTargets` 中 TempRT 分支、`DoRender` 的旧 `Execute/BeginPass/EndPass` 链、2D/Cubemap 回退 Blit。保留真正有消费者的 RHI/外部 UI 命令，但不把它伪装成 Camera fallback；同步移除 Editor 对该开关的注释/可访问性。保证每次构图 → Execute → EndFrame 成对发生，失败路径同样清理。
@@ -65,17 +65,17 @@ M1 是总计划的第一个可独立验收阶段；内部顺序如下，不再�
 
 ## Current Milestone
 
-M1：实现已完成并通过编译；运行与图像验收仍未完成。继续本阶段，不进入 M2。
+M1：实现、编译、合成 GPU 验收和 Editor-only 部分图像验收已完成；透明材质场景与 RenderGraph Debug 面板图像仍未验收。用户于 2026-11-24 明确放行进入 M2；M1 阶段结论记为 USER_RELEASED，不把缺项改成 PASS。
 
 ## Progress
 
-- [ ] 改动前真实项目输出基线（只采集了改动前源码构建基线）
+- [x] 改动后 Editor 输出与 RenderGraph 抓帧（2026-11-24）；改动前图像基线缺失，按 D007 不补 Player 图像
 - [x] Old Pipeline 类型和回调全部删除
 - [x] RenderGraph-only，旧 Camera 回退删除
 - [x] LayerMask、RenderingData 默认值与按 Camera RuntimeId 的分辨率状态修复
 - [x] Engine + Editor + Player 编译；TAA 与 Motion Vector acceptance targets 编译
 - [x] 合成 GPU fixture：Deferred/Probe Graph、Feature Active、LayerMask、ShadowCaster、Custom VP、异分辨率相机验收
-- [ ] 真实项目 Editor/Player 视觉验收与默认场景输出检查
+- [ ] Editor-only 视觉门完整：透明材质场景与 RenderGraph Debug 面板画面仍缺；Player 图像不属于验收范围
 
 ## Decision Log
 
@@ -89,7 +89,9 @@ M1：实现已完成并通过编译；运行与图像验收仍未完成。继续
 - 若 `ERenderLayer::kSkyBox` 仍承担天空盒可见性开关，明确天空盒不属于普通 ScenePrimitive 的模型层过滤，它由 `Camera::_is_render_sky_box` 等 View Flag 控制。
 - Tag 编辑器将 `_layer_mask` 保存为单个 layer bit；M1 从 Tag 读取该值，缺少 Tag 时按默认值 `1u` 处理。
 - Graph 编译/资源准备失败会写入 Debug Snapshot 的 `_execution_status` 并有对应错误日志；尚未运行错误注入或实际 Editor Graph 验证。
-- checkout 没有用户的实际 Editor 项目；通过工程空模板建立了隔离 GPU fixture 并完成合成场景运行。当前没有活动 Editor，真实项目视觉与改动前画面基线仍未建立。
+- checkout 没有用户的实际 Editor 项目；通过工程空模板建立了隔离 GPU fixture 并完成合成场景运行。
+- 2026-11-24 后台 Editor 图像验收：使用 `F:\AiluEngine\AiluTestProj\rg_acceptance.ailuproject`。`02_RedFloor_WhiteWall` 的 `FinalBlit`（832x448，4 帧，engine frame 830–833）、`DeferredLightingPass`（3 帧，2394–2396）、`ToneMapping`（3 帧，3453–3455）和 MainWindowUI（1396x856，1 帧）捕获完成；随后 `03_Shadow_Blocker` 的 `FinalBlit`（3 帧，1175–1177）与主窗口截图完成。最终图像能看到天空和 blocker 投影；ToneMapping 输出可正常捕获。
+- 限制：两个场景都没有透明绘制，`TransparentPass` 未出现（300 帧超时）；`ShadowCastPass` 深度纹理无法由当前 PNG 抓帧路径读取（`GetCopyableFootprints failed`），阴影由最终颜色图确认；主窗口没有打开 RenderGraph Debug 面板。AiluTestProj 是 GPU fixture，不等同用户实际工程。没有改动前画面，按用户要求不做 Player 图像验收。
 
 ## Validation
 
@@ -100,10 +102,13 @@ M1：实现已完成并通过编译；运行与图像验收仍未完成。继续
 - [x] 合成 Mesh：Camera Mask=0 隐藏；Mask=1/2 匹配；位组合正确；对应 ShadowCaster layer 进入 shadow cull。
 - [x] CustomVP 下仍应用 LayerMask。
 - [x] 连续交替 320x180/640x360 Camera；首用与后续尺寸变更标记符合各自 Camera 历史，1280x720 重置只影响对应 Camera。
-- [ ] 正常输出有天空盒、阴影、透明、后处理、Editor Debug Graph；禁用 Feature 不注册其 GPU Pass。
+- [x] Editor 正常输出的天空与阴影可见；ToneMapping 和 DeferredLightingPass 图像完成抓帧，帧号连续；禁用 Feature 的 Pass 过滤由既有 M1 runtime case 覆盖。
+- [ ] Editor-only 图像门的透明材质场景与 RenderGraph Debug 面板视觉检查尚缺。不得把缺失 Pass 或未打开的面板报告成通过。
 - [x] `rg 'RenderObject|VisibilityObject|ViewEntity|FramePacket|_is_use_render_graph|OnAddRenderObject'` 不再找到活跃旧 Pipeline 模型或 Graph 开关引用（ECS 泛型 `ViewEntity` 等同名符号除外）。
 
-构建与运行记录（2026-11-20）：源码改动前后的 `build-debug` 通过；Player、TaaGpuAcceptance、MotionVectorGpuAcceptance targets 编译通过。`TaaGpuAcceptance --feature-policy` exit 0 / D3D12 errors 0；Motion Vector `rg_first` capture 完成（320x180，engine frame 89）；LayerMask/Shadow/CustomVP 10 cases 与按 Camera RuntimeId 的分辨率 6 cases 均 exit 0 / D3D12 errors 0。产物位于 `F:\AiluEngine\TestArtifacts\RenderArchitecture_M1_20261120`。未采集改动前真实项目图像，未完成真实项目视觉验收。
+构建与运行记录（2026-11-20）：源码改动前后的 `build-debug` 通过；Player、TaaGpuAcceptance、MotionVectorGpuAcceptance targets 编译通过。`TaaGpuAcceptance --feature-policy` exit 0 / D3D12 errors 0；Motion Vector `rg_first` capture 完成（320x180，engine frame 89）；LayerMask/Shadow/CustomVP 10 cases 与按 Camera RuntimeId 的分辨率 6 cases 均 exit 0 / D3D12 errors 0。产物位于 `F:\AiluEngine\TestArtifacts\RenderArchitecture_M1_20261120`。此记录不含 Player 图像验收。
+
+Editor 图像证据（2026-11-24）：`F:\AiluEngine\TestArtifacts\RenderArchitecture_M1_20261124`，包含 Editor 后台进程与日志、每组 `capture.json`、PNG 和主窗口截图；`shadow_scene_state.json` 保存 `03_Shadow_Blocker` 的场景/相机/Feature 状态。`TransparentPass` 抓帧失败是场景没有该 Pass；`ShadowCastPass` 深度 PNG 抓帧因 DX12 footprint 读取失败，但 `03_Shadow_Blocker` 的 FinalBlit 可见投影。AssetBrowser 对该 fixture 中若干无关 `.alasset` 产生加载错误；所捕获的场景与 RenderGraph Pass 正常完成。
 
 ### 失败处理
 
@@ -115,7 +120,7 @@ M1：实现已完成并通过编译；运行与图像验收仍未完成。继续
 
 ## Outcomes
 
-实现、编译与合成 GPU 验收完成；真实项目的天空盒/阴影/透明/后处理视觉检查仍开放。结论保持 Partial，待补证据后才能在 `progress.md` 决定 Accepted/Rejected。
+实现、编译、合成 GPU 验收和 Editor-only 天空/阴影/后处理图像检查完成；透明场景与 RenderGraph Debug 面板图像仍未验收。用户明确放行 M2；本阶段结论为 USER_RELEASED，验收证据仍为 Partial。
 
 ## Resume Protocol
 

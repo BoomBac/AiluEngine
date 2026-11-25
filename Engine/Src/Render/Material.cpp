@@ -533,6 +533,7 @@ namespace Ailu::Render
             AL_ASSERT_MSG(res_type != EBindResDescType::kUnknown, "Unknown resource type");
             if (res != nullptr)
             {
+                draw_state._is_ready &= res->IsReady();
                 binding._resource = res->Handle();
                 if (const auto *data_version = res->CurrentBufferDataVersion()) binding._data_version = *data_version;
             }

@@ -19,7 +19,13 @@ namespace Ailu::Render
         _rtxdi_compute_shader->SetBool("_enable_resampling", _enable_resampling);
     }
 
-    void RTXDI::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+    bool RTXDI::SupportsView(const ResolvedRenderViewConfig &view_config) const
+    {
+        return view_config._path == ERenderPath::kPathTracing && view_config._purpose == ERenderPurpose::kCamera;
+    }
+
+    void RTXDI::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                const ResolvedRenderViewConfig &)
     {
         renderer.EnqueuePass(_rtxdi_pass.get());
     }
@@ -63,7 +69,7 @@ namespace Ailu::Render
         }
     }
 
-    void RTXDIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void RTXDIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_compute_shader == nullptr || _kernel_ray_gen == kInvalidComputeShaderKernelId)
             return;
@@ -102,14 +108,14 @@ namespace Ailu::Render
                 (void) builder.Write(builder.Import(curr_reservoir), EResourceUsage::kWriteUAV);
             _output_handle = builder.Write(_output_handle, EResourceUsage::kWriteUAV);
         },
-        [this, light_data](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        [this, light_data](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
             auto *output = graph.Resolve<Texture>(_output_handle);
             if (output == nullptr)
                 return;
 
-            const u16 width = static_cast<u16>(data._width);
-            const u16 height = static_cast<u16>(data._height);
+            const u16 width = static_cast<u16>(data._view._width);
+            const u16 height = static_cast<u16>(data._view._height);
             auto [dispatch_x, dispatch_y, dispatch_z] = _compute_shader->CalculateDispatchNum(_kernel_ray_gen, width, height, 1);
 
             _compute_shader->SetTexture(_kernel_ray_gen, "_GBuffer0",
@@ -126,7 +132,7 @@ namespace Ailu::Render
             _compute_shader->SetBuffer(_kernel_ray_gen, "_UnifiedLights", light_data);
             _compute_shader->SetInt("_light_count", static_cast<i32>(_scene_rt_proxy->GetUnifiedLightCount()));
             _compute_shader->SetInts("_GI_TileOffset", {0, 0});
-            _compute_shader->SetInts("_GI_TileSize", {static_cast<i32>(data._width), static_cast<i32>(data._height)});
+            _compute_shader->SetInts("_GI_TileSize", {static_cast<i32>(data._view._width), static_cast<i32>(data._view._height)});
             cmd->Dispatch(_compute_shader.get(), _kernel_ray_gen, dispatch_x, dispatch_y, dispatch_z);
         });
 
@@ -135,7 +141,7 @@ namespace Ailu::Render
             builder.Read(_output_handle);
             rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
         },
-        [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
             cmd->Blit(_output_handle, data._rg_handles._color_target);
         });
@@ -143,18 +149,18 @@ namespace Ailu::Render
         _use_reservoir_a = !_use_reservoir_a;
     }
 
-    bool RTXDIPass::EnsureTarget(const RenderingData &rendering_data)
+    bool RTXDIPass::EnsureTarget(const RenderPassContext &rendering_data)
     {
         if (_output_texture != nullptr &&
-            _output_texture->Width() == rendering_data._width &&
-            _output_texture->Height() == rendering_data._height)
+            _output_texture->Width() == rendering_data._view._width &&
+            _output_texture->Height() == rendering_data._view._height)
         {
             return true;
         }
 
         TextureDesc desc;
-        desc._width = rendering_data._width;
-        desc._height = rendering_data._height;
+        desc._width = rendering_data._view._width;
+        desc._height = rendering_data._view._height;
         desc._format = EALGFormat::kALGFormatR32G32B32A32_FLOAT;
         desc._is_random_access = true;
         desc._mip_num = 0;
@@ -166,7 +172,7 @@ namespace Ailu::Render
         _output_texture->Name("RTXDI_Output");
 
         BufferDesc buf_desc;
-        buf_desc._element_num = rendering_data._width * rendering_data._height;
+        buf_desc._element_num = rendering_data._view._width * rendering_data._view._height;
         buf_desc._element_size = 24u;//sizeof(Reservoir) restir_di.hlsli
         buf_desc._size = buf_desc._element_num * buf_desc._element_size;
         buf_desc._is_random_write = true;

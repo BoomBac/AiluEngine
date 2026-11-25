@@ -16,19 +16,19 @@
 
 namespace Ailu::Render
 {
-    void RenderGraphTextureDebugger::Record(const Camera &cam, RDG::RenderGraph &graph, GraphicsContext &context)
+    void RenderGraphTextureDebugger::Record(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context)
     {
-        AppendDebugTexturePreviewPass(cam, graph, context);
-        AppendDebugTextureThumbnailPasses(cam, graph, context);
+        AppendDebugTexturePreviewPass(cam, current_view_id, graph, context);
+        AppendDebugTextureThumbnailPasses(cam, current_view_id, graph, context);
     }
 
-    void RenderGraphTextureDebugger::SetDebugTexturePreviewRequest(u64 camera_runtime_id, String resource_name,
+    void RenderGraphTextureDebugger::SetDebugTexturePreviewRequest(u64 view_id, String resource_name,
                                                  u32 pass_record_index, String pass_name, u32 pass_ordinal,
                                                  u32 access_index, bool is_output, u32 mip_level, u32 array_slice,
                                                  u32 display_mode, u32 exposure_index, u32 color_space_mode)
     {
         std::lock_guard lock(_debug_texture_preview_mutex);
-        if (_debug_texture_preview_camera_id != camera_runtime_id || _debug_texture_preview_resource_name != resource_name)
+        if (_debug_texture_preview_view_id != view_id || _debug_texture_preview_resource_name != resource_name)
         {
             ++_debug_texture_preview_request_generation;
             _debug_texture_preview_texture = nullptr;
@@ -42,7 +42,7 @@ namespace Ailu::Render
             _debug_texture_preview_texture = nullptr;
             _debug_texture_preview_valid = false;
         }
-        _debug_texture_preview_camera_id = camera_runtime_id;
+        _debug_texture_preview_view_id = view_id;
         _debug_texture_preview_resource_name = std::move(resource_name);
         _debug_texture_preview_pass_record_index = pass_record_index;
         _debug_texture_preview_pass_name = std::move(pass_name);
@@ -98,12 +98,12 @@ namespace Ailu::Render
         return _debug_texture_preview_frozen;
     }
 
-    void RenderGraphTextureDebugger::SetDebugTextureThumbnailRequests(u64 camera_runtime_id,
+    void RenderGraphTextureDebugger::SetDebugTextureThumbnailRequests(u64 view_id,
                                                      Vector<DebugTexturePreviewSelection> selections,
                                                      bool capture_all, bool realtime)
     {
         std::lock_guard lock(_debug_texture_preview_mutex);
-        bool changed = _debug_texture_thumbnail_camera_id != camera_runtime_id ||
+        bool changed = _debug_texture_thumbnail_view_id != view_id ||
             _debug_texture_thumbnail_selections.size() != selections.size();
         if (!changed)
         {
@@ -123,7 +123,7 @@ namespace Ailu::Render
         if (changed)
         {
             ++_debug_texture_thumbnail_generation;
-            _debug_texture_thumbnail_camera_id = camera_runtime_id;
+            _debug_texture_thumbnail_view_id = view_id;
             _debug_texture_thumbnail_selections = std::move(selections);
             _debug_texture_thumbnail_results.clear();
             _debug_texture_thumbnail_status.clear();
@@ -142,7 +142,7 @@ namespace Ailu::Render
             _debug_texture_thumbnail_status = "Capture All rejected: no previewable textures in the selected graph";
             _debug_texture_thumbnail_capture_pending = false;
         }
-        if (_debug_texture_thumbnail_camera_id == 0u || _debug_texture_thumbnail_selections.empty())
+        if (_debug_texture_thumbnail_view_id == 0u || _debug_texture_thumbnail_selections.empty())
         {
             _debug_texture_thumbnail_results.clear();
             _debug_texture_thumbnail_capture_pending = false;
@@ -161,7 +161,7 @@ namespace Ailu::Render
         return _debug_texture_thumbnail_status;
     }
 
-    void RenderGraphTextureDebugger::AppendDebugTextureThumbnailPasses(const Camera &cam, RDG::RenderGraph &graph, GraphicsContext &context)
+    void RenderGraphTextureDebugger::AppendDebugTextureThumbnailPasses(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context)
     {
         Vector<DebugTexturePreviewSelection> selections;
         u64 request_generation = 0u;
@@ -170,12 +170,12 @@ namespace Ailu::Render
             std::lock_guard lock(_debug_texture_preview_mutex);
             if (_debug_texture_preview_frozen)
                 return;
-            if (_debug_texture_thumbnail_camera_id == 0u || _debug_texture_thumbnail_selections.empty())
+            if (_debug_texture_thumbnail_view_id == 0u || _debug_texture_thumbnail_selections.empty())
             {
                 _debug_texture_thumbnail_targets.clear();
                 return;
             }
-            if (_debug_texture_thumbnail_camera_id != cam.RuntimeId())
+            if (_debug_texture_thumbnail_view_id != current_view_id)
                 return;
             selections = _debug_texture_thumbnail_selections;
             request_generation = _debug_texture_thumbnail_generation;
@@ -379,9 +379,9 @@ namespace Ailu::Render
         }
     }
 
-    void RenderGraphTextureDebugger::AppendDebugTexturePreviewPass(const Camera &cam, RDG::RenderGraph &graph, GraphicsContext &context)
+    void RenderGraphTextureDebugger::AppendDebugTexturePreviewPass(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context)
     {
-        u64 camera_runtime_id = 0u;
+        u64 view_id = 0u;
         u64 request_generation = 0u;
         String resource_name;
         u32 pass_record_index = ~0u;
@@ -399,7 +399,7 @@ namespace Ailu::Render
             if (_debug_texture_preview_frozen)
                 return;
             request_generation = _debug_texture_preview_request_generation;
-            camera_runtime_id = _debug_texture_preview_camera_id;
+            view_id = _debug_texture_preview_view_id;
             resource_name = _debug_texture_preview_resource_name;
             pass_record_index = _debug_texture_preview_pass_record_index;
             pass_name = _debug_texture_preview_pass_name;
@@ -412,7 +412,7 @@ namespace Ailu::Render
             color_space_mode = _debug_texture_preview_color_space_mode;
             is_output = _debug_texture_preview_is_output;
         }
-        if (resource_name.empty() || camera_runtime_id != cam.RuntimeId())
+        if (resource_name.empty() || view_id != current_view_id)
             return;
 
         RDG::RGHandle source_handle{};
@@ -536,7 +536,7 @@ namespace Ailu::Render
             },
             [this, source_handle, preview_target_handle, blit_material, preview, request_generation,
              source_view_index, blit_pass_index]
-            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 if (preview == nullptr)
                     return;

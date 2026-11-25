@@ -241,7 +241,7 @@ namespace Ailu::Tests
             auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
             frame._entities = scene ? scene->GetRegister().EntityNum() : 0;
             auto *renderer = Render::RenderPipeline::Get().GetRenderer();
-            frame._passes = renderer ? renderer->GetRenderGraph().GetCompileStats()._compiled_pass_count : 0;
+            frame._passes = renderer ? renderer->GetRenderGraphCompileStats()._compiled_pass_count : 0;
             auto *target = Render::RenderPipeline::Get().GetTarget(0);
             frame._width = target ? target->Width() : 0;
             frame._height = target ? target->Height() : 0;

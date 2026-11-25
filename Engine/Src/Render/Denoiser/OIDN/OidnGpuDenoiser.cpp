@@ -431,7 +431,7 @@ namespace Ailu::Render
                         (void) builder.Write(shared, EResourceUsage::kWriteUAV);
                     },
                     [input, session, ticket, buffer, request](RDG::RenderGraph &pass_graph, CommandBuffer *cmd,
-                                                              const RenderingData &)
+                                                              const RenderPassContext &)
                     {
                         auto *source = pass_graph.Resolve<Texture>(input._radiance);
                         cmd->RecordNativeCallback(
@@ -512,7 +512,7 @@ namespace Ailu::Render
                         builder.Read(shared, EResourceUsage::kReadSRV);
                         (void) builder.Write(target, EResourceUsage::kWriteUAV);
                     },
-                    [session, buffer, preview, ticket](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+                    [session, buffer, preview, ticket](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
                     {
                         cmd->RecordNativeCallback(
                                 [session, buffer, preview, ticket](RHICommandBuffer *rhi)

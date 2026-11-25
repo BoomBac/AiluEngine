@@ -222,7 +222,7 @@ namespace
             graph.AddPass(
                     "RhiBaselineFill", RDG::PassDesc(RDG::EPassType::kCompute),
                     [&](RDG::RenderGraphBuilder &builder) { source = builder.Write(source, EResourceUsage::kWriteUAV); },
-                    [&, source, width, height, iteration](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                    [&, source, width, height, iteration](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
                     {
                         shader->SetInt("_Width", width);
                         shader->SetInt("_Height", height);
@@ -238,7 +238,7 @@ namespace
                         builder.Read(source, EResourceUsage::kReadSRV);
                         output = builder.Write(output, EResourceUsage::kWriteUAV);
                     },
-                    [&, source, output, width, height](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                    [&, source, output, width, height](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
                     {
                         shader->SetTexture(consume, "_Input", pass_graph.Resolve<Texture>(source));
                         shader->SetTexture(consume, "_Output", pass_graph.Resolve<Texture>(output));
@@ -248,7 +248,7 @@ namespace
             graph.AddPass(
                     "RhiBaselineReadback", RDG::PassDesc(RDG::EPassType::kCopy),
                     [output](RDG::RenderGraphBuilder &builder) { builder.Read(output, EResourceUsage::kCopySrc); },
-                    [&, output, iteration](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                    [&, output, iteration](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
                     {
                         ImageCaptureSequenceDesc capture;
                         capture._output_directory = (options._output / std::format("frame_{:04}", iteration)).wstring();
@@ -259,9 +259,9 @@ namespace
             Require(graph.Compile(), "RenderGraph compile failed");
             const auto stats = graph.GetCompileStats();
             Require(stats._compiled_pass_count == 3u, "Unexpected compiled pass count");
-            RenderingData data{};
-            data._width = width;
-            data._height = height;
+            RenderPassContext data{};
+            data._view._width = width;
+            data._view._height = height;
             graph.Execute(context, data);
             if (imported) Require(graph.Export(source) == imported.get(), "RenderGraph import/export lost native owner");
             // Drain all recorded pass packets while graph and shader owners are still alive. No ImGui/Renderer entry is needed.
@@ -346,11 +346,14 @@ int wmain(int argc, wchar_t **argv)
         init._project_file_path = project.wstring();
         init._enable_audio = false;
         init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
-        const auto engine_resources = options._output / "Engine/Res";
-        std::filesystem::create_directories(options._output / "Engine/Inc/Render");
-        std::filesystem::copy_file(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Inc/Render/ShaderInterop.h",
-                                   options._output / "Engine/Inc/Render/ShaderInterop.h");
-        std::filesystem::copy(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Res", engine_resources, std::filesystem::copy_options::recursive);
+        const auto source_engine = std::filesystem::path(Application::GetAiluRoot()) / "Engine";
+        const auto fixture_engine = options._output / "Engine";
+        const auto engine_resources = fixture_engine / "Res";
+        const auto shader_headers = std::filesystem::path("Inc/Render");
+        std::filesystem::create_directories(fixture_engine / shader_headers);
+        for (const char *header : {"ShaderInterop.h", "ShaderFeatureInterop.h"})
+            std::filesystem::copy_file(source_engine / shader_headers / header, fixture_engine / shader_headers / header);
+        std::filesystem::copy(source_engine / "Res", engine_resources, std::filesystem::copy_options::recursive);
         init._runtime_engine_root = engine_resources.wstring();
         ApplicationDesc desc;
         desc._window_width = desc._gameview_width = 64u;

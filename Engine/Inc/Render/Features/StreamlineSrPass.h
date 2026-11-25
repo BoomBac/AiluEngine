@@ -12,7 +12,7 @@ namespace Ailu::Render
     {
     public:
         StreamlineSrPass();
-        void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) final;
 
     private:
         Ref<Shader> _color_domain_shader;
@@ -23,7 +23,9 @@ namespace Ailu::Render
     {
     public:
         StreamlineSrFeature();
-        void AddRenderPasses(Renderer& renderer, const RenderingData& rendering_data) final;
+        bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+        void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                             const ResolvedRenderViewConfig &view_config) final;
 
     private:
         StreamlineSrPass _pass;

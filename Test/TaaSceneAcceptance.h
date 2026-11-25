@@ -12,7 +12,7 @@ public:
                          "expected_current_only,output_id,forward_x,forward_y,forward_z\n";
     }
 
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (_sample >= _total_samples)
             return;
@@ -32,7 +32,7 @@ public:
             if (resolved.IsValid())
                 builder.Read(resolved);
         }, [this, current, resolved, motion, phase, sample, jitter](RDG::RenderGraph &pass_graph, CommandBuffer *cmd,
-                                                                 const RenderingData &rendering_data)
+                                                                 const RenderPassContext &rendering_data)
         {
             Capture(*cmd, pass_graph.Resolve<Texture>(current), sample, "current");
             Capture(*cmd, pass_graph.Resolve<Texture>(motion), sample, "motion");
@@ -40,7 +40,7 @@ public:
             if (output)
                 Capture(*cmd, output, sample, "resolved");
             _observations << sample << ',' << phase << ',' << g_pGfxContext->GetFrameCount() << ','
-                          << rendering_data._width << ',' << rendering_data._height << ',' << jitter.z << ',' << jitter.w
+                          << rendering_data._view._width << ',' << rendering_data._view._height << ',' << jitter.z << ',' << jitter.w
                           << ',' << _taa->IsActive() << ',' << static_cast<u32>(_camera._anti_aliasing) << ','
                           << _taa->_history_factor << ',' << _expected_current_only << ',' << (output ? output->ID() : 0u)
                           << ',' << _camera.Forward().x << ',' << _camera.Forward().y << ',' << _camera.Forward().z << '\n';
@@ -216,7 +216,8 @@ class TaaSceneAcceptanceFeature final : public RenderFeature
 public:
     TaaSceneAcceptanceFeature(const WString &output, Camera &camera)
         : RenderFeature("M3SceneAcceptance"), _pass(output, camera) {}
-    void AddRenderPasses(Renderer &renderer, const RenderingData &) override { renderer.EnqueuePass(&_pass); }
+    bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
+    void AddRenderPasses(Renderer &renderer, const RenderPassContext &, const ResolvedRenderViewConfig &) override { renderer.EnqueuePass(&_pass); }
     TaaSceneAcceptancePass _pass;
 };
 

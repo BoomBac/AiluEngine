@@ -212,7 +212,7 @@ public:
     {
         _event = static_cast<ERenderPassEvent>(1);
     }
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (_state._skinning != nullptr)
             _state._skinning->RecordRenderGraph(graph, data);
@@ -231,7 +231,7 @@ public:
         _depth = RenderTexture::Create(320, 180, _name, ERenderTargetFormat::kRFloat);
     }
 
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (!_before && _state._skinning != nullptr)
             graph.AddVertexBufferReads(_state._skinning->GetRenderGraphOutputHandles());
@@ -246,31 +246,13 @@ public:
             (void)builder.Write(copy);
             if (!_before)
                 builder.Read(motion);
-        }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+        }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             cmd->Blit(depth, copy);
             _state.Capture(*cmd, graph.Resolve<Texture>(copy), _before ? "depth_before" : "depth_after");
             if (!_before)
                 _state.Capture(*cmd, graph.Resolve<Texture>(motion), "motion");
         });
-    }
-
-    void Execute(GraphicsContext *context, RenderingData &data) override
-    {
-        if (!_state._capture)
-            return;
-        auto cmd = CommandBufferPool::Get(_name);
-        cmd->Blit(data._camera_depth_target_handle, _depth.get());
-        _state.Capture(*cmd, _depth.get(), _before ? "depth_before" : "depth_after");
-        if (!_before)
-        {
-            const auto snapshot = Shader::CaptureGlobalResourceSnapshot();
-            const auto found = snapshot._resources.find(Shader::PropertyID("_MotionVectorTexture"));
-            _state.Capture(*cmd, found == snapshot._resources.end() ? nullptr :
-                dynamic_cast<Texture *>(found->second._resource), "motion");
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
     }
 
 private:
@@ -284,17 +266,20 @@ class AcceptanceFeature final : public RenderFeature
 public:
     explicit AcceptanceFeature(AcceptanceState &state)
         : RenderFeature("M2Acceptance"), _state(state), _skinning(state), _before(state, true), _after(state, false) {}
-    void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) override
+    bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
+    void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                         const ResolvedRenderViewConfig &view_config) override
     {
         if (_state._layer_test && _state._layer_test_index < kLayerMaskCases.size() &&
-            rendering_data._camera == _state._layer_test_camera)
+            rendering_data._view._camera != nullptr && _state._layer_test_camera != nullptr &&
+            rendering_data._view._camera->RuntimeId() == _state._layer_test_camera->RuntimeId())
         {
             const auto &test_case = kLayerMaskCases[_state._layer_test_index];
             bool is_visible = false;
             bool is_shadow_visible = false;
             for (const auto &view : renderer.FrameViews())
             {
-                if (view._camera != _state._layer_test_camera)
+                if (view._camera_runtime_id != _state._layer_test_camera->RuntimeId())
                     continue;
                 for (const auto &[queue, objects] : view._cull_result)
                     is_visible |= std::any_of(objects.begin(), objects.end(), [this](const auto &object)
@@ -302,14 +287,14 @@ public:
                         return object._entity == static_cast<u32>(_state._layer_test_entity);
                     });
             }
-            const auto *shadow_set = rendering_data._shadow_set;
+            const auto *shadow_set = rendering_data._view._shadow_set;
             u32 shadow_view_count = 0u;
             if (shadow_set != nullptr)
             {
                 shadow_view_count = static_cast<u32>(shadow_set->_views.size());
-                if (test_case._expected_shadow_visible && rendering_data._scene_primitives != nullptr &&
-                    !rendering_data._scene_primitives->empty())
-                    std::cout << "ShadowMask primitive=" << rendering_data._scene_primitives->front()._layer_mask
+                if (test_case._expected_shadow_visible && rendering_data._scene_data._scene_primitives != nullptr &&
+                    !rendering_data._scene_data._scene_primitives->empty())
+                    std::cout << "ShadowMask primitive=" << rendering_data._scene_data._scene_primitives->front()._layer_mask
                               << " view=" << shadow_set->_views.front()._camera._layer_mask << '\n' << std::flush;
                 for (const auto &shadow_view : shadow_set->_views)
                     for (const auto &[queue, objects] : shadow_view._cull_result)
@@ -333,10 +318,11 @@ public:
             const auto &test_case = kResolutionCases[_state._resolution_test_index];
             Camera *expected_camera = test_case._camera_index == 0u
                 ? _state._resolution_camera_a : _state._resolution_camera_b;
-            const bool passed = rendering_data._camera == expected_camera &&
-                rendering_data._is_res_changed == test_case._expected_changed;
+            const bool passed = rendering_data._view._camera != nullptr && expected_camera != nullptr &&
+                rendering_data._view._camera->RuntimeId() == expected_camera->RuntimeId() &&
+                rendering_data._view._is_res_changed == test_case._expected_changed;
             std::cout << "ResolutionState camera=" << test_case._camera_index << " size=" << test_case._width << 'x'
-                      << test_case._height << " changed=" << rendering_data._is_res_changed << " expected="
+                      << test_case._height << " changed=" << rendering_data._view._is_res_changed << " expected="
                       << test_case._expected_changed << '\n' << std::flush;
             _state._resolution_test_failed |= !passed;
             ++_state._resolution_test_index;

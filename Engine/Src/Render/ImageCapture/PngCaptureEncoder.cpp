@@ -45,6 +45,7 @@ namespace
         switch (format)
         {
         case EALGFormat::kALGFormatR32G32B32A32_FLOAT:
+        case EALGFormat::kALGFormatR16G16B16A16_FLOAT:
         case EALGFormat::kALGFormatR11G11B10_FLOAT: return true;
         default: return false;
         }
@@ -152,6 +153,13 @@ namespace
             out = {pixel[0] / 255.0f, pixel[1] / 255.0f, pixel[2] / 255.0f, pixel[3] / 255.0f};
             break;
         }
+        case EALGFormat::kALGFormatB8G8R8A8_UNORM:
+        case EALGFormat::kALGFormatB8G8R8A8_UNORM_SRGB:
+        {
+            const u8 *pixel = row + static_cast<size_t>(x) * 4u;
+            out = {pixel[2] / 255.0f, pixel[1] / 255.0f, pixel[0] / 255.0f, pixel[3] / 255.0f};
+            break;
+        }
         case EALGFormat::kALGFormatR11G11B10_FLOAT:
         {
             const u32 packed = reinterpret_cast<const u32 *>(row)[x];
@@ -203,6 +211,9 @@ bool PngCaptureEncoder::Encode(const ImageCaptureCpuImage &image, const WString 
     }
 
     Vector<u8> pixels(static_cast<size_t>(sub._width) * sub._height * 4u);
+    const bool encoded_srgb = image._format == EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB ||
+                              image._format == EALGFormat::kALGFormatB8G8R8A8_UNORM_SRGB;
+    const bool map_hdr = _tone_map_hdr && IsFloatFormat(image._format);
     for (u32 y = 0u; y < sub._height; ++y)
     {
         const u8 *row = sub._data + static_cast<size_t>(y) * sub._row_pitch;
@@ -210,9 +221,13 @@ bool PngCaptureEncoder::Encode(const ImageCaptureCpuImage &image, const WString 
         for (u32 x = 0u; x < sub._width; ++x)
         {
             const FloatRgba value = ReadPixel(row, x, image._format);
-            dst[x * 4u + 0u] = LinearToSrgbByte(value._r, _tone_map_hdr);
-            dst[x * 4u + 1u] = LinearToSrgbByte(value._g, _tone_map_hdr);
-            dst[x * 4u + 2u] = LinearToSrgbByte(value._b, _tone_map_hdr);
+            const auto color_byte = [encoded_srgb, map_hdr](f32 value)
+            {
+                return encoded_srgb ? static_cast<u8>(std::lround(value * 255.0f)) : LinearToSrgbByte(value, map_hdr);
+            };
+            dst[x * 4u + 0u] = color_byte(value._r);
+            dst[x * 4u + 1u] = color_byte(value._g);
+            dst[x * 4u + 2u] = color_byte(value._b);
             dst[x * 4u + 3u] = static_cast<u8>(std::lround(std::clamp(value._a, 0.0f, 1.0f) * 255.0f));
         }
     }

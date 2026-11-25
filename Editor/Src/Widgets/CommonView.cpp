@@ -46,7 +46,7 @@ namespace Ailu
             auto btn = _vb->AddChild<UI::Button>();
             btn->SetText("Capture RenderGraph");
             btn->OnMouseClick() += [](UI::UIEvent &e) {
-                RenderPipeline::Get().GetRenderer()->GetRenderGraph()._is_debug = true;
+                RenderPipeline::Get().GetRenderer()->SetRenderGraphDebugEnabled(true);
             };
         }
         void CommonView::Update(f32 dt)

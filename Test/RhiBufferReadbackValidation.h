@@ -70,6 +70,54 @@ namespace Ailu::Tests
             check(rejected, "readback-pool-zero-size-rejected");
         }
 
+        {
+            // Hold the real queue behind a CPU-signalled fence: readiness checks cannot pass merely because the GPU was fast.
+            struct QueueCreationGate
+            {
+                ComPtr<ID3D12Fence> _fence;
+                ~QueueCreationGate() { if (_fence) _fence->Signal(1u); }
+            };
+            Ref<GPUBuffer> append, indirect;
+            {
+                QueueCreationGate gate;
+                check(SUCCEEDED(context.GetDevice()->CreateFence(0u, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate._fence))),
+                      "sync-create-readiness-gate-created");
+                check(SUCCEEDED(context.GetValidationQueue()->Wait(gate._fence.Get(), 1u)), "sync-create-readiness-queue-gated");
+                BufferDesc allocation_desc{};
+                allocation_desc._target = EGPUBufferTarget::kStructured;
+                allocation_desc._element_size = sizeof(u32);
+                allocation_desc._element_num = 16u;
+                allocation_desc._size = 64u;
+                auto allocation = GPUBuffer::CreateSync(allocation_desc, "M4 allocation-only structured immediate readiness");
+                check(allocation->IsReady() && allocation->NativeResource()._res != nullptr,
+                      "sync-legacy-allocation-ready-before-queue-fence-completes");
+                for (const auto memory : {RHI::EMemoryUsage::kGpuOnly, RHI::EMemoryUsage::kCpuUpload, RHI::EMemoryUsage::kCpuReadback})
+                {
+                    const auto usage = memory == RHI::EMemoryUsage::kCpuReadback ? RHI::EBufferUsage::kCopyDestination
+                        : RHI::EBufferUsage::kCopySource;
+                    const RHI::BufferDesc physical{64u, usage, memory};
+                    auto buffer = GPUBuffer::CreateSync(physical, "M4 physical allocation-only immediate readiness");
+                    check(buffer->IsReady() && buffer->NativeResource()._res != nullptr,
+                          "sync-physical-allocation-ready-before-queue-fence-completes");
+                }
+                allocation_desc._target = EGPUBufferTarget::kAppend;
+                append = GPUBuffer::CreateSync(allocation_desc, "M4 implicit append counter creation fence");
+                allocation_desc._target = EGPUBufferTarget::kIndirectArguments;
+                indirect = GPUBuffer::CreateSync(allocation_desc, "M4 implicit indirect counter creation fence");
+                check(!append->IsReady() && !indirect->IsReady(), "sync-normalized-implicit-counters-retain-gpu-creation-fence");
+                check(SUCCEEDED(gate._fence->Signal(1u)), "sync-create-readiness-queue-released");
+            }
+            base_context.WaitForGpu();
+            for (const auto &buffer : {append, indirect})
+            {
+                check(buffer->IsReady(), "sync-implicit-counter-ready-after-actual-creation-fence");
+                auto *native = static_cast<D3DGPUBuffer *>(buffer.get());
+                u32 counter_value = ~0u;
+                context.ReadBack(native->CounterResource(), reinterpret_cast<u8 *>(&counter_value), sizeof(counter_value));
+                check(counter_value == 0u, "sync-implicit-counter-initialization-copy-completes-before-readback");
+            }
+        }
+
         BufferDesc desc;
         desc._target = EGPUBufferTarget::kRaw;
         desc._size = 272u;

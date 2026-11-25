@@ -26,6 +26,7 @@
 #include "Render/AssetPreviewMaterial.h"
 #include "Project/ProjectManager.h"
 #include "Scene/Scene.h"
+#include "../../../Test/EditorPickingAcceptance.h"
 
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -531,6 +532,7 @@ return script
                 {"Cpu.SceneDocuments", "Serialization", "none", ETestKind::kCpuSceneDocuments, 30u},
                 {"Cpu.GpuAccessRejected", "Automation", "none", ETestKind::kCpuGpuAccessRejected, 5u},
                 {"Rendering.OffscreenFrameSingle", "Rendering", "offscreen", ETestKind::kOffscreenFrameSingle, 10u},
+                {"Rendering.PickingSceneSwitch", "Rendering", "hidden-compat", ETestKind::kPickingSceneSwitch, 90u},
                 {"Rendering.OffscreenFrameBoundary", "Rendering", "offscreen", ETestKind::kOffscreenFrameBoundary, 10u},
                 {"Rendering.OffscreenFrameStress", "Rendering", "offscreen", ETestKind::kOffscreenFrameStress, 30u},
                 {"Rendering.OffscreenCapture", "Rendering", "offscreen", ETestKind::kOffscreenCapture, 15u},
@@ -1693,12 +1695,14 @@ return script
                 case ETestKind::kOffscreenGraphFinalCapture:
                 case ETestKind::kPsoPreviewCapture:
                 case ETestKind::kPsoRecipeBudget:
+                case ETestKind::kPickingSceneSwitch:
                     break;
             }
         }
 
         void AutomationBatchRunner::FinishCurrentTest(TestResult result)
         {
+            _picking_acceptance.reset();
             _pso_preview_target.reset();
             _pso_reload_material.reset();
             _pso_reload_shader.reset();
@@ -1833,6 +1837,24 @@ return script
                 result._status = "timeout";
                 result._error_code = "test_timeout";
                 result._error_message = "test deadline exceeded";
+                FinishCurrentTest(std::move(result));
+                return;
+            }
+
+            if (test._kind == ETestKind::kPickingSceneSwitch)
+            {
+                if (!_picking_acceptance)
+                    _picking_acceptance = MakeRef<EditorPickingAcceptance>();
+                String error, details;
+                if (!_picking_acceptance->Tick(error, details))
+                    return;
+                TestResult result;
+                result._name = test._name;
+                result._status = error.empty() ? "passed" : "failed";
+                result._error_code = error.empty() ? String{} : "picking_scene_identity";
+                result._error_message = error;
+                result._actual = details;
+                LOG_INFO("[PickingAcceptance] status={} details={} error={}", result._status, details, error);
                 FinishCurrentTest(std::move(result));
                 return;
             }

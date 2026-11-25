@@ -341,7 +341,7 @@ namespace
                                 ? builder.WriteAfter(handles[pass], EResourceUsage::kWriteUAV) : builder.Write(handles[pass], EResourceUsage::kWriteUAV);
                         },
                         [&, pass, target = handles[pass], inputs, input_count, pass_kernel = graph_kernels[input_count], token = u32(row._expected_token)]
-                        (RDG::RenderGraph &rg, CommandBuffer *command, const RenderingData &)
+                        (RDG::RenderGraph &rg, CommandBuffer *command, const RenderPassContext &)
                         {
                             if (options._statistics)
                                 command->RecordNativeCallback([&row, pass](RHICommandBuffer *) { row._pass_begin[pass] = Clock::now(); });
@@ -383,8 +383,8 @@ namespace
                 context.ExecuteCommandBufferSync(begin);
                 CommandBufferPool::Release(begin);
                 const auto execute_begin = options._statistics ? Clock::now() : Clock::time_point{};
-                RenderingData data{};
-                data._width = width; data._height = height;
+                RenderPassContext data{};
+                data._view._width = width; data._view._height = height;
                 graph.Execute(context, data);
                 const auto drain_begin = options._statistics ? Clock::now() : Clock::time_point{};
                 context.EndFrame();

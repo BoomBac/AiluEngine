@@ -14,25 +14,27 @@ namespace Ailu::Render
 {
     class Camera;
     struct AutoExposureSettings;
-    struct RenderingData;
+    struct RenderPassContext;
 
     class AutoExposurePass
     {
     public:
         AutoExposurePass();
 
-        RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderingData &rendering_data,
+        RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,
                              const Camera &camera, const AutoExposureSettings &settings);
-        RenderTexture *GetPreExposureTexture(const Camera &camera) const;
-        RenderTexture *GetPreviousPreExposureTexture(const Camera &camera) const;
+        RenderTexture *GetPreExposureTexture(const Camera &camera, u64 view_id) const;
+        RenderTexture *GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const;
 
     private:
         struct CameraExposureState
         {
             Ref<RenderTexture> _history_a;
             Ref<RenderTexture> _history_b;
-            const Camera *_camera_identity = nullptr;
             u64 _last_render_frame = 0u;
+            u64 _view_id = 0u;
+            u32 _source_width = 0u;
+            u32 _source_height = 0u;
             u64 _camera_reset_revision = 0u;
             bool _write_a = true;
             bool _history_valid = false;

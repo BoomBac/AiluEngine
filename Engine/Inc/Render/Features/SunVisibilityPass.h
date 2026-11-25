@@ -13,14 +13,14 @@
 namespace Ailu::Render
 {
     class Camera;
-    struct RenderingData;
+    struct RenderPassContext;
 
     class SunVisibilityPass
     {
     public:
         SunVisibilityPass();
 
-        void Record(RDG::RenderGraph &graph, RenderingData &rendering_data);
+        void Record(RDG::RenderGraph &graph, RenderPassContext &rendering_data);
         RDG::RGHandle GetOutput() const { return _output; }
         RenderTexture *GetOutput(const Camera &camera) const;
 

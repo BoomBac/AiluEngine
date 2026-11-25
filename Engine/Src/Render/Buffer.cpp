@@ -142,8 +142,12 @@ namespace Ailu::Render
 			{
                                 auto buf = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
 				buf->Name(name);
-				GraphicsContext::Get().CreateResourceSync(buf.get());
-				return buf;
+                GraphicsContext::Get().CreateResourceSync(buf.get());
+                // A new allocation has no initial data. Only normalized legacy counters record a GPU initialization copy;
+                // ordinary storage is usable as soon as its CPU allocation/views exist. SetData versions copy during command recording.
+                if ((buf->_desc._target & EGPUBufferTarget::kCounter) == 0u)
+                    buf->SetCreatedFence(0u);
+                return buf;
 			}
 		}
 		AL_ASSERT_MSG(false, "Unsupported render api!");
@@ -177,6 +181,9 @@ namespace Ailu::Render
                 auto buffer = AdoptGpuResource(new RHI::DX12::D3DGPUBuffer(desc));
                 buffer->Name(name);
                 GraphicsContext::Get().CreateResourceSync(buffer.get());
+                // Physical descriptors have no implicit counter/default view policy and this factory accepts no initial data.
+                // Native allocation is CPU-only for GPUOnly, CPUUpload and CPUReadback; later uploads retain their command/fence protocol.
+                buffer->SetCreatedFence(0u);
                 return buffer;
         }
 	#pragma endregion

@@ -83,7 +83,7 @@ namespace Ailu
         VolumetricFogPass::~VolumetricFogPass()
         {
         }
-        void VolumetricFogPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+        void VolumetricFogPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
         {
             //static RDG::RGHandle s_max_z_handle;
             //static Vector2f maxz_sample_uv_scale;
@@ -95,12 +95,12 @@ namespace Ailu
             //     builder.Read(rendering_data._rg_handles._depth_tex);
             //     s_max_z_handle = builder.Write(s_max_z_handle);
             // }, 
-            // [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            // [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             // {
-            //     u32 sample_width = (data._width + _voxel_num.x - 1) / _voxel_num.x;
-            //     u32 sample_height = (data._height + _voxel_num.y - 1) / _voxel_num.y;
-            //     maxz_sample_uv_scale.x = (data._width / (f32)_voxel_num.x) / (f32)sample_width;
-            //     maxz_sample_uv_scale.y = (data._height / (f32)_voxel_num.y) / (f32)sample_height;
+            //     u32 sample_width = (data._view._width + _voxel_num.x - 1) / _voxel_num.x;
+            //     u32 sample_height = (data._view._height + _voxel_num.y - 1) / _voxel_num.y;
+            //     maxz_sample_uv_scale.x = (data._view._width / (f32)_voxel_num.x) / (f32)sample_width;
+            //     maxz_sample_uv_scale.y = (data._view._height / (f32)_voxel_num.y) / (f32)sample_height;
             //     _max_z_cs->SetVector("_radius", Vector2f((f32)sample_width, (f32)sample_height));
             //     auto kernel = _max_z_cs->FindKernel("MaxZ");
             //     //_max_z_cs->SetTexture("_VolumetricLight", _cur_light_texture);
@@ -135,7 +135,7 @@ namespace Ailu
                 _inject_handle = builder.Write(_inject_handle,EResourceUsage::kWriteUAV);
             }, 
             [this, shadow_handle, spot_shadow_handle, point_shadow_handle, environment_sh_handle, volume_handle]
-            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 auto *cur_light = graph.Resolve<Texture3D>(_inject_handle);
                 auto *history_light = graph.Resolve<Texture3D>(_history_light_handle);
@@ -149,10 +149,14 @@ namespace Ailu
                 auto *volumes = graph.Resolve<GPUBuffer>(volume_handle);
                 if (volumes == nullptr || !volumes->IsReady())
                     return;
+                auto *blue_noise = ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
+                if (blue_noise == nullptr || !blue_noise->IsReady())
+                    return;
+                _volumetric_fog->SetTexture(_light_injection_kernel, "_BlueNoise", blue_noise);
                 _volumetric_fog->SetBuffer(_light_injection_kernel, "_LocalFogVolumes", volumes);
                 _volumetric_fog->SetInt("_local_fog_count", _local_fog_count);
-                const Camera *cam = data._camera;
-                auto *scene_data = ConstantBuffer::As<CBufferPerSceneData>(data._p_per_scene_cbuf);
+                const Camera *cam = data._view._camera;
+                auto *scene_data = ConstantBuffer::As<CBufferPerSceneData>(data._view._p_per_scene_cbuf);
                 u64 lighting_signature = 14695981039346656037ull;
                 const auto hash_bytes = [&lighting_signature](const void *value, size_t size)
                 {
@@ -227,7 +231,7 @@ namespace Ailu
                 _volumetric_fog->SetTexture(_local_light_kernel, "_FogMedium", medium_texture);
                 _volumetric_fog->SetTexture(_local_light_kernel, "_VolumetricLight", cur_light);
                 _volumetric_fog->SetTexture(_local_light_kernel, "_BlueNoise",
-                    ResourceMgr::Get().Get<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset"));
+                    blue_noise);
                 if (spot_shadow_handle.IsValid())
                     _volumetric_fog->SetTexture(_local_light_kernel, "_AddLightShadowMaps",
                         graph.Resolve<Texture>(spot_shadow_handle));
@@ -304,13 +308,13 @@ namespace Ailu
                 _accum_handle = builder.Write(fog_accum, EResourceUsage::kWriteUAV);
                 rendering_data._rg_handles._volumetric_fog_accum = _accum_handle;
             },
-            [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 auto *cur_light = graph.Resolve<Texture3D>(_inject_handle);
                 auto *accum_tex = graph.Resolve<Texture3D>(_accum_handle);
                 if (cur_light == nullptr || accum_tex == nullptr)
                     return;
-                // const Camera* cam = Camera::sSelected? Camera::sSelected : data._camera;
+                // const Camera* cam = Camera::sSelected? Camera::sSelected : data._view._camera;
                 // _volumetric_fog->SetMatrix("_matrix_iv",MatrixInverse(cam->GetView()));
                 // _volumetric_fog->SetMatrix("_matrix_ip",MatrixInverse(cam->GetProjNoJitter()));
                 // _volumetric_fog->SetFloat("_cam_near", cam->Near());
@@ -332,7 +336,7 @@ namespace Ailu
                     rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                     rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                 }, 
-                [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                             { 
                     auto *cur_light = graph.Resolve<Texture3D>(_inject_handle);
                     if (cur_light == nullptr)
@@ -349,12 +353,6 @@ namespace Ailu
             }
 
         }
-        void VolumetricFogPass::BeginPass(GraphicsContext *context)
-        {
-        }
-        void VolumetricFogPass::EndPass(GraphicsContext *context)
-        {
-        }
         #pragma endregion
 
         VolumetricFogCompositePass::VolumetricFogCompositePass() : RenderPass("VolumetricFog_Composite")
@@ -364,7 +362,7 @@ namespace Ailu
             _composite_material = MakeRef<Material>(shader.get(), "VolumetricFogComposite");
         }
 
-        void VolumetricFogCompositePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+        void VolumetricFogCompositePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
         {
             if (!rendering_data._rg_handles._volumetric_fog_accum.IsValid())
                 return;
@@ -379,11 +377,11 @@ namespace Ailu
                 // Keep the existing sky/opaque color as the blend destination without sampling it as an SRV.
                 rendering_data._rg_handles._color_target = builder.WriteAfter(rendering_data._rg_handles._color_target,
                                                                              EResourceUsage::kWriteRTV);
-            }, [this, fog_handle, depth_handle](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            }, [this, fog_handle, depth_handle](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 _composite_material->SetTexture("_VolumetricFogAccum", graph.Resolve<Texture>(fog_handle));
                 _composite_material->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(depth_handle));
-                const auto *cam = data._camera;
+                const auto *cam = data._view._camera;
                 _composite_material->SetFloat("_fog_far", std::max(cam->Near() * 1.001f,
                                                                   std::min(cam->Far(), _fog_distance)));
                 cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kLoad);
@@ -436,13 +434,13 @@ namespace Ailu
 
         }
 
-        void VolumetricFog::UpdateLocalFogVolumes(const RenderingData &rendering_data)
+        void VolumetricFog::UpdateLocalFogVolumes(const RenderPassContext &rendering_data)
         {
             Vector<LocalFogVolumeData> volumes;
             u32 enabled_count = 0u;
-            if (rendering_data._scene != nullptr)
+            if (rendering_data._scene_data._scene != nullptr)
             {
-                const auto &registry = rendering_data._scene->GetRegister();
+                const auto &registry = rendering_data._scene_data._scene->GetRegister();
                 u32 volume_index = 0u;
                 for (const auto &volume : registry.View<ECS::LocalFogVolumeComponent>())
                 {
@@ -555,28 +553,34 @@ namespace Ailu
             _scratch_light_b = CreateLightTexture(_voxel_num, "VolumetricLightScratchB");
             _scratch_is_cur_a = true;
             _histories.clear();
-            _last_camera_hash = 0u;
             _volumetric_fog_pass->_voxel_num = _voxel_num;
         }
 
-        void VolumetricFog::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+        bool VolumetricFog::SupportsView(const ResolvedRenderViewConfig &view_config) const
         {
-            const Camera *camera = rendering_data._camera;
+            return view_config._path == ERenderPath::kDeferred && view_config._purpose == ERenderPurpose::kCamera &&
+                   view_config._is_perspective;
+        }
+
+        void VolumetricFog::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                            const ResolvedRenderViewConfig &view_config)
+        {
+            const Camera *camera = rendering_data._view._camera;
             if (camera == nullptr)
                 return;
             // Volumetric fog is a perspective 3D effect. Orthographic cameras (2D games,
             // isometric views) have no meaningful froxel depth distribution, and height fog
             // would darken sprites by their screen position. Keep the shader path disabled.
-            if (camera->Type() == ECameraType::kOrthographic)
+            if (!view_config._is_perspective)
             {
-                if (rendering_data._p_per_camera_cbuf != nullptr)
+                if (rendering_data._view._p_per_camera_cbuf != nullptr)
                 {
-                    auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf);
+                    auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf);
                     camera_data->_volumetric_fog_enabled = 0.0f;
                 }
                 return;
             }
-            UpdateFroxelResolution(rendering_data._width, rendering_data._height);
+            UpdateFroxelResolution(rendering_data._view._width, rendering_data._view._height);
             UpdateLocalFogVolumes(rendering_data);
             const std::array<f32, 13> fog_settings{_fog_density, _fog_height, _height_falloff, _intensity,
                 _ambient_intensity, _g, _blend_factor, f32(_medium_debug_mode), f32(_max_local_lights),
@@ -601,20 +605,25 @@ namespace Ailu
             _volumetric_fog_cs->SetInt("_medium_debug_mode", _medium_debug_mode);
             _volumetric_fog_cs->SetBool("_local_lights_enabled", _local_lights_enabled);
             _volumetric_fog_cs->SetBool("_local_light_shadows", _local_light_shadows);
-            const u64 camera_hash = camera->RuntimeId();
-            const f32 fog_far = std::max(camera->Near() * 1.001f, std::min(camera->Far(), _fog_distance));
-            if (rendering_data._p_per_camera_cbuf != nullptr)
+            const u64 camera_hash = rendering_data._view._view_id;
+            const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+            std::erase_if(_histories, [frame_index](const auto &entry)
             {
-                auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf);
+                return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;
+            });
+            const f32 fog_far = std::max(camera->Near() * 1.001f, std::min(camera->Far(), _fog_distance));
+            if (rendering_data._view._p_per_camera_cbuf != nullptr)
+            {
+                auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf);
                 camera_data->_volumetric_fog_far = fog_far;
                 camera_data->_volumetric_fog_enabled = 1.0f;
             }
-            const bool temporal_allowed = _temporal_reprojection && !renderer.IsRenderingCubemap();
+            const bool temporal_allowed = _temporal_reprojection && !view_config._is_cubemap;
             VolumetricFogHistory *history_state = nullptr;
             Texture3D *cur_light = nullptr;
             Texture3D *history_light = nullptr;
             bool history_valid = false;
-            if (renderer.IsRenderingCubemap())
+            if (view_config._is_cubemap)
             {
                 cur_light = _scratch_is_cur_a ? _scratch_light_a.get() : _scratch_light_b.get();
                 history_light = _scratch_is_cur_a ? _scratch_light_b.get() : _scratch_light_a.get();
@@ -623,18 +632,18 @@ namespace Ailu
             else
             {
                 auto &history = _histories[camera_hash];
+                history._last_used_frame = frame_index;
                 if (!history._light_a || !history._light_b)
                 {
                     history._light_a = CreateLightTexture(_voxel_num, std::format("VolumetricLight_{}_A", camera_hash));
                     history._light_b = CreateLightTexture(_voxel_num, std::format("VolumetricLight_{}_B", camera_hash));
                     history._valid = false;
                 }
-                const bool camera_switched = _last_camera_hash != 0u && _last_camera_hash != camera_hash;
                 const bool projection_changed = history._valid &&
                     (!MatrixNearlyEqual(camera->GetProjNoJitter(), history._prev_proj, 1e-4f) ||
                      std::abs(camera->Near() - history._prev_near) > 1e-4f ||
                      std::abs(fog_far - history._prev_far) > 1e-4f);
-                const bool history_invalid = !history._valid || camera_switched || projection_changed ||
+                const bool history_invalid = !history._valid || projection_changed ||
                     IsCameraCut(history, *camera, fog_far) || (temporal_allowed && !history._temporal_was_enabled);
                 if (history_invalid)
                     history._valid = false;
@@ -643,21 +652,20 @@ namespace Ailu
                 cur_light = history._is_cur_a ? history._light_a.get() : history._light_b.get();
                 history_light = history._is_cur_a ? history._light_b.get() : history._light_a.get();
                 history._temporal_was_enabled = temporal_allowed;
-                _last_camera_hash = camera_hash;
             }
             if (!cur_light->IsReady() || !history_light->IsReady() || !_medium_texture->IsReady() ||
                 !_accum_texture->IsReady() || !_local_fog_buffer->IsReady())
             {
-                if (rendering_data._p_per_camera_cbuf != nullptr)
+                if (rendering_data._view._p_per_camera_cbuf != nullptr)
                 {
-                    auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._p_per_camera_cbuf);
+                    auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf);
                     camera_data->_volumetric_fog_enabled = 0.0f;
                 }
                 return;
             }
-            if (_debug_local_light_bounds && rendering_data._p_per_scene_cbuf != nullptr)
+            if (_debug_local_light_bounds && rendering_data._view._p_per_scene_cbuf != nullptr)
             {
-                const auto *lights = ConstantBuffer::As<CBufferPerSceneData>(rendering_data._p_per_scene_cbuf);
+                const auto *lights = ConstantBuffer::As<CBufferPerSceneData>(rendering_data._view._p_per_scene_cbuf);
                 for (u32 type = 0u; type < 2u; ++type)
                 {
                     const u32 capacity = static_cast<u32>(type == 0u
@@ -702,8 +710,8 @@ namespace Ailu
             _volumetric_fog_pass->_history_valid = history_valid;
             _volumetric_fog_pass->_history_state = history_state;
             _volumetric_fog_pass->_environment_intensity =
-                rendering_data._environment != nullptr && rendering_data._environment->_enable_ibl
-                    ? rendering_data._environment->_intensity
+                rendering_data._scene_data._environment != nullptr && rendering_data._scene_data._environment->_enable_ibl
+                    ? rendering_data._scene_data._environment->_intensity
                     : 0.0f;
             _composite_pass->_fog_distance = _fog_distance;
             _volumetric_fog_pass->_cur_light_texture = cur_light;

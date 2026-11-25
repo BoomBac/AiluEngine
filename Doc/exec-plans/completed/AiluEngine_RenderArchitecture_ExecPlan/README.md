@@ -2,7 +2,7 @@
 
 > 基线：`AiluEngine_Source(20261120-102258).zip`（2026-11-20 上传）。
 > 策略：**允许破坏 API、直接删除旧路径，不构造兼容层**。每个 Milestone 单独编译、验证、验收；当前 Milestone 未通过，不进入下一个。
-> 状态：**M1 实现、编译与合成 GPU 验收已完成；真实项目视觉验收待补，不代表 M1 已通过**。
+> **2026-11-25 经用户放行归档。** M1、M3、M5 为 USER_RELEASED，M2、M4 为 Accepted。
 
 ## Purpose
 
@@ -105,7 +105,7 @@ Renderer::RenderView(RenderViewContext)
 4. 基础渲染路径决策集中且仅有一份，Feature 自主声明适用条件；不再保留重复的 `EFeatureViewPolicy` 与特殊分支。
 5. Scene 相关 GPU 工作必须入 RenderGraph；不可纳入的 Swapchain/Platform UI 使用显式的后 Graph/Present 同步边界。
 6. 移除全部被淘汰 API 与死代码，无 `#if OLD_RENDERER`、无转发旧接口、无永久双路径。
-7. 至少完成 Deferred 主路径、PathTracing 开关路径、Probe/Cubemap、Editor/Player/Offscreen 的可重复验证。
+7. 至少完成 Deferred 主路径、PathTracing 开关路径、Probe/Cubemap、Editor 与 Offscreen 的可重复验证。图像基线与图像验收按 progress.md 的 D007 只使用 Editor；Player 可保留编译和非图像功能验证。
 
 ## Relevant Files
 
@@ -132,7 +132,7 @@ Renderer::RenderView(RenderViewContext)
 | M1 | `m1-legacy-removal-and-correctness.md` | 删除旧 Pipeline / 传统相机路径，修复立即可确定的正确性问题 | Engine+Editor 编译；Layer/多相机/缩放/Graph 基线可用 |
 | M2 | `m2-render-path-and-feature-contract.md` | 基础 RenderPath 与 Feature/Pass 合约重整 | Deferred/PathTracing/Probe 选路明确；Feature 过滤无隐式 Renderer policy |
 | M3 | `m3-scene-view-contexts.md` | 场景与视图上下文、数据与资源生命周期改造 | Scene 共享上传与 View 参数隔离；不同相机/Probe 顺序不影响图像 |
-| M4 | `m4-capture-output-and-graph-submit.md` | 收敛 Capture、TaskPass、Cubemap、HUD 与输出路径 | Probe→SH readback 正确；Scene GPU 工作统一入 Graph；Editor/Player 显示正确 |
+| M4 | `m4-capture-output-and-graph-submit.md` | 收敛 Capture、TaskPass、Cubemap、HUD 与输出路径 | Probe→SH readback 正确；Scene GPU 工作统一入 Graph；Editor 图像验收与 Player 非图像回归 |
 | M5 | `m5-validation-and-hard-cut.md` | 全调用方收口、调试/自动化/性能基线与硬切完成 | 零旧接口、验证矩阵通过、无重大内存/状态回归 |
 
 ## Milestones / Execution Rules（全局规则）
@@ -149,11 +149,15 @@ Renderer::RenderView(RenderViewContext)
 
 ## Current Milestone
 
-`M1 — Legacy Removal & Correctness`（实现、编译与合成 GPU 验收完成；真实项目视觉验收未完成）。继续读取 `m1-legacy-removal-and-correctness.md`。
+`M5 — 全调用方验证与硬切收尾` 已获用户放行并归档。M3 交由用户验证的事项与 M5 剩余验收项见 `progress.md` 和 `m5-validation-and-hard-cut.md`。
 
 ## Progress
 
-见 `progress.md`。M1 Engine/Editor/Player 编译、Deferred/Probe Graph、LayerMask/Shadow/CustomVP、异分辨率 GPU 验收已完成；缺真实项目改动前图像基线和最终视觉检查。M2–M5 均未开始。
+见 `progress.md` 和 M5 记录。按 D007，图像基线及验收来自 Editor。
+
+2026-11-24 本机续做已修复 Picking 主线程完成与 batch GPU 销毁顺序，新增真实 GPU 回归和 Debug 构建通过；
+原生 Picking/Preview、Scene 切换、两主题 Graph 选择/冻结已有本机证据，剩余 Graph 搜索/清除和来源切换未验收。
+用户停止 Computer Use 后明确放行 M3 并承担后续验证。M4 已 Accepted，M5 据 D022 放行归档。
 
 ## Decision Log
 
@@ -163,6 +167,8 @@ Renderer::RenderView(RenderViewContext)
 - D004：允许每 View 独立 Graph，不强制全帧 Graph；优先处理状态隔离。
 - D005：保留应用层 Native UI/Present 分离的可能性，但必须显式声明 Graph 输出→后续提交的同步顺序。
 - D006：Probe 捕获涉及后续 SH/Readback，不接受仅排队而破坏原有时序的简单替换。
+- D020：M4 GPU 顺序验收采用 Native Debug/GBV、Graph snapshots 与独立数值/readback oracle，未建立 PIX 交互会话；Cubemap/SH 和 VolumePreview 使用数值而非独立 PNG 作为对应检查依据。D007 的 Editor 图像门与 Player 非图像边界保持。
+- D022 用户授权归档 M5。重构前性能基线、历史内存归因及原生工具交互的证据缺口见 M5 记录。
 
 ## Surprises & Discoveries
 
@@ -173,20 +179,22 @@ Renderer::RenderView(RenderViewContext)
 
 ## Validation（全局）
 
-基线用 Debug/Release 或项目已有代表性配置（记录工具链和 Build Target）；至少抓取启动、主相机、第二相机、Editor Preview、Cubemap 六面、ReflectionProbe、StaticDiffuseProbe 多遍、透明物体、影子、TAA/Exposure/Bloom、Game HUD、窗口与 Offscreen、RenderGraph debug、Pick、纹理预览。记录**画面、日志、GPU 错误、帧时间/显存、Graph Pass/Resource 数**。质量差异判据在每阶段文档中定义；不能以截图看上去差不多替代类型/依赖/生命周期验证。
+基线用 Debug/Release 或项目已有代表性配置（记录工具链和 Build Target）；图像基线和图像验收只通过后台启动的 Editor 与抓帧 skill 完成，不使用 Player 图像。至少抓取启动、主相机、第二相机、Editor Preview、Cubemap 六面、ReflectionProbe、StaticDiffuseProbe 多遍、透明物体、影子、TAA/Exposure/Bloom、Game HUD、窗口与 Offscreen、RenderGraph debug、Pick、纹理预览。记录**画面、日志、GPU 错误、帧时间/显存、Graph Pass/Resource 数**。质量差异判据在每阶段文档中定义；不能以截图看上去差不多替代类型/依赖/生命周期验证。
 
 ## Known Follow-ups
 
 - Forward+ / Mobile RenderPath 实现；ViewFamily 跨眼/跨相机共享优化；GPU Driven / indirect draw；RenderGraph 并行录制；异步 Compute；资源内存预算；多后端支持。**均不作为本计划的隐藏任务。**
+- `capture_view` 临时指定新尺寸首帧可能遇到新字号 atlas pending；现有诊断与原生尺寸完整文字证据保留。
+- 已记录的 Native PSO metadata warnings 和静态 Type allocator 警告，以及 M5 尚未验收的性能基线和原生工具交互，见 M5 记录。
 
 ## Outcomes
 
-计划交付状态：**M1 源码已修改、编译并完成合成 GPU 验收；真实项目视觉门仍开放**。实施后的阶段结论填写 `progress.md`，不得倒填成功。
+**M1 USER_RELEASED，M2 Accepted，M3 USER_RELEASED，M4 Accepted，M5 USER_RELEASED。计划已归档。**
+
+M5 完成旧接口收口。Debug 构建、主要 GPU 回归、Editor 抓帧和 Player 非图像测试均有通过记录。历史私有内存差值四组均未重现，分配来源仍未确定。
 
 ## Resume Protocol
 
 1. 先读 `README.md` 的 Architecture Constraints、Milestone Overview 和全局规则。
-2. 再读 `progress.md`，确认唯一 `Current Milestone`、Blockers、Next Step、上次 Validation 证据。
-3. **仅打开当前的 `mX-*.md`** 和阶段列出的源码；不要为单个阶段把全部文件一次性塞进上下文。
-4. 对照当前工作树核实上一阶段提交与文件内容。若发现环境/源码偏移，先记录 Surprises，再修正计划或基线。
-5. 执行阶段、跑验收、记录提交与证据。未通过：继续本阶段；通过：更新 progress 和 Current Milestone，再读取下一阶段文档。
+2. 读 `progress.md` 确认归档决策和各阶段验收状态。
+3. 后续处理单个遗留项时，读取对应阶段文件及原始工件，并核对当前源码和环境。

@@ -410,12 +410,12 @@ namespace Ailu::Render
         s_pInstance->_text_renderer->DrawText(text, pos, font_size, Vector2f::kOne, color);
     }
 
-    void Gizmo::Submit(CommandBuffer *cmd, const RenderingData *data)
+    void Gizmo::Submit(CommandBuffer *cmd, const RenderPassContext *data)
     {
         //auto line_pso = GraphicsPipelineStateMgr::Get().GetLineGizmoPSO();
         //line_pso->BindImpl(cmd);
         //u8 camera_buf_slot = line_pso->NameToSlot(RenderConstants::kCBufNamePerCamera);
-        //line_pso->SetPipelineResource(cmd, data._p_per_camera_cbuf, EBindResDescType::kConstBuffer, camera_buf_slot);
+        //line_pso->SetPipelineResource(cmd, data._view._p_per_camera_cbuf, EBindResDescType::kConstBuffer, camera_buf_slot);
         if (s_pInstance->_world_vertex_num > kMaxVertexNum)
         {
             LOG_WARNING("[Gizmo] vertex num > KMaxDynamicVertexNum {},draw nothing", kMaxVertexNum);
@@ -425,7 +425,7 @@ namespace Ailu::Render
 
         if (s_pInstance->_world_vertex_num > 0)
         {
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera,data->_p_per_camera_cbuf);
+            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera,data->_view._p_per_camera_cbuf);
             auto cur_time = std::chrono::system_clock::now();
             s_geometry_draw_list.erase(std::remove_if(s_geometry_draw_list.begin(), s_geometry_draw_list.end(),
                                                       [&](const auto &it) -> bool
@@ -527,7 +527,7 @@ namespace Ailu::Render
             s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_pos.data(), s_pInstance->_screen_vertex_num * sizeof(Vector3f), 0u, 0);
             s_pInstance->_screen_vbuf->SetData((u8 *) s_pInstance->_screen_color.data(), s_pInstance->_screen_vertex_num * sizeof(Color), 1u, 0);
             Matrix4x4f view, proj;
-            f32 w = (f32) data->_width, h = (f32) data->_height;
+            f32 w = (f32) data->_view._width, h = (f32) data->_view._height;
             f32 half_width = w * 0.5f, half_height = h * 0.5f;
             BuildViewMatrixLookToLH(view, Vector3f(0.f, 0.f, -50.f), Vector3f::kForward, Vector3f::kUp);
             BuildOrthographicMatrix(proj, 0.0f, w, h,0.0f, 1.f, 200.f);
@@ -548,8 +548,8 @@ namespace Ailu::Render
                     ret.y = 1.0f - (f32)y / (f32)vp_h * 2.0f;
                     return ret;
                 };
-                Vector2f lt = screen_pos_to_ndc(item._rect.left, item._rect.top, data->_width, data->_height);
-                Vector2f rb = screen_pos_to_ndc(item._rect.left + item._rect.width, item._rect.top + item._rect.height, data->_width, data->_height);
+                Vector2f lt = screen_pos_to_ndc(item._rect.left, item._rect.top, data->_view._width, data->_view._height);
+                Vector2f rb = screen_pos_to_ndc(item._rect.left + item._rect.width, item._rect.top + item._rect.height, data->_view._width, data->_view._height);
                 Vector2f rt = Vector2f{rb.x, lt.y};
                 Vector2f lb = Vector2f{lt.x, rb.y};
                 Vector2f buf[6];
@@ -568,7 +568,7 @@ namespace Ailu::Render
         {
             Render::CBufferPerCameraData cb_per_cam;
             Matrix4x4f view, proj;
-            f32 w = (f32) data->_width, h = (f32) data->_height;
+            f32 w = (f32) data->_view._width, h = (f32) data->_view._height;
             BuildViewMatrixLookToLH(view, Vector3f(0.f, 0.f, -50.f), Vector3f::kForward, Vector3f::kUp);
             BuildOrthographicMatrix(proj, 0.0f, w, 0.0f, h, 1.f, 200.f);
             cb_per_cam._MatrixVP = view * proj;

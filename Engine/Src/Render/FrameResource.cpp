@@ -17,13 +17,6 @@ namespace Ailu::Render
     FrameResource::FrameResource() : Object("FrameResource")
     {
         BufferDesc desc;
-        desc._element_num = RenderConstants::kMaxMaterialDataCount;
-        desc._element_size = sizeof(MaterialData);
-        desc._is_random_write = false;
-        desc._size = desc._element_size * desc._element_num;
-        desc._target = EGPUBufferTarget::kStructured;
-        _material_buffer = GPUBuffer::Create(desc);
-        _material_buffer->Name(std::format("GlobalMaterialBuffer"));
         desc._element_num = RenderConstants::kMaxScenePrimitiveCount;
         desc._element_size = sizeof(u32);
         desc._is_random_write = false;
@@ -32,7 +25,8 @@ namespace Ailu::Render
         // actual shader resource on the default heap so the version upload can transition
         // it to COPY_DEST before CopyBufferRegion.
         desc._target = EGPUBufferTarget::kStructured;
-        _primitive_index_buffer = GPUBuffer::Create(desc);
+        // Frame uploads may be consumed on this view's first graph; allocate the physical buffer before SetData snapshots it.
+        _primitive_index_buffer = GPUBuffer::CreateSync(desc);
         _primitive_index_buffer->Name("FramePrimitiveIndexBuffer");
         _primitive_indices.reserve(RenderConstants::kMaxScenePrimitiveCount);
     }
@@ -42,7 +36,9 @@ namespace Ailu::Render
     GPUBuffer *FrameResource::GetAreaLightBuffer(u64 scene_hash, u64 view_hash, u32 count)
     {
         static_assert(sizeof(ShaderArealLightData) == 160u);
-        auto &entry = _area_light_buffers[scene_hash][view_hash];
+        auto &view = _view_buffers[scene_hash][view_hash];
+        view._last_used_frame = _frame_index;
+        auto &entry = view._area_lights;
         constexpr u32 kMaxCapacity = std::numeric_limits<u32>::max() / sizeof(ShaderArealLightData);
         const u32 required = std::max(1u, count);
         if (required > kMaxCapacity)
@@ -57,10 +53,39 @@ namespace Ailu::Render
             desc._element_num = capacity;
             desc._size = desc._element_size * capacity;
             desc._target = EGPUBufferTarget::kStructured;
-            entry._buffer = GPUBuffer::Create(desc, std::format("RasterAreaLights_{}_{}", scene_hash, view_hash));
+            entry._buffer = GPUBuffer::CreateSync(desc, std::format("RasterAreaLights_{}_{}", scene_hash, view_hash));
             entry._capacity = capacity;
         }
         return entry._buffer.get();
+    }
+
+    void FrameResource::BeginFrame(u64 frame_index)
+    {
+        _frame_index = frame_index;
+        const auto is_idle = [frame_index](const auto &entry)
+        {
+            return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;
+        };
+        std::erase_if(_camera_cbs, is_idle);
+        std::erase_if(_scene_cbs, is_idle);
+        std::erase_if(_scene_buffers, is_idle);
+        for (auto it = _view_buffers.begin(); it != _view_buffers.end();)
+        {
+            std::erase_if(it->second, is_idle);
+            if (it->second.empty())
+                it = _view_buffers.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    ConstantBuffer *FrameResource::GetViewSceneCB(u64 scene_hash, u64 view_hash)
+    {
+        auto &entry = _view_buffers[scene_hash][view_hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._scene_cbuf == nullptr)
+            entry._scene_cbuf = ConstantBuffer::Create(sizeof(CBufferPerSceneData), std::format("ViewSceneCB_{}_{}", scene_hash, view_hash));
+        return entry._scene_cbuf.get();
     }
 
     ConstantBuffer *FrameResource::GetMatCB(u32 index)
@@ -70,102 +95,102 @@ namespace Ailu::Render
     }
     ConstantBuffer *FrameResource::GetCameraCB(u64 hash)
     {
-        if (!_camera_cb_lut.contains(hash))
-        {
-            auto cb = ConstantBuffer::Create(sizeof(CBufferPerCameraData));
-            _camera_cb_refs.emplace_back(cb);
-            _camera_cbs.emplace_back(cb.get());
-            _camera_cbs.back()->Name(std::format("CameraCB_{}", hash));
-            _camera_cb_lut[hash] = _camera_cbs.size() - 1;
-            return _camera_cbs.back();
-        }
-        return _camera_cbs[_camera_cb_lut[hash]];
+        auto &entry = _camera_cbs[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._buffer == nullptr)
+            entry._buffer = ConstantBuffer::Create(sizeof(CBufferPerCameraData), std::format("GetCameraCB_{}", hash));
+        return entry._buffer.get();
     }
+
     ConstantBuffer *FrameResource::GetSceneCB(u64 hash)
     {
-        if (!_scene_cb_lut.contains(hash))
-        {
-            auto cb = ConstantBuffer::Create(sizeof(CBufferPerSceneData));
-            _scene_cb_refs.emplace_back(cb);
-            _scene_cbs.emplace_back(cb.get());
-            _scene_cb_lut[hash] = _scene_cbs.size() - 1;
-            return _scene_cbs.back();
-        }
-        return _scene_cbs[_scene_cb_lut[hash]];
+        auto &entry = _scene_cbs[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._buffer == nullptr)
+            entry._buffer = ConstantBuffer::Create(sizeof(CBufferPerSceneData), std::format("GetSceneCB_{}", hash));
+        return entry._buffer.get();
     }
+
+    GPUBuffer *FrameResource::GetMaterialBuffer(u64 hash)
+    {
+        auto &entry = _scene_buffers[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._materials == nullptr)
+        {
+            BufferDesc desc{};
+            desc._element_num = RenderConstants::kMaxMaterialDataCount;
+            desc._element_size = sizeof(MaterialData);
+            desc._size = desc._element_num * desc._element_size;
+            desc._target = EGPUBufferTarget::kStructured;
+            entry._materials = GPUBuffer::CreateSync(desc, std::format("GetMaterialBuffer_{}_Frame{}", hash, _frame_slot));
+        }
+        return entry._materials.get();
+    }
+
     GPUBuffer *FrameResource::GetScenePrimitiveBuffer(u64 hash)
     {
-        if (!_scene_primitive_buffer_lut.contains(hash))
+        auto &entry = _scene_buffers[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._primitives == nullptr)
         {
-            BufferDesc desc;
+            BufferDesc desc{};
             desc._element_num = RenderConstants::kMaxScenePrimitiveCount;
             desc._element_size = sizeof(PrimitiveData);
-            desc._is_random_write = false;
-            desc._size = desc._element_size * desc._element_num;
+            desc._size = desc._element_num * desc._element_size;
             desc._target = EGPUBufferTarget::kStructured;
-            auto buf = GPUBuffer::Create(desc);
-            buf->Name(std::format("ScenePrimitiveBuffer_{}_Frame{}", hash, _frame_slot));
-            _scene_primitive_buffers.push_back(buf);
-            _scene_primitive_buffer_lut[hash] = _scene_primitive_buffers.size() - 1;
-
-            return &*_scene_primitive_buffers.back();
+            entry._primitives = GPUBuffer::CreateSync(desc, std::format("GetScenePrimitiveBuffer_{}_Frame{}", hash, _frame_slot));
         }
-        return &*_scene_primitive_buffers[_scene_primitive_buffer_lut[hash]];
+        return entry._primitives.get();
     }
+
     GPUBuffer *FrameResource::GetScenePrimitiveGIDataBuffer(u64 hash)
     {
-        if (!_scene_primitive_gi_buffer_lut.contains(hash))
+        auto &entry = _scene_buffers[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._primitive_gi == nullptr)
         {
-            BufferDesc desc;
+            BufferDesc desc{};
             desc._element_num = RenderConstants::kMaxScenePrimitiveCount;
             desc._element_size = sizeof(PrimitiveGIData);
-            desc._is_random_write = false;
-            desc._size = desc._element_size * desc._element_num;
+            desc._size = desc._element_num * desc._element_size;
             desc._target = EGPUBufferTarget::kStructured;
-            auto buf = GPUBuffer::Create(desc);
-            buf->Name(std::format("ScenePrimitiveGIDataBuffer_{}", hash));
-            _scene_primitive_gi_buffers.push_back(buf);
-            _scene_primitive_gi_buffer_lut[hash] = _scene_primitive_gi_buffers.size() - 1u;
-            return _scene_primitive_gi_buffers.back().get();
+            entry._primitive_gi = GPUBuffer::CreateSync(desc, std::format("GetScenePrimitiveGIDataBuffer_{}_Frame{}", hash, _frame_slot));
         }
-        return _scene_primitive_gi_buffers[_scene_primitive_gi_buffer_lut[hash]].get();
+        return entry._primitive_gi.get();
     }
+
     GPUBuffer *FrameResource::GetStaticDiffuseProbeGroupBuffer(u64 hash)
     {
-        if (!_static_diffuse_probe_group_buffer_lut.contains(hash))
+        auto &entry = _scene_buffers[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._probe_groups == nullptr)
         {
-            BufferDesc desc;
+            BufferDesc desc{};
             desc._element_num = RenderConstants::kMaxStaticDiffuseProbeGroupCount;
             desc._element_size = sizeof(StaticDiffuseProbeGroupData);
-            desc._is_random_write = false;
-            desc._size = desc._element_size * desc._element_num;
+            desc._size = desc._element_num * desc._element_size;
             desc._target = EGPUBufferTarget::kStructured;
-            auto buffer = GPUBuffer::Create(desc);
-            buffer->Name(std::format("StaticDiffuseProbeGroupBuffer_{}", hash));
-            _static_diffuse_probe_group_buffers.emplace_back(buffer);
-            _static_diffuse_probe_group_buffer_lut[hash] = _static_diffuse_probe_group_buffers.size() - 1u;
-            return buffer.get();
+            entry._probe_groups = GPUBuffer::CreateSync(desc, std::format("GetStaticDiffuseProbeGroupBuffer_{}_Frame{}", hash, _frame_slot));
         }
-        return _static_diffuse_probe_group_buffers[_static_diffuse_probe_group_buffer_lut[hash]].get();
+        return entry._probe_groups.get();
     }
+
     GPUBuffer *FrameResource::GetStaticDiffuseProbeDataBuffer(u64 hash)
     {
-        if (!_static_diffuse_probe_data_buffer_lut.contains(hash))
+        auto &entry = _scene_buffers[hash];
+        entry._last_used_frame = _frame_index;
+        if (entry._probe_data == nullptr)
         {
-            BufferDesc desc;
+            BufferDesc desc{};
             desc._element_num = RenderConstants::kMaxStaticDiffuseProbeCount;
             desc._element_size = sizeof(StaticDiffuseProbeSHData);
-            desc._is_random_write = false;
-            desc._size = desc._element_size * desc._element_num;
+            desc._size = desc._element_num * desc._element_size;
             desc._target = EGPUBufferTarget::kStructured;
-            auto buffer = GPUBuffer::Create(desc);
-            buffer->Name(std::format("StaticDiffuseProbeDataBuffer_{}", hash));
-            _static_diffuse_probe_data_buffers.emplace_back(buffer);
-            _static_diffuse_probe_data_buffer_lut[hash] = _static_diffuse_probe_data_buffers.size() - 1u;
-            return buffer.get();
+            entry._probe_data = GPUBuffer::CreateSync(desc, std::format("GetStaticDiffuseProbeDataBuffer_{}_Frame{}", hash, _frame_slot));
         }
-        return _static_diffuse_probe_data_buffers[_static_diffuse_probe_data_buffer_lut[hash]].get();
+        return entry._probe_data.get();
     }
+
     PrimitiveIndexAllocation FrameResource::AllocatePrimitiveIndices(u32 count)
     {
         AL_ASSERT(_primitive_indices.size() + count <= RenderConstants::kMaxScenePrimitiveCount);

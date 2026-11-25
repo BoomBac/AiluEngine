@@ -258,6 +258,8 @@ namespace Ailu
         bool RenameAsset(Asset *p_asset, const String &new_name);
         bool MoveAsset(Asset *p_asset, const String &new_asset_path);
         bool SaveAsset(Asset *asset);
+        // Persist only this domain index; a borrowed candidate contributes metadata without registration/runtime publication.
+        bool SaveAssetDB(EAssetDomain domain, const Asset *pending_asset = nullptr);
         bool ReloadAsset(Asset *asset);
         bool ReimportAsset(Asset *asset);
         // File watchers only enqueue this operation. Tick performs the actual handler load and Publish.
@@ -473,7 +475,6 @@ namespace Ailu
         void LoadRuntimeManifest(const Path &manifest_path);
         void IndexSubAssets(const Asset *owner, const Path &system_path);
         void RegisterEmbeddedMaterialSubAssets(Asset *owner);
-        void SaveAssetDB(EAssetDomain domain);
         void RebuildResourceLookups();
 
         //导入外部资源并创建对应的asset

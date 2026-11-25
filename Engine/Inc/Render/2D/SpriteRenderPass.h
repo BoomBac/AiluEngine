@@ -23,8 +23,7 @@ namespace Ailu::Render
     public:
         SpriteRenderPass();
 
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) override;
-        void Execute(GraphicsContext *context, RenderingData &rendering_data) override;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) override;
 
     private:
         void CollectSprites(const SceneManagement::Scene &scene, const Camera &camera);

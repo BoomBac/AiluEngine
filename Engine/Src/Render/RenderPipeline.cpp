@@ -1,4 +1,5 @@
 #include "Render/RenderPipeline.h"
+#include "Render/RenderGraph/RenderGraph.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Framework/Common/JobSystem.h"
 #include "Render/GraphicsContext.h"
@@ -22,17 +23,69 @@
 namespace Ailu::Render
 {
     using SceneManagement::SceneMgr;
+
+    RenderViewRequest MakeRenderViewRequest(const Scene &scene, const Camera &camera, const RenderRequest &settings)
+    {
+        RenderViewRequest request;
+        request._camera = camera.CreateRenderSnapshot();
+        request._settings = settings;
+        request._scene_identity = scene.HashCode();
+        request._source_camera_id = camera.RuntimeId();
+        request._view_id = MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), settings._purpose);
+        if (auto *output = camera.TargetTexture(); output != nullptr)
+        {
+            request._output = std::dynamic_pointer_cast<RenderTexture>(output->SharedFromThis());
+            AL_ASSERT_MSG(request._output != nullptr, "View output must have shared ownership.");
+        }
+        return request;
+    }
+
+    u64 RenderPipeline::SubmitCapture(const Scene &scene, const Camera &camera, const RenderRequest &settings,
+                                     CaptureGraphCompletion completion, std::function<bool()> is_current, std::function<void(bool)> on_recorded)
+    {
+        AL_ASSERT(Application::IsMainThread());
+        auto request = MakeRenderViewRequest(scene, camera, settings);
+        if (request._output == nullptr)
+        {
+            if (on_recorded)
+                on_recorded(false);
+            return 0u;
+        }
+        // Capture owners commonly construct a temporary Camera each update. The output is their stable view identity.
+        request._camera = camera.CreateRenderSnapshot(request._output->HashCode() | (u64{1} << 63u));
+        const u64 sequence = ++_next_request_sequence;
+        _capture_jobs.push_back({std::move(request._camera), std::move(request._output), settings, scene.HashCode(), sequence,
+                                 std::move(is_current), std::move(completion), std::move(on_recorded)});
+        return sequence;
+    }
+
+    bool RenderPipeline::AddOutputPass(const Ref<RenderPass> &pass)
+    {
+        AL_ASSERT(Application::IsMainThread());
+        if (pass == nullptr || std::find(_output_passes.begin(), _output_passes.end(), pass) != _output_passes.end())
+            return false;
+        _output_passes.push_back(pass);
+        return true;
+    }
+
+    bool RenderPipeline::RemoveOutputPass(const RenderPass *pass)
+    {
+        AL_ASSERT(Application::IsMainThread());
+        return std::erase_if(_output_passes, [pass](const auto &entry) { return entry.get() == pass; }) != 0u;
+    }
     
 #pragma region RenderPipeline
     RenderPipeline::RenderPipeline()
     {
         Initialize();
     }
+    RenderPipeline::~RenderPipeline() = default;
+
     void RenderPipeline::Initialize()
     {
         TIMER_BLOCK("RenderPipeline::Initialize()");
-        _renderers.push_back(MakeScope<Renderer>());
-        _renderers.back()->_p_cur_pipeline = this;
+        _renderer = MakeScope<Renderer>();
+        _output_graph = MakeScope<RDG::RenderGraph>();
         Camera *current_camera = Camera::sCurrent != nullptr ? Camera::sCurrent : Camera::GetDefaultCamera();
         _cameras.emplace_back(current_camera);
         for (u32 frame_slot = 0u; frame_slot < _frame_res.size(); ++frame_slot)
@@ -40,10 +93,6 @@ namespace Ailu::Render
         _frame_res_manager = &FrameResourceManager::Get();
         _cur_frame_res = nullptr;
     }
-    void RenderPipeline::Destory()
-    {
-    }
-
     void RenderPipeline::Setup()
     {
         const u32 cur_slot = _frame_res_manager->GetActiveFrameSlot();
@@ -71,8 +120,7 @@ namespace Ailu::Render
                 _cameras.emplace_back(_preview_camera);
             }
         }
-        for (auto &r: _renderers)
-            r->SetupFrameResource(&_frame_res[prev_slot], _cur_frame_res);
+        _renderer->SetupFrameResource(&_frame_res[prev_slot], _cur_frame_res);
     }
 
     void RenderPipeline::SetPreviewCamera(Camera *camera, RenderTexture *target)
@@ -97,6 +145,12 @@ namespace Ailu::Render
         }
         else if (!Application::Get()._is_multi_thread_rendering.load() || !NeedWaitForRenderThread())
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
+        // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
+        const u64 frame_index = GraphicsContext::Get().GetFrameCount();
+        std::erase_if(_game_view_output_cache, [frame_index, this](const auto &entry)
+        {
+            return entry._texture != _game_view_output && frame_index > entry._last_used_frame && frame_index - entry._last_used_frame > 120u;
+        });
         GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
         GpuResourceRegistry::Get().Sync(GraphicsContext::Get().GetFenceValueGPU());
         _frame_res_manager->NewFrame();
@@ -105,7 +159,7 @@ namespace Ailu::Render
             if (camera != nullptr)
             {
                 SuperResolution::ResolveCamera(*camera);
-                camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderers[0]->GetTextureMipBias());
+                camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
             }
         const Scene &scene = *SceneManagement::SceneMgr::Get().ActiveScene();
         bool has_cubemap_camera = false;
@@ -119,8 +173,19 @@ namespace Ailu::Render
             }
         }
         if (!has_cubemap_camera)
-            _renderers[0]->PrepareFrameViews(scene, _cameras);
+            _renderer->PrepareFrameViews(scene, _cameras);
 
+        // Preview producers publish their targets before UI Prepare refreshes texture references.
+        RenderPassContext output_context{};
+        output_context._frame = {GraphicsContext::Get().GetFrameCount(), _cur_frame_res};
+        for (const auto &pass : _output_passes)
+            if (pass->IsActive())
+                pass->OnRecordRenderGraph(*_output_graph, output_context);
+        if (!_output_passes.empty())
+        {
+            _output_graph->Execute(GraphicsContext::Get(), output_context);
+            _output_graph->EndFrame();
+        }
         const bool render_ui = !Application::Get().IsOffscreen();
         const bool has_game_ui = render_ui && UI::GameUIService::Get() != nullptr && UI::GameUIService::Get()->HasWidgets();
         auto ui_cmd = render_ui ? CommandBufferPool::Get("UI") : nullptr;
@@ -131,17 +196,17 @@ namespace Ailu::Render
             PROFILE_BLOCK_CPU("UIRender")
             // The window backbuffer is composited over the game output so the packaged Player and the
             // editor GameView show the same scene + HUD layer.
-            auto *scene_color = _present_to_window
-                                    ? (_game_view_output != nullptr ? _game_view_output.get()
-                                                                    : (_targets.empty() ? nullptr : _targets.front()))
-                                    : nullptr;
+            auto *scene_color = _present_to_window ? GetGameViewTarget() : nullptr;
             auto *scene_target = _present_to_window
                 ? RenderTexture::WindowBackBuffer(&Application::Get().GetWindow()) : nullptr;
             // Initialize windows while preserving the standalone scene beneath native UI.
             for (auto *backbuffer: RenderTexture::WindowBackBuffersSnapshot())
             {
                 if (backbuffer == scene_target && scene_color != nullptr)
+                {
+                    ui_cmd->RequireState(scene_color, EResourceState::kAllShaderResource);
                     ui_cmd->Blit(scene_color, backbuffer);
+                }
                 else
                 {
                     ui_cmd->SetRenderTarget(backbuffer);
@@ -176,24 +241,31 @@ namespace Ailu::Render
         if (is_parallel_ui_record)
             JobSystem::Get().Dispatch(ui_group, [record_ui]() mutable { record_ui(); });
 
+        auto capture_jobs = std::move(_capture_jobs);
+        _capture_jobs.clear();
+        for (const auto &job : capture_jobs)
+        {
+            if (job._scene_identity != scene.HashCode() || (job._is_current && !job._is_current()))
+            {
+                if (job._on_recorded)
+                    job._on_recorded(false);
+                continue;
+            }
+            auto *output = RenderCameraViews(*job._camera, scene, job._settings, job._sequence, job._record_completion);
+            if (job._on_recorded)
+                job._on_recorded(output != nullptr);
+        }
         for (auto cam: _cameras)
         {
-            cam->SetRenderer(_renderers[0].get());
-//#ifdef _PIX_DEBUG
-//            PIXBeginEvent(cam->HashCode(), L"DeferedRenderer");
-//            RenderSingleCamera(*cam, *_renderers[0].get());
-//            PIXEndEvent();
-//#else
-//            RenderSingleCamera(*cam, *_renderers[0].get());
-//#endif
-            RenderSingleCamera(*cam, *_renderers[0].get(), scene);
-            if (cam == _preview_camera)
+            cam->SetRenderer(_renderer.get());
+            auto *output = RenderCameraViews(*cam, scene, MakeCameraRenderRequest(), ++_next_request_sequence);
+            if (cam == _preview_camera && output != nullptr)
             {
                 _preview_scene_id = scene.ID();
                 _preview_edit_revision = scene.EditRevision();
                 _is_preview_dirty = false;
             }
-            _targets.push_back(_renderers[0]->TargetTexture());
+            _targets.push_back(output);
         }
         // Composite the display-linear scene into the LDR sRGB game surface, then draw game HUD widgets
         // on top. This pass must run after camera rendering and before the editor overlay pass samples it.
@@ -206,10 +278,26 @@ namespace Ailu::Render
             {
                 PROFILE_BLOCK_CPU("GameUIComposite")
                 auto game_ui_cmd = CommandBufferPool::Get("GameUI");
-                game_ui_cmd->Blit(scene_target, game_output);
+                const auto scene_handle = _output_graph->Import(scene_target);
+                const auto game_handle = _output_graph->Import(game_output);
+                _output_graph->AddPass("GameOutputScene", RDG::PassDesc{}, [scene_handle, game_handle](RDG::RenderGraphBuilder &builder)
+                {
+                    builder.Read(scene_handle);
+                    (void)builder.Write(game_handle);
+                }, [scene_handle, game_handle](RDG::RenderGraph &graph, CommandBuffer *commands, const RenderPassContext &)
+                {
+                    commands->Blit(graph.Resolve<Texture>(scene_handle), graph.Resolve<RenderTexture>(game_handle));
+                });
+                output_context._view._view_id = MakeRenderViewId(scene.HashCode(), game_output->HashCode(), ERenderPurpose::kCamera);
+                output_context._view._scene_identity = scene.HashCode();
+                _output_graph->Execute(GraphicsContext::Get(), output_context);
+                _output_graph->EndFrame();
+                // Native widget drawing retains its own resource protocol, after the scene-output Graph on DIRECT FIFO.
+                game_ui_cmd->RequireState(game_output, EResourceState::kRenderTarget);
                 // The game surface carries the scene image; UI drawing must load instead of clearing it.
                 game_ui_cmd->SetRenderTargetLoadAction(game_output, ELoadStoreAction::kLoad);
                 UI::GameUIService::Get()->RecordGameUI(game_ui_cmd.get());
+                game_ui_cmd->RequireState(game_output, EResourceState::kAllShaderResource);
                 GraphicsContext::Get().ExecuteCommandBuffer(game_ui_cmd);
                 CommandBufferPool::Release(game_ui_cmd);
             }
@@ -235,14 +323,13 @@ namespace Ailu::Render
     {
         if (width == 0u || height == 0u)
             return nullptr;
-        if (_game_view_output != nullptr && _game_view_output->Width() == width &&
-            _game_view_output->Height() == height)
-            return _game_view_output.get();
-        for (auto &texture: _game_view_output_cache)
+        const u64 frame_index = GraphicsContext::Get().GetFrameCount();
+        for (auto &entry : _game_view_output_cache)
         {
-            if (texture->Width() == width && texture->Height() == height)
+            if (entry._texture->Width() == width && entry._texture->Height() == height)
             {
-                _game_view_output = texture;
+                entry._last_used_frame = frame_index;
+                _game_view_output = entry._texture;
                 return _game_view_output.get();
             }
         }
@@ -256,7 +343,7 @@ namespace Ailu::Render
         }
         // The editor GameView keeps a raw texture pointer until its next Update; cached surfaces stay
         // alive so a resize cannot leave one frame referencing a destroyed texture.
-        _game_view_output_cache.emplace_back(texture);
+        _game_view_output_cache.push_back({texture, frame_index});
         _game_view_output = std::move(texture);
         return _game_view_output.get();
     }
@@ -268,15 +355,40 @@ namespace Ailu::Render
             return _game_view_output.get();
         return GetTarget(0);
     }
-    void RenderPipeline::RenderSingleCamera(const Camera &cam, Renderer &renderer, const Scene &scene)
+    RenderTexture *RenderPipeline::RenderCameraViews(const Camera &camera, const Scene &scene, const RenderRequest &settings,
+                                                    u64 sequence, const CaptureGraphCompletion &completion)
     {
-        renderer.Render(cam, scene);
+        auto request = MakeRenderViewRequest(scene, camera, settings);
+        request._sequence = sequence;
+        request._camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
+        if (request._output == nullptr || request._output->Dimension() != ETextureDimension::kCube)
+            return _renderer->RenderView(request, scene, nullptr, true, completion);
+
+        ShadowSet shadows;
+        if (settings._enable_shadows)
+            _renderer->PrepareShadowSet(*request._camera, scene, settings, shadows);
+        RenderTexture *output = nullptr;
+        for (u32 face_index = 0u; face_index < 6u; ++face_index)
+        {
+            request._camera = camera.CreateCubemapRenderSnapshot(static_cast<ECubemapFace>(face_index + 1u));
+            request._camera->OutputSize(request._output->Width(), request._output->Height());
+            request._camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
+            request._array_slice = face_index;
+            request._is_cubemap = true;
+            request._view_id = MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), settings._purpose, face_index + 1u);
+            output = _renderer->RenderView(request, scene, settings._enable_shadows ? &shadows : nullptr,
+                                           face_index == 0u && settings._enable_shadows,
+                                           face_index == 5u ? completion : CaptureGraphCompletion{});
+            if (output == nullptr)
+                break;
+        }
+        return output;
     }
     void RenderPipeline::FrameCleanup()
     {
         g_pRenderTexturePool->RelesaeUnusedRT();
-        for (auto &r: _renderers)
-            r->FrameCleanup();
+        _renderer->FrameCleanup();
+
         SetRenderThreadFramePending(true);
         _frame_res_manager->FrameCleanup();
     }

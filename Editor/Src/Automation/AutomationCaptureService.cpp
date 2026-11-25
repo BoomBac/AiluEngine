@@ -778,7 +778,7 @@ namespace Ailu
             {
                 AutomationMethodDesc desc;
                 desc._name = "render.list_features";
-                desc._description = "List render features, requested states, and overrides (null for the pipeline default).";
+                desc._description = "List render feature requests and whether each is scheduled for the last resolved view.";
                 desc._permission = EAutomationPermission::kReadOnly;
                 registry.Register("render.list_features", std::move(desc), HandleListFeatures);
             }
@@ -1110,7 +1110,11 @@ namespace Ailu
                     feature->SetActive(active);
                 AutomationObject result;
                 result.emplace("name", AutomationValue(target));
-                result.emplace("active", AutomationValue(renderer->IsFeatureRequested(*feature)));
+                const bool requested = renderer->IsFeatureRequested(*feature);
+                const bool scheduled = renderer->IsFeatureScheduled(*feature);
+                result.emplace("requested", AutomationValue(requested));
+                result.emplace("scheduled", AutomationValue(scheduled));
+                result.emplace("active", AutomationValue(requested));
                 result.emplace("override", FeatureOverrideValue(*feature));
                 return AutomationResult::Ok(AutomationValue(std::move(result)));
             }
@@ -1135,7 +1139,11 @@ namespace Ailu
                         continue;
                     AutomationObject entry;
                     entry.emplace("name", AutomationValue(feature->Name()));
-                    entry.emplace("active", AutomationValue(renderer->IsFeatureRequested(*feature)));
+                    const bool requested = renderer->IsFeatureRequested(*feature);
+                    const bool scheduled = renderer->IsFeatureScheduled(*feature);
+                    entry.emplace("requested", AutomationValue(requested));
+                    entry.emplace("scheduled", AutomationValue(scheduled));
+                    entry.emplace("active", AutomationValue(requested));
                     entry.emplace("override", FeatureOverrideValue(*feature));
                     features.emplace_back(AutomationValue(std::move(entry)));
                 }

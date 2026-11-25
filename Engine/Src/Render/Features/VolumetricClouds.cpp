@@ -32,8 +32,24 @@ namespace
 namespace Ailu::Render
 {
 #pragma region VolumetricCloudsPass
-    VolumetricCloudsPass::VolumetricCloudsPass() : RenderPass("VolumetricCloudsPass")
+    VolumetricCloudsPass::VolumetricCloudsPass(const VolumetricCloudsPass *shared_resources) : RenderPass("VolumetricCloudsPass")
     {
+        if (shared_resources != nullptr)
+        {
+            // Static noise/shaders are shared; every View owns its output textures and temporal state.
+            _event = shared_resources->_event;
+            _global_cloud = shared_resources->_global_cloud;
+            _shape_noise = shared_resources->_shape_noise;
+            _detail_noise = shared_resources->_detail_noise;
+            _blue_noise = shared_resources->_blue_noise;
+            _curl_noise = shared_resources->_curl_noise;
+            _weather_map = shared_resources->_weather_map;
+            _noise_gen = shared_resources->_noise_gen;
+            _cloud_gen = shared_resources->_cloud_gen;
+            _cloud_main_kernel = shared_resources->_cloud_main_kernel;
+            _cloud_reprojection_kernel = shared_resources->_cloud_reprojection_kernel;
+            return;
+        }
         //r覆盖率,g降雨概率,b类型(0.0层云，0.5积云，1.0积雨云)
         TextureImportSetting setting;
         setting._generate_mipmap = true;
@@ -104,9 +120,9 @@ namespace Ailu::Render
     VolumetricCloudsPass::~VolumetricCloudsPass()
     {
     }
-    void VolumetricCloudsPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void VolumetricCloudsPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        if (rendering_data._camera == nullptr)
+        if (rendering_data._view._camera == nullptr)
             return;
 
         const auto depth_handle = rendering_data._rg_handles._depth_tex;
@@ -121,8 +137,8 @@ namespace Ailu::Render
         EnsureRenderTargets(rendering_data);
         UpdateShaderParams();
 
-        const Camera &camera = *rendering_data._camera;
-        const u64 camera_hash = camera.RuntimeId();
+        const Camera &camera = *rendering_data._view._camera;
+        const u64 camera_hash = rendering_data._view._view_id;
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         const Vector3f camera_position = camera.Position();
         const Vector3f camera_forward = camera.Forward();
@@ -130,8 +146,8 @@ namespace Ailu::Render
         const Vector4f camera_jitter = camera.GetJitter();
         const Vector2f current_uv_jitter(camera_jitter.z, camera_jitter.w);
         const bool changed_camera = _has_rendered && _history_camera_hash != camera_hash;
-        const bool changed_dimensions = _history_width != rendering_data._width ||
-                                        _history_height != rendering_data._height;
+        const bool changed_dimensions = _history_width != rendering_data._view._width ||
+                                        _history_height != rendering_data._view._height;
         const bool skipped_frame = _has_rendered && frame_index != _last_render_frame + 1u;
         const bool camera_cut = _has_rendered &&
             (Math::Magnitude(camera_position - _previous_position) > 1.0f ||
@@ -154,14 +170,13 @@ namespace Ailu::Render
              _params._is_tile_render != _previous_tile_render ||
              _params._is_high_quailty != _previous_high_quality);
         if (changed_camera || changed_dimensions || skipped_frame || camera_cut || cloud_settings_changed ||
-            rendering_data._is_res_changed)
+            rendering_data._view._is_res_changed)
             _history_valid = false;
 
-        _history_width = rendering_data._width;
-        _history_height = rendering_data._height;
+        _history_width = rendering_data._view._width;
+        _history_height = rendering_data._view._height;
         _history_write_executed = false;
         _reprojection_executed = false;
-        _rg_commit_done = false;
         const bool can_reproject = _history_valid;
         const bool tile_render = _params._is_tile_render;
         const Vector2f previous_uv_jitter = can_reproject ? _previous_uv_jitter : current_uv_jitter;
@@ -221,7 +236,7 @@ namespace Ailu::Render
             _cloud_cur_handle = builder.Write(_cloud_cur_handle, EResourceUsage::kWriteUAV);
             }, [this, cur_offset, tile_render, can_reproject, depth_handle, sky_view_lut_handle]
                (RDG::RenderGraph &graph, CommandBuffer *cmd,
-                                                               const RenderingData &data)
+                                                               const RenderPassContext &data)
         {
             auto *cur_rt = graph.Resolve<RenderTexture>(_cloud_cur_handle);
             auto *history_rt = graph.Resolve<RenderTexture>(_cloud_history_handle);
@@ -230,7 +245,7 @@ namespace Ailu::Render
             if (cur_rt == nullptr || history_rt == nullptr || depth_tex == nullptr || sky_view_lut == nullptr)
                 return;
 
-            auto rt_desc = data._camera_data._camera_color_target_desc;
+            auto rt_desc = data._view._camera_data._camera_color_target_desc;
             _cloud_gen->SetTexture(_cloud_main_kernel, "_ShapeNoise", _shape_noise.get());
             _cloud_gen->SetTexture(_cloud_main_kernel, "_NoiseTex", _blue_noise.get());
             _cloud_gen->SetTexture(_cloud_main_kernel, "_DetailNoise", _detail_noise.get());
@@ -259,9 +274,9 @@ namespace Ailu::Render
                 builder.Read(motion_handle);
                 _cloud_cur_handle = builder.Write(_cloud_cur_handle, EResourceUsage::kWriteUAV);
             }, [this, previous_uv_jitter, current_uv_jitter, motion_handle](RDG::RenderGraph &graph, CommandBuffer *cmd,
-                                                             const RenderingData &data)
+                                                             const RenderPassContext &data)
             {
-                auto rt_desc = data._camera_data._camera_color_target_desc;
+                auto rt_desc = data._view._camera_data._camera_color_target_desc;
                 auto *cloud_rt = graph.Resolve<RenderTexture>(_cloud_cur_handle);
                 auto *history_rt = graph.Resolve<RenderTexture>(_cloud_history_handle);
                 auto *motion_texture = graph.Resolve<Texture>(motion_handle);
@@ -292,7 +307,7 @@ namespace Ailu::Render
             current_speed, current_exposure, current_base_pos, current_absorption, current_scattering,
             current_high_quality, current_fov, current_aspect, current_near, current_far, current_projection_type,
             tile_render, can_reproject, depth_handle]
-           (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+           (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
             auto *cur_rt = graph.Resolve<RenderTexture>(_cloud_cur_handle);
             if (cur_rt == nullptr || !_history_write_executed ||
@@ -335,96 +350,19 @@ namespace Ailu::Render
                 _previous_far = current_far;
                 _previous_projection_type = current_projection_type;
                 _has_rendered = true;
-                _rg_commit_done = true;
             }
         });
-    }
-    void VolumetricCloudsPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        _rg_commit_done = false;
-        EnsureRenderTargets(rendering_data);
-        //https://www.diva-portal.org/smash/get/diva2:1223894/FULLTEXT01.pdf  Real-time rendering of volumetric clouds 3.2.1.4
-        static const Vector2UInt kOffsetTable[16] = {
-                Vector2UInt(0u, 0u),
-                Vector2UInt(2u, 2u),
-                Vector2UInt(2u, 0u),
-                Vector2UInt(0u, 2u),
-                Vector2UInt(1u, 1u),
-                Vector2UInt(3u, 3u),
-                Vector2UInt(3u, 1u),
-                Vector2UInt(1u, 3u),
-                Vector2UInt(1u, 0u),
-                Vector2UInt(3u, 2u),
-                Vector2UInt(3u, 0u),
-                Vector2UInt(1u, 2u),
-                Vector2UInt(0u, 1u),
-                Vector2UInt(2u, 3u),
-                Vector2UInt(2u, 1u),
-                Vector2UInt(0u, 3u),
-        };
-        UpdateShaderParams();
-        
-        if (_params._is_tile_render)
-            _cloud_gen->EnableKeyword("_TILE_RENDER");
-        else
-            _cloud_gen->DisableKeyword("_TILE_RENDER");
-        auto cmd = CommandBufferPool::Get(_name);
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), "VolumetricCloudsPass");
-            auto rt_desc = rendering_data._camera_data._camera_color_target_desc;
-            auto cur_offset = kOffsetTable[g_pGfxContext->GetFrameCount() % 16];
-            RenderTexture* cur_rt = _is_cur_a ? _cloud_rt_a.get() : _cloud_rt_b.get();
-            RenderTexture* history_rt = _is_cur_a ? _cloud_rt_b.get() : _cloud_rt_a.get();
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_ShapeNoise", _shape_noise.get());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_NoiseTex", _blue_noise.get());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_DetailNoise", _detail_noise.get());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_WeatherMap", _weather_map.get());
-            _cloud_gen->SetVector("_CloudTex_TexelSize", cur_rt->TexelSize());
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
-            _cloud_gen->SetVector("_pixel_offset", Vector4f((f32) cur_offset.x, (f32) cur_offset.y, 0.f, 0.f));
-            _cloud_gen->SetTexture(_cloud_main_kernel, "_CloudTex", cur_rt);
-            {
-                auto [x, y, z] = _cloud_gen->CalculateDispatchNum(_cloud_main_kernel, rt_desc._width >> (_params._is_tile_render? 2 : 0), rt_desc._height >> (_params._is_tile_render? 2 : 0), 1);
-                cmd->Dispatch(_cloud_gen.get(), _cloud_main_kernel, x, y, 1);
-            }
-            if (_params._is_tile_render)
-            {
-                //re-projection
-                {
-                    _cloud_gen->SetTexture(_cloud_reprojection_kernel, "_CloudTex", cur_rt);
-                    _cloud_gen->SetTexture(_cloud_reprojection_kernel, "_CloudHistoryTex", history_rt);
-                    auto [x, y, z] = _cloud_gen->CalculateDispatchNum(_cloud_reprojection_kernel, rt_desc._width, rt_desc._height, 1);
-                    cmd->Dispatch(_cloud_gen.get(), _cloud_reprojection_kernel, x, y, 1);
-                }
-            }
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_color_target_handle,ELoadStoreAction::kNotCare);
-            cmd->SetRenderTarget(rendering_data._camera_color_target_handle);
-            _global_cloud->SetTexture("_CloudTex", cur_rt);
-            _global_cloud->SetTexture("_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
-            cmd->DrawFullScreenQuad(_global_cloud.get(), 1);
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void VolumetricCloudsPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void VolumetricCloudsPass::EndPass(GraphicsContext *context)
-    {
-        if (!_rg_commit_done)
-            _is_cur_a = !_is_cur_a;
-        _rg_commit_done = false;
     }
     void VolumetricCloudsPass::Setup(f32 speed)
     {
         //_cloud_mat->SetFloat("_Speed", speed);
     }
-    void VolumetricCloudsPass::EnsureRenderTargets(const RenderingData &rendering_data)
+    void VolumetricCloudsPass::EnsureRenderTargets(const RenderPassContext &rendering_data)
     {
-        if (_cloud_rt_a == nullptr || _cloud_rt_b == nullptr || rendering_data._is_res_changed)
+        if (_cloud_rt_a == nullptr || _cloud_rt_b == nullptr || rendering_data._view._is_res_changed)
         {
-            _cloud_rt_a = RenderTexture::Create(rendering_data._width, rendering_data._height, "CloudTexA", ERenderTargetFormat::kRGBAHalf, false, false, true);
-            _cloud_rt_b = RenderTexture::Create(rendering_data._width, rendering_data._height, "CloudTexB", ERenderTargetFormat::kRGBAHalf, false, false, true);
+            _cloud_rt_a = RenderTexture::Create(rendering_data._view._width, rendering_data._view._height, "CloudTexA", ERenderTargetFormat::kRGBAHalf, false, false, true);
+            _cloud_rt_b = RenderTexture::Create(rendering_data._view._width, rendering_data._view._height, "CloudTexB", ERenderTargetFormat::kRGBAHalf, false, false, true);
         }
     }
     void VolumetricCloudsPass::UpdateShaderParams()
@@ -461,33 +399,50 @@ namespace Ailu::Render
     {
     }
 
-    void Ailu::Render::VolumetricClouds::AddRenderPasses(Renderer &renderer, const RenderingData & rendering_data)
+    bool VolumetricClouds::SupportsView(const ResolvedRenderViewConfig &view_config) const
     {
-        if (renderer.IsRenderingProbe())
+        return view_config._purpose == ERenderPurpose::kCamera && view_config._is_perspective &&
+               view_config._path == ERenderPath::kDeferred;
+    }
+
+    void Ailu::Render::VolumetricClouds::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                                         const ResolvedRenderViewConfig &view_config)
+    {
+        if (view_config._purpose != ERenderPurpose::kCamera || !view_config._is_perspective)
             return;
+        const u64 frame_index = g_pGfxContext->GetFrameCount();
+        std::erase_if(_view_passes, [frame_index](const auto &entry)
+        {
+            return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;
+        });
+        auto &entry = _view_passes[rendering_data._view._view_id];
+        entry._last_used_frame = frame_index;
+        if (entry._pass == nullptr)
+            entry._pass = MakeScope<VolumetricCloudsPass>(&_shared_resources);
+        auto &pass = *entry._pass;
         static const int kGridSize = 1000;
         //snap to grid
         Vector3Int pos;
-        pos.x = (i32) rendering_data._camera->Position().x;
-        pos.y = (i32) rendering_data._camera->Position().y;
-        pos.z = (i32) rendering_data._camera->Position().z;
+        pos.x = (i32) rendering_data._view._camera->Position().x;
+        pos.y = (i32) rendering_data._view._camera->Position().y;
+        pos.z = (i32) rendering_data._view._camera->Position().z;
         pos = (pos / kGridSize) * kGridSize + kGridSize / 2;
         pos.y = 0;
         Vector3f fpos = {(f32) pos.x, (f32) pos.y, (f32) pos.z};
-        _pass.Setup(_speed);
-        _pass._params._base_pos = fpos;
-        _pass._params._absorption = _absorbtion.xyz;
-        _pass._params._density_multply = _density_multiplier * _density_multiplier;
-        _pass._params._exposure = _exposure;
-        _pass._params._params.w = _type_offset;
-        _pass._params._params.z = _speed;
-        _pass._params._scattering = _scattering.xyz;
-        _pass._params._threshold = _threshold;
-        _pass._params._is_tile_render = _is_tile_render;
-        _pass._params._is_high_quailty = _is_high_quality;
-        _pass._params._height = _height;
-        _pass._params._thickness = _thickness;
-        renderer.EnqueuePass(&_pass);
+        pass.Setup(_speed);
+        pass._params._base_pos = fpos;
+        pass._params._absorption = _absorbtion.xyz;
+        pass._params._density_multply = _density_multiplier * _density_multiplier;
+        pass._params._exposure = _exposure;
+        pass._params._params.w = _type_offset;
+        pass._params._params.z = _speed;
+        pass._params._scattering = _scattering.xyz;
+        pass._params._threshold = _threshold;
+        pass._params._is_tile_render = _is_tile_render;
+        pass._params._is_high_quailty = _is_high_quality;
+        pass._params._height = _height;
+        pass._params._thickness = _thickness;
+        renderer.EnqueuePass(&pass);
     }
 #pragma endregion
 }// namespace Ailu

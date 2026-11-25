@@ -41,7 +41,6 @@
 #include "Framework/Common/Container.hpp"
 #include "DescriptorManager.h"
 #include "UploadBuffer.h"
-#include "Render/RenderPipeline.h"
 #include "Render/RenderingStates.h"
 #include "Render/Shader.h"
 #include "Render/Texture.h"
@@ -52,7 +51,6 @@
 #endif
 
 using Microsoft::WRL::ComPtr;
-using Ailu::Render::RenderPipeline;
 using Ailu::Render::GpuResource;
 using Ailu::Render::GfxCommand;
 using Ailu::Render::Shader;

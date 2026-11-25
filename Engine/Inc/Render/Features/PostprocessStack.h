@@ -19,9 +19,9 @@ namespace Ailu::Render
     public:
         PostprocessStack();
 
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-        RenderTexture *GetPreExposureTexture(const Camera &camera) const;
-        RenderTexture *GetPreviousPreExposureTexture(const Camera &camera) const;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
+        RenderTexture *GetPreExposureTexture(const Camera &camera, u64 view_id) const;
+        RenderTexture *GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const;
         RenderTexture *GetSunVisibilityTexture(const Camera &camera) const;
 
     private:

@@ -252,6 +252,8 @@ namespace Ailu
         {
             if (tex)
             {
+                // A paused/hidden view can display its last image after the Renderer evicts that view's cache entry.
+                _source_texture = std::dynamic_pointer_cast<Render::Texture>(tex->SharedFromThis());
                 _source->SetTexture(tex);
             }
         }
@@ -414,7 +416,7 @@ namespace Ailu
                                      ddgi->GetSelectedProbeIndex());
                             return;
                         }
-                        s_editor_layer->_pick.GetPickID((u16) render_pos.x, (u16) render_pos.y, [this, local_pos](ECS::Entity closest_entity,u32 submesh_index)
+                        s_editor_layer->_pick.GetPickID((u16) render_pos.x, (u16) render_pos.y, [local_pos](ECS::Entity closest_entity,u32 submesh_index)
                         {
                             LOG_INFO("Pick entity: {},subidex: {} on pos {}", closest_entity, submesh_index, local_pos.ToString());
                             Selection::AddAndRemovePreSelection(closest_entity,submesh_index);
@@ -1935,20 +1937,21 @@ namespace Ailu
             _right_menu->GetSlot()->Size({100.0f, 100.0f});
             _right_menu->SetPadding(UI::Padding(_content_root->Thickness()));
             _right_menu->InvalidateLayout();
-            _pass = AL_NEW_TAG(EMemoryTag::kEditor, Render::VolumeTexturePreviewPass);
+            _pass = MakeRef<Render::VolumeTexturePreviewPass>();
+            Render::RenderPipeline::Get().AddOutputPass(_pass);
             _orbit_controller.SetDistanceLimits(0.5f, 100.0f);
             _orbit_controller.SetTarget(Vector3f::kZero);
             _orbit_controller.SetCameraPosition(_pass->_camera_pos);
             auto pass_type = _pass->GetType();
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("CameraPos", pass_type->FindPropertyByName("_camera_pos"), _pass));
+            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("CameraPos", pass_type->FindPropertyByName("_camera_pos"), _pass.get()));
             UI::FloatFieldParams fparams;
             fparams._range = Vector2f{0.0f, 1.0f};
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("IsSliceMode", pass_type->FindPropertyByName("_is_slice_mode"), _pass));
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceX", pass_type->FindPropertyByName("_slice_x"), _pass,&fparams));
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceY", pass_type->FindPropertyByName("_slice_y"), _pass,&fparams));
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceZ", pass_type->FindPropertyByName("_slice_z"), _pass,&fparams));
+            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("IsSliceMode", pass_type->FindPropertyByName("_is_slice_mode"), _pass.get()));
+            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceX", pass_type->FindPropertyByName("_slice_x"), _pass.get(),&fparams));
+            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceY", pass_type->FindPropertyByName("_slice_y"), _pass.get(),&fparams));
+            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceZ", pass_type->FindPropertyByName("_slice_z"), _pass.get(),&fparams));
             auto z_slice_prop = pass_type->FindPropertyByName("_slice_z");
-            z_slice_prop->AddObserver(_pass, [this, z_slice_prop](void* instance)
+            z_slice_prop->AddObserver(_pass.get(), [this, z_slice_prop](void* instance)
             {
                 auto z = z_slice_prop->Get<f32>(instance);
                 LOG_INFO("Slice Z changed: {}", round(z * 96 - 0.5));
@@ -1991,19 +1994,19 @@ namespace Ailu
 
         Texture3DView::~Texture3DView()
         {
-            AL_DELETE(_pass);
-            //Render::RenderPipeline::Get().GetRenderer()->RemoveTaskPass(_pass);
+            Render::RenderPipeline::Get().RemoveOutputPass(_pass.get());
+            _pass->_on_target_ready = {};
         }
         void Texture3DView::Update(f32 dt)
         {
             _pass->_view_size.x = (i32)_left_preview->GetArrangeRect().z;
             _pass->_view_size.y = (i32)_left_preview->GetArrangeRect().w;
-            Render::RenderPipeline::Get().GetRenderer()->SubmitTaskPass(_pass);
             DockWindow::Update(dt);
         }
 
         void Texture3DView::SetSource3D(Render::Texture *tex)
         {
+            _pass->_source_texture = tex != nullptr ? std::dynamic_pointer_cast<Render::Texture>(tex->SharedFromThis()) : nullptr;
             _pass->_slice_mat->SetTexture("_MainTex", tex);
         }
         

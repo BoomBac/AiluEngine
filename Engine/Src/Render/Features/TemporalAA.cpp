@@ -25,12 +25,19 @@ namespace Ailu::Render
         _execute_pass._event = ERenderPassEvent::kBeforePostprocess;
     }
 
-    void TemporalAA::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+    bool TemporalAA::SupportsView(const ResolvedRenderViewConfig &view_config) const
     {
-        if (rendering_data._camera == nullptr)
+        return view_config._purpose == ERenderPurpose::kCamera && view_config._path == ERenderPath::kDeferred &&
+               !view_config._is_cubemap;
+    }
+
+    void TemporalAA::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                     const ResolvedRenderViewConfig &)
+    {
+        if (rendering_data._view._camera == nullptr)
             return;
 
-        const Camera &camera = *rendering_data._camera;
+        const Camera &camera = *rendering_data._view._camera;
         if (camera.IsTemporalUpscalingActive())
         {
             _execute_pass.InvalidateHistory(camera.RuntimeId());
@@ -48,9 +55,9 @@ namespace Ailu::Render
         const Vector4f quality{_clamp_quality, _history_quality, _motion_quality, 0.0f};
         const Vector4f params{_variance_clip_scale, _sharpness, _history_factor, 0.0f};
         const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
-        _execute_pass.Setup(camera, frame_index, rendering_data._width, rendering_data._height, current_uv_jitter,
-                            rendering_data._camera_data._camera_color_target_desc, params, quality,
-                            rendering_data._pre_exposure);
+        _execute_pass.Setup(camera, frame_index, rendering_data._view._width, rendering_data._view._height, current_uv_jitter,
+                            rendering_data._view._camera_data._camera_color_target_desc, params, quality,
+                            rendering_data._view._pre_exposure);
         renderer.EnqueuePass(&_prepare_pass);
         renderer.EnqueuePass(&_execute_pass);
     }
@@ -61,21 +68,21 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kAfterMotionVector) + 1u);
     }
 
-    void TAAReactivePreparePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void TAAReactivePreparePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         const auto source = rendering_data._rg_handles._color_target;
         if (!source.IsValid())
             return;
-        TextureDesc desc = rendering_data._camera_data._camera_color_target_desc;
-        desc._width = static_cast<u16>(rendering_data._width);
-        desc._height = static_cast<u16>(rendering_data._height);
+        TextureDesc desc = rendering_data._view._camera_data._camera_color_target_desc;
+        desc._width = static_cast<u16>(rendering_data._view._width);
+        desc._height = static_cast<u16>(rendering_data._view._height);
         const auto snapshot = graph.CreateResource(desc, "_TAAOpaqueSnapshot");
         auto output = std::make_shared<RDG::RGHandle>();
         graph.AddPass("TAAOpaqueSnapshot", {}, [source, snapshot, output](RDG::RenderGraphBuilder &builder)
         {
             builder.Read(source);
             *output = builder.Write(snapshot);
-        }, [source, output](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+        }, [source, output](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             cmd->Blit(source, *output);
         });
@@ -134,13 +141,11 @@ namespace Ailu::Render
         _quality = quality;
         _current_pre_exposure = std::isfinite(pre_exposure) && pre_exposure > 0.0f ? pre_exposure : 1.0f;
         _current_exposure_mode = static_cast<u8>(camera.PhysicalSettings()._exposure_mode);
-        _resolve_executed = false;
 
         TAAHistoryState &history = _infos[_cur_camera_hash];
         const Vector3f current_position = camera.Position();
         const Vector3f current_forward = camera.Forward();
         const Vector3f current_up = camera.Up();
-        const bool changed_camera_lifetime = history._has_rendered && history._camera_identity != &camera;
         const bool changed_exposure_mode = history._has_rendered &&
             history._previous_exposure_mode != _current_exposure_mode;
         const bool changed_dimensions = history._width != width || history._height != height;
@@ -160,7 +165,7 @@ namespace Ailu::Render
              Math::DotProduct(current_up, history._previous_up) < kCameraCutOrientationDot ||
              projection_discontinuity);
 
-        if (changed_camera_lifetime || changed_dimensions || skipped_frame || camera_cut || explicit_reset ||
+        if (changed_dimensions || skipped_frame || camera_cut || explicit_reset ||
             changed_exposure_mode)
             history._history_valid = false;
 
@@ -204,13 +209,12 @@ namespace Ailu::Render
 
         history._width = width;
         history._height = height;
-        history._camera_identity = &camera;
         history._camera_reset_revision = camera.GetTemporalHistoryResetRevision();
     }
 
-    void TAAExecutePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void TAAExecutePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        if (rendering_data._camera == nullptr || !_taa_gen || _taa_kernel == kInvalidComputeShaderKernelId ||
+        if (rendering_data._view._camera == nullptr || !_taa_gen || _taa_kernel == kInvalidComputeShaderKernelId ||
             _stabilize_kernel == kInvalidComputeShaderKernelId)
             return;
 
@@ -227,6 +231,9 @@ namespace Ailu::Render
             return;
 
         TAAHistoryState &history = history_it->second;
+        if (history._view_id != rendering_data._view._view_id)
+            history._history_valid = false;
+        history._view_id = rendering_data._view._view_id;
         const bool can_reproject = history._history_valid;
         const Vector2f previous_uv_jitter = history._previous_uv_jitter;
         const Vector2f current_uv_jitter = _current_uv_jitter;
@@ -246,8 +253,8 @@ namespace Ailu::Render
             return;
         const Vector4f params = _params;
         const Vector4f quality = _quality;
-        const u32 width = rendering_data._width;
-        const u32 height = rendering_data._height;
+        const u32 width = rendering_data._view._width;
+        const u32 height = rendering_data._view._height;
         const Vector3f camera_position = camera->Position();
         const Vector3f camera_forward = camera->Forward();
         const Vector3f camera_up = camera->Up();
@@ -297,7 +304,7 @@ namespace Ailu::Render
              opaque_color, reactive_read, reactive_output, current_pre_exposure_ev, previous_pre_exposure_ev,
              current_pre_exposure_texture_valid, previous_pre_exposure_texture_valid,
              current_pre_exposure, previous_pre_exposure, exposure_mode = _current_exposure_mode]
-            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 Texture *current_color_texture = pass_graph.Resolve<Texture>(current_color);
                 Texture *depth_texture = pass_graph.Resolve<Texture>(depth);
@@ -367,7 +374,7 @@ namespace Ailu::Render
                 state._projection_type = projection_type;
             });
 
-        TextureDesc stable_desc = rendering_data._camera_data._camera_color_target_desc;
+        TextureDesc stable_desc = rendering_data._view._camera_data._camera_color_target_desc;
         stable_desc._width = static_cast<u16>(width);
         stable_desc._height = static_cast<u16>(height);
         stable_desc._format = history._format;
@@ -391,7 +398,7 @@ namespace Ailu::Render
             },
             [this, resolved_color, resolved_reactive, stable_output, jitter, width, height, opaque_color,
              reactive_read, depth, motion, can_reproject]
-            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+            (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 _taa_gen->SetVector("_SourceTex_TexelSize", Vector4f(1.0f / width, 1.0f / height,
                     static_cast<f32>(width), static_cast<f32>(height)));
@@ -415,114 +422,5 @@ namespace Ailu::Render
         rendering_data._rg_handles._taa_reactive = *reactive_output;
     }
 
-    void TAAExecutePass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto history_it = _infos.find(_cur_camera_hash);
-        if (history_it == _infos.end() || !history_it->second._target_a || !history_it->second._target_b ||
-            !_taa_gen || _taa_kernel == kInvalidComputeShaderKernelId ||
-            _stabilize_kernel == kInvalidComputeShaderKernelId)
-            return;
 
-        TAAHistoryState &history = history_it->second;
-        if (!history._stable_target)
-        {
-            TextureDesc desc(static_cast<u16>(history._width), static_cast<u16>(history._height),
-                             ERenderTargetFormat::kDefaultHDR);
-            desc._format = history._format;
-            desc._is_random_access = true;
-            desc._load = ELoadStoreAction::kNotCare;
-            history._stable_target = RenderTexture::Create(desc, "_TemporalAA_Stable");
-        }
-        auto cmd = CommandBufferPool::Get("Temporal AA");
-        RenderTexture *output = history._write_a ? history._target_a.get() : history._target_b.get();
-        RenderTexture *history_texture = history._write_a ? history._target_b.get() : history._target_a.get();
-        const bool can_reproject = history._history_valid && RTHandle::Valid(rendering_data._camera_depth_tex_handle) &&
-                                   RTHandle::Valid(rendering_data._motion_vector_tex_handle);
-        const Vector4f jitter(history._previous_uv_jitter.x, history._previous_uv_jitter.y,
-                              _current_uv_jitter.x, _current_uv_jitter.y);
-
-        PROFILE_BLOCK_GPU(cmd.get(), "TemporalAA")
-        _taa_gen->SetVector("_SourceTex_TexelSize", Vector4f(1.0f / rendering_data._width,
-                                                              1.0f / rendering_data._height,
-                                                              static_cast<f32>(rendering_data._width),
-                                                              static_cast<f32>(rendering_data._height)));
-        _taa_gen->SetVector("_Jitter", jitter);
-        _taa_gen->SetFloat("_HistoryValid", can_reproject ? 1.0f : 0.0f);
-        _taa_gen->SetFloat("_CurrentPreExposureTextureValid", 0.0f);
-        _taa_gen->SetFloat("_PreviousPreExposureTextureValid", 0.0f);
-        _taa_gen->SetFloat("_CurrentPreExposure", _current_pre_exposure);
-        _taa_gen->SetFloat("_PreviousPreExposure", history._previous_pre_exposure);
-        _taa_gen->SetTexture(_taa_kernel, "_CurrentPreExposureEV", rendering_data._camera_opaque_tex_handle);
-        _taa_gen->SetTexture(_taa_kernel, "_PreviousPreExposureEV", rendering_data._camera_opaque_tex_handle);
-        _taa_gen->SetTexture(_taa_kernel, "_CurrentColor", rendering_data._camera_opaque_tex_handle);
-        _taa_gen->SetTexture(_taa_kernel, "_HistoryColor", history_texture);
-        _taa_gen->SetTexture(_taa_kernel, "_CurrentTarget", output);
-        _taa_gen->SetFloat("_ReactiveValid", 0.0f);
-        _taa_gen->SetTexture(_taa_kernel, "_OpaqueColor", rendering_data._camera_opaque_tex_handle);
-        _taa_gen->SetTexture(_taa_kernel, "_PreviousReactive",
-                             history._write_a ? history._reactive_b.get() : history._reactive_a.get());
-        _taa_gen->SetTexture(_taa_kernel, "_CurrentReactive",
-                             history._write_a ? history._reactive_a.get() : history._reactive_b.get());
-        _taa_gen->SetTexture(_taa_kernel, "_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
-        if (RTHandle::Valid(rendering_data._motion_vector_tex_handle))
-            _taa_gen->SetTexture(_taa_kernel, "_MotionVectorTexture", rendering_data._motion_vector_tex_handle);
-        if (!can_reproject)
-            history._history_valid = false;
-        _taa_gen->SetFloat("_ClampQuality", _quality.x);
-        _taa_gen->SetFloat("_HistoryQuality", _quality.y);
-        _taa_gen->SetFloat("_MotionQuality", _quality.z);
-        _taa_gen->SetFloat("_VarianceClampScale", _params.x);
-        _taa_gen->SetFloat("_Sharpness", _params.y);
-        _taa_gen->SetFloat("_HistoryFactor", _params.z);
-
-        const auto [dispatch_x, dispatch_y, dispatch_z] =
-            _taa_gen->CalculateDispatchNum(_taa_kernel, rendering_data._width, rendering_data._height, 1u);
-        cmd->Dispatch(_taa_gen.get(), _taa_kernel, dispatch_x, dispatch_y);
-        _taa_gen->SetTexture(_stabilize_kernel, "_ResolvedColor", output);
-        _taa_gen->SetTexture(_stabilize_kernel, "_ResolvedReactive",
-            history._write_a ? history._reactive_a.get() : history._reactive_b.get());
-        _taa_gen->SetTexture(_stabilize_kernel, "_PreviousReactive",
-            history._write_a ? history._reactive_b.get() : history._reactive_a.get());
-        _taa_gen->SetTexture(_stabilize_kernel, "_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
-        if (RTHandle::Valid(rendering_data._motion_vector_tex_handle))
-            _taa_gen->SetTexture(_stabilize_kernel, "_MotionVectorTexture", rendering_data._motion_vector_tex_handle);
-        _taa_gen->SetTexture(_stabilize_kernel, "_StableTarget", history._stable_target.get());
-        cmd->Dispatch(_taa_gen.get(), _stabilize_kernel, dispatch_x, dispatch_y);
-        rendering_data._postprocess_input = history._stable_target.get();
-
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-        _resolve_executed = true;
-    }
-
-    void TAAExecutePass::EndPass(GraphicsContext *context)
-    {
-        if (!_resolve_executed)
-            return;
-
-        auto history_it = _infos.find(_cur_camera_hash);
-        if (history_it == _infos.end())
-            return;
-
-        TAAHistoryState &history = history_it->second;
-        history._history_valid = true;
-        history._previous_uv_jitter = _current_uv_jitter;
-        history._previous_pre_exposure = _current_pre_exposure;
-        history._previous_exposure_mode = _current_exposure_mode;
-        history._last_render_frame = _current_frame_index;
-        history._write_a = !history._write_a;
-        history._has_rendered = true;
-        if (_current_camera != nullptr)
-        {
-            history._previous_position = _current_camera->Position();
-            history._previous_forward = _current_camera->Forward();
-            history._previous_up = _current_camera->Up();
-            history._previous_fov = _current_camera->FovH();
-            history._previous_near = _current_camera->Near();
-            history._previous_far = _current_camera->Far();
-            history._previous_aspect = _current_camera->Aspect();
-            history._projection_type = static_cast<u8>(_current_camera->Type());
-        }
-        _resolve_executed = false;
-    }
 }

@@ -17,14 +17,14 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforePostprocess) + 25u);
     }
 
-    RenderTexture *PostprocessStack::GetPreExposureTexture(const Camera &camera) const
+    RenderTexture *PostprocessStack::GetPreExposureTexture(const Camera &camera, u64 view_id) const
     {
-        return _auto_exposure.GetPreExposureTexture(camera);
+        return _auto_exposure.GetPreExposureTexture(camera, view_id);
     }
 
-    RenderTexture *PostprocessStack::GetPreviousPreExposureTexture(const Camera &camera) const
+    RenderTexture *PostprocessStack::GetPreviousPreExposureTexture(const Camera &camera, u64 view_id) const
     {
-        return _auto_exposure.GetPreviousPreExposureTexture(camera);
+        return _auto_exposure.GetPreviousPreExposureTexture(camera, view_id);
     }
 
     RenderTexture *PostprocessStack::GetSunVisibilityTexture(const Camera &camera) const
@@ -32,9 +32,9 @@ namespace Ailu::Render
         return _sun_visibility.GetOutput(camera);
     }
 
-    void PostprocessStack::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void PostprocessStack::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        const PostprocessSettings &settings = rendering_data._postprocess_settings;
+        const PostprocessSettings &settings = rendering_data._view._postprocess_settings;
         RDG::RGHandle color = rendering_data._rg_handles._upscaled_color.IsValid()
             ? rendering_data._rg_handles._upscaled_color
             : rendering_data._rg_handles._taa_color.IsValid()
@@ -44,7 +44,7 @@ namespace Ailu::Render
                     : rendering_data._rg_handles._color_target;
         RDG::RGHandle exposure_ev{};
         f32 scalar_exposure = settings._tone_mapping._exposure;
-        const Camera *camera = rendering_data._camera;
+        const Camera *camera = rendering_data._view._camera;
         if (camera != nullptr && camera->_postprocess_enabled)
         {
             const PhysicalCameraSettings &camera_settings = camera->PhysicalSettings();
@@ -99,8 +99,8 @@ namespace Ailu::Render
             desc._load = ELoadStoreAction::kNotCare;
             const RDG::RGHandle overlay_depth = graph.CreateResource(desc, "PostprocessOverlayDepth");
             bool stable_overlay_depth = camera != nullptr && camera->_is_scene_camera && camera->IsTemporalUpscalingActive() &&
-                                        rendering_data._cull_results != nullptr && rendering_data._p_per_camera_cbuf != nullptr &&
-                                        rendering_data._scene_primitive_buffer != nullptr;
+                                        rendering_data._view._cull_results != nullptr && rendering_data._view._p_per_camera_cbuf != nullptr &&
+                                        rendering_data._scene_data._scene_primitive_buffer != nullptr;
             const auto get_overlay_depth_pass = [](Material *material) -> i16
             {
                 auto *shader = material != nullptr ? material->GetActiveShader() : nullptr;
@@ -115,7 +115,7 @@ namespace Ailu::Render
             };
             if (stable_overlay_depth)
             {
-                for (const auto &[queue, objects] : *rendering_data._cull_results)
+                for (const auto &[queue, objects] : *rendering_data._view._cull_results)
                 {
                     if (queue >= Shader::kRenderQueueTransparent)
                         continue;
@@ -129,7 +129,7 @@ namespace Ailu::Render
                 {
                     if (stable_overlay_depth)
                     {
-                        builder.Read(builder.Import(rendering_data._scene_primitive_buffer));
+                        builder.Read(builder.Import(rendering_data._scene_data._scene_primitive_buffer));
                         if (rendering_data._rg_handles._environment_sh.IsValid())
                             builder.Read(rendering_data._rg_handles._environment_sh);
                     }
@@ -137,7 +137,7 @@ namespace Ailu::Render
                         builder.Read(scene_depth);
                     (void) builder.Write(overlay_depth, EResourceUsage::kDSV);
                 }, [this, scene_depth, overlay_depth, stable_overlay_depth, get_overlay_depth_pass]
-                (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                 {
                     auto *depth = graph.Resolve<RenderTexture>(overlay_depth);
                     cmd->SetRenderTarget(static_cast<RenderTexture *>(nullptr), depth);
@@ -145,8 +145,8 @@ namespace Ailu::Render
                     {
                         // Re-rasterize the existing depth passes at presentation resolution. Sampling jittered low-res
                         // silhouettes cannot provide stable occlusion for the no-jitter grid and gizmos.
-                        CBufferPerCameraData stable_camera = *ConstantBuffer::As<CBufferPerCameraData>(data._p_per_camera_cbuf);
-                        stable_camera._MatrixP = data._camera->GetProjNoJitter();
+                        CBufferPerCameraData stable_camera = *ConstantBuffer::As<CBufferPerCameraData>(data._view._p_per_camera_cbuf);
+                        stable_camera._MatrixP = data._view._camera->GetProjNoJitter();
                         stable_camera._MatrixVP = stable_camera._MatrixVP_NoJitter;
                         stable_camera._MatrixIVP = MatrixInverse(stable_camera._MatrixVP);
                         stable_camera._matrix_jitter_x = stable_camera._matrix_jitter_y = 0.0f;
@@ -156,7 +156,7 @@ namespace Ailu::Render
                         cmd->SetScissorRect(Rect(0, 0, depth->Width(), depth->Height()));
                         cmd->ClearRenderTarget(kZFar, 0u);
                         cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &stable_camera, sizeof(stable_camera));
-                        for (const auto &[queue, objects] : *data._cull_results)
+                        for (const auto &[queue, objects] : *data._view._cull_results)
                         {
                             if (queue >= Shader::kRenderQueueTransparent)
                                 continue;
@@ -168,7 +168,7 @@ namespace Ailu::Render
                                                    CBufferPrimitiveDrawData{object._primitive_index}, 1u);
                             }
                         }
-                        cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, data._p_per_camera_cbuf);
+                        cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, data._view._p_per_camera_cbuf);
                         return;
                     }
                     cmd->SetGlobalTexture("_BlitSourceTex", graph.Resolve<Texture>(scene_depth));

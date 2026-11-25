@@ -736,7 +736,7 @@ namespace Ailu::Render
                               (void)builder.Write(builder.Import(pending._geometry.get()), EResourceUsage::kAccelStructWrite);
                           }
                       },
-                      [pending_updates](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+                      [pending_updates](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
                       {
                           for (const auto &pending : pending_updates)
                           {
@@ -766,7 +766,7 @@ namespace Ailu::Render
                           }
                           (void)builder.Write(builder.Import(scene.get()), EResourceUsage::kAccelStructWrite);
                       },
-                      [scene](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+                      [scene](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
                       {
                           scene->RecordBuild(cmd);
                       });

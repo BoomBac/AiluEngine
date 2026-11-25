@@ -12,10 +12,7 @@ namespace Ailu::Render
 	public:
 		SSAOPass();
 		~SSAOPass();
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-		void Execute(GraphicsContext* context, RenderingData& rendering_data) final;
-		void BeginPass(GraphicsContext* context) final;
-		void EndPass(GraphicsContext* context) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 		// x = 强度，y = 遮蔽半径（米，1.0 左右适合大范围 AO，0.2~0.5 适合接触阴影），z/w 未使用。
 		Vector4f _ao_params = {1.25f,0.5f,0.f,0.f};
 		bool _is_debug_mode = false;
@@ -36,7 +33,9 @@ namespace Ailu::Render
     public:
 		SSAO();
 		~SSAO();
-		void AddRenderPasses(Renderer &renderer, const RenderingData & rendering_data) override;
+		bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+		void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+						 const ResolvedRenderViewConfig &view_config) override;
 		APROPERTY()
 		bool _is_cbr = false;
 		APROPERTY()

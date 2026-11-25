@@ -129,6 +129,23 @@ namespace Ailu::Tests
             check(graph.ContainsResource(exported), "RG transient export remains declared in its graph");
             graph.EndFrame();
         }
+        {
+            RDG::RenderGraph graph;
+            const auto resource = graph.CreateResource(TextureDesc(8, 8, ERenderTargetFormat::kRGBAHalf), "M2 staged color");
+            RDG::RGHandle produced{};
+            graph.AddPass("M2 Producer", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
+            {
+                produced = builder.Write(resource, EResourceUsage::kWriteRTV);
+            }, {});
+            graph.AddPass("M2 Consumer", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
+            {
+                builder.Read(produced, EResourceUsage::kReadSRV);
+            }, {});
+            const bool compiled = graph.Compile();
+            check(compiled && graph.GetCompileStats()._dependency_edge_count == 1u,
+                  "M2 resource reads create one Graph ordering edge independent of pass names");
+            graph.EndFrame();
+        }
         pool.FrameCleanup();
         context.EndFrame();
         context.WaitForGpu();
@@ -202,25 +219,25 @@ namespace Ailu::Tests
                   "RG imported metadata comes from the physical array description");
             graph.AddPass("M14 exact mip copy", RDG::PassDesc(RDG::EPassType::kCopy),
                 [&](RDG::RenderGraphBuilder &builder) { first_handle = builder.WriteRange(first_handle, EResourceUsage::kCopyDst, 1, 1, 0, 1); },
-                [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderingData &)
+                [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderPassContext &)
                 {
                     replacement.Record(*command, *pass_graph.Resolve<Texture>(first_handle), true, 1);
                 });
             graph.AddPass("M14 exact other array read", RDG::PassDesc(RDG::EPassType::kCopy),
                 [&](RDG::RenderGraphBuilder &builder) { builder.ReadRange(first_handle, EResourceUsage::kCopySrc, 0, 1, 1, 1); },
-                [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderingData &)
+                [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderPassContext &)
                 {
                     original.Record(*command, *pass_graph.Resolve<Texture>(first_handle), false, 3);
                 });
             graph.AddPass("M14 complete array readback", RDG::PassDesc(RDG::EPassType::kCopy),
                 [&](RDG::RenderGraphBuilder &builder) { builder.Read(first_handle, EResourceUsage::kCopySrc); },
-                [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderingData &)
+                [&, first_handle](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderPassContext &)
                 {
                     original.Record(*command, *pass_graph.Resolve<Texture>(first_handle), false);
                 });
             check(graph.Compile(), "RG physical array supports exact mip and second-layer ranges");
             RequirePool(failures == 0, "M14 physical array compile checks failed");
-            graph.Execute(context, RenderingData{});
+            graph.Execute(context, RenderPassContext{});
             context.EndFrame();
             context.WaitForGpu();
             original.Verify(1.f, 9.f, check);
@@ -303,7 +320,7 @@ namespace Ailu::Tests
             auto exact_range = std::make_shared<std::atomic<bool>>(false);
             graph.AddPass("M14 exact depth subresource state", RDG::PassDesc(RDG::EPassType::kCopy),
                 [=](RDG::RenderGraphBuilder &builder) { builder.ReadRange(handle, EResourceUsage::kCopySrc, 1, 1, 1, 1); },
-                [exact_range, depth_native, stencil](RDG::RenderGraph &, CommandBuffer *commands, const RenderingData &)
+                [exact_range, depth_native, stencil](RDG::RenderGraph &, CommandBuffer *commands, const RenderPassContext &)
                 {
                     commands->RecordNativeCallback([exact_range, depth_native, stencil](RHICommandBuffer *recording)
                     {
@@ -319,7 +336,7 @@ namespace Ailu::Tests
                     });
                 });
             check(graph.Compile(), "RG depth mip array range compiles");
-            graph.Execute(context, RenderingData{});
+            graph.Execute(context, RenderPassContext{});
             context.EndFrame();
             context.WaitForGpu();
             check(exact_range->load(), stencil ? "RG depth stencil range initializes only the selected mip layer in both planes" :
@@ -389,7 +406,7 @@ namespace Ailu::Tests
                     builder.ReadRange(imported, EResourceUsage::kCopySrc, 0, 1, 0, 1);
                     destination = builder.Write(destination, EResourceUsage::kCopyDst);
                 },
-                [=](RDG::RenderGraph &pass_graph, CommandBuffer *commands, const RenderingData &)
+                [=](RDG::RenderGraph &pass_graph, CommandBuffer *commands, const RenderPassContext &)
                 {
                     auto *input = pass_graph.Resolve<Texture>(imported);
                     auto *output = pass_graph.Resolve<Texture>(destination);
@@ -410,12 +427,12 @@ namespace Ailu::Tests
                 });
             graph.AddPass("M14 transient oracle readback", RDG::PassDesc(RDG::EPassType::kCopy),
                 [&](RDG::RenderGraphBuilder &builder) { builder.Read(destination, EResourceUsage::kCopySrc); },
-                [&, destination](RDG::RenderGraph &pass_graph, CommandBuffer *commands, const RenderingData &)
+                [&, destination](RDG::RenderGraph &pass_graph, CommandBuffer *commands, const RenderPassContext &)
                 {
                     fixture.Record(*commands, *pass_graph.Resolve<Texture>(destination), false, 0);
                 });
             RequirePool(graph.Compile(), "RG-STATIC graph compilation failed");
-            graph.Execute(context, RenderingData{});
+            graph.Execute(context, RenderPassContext{});
             const auto transient_id = graph.Resolve<Texture>(destination)->ID();
             transient_ids.insert(transient_id);
             context.EndFrame();

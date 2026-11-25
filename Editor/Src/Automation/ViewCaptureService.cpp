@@ -317,12 +317,14 @@ namespace Ailu
             desc._output_directory = root.wstring();
             desc._file_prefix = std::format("view_{}", job._id);
             desc._write_manifest = false;
-            desc._tone_map_hdr = true;
+            // Capture the displayed camera output. Renderer presentation is display-linear; HUD output is already sRGB encoded.
+            desc._tone_map_hdr = false;
 
             Render::ImageCaptureTextureDesc source;
             source._debug_name = "AutomationViewCapture";
             source._has_explicit_restore_state = true;
-            source._restore_state = Render::EResourceState::kRenderTarget;
+            // Renderer presentation and HUD output stages publish shader-readable textures.
+            source._restore_state = Render::EResourceState::kAllShaderResource;
 
             auto command_buffer = Render::CommandBufferPool::Get("AutomationViewCapture");
             job._session_id = Render::ImageCaptureService::CaptureOnce(*command_buffer, target, source, desc);

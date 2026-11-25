@@ -51,6 +51,12 @@ namespace Ailu::Render
             _tile_grid_material = MakeRef<Material>(_tile_grid_shader.get(), "Runtime/SurfelTileGrid");
     }
 
+    bool SurfelGIFeature::SupportsView(const ResolvedRenderViewConfig &view_config) const
+    {
+        return view_config._purpose == ERenderPurpose::kCamera && !view_config._is_cubemap &&
+               view_config._path == ERenderPath::kDeferred;
+    }
+
     void SurfelGIFeature::LoadDefaultDebugFixture(const Vector3f &anchor)
     {
         const u32 current_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
@@ -99,7 +105,8 @@ namespace Ailu::Render
         }
     }
 
-    void SurfelGIFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+    void SurfelGIFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                          const ResolvedRenderViewConfig &view_config)
     {
         _debug_stats._fixture_point_count = _debug_source.PointCount();
         _debug_stats._fixture_buffer_bytes = _debug_source.Capacity() * sizeof(SurfelDebugData);
@@ -107,12 +114,12 @@ namespace Ailu::Render
         _debug_stats._coverage_active = false;
         _debug_stats._tile_grid_active = false;
 
-        if (renderer.IsRenderingProbe() || renderer.IsRenderingCubemap())
+        if (view_config._purpose != ERenderPurpose::kCamera || view_config._is_cubemap)
             return;
-        if (!IsActive() || rendering_data._scene == nullptr || rendering_data._camera == nullptr)
+        if (!IsActive() || rendering_data._scene_data._scene == nullptr || rendering_data._view._camera == nullptr)
             return;
 
-        SyncSceneSettings(*rendering_data._scene);
+        SyncSceneSettings(*rendering_data._scene_data._scene);
         if (!_has_active_component)
             return;
 
@@ -126,9 +133,9 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kAfterRender;
     }
 
-    void SurfelDebugPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void SurfelDebugPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        if (_feature == nullptr || rendering_data._camera == nullptr)
+        if (_feature == nullptr || rendering_data._view._camera == nullptr)
             return;
 
         const u32 point_count = _feature->_debug_source.PointCount();
@@ -164,7 +171,7 @@ namespace Ailu::Render
         auto coverage_handle_ptr = std::make_shared<RDG::RGHandle>();
         if (draw_coverage)
         {
-            TextureDesc coverage_desc(rendering_data._width, rendering_data._height, ERenderTargetFormat::kRFloat);
+            TextureDesc coverage_desc(rendering_data._view._width, rendering_data._view._height, ERenderTargetFormat::kRFloat);
             coverage_desc._is_random_access = true;
             coverage_desc._mip_num = 1u;
             RDG::RGHandle cov_points_handle = graph.Import(_feature->_debug_source.CoverageBuffer());
@@ -178,16 +185,16 @@ namespace Ailu::Render
                     *coverage_handle_ptr = builder.Write(*coverage_handle_ptr, EResourceUsage::kWriteUAV);
                 },
                 [this, coverage_handle_ptr, point_count](RDG::RenderGraph &graph, CommandBuffer *cmd,
-                                                         const RenderingData &data)
+                                                         const RenderPassContext &data)
                 {
                     auto *shader = _feature->_debug_coverage_shader.get();
                     const auto kernel = _feature->_debug_coverage_kernel;
                     shader->SetBuffer(kernel, "_DebugSurfelPool", _feature->_debug_source.CoverageBuffer());
-                    shader->SetMatrix("_DebugCoverageInvVP", MatrixInverse(data._camera->GetViewProjJittered()));
+                    shader->SetMatrix("_DebugCoverageInvVP", MatrixInverse(data._view._camera->GetViewProjJittered()));
                     shader->SetVector("_DebugCoverageSize", Vector4f(
-                        static_cast<f32>(data._width), static_cast<f32>(data._height),
-                        1.0f / static_cast<f32>(std::max(data._width, 1u)),
-                        1.0f / static_cast<f32>(std::max(data._height, 1u))));
+                        static_cast<f32>(data._view._width), static_cast<f32>(data._view._height),
+                        1.0f / static_cast<f32>(std::max(data._view._width, 1u)),
+                        1.0f / static_cast<f32>(std::max(data._view._height, 1u))));
                     shader->SetInt("_DebugSurfelCount", static_cast<i32>(point_count));
                     shader->SetTexture(kernel, kCameraDepthTexturePropertyId,
                                        graph.Resolve<Texture>(data._rg_handles._depth_tex));
@@ -195,7 +202,7 @@ namespace Ailu::Render
                                        graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                     shader->SetTexture(kernel, "_DebugCoverageTexture",
                                        graph.Resolve<Texture>(*coverage_handle_ptr));
-                    const auto [gx, gy, gz] = shader->CalculateDispatchNum(kernel, data._width, data._height, 1u);
+                    const auto [gx, gy, gz] = shader->CalculateDispatchNum(kernel, data._view._width, data._view._height, 1u);
                     cmd->Dispatch(shader, kernel, gx, gy, gz);
                 });
         }
@@ -230,7 +237,7 @@ namespace Ailu::Render
                 }
             },
             [this, coverage_handle, tile_grid_source, draw_coverage, draw_tile_grid, draw_surfels, point_count]
-            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 if (draw_coverage && _feature->_coverage_debug_material != nullptr)
                 {

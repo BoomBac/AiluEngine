@@ -5,7 +5,7 @@
 namespace Ailu::Render
 {
 // 把抓帧结果写成 8bit PNG，便于直接看图和做像素统计。
-// 默认使用 Reinhard 色调映射；已完成合成的 LDR UI 可关闭映射，直接将线性颜色编码为 sRGB。
+// HDR float 可使用 Reinhard；线性 UNORM 只编码为 sRGB，已编码的 sRGB 8bit 颜色直接保留。
 class PngCaptureEncoder final : public ImageCaptureEncoder
 {
 public:

@@ -273,6 +273,11 @@ namespace Ailu::Render
         return AABB(vmin, vmax);
     }
 
+    Camera *Camera::sCurrent = nullptr;
+    Camera *Camera::sMain = nullptr;
+    Camera *Camera::sScene = nullptr;
+    Camera *Camera::sSelected = nullptr;
+
     u64 Camera::NextRuntimeId()
     {
         static std::atomic<u64> s_next{1u};
@@ -288,6 +293,97 @@ namespace Ailu::Render
     {
         MarkDirty();
         RecalculateMatrix();
+    }
+
+    Camera::Camera(const Camera &source) : Object(source.Name())
+    {
+        CopyCameraState(source);
+    }
+
+    Camera &Camera::operator=(const Camera &source)
+    {
+        if (this != &source)
+        {
+            CopyCameraState(source);
+            _runtime_identity = source._runtime_identity;
+        }
+        return *this;
+    }
+
+    void Camera::CopyCameraState(const Camera &source)
+    {
+        Name(source.Name());
+        _sr_status_reason = source._sr_status_reason;
+        _camera_type = source._camera_type;
+        _aspect = source._aspect;
+        _near_clip = source._near_clip;
+        _far_clip = source._far_clip;
+        _position = source._position;
+        _rotation = source._rotation;
+        _forward = source._forward;
+        _right = source._right;
+        _up = source._up;
+        _fov_h = source._fov_h;
+        _physical_camera_settings = source._physical_camera_settings;
+        _size = source._size;
+        _layer_mask = source._layer_mask;
+        _is_scene_camera = source._is_scene_camera;
+        _is_render_sky_box = source._is_render_sky_box;
+        _postprocess_enabled = source._postprocess_enabled;
+        _is_gen_voxel = source._is_gen_voxel;
+        _is_enable = source._is_enable;
+        _anti_aliasing = source._anti_aliasing;
+        _jitter_scale = source._jitter_scale;
+        _local_forward = source._local_forward;
+        _local_up = source._local_up;
+        _projection_offset = source._projection_offset;
+        _reverse_projection_x = source._reverse_projection_x;
+        _lock_aspect = source._lock_aspect;
+        _render_scale = source._render_scale;
+        _last_texture_mip_bias = source._last_texture_mip_bias;
+        _has_texture_mip_bias = source._has_texture_mip_bias;
+        _auto_texture_mip_bias = source._auto_texture_mip_bias;
+        _super_resolution_mode = source._super_resolution_mode;
+        _super_resolution_quality = source._super_resolution_quality;
+        _resolved_temporal_mode = source._resolved_temporal_mode;
+        _resolved_render_size = source._resolved_render_size;
+        _dlss_available = source._dlss_available;
+        _fsr_available = source._fsr_available;
+        _upsampling_filter = source._upsampling_filter;
+        _is_custom_vp = source._is_custom_vp;
+        _has_previous_vp_update_frame = source._has_previous_vp_update_frame;
+        _temporal_history_reset_pending = source._temporal_history_reset_pending;
+        _temporal_history_reset_revision = source._temporal_history_reset_revision;
+        _vf = source._vf;
+        _is_dirty = source._is_dirty;
+        _view_matrix = source._view_matrix;
+        _proj_matrix = source._proj_matrix;
+        _proj_matrix_no_jitter = source._proj_matrix_no_jitter;
+        _no_jitter_view_proj_matrix = source._no_jitter_view_proj_matrix;
+        _jittered_view_proj_matrix = source._jittered_view_proj_matrix;
+        _prev_view_proj_matrix = source._prev_view_proj_matrix;
+        _last_rendered_view_proj_matrix = source._last_rendered_view_proj_matrix;
+        _zbuffer_params = source._zbuffer_params;
+        _proj_params = source._proj_params;
+        _near_top_left = source._near_top_left;
+        _near_top_right = source._near_top_right;
+        _near_bottom_left = source._near_bottom_left;
+        _near_bottom_right = source._near_bottom_right;
+        _far_top_left = source._far_top_left;
+        _far_top_right = source._far_top_right;
+        _far_bottom_left = source._far_bottom_left;
+        _far_bottom_right = source._far_bottom_right;
+        _render_far_top_left = source._render_far_top_left;
+        _render_far_top_right = source._render_far_top_right;
+        _render_far_bottom_left = source._render_far_bottom_left;
+        _render_far_bottom_right = source._render_far_bottom_right;
+        _jitter = source._jitter;
+        _pixel_width = source._pixel_width;
+        _prev_vp_matrix_update_frame = source._prev_vp_matrix_update_frame;
+        _temporal_debug_frames_remaining = source._temporal_debug_frames_remaining;
+        _pixel_height = source._pixel_height;
+        _renderer = source._renderer;
+        _target_texture = source._target_texture;
     }
 
     void Camera::RecalculateMatrix(bool force)
@@ -708,48 +804,37 @@ namespace Ailu::Render
         corner = TransformVector(inverse_view_proj, Vector4f(1.0f, -1.0f, kZFar, 1.0f));
         _render_far_bottom_right = corner.xyz / corner.w;
     }
-    Camera &Camera::GetCubemapGenCamera(const Camera &base_cam, ECubemapFace face)
+    Ref<Camera> Camera::CreateRenderSnapshot(u64 runtime_id) const
     {
-        static bool s_is_init = false;
-        static Camera cameras[6];
-        if (!s_is_init)
-        {
-            cameras[0].Name("CubemapGenCamera+X");
-            cameras[1].Name("CubemapGenCamera-X");
-            cameras[2].Name("CubemapGenCamera+Y");
-            cameras[3].Name("CubemapGenCamera-Y");
-            cameras[4].Name("CubemapGenCamera+Z");
-            cameras[5].Name("CubemapGenCamera-Z");
-            s_is_init = true;
-        }
-        const u16 face_index = static_cast<u16>(face) - 1u;
-        Camera &out = cameras[face_index];
-        out._layer_mask = base_cam._layer_mask;
-        const static Vector3f targets[] =
-                {
-                        {+1.f, 0.f, 0.0f},//+x
-                        {-1.f, 0.f, 0.f}, //-x
-                        {0.f, +1.f, 0.f}, //+y
-                        {0.f, -1.f, 0.f}, //-y
-                        {0.f, 0.f, +1.f}, //+z
-                        {0.f, 0.f, -1.f}  //-z
-                };
-        const static Vector3f ups[] =
-                {
-                        {0.f, 1.f, 0.f}, //+x
-                        {0.f, 1.f, 0.f}, //-x
-                        {0.f, 0.f, -1.f},//+y
-                        {0.f, 0.f, 1.f}, //-y
-                        {0.f, 1.f, 0.f}, //+z
-                        {0.f, 1.f, 0.f}  //-z
-                };
-        //BuildViewMatrixLookToLH(view, center, targets[face+1], ups[face+1]);
-        out.Position(base_cam._position);
-        out.SetLens(90.0, 1.0, base_cam._near_clip, base_cam._far_clip);
-        out.LookTo(Normalize(targets[face_index]), Normalize(ups[face_index]));
-        return out;
+        auto snapshot = MakeRef<Camera>(*this);
+        // Authoring copies receive a new identity; a render snapshot represents the same logical view.
+        snapshot->_runtime_identity._value = runtime_id != 0u ? runtime_id : RuntimeId();
+        snapshot->_temporal_debug_frames_remaining = ConsumeTemporalDebugFrame() ? 1u : 0u;
+        return snapshot;
     }
-    
+
+    Ref<Camera> Camera::CreateCubemapRenderSnapshot(ECubemapFace face) const
+    {
+        static const Vector3f kDirections[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        static const Vector3f kUps[] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
+        const u32 face_index = static_cast<u32>(face) - 1u;
+        AL_ASSERT(face_index < 6u);
+        auto snapshot = CreateRenderSnapshot();
+        snapshot->_runtime_identity._value = MakeRenderViewId(0u, RuntimeId(), ERenderPurpose::kCamera, face_index + 1u);
+        snapshot->Name(std::format("CubemapFace{}", face_index));
+        snapshot->_is_scene_camera = false;
+        snapshot->_postprocess_enabled = false;
+        snapshot->_anti_aliasing = EAntiAliasing::kNone;
+        snapshot->SuperResolutionMode(ESuperResolutionMode::kOff);
+        snapshot->RenderScale(1.0f);
+        snapshot->Type(ECameraType::kPerspective);
+        snapshot->ProjectionOffset(Vector2f::kZero);
+        snapshot->ReverseProjectionX(false);
+        snapshot->SetLens(90.0f, 1.0f, Near(), Far());
+        snapshot->LookTo(kDirections[face_index], kUps[face_index]);
+        return snapshot;
+    }
+
     void Camera::CalculateZBUfferAndProjParams(const Camera &cam, Vector4f &zb, Vector4f &proj_params)
     {
         f32 f = cam.Far(), n = cam.Near();

@@ -28,7 +28,7 @@ namespace Ailu
         class Buffer;
         class GPUBuffer;
         class VertexBuffer;
-        struct RenderingData;
+        struct RenderPassContext;
 
         class AILU_API Gizmo
         {
@@ -64,7 +64,7 @@ namespace Ailu
             static void DrawTexture(const Rect &rect, Texture *tex);
             static void DrawText(const String &text, Vector2f pos, f32 font_size = 10.0f, Color color = Gizmo::s_color);
 
-            static void Submit(CommandBuffer *cmd, const RenderingData* data);
+            static void Submit(CommandBuffer *cmd, const RenderPassContext* data);
 
             //当GizmoPass未激活时，实际可能还会有数据在填充，所以将顶点偏移置空。一定要调用
             //当激活时，实际就不用调用

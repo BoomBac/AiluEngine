@@ -38,9 +38,6 @@ namespace Ailu::Render
         AssetRef<ComputeShader> _shader;
         ComputeShaderKernelId _project_kernel = kInvalidComputeShaderKernelId;
         ComputeShaderKernelId _reduce_kernel = kInvalidComputeShaderKernelId;
-        RDG::RGHandle _cubemap_handle;
-        RDG::RGHandle _partial_handle;
-        RDG::RGHandle _output_handle;
         bool _initialized = false;
     };
 }

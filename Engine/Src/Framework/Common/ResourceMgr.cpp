@@ -2437,7 +2437,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		}
 	}
 
-	void ResourceMgr::SaveAssetDB(EAssetDomain domain)
+	bool ResourceMgr::SaveAssetDB(EAssetDomain domain, const Asset *pending_asset)
 	{
 		// Find the matching AssetMountDomain
 		const AssetMountDomain *mount_domain = nullptr;
@@ -2452,18 +2452,25 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		if (mount_domain == nullptr)
 		{
 			LOG_ERROR("SaveAssetDB: domain {} not found in _asset_domains", (int)domain);
-			return;
+			return false;
 		}
 
-		// Collect assets belonging to this domain
-		Vector<std::pair<Guid, const Asset *>> domain_assets;
+        if (pending_asset != nullptr && pending_asset->_domain != domain)
+        {
+            LOG_ERROR("SaveAssetDB: candidate {} does not belong to domain {}", pending_asset->_asset_path, static_cast<int>(domain));
+            return false;
+        }
+        // Collect only index metadata. A candidate replaces the same GUID in the serialized index without mutating the live database.
+        Vector<std::pair<Guid, const Asset *>> domain_assets;
 		for (auto &[guid, asset]: _asset_db)
 		{
-			if (asset->_domain == domain)
-				domain_assets.emplace_back(guid, asset.get());
-		}
+            if (asset->_domain == domain && (pending_asset == nullptr || guid != pending_asset->GetGuid()))
+                domain_assets.emplace_back(guid, asset.get());
+        }
+        if (pending_asset != nullptr)
+            domain_assets.emplace_back(pending_asset->GetGuid(), pending_asset);
 
-		JsonArchive ar;
+        JsonArchive ar;
 		ar.BeginObject("assets");
 		ar.BeginArray(domain_assets.size(), FStructedArchive::EStructedDataType::kStruct);
 
@@ -2490,7 +2497,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 
 		ar.EndArray();
 		ar.EndObject();
-		ar.Save(mount_domain->_database_path);
+		return ar.Save(mount_domain->_database_path);
 	}
 
 	Ref<Material> ResourceMgr::GetEmbeddedMaterial(Mesh *mesh, u16 slot)

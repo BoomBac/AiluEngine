@@ -17,14 +17,13 @@ namespace Ailu
             PickPass();
             ~PickPass();
             void Setup(RenderTexture *pick_buf, RenderTexture *pick_buf_depth);
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             void DrawLightGizmo(const ECS::TransformComponent& transf, const ECS::LightComponent& comp);
             void CollectSprites(const SceneManagement::Scene &scene, const Camera &camera, bool selected_only);
-            void RecordSpritePick(CommandBuffer *cmd, const RenderingData &rendering_data);
-            void RecordSpriteSelection(CommandBuffer *cmd, const RenderingData &rendering_data);
+            void RecordSpritePick(CommandBuffer *cmd, const RenderPassContext &rendering_data);
+            void RecordSpriteSelection(CommandBuffer *cmd, const RenderPassContext &rendering_data);
 
         private:
             Scope<Material> _pick_gen;
@@ -44,16 +43,20 @@ namespace Ailu
         public:
             PickFeature();
             ~PickFeature();
-            void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) final;
+            bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+            void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                 const ResolvedRenderViewConfig &view_config) final;
             /// @brief 通过读回来的uint值，前24位为entity index，后8位为submesh id
             /// @param x 
             /// @param y 
             /// @param on_value_get 
+            /// Completion runs on the main thread and resolves entity indices only in the rendered scene.
             void GetPickID(u16 x, u16 y, std::function<void(ECS::Entity,u32)> on_value_get) const;
 
         private:
             PickPass _pick;
             u32 _pick_id = 0u;
+            u64 _pick_scene_id = 0u;
             Ref<RenderTexture> _pick_buf = nullptr;
             Ref<RenderTexture> _pick_buf_depth = nullptr;
             AssetRef<ComputeShader> _read_pickbuf;

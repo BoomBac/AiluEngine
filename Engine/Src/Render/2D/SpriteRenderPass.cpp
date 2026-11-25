@@ -20,12 +20,12 @@ namespace Ailu::Render
         _batcher->Initialize();
     }
 
-    void SpriteRenderPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void SpriteRenderPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        if (!rendering_data._scene || !rendering_data._camera)
+        if (!rendering_data._scene_data._scene || !rendering_data._view._camera)
             return;
 
-        CollectSprites(*rendering_data._scene, *rendering_data._camera);
+        CollectSprites(*rendering_data._scene_data._scene, *rendering_data._view._camera);
 
         if (_render_data.empty())
             return;
@@ -53,7 +53,7 @@ namespace Ailu::Render
                     builder.Read(fog_handle);
             },
             [this, use_volumetric_fog, fog_handle](RDG::RenderGraph &graph, CommandBuffer *cmd,
-                                                   const RenderingData &data)
+                                                   const RenderPassContext &data)
             {
                 RenderTexture *color_target =
                     graph.Resolve<RenderTexture>(data._rg_handles._color_target);
@@ -68,34 +68,6 @@ namespace Ailu::Render
             });
     }
 
-    void SpriteRenderPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        if (!rendering_data._scene || !rendering_data._camera)
-            return;
-
-        CollectSprites(*rendering_data._scene, *rendering_data._camera);
-
-        if (_render_data.empty())
-            return;
-
-        SortSprites();
-        _batcher->Build(_render_data);
-
-        auto cmd = CommandBufferPool::Get("SpriteRenderPass");
-
-        RenderTexture *color_target =
-            g_pRenderTexturePool->Get(rendering_data._camera_color_target_handle);
-
-        RenderTexture *depth_target =
-            g_pRenderTexturePool->Get(rendering_data._camera_depth_target_handle);
-
-        cmd->SetRenderTargetLoadAction(color_target, ELoadStoreAction::kLoad);
-        cmd->SetRenderTargetLoadAction(depth_target, ELoadStoreAction::kLoad);
-        _batcher->Render(cmd.get(), color_target, depth_target);
-
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
 
     void SpriteRenderPass::CollectSprites(const SceneManagement::Scene &scene, const Camera &camera)
     {

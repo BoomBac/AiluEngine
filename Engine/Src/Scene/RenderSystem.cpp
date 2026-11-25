@@ -3,6 +3,10 @@
 #include "Render/CommandBuffer.h"
 #include "Render/StaticDiffuseProbeData.h"
 #include "Render/Texture.h"
+#include "Render/RenderGraph/RenderGraph.h"
+#include <cmath>
+#include <limits>
+#include <stdexcept>
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #endif
@@ -25,13 +29,26 @@ namespace Ailu
         #pragma region LightingSystem
         // 每次烘焙（含多遍烘焙的每一遍）都取一个单调递增的 revision：
         // StaticDiffuseProbeSystem::Revision() 依赖它，否则重烘后 Renderer 侧的 GI 采样缓存不会失效。
-        static u64 NextProbeBakeRevision()
+        static u64 NextProbeBakeRevision(u64 minimum = 0u)
         {
             static std::atomic<u64> s_probe_bake_revision{0u};
-            return s_probe_bake_revision.fetch_add(1u, std::memory_order_relaxed) + 1u;
+            u64 previous = s_probe_bake_revision.load(std::memory_order_relaxed);
+            for (;;)
+            {
+                const u64 base = std::max(previous, minimum);
+                if (base == std::numeric_limits<u64>::max())
+                    throw std::overflow_error("Static diffuse probe bake revision exhausted");
+                if (s_probe_bake_revision.compare_exchange_weak(previous, base + 1u, std::memory_order_relaxed))
+                    return base + 1u;
+            }
         }
 
-        Ailu::ECS::LightingSystem::LightingSystem()
+        SystemTypeId LightingSystem::StaticSystemTypeId()
+        {
+            return Ailu::ECS::GetSystemTypeId<LightingSystem>();
+        }
+
+        Ailu::ECS::LightingSystem::LightingSystem() : _static_probe_projector(MakeRef<Render::SphericalHarmonicsProjector>())
         {
             _light_probe_debug_mat = MakeRef<Material>(
                     ResourceMgr::Get().Get<Shader>("Shaders/hlsl/cubemap_debug.alasset"), "lightprobe_debug");
@@ -130,6 +147,8 @@ namespace Ailu
                     if (comp._is_dirty || comp._is_update_every_tick)
                     {
                         const auto *transform = r.GetComponent<CLightProbe, TransformComponent>(probe_index);
+                        if (transform == nullptr)
+                            continue;
                         Camera cam;
                         cam.Position(transform->GetRenderPosition());
                         cam.Near(1.0f);
@@ -137,12 +156,45 @@ namespace Ailu
                         cam._layer_mask = 0;
                         cam._layer_mask |= static_cast<u32>(ERenderLayer::kDefault);
                         cam.TargetTexture(comp._cubemap.get());
-                        auto renderer = Render::RenderPipeline::Get().GetRenderer();
-                        renderer->SubmitTaskPass(comp._pass.get());
-                        const RenderRequest request = MakeReflectionProbeRenderRequest(
-                            std::min(comp._size, QuailtySetting::s_probe_shadow_distance));
-                        renderer->Render(cam, *SceneManagement::SceneMgr::Get().ActiveScene(), request);
-                        comp._is_dirty = false;
+                        auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                        if (scene == nullptr || transform == nullptr || comp._cubemap == nullptr || comp._pass == nullptr)
+                            continue;
+                        const auto cubemap = comp._cubemap;
+                        const auto filter = comp._pass;
+                        const u64 scene_identity = scene->HashCode(), scene_revision = scene->EditRevision();
+                        const u64 local_version = transform->_local_version, world_version = transform->_world_version;
+                        const f32 probe_size = comp._size;
+                        const Vector3f probe_position = transform->GetRenderPosition();
+                        const auto is_current = [scene_identity, scene_revision, entity, cubemap, filter,
+                                                 local_version, world_version, probe_size, probe_position]()
+                        {
+                            auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                            if (active_scene == nullptr || active_scene->HashCode() != scene_identity || active_scene->EditRevision() != scene_revision)
+                                return false;
+                            auto &active_register = active_scene->GetRegister();
+                            const auto *probe = active_register.GetComponent<CLightProbe>(entity);
+                            const auto *current_transform = active_register.GetComponent<TransformComponent>(entity);
+                            return active_register.IsEntityEnabled(entity) && active_register.IsComponentEnabled<CLightProbe>(entity) &&
+                                   probe != nullptr && probe->_cubemap == cubemap && probe->_pass == filter && probe->_size == probe_size &&
+                                   current_transform != nullptr && !current_transform->_world_dirty &&
+                                   current_transform->_local_version == local_version && current_transform->_world_version == world_version &&
+                                   current_transform->_render_position == probe_position;
+                        };
+                        const RenderRequest request = MakeReflectionProbeRenderRequest(std::min(comp._size, QuailtySetting::s_probe_shadow_distance));
+                        RenderPipeline::Get().SubmitCapture(*scene, cam, request,
+                            [filter, is_current](RDG::RenderGraph &graph, RDG::RGHandle, RenderPassContext &data)
+                            {
+                                if (!is_current())
+                                    return;
+                                filter->OnRecordRenderGraph(graph, data);
+                            }, is_current, [is_current, entity](bool recorded)
+                            {
+                                if (recorded && is_current())
+                                {
+                                    auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                                    active_scene->GetRegister().GetComponent<CLightProbe>(entity)->_is_dirty = false;
+                                }
+                            });
                         /*
                         RenderTexture *out_tex = comp._pass->_prefilter_cubemap.get();
                         //RenderTexture *out_tex = comp._cubemap.get();
@@ -212,14 +264,156 @@ namespace Ailu
             ProcessVXGI(r);
         }
 
+        struct LightingSystem::StaticProbeBakeState
+        {
+            Ref<Render::StaticDiffuseProbeData> _data;
+            u64 _scene_identity = 0u;
+            Entity _group = kInvalidEntity;
+            Guid _group_guid = Guid::EmptyGuid();
+            Vector3f _world_position{};
+            Vector3f _size{};
+            Guid _previous_asset = Guid::EmptyGuid();
+            Vector<u8> _received;
+            u32 _readback_count = 0u;
+            bool _cancelled = false;
+        };
+
+        void LightingSystem::CancelStaticProbeBake(Entity entity)
+        {
+            AL_ASSERT(Application::IsMainThread());
+            if (entity == _static_probe_bake_group)
+                CancelStaticDiffuseProbeBake();
+        }
+
+        void LightingSystem::CancelStaticDiffuseProbeBake()
+        {
+            if (_static_probe_bake_state != nullptr)
+                _static_probe_bake_state->_cancelled = true;
+            _static_probe_bake_state = nullptr;
+            _static_probe_bake_data = nullptr;
+            _static_probe_bake_cubemap = nullptr;
+            _static_probe_bake_active = false;
+            _static_probe_bake_next_pass = false;
+            _static_probe_bake_group = kInvalidEntity;
+        }
+
+        LightingSystem *LightingSystem::ResolveStaticProbeBake(const Ref<StaticProbeBakeState> &state)
+        {
+            AL_ASSERT(Application::IsMainThread());
+            if (state == nullptr || state->_cancelled)
+                return nullptr;
+            auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            if (scene == nullptr || scene->HashCode() != state->_scene_identity)
+            {
+                state->_cancelled = true;
+                return nullptr;
+            }
+            auto &registry = scene->GetRegister();
+            auto *system = registry.GetSystem<LightingSystem>();
+            const auto *group = registry.GetComponent<CLightProbeGroup>(state->_group);
+            const auto *transform = registry.GetComponent<TransformComponent>(state->_group);
+            const auto &count = state->_data->_grid._probe_count;
+            if (system == nullptr || system->_static_probe_bake_state != state || !system->_static_probe_bake_active ||
+                system->_static_probe_bake_data != state->_data || group == nullptr || transform == nullptr ||
+                !registry.IsEntityEnabled(state->_group) || !registry.IsComponentEnabled<CLightProbeGroup>(state->_group) ||
+                state->_group_guid.IsEmpty() || scene->GetEntityGuid(state->_group) != state->_group_guid ||
+                group->_bake_requested || group->_baked_data != state->_previous_asset ||
+                group->_probe_count.x != count.x || group->_probe_count.y != count.y || group->_probe_count.z != count.z ||
+                group->_size != state->_size || transform->GetRenderPosition() != state->_world_position)
+            {
+                state->_cancelled = true;
+                return nullptr;
+            }
+            return system;
+        }
+
+        void LightingSystem::CompleteStaticProbeReadback(const Weak<StaticProbeBakeState> &weak_state, u32 probe_index,
+                                                         const Render::SphericalHarmonicsL2 &coefficients, bool valid)
+        {
+            const auto state = weak_state.lock();
+            auto *system = ResolveStaticProbeBake(state);
+            if (system == nullptr)
+                return;
+            if (!valid || probe_index >= state->_received.size())
+            {
+                LOG_ERROR("Static diffuse probe readback failed for probe {}", probe_index);
+                system->CancelStaticDiffuseProbeBake();
+                return;
+            }
+            if (state->_received[probe_index] != 0u)
+                return;
+            auto &bake_data = state->_data;
+            memcpy(bake_data->_probes[probe_index]._coefficients, coefficients._coefficients, sizeof(coefficients));
+            state->_received[probe_index] = 1u;
+            if (++state->_readback_count != bake_data->_probes.size())
+                return;
+
+            bake_data->_revision = NextProbeBakeRevision();
+            auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            const String asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", scene->GetEntityGuid(state->_group).ToString());
+            auto &resources = ResourceMgr::Get();
+            const Asset *previous_asset = resources.GetAsset(asset_path);
+            auto candidate = MakeScope<Asset>(previous_asset != nullptr ? previous_asset->GetGuid() : Guid::Generate(),
+                                               StaticDiffuseProbeData::StaticType(), asset_path);
+            candidate->_domain = EAssetDomain::kProject;
+            candidate->_p_obj = bake_data;
+            candidate->MarkDirty();
+            // Persist a private candidate before replacing the published object. Failed saves preserve the previous bake and scene revision.
+            if (!resources.SaveAsset(candidate.get()) ||
+                (previous_asset == nullptr && !resources.SaveAssetDB(EAssetDomain::kProject, candidate.get())))
+            {
+                LOG_ERROR("Failed to save static diffuse probe bake to {}", asset_path);
+                system->CancelStaticDiffuseProbeBake();
+                return;
+            }
+            Asset *asset = previous_asset != nullptr ? resources.CreateAsset(asset_path, bake_data, true) : resources.RegisterAsset(std::move(candidate));
+            if (asset == nullptr)
+            {
+                LOG_ERROR("Failed to publish saved static diffuse probe bake to {}", asset_path);
+                system->CancelStaticDiffuseProbeBake();
+                return;
+            }
+            resources.RegisterResource(asset_path, bake_data);
+            if (previous_asset != nullptr)
+            {
+                auto &registry = resources.GetMutableAssetRegistry();
+                registry.Publish(registry.GetOrCreateHandle<Object>(asset->GetGuid()), std::static_pointer_cast<const Object>(bake_data), asset->_artifact_key);
+            }
+            asset->MarkSaved(asset->GetRevision());
+            scene->GetRegister().GetComponent<CLightProbeGroup>(state->_group)->_baked_data = asset->GetGuid();
+            scene->MarkEdited();
+            LOG_INFO("Baked {} static diffuse probes (pass {}/{}) to {}", bake_data->_probes.size(),
+                     system->_static_probe_bake_pass + 1u, system->_static_probe_bake_pass_count, asset_path);
+            system->_static_probe_bake_active = false;
+            system->_static_probe_bake_data = nullptr;
+            system->_static_probe_bake_cubemap = nullptr;
+            system->_static_probe_bake_state = nullptr;
+            system->_static_probe_bake_next_pass = system->_static_probe_bake_pass + 1u < system->_static_probe_bake_pass_count;
+            if (system->_static_probe_bake_next_pass)
+                LOG_INFO("Static diffuse probe bake pass {}/{} finished; the next pass bakes with this GI",
+                         system->_static_probe_bake_pass + 1u, system->_static_probe_bake_pass_count);
+        }
+
         void LightingSystem::UpdateStaticDiffuseProbeBake(Register &r)
         {
+            AL_ASSERT(Application::IsMainThread());
+            auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            if (scene == nullptr || &scene->GetRegister() != &r)
+            {
+                CancelStaticDiffuseProbeBake();
+                return;
+            }
+            if (_static_probe_bake_state != nullptr && ResolveStaticProbeBake(_static_probe_bake_state) == nullptr)
+                CancelStaticDiffuseProbeBake();
             if (!_static_probe_bake_active)
             {
                 // 多遍烘焙：上一遍结束后自动用同一组再跑一遍，上一遍烘出的 GI 会作为间接光参与本次 capture。
                 // 单遍烘焙等于零弹射（capture 里只有直接光 + 天空 IBL），室内间接光会明显偏弱。
                 bool continue_pass = _static_probe_bake_next_pass;
                 _static_probe_bake_next_pass = false;
+                if (const auto *requested_group = r.GetComponent<CLightProbeGroup>(_static_probe_bake_group);
+                    requested_group != nullptr && requested_group->_bake_requested)
+                    continue_pass = false;
                 if (continue_pass && (_static_probe_bake_pass + 1u >= _static_probe_bake_pass_count ||
                                       _static_probe_bake_group == kInvalidEntity))
                     continue_pass = false;
@@ -232,7 +426,7 @@ namespace Ailu
                     const Entity entity = r.GetEntity<CLightProbeGroup>(group_index++);
                     if (continue_pass)
                     {
-                        if (entity != _static_probe_bake_group)
+                        if (entity != _static_probe_bake_group || !r.IsEntityEnabled(entity) || !r.IsComponentEnabled<CLightProbeGroup>(entity))
                             continue;
                     }
                     else if (!group._bake_requested || !r.IsEntityEnabled(entity) ||
@@ -254,9 +448,12 @@ namespace Ailu
 
                     _static_probe_bake_group = entity;
                     _static_probe_bake_index = 0u;
-                    _static_probe_bake_readback_count.store(0u, std::memory_order_relaxed);
+                    u64 previous_revision = 0u;
+                    if (!group._baked_data.IsEmpty())
+                        if (const auto previous_data = ResourceMgr::Get().Load<Render::StaticDiffuseProbeData>(group._baked_data); previous_data != nullptr)
+                            previous_revision = previous_data->_revision;
                     _static_probe_bake_data = MakeRef<Render::StaticDiffuseProbeData>("StaticDiffuseProbeData");
-                    _static_probe_bake_data->_revision = NextProbeBakeRevision();
+                    _static_probe_bake_data->_revision = NextProbeBakeRevision(previous_revision);
                     _static_probe_bake_data->_grid._probe_count = group._probe_count;
                     _static_probe_bake_data->_grid._origin = Vector3f(
                         group._probe_count.x > 1 ? -group._size.x * 0.5f : 0.0f,
@@ -267,6 +464,15 @@ namespace Ailu
                         group._probe_count.y > 1 ? group._size.y / static_cast<f32>(group._probe_count.y - 1) : 1.0f,
                         group._probe_count.z > 1 ? group._size.z / static_cast<f32>(group._probe_count.z - 1) : 1.0f);
                     _static_probe_bake_data->_probes.resize(_static_probe_bake_data->_grid.ProbeCount());
+                    _static_probe_bake_state = MakeRef<StaticProbeBakeState>();
+                    _static_probe_bake_state->_data = _static_probe_bake_data;
+                    _static_probe_bake_state->_scene_identity = scene->HashCode();
+                    _static_probe_bake_state->_group = entity;
+                    _static_probe_bake_state->_group_guid = scene->GetEntityGuid(entity);
+                    _static_probe_bake_state->_world_position = transform->GetRenderPosition();
+                    _static_probe_bake_state->_size = group._size;
+                    _static_probe_bake_state->_previous_asset = group._baked_data;
+                    _static_probe_bake_state->_received.resize(_static_probe_bake_data->_probes.size(), 0u);
                     _static_probe_preview_group = entity;
                     _static_probe_preview_cubemaps.clear();
                     _static_probe_preview_cubemaps.resize(_static_probe_bake_data->_probes.size());
@@ -275,7 +481,7 @@ namespace Ailu
                     if (!_static_probe_bake_active)
                     {
                         LOG_ERROR("Failed to initialize static diffuse probe bake resources");
-                        _static_probe_bake_data = nullptr;
+                        CancelStaticDiffuseProbeBake();
                         _static_probe_preview_cubemaps.clear();
                         _static_probe_preview_group = kInvalidEntity;
                     }
@@ -288,14 +494,14 @@ namespace Ailu
 
             auto *group = r.GetComponent<CLightProbeGroup>(_static_probe_bake_group);
             const auto *transform = r.GetComponent<TransformComponent>(_static_probe_bake_group);
-            auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-            auto *renderer = Render::RenderPipeline::Get().GetRenderer();
-            if (group == nullptr || transform == nullptr || scene == nullptr || renderer == nullptr ||
-                _static_probe_bake_index >= _static_probe_bake_data->_probes.size())
+            if (group == nullptr || transform == nullptr || _static_probe_bake_data == nullptr)
             {
-                _static_probe_bake_active = false;
+                CancelStaticDiffuseProbeBake();
                 return;
             }
+            // All captures can be submitted before their asynchronous readbacks finish. Keep this pass alive until every result arrives.
+            if (_static_probe_bake_index >= _static_probe_bake_data->_probes.size())
+                return;
 
             const auto &grid = _static_probe_bake_data->_grid;
             const u32 probe_index = _static_probe_bake_index++;
@@ -312,9 +518,7 @@ namespace Ailu
             if (cubemap == nullptr)
             {
                 LOG_ERROR("Failed to create static diffuse probe cubemap {}", probe_index);
-                _static_probe_bake_active = false;
-                _static_probe_bake_data = nullptr;
-                _static_probe_bake_cubemap = nullptr;
+                CancelStaticDiffuseProbeBake();
                 _static_probe_preview_cubemaps.clear();
                 _static_probe_preview_group = kInvalidEntity;
                 return;
@@ -343,56 +547,55 @@ namespace Ailu
                 // 第 2 遍起：把上一遍烘出的 GI 一起算进 capture，补上单遍烘焙缺失的弹射光能
                 request._feature_flags |= kRenderFeatureStaticDiffuseGi;
             }
-            renderer->Render(camera, *scene, request);
-
-            auto command_buffer = Render::CommandBufferPool::Get("StaticDiffuseProbeSH");
-            command_buffer->Clear();
-            // 探针 SH 不允许占用全局 g_environment_sh（该槽位由 EnvironmentSystem 独占）。
-            // 否则下一颗探针 capture 会把本颗探针的 SH 当成环境光，烘焙结果依赖烘焙顺序。
-            _static_probe_projector.Execute(command_buffer.get(), cubemap.get(),
-                                            _static_probe_projector.Output().get());
-            const auto bake_data = _static_probe_bake_data;
-            const Entity bake_group = _static_probe_bake_group;
-            command_buffer->ReadbackBuffer(_static_probe_projector.Output().get(), false,
-                                           sizeof(Render::SphericalHarmonicsL2),
-                                           [this, bake_data, bake_group, probe_index](const u8 *bytes, u32 size)
-            {
-                if (bytes == nullptr || size < sizeof(Render::SphericalHarmonicsL2) ||
-                    probe_index >= bake_data->_probes.size())
-                    return;
-                memcpy(bake_data->_probes[probe_index]._coefficients, bytes,
-                       sizeof(Render::SphericalHarmonicsL2));
-                const u32 readback_count = _static_probe_bake_readback_count.fetch_add(
-                    1u, std::memory_order_acq_rel) + 1u;
-                if (readback_count != bake_data->_probes.size())
-                    return;
-
-                bake_data->_revision++;
-                const String asset_path = std::format("project://StaticDiffuseProbeData_{}.alasset", bake_group);
-                Asset *asset = ResourceMgr::Get().CreateAsset(asset_path, bake_data, true);
-                if (asset != nullptr)
+            const Weak<StaticProbeBakeState> weak_state = _static_probe_bake_state;
+            const auto projector = _static_probe_projector;
+            const auto is_current = [weak_state]() { return ResolveStaticProbeBake(weak_state.lock()) != nullptr; };
+            const u64 sequence = RenderPipeline::Get().SubmitCapture(*scene, camera, request,
+                [projector, weak_state, probe_index](RDG::RenderGraph &graph, RDG::RGHandle cubemap_handle, RenderPassContext &)
                 {
-                    if (auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene(); active_scene != nullptr)
+                    const auto state = weak_state.lock();
+                    if (ResolveStaticProbeBake(state) == nullptr)
+                        return;
+                    // Probe projection never binds the global environment SH buffer.
+                    const RDG::RGHandle sh_handle = projector->RecordRenderGraph(graph, cubemap_handle);
+                    if (!sh_handle.IsValid())
                     {
-                        if (auto *active_group = active_scene->GetRegister().GetComponent<CLightProbeGroup>(bake_group);
-                            active_group != nullptr)
-                            active_group->_baked_data = asset->GetGuid();
-                        active_scene->MarkEdited();
+                        state->_cancelled = true;
+                        LOG_ERROR("Failed to record static diffuse probe SH projection");
+                        return;
                     }
-                    ResourceMgr::Get().SaveAllUnsavedAssets();
-                    LOG_INFO("Baked {} static diffuse probes (pass {}/{}) to {}", bake_data->_probes.size(),
-                             _static_probe_bake_pass + 1u, _static_probe_bake_pass_count, asset_path);
-                }
-                _static_probe_bake_active = false;
-                _static_probe_bake_data = nullptr;
-                _static_probe_bake_cubemap = nullptr;
-                _static_probe_bake_next_pass = _static_probe_bake_pass + 1u < _static_probe_bake_pass_count;
-                if (_static_probe_bake_next_pass)
-                    LOG_INFO("Static diffuse probe bake pass {}/{} finished; the next pass bakes with this GI",
-                             _static_probe_bake_pass + 1u, _static_probe_bake_pass_count);
-            });
-            g_pGfxContext->ExecuteCommandBuffer(command_buffer);
-            Render::CommandBufferPool::Release(command_buffer);
+                    graph.AddPass("StaticDiffuseProbeReadback", RDG::PassDesc{RDG::EPassType::kCopy},
+                        [sh_handle](RDG::RenderGraphBuilder &builder) { builder.Read(sh_handle, EResourceUsage::kCopySrc); },
+                        [projector, weak_state, probe_index, sh_handle](RDG::RenderGraph &render_graph, CommandBuffer *cmd,
+                                                                      const RenderPassContext &)
+                        {
+                            cmd->ReadbackBuffer(render_graph.Resolve<GPUBuffer>(sh_handle), false, sizeof(Render::SphericalHarmonicsL2),
+                                [weak_state, probe_index](const u8 *bytes, u32 size)
+                                {
+                                    Render::SphericalHarmonicsL2 coefficients{};
+                                    bool valid = bytes != nullptr && size >= sizeof(coefficients);
+                                    if (valid)
+                                    {
+                                        memcpy(&coefficients, bytes, sizeof(coefficients));
+                                        for (const auto &coefficient : coefficients._coefficients)
+                                            valid = valid && std::isfinite(coefficient.x) && std::isfinite(coefficient.y) &&
+                                                    std::isfinite(coefficient.z) && std::isfinite(coefficient.w);
+                                    }
+                                    // Fence-complete bytes are copied on the worker; Scene/asset publication belongs to the main thread.
+                                    Application::Get()._dispatcher.Enqueue([weak_state, probe_index, coefficients, valid]()
+                                    {
+                                        CompleteStaticProbeReadback(weak_state, probe_index, coefficients, valid);
+                                    });
+                                });
+                        });
+                }, is_current, [weak_state](bool recorded)
+                {
+                    if (!recorded)
+                        if (const auto state = weak_state.lock(); state != nullptr)
+                            state->_cancelled = true;
+                });
+            if (sequence == 0u)
+                CancelStaticDiffuseProbeBake();
         }
 
         void LightingSystem::ProcessVXGI(Register &r)

@@ -22,7 +22,7 @@ namespace Ailu::Editor
         void SetSnapshot(Render::RDG::RenderGraphDebugSnapshot snapshot)
         {
             _frame_index = snapshot._frame_index;
-            _camera_runtime_id = snapshot._camera_runtime_id;
+            _view_id = snapshot._view_id;
             _camera_name = snapshot._camera_name;
             std::stable_sort(snapshot._textures.begin(), snapshot._textures.end(), [](const auto &lhs, const auto &rhs)
             {
@@ -47,7 +47,7 @@ namespace Ailu::Editor
         }
 
         u64 FrameIndex() const { return _frame_index; }
-        u64 CameraRuntimeId() const { return _camera_runtime_id; }
+        u64 ViewId() const { return _view_id; }
         const String &CameraName() const { return _camera_name; }
         const Render::RDG::RenderGraphDebugSnapshot &Snapshot() const { return _snapshot; }
 
@@ -135,7 +135,7 @@ namespace Ailu::Editor
         String _search;
         String _camera_name;
         u64 _frame_index = 0u;
-        u64 _camera_runtime_id = 0u;
+        u64 _view_id = 0u;
     };
 
     class RenderGraphTextureWindow::PassAccessTableDataSource final : public UI::TableDataSource
@@ -284,7 +284,7 @@ namespace Ailu::Editor
         });
         if (snapshot == snapshots.end() || snapshot->_execution_id == 0u)
             return false;
-        _selected_camera_runtime_id = snapshot->_camera_runtime_id;
+        _selected_view_id = snapshot->_view_id;
         _observed_execution_id = snapshot->_execution_id;
         _data_source->SetSnapshot(*snapshot);
         UpdateSubresourceControls();
@@ -443,7 +443,7 @@ namespace Ailu::Editor
         auto *search_label = search_row->AddChild<UI::Text>("Search");
         search_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
             .Size({52.0f, 0.0f});
-        _search_input = search_row->AddChild<UI::InputBlock>();
+        _search_input = search_row->AddChild<UI::InputBlock>(String{});
         _search_input->SetPlaceholder("Texture name");
         _search_input->SetCommitLogEnabled(false);
         _search_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
@@ -455,7 +455,7 @@ namespace Ailu::Editor
             _access_table->ClearSelection();
             _selected_resource_name.clear();
             _has_selected_access = false;
-            _selected_camera_runtime_id = 0u;
+            _selected_view_id = 0u;
             _access_data_source->SetSnapshot(_data_source->Snapshot(), {});
             _access_table->Refresh();
             if (auto *renderer = Render::RenderPipeline::Get().GetRenderer(); renderer != nullptr)
@@ -580,7 +580,7 @@ namespace Ailu::Editor
             column._sortable = true;
             _resource_table->AddColumn(column);
         };
-        add_column("Texture", 250.0f, true);
+        add_column("Texture", 250.0f);
         add_column("Storage", 90.0f);
         add_column("Extent", 130.0f);
         add_column("Format", 110.0f);
@@ -602,11 +602,11 @@ namespace Ailu::Editor
             column._sortable = false;
             _access_table->AddColumn(column);
         };
-        add_access_column("Pass", 150.0f, true);
+        add_access_column("Pass", 150.0f);
         add_access_column("Boundary", 72.0f);
         add_access_column("Usage", 108.0f);
         add_access_column("Version", 56.0f);
-        add_access_column("Subresource", 150.0f, true);
+        add_access_column("Subresource", 150.0f);
         add_access_column("Content", 120.0f);
         _access_table->SetDataSource(_access_data_source.get());
 
@@ -618,7 +618,7 @@ namespace Ailu::Editor
             auto *renderer = Render::RenderPipeline::Get().GetRenderer();
             if (renderer == nullptr || texture == nullptr)
             {
-                _selected_camera_runtime_id = 0u;
+                _selected_view_id = 0u;
                 _selected_resource_name.clear();
                 _has_selected_access = false;
                 _access_data_source->SetSnapshot(_data_source->Snapshot(), {});
@@ -627,7 +627,7 @@ namespace Ailu::Editor
                     renderer->SetDebugTexturePreviewRequest(0u, {});
                 return;
             }
-            _selected_camera_runtime_id = _data_source->CameraRuntimeId();
+            _selected_view_id = _data_source->ViewId();
             _selected_resource_name = texture->_name;
             _pin_button->SetText(_pinned_resource_name == _selected_resource_name ? "Unpin selected" : "Pin selected");
             _selected_mip_level = 0u;
@@ -647,7 +647,7 @@ namespace Ailu::Editor
             {
                 _has_selected_access = false;
                 if (renderer != nullptr)
-                    renderer->SetDebugTexturePreviewRequest(_selected_camera_runtime_id, _selected_resource_name);
+                    renderer->SetDebugTexturePreviewRequest(_selected_view_id, _selected_resource_name);
                 return;
             }
             _has_selected_access = true;
@@ -660,9 +660,9 @@ namespace Ailu::Editor
         };
         _source_dropdown->_on_selected_changed += [this](i32 index)
         {
-            if (index < 0 || index >= static_cast<i32>(_source_camera_ids.size()))
+            if (index < 0 || index >= static_cast<i32>(_source_view_ids.size()))
                 return;
-            _selected_camera_runtime_id = _source_camera_ids[static_cast<u32>(index)];
+            _selected_view_id = _source_view_ids[static_cast<u32>(index)];
             _observed_execution_id = 0u;
             _pinned_resource_name.clear();
             _pin_button->SetText("Pin selected");
@@ -750,7 +750,7 @@ namespace Ailu::Editor
     {
         auto *renderer = Render::RenderPipeline::Get().GetRenderer();
         if (renderer == nullptr) return;
-        renderer->SetDebugTexturePreviewRequest(_selected_camera_runtime_id, _selected_resource_name,
+        renderer->SetDebugTexturePreviewRequest(_selected_view_id, _selected_resource_name,
             _has_selected_access ? _selected_pass_record_index : ~0u,
             _has_selected_access ? _selected_pass_name : String{}, _selected_pass_ordinal,
             _selected_access_index, _selected_access_is_output, _selected_mip_level, _selected_array_slice,
@@ -760,7 +760,7 @@ namespace Ailu::Editor
     void RenderGraphTextureWindow::UpdateThumbnailRequests(bool capture_all)
     {
         auto *renderer = Render::RenderPipeline::Get().GetRenderer();
-        if (renderer == nullptr || _selected_camera_runtime_id == 0u || !_thumbnails_active)
+        if (renderer == nullptr || _selected_view_id == 0u || !_thumbnails_active)
             return;
         const auto &snapshot = _data_source->Snapshot();
         Vector<const Render::RDG::RenderGraphTextureSnapshot *> candidates;
@@ -849,7 +849,7 @@ namespace Ailu::Editor
             selections.push_back({texture->_name, last_pass->_record_index, last_pass->_name,
                                   last_access->_access_index, last_access->_is_output});
         }
-        renderer->SetDebugTextureThumbnailRequests(_selected_camera_runtime_id, std::move(selections), capture_all,
+        renderer->SetDebugTextureThumbnailRequests(_selected_view_id, std::move(selections), capture_all,
                                                    _all_thumbnails_realtime);
     }
 
@@ -991,7 +991,7 @@ namespace Ailu::Editor
         auto snapshots = renderer->GetRenderGraphDebugSnapshots();
         if (snapshots.empty())
         {
-            _source_camera_ids.clear();
+            _source_view_ids.clear();
             _source_labels.clear();
             _source_dropdown->SetItems(Vector<String>{});
             _source_dropdown->SetDisplayText("No RenderGraph source");
@@ -1001,7 +1001,7 @@ namespace Ailu::Editor
             _access_data_source->SetSnapshot(_data_source->Snapshot(), {});
             _resource_table->Refresh();
             _access_table->Refresh();
-            _selected_camera_runtime_id = 0u;
+            _selected_view_id = 0u;
             _selected_resource_name.clear();
             _has_selected_access = false;
             _capture_all_pending = false;
@@ -1035,19 +1035,19 @@ namespace Ailu::Editor
         }
         std::stable_sort(snapshots.begin(), snapshots.end(), [](const auto &lhs, const auto &rhs)
         {
-            return lhs._camera_runtime_id < rhs._camera_runtime_id;
+            return lhs._view_id < rhs._view_id;
         });
-        _source_camera_ids.clear();
+        _source_view_ids.clear();
         _source_labels.clear();
         for (const auto &source: snapshots)
         {
-            _source_camera_ids.emplace_back(source._camera_runtime_id);
-            _source_labels.emplace_back(std::format("{} ({})", source._camera_name, source._camera_runtime_id));
+            _source_view_ids.emplace_back(source._view_id);
+            _source_labels.emplace_back(std::format("{} (C{} V{:016x})", source._camera_name, source._camera_runtime_id, source._view_id));
         }
         _source_dropdown->SetItems(_source_labels);
         auto selected_source = std::find_if(snapshots.begin(), snapshots.end(), [this](const auto &source)
         {
-            return source._camera_runtime_id == _selected_camera_runtime_id;
+            return source._view_id == _selected_view_id;
         });
         if (selected_source == snapshots.end())
         {
@@ -1055,7 +1055,7 @@ namespace Ailu::Editor
             {
                 return lhs._execution_id < rhs._execution_id;
             });
-            _selected_camera_runtime_id = selected_source->_camera_runtime_id;
+            _selected_view_id = selected_source->_view_id;
         }
         const i32 selected_index = static_cast<i32>(std::distance(snapshots.begin(), selected_source));
         _source_dropdown->SetSelectedIndex(selected_index, false);

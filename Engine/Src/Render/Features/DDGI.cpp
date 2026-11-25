@@ -244,7 +244,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
 
-    void DDGIProbeTracePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIProbeTracePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_feature == nullptr || _feature->_compute_shader == nullptr ||
             _feature->_probe_trace_kernel == kInvalidComputeShaderKernelId || _feature->_volume_runtimes.empty())
@@ -258,8 +258,8 @@ namespace Ailu::Render
         if (use_inline_ray_tracing && (proxy == nullptr || rt_scene == nullptr))
             return;
 
-        GPUBuffer *primitive_data = rendering_data._scene_primitive_buffer;
-        GPUBuffer *material_data = rendering_data._material_buffer;
+        GPUBuffer *primitive_data = rendering_data._scene_data._scene_primitive_buffer;
+        GPUBuffer *material_data = rendering_data._scene_data._material_buffer;
         if (primitive_data == nullptr || material_data == nullptr)
             return;
 
@@ -271,7 +271,7 @@ namespace Ailu::Render
         GPUBuffer *scene_blas_data = nullptr;
         if (!use_inline_ray_tracing)
         {
-            auto *scene = rendering_data._scene;
+            auto *scene = rendering_data._scene_data._scene;
             if (scene == nullptr || scene->TriangleCount() == 0u)
                 return;
 
@@ -330,7 +330,7 @@ namespace Ailu::Render
             },
             [feature = _feature, dispatches, use_inline_ray_tracing, rt_scene, primitive_data, material_data,
              unified_light_data, unified_light_count]
-            (RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            (RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 auto *shader = feature->_compute_shader.get();
                 auto kernel = feature->_probe_trace_kernel;
@@ -386,7 +386,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
 
-    void DDGIProbeRadiancePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIProbeRadiancePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_feature == nullptr || _feature->_radiance_compute_shader == nullptr ||
             _feature->_probe_radiance_kernel == kInvalidComputeShaderKernelId || _feature->_volume_runtimes.empty())
@@ -429,17 +429,17 @@ namespace Ailu::Render
                     builder.Read(dispatch._probe_ray_data_handle, EResourceUsage::kReadSRV);
                     builder.Read(dispatch._probe_data_handle, EResourceUsage::kWriteUAV);
                     const auto probe_data_output = builder.Write(dispatch._probe_data_handle, EResourceUsage::kWriteUAV);
-                    if (rendering_data._ddgi_lighting._probe_data == dispatch._probe_data)
-                        rendering_data._ddgi_lighting._probe_data_handle = probe_data_output;
+                    if (rendering_data._rg_handles._ddgi_lighting._probe_data == dispatch._probe_data)
+                        rendering_data._rg_handles._ddgi_lighting._probe_data_handle = probe_data_output;
                     if (dispatch._history_valid && dispatch._radiance_history_texture_handle.IsValid())
                         builder.Read(dispatch._radiance_history_texture_handle, EResourceUsage::kReadSRV);
                     const auto output_handle = builder.Write(dispatch._radiance_texture_handle,
                                                              EResourceUsage::kWriteUAV);
-                    if (rendering_data._ddgi_lighting._irradiance_atlas_handle == dispatch._radiance_texture_handle)
-                        rendering_data._ddgi_lighting._irradiance_atlas_handle = output_handle;
+                    if (rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle == dispatch._radiance_texture_handle)
+                        rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle = output_handle;
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 auto *shader = feature->_radiance_compute_shader.get();
                 const auto kernel = feature->_probe_radiance_kernel;
@@ -484,7 +484,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
 
-    void DDGIProbeBorderPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIProbeBorderPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_feature == nullptr || _feature->_border_compute_shader == nullptr ||
             _feature->_probe_border_kernel == kInvalidComputeShaderKernelId || _feature->_volume_runtimes.empty())
@@ -505,8 +505,8 @@ namespace Ailu::Render
             dispatch._radiance_texture = runtime._radiance_texture;
             dispatch._probe_count = runtime._probe_count;
             dispatch._radiance_texture_handle = graph.Import(runtime._radiance_texture.get());
-            if (rendering_data._ddgi_lighting._irradiance_atlas_texture == runtime._radiance_texture)
-                dispatch._radiance_texture_handle = rendering_data._ddgi_lighting._irradiance_atlas_handle;
+            if (rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_texture == runtime._radiance_texture)
+                dispatch._radiance_texture_handle = rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle;
             dispatches.emplace_back(std::move(dispatch));
         }
         if (dispatches.empty())
@@ -521,11 +521,11 @@ namespace Ailu::Render
                     builder.Read(dispatch._radiance_texture_handle, EResourceUsage::kWriteUAV);
                     const auto output_handle = builder.Write(dispatch._radiance_texture_handle,
                                                              EResourceUsage::kWriteUAV);
-                    if (rendering_data._ddgi_lighting._irradiance_atlas_handle == dispatch._radiance_texture_handle)
-                        rendering_data._ddgi_lighting._irradiance_atlas_handle = output_handle;
+                    if (rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle == dispatch._radiance_texture_handle)
+                        rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle = output_handle;
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 auto *shader = feature->_border_compute_shader.get();
                 const auto kernel = feature->_probe_border_kernel;
@@ -557,7 +557,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
 
-    void DDGIProbeDistancePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIProbeDistancePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_feature == nullptr || _feature->_distance_compute_shader == nullptr ||
             _feature->_probe_distance_kernel == kInvalidComputeShaderKernelId || _feature->_volume_runtimes.empty())
@@ -587,13 +587,13 @@ namespace Ailu::Render
             dispatch._distance_texture_handle = graph.Import(runtime._distance_texture.get());
             if (dispatch._distance_history_texture != nullptr)
                 dispatch._distance_history_texture_handle = graph.Import(dispatch._distance_history_texture.get());
-            if (dispatch._probe_data == rendering_data._ddgi_lighting._probe_data &&
-                rendering_data._ddgi_lighting._probe_data_handle.IsValid())
+            if (dispatch._probe_data == rendering_data._rg_handles._ddgi_lighting._probe_data &&
+                rendering_data._rg_handles._ddgi_lighting._probe_data_handle.IsValid())
             {
-                dispatch._probe_data_handle = rendering_data._ddgi_lighting._probe_data_handle;
+                dispatch._probe_data_handle = rendering_data._rg_handles._ddgi_lighting._probe_data_handle;
             }
-            if (rendering_data._ddgi_lighting._distance_atlas_texture == runtime._distance_texture)
-                dispatch._distance_texture_handle = rendering_data._ddgi_lighting._distance_atlas_handle;
+            if (rendering_data._rg_handles._ddgi_lighting._distance_atlas_texture == runtime._distance_texture)
+                dispatch._distance_texture_handle = rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle;
             dispatches.emplace_back(std::move(dispatch));
         }
         if (dispatches.empty())
@@ -608,17 +608,17 @@ namespace Ailu::Render
                     builder.Read(dispatch._probe_data_handle, EResourceUsage::kWriteUAV);
                     const auto probe_data_output = builder.Write(dispatch._probe_data_handle,
                                                                   EResourceUsage::kWriteUAV);
-                    if (rendering_data._ddgi_lighting._probe_data == dispatch._probe_data)
-                        rendering_data._ddgi_lighting._probe_data_handle = probe_data_output;
+                    if (rendering_data._rg_handles._ddgi_lighting._probe_data == dispatch._probe_data)
+                        rendering_data._rg_handles._ddgi_lighting._probe_data_handle = probe_data_output;
                     if (dispatch._history_valid && dispatch._distance_history_texture_handle.IsValid())
                         builder.Read(dispatch._distance_history_texture_handle, EResourceUsage::kReadSRV);
                     const auto output_handle = builder.Write(dispatch._distance_texture_handle,
                                                              EResourceUsage::kWriteUAV);
-                    if (rendering_data._ddgi_lighting._distance_atlas_handle == dispatch._distance_texture_handle)
-                        rendering_data._ddgi_lighting._distance_atlas_handle = output_handle;
+                    if (rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle == dispatch._distance_texture_handle)
+                        rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle = output_handle;
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 auto *shader = feature->_distance_compute_shader.get();
                 const auto kernel = feature->_probe_distance_kernel;
@@ -663,7 +663,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
 
-    void DDGIProbeDistanceBorderPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIProbeDistanceBorderPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_feature == nullptr || _feature->_distance_border_compute_shader == nullptr ||
             _feature->_probe_distance_border_kernel == kInvalidComputeShaderKernelId ||
@@ -685,8 +685,8 @@ namespace Ailu::Render
             dispatch._distance_texture = runtime._distance_texture;
             dispatch._probe_count = runtime._probe_count;
             dispatch._distance_texture_handle = graph.Import(runtime._distance_texture.get());
-            if (rendering_data._ddgi_lighting._distance_atlas_texture == runtime._distance_texture)
-                dispatch._distance_texture_handle = rendering_data._ddgi_lighting._distance_atlas_handle;
+            if (rendering_data._rg_handles._ddgi_lighting._distance_atlas_texture == runtime._distance_texture)
+                dispatch._distance_texture_handle = rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle;
             dispatches.emplace_back(std::move(dispatch));
         }
         if (dispatches.empty())
@@ -701,11 +701,11 @@ namespace Ailu::Render
                     builder.Read(dispatch._distance_texture_handle, EResourceUsage::kWriteUAV);
                     const auto output_handle = builder.Write(dispatch._distance_texture_handle,
                                                              EResourceUsage::kWriteUAV);
-                    if (rendering_data._ddgi_lighting._distance_atlas_handle == dispatch._distance_texture_handle)
-                        rendering_data._ddgi_lighting._distance_atlas_handle = output_handle;
+                    if (rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle == dispatch._distance_texture_handle)
+                        rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle = output_handle;
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 auto *shader = feature->_distance_border_compute_shader.get();
                 const auto kernel = feature->_probe_distance_border_kernel;
@@ -739,7 +739,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kAfterDeferedLighting;
     }
 
-    void DDGIProbeRelocationPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIProbeRelocationPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         if (_feature == nullptr || _feature->_relocation_compute_shader == nullptr ||
             _feature->_probe_relocation_kernel == kInvalidComputeShaderKernelId)
@@ -765,10 +765,10 @@ namespace Ailu::Render
             dispatch._probe_count = runtime._probe_count;
             dispatch._probe_ray_data_handle = graph.Import(runtime._probe_ray_data.get());
             dispatch._probe_data_handle = graph.Import(runtime._probe_data.get());
-            if (dispatch._probe_data == rendering_data._ddgi_lighting._probe_data &&
-                rendering_data._ddgi_lighting._probe_data_handle.IsValid())
+            if (dispatch._probe_data == rendering_data._rg_handles._ddgi_lighting._probe_data &&
+                rendering_data._rg_handles._ddgi_lighting._probe_data_handle.IsValid())
             {
-                dispatch._probe_data_handle = rendering_data._ddgi_lighting._probe_data_handle;
+                dispatch._probe_data_handle = rendering_data._rg_handles._ddgi_lighting._probe_data_handle;
             }
             dispatches.emplace_back(std::move(dispatch));
         }
@@ -785,7 +785,7 @@ namespace Ailu::Render
                     (void) builder.Write(dispatch._probe_data_handle, EResourceUsage::kWriteUAV);
                 }
             },
-            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            [feature = _feature, dispatches](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 auto *shader = feature->_relocation_compute_shader.get();
                 const auto kernel = feature->_probe_relocation_kernel;
@@ -829,7 +829,7 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kAfterRender;
     }
 
-    void DDGITemporalSwapPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &)
+    void DDGITemporalSwapPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &)
     {
         if (_feature == nullptr || _feature->_volume_runtimes.empty())
             return;
@@ -856,7 +856,7 @@ namespace Ailu::Render
                 for (const auto handle : output_handles)
                     builder.Read(handle, EResourceUsage::kReadSRV);
             },
-            [feature = _feature](RDG::RenderGraph &, CommandBuffer *, const RenderingData &)
+            [feature = _feature](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &)
             {
                 for (auto &[entity, runtime] : feature->_volume_runtimes)
                 {
@@ -911,7 +911,7 @@ namespace Ailu::Render
         return _debug_material != nullptr && _debug_shader != nullptr;
     }
 
-    void DDGIDebugPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIDebugPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         RefreshDebugMaterial();
         if (_feature == nullptr || !IsAvailable())
@@ -945,15 +945,15 @@ namespace Ailu::Render
             dispatch._distance_texture = runtime._distance_texture;
             if (dispatch._distance_texture != nullptr)
                 dispatch._distance_texture_handle = graph.Import(dispatch._distance_texture.get());
-            if (dispatch._radiance_texture == rendering_data._ddgi_lighting._irradiance_atlas_texture &&
-                rendering_data._ddgi_lighting._irradiance_atlas_handle.IsValid())
+            if (dispatch._radiance_texture == rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_texture &&
+                rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle.IsValid())
             {
-                dispatch._radiance_texture_handle = rendering_data._ddgi_lighting._irradiance_atlas_handle;
+                dispatch._radiance_texture_handle = rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle;
             }
-            if (dispatch._distance_texture == rendering_data._ddgi_lighting._distance_atlas_texture &&
-                rendering_data._ddgi_lighting._distance_atlas_handle.IsValid())
+            if (dispatch._distance_texture == rendering_data._rg_handles._ddgi_lighting._distance_atlas_texture &&
+                rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle.IsValid())
             {
-                dispatch._distance_texture_handle = rendering_data._ddgi_lighting._distance_atlas_handle;
+                dispatch._distance_texture_handle = rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle;
             }
             dispatches.emplace_back(std::move(dispatch));
         }
@@ -980,7 +980,7 @@ namespace Ailu::Render
                 rendering_data.FinalColorHandle() = builder.Write(color_target, EResourceUsage::kWriteRTV);
                 rendering_data._rg_handles._depth_target = builder.Write(depth_target, EResourceUsage::kDSV);
             },
-            [this, dispatches, color_target](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            [this, dispatches, color_target](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 if (cmd == nullptr || _debug_material == nullptr || !IsAvailable())
                     return;
@@ -1130,21 +1130,27 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
 
-    void DDGIFeature::LightingBindingsPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    bool DDGIFeature::SupportsView(const ResolvedRenderViewConfig &view_config) const
+    {
+        return view_config._path == ERenderPath::kDeferred;
+    }
+
+    void DDGIFeature::LightingBindingsPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         _feature.PrepareDeferredLighting(graph, rendering_data);
     }
 
-    void DDGIFeature::AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data)
+    void DDGIFeature::AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                     const ResolvedRenderViewConfig &view_config)
     {
-        if (!IsActive() || rendering_data._scene == nullptr)
+        if (!IsActive() || rendering_data._scene_data._scene == nullptr)
             return;
 
         const u64 frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
-        if (_last_scene != rendering_data._scene || _last_sync_frame != frame)
+        if (_last_scene != rendering_data._scene_data._scene || _last_sync_frame != frame)
         {
-            SyncSceneVolumes(*rendering_data._scene);
-            _last_scene = rendering_data._scene;
+            SyncSceneVolumes(*rendering_data._scene_data._scene);
+            _last_scene = rendering_data._scene_data._scene;
             _last_sync_frame = frame;
         }
 
@@ -1172,22 +1178,33 @@ namespace Ailu::Render
         // frame.  Updating for every render of the same frame (asset preview views, cubemap probe
         // captures) would blend the same rotation sample N times over and weaken the temporal
         // history to hysteresis^N, so keep exactly one DDGI update per frame.
-        if (renderer.IsRenderingProbe() || _last_update_frame == frame)
+        if (view_config._purpose != ERenderPurpose::kCamera || _last_update_frame == frame)
             return;
-        _last_update_frame = frame;
-
         EnsureGpuResources();
+        const auto ready = [](GPUBuffer *buffer) { return buffer != nullptr && buffer->IsReady(); };
+        const auto *scene = rendering_data._scene_data._scene;
+        if (!ready(rendering_data._scene_data._scene_primitive_buffer) || !ready(rendering_data._scene_data._material_buffer))
+            return;
+        if (!_use_inline_ray_tracing && scene->TriangleCount() > 0u &&
+            (!ready(scene->GetSceneMeshDataBuffer()) || !ready(scene->GetTLASBuffer()) || !ready(scene->GetBLASBuffer())))
+            return;
+        for (const auto &[entity, runtime] : _volume_runtimes)
+        {
+            if (!ready(runtime._probe_data.get()) || !ready(runtime._probe_ray_data.get()))
+                return;
+        }
+        _last_update_frame = frame;
         if (_scene_rt_proxy != nullptr)
         {
             if (_use_inline_ray_tracing)
             {
-                _scene_rt_proxy->Sync(rendering_data._scene, rendering_data._primitive_data,
-                                      rendering_data._scene_primitive_buffer, rendering_data._scene_primitives);
+                _scene_rt_proxy->Sync(rendering_data._scene_data._scene, rendering_data._scene_data._primitive_data,
+                                      rendering_data._scene_data._scene_primitive_buffer, rendering_data._scene_data._scene_primitives);
             }
             else
             {
-                _scene_rt_proxy->SyncLightCache(rendering_data._scene, rendering_data._primitive_data,
-                                               rendering_data._scene_primitives);
+                _scene_rt_proxy->SyncLightCache(rendering_data._scene_data._scene, rendering_data._scene_data._primitive_data,
+                                               rendering_data._scene_data._scene_primitives);
             }
         }
         renderer.EnqueuePass(_probe_trace_pass.get());
@@ -1250,9 +1267,9 @@ namespace Ailu::Render
         }
     }
 
-    void DDGIFeature::PrepareDeferredLighting(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void DDGIFeature::PrepareDeferredLighting(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        rendering_data._ddgi_lighting = {};
+        rendering_data._rg_handles._ddgi_lighting = {};
         const DDGIVolumeRuntime *fallback_runtime = nullptr;
         const DDGIVolumeRuntime *camera_runtime = nullptr;
         f32 camera_volume = std::numeric_limits<f32>::max();
@@ -1267,11 +1284,11 @@ namespace Ailu::Render
             if (fallback_runtime == nullptr)
                 fallback_runtime = &runtime;
 
-            if (rendering_data._camera == nullptr)
+            if (rendering_data._view._camera == nullptr)
                 continue;
 
             const Matrix4x4f world_to_local = Math::MatrixInverse(runtime._desc._local_to_world);
-            const Vector3f camera_local = TransformCoord(world_to_local, rendering_data._camera->Position());
+            const Vector3f camera_local = TransformCoord(world_to_local, rendering_data._view._camera->Position());
             const Vector3f half_extent =
                 DDGI::GridSize(runtime._desc._probe_count, runtime._desc._probe_spacing) * 0.5f;
             const bool inside = std::abs(camera_local.x) <= half_extent.x + 1e-4f &&
@@ -1290,7 +1307,7 @@ namespace Ailu::Render
             return;
 
         const auto &volume = runtime->_desc;
-        auto &lighting = rendering_data._ddgi_lighting;
+        auto &lighting = rendering_data._rg_handles._ddgi_lighting;
         lighting._irradiance_atlas_handle = graph.Import(runtime->_radiance_texture.get());
         lighting._irradiance_atlas_texture = runtime->_radiance_texture;
         lighting._distance_atlas_handle = graph.Import(runtime->_distance_texture.get());

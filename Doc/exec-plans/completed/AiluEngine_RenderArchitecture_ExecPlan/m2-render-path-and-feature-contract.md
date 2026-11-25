@@ -85,15 +85,16 @@ public:
 
 ## Current Milestone
 
-仅 M1 Accepted 后启动；此阶段首步是确定 `ResolvedRenderViewConfig` 与 Path 选择测试。
+**M2 Accepted（2026-11-24）。** M1 剩余图像门经用户明确授权 USER_RELEASED，未验收项仍保留；M3 尚未开始。
 
 ## Progress
 
-- [ ] 单点 RenderPath 解析
-- [ ] 基础 Pass 构建与可选 Feature 分离
-- [ ] 全 Feature 的 `SupportsView`/注入接口迁移
-- [ ] Active 状态/UI/自动化一致
-- [ ] Graph 依赖/排序 Smoke Case 通过
+- [x] 单点 RenderPath 解析：Deferred / PathTracing 单次决议；不可用或未请求时退回 Deferred；Forward 未实现，不被选择。
+- [x] 基础 Pass 构建与可选 Feature 分离，拆分 Deferred、PathTracing、Probe、Overlay 构建入口。
+- [x] 全部内建、Editor 和验收 Feature 迁移至 `SupportsView` 与带 `ResolvedRenderViewConfig` 的注入接口；移除 `EFeatureViewPolicy`。
+- [x] Feature requested/scheduled 状态在 Renderer、Editor UI 和 Automation 中区分一致。
+- [x] Graph producer/consumer resource ordering smoke 通过；Feature policy Graph 快照覆盖 PathTracing 与 Deferred 调度。
+- [x] Debug 构建、路径解析 smoke、GPU feature policy smoke 和后台 Editor Deferred/PathTracing 图像抓帧通过。
 
 ## Decision Log
 
@@ -108,13 +109,18 @@ public:
 
 ## Validation
 
-- [ ] M1 的全部构建/渲染场景通过。
-- [ ] Deferred / PathTracing 开启关闭后的基础 Pass 列表正确；Probe 不进入不适用 GI/AA Feature。
-- [ ] 透视/正交相机切换时体积雾等 Feature 的过滤正确。
-- [ ] Editor Pick、EditorDebug、Sprite、TAA、SSAO、Fog、DDGI、Surfel 等当前启用的 Feature 能注册并正确启用/停用。
-- [ ] Feature Add/Remove、默认启用/显式 override、编辑器退出析构，均无悬挂指针、重复注册与使用已释放 Feature。
-- [ ] Graph Debug 中关键 Stage 资源依赖完整，不存在仅依赖 Event 保证顺序的隐藏假设。
-- [ ] `rg 'EFeatureViewPolicy|_policy' Engine/...` 不含旧调度策略活跃定义（注意只删除此语义，不盲删其他业务 `_policy`）。
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| Debug 编译 | PASS | 2026-11-24 再次执行 `cmake --build --preset build-debug`，Engine、Editor、RenderPathContractSmoke 等目标成功；随后 `--target TaaGpuAcceptance` 成功 |
+| RenderPath 纯逻辑 | PASS | `RenderPathContractSmoke`，6 cases |
+| Feature/View GPU 策略 | PASS | 重建后 `TaaGpuAcceptance.exe <project> <output> <EngineConfig.json> --feature-policy`，退出码 0、D3D12 errors=0；覆盖 Deferred、PathTracing 请求/回退、Probe、正交 Fog 过滤、显式 Feature override 和 Graph 快照。新日志位于 `F:\AiluEngine\TestArtifacts\RenderArchitecture_M2_20261124\taa_feature_policy_recheck` |
+| Graph 资源排序 | PASS | `RhiValidation --case RG-CONTRACT`，退出码 0、errors=0；producer→consumer resource ordering edge 断言通过 |
+| Editor Deferred 图像 | PASS | 后台 Editor；`DeferredLightingPass`、`ToneMapping`、`FinalBlit` 与 MainWindowUI 抓帧，场景 `02_RedFloor_WhiteWall` |
+| Editor PathTracing 图像 | PASS | 后台 Editor 切换 PathTracing 后 `ToneMapping`、`FinalBlit` 与窗口抓帧；设置已恢复为 Deferred |
+| RayTrace GI 中间 Pass 专项抓帧 | PARTIAL | Editor capture selector 未命中该中间 Pass；路径最终图像及 TAA feature-policy Graph snapshot 验证通过 |
+| 遗留策略搜索 | PASS | 已删除 Renderer 的 `EFeatureViewPolicy` 调度表；各 Feature 通过 `SupportsView` 声明能力 |
+
+图像与运行证据仅来自后台 Editor 与 `ailu-render-frame-validation`。输出位于 `F:\AiluEngine\TestArtifacts\RenderArchitecture_M2_20261124`。设备不支持硬件 RT，PathTracing 验收使用当前 compute path；这不影响所测 RenderPath 调度契约。
 
 ## Known Follow-ups
 
@@ -122,8 +128,8 @@ M3 将 `RenderingData` 切换为 Scene/View/Graph 上下文；不要为 M2 产�
 
 ## Outcomes
 
-待执行。记录新增/删除文件、受影响 Feature、测试证据和 commit 到 `progress.md`。
+**Accepted。** 新增 `Test/RenderPathContractSmoke.cpp`；修改 Renderer/RenderingData/RenderFeature 与全部内建、Editor、验收 Feature 调度调用方，以及 `Test/RhiRenderGraphValidation.h` 的资源依赖断言。没有进入 M3。完整证据清单、输出目录和已知限制见 `progress.md`。工作树保持未提交。
 
 ## Resume Protocol
 
-M1 Accepted 后按 `README.md → progress.md → 本文`。M2 编译未稳定前不得开始 M3。
+本阶段已验收。后续恢复工作按 `README.md → progress.md → m3-scene-view-contexts.md`；只有用户明确要求继续后才开始 M3。

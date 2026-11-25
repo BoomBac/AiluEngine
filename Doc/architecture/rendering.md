@@ -54,6 +54,7 @@ the old session before creating a new filter. Color-only remains the default pen
 - `Engine/Inc/Render/RenderPipeline.h`
 - `Engine/Inc/Render/Renderer.h`
 - `Engine/Inc/Render/RenderingData.h`
+- `Engine/Inc/Render/RenderViewRequest.h`
 - `Engine/Inc/Render/Features/RenderFeature.h`
 - `Engine/Inc/Render/RenderGraph`
 - `Engine/Inc/Render/GraphicsContext.h`
@@ -122,8 +123,7 @@ see the Physical Camera M7 execution record. Motion, vendor upscaling and GPU pe
 The wider exposure/SR path still requires runtime visual acceptance. The RenderGraph DLSS/FSR bridge records the SR
 input domain and P. GPU-auto
 inputs are normalized to scene-linear before vendor evaluation and restored to the frame's pre-exposed domain before
-PostprocessStack; manual/legacy inputs retain their known scalar P. The non-RenderGraph path keeps P=1 and does not
-enqueue the RenderGraph SR bridge. Vendor runtime/resource-format and image acceptance remain open. Sky, IBL, emissive,
+PostprocessStack; manual/legacy inputs retain their known scalar P. Vendor runtime/resource-format and image acceptance remain open. Sky, IBL, emissive,
 and UnitlessLegacy calibration also remains open.
 
 ## Current high-level flow
@@ -141,7 +141,7 @@ and never reads from its active color render target. The snapshot includes earli
 
 Transmission reduces the diffuse lobe and composites tinted background throughput with IOR-based dielectric reflection.
 IOR=1 produces no dielectric reflection. Ordinary shading retains existing BRDF defaults. Surface fog is applied
-without fogging the captured background a second time. Asset previews and the legacy non-RG path retain ordinary shading.
+without fogging the captured background a second time. Standalone asset previews retain ordinary shading.
 
 This first model has no physical refraction offset, glass thickness/absorption or ordered multilayer transmission;
 all glass samples the same pre-transparent snapshot. Shadow maps still use the existing opaque/alpha-test caster policy.
@@ -149,13 +149,13 @@ all glass samples the same pre-transparent snapshot. Shadow maps still use the e
 Postprocess overlays (PickBuffer, selection outline, GizmoPass and EditorDebugPass) explicitly load their existing
 final color/depth attachments before drawing. They preserve the scene independently of transient texture load defaults.
 When postprocessing produces a larger color output (DLSS SR), `PostprocessOverlayDepth` point-samples the scene depth
-into a matching DSV. Depth-tested overlays use `RenderingData::FinalDepthHandle()` and the final color dimensions;
+into a matching DSV. Depth-tested overlays use `RenderPassContext::FinalDepthHandle()` and the final color dimensions;
 the original scene depth and render viewport remain at the scene input resolution. This avoids DX12 clamping the
 overlay viewport to the smaller scene depth attachment.
 The overlay depth copy uses its own `postprocess_overlay_depth.hlsl` shader/pass 0, leaving the shared Blit shader
 unchanged. Shader pass metadata must be declared inside the `//info begin` / `//info end` block.
 
-`RenderingData` value-initializes its graph handles so the first frame cannot select an unproduced temporal output.
+Each View starts with value-initialized `RenderGraphResources`, so its first Graph cannot select another View's temporal output.
 Overlay consumers receive the depth version written by the producer (`GetTexture` after registration), rather than
 the creation-time v0 handle, which has no producer. A graph validation failure can skip one-time environment work;
 this must be fixed at the invalid access rather than hidden by changing the SkyView update schedule.
@@ -192,52 +192,69 @@ GraphicsContext/RHI 负责 GPU execution。
 
 ## RenderPipeline
 
-当前 `RenderPipeline` 负责：
+Editor 和 Player 都使用 `RenderPipeline`。Pipeline 持有唯一的 `Scope<Renderer>`，`GetRenderer()` 返回借用指针。
+它负责 FrameResource slot、主相机/Preview、
+CaptureJob 队列、独立输出 Pass、Game HUD 与 Native UI/Present 的调度。Scene extraction 和单 View Graph 仍由 Renderer 处理。
 
-- renderer ownership；
-- camera list；
-- frame resources；
-- preview camera；
-- per-frame setup；
-- UI record coordination；
-- render thread frame pending state；
-- invoking `Renderer::PrepareFrameViews`；
-- invoking `Renderer::Render`。
+调用链为 `Application` → `RenderPipeline` → `Renderer::RenderView` → RenderPath/RenderFeature → RenderGraph → GraphicsContext → RHI。
+新增 RenderPath 时，在 `Renderer::ResolveViewConfig` 和 `ResolveRenderPath` 决议路径，在 Renderer 中记录该路径的基础 Pass，并通过 `SupportsView` 声明 feature 支持条件。
+SceneRenderPreparation 继续提供场景数据，RenderGraph 继续消费 Pass 的显式资源访问。
 
 ### Removed legacy scene representation
 
 旧的 `RenderObject` / `VisibilityObject` / `ViewEntity` / `FramePacket` scene cache 与其 ECS callback 已删除。
 `SceneRenderPreparation` 从 ECS 构造 `ScenePrimitive`，是唯一有效的场景提取路径；`RenderPipeline` 不再维护额外的 render-object queue。
 
-当前 frame path 会调用：
+常规 Camera、Preview、Offscreen 与 Cubemap face 都经 `Renderer::RenderView(RenderViewRequest, ...)` 构建并执行独立 Graph。
+不存在 Renderer 直接 `Render(Camera, Scene)`、静态 TaskPass 队列或 Graph 关闭时的传统 Camera/TempRT 回退。
 
-```text
-Renderer::PrepareFrameViews
-Renderer::Render
-```
+### View requests and captures
 
-常规 Camera Scene Pass 只通过 RenderGraph 录制、执行和结束；不存在 `RenderGraph` 关闭时的传统 Camera Pass/TempRT 回退。
+`RenderViewRequest` 持有 Camera 值快照与输出 `Ref<RenderTexture>`，携带 Scene identity、source camera ID、ViewId、
+purpose/feature settings、提交序号和目标 array slice。值快照由 `Camera::CreateRenderSnapshot` 创建，默认保留逻辑 Camera RuntimeId；
+普通 authoring copy/assignment 仍分配新的 RuntimeId。TAA/Exposure 按 RuntimeId、ViewId、reset revision 和帧连续性判断历史，
+不比较每次快照的地址。临时 Camera 不会以栈指针进入延迟队列。
 
-### Game UI output composition
+`LightingSystem` 在 Scene RenderData/main thread 调用 `SubmitCapture`，只收集 CaptureJob。
+Pipeline 等待上一轮 render recording、建立当前 FrameResource slot 并准备 Scene 后，先处理仍匹配 active Scene identity 与有效性谓词的
+捕获，再处理主 Camera 与 dirty Preview。旧 Scene 请求被丢弃；输出 wrapper 由请求持有，native GPU resource 的在途生存期由 RHI packet/fence 管理。
 
-Game HUD widgets are regular `UI::Widget` instances owned by `GameUIService`; they are marked with
-`Widget::SetGameUI(true)` and bound to a dedicated LDR sRGB `GameViewOutput` surface owned by `RenderPipeline`.
+Cubemap request 展开为六个 View：每面使用独立透视 Camera 快照、ViewId、View CB 和目标子资源，关闭后处理/AA/SR，
+共享覆盖整个六面录制范围的 ShadowSet，仅首面录制其 shadow maps。各面 Graph 的 FinalBlit 显式写相应 base-mip array slice。
+`CaptureGraphCompletion` 在最后一面的 FinalBlit 之后向同一 Graph 注册 Filter 或 SH Projection/Readback，读取该输出的最新版本；
+Filter 声明完整六面读及 radiance/prefilter 输出 mip/slice 范围。Environment 消费新滤波版本，Graph handle 不跨帧保存。
 
-Per frame, after camera rendering:
+前五面 Graph、末面与后继 Graph Pass 按同一 DIRECT queue FIFO 提交；底层 queue-state overlay 负责跨 Graph 状态转换。
+这建立 GPU 工作顺序，但不是 CPU 等待 GPU 完成。`CaptureJob::_on_recorded` 只报告记录/排队结果；真正的回读完成由提交 fence 后的
+ReadbackBuffer callback 表示。StaticDiffuseProbe 的 worker 仅复制 SH 数值，dispatcher 回主线程后校验 Scene identity、当前 bake state、
+group、规格/位置、取消/重启状态与旧 baked-data 引用。Clear/取消立即使旧 bake state 失效，迟到回调不能恢复已清除的结果；
+LightingSystem::StaticSystemTypeId 由 Engine 唯一实现并导出，使 Editor 的取消入口与 Engine 场景系统查找使用同一 ID。
 
-1. `RenderPipeline` blits camera target 0 (display-linear presentation texture) into `GameViewOutput`.
-2. `UIRenderer::RecordGameUI` submits only game widgets into `GameViewOutput` in layer order with the
-   render-target load action set to `kLoad`. The pass uses a dedicated `GameUI` command buffer.
-3. The editor overlay pass (`UIRenderer::Record`) skips game widgets; the editor GameView displays
-   `RenderPipeline::GetGameViewTarget()`, which is `GameViewOutput` while game UI exists and camera target 0 otherwise.
-4. The packaged Player seeds its backbuffer from `GameViewOutput`, so Editor Play and Player share scene
-   encoding, HUD layering and blending semantics.
+发布前先保存本地 Asset candidate 文档；新 URI 再以 SaveAssetDB(Project, candidate) 仅持久化 GUID/path/type 索引，成功后才注册。
+已有 Asset 的指针/GUID 保留，只有保存成功才替换数据并显式 AssetRegistry::Publish，使稳定 handle 与 Asset 对象一致；
+保存失败取消本次 bake，保留旧对象、引用与 Scene revision，不保存其他 dirty 文档。下一遍烘焙从已经发布的上一遍结果继续。
 
-The game widget pass must not run in the same command buffer that samples `GameViewOutput`, and UI record is
-executed serially whenever game UI exists (the editor normally records UI in parallel with camera rendering).
-`SceneView` continues to display raw camera target 0, so editor-only gizmos/scene views never include the HUD.
-Game UI uses a 1:1 viewport-sized layout in the first milestone; design-resolution scaling belongs to the
-UI scaler work.
+### Output passes and Game UI composition
+
+非 Scene 的纹理预览通过 `AddOutputPass(Ref<RenderPass>) / RemoveOutputPass` 注册到 Pipeline 实例，替代一次性静态裸指针队列。
+Pipeline 持有 owner，在相机正式执行前构建输出 Graph；VolumeTexturePreview 先更新目标并同步通知 UI 引用，再调用 `UIRenderer::Prepare`。
+注销发生在 main thread，图形资源的在途 native 使用仍依赖既有 RHI fence 协议。
+
+Game HUD widgets 由 GameUIService 持有，目标是 Pipeline 的 LDR sRGB `GameViewOutput`：
+
+1. Camera Graph 发布 display-linear 输出；`GameOutputScene` 输出 Graph 显式读取它并写 GameViewOutput，硬件完成 sRGB 编码。
+2. 随后的 native `GameUI` command stage 在同一 DIRECT FIFO 上将输出转为 RTV、以 Load 绘制 HUD，再转为 AllShaderResource。
+   Widget renderer 保留自身的纹理/缓冲资源协议，未伪装为只有一个目标依赖的 Graph Pass。
+3. Native UI/window capture 在上述提交之后录制/提交；Player 从 `GetGameViewTarget()` 选取当前场景/HUD 输出，
+   Editor GameView 使用同一目标。主窗口捕获读取 UI 合成后的 backbuffer 并恢复 RTV state。Application/RHI 负责 ImGui、Present/EndFrame。
+
+Game HUD 或 window presentation 存在时，UI 录制串行；其余 Editor UI 允许 CPU 并行录制，但 join 后才提交其 command buffer。
+SceneView 继续读取 Camera 原始输出，不包含 Game HUD。Offscreen 跳过 native UI/window presentation。
+
+Renderer presentation 按稳定 ViewId 缓存，规格变化替换资源；闲置超过 120 帧淘汰，64 项的回收目标不强制驱逐本帧仍在使用的 View。
+GameViewOutput 按尺寸复用，非当前输出闲置超过 120 帧后回收，避免历史尺寸永久累计。Editor `RenderView` 对当前显示纹理持有
+`Ref<Texture>`，`SetSource` 更新 Image 前取得该引用；暂停或隐藏的视口仍可消费旧图，Renderer cache eviction 不代表 UI 已停止消费。
+native GPU 对象释放仍依据实际 fence，不以 CPU 帧龄替代 GPU completion。
 
 ## Renderer
 
@@ -245,10 +262,10 @@ UI scaler work.
 
 ### Scene extraction
 
-Renderer 持有 `SceneRenderPreparation`。该组件负责场景提取、Primitive 与材质索引、静态探针缓存、灯光数据以及
+Renderer 按 Scene identity 持有 `SceneRenderPreparation`。该组件负责场景提取、Primitive 与材质索引、静态探针缓存、灯光数据以及
 向当前 `FrameResource` 上传数据。它提供 `SceneRenderData` 供裁剪任务和渲染路径消费，GPU 缓冲仍由帧资源持有。
-Renderer 在切换帧槽时清除当前场景快照，并在视图裁剪等待结束及可见蒙皮准备后刷新 Primitive 和裁剪结果的顶点缓冲。
-每视图的灯光阴影绑定仍在 ShadowSet 准备之后执行。
+同一 Scene/frame 只准备一次；跨帧重新提取，闲置 Scene owner 超过 120 帧后淘汰。视图裁剪等待结束及可见蒙皮准备后刷新 Primitive 和裁剪结果的顶点缓冲。
+每视图的灯光阴影绑定在 ShadowSet 准备之后写入独立 View 缓冲，不修改基础 Scene 常量。
 
 主要步骤：
 
@@ -290,7 +307,7 @@ shadow set culling
 Shadow view 使用 `EngineConfig::ShadowCaster` mask。新的 view/culling 功能接入这条路径。
 
 `BeginScene()` 依次准备视图目标和曝光设置，解析场景及相机数据，选择并排序 Pass，绑定视图资源，等待场景系统，再录制 RenderGraph。
-`DoRender()` 执行已录制的 view Graph；每个 Graph Execute 后调用 EndFrame。
+`RenderView()` 使用请求快照构建单 View Graph，接入输出/捕获尾部 Pass 后 Execute，并调用 EndFrame；失败返回空输出。
 
 ### Systems and passes
 
@@ -298,7 +315,6 @@ Renderer 当前直接拥有：
 
 ```text
 EnvironmentSystem
-StaticDiffuseProbeSystem
 ShadowSystem
 ```
 
@@ -325,7 +341,7 @@ Renderer 在视图准备时结合管线和相机用途决定实际调度。Raste
 Path Tracing 默认调度 RayTraceGI，RTXDI 需要显式启用。Path Tracing 模式下显式关闭 RayTraceGI 时回退到 Raster。
 探针视图跳过上述四项，也不会因探针自身的调度限制修改 RayTraceGI 的 denoiser 激活状态。
 体积雾积分 Pass 在 RenderGraph 声明写入后发布累积纹理版本，合成、透明物体、Sprite 和 Gizmo 读取该版本。
-RenderingData 清除每视图的旧 handle。DDGI 在自身更新 Pass 之前准备 deferred lighting 的 atlas 和 probe data 绑定。
+每次 Graph 使用全新的 `RenderGraphResources`。DDGI 在自身更新 Pass 之前准备 deferred lighting 的 atlas 和 probe data 绑定。
 探针或同帧后续视图可采样已存在的 atlas，探针更新仍由 DDGI 按每帧一次的策略控制。
 自动化 `render.list_features` 的 `active` 表示请求值，
 `override` 为布尔值或 null。执行状态以该视图的 RenderGraph Pass 为准。
@@ -372,13 +388,13 @@ are recorded in the active FSR ExecPlan; this is not a general material/animatio
 - TAA；
 - DDGI；
 - Surfel GI；
-- terrain；
+- terrain（扩展方向；当前 GpuTerrain prototype 不调度）；
 - ray tracing feature；
 - sprite rendering 等。
 
 未来 plugin system 若允许渲染插件接入，优先考虑注册/注销 RenderFeature 或更高层 factory，而不是 plugin 直接修改 Renderer 内部容器。
 
-当前 `VolumetricFog` temporal light history 按 `Camera::HashCode()` 保存在 feature 实例内，每个常规相机有独立
+当前 `VolumetricFog` temporal light history 按 `RenderViewContext::_view_id` 保存在 feature 实例内，每个常规 View 有独立
 的双缓冲 3D light texture 和上一帧相机参数。相机切换、cut、投影/深度范围变化及 temporal 重新启用会使 history
 失效。Cubemap face 使用独立 scratch texture，并明确关闭 temporal reuse。
 
@@ -398,7 +414,8 @@ The legacy Surfel GI placement, spatial grid, ray-traced lighting, two-bounce, v
 
 ## RenderPass
 
-RenderPass 表达渲染工作单元。
+RenderPass 通过 `OnRecordRenderGraph` 注册工作单元；传统 `Execute/BeginPass/EndPass` 接口与其业务实现已删除。
+独立 preview 也是资源声明完整的 Graph Pass，平台 widget/Present 保留清晰命名的后 Graph command stage。
 
 新的 pass 应尽量：
 
@@ -408,7 +425,39 @@ RenderPass 表达渲染工作单元。
 - 只在必要时使用全局 resource binding；
 - 保持 record 与 lifetime 可追踪。
 
-## RenderingData
+### Dormant prototypes
+
+`GpuTerrain` and `VoxelGI` keep their feature types/authoring settings, including GpuTerrain's reflected properties.
+Their former direct-command prototypes never implemented OnRecordRenderGraph and produced no output in the Graph-only renderer.
+They now explicitly return false from SupportsView; the unconsumed legacy pass implementations and Terrain initialization submission are removed.
+A resource-declared implementation and its runtime validation remain separate follow-up work. They are not active rendering capabilities.
+
+## Frame, Scene, View and Graph contexts
+
+`RenderingData.h` declares `RenderFrameContext`, `SceneRenderData`, `RenderViewContext`, `RenderGraphResources` and their composed
+`RenderPassContext`. There is no active `RenderingData` type or compatibility overload. Renderer creates a local pass context per RenderView;
+each cubemap face receives fresh View and Graph state. Context Camera pointers borrow the request-owned value snapshot only through synchronous Graph recording.
+The shared ShadowSet spans all six cubemap recordings; deferred native callbacks capture their required values/resources rather than borrowing either CPU object.
+
+Scene preparation is cached by Scene identity and engine frame. It owns the environment snapshot and base Scene constants; request flags live in View constants.
+Shadow-patched Scene constants and area-light buffers are separate per Scene/View/frame slot. FrameResource retirement follows the existing frame-slot fence.
+View identity combines Scene identity, Camera RuntimeId, purpose and cubemap face. Output, culling and feature history owners use that identity or validate it
+alongside camera-local storage. Graph handles are invalidated at Graph end; histories retain actual owned resources, never handles from another Graph.
+
+Global Shader/ComputeShader bindings remain sequential recording state. Renderer explicitly rebinds Scene/View buffers before each View; commands capture bindings
+at dispatch/draw recording. This does not authorize parallel scene recording or deferred requests borrowing stack Cameras; Pipeline owns capture scheduling.
+
+Draw and compute dispatch snapshots include resource readiness in their validity. A pending upload must not leave a required root binding unset while the draw/dispatch
+continues. Geometry submission also checks vertex/index/indirect buffers. DDGI allocates its probe resources before testing readiness and only advances its update
+frame after scene/probe buffers are ready. Feature owners must keep temporal validity separate from allocation and from recording a skipped GPU operation.
+
+FrameResource 首次创建 primitive-index、Scene material/primitive/GI/static-probe 结构化缓冲，以及 View area-light 缓冲首次创建/扩容时，
+使用 `GPUBuffer::CreateSync` 先建立本次录制需要的 native allocation/views。一次性 Capture 不能依靠下一帧重试来补齐这些输入：
+若按异步创建方式留待以后就绪，安全的 readiness 检查可能跳过它唯一一次 Lighting dispatch。
+无 initial data、无 normalized counter 的新缓冲创建只涉及 CPU allocation/views，可立即 ready（created fence 0）；
+Append/Indirect 等 normalized descriptor 含隐式 Counter 时仍保留实际 GPU counter 初始化 fence。
+后续 `SetData` 仍生成既有 command-local immutable upload version；异步工厂、transient pool 和 frame-slot/fence 退休协议未改，
+此处不新增全局 WaitForGpu，也不把 GPU 初始化或数据上传当作已经完成。详见 [RHI allocation readiness](rhi-dx12.md#allocation-only-buffer-readiness)。
 
 ### Volumetric fog composition
 
@@ -439,7 +488,7 @@ the directional-light source term. It uses the environment IBL enable/intensity 
 `_ambient_intensity` feature property. The environment source is isotropic and enters before froxel extinction and
 integration, so `_ambient_intensity = 0` restores the directional-only source path.
 
-`RenderingData` 是 pass/feature 与 renderer preparation 之间的重要数据桥梁。
+`RenderPassContext` 是 pass/feature 与 renderer preparation 之间的数据桥梁；字段应放到对应的 Frame/Scene/View/Graph 作用域。
 
 新增共享 per-frame rendering data 时先判断：
 
@@ -450,7 +499,7 @@ Is it feature-local?
 Is it GPU resource?
 ```
 
-不要把所有数据都塞进一个全局 RenderingData。
+Feature 自己拥有历史资源；不要增加隐式的全局 CurrentCamera/CurrentScene 上下文。
 
 ## Directional shadow near-plane coverage
 
@@ -518,7 +567,7 @@ Each camera's TAA history owns two R8_UNORM responsive textures alongside its tw
 every current mask pixel, explicitly reads the previous mask/snapshot in RG, and rotates both histories after dispatch.
 Current responsive coverage and the expanded, reprojected previous coverage return raw current color, protecting both
 blended content and newly uncovered background. Alpha-test deferred coverage remains in core TAA. The global history
-factor is unchanged. The legacy non-RG resolve binds the resources but disables this snapshot-based policy.
+factor is unchanged. There is no separate non-RenderGraph TAA resolve path.
 
 Core clipping retains RGB luminance/coverage behavior and independently clamps history Co/Cg to the current 3x3 chroma
 envelope. This rejects stale colors without coupling tiny R11G11B10 chroma quantization differences to luminance rejection.
@@ -613,7 +662,10 @@ Renderer/RenderPipeline 使用 frame-slot/frame-resource 结构。
 
 ## Editor rendering
 
-Editor picking 等 pass 会消费同一套 `RenderingData` / `ScenePrimitive` 数据。
+Editor picking 等 pass 消费对应 View 的 `RenderPassContext` / `ScenePrimitive` 数据；Selection 的实体 ID 只在匹配的 active Editor Scene 中解释。
+
+Picking 的 GPU readback 在 worker 上完成，只在该处复制 packed 值。通过 `Application::_dispatcher` 投递到主线程后，
+才重新核对已渲染 Scene identity、解析 alive entity 并调用 Selection/UI 完成函数；回调不借用 SceneView 或 readback 映射地址。
 
 Engine rendering core 不应依赖 Editor pass。
 
@@ -629,8 +681,8 @@ Renderer 当前仍硬编码大量 feature pointer。
 
 ### View-scoped state
 
-`RenderingData` 仍同时承载 Scene、View、Graph handles 与运行时指针；后续应继续按 View 明确隔离尺寸、历史和资源生命周期，
-不要把 temporary graph handles 或短命 view 状态放到跨帧共享容器。该边界在 Render Architecture ExecPlan M3 收口。
+`RenderPassContext` 显式组合 Frame、Scene、View 和 Graph 数据。Renderer 不长期保存当前 Camera/Request/PassContext。
+不要把 temporary graph handles 或短命 view 状态放到跨帧共享容器。同步借用与未来 Capture 请求所有权仍是两个不同边界。
 
 ### Scene/render coupling
 
@@ -879,16 +931,18 @@ session/readback lifetime and status. Capture restores render-target state befor
 editor.activate_panel activates an already registered reflected DockWindow via DockManager; it changes
 panel focus, not scene data. Window capture transport completion does not establish text/glyph correctness.
 
-Main-window PNG capture sets `ImageCaptureSequenceDesc::_tone_map_hdr=false`: the composed UI backbuffer is already
-display-referred linear color, so encoding clamps to SDR and applies sRGB transfer without a second Reinhard mapping.
-The capture manifest records `tone_map_hdr`. Ordinary scene PNG captures keep the default `true` and their existing HDR
-preview mapping; DDS output remains native. Main-window PNGs produced before this correction are not an exact sRGB
-palette baseline. This changes exported pixels, not the live UI rendering or scene tone mapping.
+PNG encoding follows the readback format: RGBA8/BGRA8 sRGB input preserves encoded RGB bytes without another gamma
+transfer or Reinhard mapping. Linear UNORM input clamps to SDR and applies sRGB transfer once. Float/half HDR input
+applies Reinhard only when `ImageCaptureSequenceDesc::_tone_map_hdr` is true, then applies sRGB transfer; alpha remains linear.
+Main-window PNG capture requests `_tone_map_hdr=false`, ordinary scene capture keeps the default true, and the manifest
+records the option. DDS output remains native. PNGs from before this format-aware correction are not exact palette
+baselines. This changes exported pixels, not live UI rendering or scene tone mapping.
 
 ## FSR camera identity and animated water
 
 FSR uses Camera's nonserialized process-local RuntimeId, allocated through one exported Engine function. Copy and assignment
-of complete camera state allocate a new temporal generation; self-assignment preserves it. This identity is distinct from
+of complete authoring camera state allocate a new temporal generation; self-assignment preserves it. CreateRenderSnapshot preserves the logical runtime identity
+(or accepts an explicit stable identity for a render-only source); cubemap snapshots derive independent face identities. This identity is distinct from
 persistent scene GUIDs and the camera history-reset revision. Quality sizes come from the locked SDK query before camera
 matrix preparation; manual RenderScale applies to spatial fallback and does not multiply active SR sizes.
 

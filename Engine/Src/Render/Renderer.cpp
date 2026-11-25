@@ -48,13 +48,10 @@ namespace Ailu::Render
             feature_begin = now;
         };
         _p_context = g_pGfxContext;
-        _target_tex = nullptr;
         _b_init = true;
         Profiler::Initialize();
         _rd_graph = nullptr;
         _rd_graph = AL_NEW(RDG::RenderGraph);
-        _rendering_data._gbuffers.resize(4);
-        _rendering_data._rg_handles._gbuffers.resize(4);
         _shadowcast_pass = MakeScope<ShadowCastPass>(&_shadow_system);
         log_feature("ShadowCastPass");
         _gbuffer_pass = MakeScope<DeferredGeometryPass>();
@@ -83,26 +80,25 @@ namespace Ailu::Render
         log_feature("HZBPass");
         _depth_only_pass = MakeScope<DepthOnlyPass>();
         log_feature("DepthOnlyPass");
-        const auto register_builtin = [&](auto *feature, EFeatureViewPolicy policy = EFeatureViewPolicy::kAnyView)
+        const auto register_builtin = [&](auto *feature, bool default_active = true)
         {
             std::unique_ptr<RenderFeature, RenderFeatureDeleter> owner(feature);
             if (!AddFeature(feature))
                 throw std::runtime_error("Failed to register built-in render feature");
-            _features.back()._policy = policy;
             _features.back()._owner = std::move(owner);
+            _features.back()._default_active = default_active;
             log_feature(feature->Name().c_str());
             return feature;
         };
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, TemporalAA));
-        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SSAO), EFeatureViewPolicy::kRaster);
-        _raytrace_gi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RayTraceGI), EFeatureViewPolicy::kPathTracing);
-        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RTXDI), EFeatureViewPolicy::kOptionalPathTracing);
-        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricFog), EFeatureViewPolicy::kPerspectiveRaster);
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SSAO));
+        _raytrace_gi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RayTraceGI));
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RTXDI), false);
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricFog));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, DDGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));
-        _scene_preparation = MakeScope<SceneRenderPreparation>();
     }
 
     void Renderer::RenderFeatureDeleter::operator()(RenderFeature *feature) const
@@ -121,85 +117,28 @@ namespace Ailu::Render
     {
         _prev_fs = prev_fr;
         _cur_fs = cur_fr;
-        _scene_preparation->ResetFrame();
         _view_data.clear();
         _view_data.reserve(128u);
-        _active_view_data = nullptr;
+        const u64 frame_index = _p_context->GetFrameCount();
+        for (auto it = _scene_preparations.begin(); it != _scene_preparations.end();)
+        {
+            if (frame_index > it->second._last_used_frame && frame_index - it->second._last_used_frame > 120u)
+                it = _scene_preparations.erase(it);
+            else
+                ++it;
+        }
+        for (auto it = _view_sizes.begin(); it != _view_sizes.end();)
+        {
+            if (frame_index > it->second._last_used_frame && frame_index - it->second._last_used_frame > 120u)
+            {
+                _presentation_texture_cache.erase(it->first);
+                it = _view_sizes.erase(it);
+            }
+            else
+                ++it;
+        }
+        cur_fr->BeginFrame(frame_index);
         FrameResource::SetActive(cur_fr);
-    }
-
-    void Renderer::Render(const Camera &cam, const Scene &s)
-    {
-        Render(cam, s, MakeCameraRenderRequest());
-    }
-
-    void Renderer::Render(const Camera &cam, const Scene &s, const RenderRequest &request)
-    {
-        if (_cur_fs == nullptr)
-            return;
-        _render_request = request;
-        if (!_scene_preparation->IsPrepared())
-            PrepareSceneRenderData(s);
-
-        ShadowSet shadow_set;
-        const ShadowSet *shadow_set_ptr = nullptr;
-        if (request._enable_shadows)
-        {
-            _shadow_system.Prepare(cam, s, request, shadow_set);
-            CullShadowSet(s, shadow_set);
-            shadow_set_ptr = &shadow_set;
-        }
-        _rendering_data._raster_area_light_buffer =
-            _scene_preparation->PrepareViewLights(s.HashCode(), cam.RuntimeId(), shadow_set_ptr, *_cur_fs);
-        bool is_output_to_camera_tex = cam.TargetTexture() != nullptr;
-        for (auto &e: _events_before_tick)
-        {
-            e();
-        }
-        if (is_output_to_camera_tex)
-        {
-            if (cam.TargetTexture()->Dimension() == ETextureDimension::kTex2D)
-            {
-                DoRender(cam, s, request, shadow_set_ptr, request._enable_shadows, cam.TargetTexture());
-            }
-            else if (cam.TargetTexture()->Dimension() == ETextureDimension::kCube)
-            {
-                for (u16 i = 1; i <= 6; i++)
-                {
-                    _is_rendering_cubemap = true;
-                    auto face = (ECubemapFace) i;
-                    Camera &tmp_cam = Camera::GetCubemapGenCamera(cam, face);
-                    tmp_cam._is_scene_camera = false;
-                    tmp_cam._postprocess_enabled = false;
-                    tmp_cam.OutputSize(cam.TargetTexture()->Width(), cam.TargetTexture()->Height());
-                    tmp_cam.PrepareRenderFrame(_p_context->GetFrameCount(), GetTextureMipBias());
-                    const u16 dst_view_index = cam.TargetTexture()->CalculateViewIndex(Texture::ETextureViewType::kRTV, face, 0, 0);
-                    DoRender(tmp_cam, s, request, shadow_set_ptr, i == 1u && request._enable_shadows,
-                             cam.TargetTexture(), dst_view_index);
-                    _is_rendering_cubemap = false;
-                    //CommandBufferPool::WaitForAllCommand();
-                }
-            }
-        }
-        else
-        {
-            DoRender(cam, s, request, shadow_set_ptr, request._enable_shadows);
-        }
-
-        for (auto &e: _events_after_tick)
-        {
-            e();
-        }
-
-        if (!_p_task_render_passes.empty())
-        {
-            for (auto task_pass: _p_task_render_passes)
-            {
-                task_pass->BeginPass(_p_context);
-                task_pass->Execute(_p_context, _rendering_data);
-            }
-            _p_task_render_passes.clear();
-        }
     }
 
     void Renderer::EnqueuePass(RenderPass *pass)
@@ -245,58 +184,62 @@ namespace Ailu::Render
 
     bool Renderer::IsFeatureRequested(const RenderFeature &feature) const
     {
-        const auto entry = std::find_if(_features.begin(), _features.end(), [&feature](const auto &item) { return item._feature == &feature; });
-        const auto policy = entry != _features.end() ? entry->_policy : EFeatureViewPolicy::kAnyView;
-        const bool path_tracing_requested = _is_use_raytracing.load();
-        switch (policy)
+        const auto entry = std::find_if(_features.begin(), _features.end(), [&feature](const auto &item)
         {
-            case EFeatureViewPolicy::kPathTracing:
-                return feature.IsActive(path_tracing_requested);
-            case EFeatureViewPolicy::kOptionalPathTracing:
-                return feature.IsActive(false);
-            case EFeatureViewPolicy::kRaster:
-            case EFeatureViewPolicy::kPerspectiveRaster:
-                return feature.IsActive(!path_tracing_requested || !_raytrace_gi->IsActive());
-            case EFeatureViewPolicy::kAnyView:
-                return feature.IsActive();
-        }
-        return false;
+            return item._feature == &feature;
+        });
+        if (entry == _features.end())
+            return false;
+        const bool default_active = entry->_feature == _raytrace_gi ? _is_use_raytracing.load() : entry->_default_active;
+        return feature.IsActive(default_active);
     }
 
-    void Renderer::BeginScene(const Camera &cam, const Scene &s)
+    bool Renderer::IsFeatureScheduled(const RenderFeature &feature) const
     {
-        _active_camera_hash = cam.RuntimeId();
+        const auto entry = std::find_if(_features.begin(), _features.end(), [&feature](const auto &item)
+        {
+            return item._feature == &feature;
+        });
+        if (entry == _features.end())
+            return false;
+        const bool default_active = entry->_feature == _raytrace_gi ? _is_use_raytracing.load() : entry->_default_active;
+        return feature.IsActive(default_active) && feature.SupportsView(_last_resolved_view_config);
+    }
+
+    void Renderer::BeginScene(const Camera &cam, const Scene &s, RenderPassContext &rendering_data)
+    {
         const Vector2D<u32> render_size = cam.RenderSize();
         u32 pixel_width = render_size.x, pixel_height = render_size.y;
-        PrepareViewTargets(cam, pixel_width, pixel_height);
-        PrepareViewSettings(cam, s);
-        if (!_scene_preparation->IsPrepared())
-            PrepareSceneRenderData(s);
-        PrepareViews(s, cam);
-        PrepareCamera(cam);
-        const auto previous_size = _view_sizes.find(cam.RuntimeId());
-        _rendering_data._is_res_changed = previous_size == _view_sizes.end() ||
+        PrepareViewTargets(cam, pixel_width, pixel_height, rendering_data);
+        PrepareViewSettings(cam, s, rendering_data);
+        const auto &view = PrepareViews(s, cam, rendering_data);
+        PrepareCamera(cam, rendering_data, view);
+        const auto previous_size = _view_sizes.find(rendering_data._view._view_id);
+        rendering_data._view._is_res_changed = previous_size == _view_sizes.end() ||
             previous_size->second._size.x != pixel_width || previous_size->second._size.y != pixel_height;
         const u64 frame_index = _p_context->GetFrameCount();
-        _view_sizes[cam.RuntimeId()] = ViewSizeState{Vector2D<u32>{pixel_width, pixel_height}, frame_index};
+        _view_sizes[rendering_data._view._view_id] = ViewSizeState{Vector2D<u32>{pixel_width, pixel_height}, frame_index};
         while (_view_sizes.size() > kMaxCachedViewSizes)
         {
             const auto oldest = std::min_element(_view_sizes.begin(), _view_sizes.end(), [](const auto &lhs, const auto &rhs)
             {
                 return lhs.second._last_used_frame < rhs.second._last_used_frame;
             });
+            if (oldest->second._last_used_frame == frame_index)
+                break;
+            _presentation_texture_cache.erase(oldest->first);
             _view_sizes.erase(oldest);
         }
-        _rendering_data._width = pixel_width;
-        _rendering_data._height = pixel_height;
-        _rendering_data._viewport = Rect{0, 0, (uint16_t) pixel_width, (uint16_t) pixel_height};
-        _rendering_data._scissor_rect = _rendering_data._viewport;
-        _rendering_data._camera_color_target_handle = _camera_color_handle;
-        _rendering_data._camera_depth_target_handle = _camera_depth_handle;
-        _rendering_data._camera_depth_tex_handle = _camera_depth_tex_handle;
-        _rendering_data._final_rt_handle = _gameview_rt_handle;
-        CollectViewPasses(cam);
-        BindViewGlobals(cam, s);
+        rendering_data._view._width = pixel_width;
+        rendering_data._view._height = pixel_height;
+        rendering_data._view._viewport = Rect{0, 0, (uint16_t) pixel_width, (uint16_t) pixel_height};
+        rendering_data._view._scissor_rect = rendering_data._view._viewport;
+        rendering_data._view._camera_color_target_handle = _camera_color_handle;
+        rendering_data._view._camera_depth_target_handle = _camera_depth_handle;
+        rendering_data._view._camera_depth_tex_handle = _camera_depth_tex_handle;
+        rendering_data._view._final_rt_handle = _gameview_rt_handle;
+        CollectViewPasses(cam, rendering_data);
+        BindViewGlobals(cam, s, rendering_data);
         {
             PROFILE_BLOCK_CPU("WaitForSys")
             for (auto &sys: s.GetRegister().SystemView())
@@ -305,111 +248,91 @@ namespace Ailu::Render
                     sys->WaitFor();
             }
         }
-        RecordViewGraph(s);
+        RecordViewGraph(s, rendering_data);
     }
 
-    void Renderer::PrepareViewTargets(const Camera &cam, u32 pixel_width, u32 pixel_height)
+    void Renderer::PrepareViewTargets(const Camera &cam, u32 pixel_width, u32 pixel_height, RenderPassContext &rendering_data)
     {
-        _rendering_data._width = pixel_width;
-        _rendering_data._height = pixel_height;
-            const Vector2D<u32> output_size = cam.OutputSize();
-            if (_presentation_texture == nullptr || _presentation_texture->Width() != output_size.x ||
-                _presentation_texture->Height() != output_size.y)
-            {
-                Ref<RenderTexture> matching_texture = nullptr;
-                for (auto &texture: _presentation_texture_cache)
-                {
-                    if (texture->Width() == output_size.x && texture->Height() == output_size.y)
-                    {
-                        matching_texture = texture;
-                        break;
-                    }
-                }
-                if (matching_texture != nullptr)
-                {
-                    _presentation_texture = matching_texture;
-                }
-                else
-                {
-                    _presentation_texture = RenderTexture::Create(output_size.x, output_size.y, "RendererPresentation",
-                                                                  ERenderTargetFormat::kDefaultHDR);
-                    _presentation_texture_cache.emplace_back(_presentation_texture);
-                    LOG_WARNING("Expand _presentation_texture_cache to {}",_presentation_texture_cache.size());
-                }
-            }
-            _rendering_data._rg_handles._gbuffers[0] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kRGHalf),RenderResourceName::kGBuffer0);
-            _rendering_data._rg_handles._gbuffers[1] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefault), RenderResourceName::kGBuffer1);
-            _rendering_data._rg_handles._gbuffers[2] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefault), RenderResourceName::kGBuffer2);
-            _rendering_data._rg_handles._gbuffers[3] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kRGBAHalf), RenderResourceName::kGBuffer3);
-            auto cam_color_desc = _rendering_data._camera_data._camera_color_target_desc = TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefaultHDR);
-            _rendering_data._rg_handles._color_target = _rd_graph->CreateResource(cam_color_desc, RenderResourceName::kCameraColorA);
-            auto cam_depth_desc = _rendering_data._camera_data._camera_depth_target_desc = TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDepth);
+        rendering_data._view._width = pixel_width;
+        rendering_data._view._height = pixel_height;
+        const Vector2D<u32> output_size = cam.OutputSize();
+        auto &presentation_texture = _presentation_texture_cache[rendering_data._view._view_id];
+        if (presentation_texture == nullptr || presentation_texture->Width() != output_size.x || presentation_texture->Height() != output_size.y)
+            presentation_texture = RenderTexture::Create(output_size.x, output_size.y, "RendererPresentation", ERenderTargetFormat::kDefaultHDR);
+        rendering_data._view._output_texture = presentation_texture;
+        _presentation_texture = presentation_texture;
+            rendering_data._rg_handles._gbuffers[0] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kRGHalf),RenderResourceName::kGBuffer0);
+            rendering_data._rg_handles._gbuffers[1] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefault), RenderResourceName::kGBuffer1);
+            rendering_data._rg_handles._gbuffers[2] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefault), RenderResourceName::kGBuffer2);
+            rendering_data._rg_handles._gbuffers[3] = _rd_graph->CreateResource(TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kRGBAHalf), RenderResourceName::kGBuffer3);
+            auto cam_color_desc = rendering_data._view._camera_data._camera_color_target_desc = TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefaultHDR);
+            rendering_data._rg_handles._color_target = _rd_graph->CreateResource(cam_color_desc, RenderResourceName::kCameraColorA);
+            auto cam_depth_desc = rendering_data._view._camera_data._camera_depth_target_desc = TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDepth);
             cam_depth_desc._load = ELoadStoreAction::kNotCare;
-            _rendering_data._rg_handles._depth_target = _rd_graph->CreateResource(cam_depth_desc, RenderResourceName::kCameraDepth);
+            rendering_data._rg_handles._depth_target = _rd_graph->CreateResource(cam_depth_desc, RenderResourceName::kCameraDepth);
             TextureDesc desc = TextureDesc(pixel_width, pixel_height, ERenderTargetFormat::kDefaultHDR);
             desc._load = ELoadStoreAction::kNotCare;
-            _rendering_data._rg_handles._color_tex = _rd_graph->CreateResource(desc, RenderResourceName::kCameraColorTex);
+            rendering_data._rg_handles._color_tex = _rd_graph->CreateResource(desc, RenderResourceName::kCameraColorTex);
             desc._format = ConvertRenderTextureFormatToPixelFormat(ERenderTargetFormat::kRFloat);
-            _rendering_data._rg_handles._depth_tex = _rd_graph->CreateResource(desc, RenderResourceName::kCameraDepthTex);
+            rendering_data._rg_handles._depth_tex = _rd_graph->CreateResource(desc, RenderResourceName::kCameraDepthTex);
 
-            _rendering_data._rg_handles._raster_area_lights =
-                _rd_graph->Import(_rendering_data._raster_area_light_buffer);
-            if (_rendering_data._shadow_set != nullptr)
+            rendering_data._rg_handles._raster_area_lights =
+                _rd_graph->Import(rendering_data._view._raster_area_light_buffer);
+            if (rendering_data._view._shadow_set != nullptr)
             {
-                const auto directional_mode = _rendering_data._shadow_set->_directional._mode;
-                _rendering_data._rg_handles._main_light_shadow_map =
+                const auto directional_mode = rendering_data._view._shadow_set->_directional._mode;
+                rendering_data._rg_handles._main_light_shadow_map =
                     _rd_graph->Import(_shadow_system.GetDirectionalShadowMap(directional_mode));
-                _rendering_data._rg_handles._addi_shadow_maps =
+                rendering_data._rg_handles._addi_shadow_maps =
                     _rd_graph->Import(_shadow_system.GetAdditionalShadowMap());
-                _rendering_data._rg_handles._point_light_shadow_maps =
+                rendering_data._rg_handles._point_light_shadow_maps =
                     _rd_graph->Import(_shadow_system.GetPointShadowMap());
             }
             else
             {
-                _rendering_data._rg_handles._main_light_shadow_map = {};
-                _rendering_data._rg_handles._addi_shadow_maps = {};
-                _rendering_data._rg_handles._point_light_shadow_maps = {};
+                rendering_data._rg_handles._main_light_shadow_map = {};
+                rendering_data._rg_handles._addi_shadow_maps = {};
+                rendering_data._rg_handles._point_light_shadow_maps = {};
             }
 
-            auto mv_desc = TextureDesc(_rendering_data._width, _rendering_data._height, ERenderTargetFormat::kRGHalf);
+            auto mv_desc = TextureDesc(rendering_data._view._width, rendering_data._view._height, ERenderTargetFormat::kRGHalf);
             mv_desc._format = EALGFormat::kALGFormatR16G16B16A16_FLOAT;
-            _rendering_data._rg_handles._motion_vector_tex = _rd_graph->CreateResource(mv_desc, RenderResourceName::kMotionVectorTex);
-            auto hzb_desc = TextureDesc((_rendering_data._width + 1) >> 1, (_rendering_data._height + 1) >> 1, ERenderTargetFormat::kRFloat);
+            rendering_data._rg_handles._motion_vector_tex = _rd_graph->CreateResource(mv_desc, RenderResourceName::kMotionVectorTex);
+            auto hzb_desc = TextureDesc((rendering_data._view._width + 1) >> 1, (rendering_data._view._height + 1) >> 1, ERenderTargetFormat::kRFloat);
             hzb_desc._is_random_access = true;
             hzb_desc._mip_num = Texture::MaxMipmapCount(hzb_desc._width, hzb_desc._height);
-            _rendering_data._rg_handles._hzb = _rd_graph->CreateResource(hzb_desc, RenderResourceName::kHZB);
-            _rendering_data._rg_handles._ao_tex = RDG::RGHandle{0u, 0u};
+            rendering_data._rg_handles._hzb = _rd_graph->CreateResource(hzb_desc, RenderResourceName::kHZB);
+            rendering_data._rg_handles._ao_tex = RDG::RGHandle{0u, 0u};
             // 由 PostprocessStack 在注册阶段填充；未启用后处理时 FinalBlit 回退到 _color_target。
     }
 
-    void Renderer::PrepareViewSettings(const Camera &cam, const Scene &s)
+    void Renderer::PrepareViewSettings(const Camera &cam, const Scene &s, RenderPassContext &rendering_data)
     {
-        _rendering_data._scene = &s;
-        _rendering_data._environment = &_environment_system.Runtime();
-        _rendering_data._postprocess_settings = ResolvePostprocessSettings(s);
-        _rendering_data._pre_exposure = 1.0f;
-        _rendering_data._rg_handles._pre_exposure_ev = {};
-        _rendering_data._rg_handles._previous_pre_exposure_ev = {};
-        if (!IsRenderingProbe() && cam._postprocess_enabled)
+        rendering_data._scene_data._scene = &s;
+        rendering_data._view._postprocess_settings = ResolvePostprocessSettings(s);
+        rendering_data._view._pre_exposure = 1.0f;
+        rendering_data._rg_handles._pre_exposure_ev = {};
+        rendering_data._rg_handles._previous_pre_exposure_ev = {};
+        if (rendering_data._view._request._purpose == ERenderPurpose::kCamera && cam._postprocess_enabled)
         {
             const PhysicalCameraSettings &physical_settings = cam.PhysicalSettings();
             switch (physical_settings._exposure_mode)
             {
             case EExposureMode::kManualPhysical:
-                _rendering_data._pre_exposure = cam.ComputeExposureMultiplier() *
-                    ResolveSceneLuminanceToCdM2(_rendering_data._postprocess_settings._auto_exposure);
+                rendering_data._view._pre_exposure = cam.ComputeExposureMultiplier() *
+                    ResolveSceneLuminanceToCdM2(rendering_data._view._postprocess_settings._auto_exposure);
                 break;
             case EExposureMode::kAuto:
             case EExposureMode::kAperturePriority:
             case EExposureMode::kShutterPriority:
             case EExposureMode::kAutoISO:
             {
-                RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam);
-                RenderTexture *previous_pre_exposure = _postprocess_stack->GetPreviousPreExposureTexture(cam);
+                RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam, rendering_data._view._view_id);
+                RenderTexture *previous_pre_exposure = _postprocess_stack->GetPreviousPreExposureTexture(cam, rendering_data._view._view_id);
                 if (pre_exposure != nullptr)
-                    _rendering_data._rg_handles._pre_exposure_ev = _rd_graph->Import(pre_exposure);
+                    rendering_data._rg_handles._pre_exposure_ev = _rd_graph->Import(pre_exposure);
                 if (previous_pre_exposure != nullptr)
-                    _rendering_data._rg_handles._previous_pre_exposure_ev = _rd_graph->Import(previous_pre_exposure);
+                    rendering_data._rg_handles._previous_pre_exposure_ev = _rd_graph->Import(previous_pre_exposure);
                 break;
             }
             case EExposureMode::kLegacyManual:
@@ -419,125 +342,148 @@ namespace Ailu::Render
         }
     }
 
-    void Renderer::CollectViewPasses(const Camera &cam)
+    ResolvedRenderViewConfig Renderer::ResolveViewConfig(const Camera &cam, const RenderRequest &request, const RenderPassContext &rendering_data)
     {
-        const bool is_probe = IsRenderingProbe();
-        const bool raytracing = !is_probe && _is_use_raytracing.load() && _raytrace_gi->IsActive() && _raytrace_gi->PrepareForView();
+        ResolvedRenderViewConfig view_config;
+        view_config._purpose = request._purpose;
+        view_config._is_perspective = cam.Type() == ECameraType::kPerspective;
+        view_config._enable_shadows = request._enable_shadows;
+        view_config._enable_postprocess = request._purpose == ERenderPurpose::kCamera && cam._postprocess_enabled;
+        view_config._render_sky = cam._is_render_sky_box;
+        view_config._is_scene_camera = cam._is_scene_camera;
+        view_config._is_cubemap = rendering_data._view._is_cubemap;
+        view_config._is_lit = (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kLit)) != 0u;
+        view_config._is_wireframe = (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kWireframe)) != 0u;
+        view_config._is_debug_voxel = rendering_data._scene_data._is_debug_voxel;
+
+        const bool is_probe = request._purpose != ERenderPurpose::kCamera;
+        const bool path_tracing_requested = !is_probe && _is_use_raytracing.load() && _raytrace_gi->IsActive();
+        const bool path_tracing_ready = path_tracing_requested && _raytrace_gi->PrepareForView(rendering_data._view._view_id, _p_context->GetFrameCount());
+        view_config._path = ResolveRenderPath(request._purpose, path_tracing_requested, path_tracing_ready);
         if (!is_probe)
-            _raytrace_gi->SetPipelineActive(raytracing);
-        if (is_probe)
+            _raytrace_gi->SetPipelineActive(view_config._path == ERenderPath::kPathTracing, rendering_data._view._view_id);
+        return view_config;
+    }
+
+    void Renderer::BuildDeferredPasses(const Camera &cam, const ResolvedRenderViewConfig &view_config, const RenderPassContext &rendering_data)
+    {
+        if (view_config._is_lit)
         {
-            if (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kLit))
+            _sky_pass->Setup(false);
+            if (rendering_data._view._shadow_set != nullptr)
+                _render_passes.emplace_back(_shadowcast_pass.get());
+            if (!view_config._is_debug_voxel)
             {
-                _sky_pass->Setup(false);
-                if (_rendering_data._shadow_set != nullptr)
-                    _render_passes.emplace_back(_shadowcast_pass.get());
                 _render_passes.emplace_back(_gbuffer_pass.get());
                 _render_passes.emplace_back(_lighting_pass.get());
+                _render_passes.emplace_back(_motion_vector_pass.get());
                 _render_passes.emplace_back(_forward_pass.get());
+                _render_passes.emplace_back(_coptdepth_pass.get());
             }
-            if (cam._is_render_sky_box)
-                _render_passes.emplace_back(_sky_pass.get());
+            else
+                _sky_pass->Setup(true);
         }
-        else if (raytracing)
+        if (_is_hiz_active)
+            _render_passes.emplace_back(_hzb_pass.get());
+        if (view_config._is_wireframe)
         {
+            _sky_pass->Setup(!view_config._is_lit);
+            _render_passes.emplace_back(_wireframe_pass.get());
+        }
+        if (view_config._render_sky)
+            _render_passes.emplace_back(_sky_pass.get());
+        (void) cam;
+    }
+
+    void Renderer::BuildPathTracingPasses(const ResolvedRenderViewConfig &)
+    {
+        _render_passes.emplace_back(_gbuffer_pass.get());
+        _render_passes.emplace_back(_motion_vector_pass.get());
+        _render_passes.emplace_back(_coptdepth_pass.get());
+    }
+
+    void Renderer::BuildProbePasses(const Camera &cam, const ResolvedRenderViewConfig &view_config, const RenderPassContext &rendering_data)
+    {
+        if (view_config._is_lit)
+        {
+            _sky_pass->Setup(false);
+            if (rendering_data._view._shadow_set != nullptr)
+                _render_passes.emplace_back(_shadowcast_pass.get());
             _render_passes.emplace_back(_gbuffer_pass.get());
-            _render_passes.emplace_back(_motion_vector_pass.get());
-            _render_passes.emplace_back(_coptdepth_pass.get());
-            //_render_passes.emplace_back(_depth_only_pass.get());
+            _render_passes.emplace_back(_lighting_pass.get());
+            _render_passes.emplace_back(_forward_pass.get());
         }
-        else
-        {
-            if (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kLit))
-            {
-                _sky_pass->Setup(false);
-                if (_rendering_data._shadow_set != nullptr)
-                    _render_passes.emplace_back(_shadowcast_pass.get());
-                if (!_rendering_data._is_debug_voxel)
-                {
-                    _render_passes.emplace_back(_gbuffer_pass.get());
-                    _render_passes.emplace_back(_lighting_pass.get());
-                    _render_passes.emplace_back(_motion_vector_pass.get());
-                    _render_passes.emplace_back(_forward_pass.get());
-                    _render_passes.emplace_back(_coptdepth_pass.get());
-                }
-                else
-                    _sky_pass->Setup(true);
-            }
-            if (_is_hiz_active)
-                _render_passes.emplace_back(_hzb_pass.get());
-            //_render_passes.emplace_back(_gui_pass.get());
-            if (static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kWireframe))
-            {
-                _sky_pass->Setup(!(static_cast<u32>(_mode) & static_cast<u32>(EShadingMode::kLit)));
-                _render_passes.emplace_back(_wireframe_pass.get());
-            }
-            if (cam._is_render_sky_box)
-                _render_passes.emplace_back(_sky_pass.get());
-        }
-        if (cam._is_scene_camera)
+        if (view_config._render_sky)
+            _render_passes.emplace_back(_sky_pass.get());
+        (void) cam;
+    }
+
+    void Renderer::BuildOverlayPasses(const Camera &cam, const ResolvedRenderViewConfig &view_config)
+    {
+        if (view_config._is_scene_camera)
             _render_passes.emplace_back(_gizmo_pass.get());
-        if (cam._postprocess_enabled)
+        if (view_config._enable_postprocess)
         {
             _render_passes.emplace_back(_copycolor_pass.get());
             _render_passes.emplace_back(_postprocess_stack.get());
         }
-        for (const auto &entry: _features)
+        (void) cam;
+    }
+
+    void Renderer::CollectViewPasses(const Camera &cam, RenderPassContext &rendering_data)
+    {
+        _last_resolved_view_config = ResolveViewConfig(cam, rendering_data._view._request, rendering_data);
+        rendering_data._view._config = _last_resolved_view_config;
+        const auto &view_config = rendering_data._view._config;
+        if (view_config._purpose != ERenderPurpose::kCamera)
+            BuildProbePasses(cam, view_config, rendering_data);
+        else if (view_config._path == ERenderPath::kPathTracing)
+            BuildPathTracingPasses(view_config);
+        else
+            BuildDeferredPasses(cam, view_config, rendering_data);
+
+        if (view_config._purpose == ERenderPurpose::kCamera)
+            BuildOverlayPasses(cam, view_config);
+
+        for (const auto &entry : _features)
         {
             auto *feature = entry._feature;
-            bool active = false;
-            switch (entry._policy)
-            {
-                case EFeatureViewPolicy::kAnyView:
-                    active = feature->IsActive();
-                    break;
-                case EFeatureViewPolicy::kRaster:
-                    active = !is_probe && !raytracing && feature->IsActive();
-                    break;
-                case EFeatureViewPolicy::kPerspectiveRaster:
-                    active = !is_probe && !raytracing && cam.Type() == ECameraType::kPerspective && feature->IsActive();
-                    break;
-                case EFeatureViewPolicy::kPathTracing:
-                    active = raytracing;
-                    break;
-                case EFeatureViewPolicy::kOptionalPathTracing:
-                    active = raytracing && feature->IsActive(false);
-                    break;
-            }
-            if (active)
-                feature->AddRenderPasses(*this, _rendering_data);
+            if (feature != nullptr && IsFeatureRequested(*feature) && feature->SupportsView(view_config))
+                feature->AddRenderPasses(*this, rendering_data, view_config);
         }
         std::stable_sort(_render_passes.begin(), _render_passes.end(), [](RenderPass *a, RenderPass *b) -> bool
-                         { return *a < *b; });
+        {
+            return *a < *b;
+        });
     }
 
-    void Renderer::BindViewGlobals(const Camera &cam, const Scene &s)
+    void Renderer::BindViewGlobals(const Camera &cam, const Scene &s, const RenderPassContext &rendering_data)
     {
-        _target_tex = g_pRenderTexturePool->Get(_rendering_data._camera_color_target_handle);
-        Shader::SetGlobalBuffer("_RasterAreaLights", _rendering_data._raster_area_light_buffer);
-        ComputeShader::SetGlobalBuffer("_RasterAreaLights", _rendering_data._raster_area_light_buffer);
-        Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, _cur_fs->GetSceneCB(s.HashCode()));
-        Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _cur_fs->GetCameraCB(cam.RuntimeId()));
+        PrepareSceneRenderData(s).BindGlobals(*_cur_fs);
+        Shader::SetGlobalBuffer("_RasterAreaLights", rendering_data._view._raster_area_light_buffer);
+        ComputeShader::SetGlobalBuffer("_RasterAreaLights", rendering_data._view._raster_area_light_buffer);
+        Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, rendering_data._view._p_per_scene_cbuf);
+        Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, rendering_data._view._p_per_camera_cbuf);
         Shader::SetGlobalTexture("_LTC_Lut1", ResourceMgr::Get().Get<Texture2D>("Runtime/ltc_lut1"));
         Shader::SetGlobalTexture("_LTC_Lut2", ResourceMgr::Get().Get<Texture2D>("Runtime/ltc_lut2"));
-        ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, _cur_fs->GetSceneCB(s.HashCode()));
-        ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _cur_fs->GetCameraCB(cam.RuntimeId()));
+        ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerScene, rendering_data._view._p_per_scene_cbuf);
+        ComputeShader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, rendering_data._view._p_per_camera_cbuf);
     }
 
-    void Renderer::RecordViewGraph(const Scene &s)
+    void Renderer::RecordViewGraph(const Scene &s, RenderPassContext &rendering_data)
     {
-        _rendering_data._postprocess_input = nullptr;//taa关闭时，这个不赋值会导致bloom输入为空
-        _environment_system.RecordRenderGraph(*_rd_graph, _rendering_data);
+        rendering_data._view._postprocess_input = nullptr;//taa关闭时，这个不赋值会导致bloom输入为空
+        _environment_system.RecordRenderGraph(*_rd_graph, rendering_data);
         if (auto *animation_system = const_cast<Scene &>(s).GetRegister().GetSystem<ECS::AnimationSystem>();
             animation_system != nullptr)
-            animation_system->RecordSkinningRenderGraph(*_rd_graph, _rendering_data);
+            animation_system->RecordSkinningRenderGraph(*_rd_graph, rendering_data);
         {
             for (auto *pass: _render_passes)
             {
                 if (pass->IsActive())
                 {
                     PROFILE_BLOCK_CPU(std::format("Record {}", pass->Name()).c_str())
-                    pass->OnRecordRenderGraph(*_rd_graph, _rendering_data);
+                    pass->OnRecordRenderGraph(*_rd_graph, rendering_data);
                 }
             }
         }
@@ -546,10 +492,9 @@ namespace Ailu::Render
             _rd_graph->AddVertexBufferReads(animation_system->GetSkinningOutputHandles());
     }
 
-    void Renderer::EndScene(const Scene &s)
+    void Renderer::EndScene()
     {
         _render_passes.clear();
-        _rendering_data.Reset();
         _rd_graph->EndFrame();
         Gizmo::EndFrame();
     }
@@ -557,14 +502,6 @@ namespace Ailu::Render
     {
     }
 
-    void Renderer::SubmitTaskPass(RenderPass *task)
-    {
-        _p_task_render_passes.emplace_back(task);
-    }
-    void Renderer::RemoveTaskPass(RenderPass *task)
-    {
-        _p_task_render_passes.remove(task);
-    }
     void Renderer::ResizeBuffer(u32 width, u32 height)
     {
         _resize_events.emplace(Vector2f{(f32) width, (f32) height});
@@ -590,105 +527,111 @@ namespace Ailu::Render
     //	_events_after_tick.remove(e);
     //}
 
-    void Renderer::PrepareSceneRenderData(const Scene &s)
+    SceneRenderPreparation &Renderer::PrepareSceneRenderData(const Scene &s)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.Scene")
         _environment_system.Update(s);
-        _rendering_data._environment = &_environment_system.Runtime();
-        _scene_preparation->Prepare(s, *_cur_fs, _rendering_data, _render_request, _p_context->GetFrameCount());
+        auto &entry = _scene_preparations[s.HashCode()];
+        if (entry._preparation == nullptr)
+            entry._preparation = MakeScope<SceneRenderPreparation>();
+        entry._last_used_frame = _p_context->GetFrameCount();
+        if (!entry._preparation->IsPrepared(s, entry._last_used_frame))
+            entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
+        return *entry._preparation;
     }
 
-    void Renderer::PrepareViews(const Scene &s, const Camera &cam)
+    ViewRenderData &Renderer::PrepareViews(const Scene &s, const Camera &cam, const RenderPassContext &rendering_data)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.BuildViews")
-        for (auto &view : _view_data)
+        const u64 frame_index = _p_context->GetFrameCount();
+        const auto fill_view = [&](ViewRenderData &view)
         {
-            if (view._camera == &cam)
+            view._camera_runtime_id = cam.RuntimeId();
+            view._scene_id = s.HashCode();
+            view._view_id = rendering_data._view._view_id;
+            view._view_projection = cam.GetViewProjNoJitter();
+            view._view_type = cam._is_scene_camera ? ERenderViewType::kCamera : ERenderViewType::kPreview;
+            view._frame_index = frame_index;
+            view._input._frustum = cam.GetViewFrustum();
+            view._input._camera_position = cam.Position();
+            view._input._layer_mask = cam._layer_mask;
+            view._input._is_custom_vp = cam.IsCustomVP();
+            view._visible_skinned_primitives.clear();
+        };
+        for (u32 index = 0u; index < _view_data.size(); ++index)
+        {
+            auto &view = _view_data[index];
+            if (view._view_id != rendering_data._view._view_id || view._scene_id != s.HashCode())
+                continue;
+            if (view._frame_index != frame_index || view._view_projection != cam.GetViewProjNoJitter() ||
+                view._input._layer_mask != cam._layer_mask || view._input._is_custom_vp != cam.IsCustomVP())
             {
-                _active_view_data = &view;
-                return;
+                fill_view(view);
+                DispatchViewCulls(s, index, PrepareSceneRenderData(s));
             }
+            return view;
         }
         const u32 first_view_index = static_cast<u32>(_view_data.size());
-        ViewRenderData main_view;
-        main_view._camera = &cam;
-        main_view._view_type = cam._is_scene_camera ? ERenderViewType::kCamera : ERenderViewType::kPreview;
-        main_view._frame_index = g_pGfxContext->GetFrameCount();
-        main_view._input._frustum = cam.GetViewFrustum();
-        main_view._input._camera_position = cam.Position();
-        main_view._input._layer_mask = cam._layer_mask;
-        main_view._input._is_custom_vp = cam.IsCustomVP();
-        _view_data.emplace_back(std::move(main_view));
-        _active_view_data = &_view_data.back();
-        DispatchViewCulls(s, first_view_index);
+        fill_view(_view_data.emplace_back());
+        DispatchViewCulls(s, first_view_index, PrepareSceneRenderData(s));
+        return _view_data.back();
     }
 
     void Renderer::PrepareFrameViews(const Scene &s, const Vector<Camera *> &cameras)
     {
-        if (cameras.empty())
-            return;
-        if (!_scene_preparation->IsPrepared())
-        {
-            _rendering_data._scene = &s;
-            _rendering_data._postprocess_settings = ResolvePostprocessSettings(s);
-            PrepareSceneRenderData(s);
-        }
-        if (!_view_data.empty())
-            return;
-
-        for (auto *camera : cameras)
+        auto &preparation = PrepareSceneRenderData(s);
+        const u32 first_view_index = static_cast<u32>(_view_data.size());
+        for (const auto *camera : cameras)
         {
             if (camera == nullptr)
                 continue;
-            ViewRenderData view;
-            view._camera = camera;
+            const u64 view_id = MakeRenderViewId(s.HashCode(), camera->RuntimeId(), ERenderPurpose::kCamera);
+            if (std::any_of(_view_data.begin(), _view_data.end(), [view_id](const auto &view) { return view._view_id == view_id; }))
+                continue;
+            ViewRenderData view{};
+            view._camera_runtime_id = camera->RuntimeId();
+            view._scene_id = s.HashCode();
+            view._view_id = view_id;
+            view._view_projection = camera->GetViewProjNoJitter();
             view._view_type = camera->_is_scene_camera ? ERenderViewType::kCamera : ERenderViewType::kPreview;
-            view._frame_index = g_pGfxContext->GetFrameCount();
+            view._frame_index = _p_context->GetFrameCount();
             view._input._frustum = camera->GetViewFrustum();
             view._input._camera_position = camera->Position();
             view._input._layer_mask = camera->_layer_mask;
             view._input._is_custom_vp = camera->IsCustomVP();
             _view_data.emplace_back(std::move(view));
         }
-        _active_view_data = _view_data.empty() ? nullptr : &_view_data.back();
-        DispatchViewCulls(s, 0u);
+        DispatchViewCulls(s, first_view_index, preparation);
     }
 
-    void Renderer::DispatchViewCulls(const Scene &s, u32 first_view_index)
+    void Renderer::DispatchViewCulls(const Scene &s, u32 first_view_index, SceneRenderPreparation &preparation)
     {
         JobGroup cull_group;
         PROFILE_BLOCK_CPU("RenderPrepare.Cull")
         for (u32 view_index = first_view_index; view_index < _view_data.size(); ++view_index)
         {
-            JobSystem::Get().Dispatch(cull_group, [this, &s, view_index]()
+            if (_view_data[view_index]._scene_id != s.HashCode())
+                continue;
+            JobSystem::Get().Dispatch(cull_group, [this, &preparation, view_index]()
             {
                 auto &view = _view_data[view_index];
-                PROFILE_BLOCK_CPU("RenderPrepare.Cull.Main")
-                Cull(_scene_preparation->Data(), view._input, view._cull_result);
+                Cull(preparation.Data(), view._input, view._cull_result);
+                view._visible_skinned_primitives.clear();
                 for (const auto &[queue, objects] : view._cull_result)
-                {
-                    (void)queue;
                     for (const auto &object : objects)
-                    {
                         if ((object._flags & kPrimitiveSkinned) != 0u)
                             view._visible_skinned_primitives.emplace_back(object._primitive_index);
-                    }
-                }
             });
         }
         JobSystem::Get().Wait(cull_group);
-
         if (auto *animation_system = const_cast<Scene &>(s).GetRegister().GetSystem<ECS::AnimationSystem>(); animation_system != nullptr)
-        {
-            PROFILE_BLOCK_CPU("RenderPrepare.Skinning")
             for (auto &view : _view_data)
-                animation_system->PrepareVisibleSkinning(view._cull_result);
-        }
-        _scene_preparation->RefreshScenePrimitiveVertexBuffers(_view_data);
+                if (view._scene_id == s.HashCode())
+                    animation_system->PrepareVisibleSkinning(view._cull_result);
+        preparation.RefreshScenePrimitiveVertexBuffers(_view_data);
     }
 
-
-    void Renderer::PrepareCamera(const Camera &cam)
+    void Renderer::PrepareCamera(const Camera &cam, RenderPassContext &rendering_data, const ViewRenderData &view)
     {
         if (cam.ConsumeTemporalDebugFrame())
         {
@@ -711,7 +654,7 @@ namespace Ailu::Render
                      no_jitter_vp[2][0], no_jitter_vp[2][1]);
         }
         //auto cam_hash = cam.HashCode();
-        auto cam_cb_data = ConstantBuffer::As<CBufferPerCameraData>(_cur_fs->GetCameraCB(cam.RuntimeId()));
+        auto cam_cb_data = ConstantBuffer::As<CBufferPerCameraData>(_cur_fs->GetCameraCB(rendering_data._view._view_id));
         *cam_cb_data = {};
         f32 f = cam.Far(), n = cam.Near();
         const Vector2D<u32> render_size = cam.RenderSize();
@@ -733,14 +676,14 @@ namespace Ailu::Render
         cam.GetCornerInWorld(cam_cb_data->_LT, cam_cb_data->_LB, cam_cb_data->_RT, cam_cb_data->_RB);
         cam_cb_data->_TextureManualMipBias = GetTextureMipBias();
         cam_cb_data->_TextureMipBias = std::clamp(cam_cb_data->_TextureManualMipBias +
-            (IsRenderingProbe() ? 0.0f : cam.GetAutoTextureMipBias()), -16.0f, 15.99f);
-        cam_cb_data->_pre_exposure = std::isfinite(_rendering_data._pre_exposure) &&
-                                     _rendering_data._pre_exposure > 0.0f
-            ? _rendering_data._pre_exposure : 1.0f;
+            (rendering_data._view._request._purpose != ERenderPurpose::kCamera ? 0.0f : cam.GetAutoTextureMipBias()), -16.0f, 15.99f);
+        cam_cb_data->_pre_exposure = std::isfinite(rendering_data._view._pre_exposure) &&
+                                     rendering_data._view._pre_exposure > 0.0f
+            ? rendering_data._view._pre_exposure : 1.0f;
         cam_cb_data->_pre_exposure_ev_texture_index = RenderConstants::kInvalidBindlessHandle;
-        if (_rendering_data._rg_handles._pre_exposure_ev.IsValid())
+        if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
         {
-            RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam);
+            RenderTexture *pre_exposure = _postprocess_stack->GetPreExposureTexture(cam, rendering_data._view._view_id);
             if (pre_exposure != nullptr)
             {
                 const i32 texture_index = pre_exposure->GetBindlessSRVIndex();
@@ -748,11 +691,11 @@ namespace Ailu::Render
                     cam_cb_data->_pre_exposure_ev_texture_index = static_cast<u32>(texture_index);
             }
         }
-        cam_cb_data->_RenderFeatureFlags = _render_request._feature_flags;
-        ApplyShadowSetToCameraData(*cam_cb_data, _rendering_data._shadow_set);
-        _rendering_data._cull_results = _active_view_data != nullptr ? &_active_view_data->_cull_result : nullptr;
-        _rendering_data._camera = &cam;
-        _rendering_data._p_per_camera_cbuf = _cur_fs->GetCameraCB(cam.RuntimeId());
+        cam_cb_data->_RenderFeatureFlags = rendering_data._view._request._feature_flags;
+        ApplyShadowSetToCameraData(*cam_cb_data, rendering_data._view._shadow_set);
+        rendering_data._view._cull_results = &view._cull_result;
+        rendering_data._view._camera = &cam;
+        rendering_data._view._p_per_camera_cbuf = _cur_fs->GetCameraCB(rendering_data._view._view_id);
     }
 
     void Renderer::ApplyShadowSetToCameraData(CBufferPerCameraData &camera_data, const ShadowSet *shadow_set)
@@ -787,9 +730,14 @@ namespace Ailu::Render
         if (std::isfinite(bias)) _texture_mip_bias.store(std::clamp(bias, -16.0f, 15.99f), std::memory_order_relaxed);
     }
 
-    RenderTexture *Renderer::TargetTexture()
+    void Renderer::SetRenderGraphDebugEnabled(bool enabled)
     {
-        return _target_tex;
+        _rd_graph->_is_debug = enabled;
+    }
+
+    RDG::RenderGraphCompileStats Renderer::GetRenderGraphCompileStats() const
+    {
+        return _rd_graph->GetCompileStats();
     }
 
     Vector<RDG::RenderGraphDebugSnapshot> Renderer::GetRenderGraphDebugSnapshots() const
@@ -797,12 +745,12 @@ namespace Ailu::Render
         return _rd_graph->GetDebugSnapshots();
     }
 
-    void Renderer::SetDebugTexturePreviewRequest(u64 camera_runtime_id, String resource_name,
+    void Renderer::SetDebugTexturePreviewRequest(u64 view_id, String resource_name,
                                                  u32 pass_record_index, String pass_name, u32 pass_ordinal,
                                                  u32 access_index, bool is_output, u32 mip_level, u32 array_slice,
                                                  u32 display_mode, u32 exposure_index, u32 color_space_mode)
     {
-        _texture_debugger->SetDebugTexturePreviewRequest(camera_runtime_id, std::move(resource_name),
+        _texture_debugger->SetDebugTexturePreviewRequest(view_id, std::move(resource_name),
             pass_record_index, std::move(pass_name), pass_ordinal, access_index, is_output, mip_level, array_slice,
             display_mode, exposure_index, color_space_mode);
     }
@@ -822,11 +770,11 @@ namespace Ailu::Render
         return _texture_debugger->IsDebugTexturePreviewFrozen();
     }
 
-    void Renderer::SetDebugTextureThumbnailRequests(u64 camera_runtime_id,
+    void Renderer::SetDebugTextureThumbnailRequests(u64 view_id,
                                                      Vector<DebugTexturePreviewSelection> selections,
                                                      bool capture_all, bool realtime)
     {
-        _texture_debugger->SetDebugTextureThumbnailRequests(camera_runtime_id, std::move(selections), capture_all, realtime);
+        _texture_debugger->SetDebugTextureThumbnailRequests(view_id, std::move(selections), capture_all, realtime);
     }
 
     Vector<DebugTexturePreviewResult> Renderer::GetDebugTextureThumbnailResults() const
@@ -844,63 +792,107 @@ namespace Ailu::Render
         return _postprocess_stack != nullptr ? _postprocess_stack->GetSunVisibilityTexture(camera) : nullptr;
     }
 
-    void Renderer::DoRender(const Camera &cam, const Scene &s, const RenderRequest &request,
-                            const ShadowSet *shadow_set, bool render_shadow_maps,
-                            RenderTexture *output_target, i32 output_view_index)
+    void Renderer::PrepareShadowSet(const Camera &camera, const Scene &scene, const RenderRequest &request, ShadowSet &shadow_set)
     {
-        _render_request = request;
-        _rendering_data._shadow_set = shadow_set;
-        _rendering_data._render_shadow_maps = render_shadow_maps;
-        {
-            PROFILE_BLOCK_CPU("BeginScene")
-            BeginScene(cam, s);
-        }
-            RenderTexture *final_target = output_target != nullptr ? output_target : _presentation_texture.get();
-            if (final_target != nullptr)
-            {
-                const RDG::RGHandle source_handle = _rendering_data.FinalColorHandle();
-                const RDG::RGHandle target_handle = _rd_graph->Import(final_target);
-                RDG::RGHandle output_handle;
-                const String final_blit_name = output_view_index >= 0
-                    ? std::format("CubemapFinalBlit_Face{}", output_view_index % 10000 + 1)
-                    : "FinalBlit";
-                _rd_graph->AddPass(final_blit_name, RDG::PassDesc(), [source_handle, target_handle, &output_handle](RDG::RenderGraphBuilder &builder)
-                {
-                    builder.Read(source_handle);
-                    output_handle = builder.Write(target_handle);
-                }, [source_handle, target_handle, output_view_index,
-                 point_sampling = cam.UpsamplingFilter() == EUpsamplingFilter::kPoint](RDG::RenderGraph &graph, CommandBuffer *cmd,
-                                                                       const RenderingData &)
-                {
-                    auto *src = graph.Resolve<Texture>(source_handle);
-                    auto *dst = graph.Resolve<RenderTexture>(target_handle);
-                    if (src == nullptr || dst == nullptr)
-                        return;
-                    auto blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
-                    const u16 pass_index = point_sampling ? 1u : 0u;
-                    if (output_view_index >= 0)
-                        cmd->Blit(src, dst, 0, static_cast<u16>(output_view_index), blit_material, pass_index);
-                    else
-                        cmd->Blit(src, dst, blit_material, pass_index);
-                });
-                const RDG::RGHandle presentation_read_handle = output_handle;
-                _rd_graph->AddPass("PreparePresentation", RDG::PassDesc(), [presentation_read_handle](RDG::RenderGraphBuilder &builder)
-                {
-                    builder.Read(presentation_read_handle, EResourceUsage::kReadSRV);
-                }, [](RDG::RenderGraph &, CommandBuffer *, const RenderingData &) {});
-                _target_tex = final_target;
-            }
-            _texture_debugger->Record(cam, *_rd_graph, *_p_context);
-            _rd_graph->Execute(*_p_context, _rendering_data);
-        EndScene(s);
+        auto &preparation = PrepareSceneRenderData(scene);
+        _shadow_system.Prepare(camera, scene, request, shadow_set);
+        CullShadowSet(scene, shadow_set, preparation);
     }
 
-    void Renderer::CullShadowSet(const Scene &s, ShadowSet &shadow_set)
+    RenderTexture *Renderer::RenderView(const RenderViewRequest &view_request, const Scene &s, const ShadowSet *shared_shadows,
+                                        bool render_shadow_maps, const CaptureGraphCompletion &completion)
+    {
+        if (_cur_fs == nullptr || view_request._camera == nullptr || view_request._scene_identity != s.HashCode())
+            return nullptr;
+        const Camera &cam = *view_request._camera;
+        const RenderRequest &request = view_request._settings;
+        RenderTexture *output_target = view_request._output.get();
+        const i32 output_view_index = view_request._is_cubemap && output_target != nullptr
+            ? output_target->CalculateViewIndex(Texture::ETextureViewType::kRTV,
+                                               static_cast<ECubemapFace>(view_request._array_slice + 1u), 0u, 0u) : -1;
+        RenderPassContext rendering_data{};
+        rendering_data._frame = {_p_context->GetFrameCount(), _cur_fs};
+        rendering_data._scene_data = PrepareSceneRenderData(s).Data();
+        ShadowSet local_shadows;
+        const ShadowSet *shadow_set = shared_shadows;
+        if (request._enable_shadows && shadow_set == nullptr)
+        {
+            PrepareShadowSet(cam, s, request, local_shadows);
+            shadow_set = &local_shadows;
+        }
+        for (auto &event : _events_before_tick)
+            event();
+        rendering_data._view = {};
+        rendering_data._rg_handles = {};
+        rendering_data._view._request = request;
+        rendering_data._view._is_cubemap = output_view_index >= 0;
+        rendering_data._view._view_id = view_request._view_id;
+        rendering_data._view._source_camera_id = view_request._source_camera_id;
+        rendering_data._view._request_sequence = view_request._sequence;
+        rendering_data._view._scene_identity = view_request._scene_identity;
+        rendering_data._view._array_slice = view_request._array_slice;
+        rendering_data._view._p_per_scene_cbuf = _cur_fs->GetViewSceneCB(s.HashCode(), rendering_data._view._view_id);
+        rendering_data._view._raster_area_light_buffer = PrepareSceneRenderData(s).PrepareViewLights(
+            s.HashCode(), rendering_data._view._view_id, shadow_set, *_cur_fs, *rendering_data._view._p_per_scene_cbuf);
+        rendering_data._view._shadow_set = shadow_set;
+        rendering_data._view._render_shadow_maps = render_shadow_maps;
+        {
+            PROFILE_BLOCK_CPU("BeginScene")
+            BeginScene(cam, s, rendering_data);
+        }
+        RenderTexture *final_target = output_target != nullptr ? output_target : rendering_data._view._output_texture.get();
+        if (final_target != nullptr)
+        {
+            const RDG::RGHandle source_handle = rendering_data.FinalColorHandle();
+            const RDG::RGHandle target_handle = _rd_graph->Import(final_target);
+            RDG::RGHandle output_handle;
+            const String final_blit_name = output_view_index >= 0
+                ? std::format("CubemapFinalBlit_Face{}", view_request._array_slice + 1u)
+                : "FinalBlit";
+            _rd_graph->AddPass(final_blit_name, RDG::PassDesc(), [source_handle, target_handle, &output_handle, &view_request](RDG::RenderGraphBuilder &builder)
+            {
+                builder.Read(source_handle);
+                output_handle = view_request._is_cubemap
+                    ? builder.WriteRange(target_handle, EResourceUsage::kWriteRTV, 0u, 1u, view_request._array_slice, 1u)
+                    : builder.Write(target_handle);
+            }, [source_handle, target_handle, output_view_index,
+             point_sampling = cam.UpsamplingFilter() == EUpsamplingFilter::kPoint](RDG::RenderGraph &graph, CommandBuffer *cmd,
+                                                                   const RenderPassContext &)
+            {
+                auto *src = graph.Resolve<Texture>(source_handle);
+                auto *dst = graph.Resolve<RenderTexture>(target_handle);
+                if (src == nullptr || dst == nullptr)
+                    return;
+                auto blit_material = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
+                const u16 pass_index = point_sampling ? 1u : 0u;
+                if (output_view_index >= 0)
+                    cmd->Blit(src, dst, 0, static_cast<u16>(output_view_index), blit_material, pass_index);
+                else
+                    cmd->Blit(src, dst, blit_material, pass_index);
+            });
+            if (completion)
+                completion(*_rd_graph, output_handle, rendering_data);
+            const RDG::RGHandle presentation_read_handle = _rd_graph->Import(final_target);
+            _rd_graph->AddPass("PreparePresentation", RDG::PassDesc(), [presentation_read_handle, array_slice = view_request._array_slice](RDG::RenderGraphBuilder &builder)
+            {
+                builder.ReadRange(presentation_read_handle, EResourceUsage::kReadSRV, 0u, 1u, array_slice, 1u);
+            }, [](RDG::RenderGraph &, CommandBuffer *, const RenderPassContext &) {});
+        }
+        _texture_debugger->Record(cam, rendering_data._view._view_id, *_rd_graph, *_p_context);
+        const bool recorded = _rd_graph->Execute(*_p_context, rendering_data);
+        EndScene();
+        rendering_data._rg_handles = {};
+        for (auto &event : _events_after_tick)
+            event();
+        return recorded ? final_target : nullptr;
+    }
+
+    void Renderer::CullShadowSet(const Scene &s, ShadowSet &shadow_set, SceneRenderPreparation &preparation)
     {
         JobGroup cull_group;
         for (u32 view_index = 0u; view_index < shadow_set._views.size(); ++view_index)
         {
-            JobSystem::Get().Dispatch(cull_group, [this, &shadow_set, view_index]()
+            JobSystem::Get().Dispatch(cull_group, [this, &preparation, &shadow_set, view_index]()
             {
                 ShadowView &view = shadow_set._views[view_index];
                 ViewCullInput input;
@@ -908,11 +900,11 @@ namespace Ailu::Render
                 input._camera_position = view._camera.Position();
                 input._layer_mask = view._camera._layer_mask;
                 input._is_custom_vp = view._camera.IsCustomVP();
-                Cull(_scene_preparation->Data(), input, view._cull_result);
+                Cull(preparation.Data(), input, view._cull_result);
             });
         }
         JobSystem::Get().Wait(cull_group);
-        _scene_preparation->RefreshScenePrimitiveVertexBuffers(_view_data);
+        preparation.RefreshScenePrimitiveVertexBuffers(_view_data);
         (void)s;
     }
 

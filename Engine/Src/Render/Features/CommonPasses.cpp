@@ -107,10 +107,10 @@ namespace Ailu::Render
             return item;
         }
 
-        void BindDDGILighting(Material *material, const RenderingData &data, Texture *irradiance_atlas,
+        void BindDDGILighting(Material *material, const RenderPassContext &data, Texture *irradiance_atlas,
                               Texture *distance_atlas)
         {
-            const auto &ddgi = data._ddgi_lighting;
+            const auto &ddgi = data._rg_handles._ddgi_lighting;
             material->SetTexture("_DDGI_IrradianceAtlas",
                                  irradiance_atlas != nullptr ? irradiance_atlas : Texture::s_p_default_black);
             material->SetTexture("_DDGI_DistanceAtlas",
@@ -403,11 +403,11 @@ namespace Ailu::Render
     {
     }
 
-    void Ailu::Render::ForwardPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData & rendering_data)
+    void Ailu::Render::ForwardPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext & rendering_data)
     {
         bool has_thin_glass = false;
         bool has_transparent = false;
-        for (const auto &[queue, objects] : *rendering_data._cull_results)
+        for (const auto &[queue, objects] : *rendering_data._view._cull_results)
         {
             if (queue < Shader::kRenderQueueTransparent)
                 continue;
@@ -421,22 +421,22 @@ namespace Ailu::Render
         if (has_thin_glass)
         {
             const auto source = rendering_data._rg_handles._color_target;
-            auto desc = rendering_data._camera_data._camera_color_target_desc;
-            desc._width = static_cast<u16>(rendering_data._width);
-            desc._height = static_cast<u16>(rendering_data._height);
+            auto desc = rendering_data._view._camera_data._camera_color_target_desc;
+            desc._width = static_cast<u16>(rendering_data._view._width);
+            desc._height = static_cast<u16>(rendering_data._view._height);
             const auto snapshot = graph.CreateResource(desc, "_ThinGlassSceneColor");
             auto output = std::make_shared<RDG::RGHandle>();
             graph.AddPass("ThinGlassSceneColor", {}, [source, snapshot, output](RDG::RenderGraphBuilder &builder)
             {
                 builder.Read(source);
                 *output = builder.Write(snapshot);
-            }, [source, output](RDG::RenderGraph &, CommandBuffer *cmd, const RenderingData &)
+            }, [source, output](RDG::RenderGraph &, CommandBuffer *cmd, const RenderPassContext &)
             {
                 cmd->Blit(source, *output);
             });
             glass_color = *output;
         }
-        const bool use_shadow_maps = rendering_data._shadow_set != nullptr && rendering_data._shadow_set->_valid;
+        const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr && rendering_data._view._shadow_set->_valid;
         const bool use_volumetric_fog = rendering_data._rg_handles._volumetric_fog_accum.IsValid();
         const auto fog_handle = rendering_data._rg_handles._volumetric_fog_accum;
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
@@ -466,8 +466,8 @@ namespace Ailu::Render
                           rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
                       }, 
         [this, use_shadow_maps, use_volumetric_fog, fog_handle, glass_color](RDG::RenderGraph& graph,CommandBuffer* cmd,
-                                                                const RenderingData &rendering_data){
-        auto &all_renderable = *rendering_data._cull_results;
+                                                                const RenderPassContext &rendering_data){
+        auto &all_renderable = *rendering_data._view._cull_results;
         u32 lowerBound = Shader::kRenderQueueOpaque, upperBound = Shader::kRenderQueueEnd;
         auto filtered = all_renderable | std::views::filter([lowerBound, upperBound](const auto &kv)
                                                             { return kv.first >= lowerBound && kv.first <= upperBound; }) | std::views::values;
@@ -489,10 +489,14 @@ namespace Ailu::Render
         }
         auto *occlusion_tex = rendering_data._rg_handles._ao_tex.IsValid()
             ? graph.Resolve<Texture>(rendering_data._rg_handles._ao_tex) : Texture::s_p_default_white;
+        auto *glass_texture = glass_color.IsValid() ? graph.Resolve<Texture>(glass_color) : Texture::s_p_default_black;
+        auto *area_lights = rendering_data._view._raster_area_light_buffer;
+        if (occlusion_tex == nullptr || !occlusion_tex->IsReady() || glass_texture == nullptr || !glass_texture->IsReady() ||
+            area_lights == nullptr || !area_lights->IsReady())
+            return;
         cmd->SetGlobalTexture("IBLLut", _brdf_lut.get());
-        cmd->SetGlobalTexture("_ThinGlassSceneColor", glass_color.IsValid()
-            ? graph.Resolve<Texture>(glass_color) : Texture::s_p_default_black);
-        if (rendering_data._environment != nullptr)
+        cmd->SetGlobalTexture("_ThinGlassSceneColor", glass_texture);
+        if (rendering_data._scene_data._environment != nullptr)
         {
             cmd->SetGlobalTexture("RadianceTex", graph.Resolve<Texture>(rendering_data._rg_handles._environment_diffuse));
             cmd->SetGlobalTexture("PrefilterEnvTex", graph.Resolve<Texture>(rendering_data._rg_handles._environment_specular));
@@ -524,68 +528,7 @@ namespace Ailu::Render
             } });
     }
 
-    void ForwardPass::BeginPass(GraphicsContext *context)
-    {
-        //for (auto& obj : RenderQueue::GetTransparentRenderables())
-        //{
-        //	if (!_transparent_replacement_materials.contains(obj.GetMaterial()->ID()))
-        //	{
-        //		auto mat = MakeRef<Material>(*(obj.GetMaterial()));
-        //		mat->ChangeShader(_forward_lit_shader);
-        //		_transparent_replacement_materials.emplace(std::make_pair(obj.GetMaterial()->ID(), mat));
-        //	}
-        //}
-    }
 
-    void ForwardPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto &all_renderable = *rendering_data._cull_results;
-        u32 lowerBound = Shader::kRenderQueueOpaque, upperBound = Shader::kRenderQueueEnd;
-        auto filtered = all_renderable | std::views::filter([lowerBound, upperBound](const auto &kv)
-                                                            { return kv.first >= lowerBound && kv.first <= upperBound; }) |
-                        std::views::values;
-        u32 obj_num = 0;
-        for (auto &r: filtered)
-        {
-            obj_num += (u32) r.size();
-        }
-        if (obj_num == 0)
-            return;
-        auto cmd = CommandBufferPool::Get(_name);
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->SetGlobalTexture("IBLLut", _brdf_lut.get());
-            cmd->SetGlobalTexture("_ThinGlassSceneColor", Texture::s_p_default_black);
-            if (rendering_data._environment != nullptr)
-            {
-                cmd->SetGlobalTexture("RadianceTex", rendering_data._environment->_diffuse_irradiance.get());
-                cmd->SetGlobalTexture("PrefilterEnvTex", rendering_data._environment->_specular_prefilter.get());
-            }
-            cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-            for (auto &it: all_renderable)
-            {
-                auto &[queue, objs] = it;
-                if (queue >= Shader::kRenderQueueTransparent)
-                {
-                    for (auto &obj: objs)
-                    {
-                        if (obj._material == nullptr)
-                            cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, shader_state_mat.get(), obj._submesh_index,
-                                               _error_shader_pass_id, CBufferPrimitiveDrawData{obj._primitive_index}, 1u);
-                        else
-                            cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, obj._material, obj._submesh_index, 0u,
-                                               CBufferPrimitiveDrawData{obj._primitive_index}, 1u);
-                    }
-                }
-            }
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void ForwardPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
 
 #pragma region ShadowCastPass
@@ -597,12 +540,12 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeShaodwMap) + 25u);
     }
 
-    void Ailu::Render::ShadowCastPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData & rendering_data)
+    void Ailu::Render::ShadowCastPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext & rendering_data)
     {
         graph.AddPass(_name, RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
         {
-            if (rendering_data._render_shadow_maps && rendering_data._shadow_set != nullptr &&
-                rendering_data._shadow_set->_valid)
+            if (rendering_data._view._render_shadow_maps && rendering_data._view._shadow_set != nullptr &&
+                rendering_data._view._shadow_set->_valid)
             {
                 rendering_data._rg_handles._main_light_shadow_map =
                     builder.Write(rendering_data._rg_handles._main_light_shadow_map, EResourceUsage::kDSV);
@@ -617,14 +560,14 @@ namespace Ailu::Render
                 builder.Read(rendering_data._rg_handles._addi_shadow_maps);
                 builder.Read(rendering_data._rg_handles._point_light_shadow_maps);
             }
-        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
-            if (!data._render_shadow_maps || data._shadow_set == nullptr || !data._shadow_set->_valid)
+            if (!data._view._render_shadow_maps || data._view._shadow_set == nullptr || !data._view._shadow_set->_valid)
                 return;
             auto *directional_map = graph.Resolve<RenderTexture>(data._rg_handles._main_light_shadow_map);
             auto *additional_map = graph.Resolve<RenderTexture>(data._rg_handles._addi_shadow_maps);
             auto *point_map = graph.Resolve<RenderTexture>(data._rg_handles._point_light_shadow_maps);
-            for (const ShadowView &view : data._shadow_set->_views)
+            for (const ShadowView &view : data._view._shadow_set->_views)
             {
                 RenderTexture *target = view._type == EShadowViewType::kDirectional ? directional_map
                     : view._type == EShadowViewType::kPoint ? point_map : additional_map;
@@ -633,40 +576,7 @@ namespace Ailu::Render
         });
     }
 
-    void ShadowCastPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void ShadowCastPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        if (_shadow_system == nullptr || !rendering_data._render_shadow_maps || rendering_data._shadow_set == nullptr ||
-            !rendering_data._shadow_set->_valid)
-            return;
-        auto cmd = CommandBufferPool::Get(_name);
-        cmd->Clear();
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            for (const ShadowView &view : rendering_data._shadow_set->_views)
-            {
-                RenderTexture *target = view._type == EShadowViewType::kDirectional
-                    ? _shadow_system->GetDirectionalShadowMap(rendering_data._shadow_set->_directional._mode)
-                    : view._type == EShadowViewType::kPoint ? _shadow_system->GetPointShadowMap()
-                    : _shadow_system->GetAdditionalShadowMap();
-                DrawShadowView(cmd.get(), target, view);
-            }
-        }
-        Shader::SetGlobalTexture(RenderResourceName::kMainLightShadowMap,
-                                 _shadow_system->GetDirectionalShadowMap(rendering_data._shadow_set->_directional._mode));
-        Shader::SetGlobalTexture(RenderResourceName::kAddLightShadowMap, _shadow_system->GetAdditionalShadowMap());
-        Shader::SetGlobalTexture(RenderResourceName::kPointLightShadowMap, _shadow_system->GetPointShadowMap());
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-        return;
-    }
 
-    void ShadowCastPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
 
     //-------------------------------------------------------------ShadowCastPass-------------------------------------------------------------
@@ -690,6 +600,7 @@ namespace Ailu::Render
         _cube_mesh = ResourceMgr::Get().Load<Mesh>("Meshs/src_res/cube.alasset");
         if (_cube_mesh == nullptr)
             throw std::runtime_error("Cubemap generation requires the builtin cube mesh");
+        _source_texture = src_tex != nullptr ? std::dynamic_pointer_cast<Texture>(src_tex->SharedFromThis()) : nullptr;
         _is_procedural_source = source_material != nullptr;
         _is_src_cubemap = !_is_procedural_source && src_tex->Dimension() == ETextureDimension::kCube;
         _cubemap_rect = Rect{0, 0, size, size};
@@ -703,8 +614,6 @@ namespace Ailu::Render
             _src_cubemap = RenderTexture::Create(size, source_name + "_src_cubemap", ERenderTargetFormat::kDefaultHDR,
                                                  true, true, true);
         }
-        else
-            _input_src = src_tex;
 
         _prefilter_cubemap = RenderTexture::Create(size, source_name + "_prefilter_cubemap", ERenderTargetFormat::kDefaultHDR,
                                                    true, true, true);
@@ -779,185 +688,106 @@ namespace Ailu::Render
         return pass_index;
     }
 
-    void Ailu::Render::CubeMapGenPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void CubeMapGenPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        Texture *src_tex = _input_src ? _input_src : _src_cubemap.get();
-        const bool source_uses_graph_handle = !_is_src_cubemap;
-        if(!_is_src_cubemap)
+        RDG::RGHandle source = graph.Import(_is_src_cubemap ? _source_texture.get() : _src_cubemap.get());
+        if (!_is_src_cubemap)
         {
             const u16 source_pass_index = ResolveSourcePassIndex();
-            graph.AddPass("GenCubeMap",RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder) { 
-                _src_map_handle = builder.Import(_src_cubemap.get());
-                _src_map_handle = builder.WriteRange(_src_map_handle, EResourceUsage::kWriteRTV, 0, 1, 0, 6);
+            const auto input = graph.Import(_source_texture.get());
+            const auto destination = source;
+            graph.AddPass("GenCubeMap", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
+            {
                 if (_is_procedural_source)
                 {
                     builder.Read(rendering_data._rg_handles._sky_view_lut);
                     builder.Read(rendering_data._rg_handles._environment_transmittance_lut);
                 }
-            }, [this, src_tex, source_pass_index](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data) {
-                        //image tp cubemap
-                auto *dst_cubemap = graph.Resolve<RenderTexture>(_src_map_handle);
-                if (src_tex == nullptr || dst_cubemap == nullptr)
+                else
+                    builder.Read(input);
+                source = builder.WriteRange(destination, EResourceUsage::kWriteRTV, 0u, 1u, 0u, 6u);
+            }, [this, destination, input, source_pass_index](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &data)
+            {
+                auto *dst_cubemap = pass_graph.Resolve<RenderTexture>(destination);
+                if (dst_cubemap == nullptr)
                     return;
-                if (_is_procedural_source && data._environment != nullptr)
+                if (_is_procedural_source && data._scene_data._environment != nullptr)
                 {
-                    _p_gen_material->SetTexture("_TexSkyViewLUT", graph.Resolve<Texture>(data._rg_handles._sky_view_lut));
-                    _p_gen_material->SetTexture("_TexTransmittanceLUT",
-                                                 graph.Resolve<Texture>(data._rg_handles._environment_transmittance_lut));
-                    // The generated cubemap is the canonical environment. Runtime intensity and
-                    // rotation are applied by each consumer when sampling it.
+                    _p_gen_material->SetTexture("_TexSkyViewLUT", pass_graph.Resolve<Texture>(data._rg_handles._sky_view_lut));
+                    _p_gen_material->SetTexture("_TexTransmittanceLUT", pass_graph.Resolve<Texture>(data._rg_handles._environment_transmittance_lut));
                     _p_gen_material->SetFloat("_EnvironmentIntensity", 1.0f);
                     _p_gen_material->SetFloat("_EnvironmentRotation", 0.0f);
-                    _p_gen_material->SetVector("_SkyColor", data._environment->_sky_color);
-                    _p_gen_material->SetVector("_GroundColor", data._environment->_ground_color);
+                    _p_gen_material->SetVector("_SkyColor", data._scene_data._environment->_sky_color);
+                    _p_gen_material->SetVector("_GroundColor", data._scene_data._environment->_ground_color);
                 }
-                for (u16 i = 0; i < 6; i++)
+                else if (!_is_procedural_source)
+                    _p_gen_material->SetTexture("env", pass_graph.Resolve<Texture>(input));
+                for (u16 face_index = 0u; face_index < 6u; ++face_index)
                 {
-                    u16 rt_index = dst_cubemap->CalculateViewIndex(Texture::ETextureViewType::kRTV, (ECubemapFace)(i + 1), 0, 0);
+                    const u16 rt_index = dst_cubemap->CalculateViewIndex(Texture::ETextureViewType::kRTV,
+                                                                       static_cast<ECubemapFace>(face_index + 1u), 0u, 0u);
                     cmd->SetRenderTarget(dst_cubemap, rt_index);
                     cmd->ClearRenderTarget(Colors::kBlack);
-                    cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                    cmd->DrawMesh(_cube_mesh.get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
+                    cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[face_index].get());
+                    cmd->DrawMesh(_cube_mesh.get(), _p_gen_material, _per_obj_cb.get(), 0u, source_pass_index, 1u);
                 }
             });
         }
-        //gen radiance map
-        graph.AddPass("RadianceGen", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
-                { 
-        if (source_uses_graph_handle)
-            builder.Read(_src_map_handle);
-        _radiance_handle = builder.Import(_radiance_map.get());
-        _radiance_handle = builder.Write(_radiance_handle); },
-        [this, source_uses_graph_handle](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        // Importing again retrieves the current version, including a CaptureJob's last face producer.
+        // Both external cubemaps and generated cubemaps are explicit reads of all six base faces.
+        const auto radiance = graph.Import(_radiance_map.get());
+        graph.AddPass("RadianceGen", RDG::PassDesc(), [source, radiance](RDG::RenderGraphBuilder &builder)
         {
-        Texture *src_tex = source_uses_graph_handle ? graph.Resolve<Texture>(_src_map_handle)
-                                                    : (_input_src ? _input_src : _src_cubemap.get());
-        auto *radiance_map = graph.Resolve<RenderTexture>(_radiance_handle);
-        if (src_tex == nullptr || radiance_map == nullptr)
-            return;
-        _p_filter_material->SetTexture("EnvMap", src_tex);
-        for (u16 i = 0; i < 6; i++)
+            builder.ReadRange(source, EResourceUsage::kReadSRV, 0u, 1u, 0u, 6u);
+            (void)builder.WriteRange(radiance, EResourceUsage::kWriteRTV, 0u, 1u, 0u, 6u);
+        }, [this, source, radiance](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
-            u16 rt_index = radiance_map->CalculateViewIndex(Texture::ETextureViewType::kRTV, (ECubemapFace)(i + 1), 0, 0);
-            cmd->SetRenderTarget(radiance_map, rt_index);
-            //cmd->ClearRenderTarget(_radiance_map.get(), Colors::kBlack, rt_index);
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-            cmd->DrawMesh(_cube_mesh.get(), _p_filter_material, _per_obj_cb.get());
-        }
-        });
-        //filter envmap
-        graph.AddPass("EnvmapGen", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
-                      { 
-        if (source_uses_graph_handle)
-            builder.Read(_src_map_handle);
-        _env_handle = builder.Import(_prefilter_cubemap.get());
-        _env_handle = builder.Write(_env_handle); }, [this, source_uses_graph_handle](RDG::RenderGraph &graph,
-                                                                                        CommandBuffer *cmd,
-                                                                                        const RenderingData &data)
-                      {
-        Texture *src_tex = source_uses_graph_handle ? graph.Resolve<Texture>(_src_map_handle)
-                                                    : (_input_src ? _input_src : _src_cubemap.get());
-        auto *prefilter_map = graph.Resolve<RenderTexture>(_env_handle);
-        if (src_tex == nullptr || prefilter_map == nullptr)
-            return;
-        const auto mipmap_level = prefilter_map->MipmapLevel();
-        for (u16 i = 0; i < 6; i++)
-        {
-            //Rect r(0, 0, _prefilter_cubemap->Width(), _prefilter_cubemap->Height());
-            for (u16 j = 0; j < mipmap_level; j++)
+            auto *source_texture = pass_graph.Resolve<Texture>(source);
+            auto *radiance_map = pass_graph.Resolve<RenderTexture>(radiance);
+            if (source_texture == nullptr || radiance_map == nullptr)
+                return;
+            _p_filter_material->SetTexture("EnvMap", source_texture);
+            for (u16 face_index = 0u; face_index < 6u; ++face_index)
             {
-                _reflection_prefilter_mateirals[j]->SetTexture("EnvMap", src_tex);
-                //auto [w, h] = Texture::CalculateMipSize(_prefilter_cubemap->Width(), _prefilter_cubemap->Height(), j);
-                //r.width = w;
-                //r.height = h;
-                u16 rt_index = prefilter_map->CalculateViewIndex(Texture::ETextureViewType::kRTV, (ECubemapFace)(i + 1), j, 0);
-                //cmd->SetViewport(r);
-                //cmd->SetScissorRect(r);
-                cmd->SetRenderTarget(prefilter_map, rt_index);
-                cmd->SetViewport(Rect{0, 0, static_cast<u16>(std::max<u32>(1u, _prefilter_cubemap->Width() >> j)),
-                                      static_cast<u16>(std::max<u32>(1u, _prefilter_cubemap->Height() >> j))});
-                cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(_cube_mesh.get(), _reflection_prefilter_mateirals[j].get(), _per_obj_cb.get(), 0, 1, 1);
+                const u16 rt_index = radiance_map->CalculateViewIndex(Texture::ETextureViewType::kRTV,
+                                                                    static_cast<ECubemapFace>(face_index + 1u), 0u, 0u);
+                cmd->SetRenderTarget(radiance_map, rt_index);
+                cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[face_index].get());
+                cmd->DrawMesh(_cube_mesh.get(), _p_filter_material, _per_obj_cb.get());
             }
-        }
         });
-        if (source_uses_graph_handle)
-            rendering_data._rg_handles._environment_sky = _src_map_handle;
-    }
-    void CubeMapGenPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        const u16 source_pass_index = _is_src_cubemap ? 0u : ResolveSourcePassIndex();
-        auto cmd = CommandBufferPool::Get("LightProbeGen");
-        cmd->Clear();
-        Texture *src_tex = _input_src ? _input_src : _src_cubemap.get();
-        u16 mipmap_level = src_tex->MipmapLevel();
+        const auto prefilter = graph.Import(_prefilter_cubemap.get());
+        const u32 mip_count = _prefilter_cubemap->MipmapLevel();
+        graph.AddPass("EnvmapGen", RDG::PassDesc(), [source, prefilter, mip_count](RDG::RenderGraphBuilder &builder)
+        {
+            builder.ReadRange(source, EResourceUsage::kReadSRV, 0u, 1u, 0u, 6u);
+            (void)builder.WriteRange(prefilter, EResourceUsage::kWriteRTV, 0u, mip_count, 0u, 6u);
+        }, [this, source, prefilter, mip_count](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
+        {
+            auto *source_texture = pass_graph.Resolve<Texture>(source);
+            auto *prefilter_map = pass_graph.Resolve<RenderTexture>(prefilter);
+            if (source_texture == nullptr || prefilter_map == nullptr)
+                return;
+            for (u16 face_index = 0u; face_index < 6u; ++face_index)
+            {
+                for (u16 mip_index = 0u; mip_index < mip_count; ++mip_index)
+                {
+                    auto *material = _reflection_prefilter_mateirals[mip_index].get();
+                    material->SetTexture("EnvMap", source_texture);
+                    const u16 rt_index = prefilter_map->CalculateViewIndex(Texture::ETextureViewType::kRTV,
+                                                                         static_cast<ECubemapFace>(face_index + 1u), mip_index, 0u);
+                    cmd->SetRenderTarget(prefilter_map, rt_index);
+                    cmd->SetViewport(Rect{0, 0, static_cast<u16>(std::max<u32>(1u, prefilter_map->Width() >> mip_index)),
+                                          static_cast<u16>(std::max<u32>(1u, prefilter_map->Height() >> mip_index))});
+                    cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[face_index].get());
+                    cmd->DrawMesh(_cube_mesh.get(), material, _per_obj_cb.get(), 0u, 1u, 1u);
+                }
+            }
+        });
         if (!_is_src_cubemap)
-        {
-            if (_is_procedural_source && rendering_data._environment != nullptr)
-            {
-                _p_gen_material->SetTexture("_TexSkyViewLUT", rendering_data._environment->_sky_view_lut.get());
-                _p_gen_material->SetTexture("_TexTransmittanceLUT", rendering_data._environment->_transmittance_lut.get());
-                // Keep the baked cubemap canonical; runtime consumers own these transforms.
-                _p_gen_material->SetFloat("_EnvironmentIntensity", 1.0f);
-                _p_gen_material->SetFloat("_EnvironmentRotation", 0.0f);
-                _p_gen_material->SetVector("_SkyColor", rendering_data._environment->_sky_color);
-                _p_gen_material->SetVector("_GroundColor", rendering_data._environment->_ground_color);
-            }
-            //image tp cubemap
-            for (u16 i = 0; i < 6; i++)
-            {
-                u16 rt_index = _src_cubemap->CalculateViewIndex(Texture::ETextureViewType::kRTV, (ECubemapFace)(i + 1), 0, 0);
-                cmd->SetRenderTarget(_src_cubemap.get(), rt_index);
-                cmd->ClearRenderTarget(Colors::kBlack);
-                cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(_cube_mesh.get(), _p_gen_material, _per_obj_cb.get(), 0, source_pass_index, 1);
-            }
-            context->ExecuteCommandBuffer(cmd);
-            cmd->Clear();
-        }
-
-        //gen radiance map
-        _p_filter_material->SetTexture("EnvMap", src_tex);
-        for (u16 i = 0; i < 6; i++)
-        {
-            u16 rt_index = _radiance_map->CalculateViewIndex(Texture::ETextureViewType::kRTV, (ECubemapFace)(i + 1), 0, 0);
-            cmd->SetRenderTarget(_radiance_map.get(), rt_index);
-            //cmd->ClearRenderTarget(_radiance_map.get(), Colors::kBlack, rt_index);
-            cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-            cmd->DrawMesh(_cube_mesh.get(), _p_filter_material, _per_obj_cb.get());
-        }
-        //filter envmap
-        mipmap_level = _prefilter_cubemap->MipmapLevel();
-        for (u16 i = 0; i < 6; i++)
-        {
-            Rect r(0, 0, _prefilter_cubemap->Width(), _prefilter_cubemap->Height());
-            for (u16 j = 0; j < mipmap_level; j++)
-            {
-                _reflection_prefilter_mateirals[j]->SetTexture("EnvMap", src_tex);
-                auto [w, h] = Texture::CalculateMipSize(_prefilter_cubemap->Width(), _prefilter_cubemap->Height(), j);
-                r.width = w;
-                r.height = h;
-                u16 rt_index = _prefilter_cubemap->CalculateViewIndex(Texture::ETextureViewType::kRTV, (ECubemapFace)(i + 1), j, 0);
-                cmd->SetViewport(r);
-                cmd->SetRenderTarget(_prefilter_cubemap.get(), rt_index);
-                //cmd->ClearRenderTarget(_prefilter_cubemap.get(), Colors::kBlack, rt_index);
-                cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _per_camera_cb[i].get());
-                cmd->DrawMesh(_cube_mesh.get(), _reflection_prefilter_mateirals[j].get(), _per_obj_cb.get(), 0, 1, 1);
-            }
-        }
-
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
+            rendering_data._rg_handles._environment_sky = source;
     }
 
-    void CubeMapGenPass::BeginPass(GraphicsContext *context)
-    {
-    }
-
-    void CubeMapGenPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
 
 #pragma region DeferredGeometryPass
@@ -969,10 +799,10 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeGbuffer) + 25u);
     }
 
-    void Ailu::Render::DeferredGeometryPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::DeferredGeometryPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         // Same raster sample, depth test and alpha test as the GBuffer; zero means no supported surface.
-        TextureDesc identity_desc(rendering_data._width, rendering_data._height, ERenderTargetFormat::kRFloat);
+        TextureDesc identity_desc(rendering_data._view._width, rendering_data._view._height, ERenderTargetFormat::kRFloat);
         identity_desc._format = EALGFormat::kALGFormatR32_UINT;
         rendering_data._rg_handles._surface_primitive = graph.CreateResource(identity_desc, "_SurfacePrimitiveIdentity");
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
@@ -986,7 +816,7 @@ namespace Ailu::Render
                           if (rendering_data._rg_handles._environment_sh.IsValid())
                               builder.Read(rendering_data._rg_handles._environment_sh);
                       },
-                      [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                      [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
                           auto targets = rendering_data._rg_handles._gbuffers;
                           targets.push_back(rendering_data._rg_handles._surface_primitive);
@@ -995,7 +825,7 @@ namespace Ailu::Render
                           cmd->SetRenderTargets(targets, rendering_data._rg_handles._depth_target);
                         cmd->ClearRenderTarget(kZFar, 0u);
                         Vector<QueuedDrawItem> draw_items;
-                        for (auto &it: *rendering_data._cull_results)
+                        for (auto &it: *rendering_data._view._cull_results)
                         {
                             auto &[queue, objs] = it;
                             if (queue >= Shader::kRenderQueueTransparent)
@@ -1009,38 +839,6 @@ namespace Ailu::Render
                       });
     }
 
-    void DeferredGeometryPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto w = rendering_data._width, h = rendering_data._height;
-        auto cmd = CommandBufferPool::Get("DeferredRenderPass");
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_color_target_handle, ELoadStoreAction::kNotCare);
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_depth_target_handle, ELoadStoreAction::kClear);
-            cmd->SetRenderTargets(rendering_data._gbuffers, rendering_data._camera_depth_target_handle);
-            Vector<QueuedDrawItem> draw_items;
-            for (auto &it: *rendering_data._cull_results)
-            {
-                auto &[queue, objs] = it;
-                if (queue >= Shader::kRenderQueueTransparent)
-                    break;
-                for (auto &obj: objs)
-                {
-                    draw_items.emplace_back(MakeQueuedDrawItem(queue, obj, obj._material, 0u));
-                }
-            }
-            EmitQueuedDraws(cmd.get(), draw_items);
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void DeferredGeometryPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void DeferredGeometryPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
 
 #pragma region DeferedLightingPass
@@ -1064,9 +862,9 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeDeferedLighting) + 25u);
     }
 
-    void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        const bool use_shadow_maps = rendering_data._shadow_set != nullptr && rendering_data._shadow_set->_valid;
+        const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr && rendering_data._view._shadow_set->_valid;
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
                           builder.Read(rendering_data._rg_handles._gbuffers[0]);
@@ -1087,24 +885,24 @@ namespace Ailu::Render
                           builder.Read(rendering_data._rg_handles._raster_area_lights, EResourceUsage::kReadSRV);
                           builder.Read(rendering_data._rg_handles._environment_diffuse);
                           builder.Read(rendering_data._rg_handles._environment_specular);
-                          if (rendering_data._ddgi_lighting._irradiance_atlas_handle.IsValid())
-                              builder.Read(rendering_data._ddgi_lighting._irradiance_atlas_handle);
-                          if (rendering_data._ddgi_lighting._distance_atlas_handle.IsValid())
-                              builder.Read(rendering_data._ddgi_lighting._distance_atlas_handle);
-                          if (rendering_data._ddgi_lighting._probe_data_handle.IsValid())
-                              builder.Read(rendering_data._ddgi_lighting._probe_data_handle);
+                          if (rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle.IsValid())
+                              builder.Read(rendering_data._rg_handles._ddgi_lighting._irradiance_atlas_handle);
+                          if (rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle.IsValid())
+                              builder.Read(rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle);
+                          if (rendering_data._rg_handles._ddgi_lighting._probe_data_handle.IsValid())
+                              builder.Read(rendering_data._rg_handles._ddgi_lighting._probe_data_handle);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                       },
                           [this](RDG::RenderGraph &graph,
                                  CommandBuffer *cmd,
-                                 const RenderingData &data)
+                                 const RenderPassContext &data)
                       {
                             _p_lighting_material->SetTexture("_GBuffer0", graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                             _p_lighting_material->SetTexture("_GBuffer1", graph.Resolve<Texture>(data._rg_handles._gbuffers[1]));
                             _p_lighting_material->SetTexture("_GBuffer2", graph.Resolve<Texture>(data._rg_handles._gbuffers[2]));
                             _p_lighting_material->SetTexture("_GBuffer3", graph.Resolve<Texture>(data._rg_handles._gbuffers[3]));
                             _p_lighting_material->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(data._rg_handles._depth_target));
-                            if (data._shadow_set != nullptr && data._shadow_set->_valid)
+                            if (data._view._shadow_set != nullptr && data._view._shadow_set->_valid)
                             {
                                 _p_lighting_material->SetTexture("_MainLightShadowMap",
                                                                   graph.Resolve<Texture>(data._rg_handles._main_light_shadow_map));
@@ -1130,53 +928,19 @@ namespace Ailu::Render
                             auto *occlusion_tex = data._rg_handles._ao_tex.IsValid()
                                 ? graph.Resolve<Texture>(data._rg_handles._ao_tex) : nullptr;
                             _p_lighting_material->SetTexture("_OcclusionTex", occlusion_tex ? occlusion_tex : Texture::s_p_default_white);
-                            Texture *ddgi_atlas = data._ddgi_lighting._irradiance_atlas_handle.IsValid()
-                                ? graph.Resolve<Texture>(data._ddgi_lighting._irradiance_atlas_handle) : nullptr;
-                            Texture *ddgi_distance_atlas = data._ddgi_lighting._distance_atlas_handle.IsValid()
-                                ? graph.Resolve<Texture>(data._ddgi_lighting._distance_atlas_handle) : nullptr;
+                            Texture *ddgi_atlas = data._rg_handles._ddgi_lighting._irradiance_atlas_handle.IsValid()
+                                ? graph.Resolve<Texture>(data._rg_handles._ddgi_lighting._irradiance_atlas_handle) : nullptr;
+                            Texture *ddgi_distance_atlas = data._rg_handles._ddgi_lighting._distance_atlas_handle.IsValid()
+                                ? graph.Resolve<Texture>(data._rg_handles._ddgi_lighting._distance_atlas_handle) : nullptr;
                             BindDDGILighting(_p_lighting_material.get(), data, ddgi_atlas, ddgi_distance_atlas);
-                            GPUBuffer *ddgi_probe_data = data._ddgi_lighting._probe_data_handle.IsValid()
-                                ? graph.Resolve<GPUBuffer>(data._ddgi_lighting._probe_data_handle) : nullptr;
+                            GPUBuffer *ddgi_probe_data = data._rg_handles._ddgi_lighting._probe_data_handle.IsValid()
+                                ? graph.Resolve<GPUBuffer>(data._rg_handles._ddgi_lighting._probe_data_handle) : nullptr;
                             _p_lighting_material->SetBuffer("_DDGI_ProbeData", ddgi_probe_data);
                             cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
                             cmd->SetRenderTarget(data._rg_handles._color_target);
                             cmd->DrawFullScreenQuad(_p_lighting_material.get());
                       }
         );
-    }
-    void DeferredLightingPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        _p_lighting_material->SetTexture("_GBuffer0", rendering_data._gbuffers[0]);
-        _p_lighting_material->SetTexture("_GBuffer1", rendering_data._gbuffers[1]);
-        _p_lighting_material->SetTexture("_GBuffer2", rendering_data._gbuffers[2]);
-        _p_lighting_material->SetTexture("_GBuffer3", rendering_data._gbuffers[3]);
-        _p_lighting_material->SetTexture("_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
-        _p_lighting_material->SetTexture("IBLLut", _brdf_lut.get());
-        if (rendering_data._environment != nullptr)
-        {
-            _p_lighting_material->SetTexture("RadianceTex", rendering_data._environment->_diffuse_irradiance.get());
-            _p_lighting_material->SetTexture("PrefilterEnvTex", rendering_data._environment->_specular_prefilter.get());
-        }
-        BindDDGILighting(_p_lighting_material.get(), rendering_data,
-                         rendering_data._ddgi_lighting._irradiance_atlas_texture.get(),
-                         rendering_data._ddgi_lighting._distance_atlas_texture.get());
-        auto cmd = CommandBufferPool::Get("DeferredLightingPass");
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_color_target_handle, ELoadStoreAction::kNotCare);
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_depth_target_handle, ELoadStoreAction::kNotCare);
-            cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-            cmd->DrawFullScreenQuad(_p_lighting_material.get());
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void DeferredLightingPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void DeferredLightingPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
     }
 #pragma endregion
     //-------------------------------------------------------------DeferedLightingPass-------------------------------------------------------------
@@ -1200,11 +964,11 @@ namespace Ailu::Render
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeSkybox) + 25u);
     }
 
-    void Ailu::Render::SkyPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::SkyPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        if (rendering_data._environment == nullptr || !rendering_data._environment->_render_sky)
+        if (rendering_data._scene_data._environment == nullptr || !rendering_data._scene_data._environment->_render_sky)
             return;
-        if (rendering_data._environment != nullptr && rendering_data._environment->_is_texture_source)
+        if (rendering_data._scene_data._environment != nullptr && rendering_data._scene_data._environment->_is_texture_source)
         {
             graph.AddPass("DrawTextureSky", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
             {
@@ -1216,15 +980,15 @@ namespace Ailu::Render
                 builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                 rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                 rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
-            }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+            }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 _p_texture_material->SetTexture("_EnvironmentSky", graph.Resolve<Texture>(data._rg_handles._environment_sky));
                 _p_texture_material->SetTexture("_EnvironmentBackground",
                     graph.Resolve<Texture>(data._rg_handles._environment_background));
                 _p_texture_material->SetInt("_UseSeparateBackground",
-                    data._environment->_background_latlong != nullptr);
-                _p_texture_material->SetFloat("_EnvironmentIntensity", data._environment->_intensity);
-                _p_texture_material->SetFloat("_EnvironmentRotation", data._environment->_rotation);
+                    data._scene_data._environment->_background_latlong != nullptr);
+                _p_texture_material->SetFloat("_EnvironmentIntensity", data._scene_data._environment->_intensity);
+                _p_texture_material->SetFloat("_EnvironmentRotation", data._scene_data._environment->_rotation);
                 cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
                 cmd->SetRenderTargetLoadAction(data._rg_handles._depth_target, ELoadStoreAction::kNotCare);
                 cmd->SetRenderTarget(data._rg_handles._color_target, data._rg_handles._depth_target);
@@ -1247,16 +1011,16 @@ namespace Ailu::Render
                           builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                           rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
-                      }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                      }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
                         _p_skybox_material->SetTexture(
                             "_TexSkyViewLUT", graph.Resolve<RenderTexture>(rendering_data._rg_handles._sky_view_lut));
                         _p_skybox_material->SetTexture("_TexTransmittanceLUT",
                                                        graph.Resolve<Texture>(rendering_data._rg_handles._environment_transmittance_lut));
-                        _p_skybox_material->SetFloat("_EnvironmentIntensity", rendering_data._environment->_intensity);
-                        _p_skybox_material->SetFloat("_EnvironmentRotation", rendering_data._environment->_rotation);
-                        _p_skybox_material->SetVector("_SkyColor", rendering_data._environment->_sky_color);
-                        _p_skybox_material->SetVector("_GroundColor", rendering_data._environment->_ground_color);
+                        _p_skybox_material->SetFloat("_EnvironmentIntensity", rendering_data._scene_data._environment->_intensity);
+                        _p_skybox_material->SetFloat("_EnvironmentRotation", rendering_data._scene_data._environment->_rotation);
+                        _p_skybox_material->SetVector("_SkyColor", rendering_data._scene_data._environment->_sky_color);
+                        _p_skybox_material->SetVector("_GroundColor", rendering_data._scene_data._environment->_ground_color);
                         cmd->SetRenderTargetLoadAction(rendering_data._rg_handles._color_target, ELoadStoreAction::kNotCare);
                         cmd->SetRenderTargetLoadAction(rendering_data._rg_handles._depth_target, ELoadStoreAction::kNotCare);
                         cmd->SetRenderTarget(rendering_data._rg_handles._color_target, rendering_data._rg_handles._depth_target);
@@ -1268,63 +1032,6 @@ namespace Ailu::Render
                         cmd->DrawMesh(Mesh::s_sphere.lock().get(), _p_skybox_material.get(), _p_cbuffer.get(), 0, 1);
         });
     }
-    void SkyPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        if (rendering_data._environment == nullptr || !rendering_data._environment->_render_sky)
-            return;
-        auto cmd = CommandBufferPool::Get("SkyboxPass");
-        cmd->Clear();
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            if (rendering_data._environment != nullptr && rendering_data._environment->_is_texture_source)
-            {
-                _p_texture_material->SetTexture("_EnvironmentSky", rendering_data._environment->_sky_cubemap.get());
-                _p_texture_material->SetTexture("_EnvironmentBackground",
-                    rendering_data._environment->_background_latlong != nullptr
-                        ? rendering_data._environment->_background_latlong.get() : Texture::s_p_default_black);
-                _p_texture_material->SetInt("_UseSeparateBackground",
-                    rendering_data._environment->_background_latlong != nullptr);
-                _p_texture_material->SetFloat("_EnvironmentIntensity", rendering_data._environment->_intensity);
-                _p_texture_material->SetFloat("_EnvironmentRotation", rendering_data._environment->_rotation);
-                cmd->SetRenderTargetLoadAction(rendering_data._camera_color_target_handle, ELoadStoreAction::kNotCare);
-                cmd->SetRenderTargetLoadAction(rendering_data._camera_depth_target_handle, ELoadStoreAction::kNotCare);
-                cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-                if (_is_clear)
-                {
-                    cmd->ClearRenderTarget(Colors::kBlack);
-                    cmd->ClearRenderTarget(kZFar, 0u);
-                }
-            cmd->DrawMesh(Mesh::s_sphere.lock().get(), _p_texture_material.get(), _p_cbuffer.get(), 0, 1);
-                context->ExecuteCommandBuffer(cmd);
-                CommandBufferPool::Release(cmd);
-                return;
-            }
-            _p_skybox_material->SetTexture("_TexSkyViewLUT", rendering_data._environment->_sky_view_lut.get());
-            _p_skybox_material->SetTexture("_TexTransmittanceLUT", rendering_data._environment->_transmittance_lut.get());
-            _p_skybox_material->SetFloat("_EnvironmentIntensity", rendering_data._environment->_intensity);
-            _p_skybox_material->SetFloat("_EnvironmentRotation", rendering_data._environment->_rotation);
-            _p_skybox_material->SetVector("_SkyColor", rendering_data._environment->_sky_color);
-            _p_skybox_material->SetVector("_GroundColor", rendering_data._environment->_ground_color);
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_color_target_handle, ELoadStoreAction::kNotCare);
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_depth_target_handle, ELoadStoreAction::kNotCare);
-            cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-            if (_is_clear)
-            {
-                cmd->ClearRenderTarget(Colors::kBlack);
-                cmd->ClearRenderTarget(kZFar, 0u);
-            }
-            cmd->DrawMesh(Mesh::s_sphere.lock().get(), _p_skybox_material.get(), _p_cbuffer.get(), 0, 1);
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void SkyPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void SkyPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
     //-------------------------------------------------------------SkyPass-------------------------------------------------------------
 
@@ -1334,12 +1041,12 @@ namespace Ailu::Render
     {
         _event = ERenderPassEvent::kAfterPostprocess;
     }
-    static void GetScreenAxis(const RenderingData &rendering_data, Vector4f *out) 
+    static void GetScreenAxis(const RenderPassContext &rendering_data, Vector4f *out)
     {
-        auto &cam = rendering_data._camera;
+        auto &cam = rendering_data._view._camera;
         const static f32 s_axis_length = 34.f;
         const static f32 s_axis_margin = 58.f;
-        Vector2f origin((f32) rendering_data._width - s_axis_margin, (f32) rendering_data._height - s_axis_margin);
+        Vector2f origin((f32) rendering_data._view._width - s_axis_margin, (f32) rendering_data._view._height - s_axis_margin);
 
         auto GetAxisEnd = [&](const Vector3f &world_axis)
         {
@@ -1355,15 +1062,15 @@ namespace Ailu::Render
         out[2] = Vector4f(origin.x, origin.y, z_axis_end.x, z_axis_end.y);
     }
 
-    static Matrix4x4f GetGridPlaneMatrix(const RenderingData &rendering_data)
+    static Matrix4x4f GetGridPlaneMatrix(const RenderPassContext &rendering_data)
     {
         Matrix4x4f scale = MatrixScale(1000.0f, 1000.0f, 1000.0f);
-        if (rendering_data._camera == nullptr || rendering_data._camera->Type() != ECameraType::kOrthographic)
+        if (rendering_data._view._camera == nullptr || rendering_data._view._camera->Type() != ECameraType::kOrthographic)
             return scale;
 
-        Vector3f forward = rendering_data._camera->Forward();
+        Vector3f forward = rendering_data._view._camera->Forward();
         Vector3f abs_forward(std::abs(forward.x), std::abs(forward.y), std::abs(forward.z));
-        Vector3f grid_position = rendering_data._camera->Position() + forward * std::max(1.0f, rendering_data._camera->Near() + 0.01f);
+        Vector3f grid_position = rendering_data._view._camera->Position() + forward * std::max(1.0f, rendering_data._view._camera->Near() + 0.01f);
         if (abs_forward.x >= abs_forward.y && abs_forward.x >= abs_forward.z)
             return scale * MatrixRotationZ(k2Radius * 90.0f) * MatrixTranslation(grid_position);
         if (abs_forward.z >= abs_forward.x && abs_forward.z >= abs_forward.y)
@@ -1371,12 +1078,12 @@ namespace Ailu::Render
         return scale * MatrixTranslation(grid_position);
     }
 
-    static bool Is2DGridCamera(const RenderingData &rendering_data)
+    static bool Is2DGridCamera(const RenderPassContext &rendering_data)
     {
-        return rendering_data._camera != nullptr && rendering_data._camera->Type() == ECameraType::kOrthographic;
+        return rendering_data._view._camera != nullptr && rendering_data._view._camera->Type() == ECameraType::kOrthographic;
     }
 
-    static void SetGridPlaneAxisMode(Material *material, const RenderingData &rendering_data)
+    static void SetGridPlaneAxisMode(Material *material, const RenderPassContext &rendering_data)
     {
         if (material == nullptr)
             return;
@@ -1384,7 +1091,7 @@ namespace Ailu::Render
         f32 axis_mode = 0.0f;// XZ
         if (Is2DGridCamera(rendering_data))
         {
-            Vector3f forward = rendering_data._camera->Forward();
+            Vector3f forward = rendering_data._view._camera->Forward();
             Vector3f abs_forward(std::abs(forward.x), std::abs(forward.y), std::abs(forward.z));
             if (abs_forward.z >= abs_forward.x && abs_forward.z >= abs_forward.y)
                 axis_mode = 1.0f;// XY
@@ -1395,7 +1102,7 @@ namespace Ailu::Render
     }
     using SceneManagement::SceneMgr;
 
-    void Ailu::Render::GizmoPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::GizmoPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
         static auto mat_directional_light =
@@ -1415,7 +1122,7 @@ namespace Ailu::Render
                     builder.Read(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
                     color_target = builder.Write(color_target);
                     rendering_data.FinalDepthHandle() = builder.Write(rendering_data.FinalDepthHandle(),EResourceUsage::kDSV);
-                },[this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                },[this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                 {
                     Vector4f axis[3];
                     if (rendering_data._rg_handles._volumetric_fog_accum.IsValid())
@@ -1445,9 +1152,9 @@ namespace Ailu::Render
                     if (is_2d_grid)
                         cmd->SetRenderTarget(rendering_data.FinalColorHandle(), rendering_data.FinalDepthHandle());
                     u16 entity_index = 0;
-                    for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::LightComponent>())
+                    for (auto &light_comp: rendering_data._scene_data._scene->GetRegister().View<ECS::LightComponent>())
                     {
-                        const auto &t = SceneMgr::Get().ActiveScene()->GetRegister().GetComponent<ECS::LightComponent, ECS::TransformComponent>(entity_index++);
+                        const auto &t = rendering_data._scene_data._scene->GetRegister().GetComponent<ECS::LightComponent, ECS::TransformComponent>(entity_index++);
                         auto world_pos = t->GetPosition();
                         auto m = MatrixTranslation(world_pos);
                         f32 scale = 2.0f;
@@ -1477,9 +1184,9 @@ namespace Ailu::Render
                         }
                     }
                     entity_index = 0;
-                    for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::CLightProbe>())
+                    for (auto &light_comp: rendering_data._scene_data._scene->GetRegister().View<ECS::CLightProbe>())
                     {
-                        const auto &t = SceneMgr::Get().ActiveScene()->GetRegister().GetComponent<ECS::CLightProbe, ECS::TransformComponent>(entity_index++);
+                        const auto &t = rendering_data._scene_data._scene->GetRegister().GetComponent<ECS::CLightProbe, ECS::TransformComponent>(entity_index++);
                         auto world_pos = t->GetPosition();
                         auto m = MatrixTranslation(world_pos);
                         f32 scale = 2.0f;
@@ -1487,9 +1194,9 @@ namespace Ailu::Render
                         cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_lightprobe, m);
                     }
                     entity_index = 0;
-                    for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::CCamera>())
+                    for (auto &light_comp: rendering_data._scene_data._scene->GetRegister().View<ECS::CCamera>())
                     {
-                        const auto &t = SceneMgr::Get().ActiveScene()->GetRegister().GetComponent<ECS::CCamera, ECS::TransformComponent>(entity_index++);
+                        const auto &t = rendering_data._scene_data._scene->GetRegister().GetComponent<ECS::CCamera, ECS::TransformComponent>(entity_index++);
                         auto world_pos = t->GetPosition();
                         auto m = MatrixTranslation(world_pos);
                         f32 scale = 2.0f;
@@ -1500,107 +1207,6 @@ namespace Ailu::Render
                 });
     }
 
-    void GizmoPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto cmd = CommandBufferPool::Get("GizmoPass");
-        static auto mat_point_light = ResourceMgr::Get().Get<Material>("Runtime/Material/PointLightBillboard");
-        static auto mat_directional_light =
-                ResourceMgr::Get().Get<Material>("Runtime/Material/DirectionalLightBillboard");
-        static auto mat_spot_light = ResourceMgr::Get().Get<Material>("Runtime/Material/SpotLightBillboard");
-        static auto mat_area_light = ResourceMgr::Get().Get<Material>("Runtime/Material/AreaLightBillboard");
-        static auto mat_camera = ResourceMgr::Get().Get<Material>("Runtime/Material/CameraBillboard");
-        static auto mat_gird_plane = ResourceMgr::Get().Get<Material>("Runtime/Material/GridPlane");
-        static auto mat_lightprobe = ResourceMgr::Get().Get<Material>("Runtime/Material/LightProbeBillboard");
-        cmd->Clear();
-        {
-            Vector4f axis[3];
-            GetScreenAxis(rendering_data, axis);
-            Gizmo::DrawLine(axis[0].xy, axis[0].zw, Colors::kGreen);
-            Gizmo::DrawLine(axis[1].xy, axis[1].zw, Colors::kRed);
-            Gizmo::DrawLine(axis[2].xy, axis[2].zw, Colors::kBlue);
-
-            //cmd->SetViewProjectionMatrix(rendering_data._camera->GetView(), rendering_data._camera->GetProj());
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->SetViewport(rendering_data._viewport);
-            cmd->SetScissorRect(rendering_data._scissor_rect);
-            bool is_2d_grid = Is2DGridCamera(rendering_data);
-            if (is_2d_grid)
-                cmd->SetRenderTarget(rendering_data._camera_color_target_handle);
-            else
-                cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-
-            Matrix4x4f grid_plane_pos = GetGridPlaneMatrix(rendering_data);
-            SetGridPlaneAxisMode(mat_gird_plane, rendering_data);
-            const i16 grid_pass_index = is_2d_grid ? mat_gird_plane->GetActiveShader()->FindPass("plane_grid_2d") : 0;
-            if (grid_pass_index < 0)
-                throw std::invalid_argument("2D grid requires the color-only plane_grid_2d pass");
-            cmd->DrawMesh(Mesh::s_plane.lock().get(), mat_gird_plane, grid_plane_pos, 0, static_cast<u16>(grid_pass_index), 1);
-            if (is_2d_grid)
-                cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-            u16 entity_index = 0;
-            for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::LightComponent>())
-            {
-                const auto &t = SceneMgr::Get().ActiveScene()->GetRegister().GetComponent<ECS::LightComponent, ECS::TransformComponent>(entity_index++);
-                auto world_pos = t->GetPosition();
-                auto m = MatrixTranslation(world_pos);
-                f32 scale = 2.0f;
-                m = MatrixScale(scale, scale, scale) * m;
-                switch (light_comp._type)
-                {
-                    case ECS::ELightType::kDirectional:
-                    {
-                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_directional_light, m);
-                    }
-                    break;
-                    case ECS::ELightType::kPoint:
-                    {
-                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_point_light, m);
-                    }
-                    break;
-                    case ECS::ELightType::kSpot:
-                    {
-                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_spot_light, m);
-                    }
-                    break;
-                    case ECS::ELightType::kArea:
-                    {
-                        cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_area_light, m);
-                    }
-                    break;
-                }
-            }
-            entity_index = 0;
-            for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::CLightProbe>())
-            {
-                const auto &t = SceneMgr::Get().ActiveScene()->GetRegister().GetComponent<ECS::CLightProbe, ECS::TransformComponent>(entity_index++);
-                auto world_pos = t->GetPosition();
-                auto m = MatrixTranslation(world_pos);
-                f32 scale = 2.0f;
-                m = MatrixScale(scale, scale, scale) * m;
-                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_lightprobe, m);
-            }
-            entity_index = 0;
-            for (auto &light_comp: SceneMgr::Get().ActiveScene()->GetRegister().View<ECS::CCamera>())
-            {
-                const auto &t = SceneMgr::Get().ActiveScene()->GetRegister().GetComponent<ECS::CCamera, ECS::TransformComponent>(entity_index++);
-                auto world_pos = t->GetPosition();
-                auto m = MatrixTranslation(world_pos);
-                f32 scale = 2.0f;
-                m = MatrixScale(scale, scale, scale) * m;
-                cmd->DrawMesh(Mesh::s_quad.lock().get(), mat_camera, m);
-            }
-            Gizmo::Submit(cmd.get(), &rendering_data);
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void GizmoPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void GizmoPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
 //-------------------------------------------------------------GizmoPass-------------------------------------------------------------
 
@@ -1617,35 +1223,16 @@ namespace Ailu::Render
     CopyColorPass::~CopyColorPass()
     {
     }
-    void Ailu::Render::CopyColorPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::CopyColorPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
         { 
             builder.Read(rendering_data._rg_handles._color_target);
             rendering_data._rg_handles._color_tex = builder.Write(rendering_data._rg_handles._color_tex);
-        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         { 
             cmd->Blit(data._rg_handles._color_target, data._rg_handles._color_tex);
         });
-    }
-    void CopyColorPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto cmd = CommandBufferPool::Get("CopyColor");
-        cmd->Clear();
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->Blit(rendering_data._camera_color_target_handle, rendering_data._camera_opaque_tex_handle);
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void CopyColorPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void CopyColorPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-        _p_blit_mat->SetTexture("_BlitSourceTex", nullptr);
     }
 #pragma endregion
 
@@ -1661,38 +1248,16 @@ namespace Ailu::Render
     CopyDepthPass::~CopyDepthPass()
     {
     }
-    void Ailu::Render::CopyDepthPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::CopyDepthPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
         { 
             builder.Read(rendering_data._rg_handles._depth_target);
             rendering_data._rg_handles._depth_tex = builder.Write(rendering_data._rg_handles._depth_tex);
-        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         { 
             cmd->Blit(data._rg_handles._depth_target, data._rg_handles._depth_tex); 
         });
-    }
-    void CopyDepthPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        _depth_tex_handle = rendering_data._camera_depth_tex_handle;
-        auto cmd = CommandBufferPool::Get("CopyDepth");
-        cmd->Clear();
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->Blit(rendering_data._camera_depth_target_handle, rendering_data._camera_depth_tex_handle);
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void CopyDepthPass::BeginPass(GraphicsContext *context)
-    {
-    }
-    void CopyDepthPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-        _p_blit_mat->SetTexture("_BlitSourceTex", nullptr);
-        Shader::SetGlobalTexture("_CameraDepthTexture", _depth_tex_handle);
-        ComputeShader::SetGlobalTexture("_CameraDepthTexture", _depth_tex_handle);
     }
 #pragma endregion
 //-------------------------------------------------------------CopyDepthPass-------------------------------------------------------------
@@ -1708,7 +1273,7 @@ namespace Ailu::Render
     WireFramePass::~WireFramePass()
     {
     }
-    void Ailu::Render::WireFramePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::WireFramePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
@@ -1716,10 +1281,10 @@ namespace Ailu::Render
                     builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                     rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                     rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
-                      }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                      }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
-                          auto &all_renderable = *rendering_data._cull_results;
-                        cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
+                          auto &all_renderable = *rendering_data._view._cull_results;
+                        cmd->SetRenderTarget(rendering_data._view._camera_color_target_handle, rendering_data._view._camera_depth_target_handle);
                         for (auto &it: all_renderable)
                         {
                             auto &[queue, objs] = it;
@@ -1749,50 +1314,7 @@ namespace Ailu::Render
                         }
         });
     }
-    void WireFramePass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto &all_renderable = *rendering_data._cull_results;
-        auto cmd = CommandBufferPool::Get(_name);
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), _name)
-            cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-            for (auto &it: all_renderable)
-            {
-                auto &[queue, objs] = it;
-                for (auto &obj: objs)
-                {
-                    if (!_wireframe_mats.contains(obj._material->Name()))
-                    {
-                        String shader_name = obj._material->GetShader()->Name();
-                        shader_name = std::format("Runtime/Shader/Wireframe_{}", shader_name);
-                        if (!_wireframe_shaders.contains(shader_name))
-                        {
-                            auto wireframe_shader =
-                                    Shader::Create(ResourceMgr::GetResSysPath("Shaders/hlsl/wireframe.hlsl"));
-                            auto &pass = obj._material->GetShader()->GetPassInfo(0);
-                            wireframe_shader->SetVertexShader(0, pass._vert_src_file, pass._vert_entry);
-                            wireframe_shader->Compile();
-                            ResourceMgr::Get().RegisterResource(shader_name, wireframe_shader);
-                            _wireframe_shaders.insert(shader_name);
-                        }
-                        auto mat = MakeRef<Material>(*obj._material);
-                        mat->ChangeShader(ResourceMgr::Get().Get<Shader>(shader_name));
-                        _wireframe_mats[obj._material->Name()] = mat;
-                    }
-                    cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, _wireframe_mats[obj._material->Name()].get(),
-                                       obj._submesh_index, 0u, CBufferPrimitiveDrawData{obj._primitive_index}, 1u);
-                }
-            }
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
 
-    void WireFramePass::BeginPass(GraphicsContext *context) {};
-    void WireFramePass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    };
 #pragma endregion
     //-------------------------------------------------------------WireFramePass-------------------------------------------------------------
 
@@ -1832,44 +1354,9 @@ namespace Ailu::Render
     GUIPass::~GUIPass()
     {
     }
-    void Ailu::Render::GUIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::GUIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
 
-    }
-    void GUIPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto cmd = CommandBufferPool::Get(_name);
-        cmd->Clear();
-        {
-            //TextRenderer::Get()->Render(g_pRenderTexturePool->Get(rendering_data._camera_color_target_handle), cmd.get());
-            //f32 w = (f32) rendering_data._width;
-            //f32 h = (f32) rendering_data._height;
-            //GpuProfileBlock profile(cmd.get(), _name);
-            //Matrix4x4f view, proj;
-            //f32 aspect = w / h;
-            //f32 half_width = w * 0.5f, half_height = h * 0.5f;
-            //BuildViewMatrixLookToLH(view,Vector3f(0.f,0.f,-50.f),Vector3f::kForward,Vector3f::kUp);
-            //BuildOrthographicMatrix(proj,-half_width,half_width,half_height,-half_height,1.f,200.f);
-            //CBufferPerCameraData cb_per_cam;
-            //cb_per_cam._MatrixVP = view * proj;
-            //cb_per_cam._ScreenParams = Vector4f( 1.0f / w, 1.0f / h,w, h);
-            //CBufferPerObjectData per_obj_data;
-            //per_obj_data._MatrixWorld = BuildIdentityMatrix();
-            //memcpy(_obj_cb->GetData(), &per_obj_data, sizeof(CBufferPerObjectData));
-            //cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(CBufferPerCameraData));
-            //cmd->SetRenderTarget(rendering_data._camera_color_target_handle, rendering_data._camera_depth_target_handle);
-            //cmd->DrawIndexed(_vbuf.get(), _ibuf.get(), _obj_cb.get(), _ui_default_mat.get());
-        }
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-    }
-    void GUIPass::BeginPass(GraphicsContext *context)
-    {
-        RenderPass::BeginPass(context);
-    }
-    void GUIPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
     }
 #pragma endregion
     //-------------------------------------------------------------GUIPass------------------------------------------------------------------
@@ -1887,13 +1374,13 @@ namespace Ailu::Render
     {
     }
 
-    void Ailu::Render::MotionVectorPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::MotionVectorPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         graph.AddPass("StaticMotion", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       {
                           builder.Read(rendering_data._rg_handles._depth_tex);
                           rendering_data._rg_handles._motion_vector_tex = builder.Write(rendering_data._rg_handles._motion_vector_tex);
-                      }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                      }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
                           cmd->SetRenderTarget(rendering_data._rg_handles._motion_vector_tex);
                           _motion_vector_mat->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(rendering_data._rg_handles._depth_tex));
@@ -1906,11 +1393,11 @@ namespace Ailu::Render
                             builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                             rendering_data._rg_handles._motion_vector_tex = builder.Write(
                                 rendering_data._rg_handles._motion_vector_tex);
-                        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                        }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                         {
                             cmd->SetRenderTarget(rendering_data._rg_handles._motion_vector_tex,
                                                  rendering_data._rg_handles._depth_target);
-                          for (auto &it: *rendering_data._cull_results)
+                          for (auto &it: *rendering_data._view._cull_results)
                           {
                               auto &[queue, objs] = it;
                               for (auto &obj: objs)
@@ -1934,7 +1421,7 @@ namespace Ailu::Render
                               RDG::RGHandle &color_target = rendering_data._rg_handles._color_target;
                               builder.Read(color_target, EResourceUsage::kWriteRTV);
                               color_target = builder.Write(color_target);
-                          }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+                          }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                           {
                               cmd->SetRenderTarget(data._rg_handles._color_target);
                               _motion_vector_debug_mat->SetTexture(
@@ -1946,55 +1433,8 @@ namespace Ailu::Render
         }
     }
 
-    void MotionVectorPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto cmd = CommandBufferPool::Get(_name);
-        RTHandle motion_vector_rt = cmd->GetTempRT(rendering_data._width, rendering_data._height, "_MotionVectorTexture", ERenderTargetFormat::kRGHalf, false, false, false);
-        cmd->Clear();
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), "CameraMotionVector")
-            //camera motion vector
-            cmd->SetRenderTarget(motion_vector_rt);
-            //cmd->ClearRenderTarget(motion_vector_rt, Colors::kBlack);
-            _motion_vector_mat->SetTexture("_CameraDepthTexture", rendering_data._camera_depth_tex_handle);
-            cmd->DrawFullScreenQuad(_motion_vector_mat.get(), 0);
-            //object motion vector
-            cmd->SetRenderTargetLoadAction(motion_vector_rt, ELoadStoreAction::kLoad);
-            cmd->SetRenderTargetLoadAction(rendering_data._camera_depth_target_handle, ELoadStoreAction::kLoad);
-            cmd->SetRenderTarget(motion_vector_rt, rendering_data._camera_depth_target_handle);
-            for (auto &it: *rendering_data._cull_results)
-            {
-                auto &[queue, objs] = it;
-                for (auto &obj: objs)
-                {
-                    if ((obj._flags & kPrimitivePerObjectMotion) == 0u)
-                        continue;
-                    //obj._material->GetShader()->_stencil_ref = ConstantBuffer::As<CBufferPerObjectData>(obj_cb)->_MotionVectorParam.x? 1 : 0;
-                    i16 mv_pass = obj._material->GetActiveShader()->FindPass("MotionVector");
-                    if (mv_pass != -1)
-                        cmd->DrawSceneMesh(obj._vertex_buffer, obj._index_buffer, obj._material, obj._submesh_index,
-                                           mv_pass, CBufferPrimitiveDrawData{obj._primitive_index}, 1u,
-                                                         obj._material->GetMotionVectorVariantHash(mv_pass, obj._vertex_buffer));
-                }
-            }
-        }
-        cmd->ReleaseTempRT(motion_vector_rt);
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-        Shader::SetGlobalTexture("_MotionVectorTexture", motion_vector_rt);
-        ComputeShader::SetGlobalTexture("_MotionVectorTexture", motion_vector_rt);
-        //f32 aspect = (f32)rendering_data._width / (f32)rendering_data._height;
-        //Gizmo::DrawTexture(Rect(0,0,256,static_cast<u16>(256 / aspect)),g_pRenderTexturePool->Get(motion_vector_rt));
-    }
 
-    void MotionVectorPass::BeginPass(GraphicsContext *context)
-    {
-    }
 
-    void MotionVectorPass::EndPass(GraphicsContext *context)
-    {
-        RenderPass::EndPass(context);
-    }
 #pragma endregion
 
 #pragma region HZB
@@ -2007,10 +1447,10 @@ namespace Ailu::Render
     HZBPass::~HZBPass()
     {
     }
-    void Ailu::Render::HZBPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void Ailu::Render::HZBPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        u16 w = (rendering_data._width + 1) >> 1;
-        u16 h = (rendering_data._height + 1) >> 1;
+        u16 w = (rendering_data._view._width + 1) >> 1;
+        u16 h = (rendering_data._view._height + 1) >> 1;
         u16 mip = Texture::MaxMipmapCount(w, h);
         u16 first_dispatch_mip_num = std::min<u16>(4, mip);
         graph.AddPass("HZB0", RDG::PassDesc{RDG::EPassType::kCompute}, [&](RDG::RenderGraphBuilder &builder)
@@ -2018,7 +1458,7 @@ namespace Ailu::Render
                               builder.Read(rendering_data._rg_handles._depth_tex);
                           rendering_data._rg_handles._hzb = builder.WriteRange(rendering_data._rg_handles._hzb, EResourceUsage::kWriteUAV,
                                                                                0u, first_dispatch_mip_num);
-                      }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                      }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
                             auto *depth_tex = graph.Resolve<Texture>(rendering_data._rg_handles._depth_tex);
                             auto *hzb_tex = graph.Resolve<Texture>(rendering_data._rg_handles._hzb);
@@ -2041,7 +1481,7 @@ namespace Ailu::Render
                               builder.ReadRange(rendering_data._rg_handles._hzb, EResourceUsage::kReadSRV, first_dispatch_mip_num - 1u, 1u);
                               rendering_data._rg_handles._hzb = builder.WriteRange(rendering_data._rg_handles._hzb, EResourceUsage::kWriteUAV,
                                                                                    first_dispatch_mip_num, std::min<u16>(4u, second_dispatch_mip_num));
-                          }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &rendering_data)
+                          }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                           {
                                 _hzb_gen->SetInt("NumMipLevels", second_dispatch_mip_num);
                                 auto *hzb_tex = graph.Resolve<Texture>(rendering_data._rg_handles._hzb);
@@ -2059,49 +1499,6 @@ namespace Ailu::Render
 
     }
 
-    void HZBPass::Execute(GraphicsContext *context, RenderingData &rendering_data)
-    {
-        auto cmd = CommandBufferPool::Get(_name);
-        u16 w = (rendering_data._width + 1) >> 1;
-        u16 h = (rendering_data._height + 1) >> 1;
-        RTHandle hzb_rt = cmd->GetTempRT(w, h, "_HZB", ERenderTargetFormat::kRFloat, true, false, true);
-        cmd->Clear();
-        {
-            PROFILE_BLOCK_GPU(cmd.get(), "HZB")
-            _hzb_gen->SetTexture(_hzb_kernel, "_DepthInput", rendering_data._camera_depth_target_handle);
-            u16 mip = Texture::MaxMipmapCount(w, h);
-            u16 first_dispatch_mip_num = std::min<u16>(4, mip);
-            {
-                _hzb_gen->SetInt("NumMipLevels", first_dispatch_mip_num);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_rt, ECubemapFace::kUnknown, 0);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(1u, mip - 1u));
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(2u, mip - 1u));
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(3u, mip - 1u));
-                auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, w, h, 1);
-                cmd->Dispatch(_hzb_gen.get(), _hzb_kernel, x, y);
-            }
-            if (u16 second_dispatch_mip_num = mip - first_dispatch_mip_num; second_dispatch_mip_num > 0)
-            {
-                _hzb_gen->SetInt("NumMipLevels", second_dispatch_mip_num);
-                _hzb_gen->SetTexture(_hzb_kernel, "_DepthInput", hzb_rt, ECubemapFace::kUnknown, 3);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_rt, ECubemapFace::kUnknown, 4);
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(5u, mip - 1u));
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip3", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(6u, mip - 1u));
-                _hzb_gen->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip4", hzb_rt, ECubemapFace::kUnknown, std::min<u16>(7u, mip - 1u));
-                //u16 base_w = w, base_h = h;
-                auto [base_w, base_h] = Texture::CalculateMipSize(w, h, 4);
-                auto [x, y, z] = _hzb_gen->CalculateDispatchNum(_hzb_kernel, base_w, base_h, 1);
-                cmd->Dispatch(_hzb_gen.get(), _hzb_kernel, x, y);
-            }
-        }
-        cmd->ReleaseTempRT(hzb_rt);
-        context->ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
-        Shader::SetGlobalTexture("_CameraHiZTexture", hzb_rt);
-        ComputeShader::SetGlobalTexture("_CameraHiZTexture", hzb_rt);
-    }
-    void HZBPass::BeginPass(GraphicsContext *context) {}
-    void HZBPass::EndPass(GraphicsContext *context) {}
 #pragma endregion
 
 #pragma region DepthOnlyPass
@@ -2111,17 +1508,17 @@ namespace Ailu::Render
         _event = ERenderPassEvent::kBeforeGbuffer;
     }
 
-    void DepthOnlyPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData & rendering_data)
+    void DepthOnlyPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext & rendering_data)
     {
         graph.AddPass(_name,RDG::PassDesc(),[&,this](RDG::RenderGraphBuilder &builder)
         {
             rendering_data._rg_handles._depth_target = builder.Write(rendering_data._rg_handles._depth_target,EResourceUsage::kDSV);
         },
-        [this](RDG::RenderGraph& graph, CommandBuffer *cmd, const RenderingData &data){
+        [this](RDG::RenderGraph& graph, CommandBuffer *cmd, const RenderPassContext &data){
             cmd->SetRenderTarget(nullptr,graph.Resolve<RenderTexture>(data._rg_handles._depth_target));
             cmd->ClearRenderTarget(kZFar, 0u);
             Vector<QueuedDrawItem> draw_items;
-            for (auto &it: *data._cull_results)
+            for (auto &it: *data._view._cull_results)
             {
                 auto &[queue, objs] = it;
                 for (auto &obj: objs)

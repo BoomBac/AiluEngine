@@ -17,7 +17,7 @@ namespace Ailu::Render
     }
 
     RDG::RGHandle ToneMappingPass::Record(RDG::RenderGraph &graph, RDG::RGHandle source,
-                                          const RenderingData &rendering_data,
+                                          const RenderPassContext &rendering_data,
                                           const ToneMappingSettings &settings, RDG::RGHandle exposure_ev,
                                           f32 scalar_exposure)
     {
@@ -37,7 +37,7 @@ namespace Ailu::Render
                 builder.Read(pre_exposure_ev, EResourceUsage::kReadSRV);
             (void) builder.Write(output);
         }, [this, source, output, exposure_ev, settings, scalar_exposure]
-           (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+           (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             cmd->SetRenderTarget(graph.GetTexture("ToneMappedColor"));
             _material->SetFloat("_Exposure", scalar_exposure);

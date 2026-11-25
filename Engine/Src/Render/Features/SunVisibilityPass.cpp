@@ -48,11 +48,11 @@ namespace Ailu::Render
         return state_it->second._sun_visibility.get();
     }
 
-    void SunVisibilityPass::Record(RDG::RenderGraph &graph, RenderingData &rendering_data)
+    void SunVisibilityPass::Record(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         const RDG::RGHandle depth = rendering_data._rg_handles._depth_tex;
         _output = {};
-        const Camera *camera = rendering_data._camera;
+        const Camera *camera = rendering_data._view._camera;
         if (!depth.IsValid() || camera == nullptr || _shader == nullptr ||
             _kernel == kInvalidComputeShaderKernelId)
             return;
@@ -94,7 +94,7 @@ namespace Ailu::Render
                 *output = builder.Write(visibility, EResourceUsage::kWriteUAV);
                 _output = *output;
             }, [this, depth, output, camera_id, frame_index, tan_half_fov_y, depth_tex_width, depth_tex_height]
-               (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+               (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 _shader->SetFloat(kTanHalfFovYPropertyId, tan_half_fov_y);
                 _shader->SetFloat(kDepthTexWidthPropertyId, depth_tex_width);

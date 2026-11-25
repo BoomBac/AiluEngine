@@ -22,6 +22,10 @@ namespace Ailu::Render
 {
     namespace
     {
+        // Shader loading and registry retirement can run on different threads. Keep membership and
+        // keyword traversal under the same lock so neither tree nodes nor borrowed Shader pointers retire during traversal.
+        std::mutex s_live_shader_mutex;
+
         u16 LegacyComputeTextureDepth(const Texture &texture)
         {
             if (texture.Dimension() != ETextureDimension::kTex3D) return static_cast<u16>(-1);
@@ -306,12 +310,21 @@ namespace Ailu::Render
             p._geom_src_file = _src_file_path;
         }
         _id = s_global_shader_unique_id++;
-        if (register_instance) s_all_shaders.insert(this);
+        if (register_instance)
+        {
+            std::lock_guard lock(s_live_shader_mutex);
+            s_all_shaders.insert(this);
+            _is_registered_instance = true;
+        }
     }
 
     Shader::~Shader()
     {
-        s_all_shaders.erase(this);
+        if (_is_registered_instance)
+        {
+            std::lock_guard lock(s_live_shader_mutex);
+            s_all_shaders.erase(this);
+        }
     }
 
     void Shader::Bind(RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash)
@@ -521,6 +534,7 @@ namespace Ailu::Render
 
     void Shader::EnableGlobalKeyword(const String &keyword)
     {
+        std::lock_guard lock(s_live_shader_mutex);
         for (auto s: s_all_shaders)
         {
             if (s)
@@ -547,6 +561,7 @@ namespace Ailu::Render
     }
     void Shader::DisableGlobalKeyword(const String &keyword)
     {
+        std::lock_guard lock(s_live_shader_mutex);
         for (auto s: s_all_shaders)
         {
             if (s)
@@ -1807,6 +1822,7 @@ namespace Ailu::Render
             }
         }
         Array<ComputeBindingSnapshotEntry, 32> captured{};
+        Array<GpuResource *, 32> captured_resources{};
         u16 captured_count = 0u;
         auto find_captured = [&](u16 slot) -> ComputeBindingSnapshotEntry *
         {
@@ -1838,6 +1854,7 @@ namespace Ailu::Render
             if (entry->_resource.IsValid() && entry->_priority > priority)
                 return;
             entry->_resource = resource->Handle();
+            captured_resources[entry - captured.data()] = resource;
             entry->_data_version = {};
             if (const auto *data_version = resource->CurrentBufferDataVersion())
                 entry->_data_version = *data_version;
@@ -1938,11 +1955,14 @@ namespace Ailu::Render
                                PipelineResource::kPriorityCmd, ComputeBindParams{}, command_binding._addi_info);
             }
         }
+        snapshot._is_ready = _variant_state[kernel_index][variant_hash] == EShaderVariantState::kReady;
         for (u16 i = 0u; i < captured_count; ++i)
+        {
             snapshot._entries[i] = captured[i];
+            snapshot._is_ready &= captured_resources[i]->IsReady();
+        }
         snapshot._entry_count = captured_count;
         snapshot._variant_hash = variant_hash;
-        snapshot._is_ready = _variant_state[kernel_index][variant_hash] == EShaderVariantState::kReady;
     }
 
 

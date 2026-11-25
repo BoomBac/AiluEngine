@@ -30,10 +30,13 @@ namespace Ailu::Render
     public:
         FrameResource();
         ~FrameResource() override;
+        // Called after the frame-slot fence wait; retires idle CPU/GPU cache owners safely.
+        void BeginFrame(u64 frame_index);
         void SetFrameSlot(u32 frame_slot) { _frame_slot = frame_slot; }
         ConstantBuffer * GetMatCB(u32 index);
         ConstantBuffer * GetCameraCB(u64 hash);
         ConstantBuffer * GetSceneCB(u64 hash);
+        ConstantBuffer *GetViewSceneCB(u64 scene_hash, u64 view_hash);
         GPUBuffer *GetScenePrimitiveBuffer(u64 hash);
         GPUBuffer *GetAreaLightBuffer(u64 scene_hash, u64 view_hash, u32 count);
         GPUBuffer *GetScenePrimitiveGIDataBuffer(u64 hash);
@@ -45,18 +48,10 @@ namespace Ailu::Render
         GPUBuffer *GetPrimitiveIndexBuffer() const { return _primitive_index_buffer.get(); }
         static FrameResource *Active() { return s_active; }
         static void SetActive(FrameResource *frame_resource) { s_active = frame_resource; }
-        GPUBuffer *GetMaterialBuffer() {return _material_buffer ? _material_buffer.get() : nullptr; };
+        GPUBuffer *GetMaterialBuffer(u64 scene_hash);
     private:
         Vector<ConstantBuffer *> _mat_cbs;
-        Vector<ConstantBuffer *> _camera_cbs;
-        Vector<ConstantBuffer *> _scene_cbs;
         Vector<Ref<ConstantBuffer>> _mat_cb_refs;
-        Vector<Ref<ConstantBuffer>> _camera_cb_refs;
-        Vector<Ref<ConstantBuffer>> _scene_cb_refs;
-        Vector<Ref<GPUBuffer>> _scene_primitive_buffers;
-        Vector<Ref<GPUBuffer>> _scene_primitive_gi_buffers;
-        Vector<Ref<GPUBuffer>> _static_diffuse_probe_group_buffers;
-        Vector<Ref<GPUBuffer>> _static_diffuse_probe_data_buffers;
         Vector<u32> _primitive_indices;
         Ref<GPUBuffer> _primitive_index_buffer;
         struct AreaLightBuffer
@@ -64,14 +59,31 @@ namespace Ailu::Render
             Ref<GPUBuffer> _buffer;
             u32 _capacity = 0u;
         };
-        Map<u64, Map<u64, AreaLightBuffer>> _area_light_buffers;
-        Ref<GPUBuffer> _material_buffer;//for ray tracing material data
-        Map<u64,u64> _camera_cb_lut;
-        Map<u64,u64> _scene_cb_lut;
-        Map<u64, u64> _scene_primitive_buffer_lut;
-        Map<u64, u64> _scene_primitive_gi_buffer_lut;
-        Map<u64, u64> _static_diffuse_probe_group_buffer_lut;
-        Map<u64, u64> _static_diffuse_probe_data_buffer_lut;
+        struct ConstantBufferEntry
+        {
+            Ref<ConstantBuffer> _buffer;
+            u64 _last_used_frame = 0u;
+        };
+        struct SceneBuffers
+        {
+            Ref<GPUBuffer> _materials;
+            Ref<GPUBuffer> _primitives;
+            Ref<GPUBuffer> _primitive_gi;
+            Ref<GPUBuffer> _probe_groups;
+            Ref<GPUBuffer> _probe_data;
+            u64 _last_used_frame = 0u;
+        };
+        struct ViewBuffers
+        {
+            Ref<ConstantBuffer> _scene_cbuf;
+            AreaLightBuffer _area_lights;
+            u64 _last_used_frame = 0u;
+        };
+        Map<u64, ConstantBufferEntry> _camera_cbs;
+        Map<u64, ConstantBufferEntry> _scene_cbs;
+        Map<u64, SceneBuffers> _scene_buffers;
+        Map<u64, Map<u64, ViewBuffers>> _view_buffers;
+        u64 _frame_index = 0u;
         u32 _frame_slot = 0u;
         inline static FrameResource *s_active = nullptr;
     };

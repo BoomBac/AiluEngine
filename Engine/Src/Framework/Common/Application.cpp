@@ -579,6 +579,22 @@ namespace Ailu
         _render_finished = false;
     }
 
+    void Application::WaitForPendingRenderFrame()
+    {
+        auto *pipeline = Render::RenderPipeline::Instance();
+        if (_is_multi_thread_rendering.load() && pipeline != nullptr && pipeline->NeedWaitForRenderThread() && GetFrameCount() > 0u)
+        {
+            WaitForRender();
+            pipeline->SetRenderThreadFramePending(false);
+        }
+    }
+
+    void Application::CleanupSubmittedRenderFrame()
+    {
+        if (auto *pipeline = Render::RenderPipeline::Instance())
+            pipeline->FrameCleanup();
+    }
+
     void Application::WaitForMain()
     {
         std::unique_lock<std::mutex> lock(_mutex);

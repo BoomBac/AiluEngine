@@ -78,7 +78,7 @@ namespace Ailu
             UI::ScrollView *_thumbnail_scroll = nullptr;
             UI::VerticalBox *_thumbnail_content = nullptr;
             u64 _observed_execution_id = 0u;
-            u64 _selected_camera_runtime_id = 0u;
+            u64 _selected_view_id = 0u;
             String _selected_resource_name;
             String _pinned_resource_name;
             bool _has_selected_access = false;
@@ -97,7 +97,7 @@ namespace Ailu
             bool _thumbnails_active = false;
             bool _all_thumbnails_realtime = false;
             bool _capture_all_pending = false;
-            Vector<u64> _source_camera_ids;
+            Vector<u64> _source_view_ids;
             Vector<String> _source_labels;
             HashMap<String, UI::Image *> _thumbnail_images;
             HashMap<String, UI::Text *> _thumbnail_labels;

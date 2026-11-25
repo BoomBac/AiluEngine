@@ -45,6 +45,7 @@ namespace Ailu
             f32 _prev_far = 0.0f;
             u64 _local_lighting_signature = 0u;
             bool _is_cur_a = true;
+            u64 _last_used_frame = 0u;
             bool _valid = false;
             bool _temporal_was_enabled = false;
         };
@@ -56,7 +57,9 @@ namespace Ailu
         public:
             VolumetricFog();
             ~VolumetricFog();
-            void AddRenderPasses(Renderer& renderer, const RenderingData& rendering_data) override;
+            bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+            void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                 const ResolvedRenderViewConfig &view_config) override;
             Texture3D* GetVolumetricLightTexture() const { return _debug_light_texture; }
             u32 GetLocalFogVolumeCount() const { return _local_fog_volume_count; }
             u32 GetLocalLightCount() const;
@@ -115,7 +118,7 @@ namespace Ailu
             APROPERTY(Range(16,256))
             u32 _z_slice_count = 192u;
         private:
-            void UpdateLocalFogVolumes(const RenderingData &rendering_data);
+            void UpdateLocalFogVolumes(const RenderPassContext &rendering_data);
             Ref<GPUBuffer> _local_fog_buffer;
             bool _local_fog_overflow = false;
             Vector<LocalFogVolumeData> _previous_local_fog_volumes;
@@ -133,7 +136,6 @@ namespace Ailu
             Ref<Texture3D> _scratch_light_a;
             Ref<Texture3D> _scratch_light_b;
             Map<u64, VolumetricFogHistory> _histories;
-            u64 _last_camera_hash = 0u;
             Texture3D *_debug_light_texture = nullptr;
             bool _scratch_is_cur_a = true;
             AssetRef<ComputeShader> _volumetric_fog_cs;
@@ -147,9 +149,7 @@ namespace Ailu
         public:
             VolumetricFogPass();
             ~VolumetricFogPass();
-            void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data) final;
-            void BeginPass(GraphicsContext* context) final;
-            void EndPass(GraphicsContext* context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) final;
         public:
             bool _debug_voxel_pos = false;
             bool _debug_extinction = false;
@@ -189,7 +189,7 @@ namespace Ailu
         {
         public:
             VolumetricFogCompositePass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) override;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) override;
             f32 _fog_distance = 50.0f;
 
         private:

@@ -168,13 +168,13 @@ namespace Ailu::Render
         _instance_data.reserve(new_capacity);
         _instance_capacity = new_capacity;
 
-        // Allocate instance buffer
+        // Draw packets capture resource readiness during recording, so the new buffer must be ready in this frame.
         BufferDesc desc;
         desc._element_num = new_capacity;
         desc._element_size = sizeof(SpriteInstanceData);
         desc._size = new_capacity * sizeof(SpriteInstanceData);
         desc._target = EGPUBufferTarget::kStructured;
-        _instance_buffer = GPUBuffer::Create(desc, "SpriteInstanceBuffer");
+        _instance_buffer = GPUBuffer::CreateSync(desc, "SpriteInstanceBuffer");
     }
 
     void SpriteBatcher::BuildInstanceData(const Vector<SpriteRenderData> &render_data)

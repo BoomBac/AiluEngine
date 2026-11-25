@@ -208,7 +208,7 @@ namespace Ailu::Tests
                     imported = builder.Write(imported, EResourceUsage::kWriteRTV);
                     imported_backbuffer = builder.Write(imported_backbuffer, EResourceUsage::kWriteRTV);
                 },
-                [=](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderingData &)
+                [=](RDG::RenderGraph &pass_graph, CommandBuffer *command, const RenderPassContext &)
                 {
                     for (const auto handle : {transient, imported, imported_backbuffer})
                     {
@@ -221,9 +221,9 @@ namespace Ailu::Tests
                     command->RequireState(pass_graph.Resolve<RenderTexture>(imported_backbuffer), EResourceState::kPresent);
                 });
             require(graph.Compile() && graph.GetCompileStats()._compiled_pass_count == 1, "Integration graph compile/pass count failed");
-            RenderingData data{};
-            data._width = viewport_width;
-            data._height = viewport_height;
+            RenderPassContext data{};
+            data._view._width = viewport_width;
+            data._view._height = viewport_height;
             graph.Execute(context, data);
             context.EndFrame();
             const auto submitted = context.GetFenceValueCPU();

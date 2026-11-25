@@ -165,7 +165,7 @@ int wmain(int argc, wchar_t **argv)
                             }
                         },
                         [source, albedo, normal, raw_executed](RDG::RenderGraph &, CommandBuffer *cmd,
-                                                             const RenderingData &)
+                                                             const RenderPassContext &)
                         {
                             cmd->SetRenderTarget(source.get());
                             cmd->ClearRenderTarget(Color(2.0f, 0.5f, 0.25f, 0.37f));
@@ -208,7 +208,7 @@ int wmain(int argc, wchar_t **argv)
                             builder.Read(selected, EResourceUsage::kCopySrc);
                             (void) builder.Write(target, EResourceUsage::kCopyDst);
                         },
-                        [selected, target](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+                        [selected, target](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
                         {
                             auto *src = pass_graph.Resolve<Texture>(selected);
                             auto *dst = pass_graph.Resolve<Texture>(target);
@@ -225,9 +225,9 @@ int wmain(int argc, wchar_t **argv)
                     failed = true;
                     break;
                 }
-                RenderingData data;
-                data._width = width;
-                data._height = height;
+                RenderPassContext data;
+                data._view._width = width;
+                data._view._height = height;
                 graph.Execute(*g_pGfxContext, data);
                 graph.EndFrame();
                 ++spp;

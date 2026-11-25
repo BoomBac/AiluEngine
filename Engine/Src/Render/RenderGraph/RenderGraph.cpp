@@ -918,19 +918,24 @@ namespace Ailu
             return true;
         }
 
-        void RenderGraph::Execute(GraphicsContext& context, const RenderingData &data)
+        bool RenderGraph::Execute(GraphicsContext& context, const RenderPassContext &data)
         {
             const auto make_debug_snapshot = [this, &context, &data]()
             {
                 RenderGraphDebugSnapshot snapshot;
                 snapshot._frame_index = context.GetFrameCount();
-                snapshot._camera_runtime_id = data._camera != nullptr ? data._camera->RuntimeId() : 0u;
-                snapshot._camera_name = data._camera != nullptr ? data._camera->Name() : String("Unknown camera");
-                if (data._camera != nullptr)
+                snapshot._source_camera_id = data._view._source_camera_id;
+                snapshot._request_sequence = data._view._request_sequence;
+                snapshot._scene_identity = data._view._scene_identity;
+                snapshot._array_slice = data._view._array_slice;
+                snapshot._camera_runtime_id = data._view._camera != nullptr ? data._view._camera->RuntimeId() : 0u;
+                snapshot._view_id = data._view._view_id != 0u ? data._view._view_id : snapshot._camera_runtime_id;
+                snapshot._camera_name = data._view._camera != nullptr ? data._view._camera->Name() : String("Unknown camera");
+                if (data._view._camera != nullptr)
                 {
-                    snapshot._camera_near = data._camera->Near();
-                    snapshot._camera_far = data._camera->Far();
-                    snapshot._camera_is_perspective = data._camera->Type() == ECameraType::kPerspective;
+                    snapshot._camera_near = data._view._camera->Near();
+                    snapshot._camera_far = data._view._camera->Far();
+                    snapshot._camera_is_perspective = data._view._camera->Type() == ECameraType::kPerspective;
                     snapshot._depth_linearization_available = std::isfinite(snapshot._camera_near) &&
                         std::isfinite(snapshot._camera_far) && snapshot._camera_near > 0.0f &&
                         snapshot._camera_far > snapshot._camera_near;
@@ -948,7 +953,7 @@ namespace Ailu
                 const auto current = std::find_if(_debug_snapshots.begin(), _debug_snapshots.end(),
                     [&snapshot](const auto &entry)
                     {
-                        return entry._camera_runtime_id == snapshot._camera_runtime_id;
+                        return entry._view_id == snapshot._view_id;
                     });
                 if (current == _debug_snapshots.end())
                     _debug_snapshots.emplace_back(std::move(snapshot));
@@ -961,14 +966,14 @@ namespace Ailu
                 auto snapshot = make_debug_snapshot();
                 snapshot._execution_status = "RenderGraph compilation failed";
                 publish_debug_snapshot(std::move(snapshot));
-                return;
+                return false;
             }
             if (!PrepareResources())
             {
                 auto snapshot = make_debug_snapshot();
                 snapshot._execution_status = "RenderGraph resource preparation failed";
                 publish_debug_snapshot(std::move(snapshot));
-                return;
+                return false;
             }
 
             RenderGraphDebugSnapshot debug_snapshot = make_debug_snapshot();
@@ -1090,6 +1095,7 @@ namespace Ailu
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - record_start).count());
             if (record_stats.CpuRenderRecordingFrameCount < 0xFFFFu)
                 ++record_stats.CpuRenderRecordingFrameCount;
+            return true;
         }
 
         Vector<RenderGraphDebugSnapshot> RenderGraph::GetDebugSnapshots() const
@@ -1179,7 +1185,7 @@ namespace Ailu
                     preview_output_handle = builder.Write(preview_target_handle, EResourceUsage::kWriteRTV);
                 },
                 [source_handle, preview_target_handle, blit_material, request_is_current, source_view_index, blit_pass_index]
-                (RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+                (RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
                 {
                     if (!request_is_current())
                         return;

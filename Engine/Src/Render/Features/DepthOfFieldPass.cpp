@@ -75,7 +75,7 @@ namespace Ailu::Render
                 }
                 (void) builder.Write(output);
             }, [=, this, near_clip = camera.Near(), far_clip = camera.Far()]
-               (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+               (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
                 Material *material = _materials[i].get();
                 cmd->SetRenderTarget(output);

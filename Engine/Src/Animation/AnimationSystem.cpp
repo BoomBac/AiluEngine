@@ -45,7 +45,7 @@ namespace Ailu::ECS
             _skinning_system->PrepareVisibleSkinning(cull_results);
     }
 
-    void AnimationSystem::RecordSkinningRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderingData &data)
+    void AnimationSystem::RecordSkinningRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderPassContext &data)
     {
         if (_skinning_system != nullptr)
             _skinning_system->RecordRenderGraph(graph, data);

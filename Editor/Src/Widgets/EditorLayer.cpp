@@ -63,7 +63,6 @@
 #include "Common/Undo.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Events/KeyEvent.h"
-#include "Render/CommonRenderPipeline.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
@@ -2775,9 +2774,9 @@ namespace Ailu
                     auto *renderer = Render::RenderPipeline::Get().GetRenderer();
                     for (auto *feature: renderer->GetFeatures())
                     {
-                        bool active = renderer->IsFeatureRequested(*feature);
-                        if (ImGui::Checkbox(feature->Name().c_str(), &active))
-                            feature->SetActive(active);
+                        bool requested = renderer->IsFeatureRequested(*feature);
+                        if (ImGui::Checkbox(feature->Name().c_str(), &requested))
+                            feature->SetActive(requested);
                         if (ImGui::BeginPopupContextItem())
                         {
                             if (ImGui::MenuItem("Use Pipeline Default"))
@@ -2786,6 +2785,7 @@ namespace Ailu
                         }
                         auto *cur_type = feature->GetType();
                         ImGui::Text("Type: %s", cur_type->Name().c_str());
+                        ImGui::Text("Scheduled in last view: %s", renderer->IsFeatureScheduled(*feature) ? "Yes" : "No");
                         if (auto *ray_trace = dynamic_cast<Render::RayTraceGI *>(feature))
                         {
                             const auto diagnostics = ray_trace->DenoiserDiagnostics();
@@ -2900,7 +2900,7 @@ namespace Ailu
                     raytracing.store(raytracing_enabled);
                 if (ImGui::Button("Capture RDG"))
                 {
-                    RenderPipeline::Get().GetRenderer()->GetRenderGraph()._is_debug = true;
+                    RenderPipeline::Get().GetRenderer()->SetRenderGraphDebugEnabled(true);
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Capture PIX"))

@@ -15,8 +15,7 @@ namespace Ailu::Render
         ~EnvironmentSystem() = default;
 
         void Update(const SceneManagement::Scene &scene);
-        void RecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data);
-        void Execute(GraphicsContext *context, RenderingData &rendering_data);
+        void RecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data);
 
         const EnvironmentRuntimeData &Runtime() const { return _runtime; }
 

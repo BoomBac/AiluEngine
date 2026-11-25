@@ -20,18 +20,21 @@ namespace Ailu::Render
 
         using RenderEvent = std::function<void>();
         RenderPipeline();
-        virtual ~RenderPipeline() = default;
-        void Initialize();
-        void Destory();
+        virtual ~RenderPipeline();
         void Render();
+        // Collect on the main thread during Scene update; execute after this frame's resource slot is established.
+        u64 SubmitCapture(const Scene &scene, const Camera &camera, const RenderRequest &settings,
+                          CaptureGraphCompletion completion = {}, std::function<bool()> is_current = {}, std::function<void(bool)> on_recorded = {});
         // Configure before rendering starts; Editor keeps texture presentation by default.
         void SetWindowPresentation(bool enabled) { _present_to_window = enabled; }
         bool IsPresentingToWindow() const { return _present_to_window; }
         void RequestWindowCapture(u64 session_id) { _window_capture_session.store(session_id); }
+        bool AddOutputPass(const Ref<RenderPass> &pass);
+        bool RemoveOutputPass(const RenderPass *pass);
         virtual void Setup();
         void SetPreviewCamera(Camera *camera, RenderTexture *target);
         bool HasPreviewCamera() const { return _preview_camera != nullptr && _preview_target != nullptr; }
-        Renderer *GetRenderer(u16 index = 0) { return index < _renderers.size() ? _renderers[index].get() : nullptr; };
+        Renderer *GetRenderer() { return _renderer.get(); }
         RenderTexture *GetTarget(u16 index = 0);
         // LDR sRGB surface that receives the final scene image plus game HUD widgets. Both the editor
         // GameView and the packaged Player consume this surface so layering and color encoding match.
@@ -40,15 +43,13 @@ namespace Ailu::Render
         // The image a view should display: HUD-composited when game UI is active, otherwise camera 0.
         RenderTexture *GetGameViewTarget();
         void FrameCleanup();
-        FrameResource *CurFrameResource() { return _cur_frame_res; }
         bool NeedWaitForRenderThread() const { return _is_need_wait_for_render_thread.load(); }
         void SetRenderThreadFramePending(bool is_pending) { _is_need_wait_for_render_thread.store(is_pending); }
-    public:
-        std::atomic<bool> _is_need_wait_for_render_thread = true;
     private:
-        void RenderSingleCamera(const Camera &cam, Renderer &renderer, const Scene &scene);
-    protected:
-        virtual void BeforeReslove() {};
+        std::atomic<bool> _is_need_wait_for_render_thread = true;
+        void Initialize();
+        RenderTexture *RenderCameraViews(const Camera &camera, const Scene &scene, const RenderRequest &settings,
+                                        u64 sequence, const CaptureGraphCompletion &completion = {});
     protected:
         inline static RenderPipeline *s_instance;
         Array<FrameResource, RenderConstants::kFrameCount + 1> _frame_res;
@@ -58,10 +59,19 @@ namespace Ailu::Render
         u32 _preview_scene_id = 0u;
         u64 _preview_edit_revision = 0u;
         bool _is_preview_dirty = true;
-        Vector<Scope<Renderer>> _renderers;
+        Scope<Renderer> _renderer;
+        Vector<CaptureJob> _capture_jobs;
+        u64 _next_request_sequence = 0u;
+        Vector<Ref<RenderPass>> _output_passes;
+        Scope<RDG::RenderGraph> _output_graph;
         Vector<RenderTexture *> _targets;
         Ref<RenderTexture> _game_view_output;
-        Vector<Ref<RenderTexture>> _game_view_output_cache;
+        struct OutputCacheEntry
+        {
+            Ref<RenderTexture> _texture;
+            u64 _last_used_frame = 0u;
+        };
+        Vector<OutputCacheEntry> _game_view_output_cache;
         bool _present_to_window = false;
         std::atomic<u64> _window_capture_session = 0u;
         FrameResource *_cur_frame_res;

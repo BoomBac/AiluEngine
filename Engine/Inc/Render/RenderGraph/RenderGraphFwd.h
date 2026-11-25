@@ -18,6 +18,7 @@ namespace Ailu::Render::RDG
     };
 
     struct RenderGraphDebugSnapshot;
+    struct RenderGraphCompileStats;
 
     enum class EPassType : u8
     {

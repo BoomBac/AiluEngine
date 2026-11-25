@@ -28,7 +28,8 @@ public:
         renderer.AddFeature(_cloud.get());
     }
 
-    void AddRenderPasses(Renderer &renderer, const RenderingData &) override { renderer.EnqueuePass(this); }
+    bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
+    void AddRenderPasses(Renderer &renderer, const RenderPassContext &, const ResolvedRenderViewConfig &) override { renderer.EnqueuePass(this); }
 
     void Prepare(u32 sample)
     {
@@ -66,7 +67,7 @@ public:
         }
     }
 
-    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &data) override
+    void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &data) override
     {
         if (_sample >= kSampleCount) return;
         graph._is_debug = true;
@@ -81,7 +82,7 @@ public:
             builder.Read(motion);
             if (reactive.IsValid()) builder.Read(reactive);
         }, [this, current, resolved, motion, reactive]
-           (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderingData &)
+           (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             Capture(*cmd, pass_graph.Resolve<Texture>(current), "current");
             Capture(*cmd, pass_graph.Resolve<Texture>(resolved), "resolved");

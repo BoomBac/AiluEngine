@@ -19,10 +19,7 @@ namespace Ailu
         public:
             ForwardPass();
             ~ForwardPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             Ref<Material> shader_state_mat;
@@ -40,10 +37,7 @@ namespace Ailu
         public:
             CopyColorPass();
             ~CopyColorPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             Material *_p_blit_mat;
@@ -57,10 +51,7 @@ namespace Ailu
         public:
             CopyDepthPass();
             ~CopyDepthPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             Material *_p_blit_mat;
@@ -72,10 +63,7 @@ namespace Ailu
         {
         public:
             explicit ShadowCastPass(ShadowSystem *shadow_system);
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             ShadowSystem *_shadow_system = nullptr;
@@ -86,10 +74,7 @@ namespace Ailu
         public:
             CubeMapGenPass(Texture *src_tex, u16 size = 512u);
             CubeMapGenPass(Material *source_material, u16 size = 512u);
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data);
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data);
             Ref<RenderTexture> _src_cubemap;
             Ref<RenderTexture> _prefilter_cubemap;
             Ref<RenderTexture> _radiance_map;
@@ -100,10 +85,7 @@ namespace Ailu
             u16 ResolveSourcePassIndex() const;
             bool _is_src_cubemap = false;
             bool _is_procedural_source = false;
-            Texture *_input_src = nullptr;
-            RDG::RGHandle _src_map_handle;
-            RDG::RGHandle _radiance_handle;
-            RDG::RGHandle _env_handle;
+            Ref<Texture> _source_texture;
             Ref<Mesh> _cube_mesh;
             Ref<ConstantBuffer> _per_camera_cb[6];
             Ref<ConstantBuffer> _per_obj_cb;
@@ -124,10 +106,7 @@ namespace Ailu
         {
         public:
             DeferredGeometryPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data);
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data);
 
         private:
 
@@ -137,10 +116,7 @@ namespace Ailu
         {
         public:
             DeferredLightingPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
             Ref<Material> _p_lighting_material;
 
         private:
@@ -155,11 +131,8 @@ namespace Ailu
         {
         public:
             SkyPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
             void Setup(bool clear_first) { _is_clear = clear_first; }
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
 
         private:
             Ref<Material> _p_skybox_material;
@@ -173,10 +146,7 @@ namespace Ailu
         {
         public:
             GizmoPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
         };
 
         class WireFramePass : public RenderPass
@@ -184,10 +154,7 @@ namespace Ailu
         public:
             WireFramePass();
             ~WireFramePass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             Ref<Shader> _wireframe_shader;
@@ -201,10 +168,7 @@ namespace Ailu
         public:
             GUIPass();
             ~GUIPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
         private:
             AssetRef<Shader> _ui_default_shader;
@@ -220,10 +184,7 @@ namespace Ailu
             MotionVectorPass();
             ~MotionVectorPass();
             void SetDebugViewActive(bool active) { _is_debug_view_active = active; }
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
         private:
             Ref<Material> _motion_vector_mat;
             Ref<Material> _motion_vector_debug_mat;
@@ -235,10 +196,7 @@ namespace Ailu
         public:
             HZBPass();
             ~HZBPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-            void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-            void BeginPass(GraphicsContext *context) final;
-            void EndPass(GraphicsContext *context) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
         private:
             AssetRef<ComputeShader> _hzb_gen;
             ComputeShaderKernelId _hzb_kernel = kInvalidComputeShaderKernelId;
@@ -248,7 +206,7 @@ namespace Ailu
         {
         public:
             DepthOnlyPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
         };
     }
 }

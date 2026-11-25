@@ -217,6 +217,8 @@ namespace Ailu
         void PushOverLayer(Layer *layer);
 
         void WaitForRender();
+        void WaitForPendingRenderFrame();
+        void CleanupSubmittedRenderFrame();
         void WaitForMain();
         void NotifyMain();
         void NotifyRender();

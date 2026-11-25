@@ -13,7 +13,7 @@
 
 namespace Ailu::Render
 {
-    struct RenderingData;
+    struct RenderPassContext;
     class Material;
 }
 
@@ -101,7 +101,7 @@ namespace Ailu::Render::RDG
     };
 
     using SetupFunction = std::function<void(RenderGraphBuilder &builder)>;
-    using ExecuteFunction = std::function<void(RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)>;
+    using ExecuteFunction = std::function<void(RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)>;
 
     struct CompiledResourceUsage
     {
@@ -165,6 +165,11 @@ namespace Ailu::Render::RDG
     {
         u64 _frame_index = 0u;
         u64 _camera_runtime_id = 0u;
+        u64 _source_camera_id = 0u;
+        u64 _request_sequence = 0u;
+        u64 _scene_identity = 0u;
+        u32 _array_slice = 0u;
+        u64 _view_id = 0u;
         String _camera_name;
         String _execution_status = "Executed";
         f32 _camera_near = 0.0f;
@@ -212,7 +217,7 @@ namespace Ailu::Render::RDG
         {
             _callback = std::move(callback);
         }
-        void Execute(RenderGraph &graph, CommandBuffer *cmd, const RenderingData &data)
+        void Execute(RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
             if (_callback)
             {
@@ -277,7 +282,8 @@ namespace Ailu::Render::RDG
         void EndFrame();
 
         // 执行RenderGraph
-        void Execute(GraphicsContext &context, const RenderingData &data);
+        // True means all CPU commands were queued; GPU completion is separately fence/readback driven.
+        bool Execute(GraphicsContext &context, const RenderPassContext &data);
 
         // Returns a value snapshot published during Execute; callers never traverse the live graph.
         Vector<RenderGraphDebugSnapshot> GetDebugSnapshots() const;

@@ -576,9 +576,14 @@ return HUDController
         summary._p95_frame_ms = frame_ms[p95_idx];
         return summary;
     }
-    int RunChildStage(const wchar_t *exe_path, const wchar_t *mode_flag, const fs::path &artifact_root)
+    int RunChildStage(const wchar_t *exe_path, const wchar_t *mode_flag, const fs::path &artifact_root, bool no_image_capture,
+                      bool preserve_editor_fixture)
     {
         WString cmd = L"\"" + WString(exe_path) + L"\" " + mode_flag + L" \"" + artifact_root.wstring() + L"\"";
+        if (no_image_capture)
+            cmd += L" --no-image-capture";
+        if (preserve_editor_fixture && WString(mode_flag) == L"--package")
+            cmd += L" --preserve-editor-fixture";
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
@@ -597,14 +602,26 @@ int wmain(int argc, wchar_t **argv)
 {
     WString mode = L"--all";
     fs::path artifact_root;
-    if (argc >= 3 && (WString(argv[1]) == L"--package" || WString(argv[1]) == L"--verify"))
+    bool no_image_capture = false;
+    bool preserve_editor_fixture = false;
+    Vector<WString> arguments;
+    for (int index = 1; index < argc; ++index)
     {
-        mode = argv[1];
-        artifact_root = fs::absolute(fs::path(argv[2]));
+        if (WString(argv[index]) == L"--no-image-capture")
+            no_image_capture = true;
+        else if (WString(argv[index]) == L"--preserve-editor-fixture")
+            preserve_editor_fixture = true;
+        else
+            arguments.emplace_back(argv[index]);
     }
-    else if (argc >= 2)
+    if (arguments.size() >= 2u && (arguments[0] == L"--package" || arguments[0] == L"--verify"))
     {
-        artifact_root = fs::absolute(fs::path(argv[1]));
+        mode = arguments[0];
+        artifact_root = fs::absolute(fs::path(arguments[1]));
+    }
+    else if (!arguments.empty())
+    {
+        artifact_root = fs::absolute(fs::path(arguments[0]));
     }
     else
     {
@@ -614,10 +631,10 @@ int wmain(int argc, wchar_t **argv)
 
     if (mode == L"--all")
     {
-        const int pkg_res = RunChildStage(argv[0], L"--package", artifact_root);
+        const int pkg_res = RunChildStage(argv[0], L"--package", artifact_root, no_image_capture, preserve_editor_fixture);
         if (pkg_res != 0)
             return pkg_res;
-        return RunChildStage(argv[0], L"--verify", artifact_root);
+        return RunChildStage(argv[0], L"--verify", artifact_root, no_image_capture, false);
     }
 
     const fs::path source_project = artifact_root / "SourceProject";
@@ -653,6 +670,8 @@ int wmain(int argc, wchar_t **argv)
     std::cerr << std::unitbuf;
     LogMgr::Init();
     LogMgr::Get().AddAppender(new ConsoleAppender);
+    if (no_image_capture)
+        Trace(trace_path, "image capture disabled by --no-image-capture; non-image checks remain enabled");
 
     if (mode == L"--package")
     {
@@ -737,6 +756,21 @@ int wmain(int argc, wchar_t **argv)
             Require(fs::exists(cooked_data_dir / "Project/Scripts/HUDController.lua"),
                     "HUDController.lua sidecar is staged");
 
+            if (preserve_editor_fixture)
+            {
+                const fs::path editor_fixture = artifact_root / "EditorSourceFixture";
+                fs::create_directories(editor_fixture);
+                for (const auto *directory : {"Assets", "Config"})
+                    fs::copy(source_project / directory, editor_fixture / directory, fs::copy_options::recursive);
+                fs::copy_file(source_project / "GameUIM4.ailuproject", editor_fixture / "GameUIM4.ailuproject");
+                const fs::path asset_database = source_project / "Library/AssetDatabase.json";
+                if (fs::exists(asset_database))
+                {
+                    fs::create_directories(editor_fixture / "Library");
+                    fs::copy_file(asset_database, editor_fixture / "Library/AssetDatabase.json");
+                }
+                Trace(trace_path, "preserved source fixture in EditorSourceFixture for separate Editor image validation");
+            }
             // 3. Delete SourceProject/Assets completely before booting packaged runtime!
             fs::remove_all(source_project / "Assets");
             Require(!fs::exists(source_project / "Assets"), "source Assets directory deleted before packaged run");
@@ -846,9 +880,14 @@ int wmain(int argc, wchar_t **argv)
         Require(service->GetText(hud_handle, ammo_text._element, text) && text == "41 / 120", "Fire click updates AmmoText");
 
         app.StepFrame(1.0f / 60.0f);
-        Require(CaptureAndVerifyNonBlankPng(pipeline->GetGameViewOutput(), capture_dir, "cooked_hud_1280x720"),
-                "cooked GameViewOutput captured to PNG");
-        Trace(trace_path, "after cooked HUD interaction & PNG capture");
+        if (no_image_capture)
+            Trace(trace_path, "after cooked HUD interaction; PNG capture skipped by --no-image-capture");
+        else
+        {
+            Require(CaptureAndVerifyNonBlankPng(pipeline->GetGameViewOutput(), capture_dir, "cooked_hud_1280x720"),
+                    "cooked GameViewOutput captured to PNG");
+            Trace(trace_path, "after cooked HUD interaction & PNG capture");
+        }
 
         // Open PauseMenu, verify blocking gameplay ticks stop, Tab/Enter triggers ExitButton.
         const i32 ticks_before_pause = script->GetGlobalInt("reg_hud_gameplay_ticks", 0);

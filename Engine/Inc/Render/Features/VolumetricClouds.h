@@ -7,6 +7,7 @@
 #include "Assets/AssetRef.h"
 #include "../Texture.h"
 #include "RenderFeature.h"
+#include "Framework/Core/Containers/Map.h"
 #include "generated/VolumetricClouds.gen.h"
 namespace Ailu::Render
 {
@@ -27,19 +28,16 @@ namespace Ailu::Render
     class VolumetricCloudsPass : public RenderPass
     {
     public:
-        VolumetricCloudsPass();
+        explicit VolumetricCloudsPass(const VolumetricCloudsPass *shared_resources = nullptr);
         ~VolumetricCloudsPass();
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
-        void Execute(GraphicsContext *context, RenderingData &rendering_data) final;
-        void BeginPass(GraphicsContext *context) final;
-        void EndPass(GraphicsContext *context) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
         void Setup(f32 speed);
 
     public:
-        CloudsShaderParams _params;
+        CloudsShaderParams _params{};
 
     private:
-        void EnsureRenderTargets(const RenderingData &rendering_data);
+        void EnsureRenderTargets(const RenderPassContext &rendering_data);
         void UpdateShaderParams();
 
     private:
@@ -62,7 +60,6 @@ namespace Ailu::Render
         bool _history_valid = false;
         bool _history_write_executed = false;
         bool _reprojection_executed = false;
-        bool _rg_commit_done = false;
         u64 _history_camera_hash = 0u;
         u64 _last_render_frame = 0u;
         Vector2f _previous_uv_jitter = Vector2f::kZero;
@@ -97,7 +94,10 @@ namespace Ailu::Render
     public:
         VolumetricClouds();
         ~VolumetricClouds();
-        void AddRenderPasses(Renderer &renderer, const RenderingData & rendering_data) override;
+        u64 GetViewStateCount() const { return static_cast<u64>(_view_passes.size()); }
+        bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+        void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                             const ResolvedRenderViewConfig &view_config) override;
         APROPERTY(Category = "Base")
         bool _is_tile_render = true;
         APROPERTY(Category = "Base")
@@ -121,7 +121,13 @@ namespace Ailu::Render
         APROPERTY(Category = "Base"; Range(0.0f, 1.0f))
         f32 _threshold = 0.0f;
     private:
-        VolumetricCloudsPass _pass;
+        struct ViewPassEntry
+        {
+            Scope<VolumetricCloudsPass> _pass;
+            u64 _last_used_frame = 0u;
+        };
+        VolumetricCloudsPass _shared_resources;
+        HashMap<u64, ViewPassEntry> _view_passes;
     };
 }// namespace Ailu
 

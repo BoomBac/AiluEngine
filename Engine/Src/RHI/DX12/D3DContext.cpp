@@ -765,7 +765,7 @@ namespace Ailu::RHI::DX12
             Render::ShaderArtifactCache::Get().LogStats();
         }
         GraphicsPipelineStateMgr::Get().ProcessPendingShaderCompiles();
-        if (auto *pipeline = Render::RenderPipeline::Instance()) pipeline->FrameCleanup();
+        Application::Get().CleanupSubmittedRenderFrame();
         if (Application::Get().IsBatchMode())
         {
             const auto &stats = Render::RenderingStates::RenderData();
@@ -1396,13 +1396,7 @@ namespace Ailu::RHI::DX12
     {
         AL_ASSERT(Application::IsMainThread());
         // 资产预览/初始化使用即时录制，也可能带有尚未发布的临时 RT。
-        auto *pipeline = RenderPipeline::Instance();
-        if (Application::Get()._is_multi_thread_rendering.load() && pipeline != nullptr &&
-            pipeline->NeedWaitForRenderThread() && Application::Get().GetFrameCount() > 0u)
-        {
-            Application::Get().WaitForRender();
-            pipeline->SetRenderThreadFramePending(false);
-        }
+        Application::Get().WaitForPendingRenderFrame();
         GpuResourceRegistry::Get().Sync(GetFenceValueGPU());
     }
 
@@ -2808,9 +2802,10 @@ namespace Ailu::RHI::DX12
             }
 #endif
 
-            if (!material_state._is_ready)
+            if (!material_state._is_ready || (vb != nullptr && !vb->IsReady()) || (ib != nullptr && !ib->IsReady()) ||
+                (arg_buffer != nullptr && !arg_buffer->IsReady()))
             {
-                LOG_WARNING("[DX12] Draw skipped: shader not ready material={} shader={} vb_handle=({}, {}) ib_handle=({}, {})",
+                LOG_WARNING("[DX12] Draw skipped: shader or resources not ready material={} shader={} vb_handle=({}, {}) ib_handle=({}, {})",
                             draw_cmd->_material_id, shader != nullptr ? shader->Name() : String("null"),
                             draw_cmd->_vb._index, draw_cmd->_vb._generation,
                             draw_cmd->_ib._index, draw_cmd->_ib._generation);
@@ -2836,7 +2831,10 @@ namespace Ailu::RHI::DX12
                 const bool null_buffer = !binding._resource.IsValid() &&
                     (binding._resource_type == EBindResDescType::kBuffer || binding._resource_type == EBindResDescType::kRWBuffer);
                 if (binding_resource == nullptr && !null_buffer && binding._resource_type != EBindResDescType::kConstBufferRaw)
-                    throw std::invalid_argument("Graphics binding snapshot contains a stale resource handle");
+                    throw std::invalid_argument(std::format(
+                        "Graphics binding snapshot contains a stale resource handle: shader={} material={} slot={} type={} handle=({}, {})",
+                        shader->Name(), draw_cmd->_material_id, binding._slot, static_cast<u32>(binding._resource_type),
+                        binding._resource._index, binding._resource._generation));
                 if (binding_resource != nullptr && !IsShaderResourceTypeCompatible(binding_resource, binding._resource_type))
                     throw std::invalid_argument("Graphics binding snapshot resource type does not match reflection");
                 if (binding._data_version.IsValid())

@@ -46,7 +46,7 @@ namespace Ailu
             RootMotionDelta ConsumeRootMotion(Entity entity);
             void SetBindPoseValidationEnabled(bool enabled);
             void PrepareVisibleSkinning(const Render::CullResult &cull_results);
-            void RecordSkinningRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderingData &data);
+            void RecordSkinningRenderGraph(Render::RDG::RenderGraph &graph, Render::RenderPassContext &data);
             [[nodiscard]] const Vector<Render::RDG::RGHandle> &GetSkinningOutputHandles() const noexcept;
 
         private:

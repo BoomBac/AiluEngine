@@ -193,12 +193,41 @@ actual backend transition/submission
 
 RenderGraph pass 的 Execute/record code 应只依赖已经声明的数据和 context。
 
+Scene RenderPass 的入口是 `OnRecordRenderGraph`；IRenderPass/RenderPass 不再提供传统 `BeginPass/Execute/EndPass` GPU 提交回调。
+Graph 内的 executor 接收当前 RenderGraph、CommandBuffer 与 RenderPassContext，只录制当前 Pass 的命令。
+`RenderGraph::Execute` 返回 bool：编译或资源准备失败返回 false；true 表示本轮 CPU pass 录制及 command 入队完成，
+不表示 GPU 已执行、所有 shader/resource readiness 检查均实际发出了 draw/dispatch，或输出数值/图像已通过验收。
+调用者在处理记录结果后仍调用 EndFrame；CPU 回读结果以实际提交 fence 完成后的 ReadbackBuffer callback 为准。
+
+一次性捕获尤其需要区分 Graph 成功与输入 readiness：缺失一个首次异步创建的 Scene/View buffer，可能使安全的 draw/dispatch
+快照直接跳过 GPU 工作，而整个 Graph 仍返回 true。FrameResource 的 Scene/primitive-index 与 View area-light 结构化缓冲
+在首次创建/扩容时同步建立 native allocation/views，避免把本次捕获的必要 allocation 推迟到下一帧。
+这不放宽 readiness 检查，也不等待所有 GPU 工作完成；counter 初始化和后续版本化上传继续遵守各自实际提交 fence。
+
 避免：
 
 - 隐式读取另一个 pass 的 mutable global；
 - 在 execute 时创建无法追踪的跨帧 resource；
 - 通过名字查找未声明依赖；
 - 在 graph 外偷偷执行影响 graph resource state 的 command。
+
+### Capture and output boundaries
+
+Pipeline 将 CaptureJob 在当前 FrameResource slot 建立后展开为多个 RenderView；每个 Cubemap face 有独立 View/Graph 状态。
+FinalBlit 用 `WriteRange` 声明单个 base-mip face。第六面 Graph 在 FinalBlit 后接入 Filter 或 SH Projection/Readback，
+显式读取最新 cubemap 版本和实际六面范围；SH Readback 声明对 Reduce 输出的 CopySrc 读取。
+Environment diffuse/specular 消费者在 Filter 注册后重新取得输出版本，不能保留先前 import 的 v0 来代替 producer 依赖。
+
+六个 View Graph 按同一 DIRECT queue FIFO 提交；GpuCommandWorker 可并行录制 native list，但按排队顺序提交。
+跨 Graph 状态由底层 queue-state overlay 接续，不以 CPU RenderView 返回或 Graph EndFrame 作为 GPU completion。
+CaptureJob 持有 Camera 值快照与输出 Ref；Graph executor 仅在同步 CPU 录制范围内借用 View/Shadow 数据，
+native packet 保留独立的资源/数值快照直到提交及 fence 退休。ViewId、Scene identity、source camera ID、request sequence 和 array slice
+写入 Debug snapshot，便于对应一次多 View 捕获的来源与顺序。
+
+Pipeline 实例拥有输出 Graph 与通过 AddOutputPass 注册的 Ref<RenderPass>，VolumeTexturePreview 用它发布纹理预览。
+GameOutputScene Graph 声明 scene SRV → LDR sRGB output RTV。随后 native GameUI command stage 显式将该输出转为 RTV、
+Load 绘制 widgets，再恢复为 AllShaderResource；native UI/window capture/Present 通过同一提交调度边界消费输出。
+Widget 的自有资源协议与平台 Present 不强制伪装为 Scene Graph Pass。详见 [Rendering architecture](rendering.md)。
 
 ## Static resource reads
 
@@ -225,6 +254,10 @@ Renderer owns a `RenderGraphTextureDebugger` for its lifetime. The component own
 freeze state, and GPU preview targets. Renderer keeps the Editor-facing forwarding API and passes the active camera, graph, and
 graphics context explicitly. The component records the selected preview followed by thumbnails after presentation passes have been
 recorded and before graph execution. Graph callbacks retire before the component is destroyed.
+
+Editor uses `SetRenderGraphDebugEnabled`, value snapshots from `GetRenderGraphDebugSnapshots` / `GetRenderGraphCompileStats`,
+and bounded preview/thumbnail request methods. Renderer no longer exposes a mutable GetRenderGraph reference to Editor/automation.
+Selections and freeze requests use stable ViewId rather than borrowing a Camera or Graph from a previous View.
 
 需要验证某个 pass/resource 输出时，使用 repository render capture skill。
 

@@ -19,7 +19,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Assets | `asset-system.md` | `ResourceMgr`, `AssetRegistry`, asset documents/artifacts |
 | Content authoring | `content-authoring.md` | `AutomationContentService`, GameRecipe, script/sprite/prefab creation |
 | End-to-end game acceptance | `e2e-game-acceptance.md` | `E2EGameAcceptance`, `GameplayRunSession`, external fixtures (`AILU_E2E_FIXTURES`) |
-| Rendering | `rendering.md` | `RenderPipeline`, `Renderer`, `RenderingData` |
+| Rendering | `rendering.md` | `RenderPipeline`, `Renderer`, `RenderPassContext` |
 | RenderGraph | `render-graph.md` | `Engine/Inc/Render/RenderGraph` |
 | RHI / DX12 | `rhi-dx12.md` | `GraphicsContext`, `Engine/*/RHI/DX12` |
 | Texture sampling | `texture-sampling.md` | `SamplerDesc`, `Texture`, `Material`, `D3DDescriptorMgr` |
@@ -170,10 +170,10 @@ AGENTS.md
 
 新增可选能力优先寻找 `RenderFeature`/pass registration 边界。
 
-### RenderPipeline contains legacy rendering structures
+### RenderPipeline and scene extraction
 
-`RenderPipeline` 仍保留 `RenderObject`、`VisibilityObject`、`ViewEntity` 等旧路径代码。
+`RenderObject`、`VisibilityObject`、`ViewEntity` 和旧 `FramePacket` 路径已移除。
 
 当前主要 scene preparation/culling 已由 `Renderer` 的 `ScenePrimitive` / `ViewRenderData` 路径承担。
 
-不要将旧路径当作新功能扩展点。
+Pass 使用显式 Frame/Scene/View/Graph 上下文；新的功能通过 RenderFeature 注册接入。

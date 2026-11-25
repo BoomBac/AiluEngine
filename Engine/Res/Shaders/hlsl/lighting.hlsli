@@ -259,7 +259,7 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 	float2 lut = SAMPLE_TEXTURE2D_LOD(IBLLut,g_LinearClampSampler,float2(shading_data.nv,surface.roughness),0.0).xy;
 	float ao = SAMPLE_TEXTURE2D(_OcclusionTex,g_LinearClampSampler,screen_uv).r;// * g_IndirectLightingIntensity;
 	float voxel_shadow = 1.0;//ConeTraceShadow(world_pos + surface.wnormal * 0.05,-_DirectionalLights[0]._LightPosOrDir);
-	float environment_scale = g_EnvironmentIntensity * g_EnvironmentEnabled;
+	float environment_scale = (_RenderFeatureFlags & kRenderFeatureEnvironmentIbl) != 0u ? g_EnvironmentIntensity : 0.0;
 	float3 environment_light = AmbientLighting(surface, shading_data, environment_irradiance, radiance, lut,
                                               diffuse_scale, dielectric_specular) *
 	                           environment_scale;

@@ -173,7 +173,7 @@ namespace Ailu::Tests
                 check(green, "sky-source-face-interior-is-green-from-dedicated-pass-and-never-red-main-pass");
             }
         };
-        const auto run = [&](bool render_graph, const char *route)
+        const auto run = [&](const char *route)
         {
             FrameResourceManager::Get().NewFrame();
             // Poison every face so a skipped producer cannot pass by preserving the previous run's green pixels.
@@ -188,9 +188,8 @@ namespace Ailu::Tests
             context.ExecuteCommandBufferSync(poison);
             CommandBufferPool::Release(poison);
             context.WaitForGpu();
-            RenderingData data{};
-            data._width = data._height = 16;
-            if (render_graph)
+            RenderPassContext data{};
+            data._view._width = data._view._height = 16;
             {
                 RDG::RenderGraph graph;
                 graph.CreateResource(TextureDesc(1, 1, ERenderTargetFormat::kRGBAFloat), "M13 reserved invalid handle");
@@ -202,25 +201,21 @@ namespace Ailu::Tests
                 drain();
                 graph.EndFrame();
             }
-            else { generation->Execute(&context, data); drain(); }
             check_faces(*generation->_src_cubemap, route);
             ++source_runs;
         };
-        run(false, "legacy-initial");
-        run(true, "rendergraph-initial");
+        run("rendergraph-initial");
         write_source(1);
         context.CompileShaderAsync(synthetic.get());
         drain();
         check(synthetic->FindPass("SkyAtmosphereCubemap") == 0 && synthetic->FindPass("Main") == 1,
               "sky-hot-reload-reorders-the-existing-material-shader-passes");
-        run(false, "legacy-reordered");
-        run(true, "rendergraph-reordered");
+        run("rendergraph-reordered");
         write_source(2);
         context.CompileShaderAsync(synthetic.get());
         drain();
         check(synthetic->FindPass("SkyAtmosphereCubemap") < 0, "sky-depth-only-source-has-no-dedicated-color-pass");
-        RenderingData rejected_data{};
-        check(rejects([&] { generation->Execute(&context, rejected_data); }), "sky-legacy-rejects-missing-name-with-depth-stencil-pass-zero");
+        RenderPassContext rejected_data{};
         {
             RDG::RenderGraph rejected_graph;
             check(rejects([&] { generation->OnRecordRenderGraph(rejected_graph, rejected_data); }),
@@ -231,8 +226,7 @@ namespace Ailu::Tests
         drain();
         check(synthetic->FindPass("SkyAtmosphereCubemap") < 0 && synthetic->FindPass("CompatibleColor") == 0,
               "sky-compatible-source-has-only-color-pass-zero");
-        run(false, "legacy-color-fallback");
-        run(true, "rendergraph-color-fallback");
+        run("rendergraph-color-fallback");
         generation.reset(); material.reset(); synthetic.reset(); lut.reset(); main_pipeline.reset(); cube_pipeline.reset(); real_sky.reset();
         drain(); drain();
         g_engine_config._enable_async_pso_compilation = restore._asynchronous;

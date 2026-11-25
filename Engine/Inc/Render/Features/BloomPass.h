@@ -7,7 +7,7 @@
 
 namespace Ailu::Render
 {
-    struct RenderingData;
+    struct RenderPassContext;
     class Material;
 
     class BloomPass
@@ -15,7 +15,7 @@ namespace Ailu::Render
     public:
         BloomPass();
 
-        RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderingData &rendering_data,
+        RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,
                              const BloomSettings &settings);
 
     private:

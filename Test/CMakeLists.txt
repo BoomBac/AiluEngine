@@ -193,6 +193,9 @@ function(ailu_configure_test_target target_name)
 
     target_link_libraries(${target_name} PRIVATE ${AILU_FBXSDK_LINK_LIB})
 endfunction()
+add_executable(RenderPathContractSmoke RenderPathContractSmoke.cpp)
+ailu_configure_test_target(RenderPathContractSmoke)
+add_test(NAME RenderPathContractSmoke COMMAND RenderPathContractSmoke)
 add_executable(LauncherProjectBrowserSmoke EXCLUDE_FROM_ALL LauncherProjectBrowserSmoke.cpp
     "${EDITOR_ROOT_PATH}/Src/Launcher/ProjectBrowser.cpp")
 ailu_configure_test_target(LauncherProjectBrowserSmoke)
@@ -785,6 +788,24 @@ if(MSVC)
     target_compile_options(ObjectBoxBumpSmoke PRIVATE /utf-8)
 endif()
 
+add_executable(PngCaptureEncoderSmoke EXCLUDE_FROM_ALL PngCaptureEncoderSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/ImageCapture/PngCaptureEncoder.cpp")
+target_compile_features(PngCaptureEncoderSmoke PRIVATE cxx_std_20)
+target_include_directories(PngCaptureEncoderSmoke PRIVATE "${ENGINE_ROOT_PATH}" "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(PngCaptureEncoderSmoke PRIVATE NOMINMAX UNICODE _UNICODE)
+target_link_libraries(PngCaptureEncoderSmoke PRIVATE Engine)
+add_custom_command(TARGET PngCaptureEncoderSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PngCaptureEncoderSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:PngCaptureEncoderSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:PngCaptureEncoderSmoke>"
+    VERBATIM)
+if(MSVC)
+    target_compile_options(PngCaptureEncoderSmoke PRIVATE /utf-8)
+endif()
+
 add_executable(SamplerSmoke SamplerSmoke.cpp)
 ailu_configure_test_target(SamplerSmoke)
 add_custom_command(TARGET SamplerSmoke POST_BUILD
@@ -1130,6 +1151,7 @@ set(AILU_TEST_TARGETS
     PsoRecipeCacheSmoke
     PsoRuntimeLifecycleSmoke
     ObjectBoxBumpSmoke
+    PngCaptureEncoderSmoke
     ToneMappingSmoke
     RhiValidation
     GfxCommandLifetimeSmoke

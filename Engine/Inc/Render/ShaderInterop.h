@@ -258,7 +258,7 @@ namespace Ailu::Render
         float g_IndirectLightingIntensity;
         float g_EnvironmentIntensity;
         float g_EnvironmentRotation;
-        float g_EnvironmentEnabled;
+        float _environment_padding;
         float _cbs_paddings[24];// Preserve 256-byte alignment with 32 point lights.
         //float4x4 _JointMatrix[80];
     } AL_SHADER_INTEROP_CBUFFER_END

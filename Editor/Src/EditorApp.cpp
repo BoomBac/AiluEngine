@@ -43,7 +43,7 @@
 #include "Objects/Type.h"
 #include "Render/Camera.h"
 #include "Render/AssetPreviewGenerator.h"
-#include "Render/CommonRenderPipeline.h"
+#include "Render/RenderPipeline.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
 #include "Render/Renderer.h"
@@ -1630,7 +1630,7 @@ namespace Ailu
 
             if (!is_cpu_only)
             {
-                _pipeline = AL_NEW_TAG(EMemoryTag::kEditor, CommonRenderPipeline);
+                _pipeline = AL_NEW_TAG(EMemoryTag::kEditor, Render::RenderPipeline);
                 Render::RenderPipeline::Register(_pipeline);
             }
 
@@ -1910,13 +1910,15 @@ namespace Ailu
             _before_update.Unsubscribe(_agent_dock_tick_handle);
             _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
 
+            // Batch mode has no EditorLayer, but ImGui, previews and the pipeline can still own in-flight GPU resources.
+            SetMultiThreadRendering(false);
+            if (g_pGfxContext != nullptr)
+                g_pGfxContext->WaitForGpu();
+
             if (_p_editor_layer != nullptr)
             {
                 if (_stage_editor_layer_pushed)
                 {
-                    SetMultiThreadRendering(false);
-                    if (g_pGfxContext != nullptr)
-                        g_pGfxContext->WaitForGpu();
                     GetLayerStack().PopLayer(_p_editor_layer);
                 }
                 AL_DELETE(_p_editor_layer);

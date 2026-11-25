@@ -19,18 +19,21 @@ namespace Ailu::Render
         SceneRenderPreparation();
 
         void ResetFrame() { _scene_render_data = {}; }
-        bool IsPrepared() const { return _scene_render_data._scene != nullptr; }
+        bool IsPrepared(const Scene &scene, u64 frame_index) const { return _scene_render_data._scene == &scene && _prepared_frame == frame_index; }
         const SceneRenderData &Data() const { return _scene_render_data; }
-        void Prepare(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data, const RenderRequest &request, u64 frame_index);
+        void Prepare(const Scene &s, FrameResource &frame_resource, const EnvironmentRuntimeData &environment, u64 frame_index);
+        void BindGlobals(FrameResource &frame_resource) const;
         void RefreshScenePrimitiveVertexBuffers(Vector<ViewRenderData> &views);
-        GPUBuffer *PrepareViewLights(u64 scene_hash, u64 camera_runtime_id, const ShadowSet *shadow_set, FrameResource &frame_resource);
+        GPUBuffer *PrepareViewLights(u64 scene_hash, u64 camera_runtime_id, const ShadowSet *shadow_set,
+                                    FrameResource &frame_resource, ConstantBuffer &view_scene_cbuf);
 
     private:
-        void BuildScenePrimitives(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data);
-        void PrepareScene(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data, const RenderRequest &request, u64 frame_index);
-        void PrepareLight(const Scene &s, FrameResource &frame_resource, RenderingData &rendering_data);
+        void BuildScenePrimitives(const Scene &s, FrameResource &frame_resource);
+        void PrepareScene(const Scene &s, FrameResource &frame_resource, u64 frame_index);
+        void PrepareLight(const Scene &s, FrameResource &frame_resource);
         void PrepareMaterial(const Scene &s, FrameResource &frame_resource);
-        void ApplyShadowSetToLightData(u64 scene_hash, const ShadowSet *shadow_set, FrameResource &frame_resource);
+        void ApplyShadowSetToLightData(const ShadowSet *shadow_set, ConstantBuffer &view_scene_cbuf,
+                                      Vector<ShaderArealLightData> &view_area_lights);
 
         Vector<ScenePrimitive> _scene_primitives;
         Vector<PrimitiveData> _primitive_data;
@@ -45,7 +48,9 @@ namespace Ailu::Render
             bool _valid = false;
         };
         HashMap<ECS::Entity, PrimitiveGIState> _gi_cache;
+        EnvironmentRuntimeData _environment{};
         SceneRenderData _scene_render_data;
+        u64 _prepared_frame = ~0ull;
         Vector<ShaderArealLightData> _raster_area_lights;
         u32 _fixed_light_warning_mask = 0u;
         Vector<MaterialData> _material_data_cache;

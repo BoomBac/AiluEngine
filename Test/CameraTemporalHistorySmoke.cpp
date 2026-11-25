@@ -283,15 +283,89 @@ namespace
         Require(Equal(camera.GetViewProjJittered(), camera.GetViewProjNoJitter()), "custom VP must remain jitter-free");
     }
 
+    void CheckRenderSnapshotLifetime()
+    {
+        Camera camera(16.0f / 9.0f, 0.1f, 100.0f, ECameraType::kPerspective);
+        camera.Position({3.0f, 2.0f, -5.0f});
+        camera.LookTo({0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f});
+        camera._anti_aliasing = EAntiAliasing::kTAA;
+        camera._layer_mask = 0x4u;
+        camera.OutputSize(317u, 193u);
+        camera.PrepareRenderFrame(27u);
+        const u32 object_id = camera.ID();
+        const u64 runtime_id = camera.RuntimeId();
+        const auto view_projection = camera.GetViewProjJittered();
+        {
+            auto snapshot = camera.CreateRenderSnapshot();
+            Require(snapshot->ID() != object_id && snapshot->HashCode() != camera.HashCode(),
+                    "render snapshot must own an independent Object registration");
+            Require(snapshot->RuntimeId() == runtime_id && Equal(snapshot->GetViewProjJittered(), view_projection) &&
+                        snapshot->_layer_mask == camera._layer_mask && snapshot->OutputSize().x == camera.OutputSize().x &&
+                        snapshot->OutputSize().y == camera.OutputSize().y &&
+                        snapshot->_anti_aliasing == camera._anti_aliasing,
+                    "render snapshot must preserve rendered camera identity, matrices and view settings");
+            camera.Position({30.0f, 0.0f, 0.0f});
+            camera.MarkDirty();
+            camera.RecalculateMatrix();
+            camera.PrepareRenderFrame(28u);
+            Require(!Equal(camera.GetViewProjJittered(), view_projection), "authoring mutation must change its own matrices");
+            Require(Equal(snapshot->GetViewProjJittered(), view_projection), "queued snapshot must not follow authoring mutation");
+            Require(ObjectRegister::Get().Find(object_id) == &camera && ObjectRegister::Get().Alive(&camera),
+                    "snapshot creation must preserve authoring Camera registration");
+        }
+        Require(ObjectRegister::Get().Find(object_id) == &camera && ObjectRegister::Get().Alive(&camera),
+                "snapshot destruction must not unregister its source Camera");
+        const u32 second_id = [&]()
+        {
+            Camera copy(camera);
+            Require(copy.ID() != object_id && copy.RuntimeId() != runtime_id,
+                    "authoring copy must start independent Object and temporal identities");
+            const u32 copy_object_id = copy.ID();
+            copy = camera;
+            Require(copy.ID() == copy_object_id && ObjectRegister::Get().Find(copy_object_id) == &copy,
+                    "authoring assignment must preserve destination Object registration");
+            return copy_object_id;
+        }();
+        Require(ObjectRegister::Get().Find(second_id) == nullptr && ObjectRegister::Get().Find(object_id) == &camera,
+                "authoring copy destruction must retire only its own registration");
+    }
+
+    void CheckCubemapSnapshotProjection()
+    {
+        Camera source(1.5f, 0.25f, 73.0f, ECameraType::kOrthographic);
+        source.ProjectionOffset({0.3f, -0.2f});
+        source.ReverseProjectionX(true);
+        source._anti_aliasing = EAntiAliasing::kTAA;
+        source._postprocess_enabled = true;
+        source._layer_mask = 0x8u;
+        source.RecalculateMatrix();
+        const Vector3f directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (u32 face = 0u; face < 6u; ++face)
+        {
+            auto snapshot = source.CreateCubemapRenderSnapshot(static_cast<ECubemapFace>(face + 1u));
+            snapshot->OutputSize(32u, 32u);
+            snapshot->PrepareRenderFrame(40u);
+            Require(snapshot->Type() == ECameraType::kPerspective && snapshot->ProjectionOffset() == Vector2f::kZero &&
+                        !snapshot->ReverseProjectionX() && std::abs(snapshot->FovH() - 90.0f) < 0.001f &&
+                        std::abs(snapshot->GetProjNoJitter()[0][0] - 1.0f) < 0.001f &&
+                        std::abs(snapshot->GetProjNoJitter()[1][1] - 1.0f) < 0.001f,
+                    "cubemap snapshots must use canonical unmirrored 90-degree perspective even from an orthographic source");
+            Require(snapshot->Forward() == directions[face] && snapshot->Near() == source.Near() && snapshot->Far() == source.Far() &&
+                        snapshot->_layer_mask == source._layer_mask && snapshot->_anti_aliasing == EAntiAliasing::kNone &&
+                        !snapshot->_postprocess_enabled && Equal(snapshot->GetProj(), snapshot->GetProjNoJitter()),
+                    "cubemap face direction/range/layers must be preserved with temporal jitter and postprocessing disabled");
+        }
+    }
+
     void CheckFirstFrameHandles()
     {
         // Reused heap storage must not select a temporal output before its first producer is registered.
-        alignas(RenderingData) u8 storage[sizeof(RenderingData)];
+        alignas(RenderPassContext) u8 storage[sizeof(RenderPassContext)];
         std::memset(storage, 0xCD, sizeof(storage));
-        auto *data = new (storage) RenderingData;
+        auto *data = new (storage) RenderPassContext;
         const bool valid = !data->_rg_handles._upscaled_color.IsValid() && !data->_rg_handles._taa_color.IsValid() &&
                            !data->_rg_handles._final_color.IsValid() && !data->_rg_handles._final_depth.IsValid();
-        data->~RenderingData();
+        data->~RenderPassContext();
         Require(valid, "first-frame temporal/final handles must be invalid even in reused heap storage");
     }
 }
@@ -309,6 +383,8 @@ int main()
         const auto assigned_id = second.RuntimeId();
         second = second;
         Require(second.RuntimeId() == assigned_id, "camera self-assignment must preserve its temporal generation");
+        CheckRenderSnapshotLifetime();
+        CheckCubemapSnapshotProjection();
         CheckFirstFrameHandles();
         CheckPhysicalCameraOracles();
         CheckPhotometricCalibration();

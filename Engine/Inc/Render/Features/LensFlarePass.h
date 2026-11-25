@@ -11,7 +11,7 @@ namespace Ailu::Render
     class GPUBuffer;
     class Material;
     class Shader;
-    struct RenderingData;
+    struct RenderPassContext;
 
     class LensFlarePass
     {
@@ -19,7 +19,7 @@ namespace Ailu::Render
         LensFlarePass();
 
         RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, RDG::RGHandle visibility,
-                             const RenderingData &rendering_data, const LensFlareSettings &settings);
+                             const RenderPassContext &rendering_data, const LensFlareSettings &settings);
 
     private:
         AssetRef<Shader> _shader;

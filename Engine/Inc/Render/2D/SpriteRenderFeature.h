@@ -11,8 +11,10 @@ namespace Ailu::Render
     {
     public:
         SpriteRenderFeature();
+        bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
 
-        void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) override;
+        void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                             const ResolvedRenderViewConfig &view_config) override;
 
     private:
         Scope<SpriteRenderPass> _sprite_render_pass;

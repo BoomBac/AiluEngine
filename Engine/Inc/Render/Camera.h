@@ -216,20 +216,23 @@ namespace Ailu
             protected:
                 float _size = 10.0f;
         public:
-            inline static Camera *sCurrent = nullptr;
-            inline static Camera *sMain = nullptr;
-            inline static Camera *sScene = nullptr;
-            inline static Camera *sSelected = nullptr;
+            static Camera *sCurrent;
+            static Camera *sMain;
+            static Camera *sScene;
+            static Camera *sSelected;
             static Camera *GetDefaultCamera();
             static void DrawGizmo(const Camera *p_camera, Color c);
             static Matrix4x4f GetDefaultOrthogonalViewProj(f32 w, f32 h, f32 near  = 1.f, f32 far  = 200.f);
             //when the eye_camera turns, the AABB is recalculated, resulting in shadow jitter
             static AABB GetBoundingAABB(const Camera &eye_cam, f32 start = 0.0f, f32 end = -1.0f);
-            static Camera &GetCubemapGenCamera(const Camera &base_cam, ECubemapFace face);
+            Ref<Camera> CreateRenderSnapshot(u64 runtime_id = 0u) const;
+            Ref<Camera> CreateCubemapRenderSnapshot(ECubemapFace face) const;
 
         public:
             static void CalculateZBUfferAndProjParams(const Camera &cam, Vector4f &zb, Vector4f &proj_params);
             Camera();
+            Camera(const Camera &source);
+            Camera &operator=(const Camera &source);
             Camera(float aspect, float near_clip = 10.0f, float far_clip = 10000.0f, ECameraType camera_type = ECameraType::kPerspective);
             void RecalculateMatrix(bool force = false);
             // Advance history once per rendered frame after render synchronization, then refresh projection jitter.
@@ -403,6 +406,7 @@ namespace Ailu
             bool _dlss_available = false;
             bool _fsr_available = false;
             EUpsamplingFilter _upsampling_filter = EUpsamplingFilter::kBilinear;
+            void CopyCameraState(const Camera &source);
             void RebuildCameraMatrices();
             void RefreshRenderMatrices();
             void CalculateCullingFrustum();

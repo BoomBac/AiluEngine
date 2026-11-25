@@ -17,7 +17,9 @@ namespace Ailu::Render
     public:
         RTXDI();
         ~RTXDI() override = default;
-        void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data) override;
+        bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+        void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                             const ResolvedRenderViewConfig &view_config) override;
         APROPERTY(Range(0,16))
         u32 _light_sample_count = 4;
         APROPERTY(Range(0,8))
@@ -36,10 +38,10 @@ namespace Ailu::Render
     public:
         explicit RTXDIPass(const AssetRef<ComputeShader> &shader);
         ~RTXDIPass() override = default;
-        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderingData &rendering_data) final;
+        void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
 
     private:
-        bool EnsureTarget(const RenderingData &rendering_data);
+        bool EnsureTarget(const RenderPassContext &rendering_data);
 
     private:
         AssetRef<ComputeShader> _compute_shader;

@@ -19,6 +19,7 @@
 #include <atomic>
 #include "Render/RenderGraph/DebugTexturePreviewTypes.h"
 #include "RenderingData.h"
+#include "RenderViewRequest.h"
 #include "Render/Environment.h"
 #include "Render/ShadowSystem.h"
 #include "Scene/Scene.h"
@@ -79,26 +80,19 @@ namespace Ailu
             f32 GetTextureMipBias() const { return _texture_mip_bias.load(std::memory_order_relaxed); }
             Renderer();
             ~Renderer();
-            void Render(const Camera &cam, const Scene &s);
-            void Render(const Camera &cam, const Scene &s, const RenderRequest &request);
-            const RenderRequest &GetRenderRequest() const { return _render_request; }
-            bool IsRenderingProbe() const
-            {
-                return _render_request._purpose == ERenderPurpose::kReflectionProbe ||
-                       _render_request._purpose == ERenderPurpose::kStaticDiffuseProbe;
-            }
-            bool IsRenderingCubemap() const { return _is_rendering_cubemap; }
+            RenderTexture *RenderView(const RenderViewRequest &request, const Scene &scene, const ShadowSet *shared_shadows = nullptr,
+                                      bool render_shadow_maps = true, const CaptureGraphCompletion &completion = {});
             RenderTexture *GetSunVisibilityTexture(const Camera &camera) const;
-            void BeginScene(const Camera &cam, const Scene &s);
-            void EndScene(const Scene &s);
+            void BeginScene(const Camera &cam, const Scene &s, RenderPassContext &rendering_data);
+            void EndScene();
             void FrameCleanup();
             void EnqueuePass(RenderPass *pass);
-            void SubmitTaskPass(RenderPass *task);
-            void RemoveTaskPass(RenderPass *task);
             Vector<RenderPass *> &GetRenderPasses() { return _render_passes; };
             Vector<RenderFeature *> GetFeatures() const;
             RenderFeature *FindFeature(const String &id) const;
             bool IsFeatureRequested(const RenderFeature &feature) const;
+            bool IsFeatureScheduled(const RenderFeature &feature) const;
+            const ResolvedRenderViewConfig &LastResolvedViewConfig() const { return _last_resolved_view_config; }
             const Vector<ViewRenderData> &FrameViews() const { return _view_data; }
             void ResizeBuffer(u32 width, u32 height);
             void RegisterEventBeforeTick(BeforeTickEvent e);
@@ -106,24 +100,23 @@ namespace Ailu
             void UnRegisterEventBeforeTick(BeforeTickEvent e);
             void UnRegisterEventAfterTick(AfterTickEvent e);
             RenderTexture *GetTargetTexture() const { return _presentation_texture.get(); }
-            const RenderingData &GetRenderingData() const { return _rendering_data; }
-            RenderTexture *TargetTexture();
             // External features are borrowed. Attach and detach while render recording is idle.
             bool AddFeature(RenderFeature *feature);
             bool RemoveFeature(RenderFeature *feature);
             void SetShadingMode(EShadingMode mode) { _mode = mode; }
             void SetMotionVectorDebugView(bool active) { _motion_vector_pass->SetDebugViewActive(active); }
             void SetupFrameResource(FrameResource *prev_fr, FrameResource *cur_fr);
-            RDG::RenderGraph& GetRenderGraph() { return *_rd_graph; }
+            void SetRenderGraphDebugEnabled(bool enabled);
+            RDG::RenderGraphCompileStats GetRenderGraphCompileStats() const;
             Vector<RDG::RenderGraphDebugSnapshot> GetRenderGraphDebugSnapshots() const;
-            void SetDebugTexturePreviewRequest(u64 camera_runtime_id, String resource_name,
+            void SetDebugTexturePreviewRequest(u64 view_id, String resource_name,
                                                u32 pass_record_index = ~0u, String pass_name = {},
                                                u32 pass_ordinal = 0u, u32 access_index = 0u, bool is_output = false,
                                                u32 mip_level = 0u, u32 array_slice = 0u, u32 display_mode = 0u,
                                                u32 exposure_index = 2u, u32 color_space_mode = 0u);
             void SetDebugTexturePreviewFrozen(bool frozen);
             bool IsDebugTexturePreviewFrozen() const;
-            void SetDebugTextureThumbnailRequests(u64 camera_runtime_id,
+            void SetDebugTextureThumbnailRequests(u64 view_id,
                                                   Vector<DebugTexturePreviewSelection> selections,
                                                   bool capture_all = false, bool realtime = false);
             Vector<DebugTexturePreviewResult> GetDebugTextureThumbnailResults() const;
@@ -133,28 +126,29 @@ namespace Ailu
             bool _is_hiz_active = true;
             std::atomic<bool> _is_use_raytracing{false};
         private:
-            bool _is_rendering_cubemap = false;
-            void PrepareSceneRenderData(const Scene &s);
-            void PrepareViews(const Scene &s, const Camera &cam);
+            SceneRenderPreparation &PrepareSceneRenderData(const Scene &s);
+            ViewRenderData &PrepareViews(const Scene &s, const Camera &cam, const RenderPassContext &rendering_data);
             void PrepareFrameViews(const Scene &s, const Vector<Camera *> &cameras);
-            void DispatchViewCulls(const Scene &s, u32 first_view_index);
-            void CullShadowSet(const Scene &s, ShadowSet &shadow_set);
-            void PrepareViewTargets(const Camera &cam, u32 pixel_width, u32 pixel_height);
-            void PrepareViewSettings(const Camera &cam, const Scene &s);
-            void CollectViewPasses(const Camera &cam);
-            void BindViewGlobals(const Camera &cam, const Scene &s);
-            void RecordViewGraph(const Scene &s);
-            void PrepareCamera(const Camera &cam);
+            void DispatchViewCulls(const Scene &s, u32 first_view_index, SceneRenderPreparation &preparation);
+            void CullShadowSet(const Scene &s, ShadowSet &shadow_set, SceneRenderPreparation &preparation);
+            void PrepareViewTargets(const Camera &cam, u32 pixel_width, u32 pixel_height, RenderPassContext &rendering_data);
+            void PrepareViewSettings(const Camera &cam, const Scene &s, RenderPassContext &rendering_data);
+            void CollectViewPasses(const Camera &cam, RenderPassContext &rendering_data);
+            ResolvedRenderViewConfig ResolveViewConfig(const Camera &cam, const RenderRequest &request, const RenderPassContext &rendering_data);
+            void BuildDeferredPasses(const Camera &cam, const ResolvedRenderViewConfig &view_config, const RenderPassContext &rendering_data);
+            void BuildPathTracingPasses(const ResolvedRenderViewConfig &view_config);
+            void BuildProbePasses(const Camera &cam, const ResolvedRenderViewConfig &view_config, const RenderPassContext &rendering_data);
+            void BuildOverlayPasses(const Camera &cam, const ResolvedRenderViewConfig &view_config);
+            void BindViewGlobals(const Camera &cam, const Scene &s, const RenderPassContext &rendering_data);
+            void RecordViewGraph(const Scene &s, RenderPassContext &rendering_data);
+            void PrepareCamera(const Camera &cam, RenderPassContext &rendering_data, const ViewRenderData &view);
             void ApplyShadowSetToCameraData(CBufferPerCameraData &camera_data, const ShadowSet *shadow_set);
-            void DoRender(const Camera &cam, const Scene &s, const RenderRequest &request, const ShadowSet *shadow_set,
-                          bool render_shadow_maps, RenderTexture *output_target = nullptr, i32 output_view_index = -1);
+            void PrepareShadowSet(const Camera &camera, const Scene &scene, const RenderRequest &request, ShadowSet &shadow_set);
             void Cull(const SceneRenderData &scene_data, const ViewCullInput &input, CullResult &output);
             static void StableSort(Vector<RenderPass *> list);
 
         private:
-            static inline List<RenderPass *> _p_task_render_passes{};
             GraphicsContext *_p_context = nullptr;
-            RenderPipeline *_p_cur_pipeline;
             FrameResource *_cur_fs;
             FrameResource *_prev_fs;
             std::atomic<f32> _texture_mip_bias{0.0f};
@@ -163,7 +157,12 @@ namespace Ailu
             RTHandle _gameview_rt_handle;
             RTHandle _camera_depth_handle;
             RTHandle _camera_depth_tex_handle;
-            Scope<SceneRenderPreparation> _scene_preparation;
+            struct ScenePreparationEntry
+            {
+                Scope<SceneRenderPreparation> _preparation;
+                u64 _last_used_frame = 0u;
+            };
+            HashMap<u64, ScenePreparationEntry> _scene_preparations;
             Vector<ViewRenderData> _view_data;
             struct ViewSizeState
             {
@@ -172,7 +171,6 @@ namespace Ailu
             };
             inline static constexpr u32 kMaxCachedViewSizes = 64u;
             HashMap<u64, ViewSizeState> _view_sizes;
-            ViewRenderData *_active_view_data = nullptr;
 
             RDG::RenderGraph* _rd_graph;
             Scope<RenderGraphTextureDebugger> _texture_debugger;
@@ -195,19 +193,8 @@ namespace Ailu
             Scope<DepthOnlyPass> _depth_only_pass;
             Vector<RenderPass *> _render_passes;
             RayTraceGI *_raytrace_gi = nullptr;
-            u64 _active_camera_hash;
 
-            RenderingData _rendering_data;
-            RenderRequest _render_request;
-
-            enum class EFeatureViewPolicy : u8
-            {
-                kAnyView,
-                kRaster,
-                kPerspectiveRaster,
-                kPathTracing,
-                kOptionalPathTracing
-            };
+            ResolvedRenderViewConfig _last_resolved_view_config{};
 
             struct RenderFeatureDeleter
             {
@@ -219,18 +206,16 @@ namespace Ailu
                 String _id;
                 RenderFeature *_feature;
                 std::unique_ptr<RenderFeature, RenderFeatureDeleter> _owner;
-                EFeatureViewPolicy _policy = EFeatureViewPolicy::kAnyView;
+                bool _default_active = true;
             };
 
             Vector<RenderFeatureEntry> _features;
             bool _b_init = false;
-            Camera *_active_cam;
             Queue<Vector2f> _resize_events;
             List<BeforeTickEvent> _events_before_tick;
             List<AfterTickEvent> _events_after_tick;
             Ref<RenderTexture> _presentation_texture;
-            Vector<Ref<RenderTexture>> _presentation_texture_cache;
-            RenderTexture *_target_tex;
+            HashMap<u64, Ref<RenderTexture>> _presentation_texture_cache;
         };
     }
 }// namespace Ailu

@@ -95,7 +95,7 @@ namespace Ailu::Tests
             graph.AddPass(
                     "Performance Fill", RDG::PassDesc(RDG::EPassType::kCompute),
                     [&](RDG::RenderGraphBuilder &builder) { source = builder.Write(source, EResourceUsage::kWriteUAV); },
-                    [&, source, frame](RDG::RenderGraph &rg, CommandBuffer *cmd, const RenderingData &)
+                    [&, source, frame](RDG::RenderGraph &rg, CommandBuffer *cmd, const RenderPassContext &)
                     {
                         shader->SetInt("_Width", width);
                         shader->SetInt("_Height", height);
@@ -112,7 +112,7 @@ namespace Ailu::Tests
                             builder.Read(source, EResourceUsage::kReadSRV);
                             output = builder.WriteAfter(output, EResourceUsage::kWriteUAV);
                         },
-                        [&, source, output](RDG::RenderGraph &rg, CommandBuffer *cmd, const RenderingData &)
+                        [&, source, output](RDG::RenderGraph &rg, CommandBuffer *cmd, const RenderPassContext &)
                         {
                             auto *target = rg.Resolve<Texture>(output);
                             cmd->UavBarrier(target);
@@ -122,9 +122,9 @@ namespace Ailu::Tests
                         });
             RequirePool(graph.Compile() && graph.GetCompileStats()._compiled_pass_count == kConsumePasses + 1u,
                         "Compute performance graph compile/pass count failed");
-            RenderingData rendering{};
-            rendering._width = width;
-            rendering._height = height;
+            RenderPassContext rendering{};
+            rendering._view._width = width;
+            rendering._view._height = height;
             graph.Execute(context, rendering);
             context.EndFrame();
             end_frame();

@@ -6,6 +6,7 @@
 #include "Render/RayTracing/SceneRayTracingProxy.h"
 #include "Render/RayTracing/RayTracingShader.h"
 #include <mutex>
+#include "Framework/Core/Containers/Map.h"
 #include "generated/RayTraceGI.gen.h"
 
 namespace Ailu
@@ -28,9 +29,13 @@ namespace Ailu
         public:
             RayTraceGI();
             ~RayTraceGI() = default;
-            void AddRenderPasses(Renderer &renderer, const RenderingData &rendering_data);
-            bool PrepareForView();
-            void SetPipelineActive(bool is_active);
+            bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
+            void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
+                                 const ResolvedRenderViewConfig &view_config) override;
+            bool PrepareForView(u64 view_id, u64 frame_index);
+            void SetPipelineActive(bool is_active, u64 view_id);
+            u64 GetViewStateCount() const { return static_cast<u64>(_view_passes.size()); }
+            u64 GetViewDispatchCount(u64 view_id) const;
             EDenoiserStatus DenoiserStatus() const;
             String DenoiserReason() const;
             PathTracingDenoiserDiagnostics DenoiserDiagnostics() const;
@@ -69,7 +74,12 @@ namespace Ailu
             String _denoiser_reason = "Disabled";
             EDenoiserStatus _denoiser_status = EDenoiserStatus::kDisabled;
             PathTracingDenoiserDiagnostics _denoiser_diagnostics;
-            Scope<GIPass> _gi_pass;
+            struct ViewPassEntry
+            {
+                Scope<GIPass> _pass;
+                u64 _last_used_frame = 0u;
+            };
+            HashMap<u64, ViewPassEntry> _view_passes;
             AssetRef<ComputeShader> _gi_compute_shader;
             AssetRef<RayTracingShader> _gi_raytracing_shader;
         };
@@ -94,7 +104,7 @@ namespace Ailu
 
             GIPass(const AssetRef<ComputeShader> &cs, const AssetRef<RayTracingShader> &rt_shader);
             ~GIPass() = default;
-            void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderingData& rendering_data) final;
+            void OnRecordRenderGraph(RDG::RenderGraph& graph, RenderPassContext& rendering_data) final;
             bool EnsureActiveComputeVariants();
         public:
             Vector2f _debug_pos;
@@ -113,10 +123,10 @@ namespace Ailu
             bool _enable_environment_nee = true;
             u32 _debug_temporal_target = 0u;
         private:
-            bool MakesureTarget(const RenderingData& rendering_data);
+            bool MakesureTarget(const RenderPassContext& rendering_data);
             bool CanUseHardwareRayTracing() const;
-            void PrepareHardwareRayTracingScene(const RenderingData &rendering_data);
-            void UpdateRayGenData(const RenderingData &rendering_data);
+            void PrepareHardwareRayTracingScene(const RenderPassContext &rendering_data);
+            void UpdateRayGenData(const RenderPassContext &rendering_data);
         private:
             AssetRef<ComputeShader> _gi_compute_shader;
             AssetRef<RayTracingShader> _gi_raytracing_shader;
@@ -158,12 +168,16 @@ namespace Ailu
             bool _is_cur_a = true;
             bool _is_history_a = true;
             bool _temporal_history_valid = false;
+            bool _reservoir_history_valid = false;
+            u64 _primary_dispatch_count = 0u;
             u64 _last_history_signature = 0u;
             bool _has_history_signature = false;
             Vector3f _previous_camera_position = Vector3f::kZero;
             Vector3f _previous_camera_forward = Vector3f::kForward;
             Vector3f _previous_camera_up = Vector3f::kUp;
-            const Camera *_previous_camera = nullptr;
+            u64 _previous_view_id = 0u;
+            Matrix4x4f _previous_view_proj = Matrix4x4f::Identity();
+            u32 _frame_counter = 0u;
             u64 _previous_camera_reset_revision = 0u;
             Vector2f _previous_uv_jitter = Vector2f::kZero;
             bool _has_previous_camera = false;

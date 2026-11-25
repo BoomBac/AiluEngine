@@ -232,7 +232,7 @@ namespace Ailu
             data._CameraPos = Vector4f(camera_pos, 1.0f);
 
             s_sprite_batcher->Build({render_data});
-            // batcher 自己的顶点/索引/实例缓冲也是第一次用到时才异步创建的
+            // Batcher 的顶点和索引缓冲在第一次预览时异步创建。
             if (!s_sprite_batcher->IsReadyForRender())
                 return false;
 

@@ -16,7 +16,7 @@ namespace Ailu::Render
         _bloom_compose_mat = MakeRef<Material>(shader, "BloomCompose");
     }
 
-    RDG::RGHandle BloomPass::Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderingData &rendering_data,
+    RDG::RGHandle BloomPass::Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,
                                     const BloomSettings &settings)
     {
         (void) rendering_data;
@@ -47,7 +47,7 @@ namespace Ailu::Render
                 builder.Read(input);
                 (void) builder.Write(output);
             }, [this, input, output, settings, i, source_width, source_height](RDG::RenderGraph &graph,
-                                                                               CommandBuffer *cmd, const RenderingData &)
+                                                                               CommandBuffer *cmd, const RenderPassContext &)
             {
                 cmd->SetRenderTarget(graph.GetTexture(std::format("BloomMip_{}", i)));
                 const f32 mip_scale = static_cast<f32>(i + 1u);
@@ -73,7 +73,7 @@ namespace Ailu::Render
                 builder.Read(output, EResourceUsage::kWriteRTV);
                 (void) builder.Write(output);
             }, [this, current, output, settings, i, source_width, source_height](RDG::RenderGraph &graph,
-                                                                                 CommandBuffer *cmd, const RenderingData &)
+                                                                                 CommandBuffer *cmd, const RenderPassContext &)
             {
                 const RDG::RGHandle target = graph.GetTexture(std::format("BloomMip_{}", i - 2u));
                 cmd->SetRenderTargetLoadAction(target, ELoadStoreAction::kLoad);
@@ -99,7 +99,7 @@ namespace Ailu::Render
             builder.Read(source);
             builder.Read(bloom);
             (void) builder.Write(output);
-        }, [this, source, bloom, output, settings](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderingData &)
+        }, [this, source, bloom, output, settings](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             cmd->SetRenderTarget(graph.GetTexture("BloomColor"));
             _bloom_compose_mat->SetVector("_SampleParams", Vector4f(0.0f, 0.0f, 0.0f, settings._intensity));
