@@ -2,7 +2,7 @@
     "name": "ailu-shader-tools",
     "displayName": "Ailu Shader Tools",
     "description": "Completion, diagnostics, hover and navigation for AiluEngine shader metadata in HLSL files.",
-    "version": "0.1.1",
+    "version": "0.1.3",
     "publisher": "ailu",
     "license": "MIT",
     "engines": {
@@ -60,6 +60,11 @@
                 "path": "./snippets/hlsl.json"
             }
         ],
+        "grammars": [{
+            "scopeName": "ailu.shader.metadata.injection",
+            "path": "./syntaxes/ailu-metadata.tmLanguage.json",
+            "injectTo": ["source.hlsl"]
+        }],
         "semanticTokenScopes": [
             {
                 "language": "hlsl",

@@ -122,6 +122,11 @@ export function activate(context: vscode.ExtensionContext): void {
             if (editor && isHlsl(editor.document))
                 highlighter.update(editor.document);
         }),
+        vscode.window.onDidChangeVisibleTextEditors(editors => {
+            for (const editor of editors)
+                if (isHlsl(editor.document))
+                    highlighter.update(editor.document);
+        }),
         vscode.workspace.onDidChangeTextDocument(event => {
             if (!isHlsl(event.document))
                 return;

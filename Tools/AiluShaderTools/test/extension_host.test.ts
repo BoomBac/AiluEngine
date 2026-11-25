@@ -35,6 +35,11 @@ export async function run(): Promise<void> {
         for (const file of modules) assert.equal(Hash(await fs.readFile(path.join(extension.extensionPath, "out/src", file))),
             Hash(await fs.readFile(path.join(expected_directory, file))), file);
         checks.push(`actual installed VSIX activated; all ${modules.length} packaged JS module hashes match expected build`);
+        const grammar_file = "syntaxes/ailu-metadata.tmLanguage.json";
+        assert.equal(Hash(await fs.readFile(path.join(extension.extensionPath, grammar_file))),
+            Hash(await fs.readFile(path.resolve(expected_directory, "../..", grammar_file))));
+        assert.equal(extension.packageJSON.contributes.grammars.some((entry: {injectTo: string[]}) => entry.injectTo.includes("source.hlsl")), true);
+        checks.push("installed HLSL metadata injection grammar is registered and matches source asset hash");
         const commands = await vscode.commands.getCommands(true);
         for (const command of ["validateCurrentFile", "normalizeMetadata", "insertPass", "compilePass", "analyzeCurrentShader", "generateDocumentation", "cacheStatistics"])
             assert.equal(commands.includes(`ailuShader.${command}`), true, command);

@@ -59,3 +59,12 @@ Use `-default_output` to omit both output/DXC settings and copy the existing SDK
 The harness checks every packaged JS module hash, all commands, actual providers/edits/configuration/compilation/report Webview/docs/cache and dependent invalidation, then uninstalls the private package.
 Command API smoke, native keyboard/mouse, native visual acceptance and GPU preview are recorded separately. The first version does not implement GPU preview.
 Per-stage exact evidence and known failures are maintained in `progress.md`; C++ build is N/A for this TS-only write set.
+
+## Metadata coloring compatibility (0.1.3)
+
+`syntaxes/ailu-metadata.tmLanguage.json` injects into the existing `source.hlsl` syntax grammar, restricted to metadata blocks.
+It adds theme scopes without registering/replacing another HLSL semantic token provider. Existing text decorations remain a compatibility layer.
+`onDidChangeVisibleTextEditors` refreshes decorations when a restored/split editor becomes visible. Existing owner/disposal contracts remain unchanged.
+Run `Test/ShaderTools/Run-HighlightGrammar.ps1` through Invoke Cpu with explicit existing VS Code app root/code executable/HLSL grammar and a task evidence directory.
+The runner uses only the local VS Code bundled TextMate/Oniguruma, checks both baseline and injected grammars, and fails on token regressions outside metadata.
+For installation, pass `--profile cpp` when that is the workspace profile; a successful Default install does not prove the active profile was updated.

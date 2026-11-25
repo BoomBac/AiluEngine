@@ -163,3 +163,37 @@ Suite `F:/AiluEngine/Parallel/ai-peripheral-integration-20261125-02`；baseline 
 - 日常 VS Code 已安装同一验收 VSIX 0.1.1，27 个 JS module SHA256 与验收构建逐一一致，7 commands manifest 齐全。
 - 安装证据与原 0.1.0 备份：`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/s2-vscode-path-fix-install-20261126-01/result.json`、`install.log`、`backup-0.1.0`。
 - 当前日常窗口未强制重启；用户执行 Developer: Reload Window 后加载新版。本次没有新 GPU 功能或跨任务集成请求。
+
+## 2026-11-26 · Metadata coloring compatibility hotfix (0.1.3)
+
+### Purpose / Scope / Baseline
+
+修复用户在实际 cpp profile 重载后 metadata 块只显示普通注释颜色的问题。本轮无 GPU preview 或引擎代码改动。
+沿用 s2-output-fix task；实现起点 `60145026`，主干修复前 `bb9a085b`。原 profile 0.1.0 → 0.1.1 漏装问题已通过显式 `--profile cpp` 更正。
+本次证据根：`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/s2-highlighting-fix-20261126-01`。
+
+### Progress / Decision Log / Surprises & Discoveries
+
+- 实际运行 trace `color-probe.jsonl` 证明 blit 24 个 fields、48 个 key/value ranges 正确，visible editor URI 也匹配；实际画面仍未显示装饰颜色。
+- 字体样式与 GPU on/off 对照均未恢复颜色；0.1.2 仅中间探测版，不作为最终修复。不能将实验性 GPU 判定为已证实根因。
+- 最终添加注入既有 `source.hlsl` 的 TextMate grammar，让 metadata key/value 走原生 syntax token；保留 HLSL language server/provider。
+- 范围为 info/pass/properties 块；沿用现有 semantic scope 对应的主题角色，包含 legacy bein、15 类字段、未知字段及属性类型/annotation。
+- 普通注释、block comment 内伪 marker、metadata 之后的 HLSL token scopes 保持原样。grammar 只决定着色，不改变 parser/diagnostic/metadata 语义。
+- 补 visible editors 变化时刷新既有 decorations，覆盖恢复/分栏时机；不引入新全局状态。
+- 临时安装探测代码已移除；最终安装 27 个 JS 与 grammar 均逐项 hash 验证。cpp settings 已逐字节恢复原件，原 GPU on、Eva Dark 与 Victor Mono 保留。
+- 原生调试工具阻止控制台粘贴后未绕过；最终通过 bundled TextMate/Oniguruma 的独立 runner 与实际窗口画面验收。
+
+### Validation / Outcomes
+
+- PASS：Invoke Cpu → Run-HighlightGrammar.ps1，VS Code 现有 bundled tokenizer + 已安装 shader-validator 的实际 HLSL grammar；无下载或依赖新增。
+- `grammar-02/grammar-result.json`：15 类字段 key/value、未知字段、property、CRLF/LF、Unicode/legacy alias、普通/block comment 隔离、blit 48 tokens 与后续 HLSL token 精确不变。
+- PASS：Invoke Cpu → Run-Acceptance.ps1，`acceptance-01/result.json` / npm-test.log / VSIX；TS 编译、81 shader 回归、真实 DXC/反射/输出路径/docs/cache 通过。
+- PASS：Invoke Desktop → Run-VsCodeSmoke.ps1 -default_output，`host-02/extension-host-result.json`，13 项实际安装包 host 检查，含 grammar 注册/asset hash，卸载仅私有副本。
+- PASS：统一 Desktop lock 内安装至 Default + cpp 0.1.3，27 个 JS/grammar hash 与已验收产物一致，`final-install-result.json`。
+- PASS：实际日常 cpp 窗口原生 Reload Window 后，Eva Dark + 原 GPU on 下 blit 三个 Pass 字段名与值恢复不同颜色，HLSL 正常显示；CUA 工具返回图像为实际会话视觉证据。
+- build-debug N/A：仅 TS/JSON/PS/文档，无 C++ 构建输入变化；没有以旧 Engine 构建代替此次测试。
+
+### Blockers / Next Step / Resume Protocol
+
+着色修复已完成实际视觉验收，用户无需再次重载；未 push。后续仅需提交并将此修复应用到主干，不开展 GPU preview。
+需要恢复时先核对 cpp profile registry、已安装 0.1.3 与以上证据；不要只核对默认 profile。

@@ -148,3 +148,7 @@ compiles and discards late results. Analysis/cache work is cancellable; extensio
 | GPU Playground preview | Not implemented; first version is offline compile plus verifiable artifacts |
 
 Known packaging warnings for this existing extension are the absent repository and LICENSE fields/files; they do not prevent VSIX creation.
+
+Metadata keys and values also use a TextMate injection into the existing `source.hlsl` grammar. This retains field colors when editor rendering
+ignores text decorations, and keeps ordinary HLSL comments/code outside the metadata block unchanged. It does not replace another HLSL language server.
+The extension needs an HLSL syntax grammar supplied by VS Code or an existing HLSL extension for injection coloring.

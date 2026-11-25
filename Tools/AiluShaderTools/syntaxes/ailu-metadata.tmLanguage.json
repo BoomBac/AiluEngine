@@ -1,0 +1,293 @@
+{
+    "scopeName": "ailu.shader.metadata.injection",
+    "injectionSelector": "L:source.hlsl -comment -string",
+    "patterns": [
+        {
+            "name": "meta.ailu.metadata.hlsl",
+            "begin": "(?i)^\\s*(//\\s*info\\s+(?:begin|bein))\\s*$",
+            "beginCaptures": {
+                "1": {
+                    "name": "keyword.control.ailu.marker.hlsl"
+                }
+            },
+            "end": "(?i)^\\s*(//\\s*info\\s+end)\\s*$",
+            "endCaptures": {
+                "1": {
+                    "name": "keyword.control.ailu.marker.hlsl"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "meta.ailu.pass.hlsl",
+                    "begin": "(?i)^\\s*(//\\s*pass\\s+begin::)\\s*$",
+                    "beginCaptures": {
+                        "1": {
+                            "name": "keyword.control.ailu.marker.hlsl"
+                        }
+                    },
+                    "end": "(?i)^\\s*(//\\s*pass\\s+end::)\\s*$|(?i)(?=^\\s*//\\s*info\\s+end\\s*$)",
+                    "endCaptures": {
+                        "1": {
+                            "name": "keyword.control.ailu.marker.hlsl"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(name)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "entity.name.function.ailu.name.hlsl"
+                                },
+                                "4": {
+                                    "name": "entity.name.function.ailu.name.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(vert)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "support.function.ailu.vert.hlsl"
+                                },
+                                "4": {
+                                    "name": "support.function.ailu.vert.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(pixel)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "support.constant.ailu.pixel.hlsl"
+                                },
+                                "4": {
+                                    "name": "support.constant.ailu.pixel.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(geometry)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "support.type.ailu.geometry.hlsl"
+                                },
+                                "4": {
+                                    "name": "support.type.ailu.geometry.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Cull)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "keyword.control.ailu.cull.hlsl"
+                                },
+                                "4": {
+                                    "name": "keyword.control.ailu.cull.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Queue)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "storage.type.ailu.queue.hlsl"
+                                },
+                                "4": {
+                                    "name": "storage.type.ailu.queue.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Topology)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "constant.language.ailu.topology.hlsl"
+                                },
+                                "4": {
+                                    "name": "constant.language.ailu.topology.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Blend)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "keyword.operator.ailu.blend.hlsl"
+                                },
+                                "4": {
+                                    "name": "keyword.operator.ailu.blend.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Fill)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "entity.name.class.ailu.fill.hlsl"
+                                },
+                                "4": {
+                                    "name": "entity.name.class.ailu.fill.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(ZTest)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "variable.language.ailu.ztest.hlsl"
+                                },
+                                "4": {
+                                    "name": "variable.language.ailu.ztest.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(ZWrite)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "storage.modifier.ailu.zwrite.hlsl"
+                                },
+                                "4": {
+                                    "name": "storage.modifier.ailu.zwrite.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Stencil)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "entity.other.attribute-name.ailu.stencil.hlsl"
+                                },
+                                "4": {
+                                    "name": "entity.other.attribute-name.ailu.stencil.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(ColorMask)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "constant.numeric.ailu.colormask.hlsl"
+                                },
+                                "4": {
+                                    "name": "constant.numeric.ailu.colormask.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(Conservative)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "punctuation.definition.ailu.conservative.hlsl"
+                                },
+                                "4": {
+                                    "name": "punctuation.definition.ailu.conservative.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "(?i)^\\s*(//\\s*)(multi_compile)(\\s+)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "entity.name.tag.ailu.multi_compile.hlsl"
+                                },
+                                "4": {
+                                    "name": "entity.name.tag.ailu.multi_compile.hlsl"
+                                }
+                            }
+                        },
+                        {
+                            "match": "^\\s*(//\\s*)([A-Za-z_]\\w*)(\\s*:\\s*)(.*)$",
+                            "captures": {
+                                "1": {
+                                    "name": "punctuation.definition.comment.hlsl"
+                                },
+                                "2": {
+                                    "name": "invalid.illegal.ailu.field.hlsl"
+                                },
+                                "4": {
+                                    "name": "invalid.illegal.ailu.field.hlsl"
+                                }
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "meta.ailu.properties.hlsl",
+                    "begin": "(?i)^\\s*(//\\s*properties)\\s*$",
+                    "beginCaptures": {
+                        "1": {
+                            "name": "keyword.control.ailu.marker.hlsl"
+                        }
+                    },
+                    "end": "^\\s*(//\\s*\\})\\s*$|(?i)(?=^\\s*//\\s*info\\s+end\\s*$)",
+                    "endCaptures": {
+                        "1": {
+                            "name": "keyword.control.ailu.marker.hlsl"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "match": "(\\[[^\\]]+\\])",
+                            "name": "storage.modifier.ailu.property.hlsl"
+                        },
+                        {
+                            "match": "\\b(Texture2D|Texture3D|Color|Range|Float|Vector)\\b",
+                            "name": "support.type.ailu.property.hlsl"
+                        }
+                    ]
+                },
+                {
+                    "match": "//.*$",
+                    "name": "comment.line.double-slash.hlsl"
+                }
+            ]
+        }
+    ]
+}
