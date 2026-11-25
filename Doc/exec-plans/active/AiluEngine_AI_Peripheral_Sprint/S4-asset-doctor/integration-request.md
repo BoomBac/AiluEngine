@@ -21,3 +21,8 @@ One hardcoded menu-entry addition, adjacent-line conflict risk only. Final forma
 Real native menu/panel entry, actual CLI/report work, cancellation/navigation and paired-theme checks were performed with the approved temporary row; see m5-panel-acceptance.md. The row was removed by exact reverse-check/reverse git apply after all own Editor processes exited. Original/restored EditorLayer SHA256 match; `s4-panel-followup/menu-glue-restore.json` contains the receipt. No shared file is staged. The preserved patch is reviewable formal glue, not automatically merged integration.
 
 M5 overall Gate remains BLOCKED by missing safe public workspace project-switch/no-project host support in feature-requests.md. Do not interpret foreign-report rejection or another process's project startup as that transition gate. Final branch delivers actual panel implementation/fixes and evidence with this limitation explicit.
+
+
+## Subsequent main integration (2026-11-25)
+
+The user explicitly authorized main integration. The coordinator merged S1/S2/S4 and committed the permanent Window-menu row in 1a5c0e6e. A fresh merged-source Suite passed full build-debug and native menu/report-load checks (169 assets, 0 findings, 4 typed edges). See ../integration-status.md for exact evidence. The earlier temporary rollback above remains historical fact; shared-menu registration is now integrated. M5 project-lifecycle acceptance remains BLOCKED and is not waived.

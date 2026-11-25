@@ -2,43 +2,66 @@
 
 ## Purpose / Scope / Non-goals
 
-Integrate the user-authorized first wave S1/S2/S4 into local master. Include the real S4 Window menu entry. No push, S2 GPU preview, other Sprint task, new project-lifecycle API or live CI activation.
+Integrate user-authorized S1/S2/S4 into local master, including the real S4 Window menu entry. No push, S2 GPU preview, other Sprint task, new project-lifecycle API or live CI activation.
 
 ## Architecture Constraints / Baseline / Target Outcome
 
-Frozen development baseline: 7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8. Preserve independent task histories and managed local presets. Validate committed merged source in a new isolated Suite; old Suite baselines stay unchanged. Integration does not turn an independent BLOCKED item into PASS.
+Development baseline: 7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8. Merged code + permanent menu commit validated: 1a5c0e6ede1e5968676b73b2689cf40210d01cdd. The final documentation commit changes no compiled source. Independent task histories, old Suite baselines and managed presets are preserved. Integration does not turn BLOCKED into PASS.
 
 ## Current Milestone / Progress
 
-2026-11-25 (Asia/Hong_Kong): the user explicitly authorized merging the delivered branches into main. All three non-fast-forward merges completed without source conflicts. Shared S4 menu registration is applied by the coordinator; merged-source verification is in progress.
+2026-11-25 (Asia/Hong_Kong): local main integration and the defined merged-source verification are complete. The user explicitly authorized merging the delivered branches after the S4 M5 limitation was reported. Three non-fast-forward merges completed without source conflicts.
 
 | Task | Independent Gate | Source commit | Merge commit | Shared glue | Integration Gate |
 |---|---|---|---|---|---|
-| S1 | M0–M3 PASS | f9b92540af9817be45628c0b356996e023f6a4ef | 5c700115 | None required; optional CI draft remains inactive | IN_PROGRESS |
-| S2 | M0–M3 PASS; GPU preview canceled | 18f072cb83703e2c6bd97d3c39ea21db72b4ad2d | 6ed0854e | No Engine/CMake registration needed | IN_PROGRESS |
+| S1 | M0–M3 PASS | f9b92540af9817be45628c0b356996e023f6a4ef | 5c700115 | None required; optional CI draft inactive | PASS: 16 tests + 4 native quick cases |
+| S2 | M0–M3 PASS; GPU preview canceled | 18f072cb83703e2c6bd97d3c39ea21db72b4ad2d | 6ed0854e | No Engine/CMake registration | PASS: TS/DXC/reflection/workflow/VSIX package |
 | S3 | NOT_STARTED | — | — | — | NOT_RUN |
-| S4 | CLI M0–M3 + panel M4 PASS; M5 BLOCKED | 1d023e272d9858535da605643d684f37a7cf2dc6 | f63373a9 | Window → Asset Doctor, reflected Dock factory | IN_PROGRESS |
+| S4 | CLI M0–M3 + panel M4 PASS; M5 BLOCKED | 1d023e272d9858535da605643d684f37a7cf2dc6 | f63373a9 | Window → Asset Doctor, reflected Dock factory | Supported integration checks PASS; full M5 still BLOCKED |
 | S5 | NOT_STARTED | — | — | — | NOT_RUN |
 | S6 | NOT_STARTED | — | — | — | NOT_RUN |
 | S7 | NOT_STARTED | — | — | — | NOT_RUN |
 
 ## Relevant Files / Milestones / Decision Log
 
-S1: Tools/TestPlatform and Test/TestPlatform. S2: Tools/AiluShaderTools and Test/ShaderTools. S4: Tools/AssetDoctor, Editor/{Inc,Src}/AssetDoctor, Test/AssetDoctor and one EditorLayer menu line. Each task's existing progress/guide remains its independent acceptance record.
+S1: Tools/TestPlatform and Test/TestPlatform. S2: Tools/AiluShaderTools and Test/ShaderTools. S4: Tools/AssetDoctor, Editor/{Inc,Src}/AssetDoctor, Test/AssetDoctor and one EditorLayer menu line. Existing per-task progress remains its independent acceptance history; this file owns subsequent integration status.
 
-1. Preserve individual histories using three --no-ff merges.
-2. Apply the reviewed one-line S4 menu patch permanently; no new global service or Engine dependency.
-3. Run merged-source CPU/tool checks and full build-debug in a fresh Suite, then verify the native menu entry with an isolated project and unified Desktop lock.
-4. Record exact evidence/remaining limitations; leave remote branches and old task worktrees unchanged.
+1. Preserved individual histories with three --no-ff merges.
+2. Applied the reviewed one-line S4 menu patch permanently; no core API, shared CMake change or new global service.
+3. Created a fresh integration Suite/check-out from the committed merged SHA and ran CPU/tool checks, full build-debug and actual native menu/report-load verification.
+4. Closed only the owned Editor and restored all five private config/source files. No push or unrelated task worktree edits.
 
 ## Surprises & Discoveries
 
-The first merge could not write the index because .git/index.lock was a pre-existing zero-byte file dated before this run. No Git process was active. The valid main index and old lock were backed up, then only that verified stale lock was removed. The failed attempt changed no source or HEAD; only its own merge metadata was cleared before retry. No index reset, stash or unrelated worktree cleanup occurred. After the three merges the index also became truncated; its damaged bytes were preserved, and git read-tree HEAD rebuilt only the index from the committed merged tree. The three uncommitted menu/document edits were retained and verified. The external cause of repeated index corruption is unconfirmed.
+The first merge could not write the index: .git/index.lock was a pre-existing zero-byte file with no active Git process. The valid index and stale lock were backed up; only that verified old lock was removed, and only the failed attempt's own merge metadata was cleared. The three merges then succeeded.
 
-## Validation / Blockers / Known Follow-ups
+Git subsequently intermittently reported index file smaller than expected. The later captured index was 376094 bytes, so persistent zero-length corruption is not established. No external cause is confirmed. Index copies/status receipts were retained. Before reconstructing the index from committed HEAD, the coordinator verified the actual main source had no uncommitted changes and any stale staged entries were confined to its own menu/document files; no user source was reset/checked out/stashed. The first partially initialized integration Suite is retained, not overwritten.
 
-Evidence: F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/integration-20261125-s1-s2-s4-01. New merged-source Suite baseline/build receipts will be recorded here after validation. S4 M5 project-switch/no-project host support remains BLOCKED; native drag/horizontal movement and full global B1 certification are not passed. No core changes or acceptance waiver are implied by this merge authorization. S1's optional self-hosted CI workflow is not activated by this integration.
+## Validation
+
+Actual Suite: F:/AiluEngine/Parallel/ai-peripheral-integration-20261125-02, task integration. Baseline 1a5c0e6ede1e5968676b73b2689cf40210d01cdd. Its repo provider is the existing S4 checkout for stable local object/submodule reads; the new Worktree itself contains the exact merged commit. No source was copied from dirty task trees. Old Suite baselines stay unchanged.
+
+Evidence root E: F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-peripheral-integration-20261125-02/integration.
+
+| Check | Result | Evidence under E |
+|---|---|---|
+| New Suite Check / Configure | PASS | reports/merged-build-01/Configure.result.json; final guard receipts |
+| Full default build-debug (ALL) | PASS, Engine + Editor compile/link; Player excluded from default ALL | reports/merged-build-01/Build.result.json, stdout/stderr |
+| S1 Python unit/report/ownership regressions | PASS 16 | reports/merged-cpu-01/s1/{capture.json,stderr.log} |
+| S1 actual native quick profile | PASS 4/4, exit0 | reports/native-quick-01/{results.json,summary.json,report.html} |
+| S2 TypeScript / real DXC / reflection / variants / workflows | PASS, 81 repository shaders checked | reports/merged-cpu-01/s2/npm-test.log, result.json |
+| S2 merged-source VSIX packaging | PASS, 33 files | reports/merged-cpu-01/s2/ailu-shader-tools.vsix, vsix.log |
+| S4 CLI / native immutable model | PASS 18 / 14 | reports/merged-cpu-01/s4-cli and s4-model |
+| Permanent menu / reflected Dock / real report load | PASS native mouse and keyboard; 169 assets, 0 findings, 4 edges | reports/merged-editor-01/coordinator-identity.json; native action receipt; capture |
+| Capture transport / PNG review | completed 1491×902 Dark PNG, opened and visually inspected | reports/merged-editor-01/capture-status.json; capture/session_1/window_0000.png |
+| Owned Editor shutdown / restoration | exit0, all five original byte hashes restored | reports/merged-editor-01/{exit.json,restore.json} |
+
+The merged-code UI smoke covers permanent entry/report loading, not global B1 acceptance. Prior S4 paired-theme/cancel/close/navigation evidence remains in its independent records. Actual private VSIX host installation was previously validated; this integration reran compile/test/package and did not repeat unchanged host installation. Packaging retains existing repository/license metadata warnings. No Cook, Player visual or remote CI validation is claimed.
+
+## Blockers / Known Follow-ups
+
+S4 M5 project-switch/no-project host support remains BLOCKED by the missing safe public workspace lifecycle entry. Native drag/horizontal movement and full global B1 certification remain unpassed. No acceptance waiver/core workaround is implied by merging. S1's optional self-hosted CI workflow stays an inactive draft. S2 GPU preview remains explicitly canceled.
 
 ## Outcomes / Next Step / Resume Protocol
 
-All three deliveries are in local master; validation pending. Read this file and the fresh Suite manifest before resuming. Use build-debug only, own fixture/config/session, and the uniform resource lock. Revert individual merge commits with the correct mainline only after explicit rollback authorization; do not reset/clean/stash another worktree. No push.
+S1/S2/S4 and the permanent Asset Doctor menu are committed in local master; defined integration checks passed. Read current Git state and this record before resuming. Keep the fresh Suite and receipts, use build-debug only and own session/resource lease. Additional S4 M5 lifecycle work requires an owner-supported safe entry; it is not part of this integration. Rollback needs a reviewed revert with the correct merge mainline, never reset/clean/stash another worktree. No push was performed.
