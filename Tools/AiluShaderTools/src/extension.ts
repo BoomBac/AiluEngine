@@ -8,10 +8,10 @@ import { findField, loadSchema } from "./schema";
 import { ShaderFieldHighlighter } from "./field_highlighter";
 import { ShaderDocumentSymbolProvider } from "./document_symbol_provider";
 
-const kSelector: vscode.DocumentSelector = [{language: "hlsl"}, {pattern: "**/*.hlsl"}];
+const kSelector: vscode.DocumentSelector = [{language: "hlsl"}, {pattern: "**/*.hlsl"}, {pattern: "**/*.hlsli"}];
 
 function isHlsl(document: vscode.TextDocument): boolean {
-    return document.languageId === "hlsl" || document.fileName.toLowerCase().endsWith(".hlsl");
+    return document.languageId === "hlsl" || /\.hlsli?$/i.test(document.fileName);
 }
 
 function shouldTriggerValueCompletion(document: vscode.TextDocument, change: vscode.TextDocumentContentChangeEvent,
@@ -116,6 +116,8 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.workspace.onDidChangeTextDocument(event => {
             if (!isHlsl(event.document))
                 return;
+            for (const dependent of index.GetDependents(event.document))
+                index.scheduleUpdate(dependent, () => refresh(dependent));
             highlighter.update(event.document);
             index.scheduleUpdate(event.document, data => {
                 diagnostics.set(event.document.uri, provideDiagnostics(event.document, schema, data));
@@ -130,7 +132,16 @@ export function activate(context: vscode.ExtensionContext): void {
                 && shouldTriggerValueCompletion(event.document, change, schema))
                 void vscode.commands.executeCommand("editor.action.triggerSuggest");
         }),
-        vscode.workspace.onDidSaveTextDocument(refresh),
+        vscode.workspace.onDidSaveTextDocument(document => {
+            refresh(document);
+            for (const dependent of index.GetDependents(document))
+                refresh(dependent);
+        }),
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration("ailuShader.includeDirectories"))
+                for (const document of vscode.workspace.textDocuments)
+                    refresh(document);
+        }),
         vscode.workspace.onDidCloseTextDocument(document => {
             diagnostics.delete(document.uri);
             highlighter.clear(document);

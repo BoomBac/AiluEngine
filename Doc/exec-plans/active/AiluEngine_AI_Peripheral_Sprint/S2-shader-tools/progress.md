@@ -48,6 +48,8 @@ M0 — 现有扩展补强 · PASS；下一阶段 M1
 - 原 extension 只索引当前文档；现增加递归 include entry completion/F12、全部重载位置及 Pass/Keyword document outline。
 - 原 npm 回归发现五个工具误报；保留 `m0-acceptance-1/2` 原始失败日志，补合法 2/4、非法 3/空值/无效枚举 fixture 后修正 consumer。
 - VSIX 打包成功，既有缺 repository/LICENSE 警告保留；未声称 VS Code 人工交互验收。
+- M0 review correction：记录打开根文档的 include closure；include 编辑/保存仅重建相关父文档，`.hlsli` 和 includeDirectories 配置变化也触发重建。
+  include 的磁盘读取不调用 openTextDocument，避免创建根文档事件链；补父符号重命名、关闭根文档后丢弃异步结果的 fixture。
 
 ## Validation
 

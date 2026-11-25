@@ -6,6 +6,7 @@ import { loadSchema } from "../src/schema";
 import { ShaderDefinitionProvider } from "../src/definition_provider";
 import { ShaderDocumentSymbolProvider } from "../src/document_symbol_provider";
 import { provideDiagnostics } from "../src/diagnostic_provider";
+import { DocumentIndex } from "../src/document_index";
 
 function Document(file: string, text: string): vscode.TextDocument {
     const lines = text.split(/\r?\n/);
@@ -52,6 +53,29 @@ export async function RunIncludeTests(): Promise<void> {
     const invalid = Document("fixtures/invalid.hlsl", "//info begin\n//pass begin::\n//Bogus: value\n//pass end::\n//info end");
     assert.equal(provideDiagnostics(invalid, schema).some(item => item.code === "AILU_SHADER_001"), true);
     assert.equal(loaded.length > 0, true);
+    const index = new DocumentIndex(schema);
+    index.update(root);
+    await index.UpdateIncludes(root, loader, []);
+    assert.deepEqual(index.GetDependents(include), [root]);
+    const changed = Document("fixtures/共享/entry.hlsli", "float4 RenamedVS() : SV_Position { return 0; }");
+    documents.set(changed.uri.fsPath, changed);
+    index.update(root);
+    await index.UpdateIncludes(root, loader, []);
+    assert.equal(index.get(root).symbols.some(symbol => symbol.name === "IncludedVS"), false);
+    assert.equal(index.get(root).symbols.some(symbol => symbol.name === "RenamedVS"), true);
+    let finish!: (document: vscode.TextDocument) => void;
+    index.update(root);
+    let delay_first = true;
+    const pending = index.UpdateIncludes(root, () => {
+        if (!delay_first) return Promise.resolve(changed);
+        delay_first = false;
+        return new Promise(resolve => { finish = resolve; });
+    }, []);
+    await Promise.resolve();
+    index.remove(root);
+    finish(changed);
+    assert.equal(await pending, undefined, "closing a root discards pending include results");
+    index.dispose();
     for (const [value, valid] of [["Src,OneMinusSrc", true], ["Src,OneMinusSrc,One,OneMinusSrc", true],
         ["Src,OneMinusSrc,One", false], ["Src,,One,Zero", false], ["Invalid,One", false]] as const) {
         const blend = Document("fixtures/blend.hlsl", `//info begin\n//pass begin::\n//Blend: ${value}\n//pass end::\n//info end`);
