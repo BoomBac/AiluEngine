@@ -73,7 +73,7 @@ export async function RunCompilerTests(): Promise<void> {
             [path.resolve(__dirname, "../src/compiler_cli.js"), `@${invalid_request}`], {windowsHide: true}), (error: {code?: number}) => error.code === 2);
     }
     await assert.rejects(Compile({...request, entry: ""}));
-    await assert.rejects(Compile({...request, output_root: path.resolve("Engine/Res")}));
+    await assert.rejects(Compile({...request, output_root: "relative-output"}));
     await assert.rejects(Compile({...request, dxc_path: path.join(directory, "missing.exe")}));
     await fs.writeFile(path.join(evidence_root, "compiler-fixture-summary.json"), JSON.stringify(
         {schema: 1, results, bad, missing, cancelled, cancelled_in_flight, timed_out, replay}, null, 2));

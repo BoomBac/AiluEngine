@@ -15,6 +15,11 @@ async function WaitUntil(condition: () => Promise<boolean> | boolean): Promise<v
 
 export async function run(): Promise<void> {
     const evidence = process.env.SHADER_TOOLS_VSCODE_EVIDENCE!;
+    const default_output = process.env.SHADER_TOOLS_VSCODE_DEFAULT_OUTPUT === "1";
+    const default_root = path.join(evidence, "user-data/User/globalStorage/ailu.ailu-shader-tools/outputs");
+    const AssertDefaultOutput = (file: string): void => {
+        if (default_output) assert.equal(path.resolve(file).toLowerCase().startsWith(default_root.toLowerCase() + path.sep), true, file);
+    };
     const checks: string[] = [];
     let error_text: string | null = null;
     try {
@@ -25,9 +30,11 @@ export async function run(): Promise<void> {
         await extension.activate();
         assert.equal(extension.isActive, true);
         const Hash = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
-        assert.equal(Hash(await fs.readFile(path.join(extension.extensionPath, "out/src/extension.js"))),
-            Hash(await fs.readFile(process.env.SHADER_TOOLS_EXPECTED_EXTENSION_JS!)));
-        checks.push("actual installed VSIX activated; packaged JS hash matches expected build");
+        const expected_directory = path.dirname(process.env.SHADER_TOOLS_EXPECTED_EXTENSION_JS!);
+        const modules = (await fs.readdir(expected_directory)).filter(file => file.endsWith(".js"));
+        for (const file of modules) assert.equal(Hash(await fs.readFile(path.join(extension.extensionPath, "out/src", file))),
+            Hash(await fs.readFile(path.join(expected_directory, file))), file);
+        checks.push(`actual installed VSIX activated; all ${modules.length} packaged JS module hashes match expected build`);
         const commands = await vscode.commands.getCommands(true);
         for (const command of ["validateCurrentFile", "normalizeMetadata", "insertPass", "compilePass", "analyzeCurrentShader", "generateDocumentation", "cacheStatistics"])
             assert.equal(commands.includes(`ailuShader.${command}`), true, command);
@@ -35,6 +42,15 @@ export async function run(): Promise<void> {
         const uri = vscode.Uri.file(path.join(evidence, "workspace/smoke.hlsl"));
         let document = await vscode.workspace.openTextDocument(uri);
         await vscode.window.showTextDocument(document);
+        if (default_output) {
+            assert.equal(vscode.workspace.getConfiguration("ailuShader", uri).get<string>("compilerOutputDirectory", ""), "");
+            assert.equal(vscode.workspace.getConfiguration("ailuShader", uri).get<string>("dxcPath", ""), "");
+            const analysis = await vscode.commands.executeCommand<{json_file: string}>("ailuShader.analyzeCurrentShader");
+            assert.ok(analysis, "Diagnostics must work without configuring an output directory");
+            AssertDefaultOutput(analysis.json_file);
+            await vscode.window.showTextDocument(document);
+            checks.push("default diagnostics works with no output-directory setting and uses extension global storage");
+        }
         await vscode.commands.executeCommand("ailuShader.validateCurrentFile");
         const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>("vscode.executeDocumentSymbolProvider", uri);
         assert.equal(symbols?.length, 2);
@@ -55,14 +71,20 @@ export async function run(): Promise<void> {
         await vscode.workspace.getConfiguration("ailuShader", uri).update("lintSeverity", "warning", vscode.ConfigurationTarget.Workspace);
         await WaitUntil(() => vscode.languages.getDiagnostics(uri).some(item => item.code === "AILU_LINT_001" && item.severity === vscode.DiagnosticSeverity.Warning));
         checks.push("lint configuration change refreshes actual diagnostic collection");
-        const compiled = await vscode.commands.executeCommand<{status: string; bytecode: string}>("ailuShader.compilePass",
+        const compiled = await vscode.commands.executeCommand<{status: string; bytecode: string; run_directory: string; response_file: string}>(
+            "ailuShader.compilePass",
             {pass_index: 0, field_key: "vert", profile: "vs_6_6"});
         assert.equal(compiled?.status, "SUCCESS");
+        AssertDefaultOutput(compiled!.run_directory);
+        const compiled_dxc = JSON.parse(await fs.readFile(compiled!.response_file, "utf8")).dxc_path as string;
+        if (default_output) assert.equal(path.resolve(compiled_dxc).toLowerCase()
+            .startsWith(path.join(evidence, "workspace").toLowerCase() + path.sep), true, compiled_dxc);
         assert.equal((await fs.stat(compiled!.bytecode)).size > 0, true);
         checks.push("installed command selects parsed Pass and actually compiles with SDK DXC");
         await vscode.window.showTextDocument(document);
         const analysis = await vscode.commands.executeCommand<{json_file: string; html_file: string}>("ailuShader.analyzeCurrentShader");
         assert.ok(analysis);
+        AssertDefaultOutput(analysis.json_file);
         const report = JSON.parse(await fs.readFile(analysis.json_file, "utf8"));
         assert.equal(report.reflection.status, "available");
         assert.equal(report.compiled_variants[0].status, "verified_explicit_compile");
@@ -72,9 +94,20 @@ export async function run(): Promise<void> {
         const docs = await vscode.commands.executeCommand<{markdown_file: string}>("ailuShader.generateDocumentation");
         assert.equal((await fs.readFile(docs!.markdown_file, "utf8")).includes("IncludedVS"), true);
         await vscode.window.showTextDocument(document);
+        AssertDefaultOutput(docs!.markdown_file);
         const cache = await vscode.commands.executeCommand<{json_file: string}>("ailuShader.cacheStatistics", path.join(evidence, "cache"));
+        AssertDefaultOutput(cache!.json_file);
         assert.equal(JSON.parse(await fs.readFile(cache!.json_file, "utf8")).logical_bytes, 4);
         checks.push("installed documentation and read-only cache-statistics commands");
+        if (default_output) {
+            const custom_root = path.join(evidence, "custom-output");
+            await vscode.workspace.getConfiguration("ailuShader", uri).update("compilerOutputDirectory", custom_root, vscode.ConfigurationTarget.Workspace);
+            await vscode.window.showTextDocument(document);
+            const custom = await vscode.commands.executeCommand<{markdown_file: string}>("ailuShader.generateDocumentation");
+            assert.ok(custom);
+            assert.equal(path.resolve(custom.markdown_file).toLowerCase().startsWith(custom_root.toLowerCase() + path.sep), true);
+            checks.push("explicit output setting overrides global storage in the installed extension");
+        }
         await vscode.window.showTextDocument(document);
         let close_event = false;
         const close_subscription = vscode.workspace.onDidCloseTextDocument(closed => { if (closed.uri.toString() === uri.toString()) close_event = true; });
@@ -84,7 +117,7 @@ export async function run(): Promise<void> {
         const changed_document = new Promise<vscode.TextDocument>((resolve, reject) => {
             native_process.spawn = (...args: unknown[]) => {
                 const child = original_spawn(...args);
-                if (String(args[0]).toLowerCase() === vscode.workspace.getConfiguration("ailuShader", uri).get<string>("dxcPath", "").toLowerCase()) {
+                if (String(args[0]).toLowerCase() === compiled_dxc.toLowerCase()) {
                     child.once("spawn", () => {
                         native_process.spawn = original_spawn;
                         // The documented language-change API guarantees close/open events; closing an editor tab does not.
@@ -117,7 +150,7 @@ export async function run(): Promise<void> {
         await WaitUntil(async () => !(await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeDefinitionProvider", uri, new vscode.Position(3, 12)))?.length);
         checks.push("real include edit invalidates open parent symbols without a workspace scan");
         await include.save();
-    } catch (error) { error_text = String(error); throw error; }
+    } catch (error) { error_text = error instanceof Error ? error.stack ?? error.message : String(error); throw error; }
     finally {
         await fs.writeFile(path.join(evidence, "extension-host-result.json"), JSON.stringify({schema: 1, status: error_text ? "FAIL" : "PASS", checks,
             error: error_text, vscode_version: vscode.version, native_keyboard_mouse: "NOT_RUN", native_visual_acceptance: "NOT_RUN", gpu_preview: "NOT_IMPLEMENTED"}, null, 2));

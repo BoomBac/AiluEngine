@@ -86,7 +86,9 @@ if (errors > 0)
 console.log(`Repository shader regression passed (${shaderFiles(shader_directory).length} files, ${warnings} warnings).`);
 console.log("Ailu Shader Tools parser tests passed.");
 const test_timeout = setTimeout(() => { console.error("Async fixtures timed out."); process.exitCode = 1; }, 60000);
-require("../out/test/include_index.test.js").RunIncludeTests().then(() => require("../out/test/compiler.test.js").RunCompilerTests())
+require("../out/test/output_paths.test.js").RunOutputPathTests()
+    .then(() => require("../out/test/compiler_paths.test.js").RunCompilerPathTests())
+    .then(() => require("../out/test/include_index.test.js").RunIncludeTests()).then(() => require("../out/test/compiler.test.js").RunCompilerTests())
     .then(() => require("../out/test/analysis.test.js").RunAnalysisTests())
     .then(() => require("../out/test/workflow.test.js").RunWorkflowTests())
     .catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(test_timeout));

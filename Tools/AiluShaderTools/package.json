@@ -2,7 +2,7 @@
     "name": "ailu-shader-tools",
     "displayName": "Ailu Shader Tools",
     "description": "Completion, diagnostics, hover and navigation for AiluEngine shader metadata in HLSL files.",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "publisher": "ailu",
     "license": "MIT",
     "engines": {
@@ -22,8 +22,11 @@
                     "default": [],
                     "description": "Explicit absolute include search directories for source navigation. Conditional branches are not evaluated."
                 },
-                "ailuShader.dxcPath": {"type": "string", "scope": "resource", "default": "", "description": "Explicit absolute SDK dxc executable path."},
-                "ailuShader.compilerOutputDirectory": {"type": "string", "scope": "resource", "default": "", "description": "Explicit task output directory under F:/AiluEngine/TestArtifacts."},
+                "ailuShader.dxcPath": {"type": "string", "scope": "resource", "default": "", "description": "Optional absolute DXC executable path. Empty searches this workspace SDK and PATH."},
+                "ailuShader.compilerOutputDirectory": {
+                    "type": "string", "scope": "resource", "default": "",
+                    "description": "Optional absolute output directory. Empty uses extension global storage; each operation creates a unique subdirectory."
+                },
                 "ailuShader.compileProfiles": {"type": "object", "scope": "resource", "default": {}, "additionalProperties": {"type": "string"}, "description": "Explicit vertex/pixel/geometry DXC profiles. Unset stages prompt for a profile."},
                 "ailuShader.compileDefines": {"type": "array", "scope": "resource", "items": {"type": "string"}, "default": [], "description": "Explicit NAME or NAME=value defines; runtime macros are never inferred."},
                 "ailuShader.compileTimeoutMs": {"type": "number", "scope": "resource", "default": 30000, "minimum": 1, "maximum": 600000},

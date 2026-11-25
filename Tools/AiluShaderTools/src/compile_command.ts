@@ -1,4 +1,6 @@
 import * as vscode from "vscode";
+import { ResolveOutputDirectory } from "./output_paths";
+import { ResolveDxcPath } from "./compiler_paths";
 import { Compile, CompileResult } from "./dxc_runner";
 import { DocumentIndex } from "./document_index";
 import { findField, ShaderMetaSchema } from "./schema";
@@ -32,6 +34,8 @@ export function RegisterCompileCommand(context: vscode.ExtensionContext, index: 
         if (!profile) return;
         diagnostics.clear();
         try {
+            const dxc_path = await ResolveDxcPath(settings.get<string>("dxcPath", ""),
+                vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath);
             let document_closed = false;
             const result = await vscode.window.withProgress({location: vscode.ProgressLocation.Notification, title: "Compiling Ailu shader", cancellable: true},
                 async (_progress, token) => {
@@ -43,8 +47,9 @@ export function RegisterCompileCommand(context: vscode.ExtensionContext, index: 
                     });
                     if (token.isCancellationRequested || document.isClosed) controller.abort();
                     try {
-                        return await Compile({dxc_path: settings.get<string>("dxcPath", ""), source_file: document.uri.fsPath,
-                            output_root: settings.get<string>("compilerOutputDirectory", ""), entry: selected.entry, profile,
+                        return await Compile({dxc_path, source_file: document.uri.fsPath,
+                            output_root: ResolveOutputDirectory(settings.get<string>("compilerOutputDirectory", ""), context.globalStorageUri.fsPath),
+                            entry: selected.entry, profile,
                             defines: settings.get<string[]>("compileDefines", []), include_directories: settings.get<string[]>("includeDirectories", []),
                             timeout_ms: settings.get<number>("compileTimeoutMs", 30000), language_version: settings.get<string>("hlslVersion") || undefined},
                             controller.signal);

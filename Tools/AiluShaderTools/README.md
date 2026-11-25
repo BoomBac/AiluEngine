@@ -38,7 +38,7 @@ Blend diagnostics accept the engine's existing two color factors or four color/a
 
 ## Explicit DXC source compilation
 
-`Ailu Shader: Compile Parsed Pass` chooses an entry from parsed metadata. Configure `ailuShader.dxcPath`, `compilerOutputDirectory`,
+`Ailu Shader: Compile Parsed Pass` chooses an entry from parsed metadata. Configure an optional `ailuShader.dxcPath` (otherwise the active workspace SDK and PATH are searched), optional `compilerOutputDirectory`,
 `includeDirectories`, `compileDefines`, and stage-keyed `compileProfiles` (`vertex` / `pixel` / `geometry`). Unconfigured profiles prompt
 for an explicit shader model. Save the document first. The command exposes cancellation, compiler diagnostics in Problems, and a
 copyable PowerShell command in **Ailu Shader Compiler**. Runtime macros and runtime variant equivalence are unsupported.
@@ -67,8 +67,10 @@ node Tools/AiluShaderTools/out/src/compiler_cli.js @F:/AiluEngine/TestArtifacts/
 Only schema 1 is accepted. `language_version` is optional; all other shown fields are required. Each invocation creates a unique
 directory containing the request, argv, logs, result and successful DXIL. Failure/cancellation/timeout return no successful artifact;
 the owned child is reaped before return. CLI exits are 0 success, 1 compiler/timeout failure, 130 cancellation, and 2 invalid request or
-environment error. Missing DXC is an environment error, never a passing compile. Output is restricted to an explicit task directory
-under `F:/AiluEngine/TestArtifacts` and never writes Engine shader caches.
+environment error. Missing DXC is an environment error, never a passing compile. CLI requests require an explicit absolute output directory.
+In VS Code, an empty `ailuShader.compilerOutputDirectory` uses the extension's global storage (`outputs` subdirectory); an explicit absolute
+setting overrides it. Compilation, diagnostics, documentation and cache reports each create a unique run folder and preserve existing files.
+Acceptance runners keep their own evidence under `F:/AiluEngine/TestArtifacts`; this is not a product path restriction.
 
 The verified local DXC 1.7.2308.7 does not advertise native `@file` in its help and rejected UTF-8/UTF-16 native response probes.
 The **tool's JSON response input** is expanded to a shell-free argv call; this does not claim native DXC response support. `-Fe` with

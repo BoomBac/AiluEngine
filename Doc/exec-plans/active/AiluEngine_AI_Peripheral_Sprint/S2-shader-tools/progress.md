@@ -121,3 +121,38 @@ M0–M3 已完成实际实现与独立验收：metadata/include 导航、显式 
 ## Resume Protocol
 
 先读本文件、README、../PARALLEL_PROTOCOL.md 和当前 milestone；按最新证据恢复，不重新扫描全部文档。必需 Gate 未 PASS 不得推进。
+
+## 2026-11-26 · Installed plugin path-error hotfix (0.1.1)
+
+### Purpose / Scope / Baseline
+
+用户本轮明确只修插件报错，不开发 GPU preview。保留以上第一批历史验收记录。
+新 task `s2-output-fix` 由 PeripheralWorkspace New 建立，Check PASS；未更改 Suite baseline。
+Suite `F:/AiluEngine/Parallel/ai-peripheral-integration-20261125-02`；baseline `1a5c0e6ede1e5968676b73b2689cf40210d01cdd`。
+实现仅在 `worktrees/s2-output-fix`，主干修复前 HEAD `0445658bcc55e4867fdccf8c4254451accf26832`。
+证据根：`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-peripheral-integration-20261125-02/s2-output-fix/reports/output-fix`。
+
+### Progress / Decision Log / Surprises & Discoveries
+
+- PASS：已安装 0.1.0 的空输出路径复现原报错，见 `installed-reproduction.log`。
+- 根因：默认空 output/DXC 设置直接传入显式路径 API；产品又错误硬编码测试证据盘符，旧 host fixture 总预先配置路径而漏测默认行为。
+- 修复：四个 VS Code 工作流空 output 设置使用 globalStorageUri/outputs；显式绝对路径仍可覆盖，唯一 run 子目录与已有文件保护保留。
+- 修复：DXC 空配置依次搜索当前文档 workspace 的现有 SDK 和绝对 PATH 目录；显式无效配置明确提示 ailuShader.dxcPath，不下载工具。
+- CLI 仍要求显式绝对路径；将旧“只能写 F 盘”负例改成相对路径拒绝，原因是测试证据位置与产品输出策略必须分开；新增默认/覆盖/独立目录/文件保留测试。
+- cache 输入输出重叠、真实 DXC 成功/错误/取消/timeout、反射与生命周期 oracle 均保留。
+- `vscode-default-01` 在真实编译 SUCCESS 后因新测试路径大小写比较失败；改为 Windows 规范化比较，保留失败证据。
+- 版本 0.1.1；无新增依赖、Engine/CMake/HLSL 改动。managed preset bridge 不提交。
+
+### Validation / Outcomes
+
+- PASS：Check；Invoke Cpu → Run-Acceptance.ps1 + package，`acceptance-02/result.json`、`npm-test.log`、VSIX。
+- PASS：TS 编译、81 shader 回归（0 error / 2 warnings）、默认路径/DXC发现、真实 VS/PS/CS、反射/include/variant、docs/cache 与既有 shader E2E。
+- PASS：统一 Desktop 锁下 Invoke → Run-VsCodeSmoke.ps1 -default_output，实际安装 0.1.1、独立 profile/extensions/workspace，12 项真实 host 检查。
+- `vscode-default-02/extension-host-result.json`：VS Code 1.148.0；所有 27 个产物 JS hash、7 commands、空路径诊断/实际 SDK 编译/反射/docs/cache、显式覆盖、关闭取消/include 失效均 PASS；私有安装卸载成功。
+- build-debug N/A：仅 TS/JSON/PS/文档，无 C++ 编译输入变化（沿用 D003/D006/D009/D013）；不将旧 Engine 构建称为本次重新构建。
+- 原生键鼠、人工视觉 NOT_RUN；GPU preview NOT_IMPLEMENTED，不属于本次授权范围。
+
+### Blockers / Next Step / Resume Protocol
+
+功能 Gate 无阻塞。提交后由协调者将本修复应用到主干并安装同一已验证 VSIX；日常现有窗口需要 Reload Window 才加载新版本。
+恢复时先读本节与实际安装结果；不要重新启动 GPU preview 或其余 Sprint 任务。

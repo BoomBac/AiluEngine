@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param([Parameter(Mandatory)][string] $evidence_root, [Parameter(Mandatory)][string] $vsix,
-    [Parameter(Mandatory)][string] $code_exe, [Parameter(Mandatory)][string] $dxc_path)
+    [Parameter(Mandatory)][string] $code_exe, [Parameter(Mandatory)][string] $dxc_path, [switch] $default_output)
 $ErrorActionPreference = 'Stop'
 $worktree = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $evidence_root = [IO.Path]::GetFullPath($evidence_root)
@@ -14,11 +14,24 @@ foreach ($directory in @('workspace/.vscode', 'user-data/User', 'extensions', 'c
     'update.mode' = 'none'; 'extensions.autoUpdate' = $false; 'extensions.autoCheckUpdates' = $false; 'telemetry.telemetryLevel' = 'off';
     'workbench.startupEditor' = 'none'; 'security.workspace.trust.enabled' = $false; 'extensions.ignoreRecommendations' = $true
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence_root 'user-data/User/settings.json')
-@{
-    'ailuShader.dxcPath' = $dxc_path; 'ailuShader.compilerOutputDirectory' = Join-Path $evidence_root 'generated';
+$shader_settings = @{
     'ailuShader.includeDirectories' = @((Join-Path $evidence_root 'workspace')); 'ailuShader.compileDefines' = @();
     'ailuShader.compileProfiles' = @{vertex = 'vs_6_6'; pixel = 'ps_6_6'}; 'ailuShader.lintSeverity' = 'hint'
-} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence_root 'workspace/.vscode/settings.json')
+}
+if (-not $default_output) {
+    $shader_settings['ailuShader.compilerOutputDirectory'] = Join-Path $evidence_root 'generated'
+    $shader_settings['ailuShader.dxcPath'] = $dxc_path
+} else {
+    $compiler_directory = Join-Path $evidence_root 'workspace/Engine/Ext/Packages/dxc/bin/x64'
+    New-Item -ItemType Directory -Path $compiler_directory | Out-Null
+    Copy-Item -LiteralPath $dxc_path -Destination (Join-Path $compiler_directory 'dxc.exe')
+    foreach ($library in @('dxcompiler.dll', 'dxil.dll')) {
+        $source = Join-Path (Split-Path $dxc_path -Parent) $library
+        if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $compiler_directory $library) }
+    }
+}
+$shader_settings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence_root 'workspace/.vscode/settings.json')
+$env:SHADER_TOOLS_VSCODE_DEFAULT_OUTPUT = if ($default_output) { '1' } else { '0' }
 @'
 //info bein
 //pass begin::

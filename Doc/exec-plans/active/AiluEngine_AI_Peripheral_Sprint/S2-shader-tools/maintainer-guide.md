@@ -15,7 +15,10 @@
 - Include/index results are generation-checked. Closing/changing roots invalidates old async results; include edits rebuild only already-open dependent roots. `.hlsli` and configuration changes are handled.
 - Only open roots and the latest explicit compile per open URI are retained. Close events clear that URI; late compile results cannot repopulate closed/reopened state.
 - Unload cancels controllers, clears maps/timers and disposes panels/collections. Compile cancellation kills only its owned child and waits for close before reporting.
-- All report/compile/documentation outputs use unique task directories beneath `F:/AiluEngine/TestArtifacts`; no producer cache or source is rewritten by analysis.
+- VS Code outputs default to extension global storage (`outputs`); an explicit absolute output setting overrides it. Each operation creates a unique run folder.
+- CLI requests still require explicit absolute output paths. Acceptance evidence alone is restricted to task directories under `F:/AiluEngine/TestArtifacts`.
+- Empty DXC configuration searches the active document workspace SDK, then absolute PATH entries. Explicit invalid paths give a setting-specific error.
+- No producer cache or source is rewritten by analysis; cache input/output overlap checks remain enforced.
 
 ## Threading / Data Flow
 
@@ -52,6 +55,7 @@ Suite baseline `7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8`; branch `codex/ai-peri
 Evidence root: `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-peripheral-dev-20261125/s2`.
 Use `Test/ShaderTools/Run-Acceptance.ps1` through `PeripheralWorkspace -action Invoke -resource Cpu`, explicit evidence/dxc, and `-package`.
 Use `Run-VsCodeSmoke.ps1` through `Invoke -resource Desktop` with the uniform lock. It installs a real VSIX into private user-data/extensions and loads a separate harness ID; the target runs from the installed package, not developmentPath.
-The harness checks packaged JS hash, all commands, actual providers/edits/configuration/compilation/report Webview/docs/cache and dependent invalidation, then uninstalls the private package.
+Use `-default_output` to omit both output/DXC settings and copy the existing SDK into the private fixture workspace.
+The harness checks every packaged JS module hash, all commands, actual providers/edits/configuration/compilation/report Webview/docs/cache and dependent invalidation, then uninstalls the private package.
 Command API smoke, native keyboard/mouse, native visual acceptance and GPU preview are recorded separately. The first version does not implement GPU preview.
 Per-stage exact evidence and known failures are maintained in `progress.md`; C++ build is N/A for this TS-only write set.
