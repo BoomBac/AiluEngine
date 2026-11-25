@@ -10,6 +10,9 @@ param(
     [string[]] $Ids = @(),
     [string[]] $Tags = @(),
     [ValidateRange(1,16)][int] $Jobs = 1,
+    [string] $Profile,
+    [string[]] $Fragments = @(),
+    [switch] $Report,
     [switch] $DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +28,9 @@ $arguments = @('-B', (Join-Path $PSScriptRoot 'platform.py'), 'run', '--manifest
 foreach ($id in $Ids) { $arguments += @('--id', $id) }
 foreach ($tag in $Tags) { $arguments += @('--tag', $tag) }
 if ($DryRun) { $arguments += '--dry-run' }
+if ($Profile) { $arguments += @('--profile', $Profile) }
+foreach ($fragment in $Fragments) { $arguments += @('--fragment', $fragment) }
+if ($Report) { $arguments += '--report' }
 $env:AILU_TEST_PLATFORM_RESOURCE = $Resource
 $env:AILU_TEST_PLATFORM_BASELINE = $task_config.baseline
 try { & $Python @arguments; exit $LASTEXITCODE }

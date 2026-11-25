@@ -29,7 +29,11 @@ class RunnerTests(unittest.TestCase):
         return runner.RunCase(entry, {}, self._root / entry['id'])
 
     def test_success_failure_abnormal_and_missing_capability(self):
-        success = self.Run(self.Case('success', "import os; print('native output'); assert 'AILU_TEST_INHERITED' not in os.environ"))
+        os.environ['AILU_TEST_INHERITED'] = 'must-not-reach-child'
+        try:
+            success = self.Run(self.Case('success', "import os; print('native output'); assert 'AILU_TEST_INHERITED' not in os.environ"))
+        finally:
+            del os.environ['AILU_TEST_INHERITED']
         self.assertEqual(success['status'], 'PASS')
         failure = self.Run(self.Case('failure', 'raise SystemExit(7)'))
         self.assertEqual((failure['status'], failure['exit_code']), ('FAIL', 7))
@@ -60,6 +64,7 @@ class RunnerTests(unittest.TestCase):
     def test_cancel_resource_and_unverified_never_skip_failure(self):
         runner.kCancelled.set()
         self.assertEqual(self.Run(self.Case('cancel', 'import time; time.sleep(10)'))['status'], 'CANCELLED')
+        runner.kCancelled.clear()
         entry = self.Case('unverified', "raise Exception('must not execute')")
         entry['verification'] = 'UNVERIFIED'
         self.assertEqual(self.Run(entry)['status'], 'UNVERIFIED')
@@ -110,5 +115,3 @@ class RunnerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-
-

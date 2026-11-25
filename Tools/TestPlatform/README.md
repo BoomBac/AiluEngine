@@ -43,3 +43,9 @@ Run metadata records frozen baseline (task manifest), source HEAD and machine/Py
 
 For durable native console capture, `capture.py --output <fresh-evidence-dir> -- <command> <args...>` redirects actual child handles to stdout.log/
 stderr.log and records the original exit in capture.json. This is useful when a wrapper child inherits console handles and evades Tee/Transcript.
+
+M3 profiles: adapter `-Profile quick -Jobs 3 -Report` selects the four actual CPU targets and generates reports after execution.
+`full` selects the complete registered inventory and requires a non-CPU wrapper lease; missing targets/UNVERIFIED contracts retain their states.
+Full profile has NOT been executed or accepted. `--fragment`/`-Fragments` is explicit opt-in; see fragments.md for namespace and ownership contract.
+The optional ci-workflow.yaml is a JSON-formatted YAML draft only; it was syntax/structure checked locally, not installed or dispatched.
+See the task maintainer-guide.md and integration-request.md for ownership, lifecycle, failure behavior and optional shared workflow glue.

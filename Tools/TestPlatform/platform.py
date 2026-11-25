@@ -142,6 +142,9 @@ def RunCase(entry, variables, directory, resource='Cpu'):
                   command=None, duration_seconds=None, expected_artifacts=entry.get('artifacts', []))
     tree = None
     try:
+        if kCancelled.is_set():
+            result.update(status='CANCELLED', reason='Cancellation requested before launch')
+            return result
         if entry['verification'] != 'VERIFIED':
             result.update(status='UNVERIFIED', reason=entry.get('reason', 'Execution contract not verified'))
             return result
@@ -164,7 +167,7 @@ def RunCase(entry, variables, directory, resource='Cpu'):
         if not cwd.is_relative_to(directory.resolve()):
             raise ValueError('Case cwd must be within its fresh output directory')
         cwd.mkdir(parents=True, exist_ok=True)
-        environment = {key: value for key, value in os.environ.items() if key in kEnvAllowlist}
+        environment = {key: value for key, value in os.environ.items() if key.upper() in {name.upper() for name in kEnvAllowlist}}
         temp = directory / 'temp'
         temp.mkdir()
         environment.update(TEMP=str(temp), TMP=str(temp), PYTHONDONTWRITEBYTECODE='1')
@@ -200,6 +203,35 @@ def SelectCases(manifest, ids, tags):
             raise ValueError('Unknown case id: ' + case_id)
     return [entry for entry in manifest['cases'] if (not ids or entry['id'] in ids) and
             (not tags or any(tag in entry.get('tags', [entry['category']]) for tag in tags))]
+
+
+def MergeFragments(manifest, files, worktree=None):
+    merged = dict(manifest, cases=list(manifest['cases']))
+    ids = {entry['id'] for entry in merged['cases']}
+    for file in files:
+        fragment = LoadManifest(file, worktree)
+        namespace = fragment.get('namespace', '')
+        if not re.fullmatch(r's[1-7]', namespace):
+            raise ValueError('Fragment requires task namespace s1..s7')
+        for entry in fragment['cases']:
+            if not entry['id'].startswith(namespace + '.') or entry['id'] in ids:
+                raise ValueError('Fragment id is outside namespace or duplicate: ' + entry['id'])
+            ids.add(entry['id'])
+            merged['cases'].append(entry)
+    return merged
+
+
+def ApplyProfile(cases, file, name):
+    profiles = json.loads(Path(file).read_text(encoding='utf-8-sig'))
+    if profiles.get('schema_version') != 1 or not isinstance(profiles.get('profiles'), dict):
+        raise ValueError('Unsupported profiles schema')
+    if name not in profiles['profiles']:
+        raise ValueError('Unknown profile: ' + name)
+    profile = profiles['profiles'][name]
+    if profile.get('required_resource') not in ('Cpu', 'Gpu', 'Desktop') or not isinstance(profile.get('tags'), list):
+        raise ValueError('Invalid profile contract')
+    selected = [entry for entry in cases if not profile['tags'] or any(tag in entry.get('tags', []) for tag in profile['tags'])]
+    return selected, profile['required_resource']
 
 
 def RunSuite(cases, variables, output, jobs=1, resource='Cpu', dry_run=False):
@@ -252,6 +284,10 @@ def Main(argv=None):
     parser.add_argument('--output', type=Path)
     parser.add_argument('--jobs', type=int, default=1)
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--profile')
+    parser.add_argument('--profiles', type=Path, default=Path(__file__).with_name('profiles.json'))
+    parser.add_argument('--fragment', action='append', type=Path, default=[])
+    parser.add_argument('--report', action='store_true')
     options = parser.parse_args(argv)
     variables = {'python': sys.executable}
     for value in options.var:
@@ -260,7 +296,11 @@ def Main(argv=None):
             raise ValueError('Invalid variable: ' + value)
         variables[key] = item
     manifest = LoadManifest(options.manifest, variables.get('worktree'))
+    manifest = MergeFragments(manifest, options.fragment, variables.get('worktree'))
     cases = SelectCases(manifest, options.id, options.tag)
+    required_resource = 'Cpu'
+    if options.profile:
+        cases, required_resource = ApplyProfile(cases, options.profiles, options.profile)
     if options.command == 'list':
         print(json.dumps(dict(schema_version=1, cases=cases), indent=2))
     elif options.command == 'validate':
@@ -277,7 +317,12 @@ def Main(argv=None):
             raise ValueError('Use Run-TestPlatform.ps1 through the PeripheralWorkspace Invoke resource wrapper')
         for signum in (signal.SIGINT, signal.SIGTERM):
             signal.signal(signum, lambda *_: kCancelled.set())
+        if required_resource != 'Cpu' and resource == 'Cpu' and not options.dry_run:
+            raise ValueError('Selected profile requires Gpu/Desktop wrapper resource')
         report = RunSuite(cases, variables, options.output, options.jobs, resource or 'Cpu', options.dry_run)
+        if options.report:
+            from report import Generate
+            Generate(options.output / 'results.json')
         print(json.dumps(dict(status=report['status'], output=str(options.output))))
         return 0 if report['status'] == 'PASS' or options.dry_run else 1
     return 0
@@ -289,6 +334,3 @@ if __name__ == '__main__':
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(2)
-
-
-

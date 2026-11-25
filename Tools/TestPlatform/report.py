@@ -96,7 +96,8 @@ def Generate(run_file, comparison=None):
         compare_html = '<h2>Comparison</h2><p>Status and duration only; no performance or golden-image verdict.</p><table><tr>' + \
                        '<th>Case</th><th>Before</th><th>After</th><th>Seconds before</th><th>Seconds after</th><th>Delta</th></tr>' + compare_rows + '</table>'
     page = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Test Platform report</title><style>' + \
-           'body{font:14px system-ui;margin:32px;color:#18212b}table{border-collapse:collapse;width:100%}td,th{border:1px solid #bcc5cf;padding:8px;text-align:left}' + \
+           'body{font:14px system-ui;margin:32px;color:#18212b}table{border-collapse:collapse;width:100%}' + \
+           'td,th{border:1px solid #bcc5cf;padding:8px;text-align:left}' + \
            'th{background:#e8edf2}td{vertical-align:top}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#065f9e}</style>' + \
            f'<h1>Test Platform: {esc(summary["run_id"])}</h1><p>Status: {esc(summary["status"])}</p>' + \
            f'<p>Baseline SHA: {esc(summary["baseline_sha"])}<br>Source SHA: {esc(summary["source_sha"])}</p>' + \

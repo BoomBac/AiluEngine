@@ -25,7 +25,7 @@ No Engine/shared registration/CMake/CI changes. Native/benchmark/image oracles s
 
 ## Current Milestone
 
-M2 PASS; ready for M3.
+M0–M3 independent Gates PASS; shared integration remains NOT_RUN.
 
 ## Milestones / Progress
 
@@ -33,8 +33,8 @@ M2 PASS; ready for M3.
 |---|---|---|---|
 | M0 | PASS | 2d0dd6e1 | durable Python replay: reports/m2-20261125/unit-capture-final |
 | M1 | PASS | e1d854fd | reports/m1-20261125/native-run-b and native-run-c |
-| M2 | PASS | this milestone commit | reports/m2-20261125/unit-capture-final and native-run-e |
-| M3 | NOT_STARTED | — | — |
+| M2 | PASS | 9effdbf0 | reports/m2-20261125/unit-capture-final and native-run-e |
+| M3 | PASS | this milestone commit | reports/m3-20261125/unit-capture-final-pass and quick-profile |
 
 ## Decision Log
 
@@ -86,7 +86,7 @@ Public CI/registration glue belongs to maintainer; M3 will deliver integration r
 
 ## Next Step
 
-Read M3 and deliver local registration/CI patch/maintainer guide; retain independent Gate versus integration Gate distinction.
+Coordinator reviews commits/evidence/allowlist. Maintainer may later integrate optional workflow; no merge/push or cross-task integration in this batch.
 
 ## Outcomes
 
@@ -96,3 +96,20 @@ per-case stdout/stderr/native exit/result, offline summary/report and factual tw
 ## Resume Protocol
 
 Read task README, global protocol, this progress and current milestone. Use tasks/s1.json paths and actual durable evidence, never old console-only references.
+
+### M3 delivery
+
+- Quick/full profiles and explicit version 1 namespace fragments implemented; no automatic external registrations.
+- 13 stdlib tests PASS including simulated s2/s4/s7 fragments, collision/out-of-namespace refusal, profile selection and JSON-valid-YAML CI lint.
+- Real `-Profile quick -Jobs 3 -Report` through matching Cpu Invoke: 4/4 CPU PASS, original exit codes 0; results.json, summary.json and offline
+  report.html exist at reports/m3-20261125/quick-profile-final. Unit raw stdout/stderr/exit captured at reports/m3-20261125/unit-capture-final-pass.
+- CI draft runs only stdlib fixtures on explicit self-hosted Windows/Python/F-drive capability; no native SDK/GPU/Editor assumption. Live CI NOT_RUN.
+- Full profile is implemented but execution NOT_RUN; unavailable/UNVERIFIED entries were not bypassed. Independent platform Gate uses actual quick flow.
+- External report CLI entry delivered; optional shared workflow copy is documented in integration-request.md. No Editor/global menu claim or change.
+- Public API/ownership/lifecycle/threading/data flow/dependencies/failures/removal/validation documented in maintainer-guide.md.
+- Pure Python/scripts/JSON changes: further C++ build N/A under protocol; default ALL Engine+Editor build already passed with durable native stdout.
+- Completed task plans stay in their original active S1 directory for this unmerged parallel batch: moving to completed would exceed task write allowlist.
+  Maintainer may relocate after integrating. No core API gap blocks the independent tool; no fabricated feature request is needed.
+- Final review also made Windows environment allowlist names case-insensitive and avoids launching queued work after cancellation.
+  Original report CSS line-wrap syntax failure is retained in unit-capture-final; corrected code passes unit-capture-final-pass (13/13).
+  Final native profile evidence is quick-profile-final (4/4 PASS); no failed artifact was overwritten.
