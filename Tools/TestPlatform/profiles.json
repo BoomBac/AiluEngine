@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "quick": {
+      "tags": ["core-smoke"],
+      "required_resource": "Cpu",
+      "description": "Four baseline ALL CPU smoke executables; explicit build required beforehand"
+    },
+    "full": {
+      "tags": [],
+      "required_resource": "Desktop",
+      "description": "All registered cases, including missing/UNVERIFIED prerequisites; never implies full acceptance"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "Test Platform standalone unit checks (draft)",
+  "on": {
+    "workflow_dispatch": {},
+    "pull_request": {"paths": ["Tools/TestPlatform/**", "Test/TestPlatform/**"]}
+  },
+  "permissions": {"contents": "read"},
+  "jobs": {
+    "unit": {
+      "runs-on": ["self-hosted", "Windows", "ailu-test-artifacts"],
+      "timeout-minutes": 5,
+      "steps": [
+        {"uses": "actions/checkout@v4"},
+        {
+          "name": "Python stdlib only; no native SDK, GPU, Editor or network restore",
+          "shell": "pwsh",
+          "run": "$ErrorActionPreference = 'Stop'\n$env:TEMP = 'F:/AiluEngine/TestArtifacts/S1-CI/' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT\n$env:TMP = $env:TEMP\nNew-Item -ItemType Directory -Path $env:TEMP -ErrorAction Stop | Out-Null\npy -3 -B -m unittest discover -s Test/TestPlatform -p '*_test.py'\nif ($LASTEXITCODE -ne 0) { throw 'Unit checks failed' }"
+        }
+      ]
+    }
+  }
+}

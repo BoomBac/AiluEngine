@@ -1,0 +1,391 @@
+{
+  "cases": [
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiDeviceCapsSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiDeviceCapsSmoke.exe"
+      ],
+      "id": "cpu.rhidevicecapssmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiDeviceCapsSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiDeviceCapsSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/DescriptorLifetimeModelSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/DescriptorLifetimeModelSmoke.exe"
+      ],
+      "id": "cpu.descriptorlifetimemodelsmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/DescriptorLifetimeModelSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "DescriptorLifetimeModelSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiPipelineTypesSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiPipelineTypesSmoke.exe"
+      ],
+      "id": "cpu.rhipipelinetypessmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiPipelineTypesSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiPipelineTypesSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiCommandTypesSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiCommandTypesSmoke.exe"
+      ],
+      "id": "cpu.rhicommandtypessmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiCommandTypesSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiCommandTypesSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiStateMappingSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiStateMappingSmoke.exe"
+      ],
+      "id": "cpu.rhistatemappingsmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiStateMappingSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiStateMappingSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU",
+        "core-smoke"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiBindingTypesSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiBindingTypesSmoke.exe"
+      ],
+      "id": "cpu.rhibindingtypessmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiBindingTypesSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiBindingTypesSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiBufferTypesSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiBufferTypesSmoke.exe"
+      ],
+      "id": "cpu.rhibuffertypessmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiBufferTypesSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiBufferTypesSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Existing native checks; exit 0 means all assertions passed; stdout/stderr retained",
+        "kind": "exit_code",
+        "source": "Test/RhiTextureTypesSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "CPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/RhiTextureTypesSmoke.exe"
+      ],
+      "id": "cpu.rhitexturetypessmoke",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/RhiTextureTypesSmoke.exe"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "stdout.log",
+        "stderr.log"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "RhiTextureTypesSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "CPU"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Native queue identity/readback assertions and error count; result.json status",
+        "kind": "exit_code",
+        "source": "Test/GpuTimestampValidation.cpp"
+      },
+      "cwd": "${output}",
+      "category": "GPU",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/GpuTimestampValidation.exe"
+      ],
+      "id": "gpu.timestamp",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/GpuTimestampValidation.exe",
+        "--output",
+        "${output}/native",
+        "--debug"
+      ],
+      "timeout_seconds": 300,
+      "artifacts": [
+        "native/result.json",
+        "native/gpu-queries.csv"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "GpuTimestampValidation"
+      ],
+      "resource": "Gpu",
+      "tags": [
+        "GPU"
+      ]
+    },
+    {
+      "oracle": {
+        "description": "Runtime project bootstrap/read-only/save rejection; CPU only, no Player visual acceptance",
+        "kind": "exit_code",
+        "source": "Test/PlayerBootstrapSmoke.cpp"
+      },
+      "cwd": "${output}",
+      "category": "Player",
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/debug/PlayerBootstrapSmoke.exe"
+      ],
+      "id": "player.bootstrap",
+      "command": [
+        "${binaries}/out/test/bin/x64/debug/PlayerBootstrapSmoke.exe",
+        "${output}/native"
+      ],
+      "timeout_seconds": 120,
+      "artifacts": [
+        "native/PlayerBootstrapSmoke"
+      ],
+      "verification": "VERIFIED",
+      "environment": {},
+      "required_targets": [
+        "PlayerBootstrapSmoke"
+      ],
+      "resource": "Cpu",
+      "tags": [
+        "Player"
+      ]
+    },
+    {
+      "reason": "Legacy runner writes checkout configs; requires audited isolated adapter before execution",
+      "timeout_seconds": 600,
+      "id": "editor.panels",
+      "resource": "Desktop",
+      "artifacts": [
+        "native/run"
+      ],
+      "oracle": {
+        "description": "Existing panel acceptance driver, restoration and theme comparison",
+        "kind": "exit_code",
+        "source": "Test/RunEditorPanelAcceptance.ps1"
+      },
+      "cwd": "${output}",
+      "command": [
+        "pwsh",
+        "-File",
+        "${worktree}/Test/RunEditorPanelAcceptance.ps1",
+        "-EditorDirectory",
+        "${editor}",
+        "-ProjectFile",
+        "${project}/Peripheral.ailuproject",
+        "-OutputDirectory",
+        "${output}/native"
+      ],
+      "category": "Editor",
+      "verification": "UNVERIFIED",
+      "required_targets": [
+        "Editor"
+      ],
+      "required_paths": [
+        "${editor}/Editor.exe",
+        "${project}/Peripheral.ailuproject"
+      ],
+      "environment": {},
+      "tags": [
+        "Editor"
+      ]
+    },
+    {
+      "reason": "Existing benchmark requires Release binary and validated native adapter prerequisites; not built by build-debug",
+      "timeout_seconds": 1200,
+      "id": "benchmark.cpu.transform",
+      "resource": "Cpu",
+      "artifacts": [
+        "native"
+      ],
+      "oracle": {
+        "description": "Original BenchmarkData/native correctness validation; no new performance threshold",
+        "kind": "exit_code",
+        "source": "Test/RunBenchmark.py"
+      },
+      "cwd": "${output}",
+      "command": [
+        "${python}",
+        "-B",
+        "${worktree}/Test/RunBenchmark.py",
+        "--case",
+        "cpu.transform.flat",
+        "--executable",
+        "${binaries}/out/test/bin/x64/release/CpuWorkloadBenchmark.exe",
+        "--build-directory",
+        "${build}",
+        "--output-root",
+        "${output}/native"
+      ],
+      "category": "Benchmark",
+      "verification": "UNVERIFIED",
+      "required_targets": [
+        "CpuWorkloadBenchmark"
+      ],
+      "required_paths": [
+        "${binaries}/out/test/bin/x64/release/CpuWorkloadBenchmark.exe"
+      ],
+      "environment": {},
+      "tags": [
+        "Benchmark"
+      ]
+    }
+  ],
+  "schema_version": 1
+}
