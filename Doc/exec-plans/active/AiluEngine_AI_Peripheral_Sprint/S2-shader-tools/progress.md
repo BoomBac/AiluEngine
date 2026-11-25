@@ -156,3 +156,10 @@ Suite `F:/AiluEngine/Parallel/ai-peripheral-integration-20261125-02`；baseline 
 
 功能 Gate 无阻塞。提交后由协调者将本修复应用到主干并安装同一已验证 VSIX；日常现有窗口需要 Reload Window 才加载新版本。
 恢复时先读本节与实际安装结果；不要重新启动 GPU preview 或其余 Sprint 任务。
+
+### Delivery result
+
+- 修复已应用到主干 `02d09da3`（task commit `708de5ab`）；未 push。
+- 日常 VS Code 已安装同一验收 VSIX 0.1.1，27 个 JS module SHA256 与验收构建逐一一致，7 commands manifest 齐全。
+- 安装证据与原 0.1.0 备份：`F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/s2-vscode-path-fix-install-20261126-01/result.json`、`install.log`、`backup-0.1.0`。
+- 当前日常窗口未强制重启；用户执行 Developer: Reload Window 后加载新版。本次没有新 GPU 功能或跨任务集成请求。
