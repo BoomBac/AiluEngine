@@ -432,6 +432,45 @@ def DiskUsage(report, artifact_root=None, package_root=None):
                      'orphan_cache_candidates': None, 'per_asset_exclusive_bytes': None}}
 
 
+def CreateReportFile(path):
+    """Exclusive creation without following a report-slot symlink, including dangling links on Windows."""
+    if os.name != 'nt':
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        try:
+            return os.fdopen(descriptor, 'w', encoding='utf-8')
+        except BaseException:
+            os.close(descriptor)
+            raise
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    # CREATE_NEW + OPEN_REPARSE_POINT acts on the link itself rather than its target.
+    handle = create(str(path), 0x40000000, 0, None, 1, 0x00200080, None)
+    if handle == ctypes.c_void_p(-1).value:
+        code = ctypes.get_last_error()
+        if code in (80, 183):
+            raise FileExistsError(code, 'Report path already exists', str(path))
+        raise ctypes.WinError(code)
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+    except BaseException:
+        close = kernel.CloseHandle
+        close.argtypes = (wintypes.HANDLE,)
+        close(handle)
+        raise
+    # The file descriptor now owns the handle; closing the returned stream releases it exactly once.
+    try:
+        return os.fdopen(descriptor, 'w', encoding='utf-8')
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
 def WriteReports(report, output_directory):
     """Write only to an explicit output directory outside every supplied asset/cache/package input."""
     import html
@@ -443,11 +482,17 @@ def WriteReports(report, output_directory):
         protected += [Path(value) for value in report['disk']['roots'].values()]
     if any(output.resolve().is_relative_to(path.resolve()) for path in protected):
         raise InputError('Report output must be outside input roots')
-    output.mkdir(parents=True, exist_ok=True)
+    try:
+        output.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as error:
+        raise InputError('Output already exists; use a new output directory') from error
     json_path, html_path = output / 'asset-doctor.json', output / 'asset-doctor.html'
     for path in (json_path, html_path):
-        if path.exists():
-            raise InputError('Report already exists; use a new output directory')
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise InputError('Report path already exists; links and overwrite are refused')
     serialized = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + '\n'
     rows = []
     for item in report.get('disk', {}).get('files', []):
@@ -464,8 +509,14 @@ def WriteReports(report, output_directory):
             '<p>Read-only report. Unused candidates are partial evidence and never approval to delete assets.</p>'
             '<h2>Coverage</h2><ul>' + gaps + '</ul><h2>Diagnostics</h2><ul>' + findings + '</ul>'
             '<h2>Measured files</h2><table><tr><th>File</th><th>Category</th><th>Bytes</th></tr>' + ''.join(rows) + '</table></html>')
-    json_path.write_text(serialized, encoding='utf-8')
-    html_path.write_text(page, encoding='utf-8')
+    try:
+        # Exclusive creation also rejects a dangling symlink inserted after mkdir.
+        with CreateReportFile(json_path) as stream:
+            stream.write(serialized)
+        with CreateReportFile(html_path) as stream:
+            stream.write(page)
+    except FileExistsError as error:
+        raise InputError('Report path already exists; links and overwrite are refused') from error
     return json_path, html_path
 
 

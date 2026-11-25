@@ -23,7 +23,7 @@ No asset repair/deletion/cache cleanup; no core/shared/CMake/producer contract c
 
 ## Current Milestone
 
-M3 PASS. Independent implementation complete; no automatic merge/push or cross-task integration.
+M3 PASS, including post-review report-boundary fix (18/18 regression). Independent implementation complete; no automatic merge/push or cross-task integration.
 
 ## Milestones / Progress
 
@@ -32,7 +32,7 @@ M3 PASS. Independent implementation complete; no automatic merge/push or cross-t
 | M0 | PASS | `bd5f2d13` | `reports/m0-20261125-01` |
 | M1 | PASS | `5991ac39` | `reports/m1-20261125-02`; `reports/producer-20261125-02` / `-03` |
 | M2 | PASS | `d5a5b7f7` | `reports/m2-20261125-02` |
-| M3 | PASS | milestone commit containing this record; see branch log | `reports/m3-20261125-03`; `reports/producer-20261125-04` |
+| M3 | PASS | `987d0be4` plus independent report-boundary fix commit | `reports/m3-20261125-03`; `reports/producer-20261125-04` |
 
 ## Decision Log
 
@@ -47,6 +47,8 @@ M3 PASS. Independent implementation complete; no automatic merge/push or cross-t
 | D007 | 2026-11-25 | Orphan cache and per-asset exclusivity remain unavailable | Existing DDC exports no authoritative live-key/ownership index. |
 | D008 | 2026-11-25 | Deliver offline CLI; omit optional panel | M3 Scope explicitly marks the panel optional; no unregistered/fake UI or runtime thread coupling introduced. |
 
+| D009 | 2026-11-25 | Reports require a fresh directory, lstat slots and non-following exclusive file creation | Coordination review found dangling-symlink input writes. Windows Python open('x') alone followed a dangling link in a real fixture, requiring CREATE_NEW + OPEN_REPARSE_POINT at this narrow write boundary. |
+
 ## Surprises & Discoveries
 
 - Build graph v1 has no roots/project identity; report selection is explicit and provenance coverage is partial.
@@ -55,6 +57,8 @@ M3 PASS. Independent implementation complete; no automatic merge/push or cross-t
 - Tee-Object could not capture wrapper native children inheriting OS handles. Initial full build stdout remained only in the tool transcript. Actual incremental Configure/Build were repeated with redirected outer-process handles; logs and exit-code JSON really exist in producer-20261125-02.
 - First M3 subprocess run found redirected Windows stdout encoding corrupting Unicode. Explicit UTF-8 fixed the implementation; original failure remains in m3-20261125-01.
 - A junction created by initial M0 validation initially remained in evidence and blocked the next environment Check. Only that verified test-created junction was removed without touching its target; fixtures now clean junctions in finally blocks. Subsequent Check PASS.
+
+- Report-boundary review reproduced a real input-side write through a dangling output-slot symlink. The first attempted fix using open('x') failed the after-mkdir injection fixture: `report-boundary-20261125-01/failure-target-proof.json` records the actual created 890-byte target and SHA256, confirming insertion happened rather than a path-comparison mistake. Failure logs and target remain as evidence. Final implementation uses fresh output directory creation, lstat slot refusal and Windows CREATE_NEW + OPEN_REPARSE_POINT. No input cleanup/deletion occurs.
 
 ## Validation
 
@@ -71,6 +75,7 @@ All dated 2026-11-25; commands are launched from this Worktree through the envir
 | M3 | CLI list/scan/graph/report in subprocesses; Unicode, no-project, explicit project switch, error exits, KeyboardInterrupt seam, HTML escaping, prior regressions | PASS 15/15 | `reports/m3-20261125-03/acceptance.log`, `result.json` |
 | M3 | Portable own-task producer runner + final adapter recheck | PASS; same 21 nodes/15 refs/hash | `reports/producer-20261125-04/smoke.result.json`, `adapter-result.json` |
 | M3 | Final Suite Check s4 | PASS | coordinator/tool transcript |
+| M3 fix | Real dangling JSON/HTML links, asserted after-mkdir insertion, independent exclusive OS creator, handle/fd failure cleanup and original 15 regressions | PASS 18/18, no skipped tests | `reports/report-boundary-20261125-03/acceptance.log`, `result.json` |
 | M0/M2/M3 | Engine compile for pure Python/HTML changes | N/A | D003; actual producer build is separately recorded above |
 | M3 | Panel native input/theme/project-switch/window-close | N/A: optional panel absent | D008; CLI project switching tested independently |
 
@@ -82,7 +87,7 @@ None for defined standalone M0–M3 gates. Full ALL/Editor/Player compilation, G
 
 ## Known Follow-ups
 
-Nonblocking producer export gaps are in feature-requests.md. Optional future registration is in integration-request.md; no shared patch is needed for current CLI. Authoritative cache orphan/project provenance data remain unavailable. No candidate is safe-to-delete.
+Nonblocking producer export gaps are in feature-requests.md. Optional future registration is in integration-request.md; no shared patch is needed for current CLI. Authoritative cache orphan/project provenance data remain unavailable. No candidate is safe-to-delete. Post-review report-boundary fix is a separate commit; Python-only change, no new C++ build needed.
 
 ## Next Step
 

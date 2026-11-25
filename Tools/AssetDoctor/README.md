@@ -32,3 +32,5 @@ No cache index is exported by DerivedDataCache, so `orphan_cache_candidates` is 
 
 CLI: `python -B Tools/AssetDoctor/asset_doctor.py list --project <project.ailuproject> --engine-root <Engine/Res>`.
 Use `scan` for diagnostics/inventory, `graph` for typed indexes (optional `--from-guid`/`--to-guid`), or `report --output <new output directory>` for deterministic HTML/JSON and byte accounting. Optional graph/dependency/artifact/package inputs are always explicit. See the task maintainer guide for exits, lifecycle and tested limits. There is no delete or repair operation.
+
+Report output must be a brand-new directory. Existing output directories and dangling report-slot symlinks are rejected. On Windows, non-following CREATE_NEW handles provide exclusive creation instead of relying on Python open(x), which followed a dangling link in the real regression fixture. The stream owns the transferred handle via its fd; failure paths close exactly the owned resource.

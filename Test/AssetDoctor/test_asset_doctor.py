@@ -308,6 +308,92 @@ class ScanAcceptance(unittest.TestCase):
         self.assertIn('&lt;script&gt;', page)
 
 
+    def test_report_rejects_real_dangling_symlinks_and_existing_directory(self):
+        report = doctor.Diagnose(self.Scan())
+        before = HashTree(self._project), HashTree(self._engine)
+        output = self._root / 'existing-output'
+        output.mkdir()
+        json_link, html_link = output / 'asset-doctor.json', output / 'asset-doctor.html'
+        json_target, html_target = self._project / 'injected.json', self._engine / 'injected.html'
+        try:
+            os.symlink(json_target, json_link)
+            os.symlink(html_target, html_link)
+            self.assertFalse(json_link.exists())
+            self.assertTrue(json_link.is_symlink())
+            # Exercise exclusive OS creation independently of the directory/lstat preflight.
+            with self.assertRaises(FileExistsError):
+                doctor.CreateReportFile(json_link)
+            with self.assertRaises(FileExistsError):
+                doctor.CreateReportFile(html_link)
+            with self.assertRaises(doctor.InputError):
+                doctor.WriteReports(report, output)
+            self.assertFalse(json_target.exists())
+            self.assertFalse(html_target.exists())
+        finally:
+            for link in (json_link, html_link):
+                if link.is_symlink():
+                    link.unlink()
+        self.assertEqual(before, (HashTree(self._project), HashTree(self._engine)))
+        with self.assertRaises(doctor.InputError):
+            doctor.WriteReports(report, output)
+
+    def test_report_exclusive_create_rejects_link_inserted_after_mkdir(self):
+        report = doctor.Diagnose(self.Scan())
+        original = Path.mkdir
+        before = HashTree(self._project), HashTree(self._engine)
+        for name in ('asset-doctor.json', 'asset-doctor.html'):
+            output = self._root / ('race-' + name)
+            target = self._project / ('injected-' + name)
+            link = output / name
+            inserted = []
+            def Insert(path, *args, **kwargs):
+                original(path, *args, **kwargs)
+                if path == output:
+                    os.symlink(target, link)
+                    inserted.append(str(link))
+            try:
+                with patch.object(Path, 'mkdir', Insert), self.assertRaises(doctor.InputError):
+                    doctor.WriteReports(report, output)
+                self.assertEqual(inserted, [str(link)])
+                self.assertTrue(link.is_symlink())
+                self.assertFalse(target.exists())
+            finally:
+                if link.is_symlink():
+                    link.unlink()
+        self.assertEqual(before, (HashTree(self._project), HashTree(self._engine)))
+
+
+    def test_report_handle_transfer_failures_release_owned_resources(self):
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+        captured = []
+        def FailTransfer(handle, flags):
+            captured.append(handle)
+            raise OSError('fixture fd transfer failure')
+        with patch.object(msvcrt, 'open_osfhandle', FailTransfer), self.assertRaises(OSError):
+            doctor.CreateReportFile(self._root / 'handle-transfer-failed.json')
+        self.assertEqual(len(captured), 1)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        query = kernel.GetHandleInformation
+        query.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        query.restype = wintypes.BOOL
+        flags = wintypes.DWORD()
+        self.assertFalse(query(captured[0], ctypes.byref(flags)))
+        self.assertEqual(ctypes.get_last_error(), 6)  # ERROR_INVALID_HANDLE: failed transfer handle was closed.
+        descriptors = []
+        original = msvcrt.open_osfhandle
+        def CaptureDescriptor(handle, flags):
+            descriptor = original(handle, flags)
+            descriptors.append(descriptor)
+            return descriptor
+        with patch.object(msvcrt, 'open_osfhandle', CaptureDescriptor), patch.object(os, 'fdopen', side_effect=OSError('stream failure')):
+            with self.assertRaises(OSError):
+                doctor.CreateReportFile(self._root / 'stream-transfer-failed.json')
+        with self.assertRaises(OSError):
+            os.fstat(descriptors[0])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
 
