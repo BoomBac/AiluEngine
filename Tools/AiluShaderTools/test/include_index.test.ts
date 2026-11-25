@@ -64,14 +64,16 @@ export async function RunIncludeTests(): Promise<void> {
     assert.equal(index.get(root).symbols.some(symbol => symbol.name === "IncludedVS"), false);
     assert.equal(index.get(root).symbols.some(symbol => symbol.name === "RenamedVS"), true);
     let finish!: (document: vscode.TextDocument) => void;
+    let loader_started!: () => void;
+    const wait_for_loader = new Promise<void>(resolve => { loader_started = resolve; });
     index.update(root);
     let delay_first = true;
     const pending = index.UpdateIncludes(root, () => {
         if (!delay_first) return Promise.resolve(changed);
         delay_first = false;
-        return new Promise(resolve => { finish = resolve; });
+        return new Promise(resolve => { finish = resolve; loader_started(); });
     }, []);
-    await Promise.resolve();
+    await wait_for_loader;
     index.remove(root);
     finish(changed);
     assert.equal(await pending, undefined, "closing a root discards pending include results");

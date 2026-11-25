@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export interface CompileRequest {
     dxc_path: string;
@@ -38,6 +38,8 @@ export interface CompileResult {
     diagnostic_text: string;
     runtime_equivalence: false;
     response_format: "ailu-shader-compile-request-v1";
+    source_sha256: string | null;
+    bytecode_sha256: string | null;
 }
 
 export function ParseDxcDiagnostics(text: string, cwd: string): CompilerDiagnostic[] {
@@ -81,6 +83,7 @@ export async function Compile(request: CompileRequest, signal?: AbortSignal, on_
         throw new Error("Compiler output resolves outside TestArtifacts.");
     await fs.access(request.dxc_path);
     await fs.access(request.source_file);
+    const source_before = createHash("sha256").update(await fs.readFile(request.source_file)).digest("hex");
     const run_directory = path.join(physical_root, `compile-${randomUUID()}`);
     await fs.mkdir(run_directory);
     const bytecode = path.join(run_directory, "shader.dxil");
@@ -129,11 +132,14 @@ export async function Compile(request: CompileRequest, signal?: AbortSignal, on_
     // Native Windows console diagnostics may use ACP. -Fe writes the explicit UTF-8 diagnostic artifact used for navigation.
     let diagnostic_text = "";
     try { diagnostic_text = await fs.readFile(diagnostic_file, "utf8"); } catch { /* Launch/cancellation can precede diagnostic-file creation. */ }
+    let source_after: string | null = null;
+    try { source_after = createHash("sha256").update(await fs.readFile(request.source_file)).digest("hex"); } catch { /* A removed source has unknown provenance. */ }
     const result: CompileResult = {schema: 1, ...process_result, command: `& ${[request.dxc_path, ...args].map(psQuote).join(" ")}`,
         response_file, run_directory, bytecode: successful_bytecode,
         diagnostics: ParseDxcDiagnostics(diagnostic_text || `${process_result.stdout}\n${process_result.stderr}`, path.dirname(request.source_file)),
         diagnostic_text, runtime_equivalence: false,
-        response_format: "ailu-shader-compile-request-v1"};
+        response_format: "ailu-shader-compile-request-v1", source_sha256: source_before === source_after ? source_before : null,
+        bytecode_sha256: successful_bytecode ? createHash("sha256").update(await fs.readFile(successful_bytecode)).digest("hex") : null};
     await Promise.all([fs.writeFile(path.join(run_directory, "stdout.log"), result.stdout), fs.writeFile(path.join(run_directory, "stderr.log"), result.stderr),
         fs.writeFile(path.join(run_directory, "result.json"), JSON.stringify(result, null, 2))]);
     return result;

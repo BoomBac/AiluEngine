@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { findField, ShaderFieldSchema, ShaderMetaSchema } from "./schema";
+import { MaskComments } from "./source_graph";
 
 export interface ShaderMetaField {
     key: string;
@@ -64,9 +65,10 @@ function parseField(document: vscode.TextDocument, line_number: number, line: st
 
 function parseSymbols(document: vscode.TextDocument): ShaderFunctionSymbol[] {
     const symbols: ShaderFunctionSymbol[] = [];
+    const lines = MaskComments(Array.from({length: document.lineCount}, (_, line) => document.lineAt(line).text).join("\n")).split("\n");
     const function_pattern = /\b(?:void|float(?:[1-4](?:x[1-4])?)?|half(?:[1-4](?:x[1-4])?)?|double|int(?:[1-4])?|uint(?:[1-4])?|bool(?:[1-4])?|[A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:\:\s*[^\{;]+)?\s*(?=[\{;]|$)/;
     for (let line_number = 0; line_number < document.lineCount; ++line_number) {
-        const line = document.lineAt(line_number).text;
+        const line = lines[line_number];
         if (/^\s*\/\//.test(line) || /^\s*#/.test(line))
             continue;
         const match = function_pattern.exec(line);

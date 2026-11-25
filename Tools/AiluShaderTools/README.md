@@ -72,3 +72,26 @@ under `F:/AiluEngine/TestArtifacts` and never writes Engine shader caches.
 The verified local DXC 1.7.2308.7 does not advertise native `@file` in its help and rejected UTF-8/UTF-16 native response probes.
 The **tool's JSON response input** is expanded to a shell-free argv call; this does not claim native DXC response support. `-Fe` with
 explicit UTF-8 output preserves non-ASCII source paths for diagnostics even on a Windows ANSI console. Logs retain the exact command.
+
+## Reflection, source includes and variants
+
+The independent report CLI reads an explicit analysis JSON request (schema 1):
+
+```text
+node Tools/AiluShaderTools/out/src/analysis_cli.js @F:/AiluEngine/TestArtifacts/<task>/analysis-request.json
+```
+
+Required fields are `source_file`, `output_root`, `include_directories`, `passes`, `variant_budget` (1–10000 total across passes), and
+`compiled_results` (absolute `result.json` paths). A pass has `name` and `groups`, for example
+`{"name":"Main","groups":[["_","FOG"],["_","DEBUG"]]}`. `dxc_path` and `bytecode_file` are optional explicit inputs for real DXC dump reflection.
+
+Each run writes escaped standalone HTML, JSON, request and raw reflection dump evidence. Reflection fields retain their dump line and
+SHA256 provenance; missing member sizes are null, and unbounded resource counts retain an explicit `unbounded` kind. Offsets are raw
+DXC declaration-scope values: nested layout inference is unavailable. Unknown/unreadable reflection and runtime cache information are
+`unavailable`, never zero. No runtime cache is scanned or modified.
+
+The lexical include graph records condition text, missing/macro includes and cycle back-edges; only the separate `dag_edges` view drops
+cycle edges. Branch/guard truth is not evaluated. Navigation and reports share this bounded asynchronous scanner. Variant theory uses
+exact integer counts, while enumeration has a total budget and yields for cancellation. Actual compile records are shown separately:
+they require matching current root-source and bytecode hashes, and retain explicit entry/profile/defines. Include revision and runtime
+variant equivalence remain unavailable, so these records are not claimed as runtime cache hits or complete runtime variants.
