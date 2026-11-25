@@ -23,15 +23,15 @@ Task README; implementation `Tools/AssetDoctor/asset_doctor.py`, acceptance `Tes
 
 ## Current Milestone
 
-M1 PASS; ready for M2.
+M2 PASS; ready for M3.
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
 | M0 | PASS | `bd5f2d13` | `reports/m0-20261125-01/result.json` |
-| M1 | PASS | milestone commit containing this record | `reports/m1-20261125-02`, `reports/producer-20261125-02`, `reports/producer-20261125-03` |
-| M2 | NOT_STARTED | — | — |
+| M1 | PASS | `5991ac39` | `reports/m1-20261125-02`, `reports/producer-20261125-02`, `reports/producer-20261125-03` |
+| M2 | PASS | milestone commit containing this record | `reports/m2-20261125-02` |
 | M3 | NOT_STARTED | — | — |
 
 ## Decision Log
@@ -44,6 +44,9 @@ M1 PASS; ready for M2.
 
 | D004 | 2026-11-25 | Diagnose builds partial static indexes; outside-closure candidates always safe_to_delete=false | Existing graph v1 lacks roots, project identity and complete dynamic script closure. |
 | D005 | 2026-11-25 | Allow Cloud reparse tags, reject aliases including ancestors | Same tag mask as existing environment tool, Python lstat st_reparse_tag; real junction regressions retained. |
+
+| D006 | 2026-11-25 | Count physical file identity once globally; hardlinked files have no claimed exclusive bytes | st_dev/st_ino identity and st_nlink are observable; references do not imply exclusive disk ownership. |
+| D007 | 2026-11-25 | Orphan cache/per-asset exclusivity unavailable | DerivedDataCache has no exported authoritative live-key index; no speculative orphan inference or cache mutation. |
 
 ## Surprises & Discoveries
 
@@ -66,9 +69,12 @@ The fixture checks repeated result equality, pre/post file SHA256, Unicode, opaq
 | 2026-11-25 | M1 | New-baseline BuildAssetGraphSmoke CPU producer, explicit isolated fixture | PASS | `reports/producer-20261125-03/smoke.result.json`, stdout/stderr |
 | 2026-11-25 | M1 | Verify-ProducerGraph.py against actual producer reports | PASS: 21 nodes, 15 references, 2 mapped diagnostics; hash d437482ab28afe1f | `reports/producer-20261125-03/adapter-result.json` |
 
+| 2026-11-25 | M2 | Suite Invoke Cpu → fixed byte/hardlink/report/hash fixtures | PASS 13/13 | `reports/m2-20261125-02/acceptance.log`, `result.json` |
+| 2026-11-25 | M2 | C++ build | N/A: Python/HTML only, no C++ or CMake changes | D003; existing M1 actual producer build retained separately |
+
 ## Blockers
 
-None for M0/M1. GPU/Editor/Player, real Cook and integration have not run and are not claimed.
+None for M0/M1/M2. GPU/Editor/Player, real Cook and integration have not run and are not claimed.
 
 ## Known Follow-ups
 
@@ -76,11 +82,11 @@ Graph provenance cannot be verified against a project with the existing export. 
 
 ## Next Step
 
-Read M2 after M1 commit; implement read-only physical disk/cache accounting with unavailable values explicit.
+Read M3 after M2 commit; deliver CLI, stable exit codes and maintainer/integration instructions.
 
 ## Outcomes
 
-M0/M1 deliver read-only inventory, typed forward/reverse edges, iterative cycle detection and shortest chains, evidence-backed rules, producer diagnostic mapping and conservative unused candidates. No shared/core edits.
+M0/M1 deliver read-only inventory, typed forward/reverse edges, iterative cycle detection and shortest chains, evidence-backed rules, producer diagnostic mapping and conservative unused candidates. M2 adds deterministic HTML/JSON and file/type/directory/category sizes. Actual package files are measured only from an explicit root; unavailable totals stay null with a separate known-byte subtotal. No shared/core edits.
 
 ## Resume Protocol
 

@@ -348,3 +348,120 @@ def ReferenceChain(report, source_guid, target_guid):
                 previous[target] = current
                 pending.append(target)
     return None
+
+
+def DiskUsage(report, artifact_root=None, package_root=None):
+    """Measure on-disk files, not GPU memory, installed allocation units, or estimated package size."""
+    project_file = Path(report['inputs']['project_file'])
+    errors = []
+    descriptor = ReadJson(project_file, errors)
+    if not isinstance(descriptor, dict):
+        raise InputError('Project descriptor unavailable for disk inventory')
+    library = SafePath(project_file.parent, descriptor.get('_library_directory', 'Library'))
+    roots = {'project_source': SafePath(project_file.parent, descriptor.get('_asset_directory', 'Assets')),
+             'engine_source': Path(report['inputs']['engine_root']), 'cache': SafePath(library, 'Artifacts')}
+    for category, value in (('artifact', artifact_root), ('package', package_root)):
+        if value is not None:
+            path = Path(value).absolute()
+            if HasLinkedAncestor(path):
+                raise InputError('Linked disk input rejected: ' + str(path))
+            roots[category] = path
+    for left_category, left in roots.items():
+        for right_category, right in roots.items():
+            if left_category != right_category and (left.resolve().is_relative_to(right.resolve()) or right.resolve().is_relative_to(left.resolve())):
+                raise InputError('Disk input roots overlap: ' + left_category + '/' + right_category)
+    asset_types = {item['source']: item['type'] or 'unavailable' for item in report['assets']}
+    files, identities = [], set()
+    aggregates = {'category': {}, 'type': {}, 'directory': {}}
+    for category, root in roots.items():
+        if root.is_dir():
+            aggregates['category'][category] = {'files': 0, 'logical_bytes': 0, 'unique_bytes': 0, 'exclusive_known_bytes': 0,
+                                                  'unavailable_sizes': 0, 'shared_files': 0}
+        else:
+            aggregates['category'][category] = None
+        for path in Walk(root, errors):
+            try:
+                info = path.stat()
+                identity = (info.st_dev, info.st_ino) if info.st_ino else None
+                shared = info.st_nlink > 1
+                size = info.st_size
+            except OSError:
+                info, identity, shared, size = None, None, None, None
+                errors.append({'code': 'UNREADABLE_FILE_SIZE', 'severity': 'warning', 'source': str(path)})
+            unique = size if identity is not None and identity not in identities else (0 if identity is not None else None)
+            if identity is not None:
+                identities.add(identity)
+            item = {'path': str(path), 'relative': path.relative_to(root).as_posix(), 'category': category,
+                    'asset_type': asset_types.get(str(path), 'unattributed'), 'logical_bytes': size, 'unique_bytes': unique,
+                    'exclusive_bytes': size if shared is False else None, 'shared_hardlink': shared,
+                    'identity': list(identity) if identity else None}
+            files.append(item)
+            keys = {'category': category, 'type': item['asset_type'], 'directory': category + '/' + path.relative_to(root).parent.as_posix()}
+            for group, key in keys.items():
+                total = aggregates[group].setdefault(key, {'files': 0, 'logical_bytes': 0, 'unique_bytes': 0, 'exclusive_known_bytes': 0,
+                                                         'unavailable_sizes': 0, 'shared_files': 0})
+                total['files'] += 1
+                if size is None:
+                    total['unavailable_sizes'] += 1
+                else:
+                    total['logical_bytes'] += size
+                if unique is not None:
+                    total['unique_bytes'] += unique
+                if item['exclusive_bytes'] is not None:
+                    total['exclusive_known_bytes'] += item['exclusive_bytes']
+                if shared:
+                    total['shared_files'] += 1
+    gaps = list(report['coverage_gaps'])
+    gaps += ['Disk sizes are file lengths, not filesystem allocated blocks or GPU residency.',
+             'DDC has no exported authoritative live-key index; orphan cache classification is unavailable. Cache files are never removed.',
+             'Source sidecars without a verified ownership export remain unattributed; per-asset exclusive usage is unavailable.']
+    if package_root is None:
+        gaps.append('Actual package bytes unavailable: no explicit existing package root was supplied; source/cache bytes are not a package estimate.')
+    findings = list(report['diagnostics']) + [Finding(item['code'], item['severity'], item) for item in errors]
+    for category in ('artifact', 'package'):
+        aggregates['category'].setdefault(category, None)
+    complete = not errors and all(item['unique_bytes'] is not None for item in files)
+    known_unique = sum(item['unique_bytes'] for item in files if item['unique_bytes'] is not None)
+    return {**report, 'diagnostics': sorted(findings, key=lambda item: json.dumps(item, sort_keys=True)), 'coverage_gaps': sorted(set(gaps)),
+            'disk': {'roots': {key: str(value) for key, value in roots.items()}, 'files': sorted(files, key=lambda item: (item['category'], item['path'])),
+                     'aggregates': {key: dict(sorted(value.items())) for key, value in aggregates.items()},
+                     'unique_bytes': known_unique if complete else None, 'known_unique_bytes': known_unique,
+                     'complete': complete,
+                     'orphan_cache_candidates': None, 'per_asset_exclusive_bytes': None}}
+
+
+def WriteReports(report, output_directory):
+    """Write only to an explicit output directory outside every supplied asset/cache/package input."""
+    import html
+    output = Path(output_directory).absolute()
+    if HasLinkedAncestor(output):
+        raise InputError('Linked output rejected')
+    protected = [Path(report['inputs']['project_file']).parent, Path(report['inputs']['engine_root'])]
+    if report.get('disk'):
+        protected += [Path(value) for value in report['disk']['roots'].values()]
+    if any(output.resolve().is_relative_to(path.resolve()) for path in protected):
+        raise InputError('Report output must be outside input roots')
+    output.mkdir(parents=True, exist_ok=True)
+    json_path, html_path = output / 'asset-doctor.json', output / 'asset-doctor.html'
+    for path in (json_path, html_path):
+        if path.exists():
+            raise InputError('Report already exists; use a new output directory')
+    serialized = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + '\n'
+    rows = []
+    for item in report.get('disk', {}).get('files', []):
+        size = str(item['logical_bytes']) if item['logical_bytes'] is not None else 'unavailable'
+        rows.append('<tr><td><a href="' + html.escape(Path(item['path']).as_uri(), quote=True) + '">' + html.escape(item['path']) +
+                    '</a></td><td>' + html.escape(item['category']) + '</td><td>' + size + '</td></tr>')
+    findings = ''.join('<li>' + html.escape(item.get('rule_id', item.get('code', 'unknown'))) + ': ' +
+                       html.escape(item['severity']) + ' — ' + html.escape(json.dumps(item.get('evidence', item), ensure_ascii=False)) + '</li>'
+                       for item in report['diagnostics'])
+    gaps = ''.join('<li>' + html.escape(value) + '</li>' for value in report['coverage_gaps'])
+    page = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            '<title>Asset Doctor</title><style>body{font:16px system-ui;margin:2rem;max-width:100rem}table{border-collapse:collapse}'
+            'td,th{padding:.4rem;border:1px solid #888;overflow-wrap:anywhere}li{margin:.5rem 0}</style><h1>Asset Doctor</h1>'
+            '<p>Read-only report. Unused candidates are partial evidence and never approval to delete assets.</p>'
+            '<h2>Coverage</h2><ul>' + gaps + '</ul><h2>Diagnostics</h2><ul>' + findings + '</ul>'
+            '<h2>Measured files</h2><table><tr><th>File</th><th>Category</th><th>Bytes</th></tr>' + ''.join(rows) + '</table></html>')
+    json_path.write_text(serialized, encoding='utf-8')
+    html_path.write_text(page, encoding='utf-8')
+    return json_path, html_path

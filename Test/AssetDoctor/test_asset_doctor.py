@@ -207,6 +207,57 @@ class ScanAcceptance(unittest.TestCase):
         self.assertTrue({'INVALID_URI', 'HEADER_MISMATCH', 'INVALID_METADATA'} <= {item['rule_id'] for item in report['diagnostics']})
 
 
+    def test_disk_bytes_hardlinks_cache_and_reports(self):
+        Write(self._project / 'Assets/asset.alasset', Document('one'))
+        payload = self._project / 'Assets/shared.bin'
+        payload.write_bytes(b'12345678901')
+        os.link(payload, self._project / 'Assets/alias.bin')
+        cache = self._project / 'Library/Artifacts/aa'
+        cache.mkdir(parents=True)
+        (cache / 'unindexed.bin').write_bytes(b'cache')
+        artifact, package = self._root / 'artifact', self._root / 'package'
+        artifact.mkdir()
+        package.mkdir()
+        (artifact / 'derived.bin').write_bytes(b'abc')
+        (package / 'payload.bin').write_bytes(b'1234567')
+        before = HashTree(self._project), HashTree(self._engine), HashTree(artifact), HashTree(package)
+        analyzed = doctor.Diagnose(self.Scan())
+        report = doctor.DiskUsage(analyzed, artifact, package)
+        repeated = doctor.DiskUsage(analyzed, artifact, package)
+        self.assertEqual(report, repeated)
+        totals = report['disk']['aggregates']['category']
+        expected_source = sum(path.stat().st_size for path in (self._project / 'Assets').rglob('*') if path.is_file())
+        self.assertEqual(totals['project_source']['logical_bytes'], expected_source)
+        self.assertEqual(totals['project_source']['unique_bytes'], expected_source - 11)
+        self.assertEqual(totals['artifact']['logical_bytes'], 3)
+        self.assertEqual(totals['package']['logical_bytes'], 7)
+        self.assertEqual(totals['cache']['logical_bytes'], 5)
+        self.assertEqual(report['disk']['unique_bytes'], sum(value['unique_bytes'] for value in totals.values() if value))
+        shared = [item for item in report['disk']['files'] if item['shared_hardlink']]
+        self.assertEqual(len(shared), 2)
+        self.assertTrue(all(item['exclusive_bytes'] is None for item in shared))
+        self.assertIsNone(report['disk']['orphan_cache_candidates'])
+        self.assertEqual(before, (HashTree(self._project), HashTree(self._engine), HashTree(artifact), HashTree(package)))
+        first = doctor.WriteReports(report, self._root / 'output-one')
+        second = doctor.WriteReports(report, self._root / 'output-two')
+        self.assertEqual(first[0].read_bytes(), second[0].read_bytes())
+        self.assertEqual(first[1].read_bytes(), second[1].read_bytes())
+        self.assertIn('file:///', first[1].read_text(encoding='utf-8'))
+        with self.assertRaises(doctor.InputError):
+            doctor.WriteReports(report, self._project / 'Assets/reports')
+        with self.assertRaises(doctor.InputError):
+            doctor.WriteReports(report, self._root / 'output-one')
+
+    def test_missing_disk_roots_and_unsafe_overlap_are_unavailable(self):
+        report = doctor.DiskUsage(doctor.Diagnose(self.Scan()))
+        self.assertIsNone(report['disk']['aggregates']['category']['package'])
+        self.assertFalse(report['disk']['complete'])
+        self.assertIsNone(report['disk']['unique_bytes'])
+        self.assertIn('MISSING_DIRECTORY', {item['rule_id'] for item in report['diagnostics']})
+        with self.assertRaises(doctor.InputError):
+            doctor.DiskUsage(doctor.Diagnose(self.Scan()), self._project / 'Assets')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
 
