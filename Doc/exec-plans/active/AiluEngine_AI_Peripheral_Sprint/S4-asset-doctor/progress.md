@@ -2,92 +2,96 @@
 
 ## Purpose / Scope
 
-Read-only Asset Doctor; task scope and allowlist are in README.md. Shared integration remains separate.
+Read-only Asset Doctor. The task README owns scope/allowlist; this file is the implementation resume record. Standalone M0–M3 gates are PASS. Cross-task/production integration is NOT_RUN.
 
 ## Non-goals / Architecture Constraints
 
-No asset mutation, cache cleanup, core/shared source edits or producer schema changes. Explicit project/engine inputs only.
+No asset repair/deletion/cache cleanup; no core/shared/CMake/producer contract change. Explicit project/engine inputs. The M3 Editor panel is optional and not part of this CLI delivery. Task documents stay in their agreed active allowlist pending maintainer integration bookkeeping.
 
 ## Baseline
 
 - Common SHA: `7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8`.
 - Branch: `codex/ai-peripheral/ai-peripheral-dev-20261125/s4`.
 - Worktree: `F:\AiluEngine\Parallel\ai-peripheral-dev-20261125\worktrees\s4`.
-- Build: Suite `build\s4`; binaries: Suite `artifacts\s4`.
+- Suite: `F:\AiluEngine\Parallel\ai-peripheral-dev-20261125`; build `build\s4`; binaries `artifacts\s4`.
 - Evidence root: `F:\AiluEngine\TestArtifacts\AI-Peripheral-Sprint\ai-peripheral-dev-20261125\s4`.
-- Initial dirty files were exclusively tool-managed CMakePresets bridge / CMakeUserPresets. No baseline feature tests existed in this allowlist. Existing format evidence is pinned in Tools/AssetDoctor/README.md.
+- Initial dirty files were exclusively tool-managed CMakePresets bridge / CMakeUserPresets. No baseline S4 tests existed. No uncommitted coordinator source was copied.
 
 ## Target Outcome / Relevant Files
 
-Task README; implementation `Tools/AssetDoctor/asset_doctor.py`, acceptance `Test/AssetDoctor/`.
+`Tools/AssetDoctor/asset_doctor.py`, tool README, `Test/AssetDoctor/`, this task's maintainer-guide/integration-request/feature-requests. Python standard library only.
 
 ## Current Milestone
 
-M2 PASS; ready for M3.
+M3 PASS. Independent implementation complete; no automatic merge/push or cross-task integration.
 
 ## Milestones / Progress
 
-| M | Gate | Commit | Evidence |
+| M | Gate | Commit | Evidence relative to evidence root |
 |---|---|---|---|
-| M0 | PASS | `bd5f2d13` | `reports/m0-20261125-01/result.json` |
-| M1 | PASS | `5991ac39` | `reports/m1-20261125-02`, `reports/producer-20261125-02`, `reports/producer-20261125-03` |
-| M2 | PASS | milestone commit containing this record | `reports/m2-20261125-02` |
-| M3 | NOT_STARTED | — | — |
+| M0 | PASS | `bd5f2d13` | `reports/m0-20261125-01` |
+| M1 | PASS | `5991ac39` | `reports/m1-20261125-02`; `reports/producer-20261125-02` / `-03` |
+| M2 | PASS | `d5a5b7f7` | `reports/m2-20261125-02` |
+| M3 | PASS | milestone commit containing this record; see branch log | `reports/m3-20261125-03`; `reports/producer-20261125-04` |
 
 ## Decision Log
 
 | ID | Date | Decision | Reason / Approval |
 |---|---|---|---|
-| D001 | 2026-11-25 | Standalone standard-library Python reader | No core API or shared registration is needed for deterministic offline input analysis. |
-| D002 | 2026-11-25 | Preserve opaque GUID and embedded identity strings | Verified Guid.cpp accepts nonempty strings; UUID-only validation would reject valid embedded materials. |
-| D003 | 2026-11-25 | Engine compilation N/A for standalone Python M0 | No C++/CMake/Engine inputs changed, per parallel protocol section 5. New-baseline full debug build is coordinated separately and is not replaced by old environment evidence. |
-
-| D004 | 2026-11-25 | Diagnose builds partial static indexes; outside-closure candidates always safe_to_delete=false | Existing graph v1 lacks roots, project identity and complete dynamic script closure. |
-| D005 | 2026-11-25 | Allow Cloud reparse tags, reject aliases including ancestors | Same tag mask as existing environment tool, Python lstat st_reparse_tag; real junction regressions retained. |
-
-| D006 | 2026-11-25 | Count physical file identity once globally; hardlinked files have no claimed exclusive bytes | st_dev/st_ino identity and st_nlink are observable; references do not imply exclusive disk ownership. |
-| D007 | 2026-11-25 | Orphan cache/per-asset exclusivity unavailable | DerivedDataCache has no exported authoritative live-key index; no speculative orphan inference or cache mutation. |
+| D001 | 2026-11-25 | Standard-library Python reader | No Engine linkage/shared registration needed for offline functionality. |
+| D002 | 2026-11-25 | Preserve opaque GUIDs/embedded identity strings | Guid.cpp permits nonempty strings; UUID-only filters reject valid embedded materials. |
+| D003 | 2026-11-25 | C++ build N/A for Python-only milestone changes | Protocol section 5 permits this; actual new-baseline producer Engine build is separately verified, never substituted by old evidence. |
+| D004 | 2026-11-25 | Outside-closure candidates always safe_to_delete=false | Graph v1 omits project identity, roots and complete dynamic closure. |
+| D005 | 2026-11-25 | Cloud tags allowed; aliases/ancestors rejected | Same tag mask as existing environment tool; real junction checks preserved. |
+| D006 | 2026-11-25 | Physical identity counted once globally; hardlinks have no exclusive bytes | st_dev/st_ino/st_nlink measured directly; no guessed per-asset ownership. |
+| D007 | 2026-11-25 | Orphan cache and per-asset exclusivity remain unavailable | Existing DDC exports no authoritative live-key/ownership index. |
+| D008 | 2026-11-25 | Deliver offline CLI; omit optional panel | M3 Scope explicitly marks the panel optional; no unregistered/fake UI or runtime thread coupling introduced. |
 
 ## Surprises & Discoveries
 
-Build graph v1 lacks roots and project identity. No root inference or deletion claims; graph coverage is explicitly partial. Native path API and serialized field spellings are consumed without modifying producers. Actual producer smoke uses legacy document suffixes (.almap/.almat/.almesh etc.); scanner also reads AssetDB-registered document paths regardless of suffix.
-
-The first producer native Invoke failed -1073741515 because dependency DLL search paths were absent. S4-owned audited runner supplies only own binary directory, read-only SDK snapshot, own PIX DLL and System32. No shared script changed. Initial Tee-Object did not capture inherited native OS handles; incremental Configure/Build were repeated with redirected outer-process handles and real log files verified. First full build completed but its stdout was only in the tool transcript; retained file logs explicitly cover the actual incremental run.
+- Build graph v1 has no roots/project identity; report selection is explicit and provenance coverage is partial.
+- Existing CPU producer uses legacy document suffixes (.almap/.almat/.almesh etc.); scanner includes AssetDB-registered documents regardless of suffix.
+- First producer Invoke failed -1073741515 (missing DLL search paths). S4 runner now supplies only own binary/PIX directories, read-only SDK snapshot and System32. No shared script changed.
+- Tee-Object could not capture wrapper native children inheriting OS handles. Initial full build stdout remained only in the tool transcript. Actual incremental Configure/Build were repeated with redirected outer-process handles; logs and exit-code JSON really exist in producer-20261125-02.
+- First M3 subprocess run found redirected Windows stdout encoding corrupting Unicode. Explicit UTF-8 fixed the implementation; original failure remains in m3-20261125-01.
+- A junction created by initial M0 validation initially remained in evidence and blocked the next environment Check. Only that verified test-created junction was removed without touching its target; fixtures now clean junctions in finally blocks. Subsequent Check PASS.
 
 ## Validation
 
-| Date | M | Command / oracle | Result | Evidence |
-|---|---|---|---|---|
-| 2026-11-25 | M0 | Suite Check s4 | PASS | wrapper output |
-| 2026-11-25 | M0 | Suite Invoke Cpu → Run-Acceptance.ps1 → 5 fixed unittest cases | PASS, 5/5 | `reports/m0-20261125-01/acceptance.log`, `result.json` |
-| 2026-11-25 | M0 | Engine build | N/A: standalone Python, no C++ changes | D003 |
+All dated 2026-11-25; commands are launched from this Worktree through the environment Check/Configure/Build/Invoke entry points. Acceptance runner receives explicit existing Python and a fresh evidence directory. Full commands are in maintainer-guide and task scripts; no external downloads/install.
 
-The fixture checks repeated result equality, pre/post file SHA256, Unicode, opaque and missing/duplicate GUIDs, malformed JSON, permission-error classification, embedded materials/sprite subassets, empty input, path traversal/absolute paths and an actual Windows junction escape. Permission denial is injected at the read seam; junction rejection is a real filesystem check.
+| M | Command / oracle | Result | Evidence relative to evidence root |
+|---|---|---|---|
+| M0 | Suite Check; 5 fixed unittest fixtures via Invoke Cpu | PASS 5/5 | `reports/m0-20261125-01/acceptance.log`, `result.json` |
+| M1 | Fixed typed graph, 1500-node cycle, ancestor junction, malformed metadata, cloud and local-identity tests | PASS 11/11 | `reports/m1-20261125-02/acceptance.log` |
+| M1 | Suite Configure + build-debug targets AiluBuild/BuildAssetGraphSmoke | PASS; Engine linked | `reports/producer-20261125-02/{Configure,Build}.{stdout,stderr}.log`, exit-code JSON |
+| M1 | Fresh own-worktree BuildAssetGraphSmoke CPU producer | PASS | `reports/producer-20261125-03/smoke.{stdout,stderr}.log`, `smoke.result.json` |
+| M1 | Field-for-field adapter vs actual graph | PASS: 21 nodes, 15 references, 2 producer diagnostics, hash d437482ab28afe1f | `reports/producer-20261125-03/adapter-result.json` |
+| M2 | Fixed byte totals, real hardlinks, missing cache/index, SHA256 read-only, deterministic JSON/HTML | PASS 13/13 | `reports/m2-20261125-02/acceptance.log` |
+| M3 | CLI list/scan/graph/report in subprocesses; Unicode, no-project, explicit project switch, error exits, KeyboardInterrupt seam, HTML escaping, prior regressions | PASS 15/15 | `reports/m3-20261125-03/acceptance.log`, `result.json` |
+| M3 | Portable own-task producer runner + final adapter recheck | PASS; same 21 nodes/15 refs/hash | `reports/producer-20261125-04/smoke.result.json`, `adapter-result.json` |
+| M3 | Final Suite Check s4 | PASS | coordinator/tool transcript |
+| M0/M2/M3 | Engine compile for pure Python/HTML changes | N/A | D003; actual producer build is separately recorded above |
+| M3 | Panel native input/theme/project-switch/window-close | N/A: optional panel absent | D008; CLI project switching tested independently |
 
-| 2026-11-25 | M1 | Suite Invoke Cpu → Run-Acceptance.ps1 | PASS 11/11, includes 1500-node cycle, actual ancestor junctions, malformed arrays, duplicate same-document identity and cloud-tag classification | `reports/m1-20261125-02/acceptance.log` |
-| 2026-11-25 | M1 | Suite Configure + Build build-debug targets AiluBuild/BuildAssetGraphSmoke | PASS (Engine linked); full ALL/Editor/Player NOT_RUN | `reports/producer-20261125-02/{Configure,Build}.{stdout,stderr}.log`, exit-code JSON |
-| 2026-11-25 | M1 | New-baseline BuildAssetGraphSmoke CPU producer, explicit isolated fixture | PASS | `reports/producer-20261125-03/smoke.result.json`, stdout/stderr |
-| 2026-11-25 | M1 | Verify-ProducerGraph.py against actual producer reports | PASS: 21 nodes, 15 references, 2 mapped diagnostics; hash d437482ab28afe1f | `reports/producer-20261125-03/adapter-result.json` |
-
-| 2026-11-25 | M2 | Suite Invoke Cpu → fixed byte/hardlink/report/hash fixtures | PASS 13/13 | `reports/m2-20261125-02/acceptance.log`, `result.json` |
-| 2026-11-25 | M2 | C++ build | N/A: Python/HTML only, no C++ or CMake changes | D003; existing M1 actual producer build retained separately |
+Permission-error classification and KeyboardInterrupt cancellation are injected at their seams, not claimed as native OS UI operations. Junction rejection/hardlinks and CLI subprocesses are real. Actual source directory hashes remain unchanged in fixed read-only fixtures. No GPU device is started.
 
 ## Blockers
 
-None for M0/M1/M2. GPU/Editor/Player, real Cook and integration have not run and are not claimed.
+None for defined standalone M0–M3 gates. Full ALL/Editor/Player compilation, GPU/visual/native UI, real MCP, Cook/package execution and cross-task integration were not performed by S4 and are not claimed.
 
 ## Known Follow-ups
 
-Graph provenance cannot be verified against a project with the existing export. Consumers must provide the intended report explicitly.
+Nonblocking producer export gaps are in feature-requests.md. Optional future registration is in integration-request.md; no shared patch is needed for current CLI. Authoritative cache orphan/project provenance data remain unavailable. No candidate is safe-to-delete.
 
 ## Next Step
 
-Read M3 after M2 commit; deliver CLI, stable exit codes and maintainer/integration instructions.
+Coordinator reviews allowlist/commits/evidence and decides separate integration. Do not merge/push or start another Sprint task. Resume only from actual task branch and manifests.
 
 ## Outcomes
 
-M0/M1 deliver read-only inventory, typed forward/reverse edges, iterative cycle detection and shortest chains, evidence-backed rules, producer diagnostic mapping and conservative unused candidates. M2 adds deterministic HTML/JSON and file/type/directory/category sizes. Actual package files are measured only from an explicit root; unavailable totals stay null with a separate known-byte subtotal. No shared/core edits.
+Complete standalone CLI and Python API: deterministic inventory, source-located health diagnostics, typed dependency/reverse indexes and reproducible chains/cycles, conservative unused candidates, hardlink-aware disk totals and deterministic standalone JSON/HTML with file links. No new dependency/core/shared source changes. Maintainer-guide covers API, ownership, lifecycle, threading, data flow, dependencies, failures, removal and validation.
 
 ## Resume Protocol
 
-Read task README, this file, protocol, current milestone and corresponding source. Required gates must PASS before advancing. Managed CMake bridge and artifacts are never staged.
+Read task README, this file, protocol and relevant source. Use Suite tasks/s4.json and START-HERE.md for actual paths. Keep managed CMake bridge, user presets, generated outputs and evidence out of commits. Independent PASS and production integration NOT_RUN remain separate.

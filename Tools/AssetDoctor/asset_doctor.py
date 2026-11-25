@@ -59,7 +59,9 @@ def SafePath(root, relative):
 
 def ReadJson(path, diagnostics):
     try:
-        value = json.loads(path.read_text(encoding='utf-8-sig'))
+        def RejectConstant(value):
+            raise ValueError('Non-JSON numeric constant: ' + value)
+        value = json.loads(path.read_text(encoding='utf-8-sig'), parse_constant=RejectConstant)
         return value
     except FileNotFoundError:
         code = 'MISSING_FILE'
@@ -465,3 +467,60 @@ def WriteReports(report, output_directory):
     json_path.write_text(serialized, encoding='utf-8')
     html_path.write_text(page, encoding='utf-8')
     return json_path, html_path
+
+
+def Main(arguments=None):
+    import argparse
+    import sys
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8')
+    parser = argparse.ArgumentParser(description='Read-only AiluEngine Asset Doctor. No asset repair or deletion commands.')
+    parser.add_argument('command', choices=('list', 'scan', 'graph', 'report'))
+    parser.add_argument('--project', required=True, type=Path, help='Explicit .ailuproject file')
+    parser.add_argument('--engine-root', required=True, type=Path, help='Explicit engine asset mount, normally Engine/Res')
+    parser.add_argument('--graph-report', type=Path, help='Existing build-graph.json v1; no automatic discovery')
+    parser.add_argument('--dependency-report', type=Path, help='Existing dependency-report.json v1')
+    parser.add_argument('--artifact-root', type=Path, help='Existing derived artifact directory for report byte accounting')
+    parser.add_argument('--package-root', type=Path, help='Existing package directory; bytes are measured, never estimated')
+    parser.add_argument('--output', type=Path, help='New report directory outside all inputs; report command only')
+    parser.add_argument('--from-guid', help='Graph chain start GUID; use with --to-guid')
+    parser.add_argument('--to-guid', help='Graph chain target GUID; use with --from-guid')
+    options = parser.parse_args(arguments)
+    if (options.command == 'report') != (options.output is not None):
+        parser.error('--output is required for report and not accepted by other commands')
+    if bool(options.from_guid) != bool(options.to_guid) or (options.from_guid and options.command != 'graph'):
+        parser.error('--from-guid and --to-guid must be supplied together for graph')
+    try:
+        report = Diagnose(Scan(options.project, options.engine_root, options.graph_report), options.dependency_report)
+        if options.command == 'list':
+            payload = {'schema': report['schema'], 'version': report['version'], 'inputs': report['inputs'],
+                       'assets': [{key: value for key, value in asset.items() if key != 'document'} for asset in report['assets']],
+                       'sub_assets': report['sub_assets'], 'diagnostics': report['diagnostics'], 'coverage_gaps': report['coverage_gaps']}
+        elif options.command == 'graph':
+            payload = {'schema': report['schema'], 'version': report['version'], 'inputs': report['inputs'],
+                       'forward': report['forward'], 'reverse': report['reverse'], 'unused_candidates': report['unused_candidates'],
+                       'diagnostics': report['diagnostics'], 'coverage_gaps': report['coverage_gaps']}
+            if options.from_guid:
+                payload['reference_chain'] = ReferenceChain(report, options.from_guid, options.to_guid)
+        elif options.command == 'report':
+            report = DiskUsage(report, options.artifact_root, options.package_root)
+            json_path, html_path = WriteReports(report, options.output)
+            payload = {'json': str(json_path), 'html': str(html_path), 'diagnostics': report['diagnostics'], 'coverage_gaps': report['coverage_gaps']}
+        else:
+            payload = report
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
+        return 1 if any(item['severity'] == 'error' for item in report['diagnostics']) else 0
+    except InputError as error:
+        print(json.dumps({'error': str(error), 'kind': 'invalid_input'}), file=sys.stderr)
+        return 2
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        print(json.dumps({'error': str(error), 'kind': 'io_or_malformed_input'}), file=sys.stderr)
+        return 3
+    except KeyboardInterrupt:
+        print(json.dumps({'error': 'Cancelled', 'kind': 'cancelled'}), file=sys.stderr)
+        return 130
+
+
+if __name__ == '__main__':
+    raise SystemExit(Main())

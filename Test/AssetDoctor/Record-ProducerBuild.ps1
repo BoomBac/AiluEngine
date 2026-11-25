@@ -2,14 +2,20 @@ param([Parameter(Mandatory)][ValidateSet('Configure','Build')][string] $action,
       [Parameter(Mandatory)][string] $evidence_root)
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $evidence_root)) { New-Item -ItemType Directory -Path $evidence_root | Out-Null }
-$tool = 'C:\Users\BoomBac\OneDrive\AiluEngine\Scripts\Parallel\PeripheralWorkspace.ps1'
+$worktree = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$suite_root = (Resolve-Path (Join-Path $worktree '../..')).Path
+$suite = Get-Content -Raw -LiteralPath (Join-Path $suite_root 'suite.json') | ConvertFrom-Json
+$task = [IO.Path]::GetFileName($worktree)
+$manifest = Get-Content -Raw -LiteralPath (Join-Path $suite_root "tasks/$task.json") | ConvertFrom-Json
+if ($manifest.worktree -ne $worktree) { throw 'Worktree/manifest mismatch' }
+$tool = Join-Path $suite.repo 'Scripts/Parallel/PeripheralWorkspace.ps1'
 $info = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh).Source)
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardOutput = $true
 $info.RedirectStandardError = $true
 $info.WorkingDirectory = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$expression = "& '$tool' -action $action -suite_root 'F:\AiluEngine\Parallel\ai-peripheral-dev-20261125' -task s4"
+$expression = "& '$tool' -action $action -suite_root '$suite_root' -task '$task'"
 if ($action -eq 'Build') { $expression += " -targets @('AiluBuild','BuildAssetGraphSmoke')" }
 foreach ($argument in @('-NoProfile', '-Command', $expression)) { $info.ArgumentList.Add($argument) }
 $process = [Diagnostics.Process]::Start($info)

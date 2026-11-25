@@ -258,6 +258,56 @@ class ScanAcceptance(unittest.TestCase):
             doctor.DiskUsage(doctor.Diagnose(self.Scan()), self._project / 'Assets')
 
 
+    def test_cli_all_commands_real_fixtures_and_project_switch(self):
+        import subprocess
+        script = Path(doctor.__file__).resolve()
+        Write(self._project / 'Assets/鱼.alasset', Document('first-project'))
+        (self._project / 'Library/Artifacts').mkdir()
+        prefix = [sys.executable, '-B', str(script)]
+        inputs = ['--project', str(self._project_file), '--engine-root', str(self._engine)]
+        before = HashTree(self._project), HashTree(self._engine)
+        results = {}
+        for command in ('list', 'scan', 'graph', 'report'):
+            args = prefix + [command] + inputs
+            if command == 'report':
+                args += ['--output', str(self._root / 'cli-reports')]
+            result = subprocess.run(args, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            results[command] = json.loads(result.stdout)
+        self.assertEqual(results['list']['assets'][0]['guid'], 'first-project')
+        second = self._root / 'second'
+        Write(second / 'Other.ailuproject', {'_file_version': 1})
+        Write(second / 'Library/AssetDatabase.json', {'assets': []})
+        Write(second / 'Assets/other.alasset', Document('second-project'))
+        switched = subprocess.run(prefix + ['list', '--project', str(second / 'Other.ailuproject'), '--engine-root', str(self._engine)],
+                                  capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(switched.returncode, 0, switched.stderr)
+        self.assertEqual(json.loads(switched.stdout)['assets'][0]['guid'], 'second-project')
+        self.assertEqual(before, (HashTree(self._project), HashTree(self._engine)))
+        self.assertTrue(Path(results['report']['html']).is_file())
+        missing = subprocess.run(prefix + ['scan', '--engine-root', str(self._engine)], capture_output=True)
+        self.assertEqual(missing.returncode, 2)
+        invalid = subprocess.run(prefix + ['scan', '--project', str(second / 'missing.ailuproject'), '--engine-root', str(self._engine)], capture_output=True)
+        self.assertEqual(invalid.returncode, 2)
+        Write(self._project / 'Assets/broken.alasset', {'_header': {}})
+        failed = subprocess.run(prefix + ['scan'] + inputs, capture_output=True)
+        self.assertEqual(failed.returncode, 1)
+
+    def test_cli_cancellation_and_html_escaping(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        with patch.object(doctor, 'Scan', side_effect=KeyboardInterrupt), redirect_stderr(StringIO()) as captured:
+            code = doctor.Main(['scan', '--project', str(self._project_file), '--engine-root', str(self._engine)])
+        self.assertEqual(code, 130)
+        self.assertEqual(json.loads(captured.getvalue())['kind'], 'cancelled')
+        report = doctor.Diagnose(self.Scan())
+        report['diagnostics'].append(doctor.Finding('<script>alert(1)</script>', 'error', {'source': '<img src=x onerror=1>'}))
+        paths = doctor.WriteReports(report, self._root / 'escaped-html')
+        page = paths[1].read_text(encoding='utf-8')
+        self.assertNotIn('<script>', page)
+        self.assertIn('&lt;script&gt;', page)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
 

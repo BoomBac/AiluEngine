@@ -13,7 +13,7 @@
 
 Namespace `ailu.asset_doctor.scan`, integer `version=1`. Stable ordered `assets`, `sub_assets`, `database_entries`, `diagnostics`, `coverage_gaps`; `graph` is null if unavailable. Assets retain the raw parsed `document` for later type-aware diagnosis. Missing fields remain null or absent; they are not numeric zero. Every identity carries source evidence. Duplicate GUID findings list all source documents.
 
-No timestamp is emitted in the inventory, so the same input yields identical serialized JSON. Unknown graph schema is an error and does not get guessed. Header references alone are incomplete; unavailable build closure is stated explicitly. Directory and file reparse points are rejected; traversal, absolute child paths, foreign-domain database entries and junction escapes are rejected. Asset input files are never opened for write.
+No timestamp is emitted in the inventory, so the same input yields identical serialized JSON. Unknown graph schema is an error and does not get guessed. Header references alone are incomplete; unavailable build closure is stated explicitly. Directory/file aliases are rejected (OneDrive Cloud storage tags are allowed); traversal, absolute child paths, foreign-domain database entries and junction escapes are rejected. Asset input files are never opened for write.
 
 ## Validation
 
@@ -28,3 +28,7 @@ The optional `dependency_report` consumes the existing version-1 `dependency-rep
 `DiskUsage(report, artifact_root=None, package_root=None)` inventories project/engine source, existing project `Library/Artifacts`, and optional explicit artifact/package roots. It rejects overlapping roots and links. Aggregates cover category, document asset type and directory. Unattributed sidecars stay unattributed. `logical_bytes` counts file lengths; `unique_bytes` assigns each observed `(st_dev, st_ino)` once across the entire inventory; `exclusive_bytes` is null for hardlinks. These are not filesystem block allocation or GPU residency figures. `disk.unique_bytes` is null if any input is unavailable, while `known_unique_bytes` retains the measured subtotal.
 
 No cache index is exported by DerivedDataCache, so `orphan_cache_candidates` is null and no deletion is offered. No package root means actual package usage is unavailable, never estimated from source or cache. `WriteReports(report, output_directory)` emits deterministic `asset-doctor.json` and a self-contained HTML file with escaped local file links; output within input roots or an existing report is rejected.
+
+
+CLI: `python -B Tools/AssetDoctor/asset_doctor.py list --project <project.ailuproject> --engine-root <Engine/Res>`.
+Use `scan` for diagnostics/inventory, `graph` for typed indexes (optional `--from-guid`/`--to-guid`), or `report --output <new output directory>` for deterministic HTML/JSON and byte accounting. Optional graph/dependency/artifact/package inputs are always explicit. See the task maintainer guide for exits, lifecycle and tested limits. There is no delete or repair operation.
