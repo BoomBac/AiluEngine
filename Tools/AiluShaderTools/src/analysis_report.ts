@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { CreateEvidenceRun } from "./output_paths";
 import { ScanSourceGraph } from "./source_graph";
 import { EnumerateVariants } from "./variants";
 import { ReflectBytecode } from "./reflection";
@@ -47,13 +48,7 @@ export function DecodeAnalysisRequest(value: unknown): AnalysisRequest {
 }
 
 export async function Analyze(request: AnalysisRequest, signal?: AbortSignal): Promise<{json_file: string; html_file: string; report: object}> {
-    const root = path.resolve("F:/AiluEngine/TestArtifacts");
-    if (!path.resolve(request.output_root).toLowerCase().startsWith(root.toLowerCase() + path.sep)) throw new Error("Analysis output must be in task TestArtifacts.");
-    await fs.mkdir(request.output_root, {recursive: true});
-    const physical = await fs.realpath(request.output_root);
-    if (!physical.toLowerCase().startsWith((await fs.realpath(root)).toLowerCase() + path.sep)) throw new Error("Analysis output resolves outside TestArtifacts.");
-    const run_directory = path.join(physical, `analysis-${randomUUID()}`);
-    await fs.mkdir(run_directory);
+    const run_directory = await CreateEvidenceRun(request.output_root, "analysis");
     const source_bytes = await fs.readFile(request.source_file);
     const graph = await ScanSourceGraph(request.source_file, source_bytes.toString("utf8"), request.include_directories,
         undefined, signal ? {get isCancellationRequested() { return signal.aborted; }} : undefined);
@@ -95,8 +90,8 @@ export async function Analyze(request: AnalysisRequest, signal?: AbortSignal): P
         runtime_cache: {status: "unavailable", reason: "No approved runtime cache exporter consumed; no Engine cache is scanned or modified."}, runtime_equivalence: false};
     const table = (headers: string[], rows: unknown[][]): string => `<table><thead><tr>${headers.map(value => `<th>${EscapeHtml(value)}</th>`).join("")}</tr></thead><tbody>`
         + rows.map(row => `<tr>${row.map(value => `<td>${EscapeHtml(value)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
-    const html = "<!doctype html><html lang=en><meta charset=utf-8><title>Shader diagnostics</title><style>body{font:15px system-ui;margin:32px;color:#202020}"
-        + "table{border-collapse:collapse;width:100%;margin:12px 0}td,th{border:1px solid #bbb;padding:6px;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere}"
+    const html = "<!doctype html><html lang=en><meta charset=utf-8><title>Shader diagnostics</title><style>body{font:15px system-ui;margin:32px;color:var(--vscode-foreground,#202020);background:var(--vscode-editor-background,#fff)}"
+        + "table{border-collapse:collapse;width:100%;margin:12px 0}td,th{border:1px solid var(--vscode-panel-border,#bbb);padding:6px;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere}"
         + "h2{margin-top:28px}</style><h1>Shader diagnostics</h1><p>Explicit source diagnostics. Runtime equivalence: unsupported.</p><p>"
         + EscapeHtml(request.source_file) + "</p><h2>Reflection</h2><p>" + EscapeHtml(reflection.status) + ": " + EscapeHtml(reflection.reason)
         + "</p><p>Offsets are raw DXC dump declaration-scope values. Nested layout inference and omitted sizes are unavailable.</p>"

@@ -8,6 +8,9 @@ import { findField, loadSchema } from "./schema";
 import { ShaderFieldHighlighter } from "./field_highlighter";
 import { ShaderDocumentSymbolProvider } from "./document_symbol_provider";
 import { RegisterCompileCommand } from "./compile_command";
+import { RegisterWorkflowCommands } from "./workflow_commands";
+import { LintLevel, ProvideConservativeLint } from "./lint";
+import type { ShaderMetaDocument } from "./parser";
 
 const kSelector: vscode.DocumentSelector = [{language: "hlsl"}, {pattern: "**/*.hlsl"}, {pattern: "**/*.hlsli"}];
 
@@ -82,18 +85,22 @@ function insertPass(): void {
 export function activate(context: vscode.ExtensionContext): void {
     const schema = loadSchema(context.extensionPath);
     const index = new DocumentIndex(schema);
-    RegisterCompileCommand(context, index, schema);
+    const last_compile = RegisterCompileCommand(context, index, schema);
+    RegisterWorkflowCommands(context, index, last_compile);
     const diagnostics = vscode.languages.createDiagnosticCollection("ailu-shader");
+    const CollectDiagnostics = (document: vscode.TextDocument, data: ShaderMetaDocument): vscode.Diagnostic[] => [
+        ...provideDiagnostics(document, schema, data), ...ProvideConservativeLint(data,
+            vscode.workspace.getConfiguration("ailuShader", document.uri).get<LintLevel>("lintSeverity", "hint"))];
     const highlighter = new ShaderFieldHighlighter(schema, document => index.get(document));
     const refresh = (document: vscode.TextDocument): void => {
         if (!isHlsl(document))
             return;
         const data = index.update(document);
-        diagnostics.set(document.uri, provideDiagnostics(document, schema, data));
+        diagnostics.set(document.uri, CollectDiagnostics(document, data));
         highlighter.update(document);
         void index.UpdateIncludes(document).then(included => {
             if (included)
-                diagnostics.set(document.uri, provideDiagnostics(document, schema, included));
+                diagnostics.set(document.uri, CollectDiagnostics(document, included));
         });
     };
     for (const document of vscode.workspace.textDocuments)
@@ -122,11 +129,11 @@ export function activate(context: vscode.ExtensionContext): void {
                 index.scheduleUpdate(dependent, () => refresh(dependent));
             highlighter.update(event.document);
             index.scheduleUpdate(event.document, data => {
-                diagnostics.set(event.document.uri, provideDiagnostics(event.document, schema, data));
+                diagnostics.set(event.document.uri, CollectDiagnostics(event.document, data));
                 highlighter.update(event.document);
                 void index.UpdateIncludes(event.document).then(included => {
                     if (included)
-                        diagnostics.set(event.document.uri, provideDiagnostics(event.document, schema, included));
+                        diagnostics.set(event.document.uri, CollectDiagnostics(event.document, included));
                 });
             });
             const change = event.contentChanges.length === 1 ? event.contentChanges[0] : undefined;
@@ -140,7 +147,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 refresh(dependent);
         }),
         vscode.workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration("ailuShader.includeDirectories"))
+            if (event.affectsConfiguration("ailuShader.includeDirectories") || event.affectsConfiguration("ailuShader.lintSeverity"))
                 for (const document of vscode.workspace.textDocuments)
                     refresh(document);
         }),

@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { CreateEvidenceRun } from "./output_paths";
 
 export interface CompileRequest {
     dxc_path: string;
@@ -73,19 +74,10 @@ export async function Compile(request: CompileRequest, signal?: AbortSignal, on_
         throw new Error("Invalid explicit define.");
     if (request.language_version !== undefined && !["2016", "2017", "2018", "2021"].includes(request.language_version))
         throw new Error("Unsupported explicit HLSL language version.");
-    const evidence_root = path.resolve("F:/AiluEngine/TestArtifacts");
-    const output_root = path.resolve(request.output_root);
-    if (!output_root.toLowerCase().startsWith(evidence_root.toLowerCase() + path.sep))
-        throw new Error("Compiler output must be under an explicit task directory in F:/AiluEngine/TestArtifacts.");
-    await fs.mkdir(output_root, {recursive: true});
-    const physical_root = await fs.realpath(output_root);
-    if (!physical_root.toLowerCase().startsWith((await fs.realpath(evidence_root)).toLowerCase() + path.sep))
-        throw new Error("Compiler output resolves outside TestArtifacts.");
     await fs.access(request.dxc_path);
     await fs.access(request.source_file);
     const source_before = createHash("sha256").update(await fs.readFile(request.source_file)).digest("hex");
-    const run_directory = path.join(physical_root, `compile-${randomUUID()}`);
-    await fs.mkdir(run_directory);
+    const run_directory = await CreateEvidenceRun(request.output_root, "compile");
     const bytecode = path.join(run_directory, "shader.dxil");
     const diagnostic_file = path.join(run_directory, "diagnostics.log");
     const response_file = path.join(run_directory, "request.json");

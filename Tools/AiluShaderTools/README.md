@@ -15,6 +15,7 @@ It provides:
 - Structural, key, value, duplicate-field and keyword diagnostics;
 - `ailupass` and `ailuinfo` snippets;
 - Commands to validate, normalize legacy aliases, and insert a pass.
+- Explicit DXC compilation, a diagnostics Webview, conservative configurable lint, documentation generation and read-only shader cache statistics.
 
 Build and test from this directory:
 
@@ -95,3 +96,53 @@ cycle edges. Branch/guard truth is not evaluated. Navigation and reports share t
 exact integer counts, while enumeration has a total budget and yields for cancellation. Actual compile records are shown separately:
 they require matching current root-source and bytecode hashes, and retain explicit entry/profile/defines. Include revision and runtime
 variant equivalence remain unavailable, so these records are not claimed as runtime cache hits or complete runtime variants.
+
+## Workflow and installation
+
+Build with the existing lockfile (`npm ci`, then `npm test` and `npm run package`). For isolated acceptance use the repository's
+`Test/ShaderTools/Run-Acceptance.ps1` through `PeripheralWorkspace.ps1 -action Invoke -resource Cpu`, with explicit evidence and DXC paths.
+No new runtime npm dependency is required. Resource-scoped settings can be saved in the task workspace's `.vscode/settings.json`.
+
+Install a local VSIX with the existing VS Code CLI, using your intended profile or a private task profile:
+
+```text
+code --user-data-dir F:/AiluEngine/TestArtifacts/<task>/vscode/user-data --extensions-dir F:/AiluEngine/TestArtifacts/<task>/vscode/extensions --install-extension F:/path/to/ailu-shader-tools.vsix
+code --user-data-dir F:/AiluEngine/TestArtifacts/<task>/vscode/user-data --extensions-dir F:/AiluEngine/TestArtifacts/<task>/vscode/extensions --uninstall-extension ailu.ailu-shader-tools
+```
+
+The Command Palette offers **Compile Parsed Pass**, **Open Diagnostics View**, **Generate Documentation**, and **Read Cache Statistics**,
+alongside the existing validate/normalize/insert commands. Compile uses the selected metadata entry and explicit profile/defines; the
+diagnostics view consumes the current source and the latest successful explicit compile, when available. Scripts are disabled in the
+Webview; foreground/background/borders use VS Code theme colors with standalone HTML fallbacks. `ailuShader.lintSeverity` is `off`,
+`hint` (default), `information`, or `warning`. Conservative rules flag only repeated Pass names and keywords repeated across source groups.
+
+Independent documentation and cache CLIs do not require VS Code or load its API:
+
+```text
+node Tools/AiluShaderTools/out/src/workflow_cli.js docs @F:/AiluEngine/TestArtifacts/<task>/docs-request.json
+node Tools/AiluShaderTools/out/src/workflow_cli.js cache @F:/AiluEngine/TestArtifacts/<task>/cache-request.json
+```
+
+Documentation requests contain `schema:1`, `source_file`, `output_root`; cache requests contain `schema:1`, `cache_directory`, `output_root`
+and optional `max_files`. Paths are explicit and absolute. Reports cannot overlap cache input. Statistics read only directory/file metadata,
+skip links, report logical bytes rather than disk allocation, and mark partial/cancelled scans incomplete. Missing roots use null totals.
+Cache CLI exits 0 only for available complete statistics, 1 for unavailable/partial, and 2 for invalid requests. No cache repair or cleanup exists.
+
+For command automation, `ailuShader.compilePass` optionally accepts `{pass_index,field_key,profile}` and returns its real CompileResult;
+all selections are matched against parsed Pass entries. Without arguments it uses the normal QuickPick/profile prompt. There is no test
+success override. Cache statistics optionally accepts an explicit directory. Closing a document or unloading the extension cancels owned
+compiles and discards late results. Analysis/cache work is cancellable; extension-owned controllers and panels are disposed at unload.
+
+| Capability | Support / evidence boundary |
+|---|---|
+| Metadata, aliases, include navigation, Pass outline | Fixtures, 81 repository shaders, actual installed VSIX providers |
+| VS/PS/CS source compilation and diagnostics | Real local DXC 1.7; explicit settings; UTF-8 diagnostic artifact |
+| Reflection/register/layout | Actual dump fields and raw line/hash evidence; omitted sizes/nested inference unavailable |
+| Include graph / Variant browser | Lexical conditions/cycles; bounded theory enumeration; actual explicit compilations separate |
+| Documentation / cache statistics | Standalone CLIs; read-only inputs; no runtime cache decoding |
+| VSIX install / activate / commands / uninstall | Real VS Code Insiders private profile and extension host API smoke |
+| Runtime variant/cache equivalence | Unsupported |
+| Native keyboard/mouse / manual visual acceptance | Not run; API smoke is recorded separately |
+| GPU Playground preview | Not implemented; first version is offline compile plus verifiable artifacts |
+
+Known packaging warnings for this existing extension are the absent repository and LICENSE fields/files; they do not prevent VSIX creation.

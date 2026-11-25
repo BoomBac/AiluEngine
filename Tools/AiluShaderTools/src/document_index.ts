@@ -34,7 +34,10 @@ export class DocumentIndex {
         Promise<ShaderMetaDocument | undefined> {
         const key = document.uri.toString();
         const generation = this._generations.get(key);
-        const result = await BuildIncludeIndex(document, this._schema, load_document, directories);
+        if (generation === undefined) return undefined;
+        const generations = this._generations;
+        const token = {get isCancellationRequested() { return generations.get(key) !== generation || document.isClosed; }} as vscode.CancellationToken;
+        const result = await BuildIncludeIndex(document, this._schema, load_document, directories, token);
         if (this._generations.get(key) !== generation || document.isClosed)
             return undefined;
         this._documents.set(key, result.data);

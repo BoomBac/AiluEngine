@@ -88,4 +88,5 @@ console.log("Ailu Shader Tools parser tests passed.");
 const test_timeout = setTimeout(() => { console.error("Async fixtures timed out."); process.exitCode = 1; }, 60000);
 require("../out/test/include_index.test.js").RunIncludeTests().then(() => require("../out/test/compiler.test.js").RunCompilerTests())
     .then(() => require("../out/test/analysis.test.js").RunAnalysisTests())
+    .then(() => require("../out/test/workflow.test.js").RunWorkflowTests())
     .catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(test_timeout));

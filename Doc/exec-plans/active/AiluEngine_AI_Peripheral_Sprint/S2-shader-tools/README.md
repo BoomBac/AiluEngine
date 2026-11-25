@@ -62,14 +62,14 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 | Milestone | Scope | 初始状态 |
 |---|---|---|
-| M0 | [现有扩展补强](m0-metadata.md) | NOT_STARTED |
-| M1 | [独立 DXC 编译与错误导航](m1-compile.md) | NOT_STARTED |
-| M2 | [反射、依赖图与 Variant 浏览](m2-reflection.md) | NOT_STARTED |
-| M3 | [诊断工作流与预览工具](m3-delivery.md) | NOT_STARTED |
+| M0 | [现有扩展补强](m0-metadata.md) | PASS |
+| M1 | [独立 DXC 编译与错误导航](m1-compile.md) | PASS |
+| M2 | [反射、依赖图与 Variant 浏览](m2-reflection.md) | PASS |
+| M3 | [诊断工作流与预览工具](m3-delivery.md) | PASS |
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries
 
-唯一进度入口：[progress.md](progress.md)。初始 M0，所有阶段尚未执行。
+唯一进度入口：[progress.md](progress.md)。M0–M3 已实际实现并通过独立功能 Gate；共享集成 Gate 未执行。
 
 ## Validation
 
@@ -81,7 +81,10 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Outcomes
 
-尚未执行。结束时填写可用功能、未完成项、测试范围、回滚说明和维护者指南。
+已交付 metadata/include 导航、显式 DXC CLI/VS Code 编译、真实 dump 反射、条件/循环依赖图、预算 Variant 浏览、JSON/HTML、
+可配置 lint、独立文档与只读缓存统计。最终 VSIX 已在私有 VS Code Insiders profile 实际安装、激活、命令测试和卸载。
+支持矩阵/用户手册见 `Tools/AiluShaderTools/README.md`；维护、回滚和验证见 [maintainer-guide.md](maintainer-guide.md)。
+GPU 预览未实现；原生键鼠/人工视觉未运行；runtime variant/cache 等价不支持。无核心/共享接入改动，未 merge/push。
 
 ## Resume Protocol
 

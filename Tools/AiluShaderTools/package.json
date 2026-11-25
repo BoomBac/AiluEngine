@@ -17,20 +17,27 @@
             "properties": {
                 "ailuShader.includeDirectories": {
                     "type": "array",
+                    "scope": "resource",
                     "items": {"type": "string"},
                     "default": [],
                     "description": "Explicit absolute include search directories for source navigation. Conditional branches are not evaluated."
                 },
-                "ailuShader.dxcPath": {"type": "string", "default": "", "description": "Explicit absolute SDK dxc executable path."},
-                "ailuShader.compilerOutputDirectory": {"type": "string", "default": "", "description": "Explicit task output directory under F:/AiluEngine/TestArtifacts."},
-                "ailuShader.compileProfiles": {"type": "object", "default": {}, "additionalProperties": {"type": "string"}, "description": "Explicit vertex/pixel/geometry DXC profiles. Unset stages prompt for a profile."},
-                "ailuShader.compileDefines": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Explicit NAME or NAME=value defines; runtime macros are never inferred."},
-                "ailuShader.compileTimeoutMs": {"type": "number", "default": 30000, "minimum": 1, "maximum": 600000},
-                "ailuShader.hlslVersion": {"type": "string", "enum": ["", "2016", "2017", "2018", "2021"], "default": ""}
+                "ailuShader.dxcPath": {"type": "string", "scope": "resource", "default": "", "description": "Explicit absolute SDK dxc executable path."},
+                "ailuShader.compilerOutputDirectory": {"type": "string", "scope": "resource", "default": "", "description": "Explicit task output directory under F:/AiluEngine/TestArtifacts."},
+                "ailuShader.compileProfiles": {"type": "object", "scope": "resource", "default": {}, "additionalProperties": {"type": "string"}, "description": "Explicit vertex/pixel/geometry DXC profiles. Unset stages prompt for a profile."},
+                "ailuShader.compileDefines": {"type": "array", "scope": "resource", "items": {"type": "string"}, "default": [], "description": "Explicit NAME or NAME=value defines; runtime macros are never inferred."},
+                "ailuShader.compileTimeoutMs": {"type": "number", "scope": "resource", "default": 30000, "minimum": 1, "maximum": 600000},
+                "ailuShader.hlslVersion": {"type": "string", "scope": "resource", "enum": ["", "2016", "2017", "2018", "2021"], "default": ""},
+                "ailuShader.variantBudget": {"type": "integer", "scope": "resource", "default": 256, "minimum": 1, "maximum": 10000},
+                "ailuShader.lintSeverity": {"type": "string", "scope": "resource", "enum": ["off", "hint", "information", "warning"], "default": "hint"},
+                "ailuShader.shaderCacheDirectory": {"type": "string", "scope": "resource", "default": "", "description": "Explicit task-owned directory; only metadata statistics are read."}
             }
         },
         "commands": [
             {"command": "ailuShader.compilePass", "title": "Ailu Shader: Compile Parsed Pass"},
+            {"command": "ailuShader.analyzeCurrentShader", "title": "Ailu Shader: Open Diagnostics View"},
+            {"command": "ailuShader.generateDocumentation", "title": "Ailu Shader: Generate Documentation"},
+            {"command": "ailuShader.cacheStatistics", "title": "Ailu Shader: Read Cache Statistics"},
             {
                 "command": "ailuShader.validateCurrentFile",
                 "title": "Ailu Shader: Validate Current File"
