@@ -33,3 +33,6 @@ python -B Tools/DiagnosticsDashboard/dashboard.py compare --baseline '<baseline.
 
 M2 只读 capture 与图像入口：`capture`（事件/资源版本/DOT）、`image`（通道/直方图/像素）、`replay`（历史清单序列完整性）。
 原生 `native/CaptureExporter.h` 只消费 const FrameCapture；native/Targets.cmake 为独立自有 CPU 测试 target。运行方式和格式限制见 maintainer-guide.md。
+
+M4 已交付 bundle、8位有效数字展示/完整JSON、Light/Dark与来源链接、取消状态、有限大表/预览。完整回归入口支持 `-milestone all`。
+实际最终验收与报告入口见任务目录 delivery-report.md；双主题截图是原生headless浏览器真实渲染，非图像生成。

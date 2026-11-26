@@ -17,7 +17,8 @@ def EnumName(value, names):
 
 def LoadFrameCapture(path):
     value, source = ReadJson(path)
-    if type(value.get("capture_schema_version")) is not int or value["capture_schema_version"] != 1 or value.get("producer") != "S7 immutable FrameCapture consumer":
+    if (type(value.get("capture_schema_version")) is not int or value["capture_schema_version"] != 1
+            or value.get("producer") != "S7 immutable FrameCapture consumer"):
         raise AdapterError("未知 immutable capture adapter 版本/producer")
     if not isinstance(value.get("events"), list) or not isinstance(value.get("passes"), list):
         raise AdapterError("缺少 events/passes")

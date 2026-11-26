@@ -22,3 +22,8 @@ S1 只转发本任务 exit/report，不解释或重写 Benchmark 性能判定。
 `target_include_directories(RhiValidation PRIVATE "${AILU_EXT_PACKAGES_DIR}/..")`，或者由原 header owner 将引用改成与已配置 DXC include 根一致。
 具体方案需集成者核查全 target 的 include 兼容性后决定。此处仅请求，不提交共享 patch。
 回滚：取消本次 CL 即可；未形成长期全局状态。
+
+## IR-S7-003：最终计划归档
+
+S7 写入范围仅允许本 active/S7-diagnostics 目录；独立交付通过后由维护者在 suite 最终集成时归档计划并更新共享 integration-status/architecture 索引。
+本任务不擅自移动到 allowlist 外的 completed 目录，不修改其他任务的 progress。长期机制为离线消费工具，无 Engine 架构或采样契约变化。

@@ -26,7 +26,7 @@ Tools/DiagnosticsDashboard/adapters.py、Validate.ps1；Test/DiagnosticsDashboar
 
 ## Current Milestone
 
-M4 — 独立 UI、报告与集成 · NOT_STARTED
+M4 — 独立 UI、报告与集成 · PASS；已准备维护者集成交付
 
 ## Milestones / Progress
 
@@ -35,8 +35,8 @@ M4 — 独立 UI、报告与集成 · NOT_STARTED
 | M0 | PASS | 02d16b3a + 本次补充提交 | m0-20261126-04/validation.json |
 | M1 | PASS | 793447c7 | m1-final-20261126-01/validation.json；m1-rhi-producer-20261126-01 |
 | M2 | PASS | c74fdc66 | m2-20261127-02/validation.json |
-| M3 | PASS | 本阶段提交 | m3-20261127-02/validation.json |
-| M4 | NOT_STARTED | — | — |
+| M3 | PASS | cf938239 | m3-20261127-02/validation.json |
+| M4 | PASS | 本阶段交付提交 | final-cpu-20261127-03；m4-themes-20261127-02 |
 
 ## Decision Log
 
@@ -73,7 +73,7 @@ M1 必需真实 Benchmark 已通过原注册的 rhi.compute65 三轮数据满足
 
 ## Next Step
 
-读取 M4，完成独立 UI/交付，分别记录模块与共享/Editor 集成验收。
+独立 M0–M4 交付完成。维护者按 integration-request 审核/合入；本任务无共享 glue 或 Editor panel。归档移动在 S7 allowlist 外，由维护者处理。
 
 ## Outcomes
 
@@ -107,3 +107,14 @@ RHI 60个sample frame的PSO累计值与原 native/performance-analysis.json 对�
 人工alias/重复pool fixture通过原 MemoryDiagnostics oracle核验：shared backing去重65536 B而非131072 B，shares_backing子视图不重复加容量；缺resident为null。
 不同PSO key/creation_requested与skip、多个frame ID、未知build分离和CLI历史筛选通过。global PSO count/编译耗时/physical resident 等缺可靠采样，按M3原标准deferred，最小只读请求见FR-S7-002。
 M3无C++变更，Engine构建N/A；未新增runtime telemetry、session或GPU运行。
+
+M4 离线 Validate.ps1 -milestone m4：5/5 PASS（真实三类型bundle、20000行完整JSON/有限HTML、前置取消/阶段间取消、缺输入/已有输出）。
+最终 Check/Cpu 一次完整回归：Validate.ps1 -milestone all -output <证据根>/final-cpu-20261127-02 -benchmark <真实RHI索引>，37 tests，PASS，未重跑GPU producer。
+M4视觉预约：private Edge profile、本地file://、--disable-gpu、统一Desktop wrapper；当前等待M6完成生产GPU回归后按S7→S6交接。尚无截图，不称视觉PASS。
+
+M4最终：final-cpu-20261127-03/validation.json，38项全部PASS（M0=10，M1=8，M2=7，M3=6，M4=7）。KeyboardInterrupt/标记取消保留CANCELLED，报告失败不成为COMPLETE。
+双主题第一轮m4-themes-20261127-01传输成功，但availability/单位和长数字拆行，可读性未通过。仅HTML显示层修复：浮点8有效数字、完整title/JSON、数值/短状态nowrap，长描述可换行，宽表横滚。
+修后新报告已重新通过38项回归；新预约Desktop wrapper在m4-themes-20261127-02渲染Light/Dark，exit0并立即释放统一锁。新两图已实际查阅，可读性PASS。
+Cpu像素分析：两图1440x1000，Light背景(233,231,225)、Dark(11,12,15)匹配实际CSS；render-validation.json/pixel-validation.json/visual-review.json分别保留传输、数值、视觉层证据。
+真实离线入口：final-cpu-20261127-03/m4/real-delivery-report/report.html；至少Benchmark、ImageCapture序列、CPU profile三类型完成全链路。无Editor/GPU依赖；截图仅为独立HTML可选浏览器验证，未操作Editor或foreign session。
+共享/最终suite集成NOT_RUN。M4无Engine/C++新改动；已构建native consumer与Engine/RHI producer的Debug结果分别记录，不混为Editor验收。

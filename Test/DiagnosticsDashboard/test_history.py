@@ -126,5 +126,6 @@ if __name__ == "__main__":
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(HistoryTests))
     (Path(s_arguments.output) / "validation.json").write_text(json.dumps(dict(status="PASS" if result.wasSuccessful() else "FAIL",
         tests=result.testsRun, failures=len(result.failures), errors=len(result.errors), real_memory=kMemoryRun,
-        real_benchmark=s_arguments.benchmark, limitations="alias/PSO controls are artificial; external memory process is PowerShell, not Engine"), indent=2), encoding="utf-8")
+        real_benchmark=s_arguments.benchmark,
+        limitations="alias/PSO controls are artificial; external memory process is PowerShell, not Engine"), indent=2), encoding="utf-8")
     sys.exit(0 if result.wasSuccessful() else 1)

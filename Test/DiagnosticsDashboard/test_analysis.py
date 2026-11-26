@@ -135,7 +135,8 @@ if __name__ == "__main__":
     Path(s_arguments.output).mkdir(parents=True, exist_ok=False)
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(AnalysisTests)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    (Path(s_arguments.output) / "validation.json").write_text(json.dumps(dict(status="FAIL" if not result.wasSuccessful() else "BLOCKED" if result.skipped else "PASS",
+    status = "FAIL" if not result.wasSuccessful() else "BLOCKED" if result.skipped else "PASS"
+    (Path(s_arguments.output) / "validation.json").write_text(json.dumps(dict(status=status,
         tests=result.testsRun, skipped=len(result.skipped), failures=len(result.failures), errors=len(result.errors), benchmark=s_arguments.benchmark,
         limitations="Debug correctness observations; no Release performance claim; negative fixtures are artificial"), indent=2), encoding="utf-8")
     sys.exit(1 if not result.wasSuccessful() else 3 if result.skipped else 0)

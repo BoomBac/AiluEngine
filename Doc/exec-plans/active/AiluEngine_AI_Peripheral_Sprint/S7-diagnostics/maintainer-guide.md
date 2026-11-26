@@ -87,3 +87,19 @@ PNG 数值是 display 域，DDS 浮点保持 native linear 原值；不做曝光
 只访问显式输入；未知 build 不合并，不按日期、父目录或面板 checkout 推断身份。capture_id 是来源路径/哈希集合摘要，frame IDs 原样保留，不能等同。
 
 M3 Python-only，Engine 编译 N/A；新 native target 无变更。真实RHI字段与原 performance-analysis 对照、真实MemoryDiagnostics、alias/不同key负控和CLI历史筛选均有独立证据。
+
+## M4 离线交付
+
+`dashboard.py bundle --inputs <真实Benchmark repeat目录> <真实capture.json> <真实profile.json> --output <全新F盘目录>`。
+根 report.html 可导航各类型报告；每份报告同时输出自动主题、Light、Dark 和完整 JSON，源数据文件链接与 SHA256 可直接回溯。
+颜色参考 B1 Light/Dark 的语义色，但这是独立浏览器报告，不是 Editor panel；不注册窗口、不使用 Editor/native UI 或其配置。
+表格最多展示前500行，原数据完整保存在 report.json；HTML原始JSON预览最多128KiB，明确标出截断，避免大报告DOM膨胀。
+
+所有 CLI 命令支持 `--cancel-file <标记路径>`，在解析/分析/导出阶段边界检查；已有标记返回130且不创建报告。
+在写出后收到取消则 report-status.json=CANCELLED，失败=FAIL，全部文件成功写完才 COMPLETE。同步JSON解析期间不创建新线程或强行中断库调用，取消粒度为阶段边界。
+报告 COMPLETE 只表示导出完成，不替代 producer 的 PASS/FAIL；bundle 原数据失败会保留且返回非零。
+
+完整回归：`Validate.ps1 -milestone all -output <全新F盘目录> -benchmark <真实benchmark-manifest.json>`，内部先Check，再单次Cpu wrapper执行M0–M4；不重跑GPU producer。
+双主题渲染：先取得统一资源预约，然后经 `Invoke -resource Desktop -command_path <物理worktree>/Tools/DiagnosticsDashboard/Render-Themes.ps1`
+传 `-report_directory <真实报告子目录> -output <全新F盘目录>`。使用本任务独立Edge profile、离线file://、--disable-gpu和有界自有进程，只操作本任务文件。
+浏览器渲染传输、截图数值分析、可读性检查与Editor原生输入是不同证据；此任务无Editor panel，Editor双主题控件/输入不适用。

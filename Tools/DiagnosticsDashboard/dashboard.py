@@ -7,7 +7,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 from adapters import Load
 from analysis import CompareBenchmark, FreezeBenchmark, ProfileAnalysis
-from report import WriteReports
+from report import WriteReports, CheckCancelled, CancelledError
+from bundle import WriteBundle
 from capture import LoadFrameCapture, FilterEvents, ExportDot, ReplayImages
 from images import InspectImage
 from diagnostics import BenchmarkDiagnostics, LoadMemory, History, PsoCapture
@@ -59,7 +60,17 @@ def Main():
     history.add_argument("--build-id")
     history.add_argument("--capture-id")
     history.add_argument("--output", required=True)
+    bundle = commands.add_parser("bundle", help="多个真实输入的离线 HTML/JSON 导航包")
+    bundle.add_argument("--inputs", nargs="+", required=True)
+    bundle.add_argument("--output", required=True)
+    for command in commands.choices.values():
+        command.add_argument("--cancel-file", help="标记文件存在时在处理阶段边界取消，退出码130")
     options = parser.parse_args()
+    cancel_check = lambda: CheckCancelled(options.cancel_file)
+    cancel_check()
+    if options.command == "bundle":
+        summary = WriteBundle(options.inputs, options.output, cancel_check)
+        return 1 if summary["data_failures"] else 0
     if options.command == "freeze":
         FreezeBenchmark(options.runs, options.output)
         return 0
@@ -92,7 +103,8 @@ def Main():
         value = CompareBenchmark(options.baseline, options.runs, options.metrics, budgets)
     else:
         value = Load(options.input)
-    WriteReports(value, options.output)
+    cancel_check()
+    WriteReports(value, options.output, cancel_check=cancel_check)
     if options.command == "capture":
         (Path(options.output) / "capture.dot").write_text(ExportDot(value), encoding="utf-8")
     status = value.get("result", {}).get("status", value.get("status"))
@@ -102,6 +114,9 @@ def Main():
 if __name__ == "__main__":
     try:
         sys.exit(Main())
+    except (CancelledError, KeyboardInterrupt):
+        print("诊断已取消", file=sys.stderr)
+        sys.exit(130)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print("诊断失败：" + str(error), file=sys.stderr)
         sys.exit(2)
