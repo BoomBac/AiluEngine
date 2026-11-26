@@ -73,3 +73,17 @@ PNG 数值是 display 域，DDS 浮点保持 native linear 原值；不做曝光
 `CMAKE_PROJECT_INCLUDE:FILEPATH=<物理worktree>/Tools/DiagnosticsDashboard/native/Targets.cmake`，再经 wrapper Configure/Build target DiagnosticsDashboardNativeFixture。
 未编辑共享 CMake/preset bridge。该 target 编译三份未改动的 FrameCapture 源文件加自有 fixture，纯 CPU，不依赖 Engine DLL 或 live session。
 移除：清除私有 cache 的此键后重新 Configure，删除 S7 自有 target 文件；不影响任何共享 target。
+
+## M3 PSO / 内存 / 历史
+
+`dashboard.py diagnostics <Benchmark repeat目录> --output <新目录>`：读取已核实 RHI native/frame-metrics.csv 的逐帧 PSO 观测、累计编译计数端点及已有 bytes 指标。
+累计 counter 的 observed_delta 只表示所选样本首尾差，排除更早初始化/预热，不把 counter 值相加。
+`pso <S7 capture.json>`：原 key/lookup 结果和 captured skipped-Pso 事件；distinct observed keys 不是全局 cache 数量，creation_requested 不是成功编译。
+`memory <MemoryDiagnostics run目录>`：只读原 schema v1 memory.json/manifest.json 与 raw engine 文件；MemoryOracleBridge.py 在独立 Python import 空间调用既有 LoadRunBundle/ReconcileRun，避免 S7 analysis.py 与原 analysis 包重名。
+原 alias/shared_backing/shares_backing 去重及全部 anomaly 原样保留；S7 不复制原算法、不做跨域加总。缺 resident/physical allocated 字段明确 null。
+历史真实 external memory 是 PowerShell 进程，不是 Engine/GPU 采集；原 process、来源、non_atomic、未知 build/SHA 保留。
+
+`history --inputs <目录或文件...> [--build-id <SHA:exehash>] [--capture-id <source身份>] --output <新目录>`。
+只访问显式输入；未知 build 不合并，不按日期、父目录或面板 checkout 推断身份。capture_id 是来源路径/哈希集合摘要，frame IDs 原样保留，不能等同。
+
+M3 Python-only，Engine 编译 N/A；新 native target 无变更。真实RHI字段与原 performance-analysis 对照、真实MemoryDiagnostics、alias/不同key负控和CLI历史筛选均有独立证据。

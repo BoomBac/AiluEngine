@@ -26,7 +26,7 @@ Tools/DiagnosticsDashboard/adapters.py、Validate.ps1；Test/DiagnosticsDashboar
 
 ## Current Milestone
 
-M3 — PSO、显存与历史浏览 · NOT_STARTED
+M4 — 独立 UI、报告与集成 · NOT_STARTED
 
 ## Milestones / Progress
 
@@ -34,8 +34,8 @@ M3 — PSO、显存与历史浏览 · NOT_STARTED
 |---|---|---|---|
 | M0 | PASS | 02d16b3a + 本次补充提交 | m0-20261126-04/validation.json |
 | M1 | PASS | 793447c7 | m1-final-20261126-01/validation.json；m1-rhi-producer-20261126-01 |
-| M2 | PASS | 本阶段提交 | m2-20261127-02/validation.json |
-| M3 | NOT_STARTED | — | — |
+| M2 | PASS | c74fdc66 | m2-20261127-02/validation.json |
+| M3 | PASS | 本阶段提交 | m3-20261127-02/validation.json |
 | M4 | NOT_STARTED | — | — |
 
 ## Decision Log
@@ -73,7 +73,7 @@ M1 必需真实 Benchmark 已通过原注册的 rhi.compute65 三轮数据满足
 
 ## Next Step
 
-读取 M3，依据已有真实字段消费 PSO/显存和历史，不推断缺失计数或实际显存。
+读取 M4，完成独立 UI/交付，分别记录模块与共享/Editor 集成验收。
 
 ## Outcomes
 
@@ -100,3 +100,10 @@ M2：native immutable exporter + FrameCaptureSession/Writer/Finalizer 受控 fix
 M2 原生 Configure/Build wrapper build-debug target DiagnosticsDashboardNativeFixture PASS；只修改私有 CMakeCache 的 CMAKE_PROJECT_INCLUDE 注入自有 Targets.cmake，协调者已批准，未改共享文件/preset bridge。
 M2 Validate.ps1 -milestone m2 -output <证据根>/m2-20261127-02：7 tests/0 failures，PASS。原生事件状态/ID+版本/DOT边/缺字段/parent环、CLI筛选、HDR/R8独立数值oracle及896×512三帧历史真实PNG回放均通过。
 M2 不声称生产 GPU FrameDebugger 事件已现场验收；实际历史回放是 ImageCapture，受控 writer fixture 和真实文件证据分列。无 GPU/Editor 新运行。
+
+M3：Validate.ps1 -milestone m3 -output <证据根>/m3-20261127-02 -benchmark <真实RHI索引>，6 tests/0 failures，PASS。
+RHI 60个sample frame的PSO累计值与原 native/performance-analysis.json 对照，GPU local-segment usage/budget 与process bytes域原样保留。
+真实历史 external memory（MemoryDiagnostics/M7_20261125/cold_agent_e2e/live_l3_self）只读消费，PowerShell进程，private_commit=71983104 B，未知被测build/SHA原样不可用，Engine reconciliation unavailable。
+人工alias/重复pool fixture通过原 MemoryDiagnostics oracle核验：shared backing去重65536 B而非131072 B，shares_backing子视图不重复加容量；缺resident为null。
+不同PSO key/creation_requested与skip、多个frame ID、未知build分离和CLI历史筛选通过。global PSO count/编译耗时/physical resident 等缺可靠采样，按M3原标准deferred，最小只读请求见FR-S7-002。
+M3无C++变更，Engine构建N/A；未新增runtime telemetry、session或GPU运行。

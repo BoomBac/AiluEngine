@@ -10,6 +10,7 @@ from analysis import CompareBenchmark, FreezeBenchmark, ProfileAnalysis
 from report import WriteReports
 from capture import LoadFrameCapture, FilterEvents, ExportDot, ReplayImages
 from images import InspectImage
+from diagnostics import BenchmarkDiagnostics, LoadMemory, History, PsoCapture
 
 
 def Main():
@@ -49,11 +50,30 @@ def Main():
         image.add_argument("--channel", choices=("r", "g", "b", "a"), default="r")
         image.add_argument("--pixel", type=int, nargs=2)
         image.add_argument("--output", required=True)
+    for name in ("diagnostics", "memory", "pso"):
+        diagnostic = commands.add_parser(name, help="PSO/显存原始观测或 MemoryDiagnostics 既有离线 oracle")
+        diagnostic.add_argument("input")
+        diagnostic.add_argument("--output", required=True)
+    history = commands.add_parser("history", help="只索引显式输入的 build/capture 历史")
+    history.add_argument("--inputs", nargs="+", required=True)
+    history.add_argument("--build-id")
+    history.add_argument("--capture-id")
+    history.add_argument("--output", required=True)
     options = parser.parse_args()
     if options.command == "freeze":
         FreezeBenchmark(options.runs, options.output)
         return 0
-    if options.command == "capture":
+    if options.command == "diagnostics":
+        value = BenchmarkDiagnostics(options.input)
+    elif options.command == "memory":
+        value = LoadMemory(options.input)
+    elif options.command == "pso":
+        value = PsoCapture(options.input)
+    elif options.command == "history":
+        value = History(options.inputs)
+        value["artifacts"] = [row for row in value["artifacts"] if (not options.build_id or row["build_id"] == options.build_id)
+                              and (not options.capture_id or row["capture_id"] == options.capture_id)]
+    elif options.command == "capture":
         value = LoadFrameCapture(options.input)
         value["selected_events"] = FilterEvents(value, options.query, options.event_type, options.state)
         value["passes"] = [entry for entry in value["passes"] if options.pass_query.casefold() in entry.get("name", "").casefold()

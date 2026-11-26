@@ -77,7 +77,7 @@ def LoadBenchmark(directory):
     if not isinstance(run.get("case"), dict) or not isinstance(summary.get("metrics"), dict):
         raise AdapterError("缺少 case/metrics")
     result = Envelope("benchmark-v1", [run_source, summary_source], Metadata(run))
-    result.update(case=run["case"], status=summary.get("status"), metrics={})
+    result.update(case=run["case"], run_id=run.get("run_id"), repeat_id=run.get("repeat_id"), status=summary.get("status"), metrics={})
     for name, metric in sorted(summary["metrics"].items()):
         if not isinstance(metric, dict) or metric.get("unit") not in ("ms", "bytes", "count"):
             raise AdapterError("未知指标单位: " + name)

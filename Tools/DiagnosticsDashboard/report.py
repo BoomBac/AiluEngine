@@ -52,6 +52,17 @@ def RenderReport(value, title="AiluEngine 性能诊断"):
                         '<p>数值域：' + Cell(inspected["domain"]) + '；范围：' + Cell(histogram["minimum"]) + ' .. ' + Cell(histogram["maximum"]) +
                         '；均值：' + Cell(inspected["mean"]) + '</p><svg viewBox="0 0 512 80" role="img" aria-label="所选通道直方图">' +
                         bars + '</svg><p>所选像素：' + Cell(inspected["selected_pixel"]) + '</p>')
+    if value.get("kind") == "benchmark-diagnostics-v1":
+        sections.append('<h2>PSO 原始逐帧观测</h2>' + Table(value.get("pso_frames")))
+        sections.append('<h2>PSO 累计端点</h2>' + Table([dict(name=key, **row) for key, row in value["pso_cumulative"].items()]))
+        sections.append('<h2>独立内存域（不相加）</h2>' + Table(value.get("memory_observations")))
+    if value.get("kind") == "memory-diagnostics-v1":
+        sections.append('<h2>原始内存指标</h2>' + Table(value.get("observations")))
+        sections.append('<h2>Engine 原核算结果</h2><pre>' + Cell(value.get("engine_reconciliation")) + '</pre>')
+    if value.get("kind") == "pso-capture-v1":
+        sections.append('<h2>捕获到的 PSO key / lookup</h2>' + Table(value.get("observations")))
+    if value.get("kind") == "diagnostic-history-v1":
+        sections.append('<h2>按实际 build/capture 身份浏览</h2>' + Table(value.get("artifacts")))
     data = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
     sections.append('<details open><summary>来源、缺失字段与完整结果</summary><pre>' + html.escape(data) + '</pre></details>')
     style = 'body{font:15px system-ui,sans-serif;margin:24px;color:#20242a;background:#f4f6f8}h1{font-size:24px}h2{font-size:18px}'
