@@ -26,14 +26,14 @@ Tools/DiagnosticsDashboard/adapters.py、Validate.ps1；Test/DiagnosticsDashboar
 
 ## Current Milestone
 
-M1 — Performance Dashboard 与 CPU Profile Analyzer · NOT_STARTED
+M2 — Frame Capture / RenderGraph Viewer · NOT_STARTED
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | PASS | 02d16b3a + 本次补充提交 | m0-20261126-02/validation.json |
-| M1 | NOT_STARTED | — | — |
+| M0 | PASS | 02d16b3a + 本次补充提交 | m0-20261126-04/validation.json |
+| M1 | PASS | 本阶段提交 | m1-final-20261126-01/validation.json；m1-rhi-producer-20261126-01 |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
 | M4 | NOT_STARTED | — | — |
@@ -65,7 +65,7 @@ wrapper cwd 是任务 runtime，脚本必须传绝对路径；首次相对脚本
 
 ## Blockers
 
-M0 无阻塞。FrameDebugger 离线导出缺口在 M2 按公开 immutable API 评估，不对 capability 伪造可用。
+M1 必需真实 Benchmark 已通过原注册的 rhi.compute65 三轮数据满足。CPU 专项两次 CheckCpuIdle BLOCKED 原样保留，native 未启动，绝不改称 CPU 通过。M2 尚未评估。
 
 ## Known Follow-ups
 
@@ -73,11 +73,11 @@ M0 无阻塞。FrameDebugger 离线导出缺口在 M2 按公开 immutable API �
 
 ## Next Step
 
-读取 m1-benchmark.md，复用既有 CompareBenchmark oracle，分析真实 legacy profile。
+读取 M2，按实际 immutable capture API 和既有真实证据实现最小只读帧图消费，不改 producer。
 
 ## Outcomes
 
-M0 已交付只读 versioned adapter。初版 8 项、协调复核补充后 10 项实际回归通过（m0-20261126-02/validation.json）。测试产物、环境 bridge 均不进入提交。
+M0 已交付只读 versioned adapter。初版 8 项、协调复核补充后 10 项实际回归通过（m0-20261126-04/validation.json）。测试产物、环境 bridge 均不进入提交。
 
 ## Resume Protocol
 
@@ -85,3 +85,13 @@ M0 已交付只读 versioned adapter。初版 8 项、协调复核补充后 10 �
 
 协调复核补充：保留 hardware.driver；ReadJson bounded read；ConvertUnit 保留 source_value/source_unit，验证 us→ms、ms→s、bytes→MiB 与不兼容维度拒绝。
 
+
+M1 编译：Configure + wrapper Build --targets CpuWorkloadBenchmark，build-debug PASS；Engine_d.dll/CpuWorkloadBenchmark 在本任务 artifacts。M1 部分回归 7 PASS + 1 必需真实检查 BLOCKED，整体 exit 3；不等于 M1 PASS。
+
+M1 索引复核：明确 output/run_id/rhi.compute65/repeats.json 层级；0/多份、缺文件、越界、不完整或原 LoadCohort 不接受的证据均拒绝。--index-existing 只重建索引，无需重占 GPU。
+
+M1 最终证据：m1-rhi-producer-20261126-01/20261126-235211-57952deb/rhi.compute65/01..03，原 RunBenchmark/RunRhiValidation/AnalyzeRhiPerformance/BenchmarkData 各轮 PASS，原 LoadCohort PASS；Gpu wrapper exit 0 后已归还 S6。
+M1 完整回归：Validate.ps1 -milestone m1 -output <证据根>/m1-final-20261126-01 -benchmark <证据根>/m1-rhi-producer-20261126-01/benchmark-manifest.json，8 tests/0 failures/0 skips，PASS。
+原 Freeze/Compare 对真实原始分布交叉核对精确一致，同一三轮与自身对比为 NO_CLEAR_CHANGE；此处不作优化/退化收益主张。
+基线源码为 b1fc386c；本次测量 producer run 的 git_sha 为 aac3f109 所属提交（完整值与二进制/驱动见各 run.json 和 build-provenance.json），与之后 dashboard 提交身份分离。
+首编 RhiValidation 的 C1083 及已批准的进程局部 SDK include 补充见 integration-request.md IR-S7-002。Debug 只验工具消费/正确性，不作 Release 证明。

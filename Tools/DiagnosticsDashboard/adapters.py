@@ -22,9 +22,21 @@ def ReadJson(path):
         value = json.loads(blob.decode("utf-8-sig"), parse_constant=lambda token: Reject("非有限 JSON 数值: " + token))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise AdapterError("JSON 文件损坏: " + str(path)) from error
+    ValidateNumbers(value)
     if not isinstance(value, dict):
         raise AdapterError("JSON 根节点必须为对象")
     return value, dict(path=str(path), sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob))
+
+
+def ValidateNumbers(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        raise AdapterError("非有限 JSON 数值")
+    if isinstance(value, dict):
+        for item in value.values():
+            ValidateNumbers(item)
+    elif isinstance(value, list):
+        for item in value:
+            ValidateNumbers(item)
 
 
 def Reject(message):
@@ -108,6 +120,8 @@ def LoadProfile(path):
             if not isinstance(rows, list):
                 raise AdapterError("热点表必须为数组")
             for row in rows:
+                if not isinstance(row, dict):
+                    raise AdapterError("热点行必须为对象")
                 Number(row.get("samples"), key + ".samples", True)
                 Number(row.get("share"), key + ".share")
     result["warnings"].append("legacy producer 不记录被测 SHA/构建/驱动；采样 CPU self 与 inclusive 分开，采样估计不是 wall time。")
@@ -129,9 +143,9 @@ def LoadImageCapture(path):
         raise AdapterError("未知 ImageCapture 格式/版本")
     for key in ("frame_count", "frame_interval", "width", "height", "format", "mip_count", "array_size"):
         Number(value.get(key), key, True)
-    if value["width"] <= 0 or value["height"] <= 0 or value["frame_interval"] <= 0:
+    if value["frame_interval"] <= 0 or (value.get("state") == "completed" and (value["width"] <= 0 or value["height"] <= 0)):
         raise AdapterError("捕获尺寸/间隔必须为正数")
-    if value.get("state") not in ("completed", "failed", "cancelled", "capturing", "pending", "finishing"):
+    if value.get("state") not in ("completed", "failed", "cancelled", "capturing", "pending", "finalizing"):
         raise AdapterError("未知 ImageCapture 状态")
     frames = value.get("frames")
     if not isinstance(frames, list):

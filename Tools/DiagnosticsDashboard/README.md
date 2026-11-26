@@ -17,3 +17,16 @@ FrameCaptureWriter 输出由 session-owned chunk 保存在内存，经 finalizer
 因此不接受任意猜测的事件 JSON，不对 ImageCapture 文件声称拥有事件/RenderGraph/PSO 信息。
 读取文件最多 64 MiB；拒绝截断、NaN/Infinity、未知版本及越过 manifest 所在目录的 payload 路径。
 独立结果是值对象，不持有 runtime、scene、GPU 或线程资源。
+
+M1 命令示例：
+
+```powershell
+python -B Tools/DiagnosticsDashboard/dashboard.py profile '<历史profile.json>' --view inclusive --minimum-samples 20 --output '<全新F盘目录>'
+python -B Tools/DiagnosticsDashboard/dashboard.py inspect '<Benchmark repeat目录>' --output '<全新F盘目录>'
+python -B Tools/DiagnosticsDashboard/dashboard.py freeze --runs '<repeat1>' '<repeat2>' '<repeat3>' --output '<新baseline.json>'
+python -B Tools/DiagnosticsDashboard/dashboard.py compare --baseline '<baseline.json>' --runs '<repeat1>' '<repeat2>' '<repeat3>' --output '<全新F盘目录>'
+```
+
+工具不自动采集。真实 CPU 辅助入口为 CollectDebugBenchmark.py，必须 Cpu wrapper 运行；原 idle Gate 不通过则 BLOCKED。
+真实已注册 RHI 入口为 CollectRhiBenchmark.py，必须先取得 GPU 预约再经 Gpu wrapper 运行；保留 rhi.compute65 原采样与正确性 oracle。
+完整参数、数据边界、失败/移除方式见任务目录 maintainer-guide.md；当前阶段状态见 progress.md。
