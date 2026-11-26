@@ -12,7 +12,7 @@ namespace Ailu
 
     private:
         bool OnWindowResize(WindowResizeEvent &e) final;
-        bool LoadLaunchConfig();
+        bool LoadLaunchConfig(ApplicationInitContext &init_context, Build::PackageManifest &manifest);
         void BindActiveSceneCamera() const;
 
     private:
@@ -20,7 +20,6 @@ namespace Ailu
         String _startup_scene_path;
         WString _engine_root_path;
         WString _project_root_path;
-        WString _manifest_path;
         WString _user_data_root;
         u32 _window_width = 1600u;
         u32 _window_height = 900u;

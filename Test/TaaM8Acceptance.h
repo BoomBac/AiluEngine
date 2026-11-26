@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Render/Features/DDGI.h"
-#include "Render/Features/SurfelGI.h"
+#include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/RenderingStates.h"
 #include "Framework/Common/Profiler.h"

@@ -15,6 +15,7 @@ namespace Ailu
     namespace UI
     {
         class CollapsibleView;
+        class CheckBox;
         class VerticalBox;
     }
     namespace SceneManagement
@@ -32,6 +33,7 @@ namespace Ailu
             UI::VerticalBox *_content = nullptr;
             std::function<void()> _request_rebuild;
             std::function<bool()> _is_current;
+            UI::CheckBox *_enabled_checkbox = nullptr;
 
             ECS::Register &Registry() const;
             void *ComponentInstance() const;

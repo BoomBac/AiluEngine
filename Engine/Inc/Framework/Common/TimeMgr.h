@@ -20,6 +20,7 @@ namespace Ailu
 	public:
 		static void Init();
 		static void Shutdown();
+		static bool IsInitialized();
 		static TimeMgr &Get();
 		using ALSecond      = std::chrono::duration<f32>;                     // 秒
 		using ALMilliSecond = std::chrono::duration<f32, std::milli>;        // 毫秒

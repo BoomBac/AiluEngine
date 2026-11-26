@@ -10,6 +10,7 @@
 #include "Framework/Common/FileWatcher.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Project/ProjectManager.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -151,6 +152,12 @@ int main(int argc, char **argv)
             Require(asset && resources.GetAsset(uri) == asset && resources.GuidToAssetPath(guid) == uri,
                     "URI/GUID lookup");
             Require(resources.GetAsset("project://中文_日本_😀.alasset") == asset, "direct UTF-8 URI lookup");
+            const ResourceMgr &database = resources;
+            const auto match = std::find_if(database.Begin(), database.End(), [](const auto &entry)
+            {
+                return PathUtils::GetFileName(entry.second->_asset_path).starts_with("中文_日本_");
+            });
+            Require(match != database.End() && match->second.get() == database.GetAsset(uri), "UTF-8 filename prefix scan agrees with exact URI lookup");
             Require(handle.IsValid() && handle.Resolve() && handle.GetRevision() == iteration + 1, "stable publish");
             save._asset = asset;
             // Re-save to a separate file: replay never overwrites the legacy golden document.

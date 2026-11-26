@@ -16,35 +16,12 @@ namespace Ailu
             if (comp == nullptr || context._content == nullptr)
                 return;
 
-            auto items = Vector<String>{"Orthographic", "Perspective"};
-            auto type_dropdown = Editor::AddDropdownRow(context._content, "Type", items);
-            type_dropdown->SetSelectedIndex(static_cast<i32>(comp->_camera.Type()), false);
-            type_dropdown->_on_selected_changed += [comp, context](i32 idx)
-            {
-                comp->_camera.Type(static_cast<Render::ECameraType>(idx));
-                context.MarkSceneDirty();
-            };
-
-            Editor::AddFloatInputRow(context._content, "Near", std::format("{}", comp->_camera.Near()),
-                [comp, context](f32 v)
-            {
-                comp->_camera.Near(v);
-                context.MarkSceneDirty();
-            });
-
-            Editor::AddFloatInputRow(context._content, "Far", std::format("{}", comp->_camera.Far()),
-                [comp, context](f32 v)
-            {
-                comp->_camera.Far(v);
-                context.MarkSceneDirty();
-            });
-
-            Editor::AddFloatInputRow(context._content, "Aspect", std::format("{}", comp->_camera.Aspect()),
-                [comp, context](f32 v)
-            {
-                comp->_camera.Aspect(v);
-                context.MarkSceneDirty();
-            });
+            auto *type_dropdown = Editor::AddDropdownRow(context._content, "Type", {});
+            auto *near_input = Editor::AddFloatInputRow(context._content, "Near", {}, {});
+            auto *far_input = Editor::AddFloatInputRow(context._content, "Far", {}, {});
+            auto *aspect_input = Editor::AddFloatInputRow(context._content, "Aspect", {}, {});
+            UI::InputBlock *size_input = nullptr;
+            UI::InputBlock *fov_input = nullptr;
 
             Editor::AddFloatInputRow(context._content, "Render Scale",
                 std::format("{:.2f}", comp->_camera.RenderScale()), [comp, context](f32 value)
@@ -64,14 +41,7 @@ namespace Ailu
             };
 
             if (comp->_camera.Type() == Render::ECameraType::kOrthographic)
-            {
-                Editor::AddFloatInputRow(context._content, "Size", std::format("{}", comp->_camera.Size()),
-                    [comp, context](f32 v)
-                {
-                    comp->_camera.Size(v);
-                    context.MarkSceneDirty();
-                });
-            }
+                size_input = Editor::AddFloatInputRow(context._content, "Size", {}, {});
 
             const auto update_physical_settings = [comp, context](
                 const std::function<void(Render::PhysicalCameraSettings &)> &update)
@@ -137,12 +107,7 @@ namespace Ailu
                 }
                 else
                 {
-                    Editor::AddFloatInputRow(context._content, "Vertical FOV (deg)",
-                        std::format("{:.2f}", comp->_camera.FovH()), [comp, context](f32 value)
-                        {
-                            comp->_camera.FovH(value);
-                            context.MarkSceneDirty();
-                        });
+                    fov_input = Editor::AddFloatInputRow(context._content, "Vertical FOV (deg)", {}, {});
                 }
             }
 
@@ -219,6 +184,11 @@ namespace Ailu
                 legacy_box->AddChild<UI::Text>("Controlled by Postprocess Volume");
             }
 
+            const auto format_float = [](double value) { return std::format("{}", static_cast<f32>(value)); };
+            const auto format_fov = [](double value) { return std::format("{:.2f}", value); };
+            _shared_fields.BindControls(context, {
+                {"component_enabled", context._enabled_checkbox}, {"type", type_dropdown}, {"near", near_input, format_float},
+                {"far", far_input, format_float}, {"aspect", aspect_input, format_float}, {"size", size_input, format_float}, {"fov", fov_input, format_fov}});
             _cached_type = static_cast<i32>(comp->_camera.Type());
             _cached_lens_mode = static_cast<i32>(comp->_camera.PhysicalSettings()._lens_projection_mode);
             _cached_exposure_mode = static_cast<i32>(comp->_camera.PhysicalSettings()._exposure_mode);

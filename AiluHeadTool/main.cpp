@@ -244,10 +244,10 @@ int main(int argc, char **argv)
     for (auto &p: all_inc_rela_path)
     {
         auto sys_path = proj_dir / p;
-        uint32_t file_hash = calc_file_murmur3(sys_path);
+        const uint32_t file_hash = current_file_hashes.at(p.string());
         if (cache_file_hashes.contains(p.string()))
         {
-            if (current_file_hashes[p.string()] != cache_file_hashes[p.string()])
+            if (file_hash != cache_file_hashes[p.string()])
             {
                 cout << "File changed: " << p.string() << endl;
                 work_files.insert(sys_path);

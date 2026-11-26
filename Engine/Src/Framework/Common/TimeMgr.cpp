@@ -3,6 +3,7 @@
 #include "Framework/Math/ALMath.hpp"
 //#include "Framework/Common/Log.h"
 #include "pch.h"
+#include <atomic>
 
 namespace Ailu
 {
@@ -10,6 +11,7 @@ namespace Ailu
     namespace
     {
         TimeMgr *s_time_mgr = nullptr;
+        std::atomic<bool> s_clock_initialized{false};
     }
 
     static std::mutex s_mark_mutex;
@@ -23,7 +25,13 @@ namespace Ailu
 
     void TimeMgr::Shutdown()
     {
+        s_clock_initialized.store(false, std::memory_order_release);
         AL_DELETE(s_time_mgr);
+    }
+
+    bool TimeMgr::IsInitialized()
+    {
+        return s_clock_initialized.load(std::memory_order_acquire);
     }
 
     TimeMgr &TimeMgr::Get()
@@ -40,6 +48,8 @@ namespace Ailu
         _total_time = 0.f;
         _total_pause_time = 0.f;
         _b_stop = false;
+        if (this == s_time_mgr)
+            s_clock_initialized.store(true, std::memory_order_release);
         return ret;
     }
     void TimeMgr::Finalize() { _b_stop = true; }

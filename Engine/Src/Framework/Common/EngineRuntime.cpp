@@ -54,6 +54,11 @@ namespace Ailu
             resource_config._cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;
             if (ProjectManager::Get().HasOpenedProject())
             {
+                if (context._runtime_mode == EApplicationRuntimeMode::kPackagedPlayer && context._require_project)
+                {
+                    resource_config._runtime_manifest = context._runtime_manifest;
+                    resource_config._runtime_manifest_data_root = Path(context._runtime_manifest_data_root);
+                }
                 const Project &project = ProjectManager::Get().CurrentProject();
                 resource_config._project_root = project.RootDirectory();
                 resource_config._project_asset_root = project.AssetDirectory();
@@ -75,7 +80,10 @@ namespace Ailu
                 return false;
             }
             if (!InitializeBase(context, window, desc, resource_config))
+            {
+                _physics3d.reset();
                 return false;
+            }
         }
         return InitializeProjectServices(context);
     }
@@ -95,11 +103,16 @@ namespace Ailu
             initialize_stage_timer.MarkLocal();
         };
 
+        _job_system = JobSystem::AcquireForRuntime(6u);
+        if (!_job_system)
+        {
+            LOG_ERROR("EngineRuntime: another runtime already owns the process JobSystem");
+            return false;
+        }
         _window = window;
         _is_shutting_down = false;
         _is_initialized = true;
         _thread_pool = MakeScope<Core::ThreadPool>(6u, "GlobalThreadPool");
-        _job_system = MakeScope<JobSystem>(6u);
         log_initialize_stage("job_systems");
 
         const bool cpu_only = context._graphics_mode == EApplicationGraphicsMode::kNone;

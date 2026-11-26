@@ -286,6 +286,13 @@ struct ResolvedRenderViewConfig
         bool _enabled = false;
     };
 
+    struct SurfelLightingData
+    {
+        RDG::RGHandle _buffer_handle{};
+        Ref<GPUBuffer> _buffer;
+        u32 _surfel_count = 0u;
+    };
+
     class CommandBuffer;
     class Camera;
 
@@ -326,6 +333,7 @@ struct ResolvedRenderViewConfig
         RDG::RGHandle         _environment_transmittance_lut;
         RDG::RGHandle         _environment_mult_scatter_lut;
         DDGILightingData _ddgi_lighting{};
+        SurfelLightingData _surfel_lighting{};
     };
 
     struct SceneRenderData

@@ -1,6 +1,6 @@
 #ifndef INSPECTOR_COMPONENTEDITORS_CAMERACOMPONENTEDITOR_H
 #define INSPECTOR_COMPONENTEDITORS_CAMERACOMPONENTEDITOR_H
-#include "Inspector/IComponentEditor.h"
+#include "Inspector/MultiComponentEditor.h"
 
 namespace Ailu
 {
@@ -10,8 +10,10 @@ namespace Ailu
         {
         public:
             void Build(ComponentEditorContext &context) override;
+            void Refresh(ComponentEditorContext &context) override { _shared_fields.Refresh(context); }
             bool NeedsRebuild(const ComponentEditorContext &context) const override;
         private:
+            MultiComponentEditor _shared_fields;
             int _cached_type = -1;
             int _cached_lens_mode = -1;
             int _cached_exposure_mode = -1;

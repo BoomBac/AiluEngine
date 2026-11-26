@@ -14,13 +14,16 @@
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
 #include "Render/Features/RayTraceGI.h"
-#include "Render/Features/SurfelGI.h"
+#include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 
 #include <filesystem>
 #include <format>
+#include <cmath>
+#include <limits>
+#include <optional>
 
 namespace Ailu
 {
@@ -71,6 +74,75 @@ namespace Ailu
                 return ProjectManager::Get().HasOpenedProject()
                            ? ToChar(ProjectManager::Get().CurrentProject().RootDirectory())
                            : String{};
+            }
+
+            SurfelGIFeature *FindSurfelGIFeature()
+            {
+                auto *pipeline = RenderPipeline::Instance();
+                auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr;
+                if (renderer == nullptr)
+                    return nullptr;
+                for (RenderFeature *feature : renderer->GetFeatures())
+                    if (feature != nullptr && feature->Name() == "SurfelGI")
+                        return static_cast<SurfelGIFeature *>(feature);
+                return nullptr;
+            }
+
+            AutomationObject BuildSurfelStaticStatus(const SceneManagement::Scene &scene, const SurfelGIFeature &feature,
+                                                     String action)
+            {
+                const SurfelStaticBuildStats &stats = feature.StaticBuildStats();
+                const SurfelPlacementConfig &config = feature.StaticPlacementConfig();
+                const u64 checksum = feature.StaticGeometryChecksum();
+                const u64 frame_index = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
+                GPUBuffer *debug_buffer = feature.DebugSource().Buffer();
+                AutomationObject surface_counts;
+                for (const auto &[surface_id, count] : stats._placement._surface_counts)
+                    surface_counts.emplace(std::to_string(surface_id), AutomationValue(static_cast<i64>(count)));
+
+                AutomationObject result;
+                result.emplace("action", AutomationValue(std::move(action)));
+                result.emplace("scene_name", AutomationValue(scene.Name()));
+                result.emplace("scene_guid", AutomationValue(scene.AssetGuid().ToString()));
+                result.emplace("frame_index", AutomationValue(static_cast<i64>(frame_index)));
+                result.emplace("build_succeeded", AutomationValue(stats._last_build_succeeded));
+                result.emplace("has_result", AutomationValue(stats._has_result));
+                result.emplace("message", AutomationValue(stats._message));
+                result.emplace("build_serial", AutomationValue(std::to_string(stats._build_serial)));
+                result.emplace("geometry_checksum", AutomationValue(std::to_string(checksum)));
+                result.emplace("point_count", AutomationValue(static_cast<i64>(feature.DebugSource().PointCount())));
+                result.emplace("source_instances", AutomationValue(static_cast<i64>(stats._scene._instances)));
+                result.emplace("source_submeshes", AutomationValue(static_cast<i64>(stats._scene._submeshes)));
+                result.emplace("source_triangles", AutomationValue(static_cast<i64>(stats._scene._source_triangles)));
+                result.emplace("invalid_indices", AutomationValue(static_cast<i64>(stats._scene._invalid_indices)));
+                result.emplace("non_finite_triangles", AutomationValue(static_cast<i64>(stats._scene._non_finite_triangles)));
+                result.emplace("degenerate_triangles", AutomationValue(static_cast<i64>(stats._scene._degenerate_triangles)));
+                result.emplace("unsupported_submeshes", AutomationValue(static_cast<i64>(stats._scene._unsupported_submeshes)));
+                result.emplace("skipped_instances", AutomationValue(static_cast<i64>(stats._scene._skipped_instances)));
+                result.emplace("candidate_count", AutomationValue(static_cast<i64>(stats._candidates._candidate_count)));
+                result.emplace("accepted_count", AutomationValue(static_cast<i64>(stats._placement._accepted_count)));
+                result.emplace("rejected_count", AutomationValue(static_cast<i64>(stats._placement._rejected_count)));
+                result.emplace("max_cell_occupancy", AutomationValue(static_cast<i64>(stats._placement._max_cell_occupancy)));
+                result.emplace("surface_counts", AutomationValue(std::move(surface_counts)));
+                result.emplace("extraction_ms", AutomationValue(stats._extraction_ms));
+                result.emplace("candidate_ms", AutomationValue(stats._candidate_ms));
+                result.emplace("placement_ms", AutomationValue(stats._placement._placement_ms));
+                result.emplace("total_ms", AutomationValue(stats._total_ms));
+                result.emplace("sample_spacing", AutomationValue(config._sample_spacing));
+                result.emplace("seed", AutomationValue(static_cast<i64>(config._seed)));
+                result.emplace("max_candidate_count", AutomationValue(static_cast<i64>(config._max_candidate_count)));
+                result.emplace("max_surfel_count", AutomationValue(static_cast<i64>(config._max_surfel_count)));
+                result.emplace("debug_disk_radius", AutomationValue(feature.StaticDebugDiskRadius()));
+                result.emplace("buffer_ready", AutomationValue(debug_buffer != nullptr && debug_buffer->IsReady()));
+                result.emplace("buffer_capacity", AutomationValue(static_cast<i64>(feature.DebugSource().Capacity())));
+                result.emplace("rendered_disk_count", AutomationValue(static_cast<i64>(feature.DebugStats()._rendered_disk_count)));
+                const GPUBuffer *runtime_buffer = feature.SurfelBuffer();
+                result.emplace("runtime_buffer_ready", AutomationValue(feature.SurfelCount() > 0u));
+                result.emplace("runtime_surfel_count", AutomationValue(static_cast<i64>(feature.SurfelCount())));
+                result.emplace("runtime_buffer_capacity", AutomationValue(static_cast<i64>(feature.SurfelBufferCapacity())));
+                result.emplace("runtime_buffer_stride", AutomationValue(static_cast<i64>(sizeof(Surfel))));
+                result.emplace("runtime_buffer_uav", AutomationValue(runtime_buffer != nullptr && runtime_buffer->IsRandomAccess()));
+                return result;
             }
 
             AutomationObject BuildStatusObject()
@@ -337,6 +409,126 @@ namespace Ailu
             }
             {
                 AutomationMethodDesc desc;
+                desc._name = "render.surfel_cpu_static";
+                desc._description =
+                    "Build, inspect, or clear the CPU Static Surfel snapshot for the active scene. Build is explicit and one-shot.";
+                desc._permission = EAutomationPermission::kExternalEffect;
+                desc._input_schema.AddParam("action", "rebuild, status (default), or clear.", EAutomationValueType::kString);
+                desc._input_schema.AddParam("sample_spacing", "World-space placement exclusion spacing (>= 1e-6).",
+                                            EAutomationValueType::kFloat);
+                desc._input_schema.AddParam("seed", "Exact unsigned 32-bit candidate shuffle seed.",
+                                            EAutomationValueType::kInteger);
+                desc._input_schema.AddParam("debug_disk_radius", "Positive visualization radius; does not alter placement.",
+                                            EAutomationValueType::kFloat);
+                registry.Register("render.surfel_cpu_static", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        String action = "status";
+                        if (const auto action_it = arguments.find("action"); action_it != arguments.end())
+                        {
+                            if (!action_it->second.IsString())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "action must be a string");
+                            action = action_it->second.AsString();
+                        }
+                        if (action != "rebuild" && action != "status" && action != "clear")
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "action must be rebuild, status, or clear");
+
+                        std::optional<f32> sample_spacing;
+                        if (const auto it = arguments.find("sample_spacing"); it != arguments.end())
+                        {
+                            if (!it->second.IsNumber() || !std::isfinite(it->second.AsFloat()) ||
+                                it->second.AsFloat() < 1e-6 ||
+                                it->second.AsFloat() > std::numeric_limits<f32>::max())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "sample_spacing must be finite, representable, and >= 1e-6");
+                            sample_spacing = static_cast<f32>(it->second.AsFloat());
+                            if (!std::isfinite(*sample_spacing) || *sample_spacing < 1e-6f)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "sample_spacing is outside the supported float range");
+                        }
+
+                        std::optional<u32> seed;
+                        if (const auto it = arguments.find("seed"); it != arguments.end())
+                        {
+                            if (!it->second.IsInt() || it->second.AsInt() < 0 ||
+                                static_cast<u64>(it->second.AsInt()) > std::numeric_limits<u32>::max())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "seed must be an exact integer in [0, 4294967295]");
+                            seed = static_cast<u32>(it->second.AsInt());
+                        }
+
+                        std::optional<f32> debug_disk_radius;
+                        if (const auto it = arguments.find("debug_disk_radius"); it != arguments.end())
+                        {
+                            if (!it->second.IsNumber() || !std::isfinite(it->second.AsFloat()) ||
+                                it->second.AsFloat() <= 0.0 ||
+                                it->second.AsFloat() > std::numeric_limits<f32>::max())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "debug_disk_radius must be finite, representable, and positive");
+                            debug_disk_radius = static_cast<f32>(it->second.AsFloat());
+                            if (!std::isfinite(*debug_disk_radius) || *debug_disk_radius <= 0.0f)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "debug_disk_radius is outside the float range");
+                        }
+
+                        auto *pipeline = RenderPipeline::Instance();
+                        auto *renderer = pipeline != nullptr ? pipeline->GetRenderer() : nullptr;
+                        auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                        SurfelGIFeature *surfel_feature = FindSurfelGIFeature();
+                        if (scene == nullptr)
+                            return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
+                        if (renderer == nullptr || surfel_feature == nullptr)
+                            return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "SurfelGIFeature unavailable");
+
+                        Application::Get().WaitForPendingRenderFrame();
+                        surfel_feature->SynchronizeStaticScene(*scene);
+                        auto &config = surfel_feature->StaticPlacementConfig();
+                        if (sample_spacing.has_value())
+                            config._sample_spacing = *sample_spacing;
+                        if (seed.has_value())
+                            config._seed = *seed;
+                        if (debug_disk_radius.has_value() && !surfel_feature->SetStaticDebugDiskRadius(*debug_disk_radius))
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "debug_disk_radius must be finite and positive");
+
+                        if (action == "clear")
+                        {
+                            surfel_feature->ClearDebugFixture();
+                        }
+                        else if (action == "rebuild")
+                        {
+                            const bool build_succeeded = surfel_feature->RebuildStatic(*scene);
+                            bool debug_component_found = false;
+                            if (build_succeeded)
+                            {
+                                auto &registry = scene->GetRegister();
+                                u32 component_index = 0u;
+                                for (auto &component : registry.View<ECS::SurfelGIComponent>())
+                                {
+                                    const ECS::Entity entity = registry.GetEntity<ECS::SurfelGIComponent>(component_index++);
+                                    if (!scene->IsEntityEnabled(entity) ||
+                                        !registry.IsComponentEnabled<ECS::SurfelGIComponent>(entity) || !component._enabled)
+                                        continue;
+                                    component._debug_draw_surfels = true;
+                                    component._debug_show_irradiance = false;
+                                    component._debug_lighting_mode = 0u;
+                                    debug_component_found = true;
+                                    break;
+                                }
+                            }
+                            AutomationObject result = BuildSurfelStaticStatus(*scene, *surfel_feature, action);
+                            result.emplace("debug_component_found", AutomationValue(debug_component_found));
+                            result.emplace("operation_succeeded", AutomationValue(build_succeeded));
+                            return AutomationResult::Ok(AutomationValue(std::move(result)));
+                        }
+
+                        return AutomationResult::Ok(AutomationValue(
+                            BuildSurfelStaticStatus(*scene, *surfel_feature, action)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
                 desc._name = "render.surfel_spawn_once";
                 desc._description =
                     "Deprecated/removed: legacy Surfel GI placement was removed in M2. "
@@ -470,6 +662,8 @@ namespace Ailu
                                 pt._flags = static_cast<u32>(std::max<i64>(0, it->second.AsInt()));
                             points.push_back(pt);
                         }
+                        // Switching back to a fixture invalidates CPU Static snapshot ownership and checksums.
+                        surfel_feature->ClearDebugFixture();
                         surfel_feature->DebugSource().SetPoints(points);
                     }
                     else

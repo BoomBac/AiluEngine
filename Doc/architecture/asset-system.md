@@ -174,9 +174,15 @@ the reverse mount lookup; filesystem locations are not passed through the logica
 
 Asset and ResourceMgr logical URI APIs use UTF-8 only. Asset constructors accept `StringView` and reject
 malformed encoding/NUL; there are no wide constructors or `AssetPathWide` adapter. Load/Get/Create/Move,
-resource pool IDs, search filters and import settings use UTF-8 directly. Raw runtime IDs retain their
+resource pool IDs and import settings use UTF-8 directly. Raw runtime IDs retain their
 identity; asset registration uses the explicit runtime domain for such IDs. Runtime pool insertion
 validates encoding; lookup does not repeatedly encode an already UTF-8 key.
+
+AssetBrowser and ResourceBrowser apply their own directory, type, name and path predicates while iterating the asset database.
+Native clients migrating from `ISearchFilter` / `ResourceMgr::GetAssets` can use `GetAsset(uri)` for an exact URI lookup,
+or iterate `Begin()` to `End()` on the owning thread for a filtered scan, including through a const `ResourceMgr`.
+The former directory predicate matched the immediate parent, the path predicate compared full asset paths, and the filename predicate matched prefixes of the filename stem.
+Clients that linked the removed method must rebuild after migrating.
 
 Asset handler contexts use UTF-8 `_asset_path` and native `Path` for `_system_path` and cooked payloads.
 Mount roots/databases, import source/destination and external loader arguments are native `Path`.
@@ -410,6 +416,11 @@ or consult the developer cache. Missing metadata, missing variants, corrupt payl
 explicitly; strict mode never enters source compilation, including force-compile requests. PSOs are created on the
 runtime device from portable bytecode and serialized root signatures. DXR still uses DXC reflection interfaces, so
 shader cooking alone does not authorize removing the DXC runtime DLL.
+
+In `manifest_v1` mode, Player strictly validates the manifest named in `player.json` against the package's `Data` directory.
+It lends the parsed manifest and its data root to `ResourceMgr` during synchronous initialization. Runtime asset registration and
+shader artifact setup consume the same validated records without reopening the JSON. Path-based `ConfigRuntimeManifest`
+remains available for standalone hosts and retains its runtime-fast read and validation behavior.
 
 Packaged Player mode does not create an ImGui layer even with an ImGui-enabled shared Engine build. Backend initialization,
 presentation and texture bookkeeping check the actual ImGui context, keeping the embedded ImGui shader compilation and

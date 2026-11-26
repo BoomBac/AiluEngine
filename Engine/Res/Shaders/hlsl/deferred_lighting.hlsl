@@ -24,6 +24,12 @@
 #include "static_diffuse_probe.hlsli"
 #include "ray_trace/ddgi_common.hlsli"
 
+#if defined(AL_PACKAGE_SHADER_INTEROP)
+    #include "../ShaderFeatureInterop.h"
+#else
+    #include "../../../Inc/Render/ShaderFeatureInterop.h"
+#endif
+
 
 TEXTURE2D(_GBuffer0)
 TEXTURE2D(_GBuffer1)
@@ -34,6 +40,7 @@ TEXTURE2D(_CameraDepthTexture)
 Texture2D _DDGI_IrradianceAtlas : register(t22);
 Texture2D<float2> _DDGI_DistanceAtlas : register(t23);
 StructuredBuffer<DDGIProbeData> _DDGI_ProbeData : register(t24);
+StructuredBuffer<Surfel> _SurfelBuffer : register(t25);
 static const float kDDGIWeightCrushThreshold = 0.2f;
 
 PerMaterialCBufferBegin
@@ -49,7 +56,15 @@ PerMaterialCBufferBegin
     float _DDGI_UseProbeRelocation;
     float _DDGI_DebugMode;
     float _DDGI_Enabled;
+    uint _SurfelCount;
 PerMaterialCBufferEnd
+
+bool SampleSurfelIrradiance(float3 world_position, float3 normal_ws, out float3 irradiance)
+{
+    // CPU Surfels are uploaded and bound here; the sampling/integration algorithm is intentionally user-owned.
+    irradiance = 0.0f.xxx;
+    return false;
+}
 
 float3 SampleDDGIProbeIrradiance(uint probe_index, float3 direction)
 {
@@ -226,14 +241,19 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
         surface_data.anisotropy = 0.0f;
         surface_data.emssive = gbuf2.rgb;
 	OrthonormalBasis(surface_data.wnormal,surface_data.tangent,surface_data.bitangent);
+	float3 surfel_irradiance;
+	const bool has_surfel_irradiance = SampleSurfelIrradiance(world_pos, surface_data.wnormal, surfel_irradiance);
+	if (has_surfel_irradiance)
+	    diffuse_irradiance = surfel_irradiance;
 	float3 ddgi_irradiance;
-	const bool has_ddgi_irradiance = SampleDDGIIrradiance(world_pos, surface_data.wnormal, ddgi_irradiance);
+	const bool has_ddgi_irradiance = !has_surfel_irradiance &&
+	    SampleDDGIIrradiance(world_pos, surface_data.wnormal, ddgi_irradiance);
 	if (has_ddgi_irradiance)
 	    diffuse_irradiance = ddgi_irradiance;
 	bool has_static_probe_irradiance = false;
 	#if defined(STATIC_DIFFUSE_PROBE_GPU)
 	    float3 static_probe_irradiance;
-	    if (!has_ddgi_irradiance &&
+	    if (!has_surfel_irradiance && !has_ddgi_irradiance &&
 	        SampleStaticDiffuseProbeIrradiance(world_pos, surface_data.wnormal, static_probe_irradiance))
 	    {
 	        diffuse_irradiance = static_probe_irradiance;
@@ -248,7 +268,7 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 #elif DEBUG_WORLDPOS
 	return float4(world_pos.xyz * GetPreExposure(),1);
 #else
-        const bool has_diffuse_gi = has_ddgi_irradiance || has_static_probe_irradiance;
+        const bool has_diffuse_gi = has_surfel_irradiance || has_ddgi_irradiance || has_static_probe_irradiance;
         float3 light = max(0.0, CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
                                                  environment_irradiance, has_diffuse_gi, 1.0, environment_data.a));
 	light += surface_data.emssive;

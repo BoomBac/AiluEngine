@@ -796,23 +796,38 @@ int wmain(int argc, wchar_t **argv)
     Trace(trace_path, "before app.Initialize");
     Application::SetEngineConfigPath(config_path.wstring());
     M4AcceptanceApplication app;
-    ApplicationInitContext init;
-    init._runtime_mode = EApplicationRuntimeMode::kPackagedPlayer;
-    init._runtime_project_root = PathUtils::NormalizeDirectoryPath(cooked_package_dir.wstring());
-    init._runtime_engine_root = PathUtils::NormalizeDirectoryPath((cooked_package_dir / "Data/Engine").wstring());
-    init._runtime_asset_root = PathUtils::NormalizeDirectoryPath((cooked_package_dir / "Data/Project").wstring());
-    init._runtime_user_data_root = PathUtils::NormalizeDirectoryPath(user_data_dir.wstring());
-    init._runtime_manifest_path = (cooked_package_dir / "Data/manifest.json").wstring();
-    init._runtime_startup_scene = L"project://Scenes/MainHUD.almap";
-    init._enable_audio = false;
-    init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
-    ApplicationDesc desc;
-    desc._window_width = desc._gameview_width = 1280u;
-    desc._window_height = desc._gameview_height = 720u;
-    if (app.Initialize(desc, init) != 0)
     {
-        LogMgr::Shutdown();
-        return 3;
+        const fs::path data_root = cooked_package_dir / "Data";
+        const fs::path manifest_path = data_root / "manifest.json";
+        Build::PackageManifest manifest;
+        String error;
+        if (!Build::PackageManifestReader::Load(manifest_path.wstring(), data_root.wstring(), manifest, error, true))
+        {
+            std::cerr << "Runtime manifest validation failed: " << error << '\n';
+            LogMgr::Shutdown();
+            return 3;
+        }
+        ApplicationInitContext init;
+        init._runtime_mode = EApplicationRuntimeMode::kPackagedPlayer;
+        init._runtime_project_root = PathUtils::NormalizeDirectoryPath(cooked_package_dir.wstring());
+        init._runtime_engine_root = PathUtils::NormalizeDirectoryPath((cooked_package_dir / "Data/Engine").wstring());
+        init._runtime_asset_root = PathUtils::NormalizeDirectoryPath((cooked_package_dir / "Data/Project").wstring());
+        init._runtime_user_data_root = PathUtils::NormalizeDirectoryPath(user_data_dir.wstring());
+        init._runtime_startup_scene = L"project://Scenes/MainHUD.almap";
+        init._enable_audio = false;
+        init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
+        ApplicationDesc desc;
+        desc._window_width = desc._gameview_width = 1280u;
+        desc._window_height = desc._gameview_height = 720u;
+        // A child of the manifest file cannot be opened. A path-based reload would fail this boot.
+        init._runtime_manifest_path = (manifest_path / "must-not-reopen").wstring();
+        init._runtime_manifest_data_root = data_root.wstring();
+        init._runtime_manifest = &manifest;
+        if (app.Initialize(desc, init) != 0)
+        {
+            LogMgr::Shutdown();
+            return 3;
+        }
     }
     ShowWindow(static_cast<HWND>(app.GetWindow().GetNativeWindowPtr()), SW_HIDE);
     app.SetMultiThreadRendering(false);

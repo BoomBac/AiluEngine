@@ -1,4 +1,49 @@
 project (Test)
+# CPU placement algorithm is validated independently of the Engine DLL and GPU initialization.
+add_executable(SurfelPlacementSmoke SurfelPlacementSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/Features/Surfel/SurfelPlacement.cpp")
+target_compile_features(SurfelPlacementSmoke PRIVATE cxx_std_20)
+target_include_directories(SurfelPlacementSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(SurfelPlacementSmoke PRIVATE AILU_BUILD_DLL)
+target_link_libraries(SurfelPlacementSmoke PRIVATE Ailu::Math)
+set_target_properties(SurfelPlacementSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME SurfelPlacementSmoke COMMAND SurfelPlacementSmoke)
+
+add_executable(SurfelRejectionSmoke SurfelRejectionSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/Features/Surfel/SurfelPlacement.cpp")
+target_compile_features(SurfelRejectionSmoke PRIVATE cxx_std_20)
+target_include_directories(SurfelRejectionSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(SurfelRejectionSmoke PRIVATE AILU_BUILD_DLL)
+target_link_libraries(SurfelRejectionSmoke PRIVATE Ailu::Math)
+set_target_properties(SurfelRejectionSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME SurfelRejectionSmoke COMMAND SurfelRejectionSmoke)
+
+add_executable(SurfelSceneGeometrySmoke SurfelSceneGeometrySmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Scene/TransformSystem.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Framework/Math/Transform.cpp")
+target_compile_features(SurfelSceneGeometrySmoke PRIVATE cxx_std_20)
+target_link_libraries(SurfelSceneGeometrySmoke PRIVATE Engine)
+# This target compiles TransformSystem, whose CPUProfileBlock layout must match the Engine DLL.
+if(AILU_ENABLE_TRACY)
+    target_compile_definitions(SurfelSceneGeometrySmoke PRIVATE TRACY_ENABLE TRACY_IMPORTS)
+    if(AILU_TRACY_ON_DEMAND)
+        target_compile_definitions(SurfelSceneGeometrySmoke PRIVATE TRACY_ON_DEMAND)
+    endif()
+endif()
+set_target_properties(SurfelSceneGeometrySmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET SurfelSceneGeometrySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SurfelSceneGeometrySmoke>"
+    VERBATIM)
+add_test(NAME SurfelSceneGeometrySmoke COMMAND SurfelSceneGeometrySmoke)
+if(MSVC)
+    target_compile_options(SurfelPlacementSmoke PRIVATE /utf-8)
+    target_compile_options(SurfelRejectionSmoke PRIVATE /utf-8)
+    target_compile_options(SurfelSceneGeometrySmoke PRIVATE /utf-8)
+endif()
+
 add_executable(JoltSdkSmoke EXCLUDE_FROM_ALL JoltSdkSmoke.cpp)
 target_compile_features(JoltSdkSmoke PRIVATE cxx_std_20)
 target_link_libraries(JoltSdkSmoke PRIVATE Jolt)
@@ -651,7 +696,8 @@ add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ScriptInspectorFields.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/Collider2DInspectorFields.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MeshInspectorFields.cpp
-    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/TransformComponentEditor.cpp)
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/TransformComponentEditor.cpp
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/CameraComponentEditor.cpp)
 ailu_configure_test_target(InspectorMultiEditSmoke)
 add_custom_command(TARGET InspectorMultiEditSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:InspectorMultiEditSmoke>")

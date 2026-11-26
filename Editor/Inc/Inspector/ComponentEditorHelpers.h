@@ -239,7 +239,8 @@ namespace Ailu
             UI::HorizontalBox *value_box = nullptr;
             AddPropertyRow(parent, label, &value_box);
             auto dropdown = value_box->AddChild<UI::Dropdown>(items);
-            if (auto *theme = UI::UIManager::Get()->GetTheme();
+            auto *ui_manager = UI::UIManager::Get();
+            if (auto *theme = ui_manager ? ui_manager->GetTheme() : nullptr;
                 theme != nullptr && theme->FindButtonStyle("Editor.PropertyDropdown") != nullptr)
                 dropdown->SetStyleId("Editor.PropertyDropdown");
             else

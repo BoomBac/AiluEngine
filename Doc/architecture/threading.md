@@ -50,6 +50,14 @@ GPU queues
 
 ## JobSystem
 
+`EngineRuntime::InitializeBase` owns the process JobSystem. Standalone hosts can call `JobSystem::Init(count)` before using `Get()`.
+If a Runtime starts afterwards it takes ownership of that same pool, including its worker count and pending jobs. Repeated `Init` leaves an active pool alone.
+`Get()` borrows the published instance and throws `std::logic_error` outside its lifetime. Direct construction creates an independent pool for its caller.
+
+The host serializes startup, ownership transfer and teardown. Stop external submissions and release borrowed references before the owner shuts down.
+Static `Shutdown()` releases a standalone owner; after handoff, Runtime drains and destroys the workers. Jobs already draining can still use the service.
+Jobs can also be submitted before the application starts its clock. Built-in CPU scope timing begins once the global `TimeMgr` is initialized.
+
 `JobSystem` 提供：
 
 - worker threads；

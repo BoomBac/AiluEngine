@@ -7,6 +7,8 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Project/ProjectManager.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/PrefabSystem.h"
 #include <cmath>
@@ -488,8 +490,106 @@ namespace
               "Second Scene reload lost instance configuration/override");
         Check(PrefabSystem::RevertAll(second_scene, second_entity, *prefab) && RigidOf(second_scene, second_entity)._mass == 2 &&
               second_scene.PrefabInstances()[0]._overrides.empty(), "RevertAll after second actual Scene reload");
+
         std::cout << "METRIC prefab_fields=all override_and_sibling_refresh=PASS apply_guid=preserved\n";
         std::cout << "METRIC prefab_scene_reload=2 local_identity=preserved post_reload_override_revert=PASS legacy_missing_identity=empty\n";
+    }
+    void PrefabComponentRestoration(ResourceMgr &resources)
+    {
+        const Guid first_material_guid = Guid::Generate();
+        const Guid second_material_guid = Guid::Generate();
+        const Guid skeleton_mesh_guid = Guid::Generate();
+        const auto first_material = MakeRef<Render::Material>(nullptr, "First Prefab material");
+        const auto second_material = MakeRef<Render::Material>(nullptr, "Second Prefab material");
+        const auto mesh = MakeRef<Render::SkeletonMesh>("Prefab restoration mesh");
+        auto register_fixture = [&](const Guid &guid, const String &path, const Ref<Object> &object)
+        {
+            auto asset = MakeScope<Asset>(guid, object->GetType(), path);
+            asset->_p_obj = object;
+            Asset *registered = resources.RegisterAsset(std::move(asset));
+            Check(registered != nullptr, "register in-memory Prefab asset");
+            resources.RegisterResource(registered->_asset_path, object);
+            return registered;
+        };
+        Asset *first_material_asset = register_fixture(first_material_guid, "project://prefab-test/first.alasset", first_material);
+        Asset *second_material_asset = register_fixture(second_material_guid, "project://prefab-test/second.alasset", second_material);
+        Asset *mesh_asset = register_fixture(skeleton_mesh_guid, "project://prefab-test/mesh.alasset", mesh);
+
+        Scene scene("Prefab component restoration", false);
+        PrefabAssetDocument prefab;
+        prefab._header._guid = Guid::Generate().ToString();
+        prefab._root = Guid::Generate();
+        PrefabEntityDocument row;
+        row._guid = prefab._root;
+        row._name = "Restoration";
+        row._entity._tag_component._name = row._name;
+        row._entity._has_transform_component = true;
+        row._entity._has_camera_component = true;
+        row._entity._camera_component._auto_texture_mip_bias = false;
+        row._entity._has_postprocess_volume_component = true;
+        auto &postprocess_document = row._entity._postprocess_volume_component;
+        postprocess_document._is_global = false;
+        postprocess_document._priority = 7;
+        postprocess_document._blend_weight = 0.4f;
+        postprocess_document._blend_distance = 12.0f;
+        postprocess_document._settings._tone_mapping._exposure = 0.65f;
+        row._entity._disabled_components.emplace_back("PostprocessVolumeComponent");
+        row._entity._has_skeleton_mesh_component = true;
+        auto &skeleton_document = row._entity._skeleton_mesh_component;
+        skeleton_document._mesh_guid = skeleton_mesh_guid.ToString();
+        skeleton_document._material_guids = {
+            first_material_guid.ToString(), "", second_material_guid.ToString()};
+        row._entity._disabled_components.emplace_back("CSkeletonMesh");
+        prefab._entities.emplace_back(std::move(row));
+
+        const Entity instance = PrefabSystem::Instantiate(scene, prefab)._root;
+        Check(instance != kInvalidEntity, "instantiate Prefab component restoration fixture");
+        auto &registry = scene.GetRegister();
+        const auto *camera = registry.GetComponent<CCamera>(instance);
+        Check(camera != nullptr && !camera->_camera.IsAutoTextureMipBiasEnabled(),
+              "Prefab Camera restores disabled automatic mip bias");
+        const auto *postprocess = registry.GetComponent<PostprocessVolumeComponent>(instance);
+        Check(postprocess != nullptr && !registry.IsComponentEnabled<PostprocessVolumeComponent>(instance) &&
+                  !postprocess->_is_global && postprocess->_priority == 7 && postprocess->_blend_weight == 0.4f &&
+                  postprocess->_blend_distance == 12.0f && postprocess->_settings._tone_mapping._exposure == 0.65f,
+              "Prefab restores Postprocess Volume fields and disabled state");
+        const auto *skeleton = registry.GetComponent<CSkeletonMesh>(instance);
+        Check(skeleton != nullptr && !registry.IsComponentEnabled<CSkeletonMesh>(instance) &&
+                  skeleton->_mesh_guid == skeleton_mesh_guid && skeleton->_p_mesh == mesh &&
+                  skeleton->_transformed_aabbs.size() == mesh->SubmeshCount() + 1u && skeleton->_material_guids.size() == 3u &&
+                  skeleton->_material_guids[0] == first_material_guid && skeleton->_material_guids[1].IsEmpty() &&
+                  skeleton->_material_guids[2] == second_material_guid && skeleton->_p_mats.size() == 3u &&
+                  skeleton->_p_mats[0] == first_material && skeleton->_p_mats[1] == nullptr &&
+                  skeleton->_p_mats[2] == second_material,
+              "Prefab restores Skeleton Mesh material slots including empty slot");
+
+        registry.RemoveComponent<PostprocessVolumeComponent>(instance);
+        registry.RemoveComponent<CSkeletonMesh>(instance);
+        registry.RemoveComponent<CCamera>(instance);
+        Check(PrefabSystem::Refresh(scene, instance, prefab), "Refresh restores missing Prefab components");
+        camera = registry.GetComponent<CCamera>(instance);
+        postprocess = registry.GetComponent<PostprocessVolumeComponent>(instance);
+        skeleton = registry.GetComponent<CSkeletonMesh>(instance);
+        Check(camera != nullptr && !camera->_camera.IsAutoTextureMipBiasEnabled() && postprocess != nullptr &&
+                  !registry.IsComponentEnabled<PostprocessVolumeComponent>(instance) && postprocess->_priority == 7 &&
+                  skeleton != nullptr && !registry.IsComponentEnabled<CSkeletonMesh>(instance) && skeleton->_p_mesh == mesh &&
+                  skeleton->_p_mats.size() == 3u && skeleton->_p_mats[0] == first_material &&
+                  skeleton->_p_mats[1] == nullptr && skeleton->_p_mats[2] == second_material,
+              "Prefab Refresh restores component fields, enabled state, and material slot alignment");
+
+        auto &refreshed_document = prefab._entities[0]._entity;
+        refreshed_document._has_postprocess_volume_component = false;
+        refreshed_document._has_skeleton_mesh_component = false;
+        Check(PrefabSystem::Refresh(scene, instance, prefab), "Refresh removes components absent from Prefab document");
+        Check(registry.GetComponent<PostprocessVolumeComponent>(instance) == nullptr &&
+                  registry.GetComponent<CSkeletonMesh>(instance) == nullptr &&
+                  registry.GetComponent<CCamera>(instance) != nullptr,
+              "Prefab Refresh removes only components no longer present in document");
+        for (Asset *asset : {first_material_asset, second_material_asset, mesh_asset})
+        {
+            resources.UnRegisterResource(asset->_asset_path);
+            resources.UnRegisterAsset(asset);
+        }
     }
     void Clones(Physics3DRuntime &runtime)
     {
@@ -666,6 +766,7 @@ int main(int argc, char **argv)
         run("scene", [&] { SceneRoundTrip(resources, runtime, root); });
         run("legacy", [&] { LegacyAndTriggers(resources, runtime, root); });
         run("prefab", [&] { Prefabs(resources, root); });
+        run("prefab_components", [&] { PrefabComponentRestoration(resources); });
         run("clone", [&] { Clones(runtime); });
         run("invalid", [&] { InvalidDocuments(resources, runtime, root); });
         Check(s_passed != 0, "unknown test selection");

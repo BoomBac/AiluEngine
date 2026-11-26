@@ -19,6 +19,10 @@
 
 namespace Ailu
 {
+    namespace Build
+    {
+        struct PackageManifest;
+    }
     class ImGUILayer;
     class EngineRuntime;
     class Physics3DRuntime;
@@ -96,6 +100,9 @@ namespace Ailu
         f32 _fixed_delta_seconds = 0.0f;
         u32 _render_width = 0u;
         u32 _render_height = 0u;
+        // Borrowed for the synchronous Initialize call; the caller owns the parsed manifest.
+        const Build::PackageManifest *_runtime_manifest = nullptr;
+        WString _runtime_manifest_data_root;
     };
 
     enum class ECursorType

@@ -5,9 +5,10 @@
 #include <optional>
 #include <variant>
 #include <algorithm>
+#include <initializer_list>
 #include <limits>
 
-namespace Ailu::UI { class InputBlock; class CheckBox; class Dropdown; class Button; class Text; }
+namespace Ailu::UI { class UIElement; class InputBlock; class CheckBox; class Dropdown; class Button; class Text; }
 
 namespace Ailu::Editor
 {
@@ -133,8 +134,15 @@ namespace Ailu::Editor
     class MultiComponentEditor final : public IComponentEditor
     {
     public:
+        struct FieldControl
+        {
+            StringView _key;
+            UI::UIElement *_control;
+            String (*_format_number)(double) = nullptr;
+        };
         ~MultiComponentEditor() override;
         void Build(ComponentEditorContext &context) override;
+        void BindControls(ComponentEditorContext &context, std::initializer_list<FieldControl> controls);
         void Refresh(ComponentEditorContext &context) override;
         bool NeedsRebuild(const ComponentEditorContext &context) const override;
         bool SupportsMultiEdit() const override { return true; }
@@ -151,7 +159,10 @@ namespace Ailu::Editor
             UI::Text *_error = nullptr;
             bool _input_dirty = false;
             String _input_error;
+            String (*_format_number)(double) = nullptr;
         };
+        bool BeginBindings(ComponentEditorContext &context);
+        void ConnectValueControl(u32 index);
         void BuildField(InspectorField field, UI::VerticalBox *parent);
         void Write(u32 index, const InspectorValue &value, bool continuous);
         void ReadInput(u32 index, const String &content, bool commit);
@@ -168,6 +179,6 @@ namespace Ailu::Editor
         u32 _history_subscription = 0;
         bool _refreshing = false;
         u64 _schema_signature = 0;
-        Ref<int> _lifetime = MakeRef<int>(0);
+        Ref<int> _lifetime;
     };
 }

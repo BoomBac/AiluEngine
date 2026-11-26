@@ -1,4 +1,4 @@
-#include "Render/Features/SurfelDebugData.h"
+#include "Render/Features/Surfel/SurfelDebugData.h"
 
 #include "Framework/Common/Log.h"
 
@@ -66,6 +66,13 @@ namespace Ailu::Render
         SetPoints(fixture);
         LOG_INFO("SurfelDebugSource: loaded default fixture (4 points: 3 valid, 1 invalid; anchor={})",
                  anchor.ToString());
+    }
+
+    void SurfelDebugSource::SetDiskRadius(f32 radius)
+    {
+        for (auto &point : _points)
+            point._radius = radius;
+        _dirty = !_points.empty();
     }
 
     void SurfelDebugSource::Clear()

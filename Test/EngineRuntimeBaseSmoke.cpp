@@ -1,4 +1,6 @@
 #include "Framework/Common/Application.h"
+#include "Framework/Common/EngineRuntime.h"
+#include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "UI/UIFramework.h"
@@ -8,7 +10,27 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string_view>
+
+namespace
+{
+    bool IsJobSystemUnavailable()
+    {
+        try
+        {
+            static_cast<void>(Ailu::JobSystem::Get());
+        }
+        catch (const std::logic_error &)
+        {
+            return true;
+        }
+        catch (...)
+        {
+        }
+        return false;
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -24,10 +46,11 @@ int main(int argc, char **argv)
     const bool missing_engine_mode = argc > 1 && std::string_view(argv[1]) == "--fail-missing-engine";
     const bool bad_cache_mode = argc > 1 && std::string_view(argv[1]) == "--fail-cache";
     const bool missing_font_mode = argc > 1 && std::string_view(argv[1]) == "--fail-missing-font";
+    const bool job_lifecycle_mode = argc > 1 && std::string_view(argv[1]) == "--job-lifecycle";
     namespace fs = std::filesystem;
     const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path run_root = fs::path(L"F:/AiluEngine/TestArtifacts/EditorProjectLauncher/EngineRuntimeBaseSmoke") /
-                              ("run-" + std::to_string(run_id));
+    const fs::path run_parent = job_lifecycle_mode && argc > 2 ? fs::path(argv[2]) : fs::path(L"F:/AiluEngine/TestArtifacts/EditorProjectLauncher/EngineRuntimeBaseSmoke");
+    const fs::path run_root = run_parent / ("run-" + std::to_string(run_id));
     fs::create_directories(run_root);
     fs::current_path(run_root);
     Application::SetAppCachePath((run_root / L"Cache").wstring());
@@ -156,6 +179,88 @@ int main(int argc, char **argv)
         retry_app.Finalize();
         LogMgr::Shutdown();
         std::cout << "Application injected " << failure_stage << " smoke: " << failures << " failures\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    if (job_lifecycle_mode)
+    {
+        if (!IsJobSystemUnavailable())
+        {
+            std::cerr << "FAIL JobSystem unexpectedly exists before runtime initialization\n";
+            LogMgr::Shutdown();
+            return 1;
+        }
+        JobSystem::Init(2u);
+        JobSystem *const initialized_job_system = &JobSystem::Get();
+        JobSystem::Init(4u);
+        if (initialized_job_system->GetWorkerCount() != 2u || &JobSystem::Get() != initialized_job_system)
+            ++failures;
+        std::promise<void> resume_job;
+        auto handle = initialized_job_system->Dispatch([gate = resume_job.get_future().share(), initialized_job_system]
+        {
+            if (gate.wait_for(std::chrono::seconds(30)) != std::future_status::ready || &JobSystem::Get() != initialized_job_system)
+                throw std::runtime_error("pending job lost its pool during Runtime handoff");
+        });
+
+        context._graphics_mode = EApplicationGraphicsMode::kNone;
+        Application app;
+        const auto result = app.Initialize(desc, context);
+        resume_job.set_value();
+        if (result != 0)
+        {
+            std::cerr << "FAIL CPU Application initialization in JobSystem lifecycle smoke\n";
+            JobSystem::Shutdown();
+            LogMgr::Shutdown();
+            return 1;
+        }
+        if (&JobSystem::Get() != initialized_job_system || JobSystem::Get().GetWorkerCount() != 2u)
+        {
+            std::cerr << "FAIL EngineRuntime replaced the pre-initialized JobSystem\n";
+            ++failures;
+        }
+
+        JobSystem::Get().Wait(handle);
+        try { handle.Get(); }
+        catch (const std::exception &error)
+        {
+            std::cerr << "FAIL " << error.what() << '\n';
+            ++failures;
+        }
+
+        EngineRuntime competing_runtime;
+        if (competing_runtime.InitializeBase(context, nullptr, desc, {}))
+        {
+            std::cerr << "FAIL a second runtime acquired the active JobSystem\n";
+            ++failures;
+        }
+        JobSystem::Init(4u);
+        JobSystem::Shutdown();
+        if (&JobSystem::Get() != initialized_job_system || JobSystem::Get().GetWorkerCount() != 2u)
+        {
+            std::cerr << "FAIL static Shutdown destroyed an EngineRuntime-owned JobSystem\n";
+            ++failures;
+        }
+        app.Finalize();
+        if (!IsJobSystemUnavailable())
+        {
+            std::cerr << "FAIL EngineRuntime shutdown retained its JobSystem\n";
+            ++failures;
+        }
+
+        Application restarted_app;
+        if (restarted_app.Initialize(desc, context) != 0 || JobSystem::Get().GetWorkerCount() != 6u)
+        {
+            std::cerr << "FAIL cold Runtime did not start its default pool after handoff shutdown\n";
+            ++failures;
+        }
+        restarted_app.Finalize();
+        if (!IsJobSystemUnavailable())
+        {
+            std::cerr << "FAIL restarted Runtime retained its JobSystem after shutdown\n";
+            ++failures;
+        }
+        LogMgr::Shutdown();
+        std::cout << "JobSystem runtime lifecycle smoke: " << failures << " failures\n";
         return failures == 0 ? 0 : 1;
     }
 

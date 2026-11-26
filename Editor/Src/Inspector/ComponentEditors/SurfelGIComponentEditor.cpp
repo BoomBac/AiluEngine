@@ -2,15 +2,19 @@
 
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/ComponentEditorRegistry.h"
-#include "Render/Features/SurfelGI.h"
+#include "Framework/Common/Application.h"
+#include "Framework/Common/Log.h"
+#include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneLifetimeReference.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 
 namespace Ailu::Editor
 {
@@ -30,7 +34,7 @@ namespace Ailu::Editor
             return nullptr;
         }
 
-        void AddReadOnlyStatusRow(UI::UIElement *parent, const String &label, const String &value, bool muted)
+        UI::Text *AddReadOnlyStatusRow(UI::UIElement *parent, const String &label, const String &value, bool muted)
         {
             UI::HorizontalBox *status_box = nullptr;
             AddPropertyRow(parent, label, &status_box);
@@ -40,6 +44,28 @@ namespace Ailu::Editor
             status_label->GetStyleOverride().SetFontRole(UI::EUIFontRole::kMonospace);
             status_label->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(UI::EAlignment::kRight)
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(1.0f);
+            return status_label;
+        }
+
+        String CompactStatus(const String &value, size_t max_length = 22u)
+        {
+            if (value.size() <= max_length)
+                return value;
+            return value.substr(0u, max_length - 3u) + "...";
+        }
+
+        void SetStatusText(UI::Text *text, const String &value)
+        {
+            if (text != nullptr && text->GetText() != value)
+                text->SetText(value, false);
+        }
+
+        bool IsEditorContextCurrent(const ComponentEditorContext &context, const SceneManagement::Scene *scene,
+                                    const std::weak_ptr<SceneManagement::SceneLifetimeReference> &scene_lifetime)
+        {
+            const auto lifetime = scene_lifetime.lock();
+            return scene != nullptr && lifetime != nullptr && lifetime->_scene == scene &&
+                   (!context._is_current || context._is_current());
         }
     }// namespace
 
@@ -48,8 +74,12 @@ namespace Ailu::Editor
         auto *component = context.GetComponent<ECS::SurfelGIComponent>();
         if (component == nullptr || context._content == nullptr)
             return;
+        Application::Get().WaitForPendingRenderFrame();
         const ComponentEditorContext editor_context = context;
         Render::SurfelGIFeature *surfel_feature = FindSurfelGIFeature();
+        const auto scene = context._scene;
+        const auto scene_lifetime = scene != nullptr ? scene->LifetimeReference()
+                                                     : std::weak_ptr<SceneManagement::SceneLifetimeReference>{};
 
         auto *enabled = AddCheckBoxRow(context._content, "Enabled", component->_enabled);
         enabled->_on_click += [component, editor_context](bool value)
@@ -60,13 +90,79 @@ namespace Ailu::Editor
 
         AddReadOnlyStatusRow(context._content, "GI Status", "Not Implemented (GI Removed)", true);
 
+        _static_state = AddReadOnlyStatusRow(context._content, "CPU Static", "Not built", true);
+        _static_counts = AddReadOnlyStatusRow(context._content, "Candidates / Surfels", "0 / 0", true);
+        _static_time = AddReadOnlyStatusRow(context._content, "Build Time", "-", true);
+        _static_detail = AddReadOnlyStatusRow(context._content, "Build Detail", "-", true);
+        RefreshStaticStatus(surfel_feature);
+
         if (surfel_feature != nullptr)
         {
+            auto &placement_config = surfel_feature->StaticPlacementConfig();
+            AddFloatInputRow(context._content, "Sample Spacing", std::format("{:.4f}", placement_config._sample_spacing),
+                             [editor_context, scene, scene_lifetime](f32 value)
+            {
+                if (!std::isfinite(value) || value < 1e-6f ||
+                    !IsEditorContextCurrent(editor_context, scene, scene_lifetime))
+                    return;
+                if (auto *feature = FindSurfelGIFeature())
+                    feature->StaticPlacementConfig()._sample_spacing = value;
+            });
+            AddReadOnlyStatusRow(context._content, "Seed", std::to_string(placement_config._seed), true);
+            auto *rebuild = AddButtonRow(context._content, "CPU Static", "Rebuild Surfels");
+            rebuild->Name("SurfelCpuStaticRebuild");
+            const auto entity = context._entity;
+            rebuild->OnMouseClick() += [this, editor_context, scene, entity, scene_lifetime](UI::UIEvent &)
+            {
+                if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime))
+                    return;
+
+                Application::Get().WaitForPendingRenderFrame();
+                if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime))
+                    return;
+                auto *component = scene->GetRegister().GetComponent<ECS::SurfelGIComponent>(entity);
+                if (component == nullptr)
+                    return;
+                auto *feature = FindSurfelGIFeature();
+                if (feature == nullptr)
+                {
+                    LOG_WARNING("CPU Surfel rebuild requested, but SurfelGI feature is unavailable");
+                    SetStatusText(_static_state, "Feature unavailable");
+                    return;
+                }
+
+                const bool success = feature->RebuildStatic(*scene);
+                if (success)
+                {
+                    component->_debug_draw_surfels = true;
+                    component->_debug_show_irradiance = false;
+                    component->_debug_lighting_mode = 0u;
+                    editor_context.MarkSceneDirty();
+                }
+                RefreshStaticStatus(feature);
+                editor_context.RequestRebuild();
+            };
+
+            AddFloatInputRow(context._content, "Disk Radius", std::format("{:.4f}", surfel_feature->StaticDebugDiskRadius()),
+                             [editor_context, scene, scene_lifetime](f32 value)
+            {
+                if (!std::isfinite(value) || value <= 0.0f ||
+                    !IsEditorContextCurrent(editor_context, scene, scene_lifetime))
+                    return;
+                Application::Get().WaitForPendingRenderFrame();
+                if (!IsEditorContextCurrent(editor_context, scene, scene_lifetime))
+                    return;
+                if (auto *feature = FindSurfelGIFeature())
+                    feature->SetStaticDebugDiskRadius(value);
+            });
+
             const u32 fixture_count = surfel_feature->DebugSource().PointCount();
             const String status_text = fixture_count == 0u
                 ? "Empty (0 pts, 0 B)"
-                : std::format("Fixture ({} pts, {} B; Debug Only)", fixture_count,
-                              surfel_feature->DebugSource().Capacity() * sizeof(Render::SurfelDebugData));
+                : (surfel_feature->StaticBuildStats()._has_result
+                    ? std::format("CPU Static ({} pts)", fixture_count)
+                    : std::format("Fixture ({} pts, {} B; Debug Only)", fixture_count,
+                                  surfel_feature->DebugSource().Capacity() * sizeof(Render::SurfelDebugData)));
             AddReadOnlyStatusRow(context._content, "Debug Source", status_text, fixture_count == 0u);
 
             AddButtonRow(context._content, "Fixture", "Load Fixture")->OnMouseClick() +=
@@ -286,5 +382,28 @@ namespace Ailu::Editor
 
     void SurfelGIComponentEditor::Refresh(ComponentEditorContext &)
     {
+    }
+
+    void SurfelGIComponentEditor::RefreshStaticStatus(Render::SurfelGIFeature *feature)
+    {
+        if (feature == nullptr)
+        {
+            SetStatusText(_static_state, "Feature unavailable");
+            SetStatusText(_static_counts, "0 / 0");
+            SetStatusText(_static_time, "-");
+            SetStatusText(_static_detail, "-");
+            return;
+        }
+
+        const auto &stats = feature->StaticBuildStats();
+        const String state = !stats._has_result
+            ? (stats._message == "Scene changed; rebuild" ? "Scene changed" :
+               (stats._message == "Not built" ? "Not built" : "Build failed"))
+            : (stats._last_build_succeeded ? "Ready" : "Failed (old kept)");
+        SetStatusText(_static_state, state);
+        SetStatusText(_static_counts,
+                      std::format("{} / {}", stats._candidates._candidate_count, feature->DebugSource().PointCount()));
+        SetStatusText(_static_time, std::format("{:.1f} ms", stats._total_ms));
+        SetStatusText(_static_detail, stats._message.empty() ? "-" : CompactStatus(stats._message));
     }
 }

@@ -87,6 +87,10 @@ structure changes. `ComponentEditorContext::_entities` is the selected target sn
 available to single-entity editors. `ComponentEditorRegistry::CreateEditor()` retains editors with native
 multi-edit support and otherwise uses `MultiComponentEditor`; existing single-selection editors remain.
 
+The single-camera Inspector binds its header enable switch, projection type, near/far planes, aspect, orthographic size
+and editable vertical FOV to the same fields and Undo/Redo commands as multi-selection. Its custom layout controls when
+size and FOV appear. In physical focal length mode it shows the computed vertical FOV as read-only.
+
 The multi-editor uses explicit schemas for custom components and reflection bindings for generic components.
 It reads every selected entity before showing a field, indicates mixed boolean/enum/asset/scalar values,
 and writes absolute values only to that field (one axis for vectors). Script properties intersect by asset,

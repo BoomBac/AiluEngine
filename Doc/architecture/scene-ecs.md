@@ -49,7 +49,8 @@ persistent Guid
 
 渲染提取在 `ScenePrimitive::_entity_identity` 保留完整的 64-bit ECS handle（index + generation）；
 原 `_entity_id` 仍为部分 GPU/skinning 路径使用的 32-bit index，不能作为跨帧对象身份。
-Surfel feature 使用 Scene 现有的 weak lifetime token 区分场景实例、克隆和地址复用，并拥有自己的 slot/generation 映射。
+Surfel CPU static feature 使用 Scene 现有的 weak lifetime token 区分场景实例、克隆和地址复用；当前 reference 点集按接受顺序使用固定索引，
+不维护旧 GPU placement 的 slot/generation 映射。
 `Scene::LifetimeReference() const` 是逻辑 const 的弱身份访问，仍须在 owner thread 或同步的帧边界使用，不能视为并发 Scene 访问接口。
 
 Persistent GUID 用于：
@@ -188,6 +189,10 @@ Scene capture/load preserve this membership together with `SceneAssetDocument::_
 revert and apply still identify the same Prefab row after a Scene reload. A missing field defaults to an empty GUID;
 legacy files remain readable, but a membership already lost by an older save cannot be reconstructed from names or Scene GUIDs.
 Prefab definitions clear source instance membership when capturing their rows; their own row GUIDs remain authoritative.
+
+Scene loading and Prefab instantiation share the document-to-component conversion for Camera, PostprocessVolume and SkeletonMesh.
+Camera restores the automatic texture mip bias flag. SkeletonMesh retains the authored mesh GUID and material slot order, including
+unresolved slots. Prefab refresh uses the same conversion when rebuilding missing components and preserves existing component overrides.
 
 涉及 prefab mutation 时要同时检查：
 

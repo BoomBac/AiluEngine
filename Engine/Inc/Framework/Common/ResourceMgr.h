@@ -30,6 +30,11 @@
 
 namespace Ailu
 {
+    namespace Build
+    {
+        struct PackageManifest;
+    }
+
     struct CpuAssetPayloadStats;
     namespace Render
     {
@@ -82,72 +87,9 @@ namespace Ailu
         bool _read_only = false;
         bool _cpu_only = false;
         bool _validate_builtin_roots = true;
-    };
-    class AILU_API ISearchFilter
-    {
-    public:
-        virtual bool Filter(Asset *asset) const = 0;
-    };
-
-    class AILU_API SearchFilterByDirectory : public ISearchFilter
-    {
-    public:
-        SearchFilterByDirectory(Vector<String> directories) : _directories(directories)
-        {
-        }
-        bool Filter(Asset *asset) const final
-        {
-            for (auto &dir: _directories)
-            {
-                auto path_prex = asset->_asset_path.substr(0, asset->_asset_path.find_last_of("/"));
-                if (path_prex == dir)
-                    return true;
-            }
-            return false;
-        }
-
-    private:
-        Vector<String> _directories;
-    };
-
-    class AILU_API SearchFilterByPath : public ISearchFilter
-    {
-    public:
-        SearchFilterByPath(Vector<String> asset_pathes) : _asset_pathes(asset_pathes)
-        {
-        }
-        bool Filter(Asset *asset) const final
-        {
-            for (auto &dir: _asset_pathes)
-            {
-                if (dir == asset->_asset_path)
-                    return true;
-            }
-            return false;
-        }
-
-    private:
-        Vector<String> _asset_pathes;
-    };
-
-    class AILU_API SearchFilterByFileName : public ISearchFilter
-    {
-    public:
-        SearchFilterByFileName(Vector<String> asset_names) : _asset_names(asset_names)
-        {
-        }
-        bool Filter(Asset *asset) const final
-        {
-            for (auto &file_name: _asset_names)
-            {
-                if (PathUtils::GetFileName(asset->_asset_path).substr(0, file_name.size()) == file_name)
-                    return true;
-            }
-            return false;
-        }
-
-    private:
-        Vector<String> _asset_names;
+        // Optional prevalidated contents of the configured manifest, borrowed during Initialize.
+        const Build::PackageManifest *_runtime_manifest = nullptr;
+        Path _runtime_manifest_data_root;
     };
     class Project;
     class FileWatchService;
@@ -252,6 +194,8 @@ namespace Ailu
         void Tick(f32 delta_time);
         auto Begin() { return _asset_db.begin(); };
         auto End() { return _asset_db.end(); };
+        auto Begin() const { return _asset_db.cbegin(); }
+        auto End() const { return _asset_db.cend(); }
         u64 AssetNum() { return _asset_db.size(); }
         bool IsCpuOnly() const { return _cpu_only; }
         bool HasMountedDomain(EAssetDomain domain) const;
@@ -308,7 +252,6 @@ namespace Ailu
         [[nodiscard]] AssetRegistry &GetMutableAssetRegistry() { return _asset_registry; }
 
         Asset *GetAsset(StringView asset_uri) const;
-        Vector<Asset *> GetAssets(const ISearchFilter &filter) const;
         Asset *RegisterAsset(Scope<Asset> &&asset, bool override = true);
         void UnRegisterAsset(Asset *asset);
         void RegisterResource(const String &asset_path, Ref<Object> obj, bool override = true);
@@ -476,6 +419,7 @@ namespace Ailu
 
         void LoadAssetDB(const AssetMountDomain& domain);
         void LoadRuntimeManifest(const Path &manifest_path);
+        void RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root);
         void IndexSubAssets(const Asset *owner, const Path &system_path);
         void RegisterEmbeddedMaterialSubAssets(Asset *owner);
         void RebuildResourceLookups();

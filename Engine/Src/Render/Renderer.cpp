@@ -15,7 +15,7 @@
 #include "Render/Features/RTXDI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/Features/DDGI.h"
-#include "Render/Features/SurfelGI.h"
+#include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/2D/SpriteRenderFeature.h"
 #include "Render/Features/StreamlineSrPass.h"
 #include "Render/RenderPipeline.h"
@@ -74,8 +74,6 @@ namespace Ailu::Render
         log_feature("GizmoPass");
         _wireframe_pass = MakeScope<WireFramePass>();
         log_feature("WireFramePass");
-        _gui_pass = MakeScope<GUIPass>();
-        log_feature("GUIPass");
         _hzb_pass = MakeScope<HZBPass>();
         log_feature("HZBPass");
         _depth_only_pass = MakeScope<DepthOnlyPass>();
@@ -933,21 +931,6 @@ namespace Ailu::Render
             {
                 return is_transparent ? a._distance_to_cam > b._distance_to_cam : a._distance_to_cam < b._distance_to_cam;
             });
-        }
-    }
-    void Renderer::StableSort(Vector<RenderPass *> list)
-    {
-        for (int i = 0; i < list.size() - 1; i++)
-        {
-            for (int j = 0; j < list.size() - 1 - i; j++)
-            {
-                if (list[j] > list[j + 1])
-                {
-                    RenderPass *temp = list[j];
-                    list[j] = list[j + 1];
-                    list[j + 1] = temp;
-                }
-            }
         }
     }
 }// namespace Ailu

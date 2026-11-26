@@ -86,7 +86,7 @@ namespace Ailu
             }
         }// namespace
 
-        UI::CollapsibleView *ObjectDetail::CreateComponentBlock(const ComponentEditorInfo &info, ECS::Entity entity, bool allow_remove)
+        UI::CollapsibleView *ObjectDetail::CreateComponentBlock(const ComponentEditorInfo &info, ECS::Entity entity, bool allow_remove, UI::CheckBox *&enabled_checkbox)
         {
             auto block = _vb->AddChild<UI::CollapsibleView>(info._display_name);
             block->SetStyleId("Editor.SectionHeader");
@@ -107,20 +107,22 @@ namespace Ailu
                 if (_selected_entities.size() == 1 && info._is_enableable && info._is_enabled && info._set_enabled &&
                     info._component_type != ECS::CRigidBody::StaticComponentTypeId() && info._component_type != ECS::CCollider::StaticComponentTypeId())
                 {
-                    auto *enabled_checkbox = header_box->AddChild<UI::CheckBox>();
+                    enabled_checkbox = header_box->AddChild<UI::CheckBox>();
                     enabled_checkbox->SetSwitchAppearance(true);
                     enabled_checkbox->SetChecked(info._is_enabled(SceneMgr::Get().ActiveScene()->GetRegister(), entity));
                     enabled_checkbox->GetSlotAs<UI::LinearSlot>()
                         .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
                         .Size({30.0f, UI::CollapsibleView::s_header_height});
-                    enabled_checkbox->_on_click += [&info, entity](bool checked)
-                    {
-                        auto *scene = SceneMgr::Get().ActiveScene();
-                        if (scene == nullptr)
-                            return;
-                        info._set_enabled(scene->GetRegister(), entity, checked);
-                        scene->MarkEdited();
-                    };
+                    // Camera binds its header switch through the same InspectorField as multi-selection.
+                    if (info._component_type != ECS::CCamera::StaticComponentTypeId())
+                        enabled_checkbox->_on_click += [&info, entity](bool checked)
+                        {
+                            auto *scene = SceneMgr::Get().ActiveScene();
+                            if (scene == nullptr)
+                                return;
+                            info._set_enabled(scene->GetRegister(), entity, checked);
+                            scene->MarkEdited();
+                        };
                 }
             }
 
@@ -423,12 +425,14 @@ namespace Ailu
             if (scene == nullptr)
                 return;
 
-            entry._block = CreateComponentBlock(info, entity, _selected_entities.size() == 1 && info._allow_remove);
+            UI::CheckBox *enabled_checkbox = nullptr;
+            entry._block = CreateComponentBlock(info, entity, _selected_entities.size() == 1 && info._allow_remove, enabled_checkbox);
 
             entry._custom_editor = ComponentEditorRegistry::Get().CreateEditor(info, _selected_entities.size() > 1);
             if (entry._custom_editor != nullptr)
             {
                 auto context = BuildContext(info, entry._block);
+                context._enabled_checkbox = enabled_checkbox;
                 auto *tag_editor = dynamic_cast<TagComponentEditor *>(entry._custom_editor.get());
                 if (_selected_entities.size() == 1 && tag_editor != nullptr)
                 {

@@ -239,9 +239,11 @@ namespace Ailu
         inline static const u32 kMaxJobPoolSize = 4096u;
 
     public:
+        // Standalone hosts explicitly start and stop the process service. Get only borrows it.
         static void Init(u32 thread_count = std::thread::hardware_concurrency());
         static void Shutdown();
         static JobSystem &Get();
+        // A directly constructed worker pool is local to its owner.
         explicit JobSystem(u32 thread_count = std::thread::hardware_concurrency());
         ~JobSystem();
         [[nodiscard]] Job *CreateJob(const String &name, JobFunction func);
@@ -339,6 +341,9 @@ namespace Ailu
         }
 
     private:
+        friend class EngineRuntime;
+        static Scope<JobSystem> AcquireForRuntime(u32 thread_count);
+        void StopWorkers();
         bool WorkOnce(WaitStats *stats = nullptr);
         void WorkerThread(size_t index);
         bool TrySteal(Job *&job, size_t current_index);
@@ -360,7 +365,6 @@ namespace Ailu
         std::mutex _all_job_mutex;
         std::condition_variable _all_job_cv;
         std::set<u32> _temp_jobs;
-        inline static JobSystem *s_instance = nullptr;
     };
 };// namespace Ailu
 #endif//AILU_JOBSYSTEM_H

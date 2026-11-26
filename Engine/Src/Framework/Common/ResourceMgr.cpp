@@ -624,7 +624,10 @@ namespace Ailu
 		{
 			TimeMgr runtime_manifest_timer;
 			runtime_manifest_timer.MarkLocal();
-			LoadRuntimeManifest(s_runtime_manifest_path);
+			if (config._runtime_manifest != nullptr)
+				RegisterRuntimeManifest(*config._runtime_manifest, config._runtime_manifest_data_root);
+			else
+				LoadRuntimeManifest(s_runtime_manifest_path);
 			LOG_INFO("[StartupTiming] ResourceMgr stage=runtime_manifest ms={}",
 					 runtime_manifest_timer.GetElapsedSinceLastLocalMark());
 		}
@@ -2189,17 +2192,6 @@ namespace Ailu
         return asset == _asset_db.end() ? nullptr : asset->second.get();
     }
 
-	Vector<Asset *> ResourceMgr::GetAssets(const ISearchFilter &filter) const
-	{
-		Vector<Asset *> assets;
-		for (auto &[guid, asset]: _asset_db)
-		{
-			if (filter.Filter(asset.get()))
-				assets.emplace_back(asset.get());
-		}
-		return assets;
-	}
-
     bool ResourceMgr::RenameAsset(Asset *asset, const String &new_name)
     {
         if (asset == nullptr)
@@ -2330,14 +2322,19 @@ namespace Ailu
 		}
 		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_parse ms={}",
 				 manifest_load_timer.GetElapsedSinceLastLocalMark());
+		RegisterRuntimeManifest(manifest, manifest_path.parent_path());
+	}
+
+	void ResourceMgr::RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root)
+	{
 		TimeMgr manifest_setup_timer;
 		manifest_setup_timer.MarkLocal();
         if (!manifest._pso_recipe_warning.empty())
             LOG_WARNING("Optional packaged PSO Recipe ignored: {}", manifest._pso_recipe_warning);
         if (!_cpu_only && manifest._has_pso_recipe)
             Render::GraphicsPipelineStateMgr::Get().LoadPackageRecipes(
-                Build::PackageManifestReader::ResolveDataPath(manifest_path.parent_path(), manifest._pso_recipe._file._path));
-		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, manifest_path.parent_path());
+                Build::PackageManifestReader::ResolveDataPath(data_root, manifest._pso_recipe._file._path));
+		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, data_root);
 		LOG_INFO("[StartupTiming] ResourceMgr stage=manifest_setup ms={}",
 				 manifest_setup_timer.GetElapsedSinceLastLocalMark());
 		TimeMgr manifest_records_timer;
@@ -2359,7 +2356,7 @@ namespace Ailu
 				{
 					RuntimeCookedPayload payload;
 					payload._path = Build::PackageManifestReader::ResolveDataPath(
-					    manifest_path.parent_path(), cooked_file->_path);
+					    data_root, cooked_file->_path);
 					payload._artifact_key = record._artifact_key;
 					payload._type = record._format == "cooked-texture-v1"
 					    ? EAssetArtifactType::kTexture

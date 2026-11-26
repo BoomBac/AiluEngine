@@ -75,22 +75,53 @@ namespace Ailu
             AL_DELETE(item);
         }
     }
-    JobSystem* g_pJobSystem = nullptr;
+    namespace
+    {
+        std::mutex s_job_lifecycle_mutex;
+        std::atomic<JobSystem *> s_active_jobs{nullptr};
+        Scope<JobSystem> s_standalone_jobs;
+
+        // Called under the lifecycle mutex. Publish only after every queue and worker is ready.
+        Scope<JobSystem> CreateGlobalJobSystem(u32 thread_count)
+        {
+            auto jobs = MakeScope<JobSystem>(thread_count);
+            s_active_jobs.store(jobs.get(), std::memory_order_release);
+            return jobs;
+        }
+    }
+
     void JobSystem::Init(u32 thread_count)
     {
-        if (s_instance == nullptr)
-            AL_NEW_TAG(EMemoryTag::kJobSystem, JobSystem, thread_count);
+        std::lock_guard lock(s_job_lifecycle_mutex);
+        if (!s_active_jobs.load(std::memory_order_acquire))
+            s_standalone_jobs = CreateGlobalJobSystem(thread_count);
     }
+
+    Scope<JobSystem> JobSystem::AcquireForRuntime(u32 thread_count)
+    {
+        std::lock_guard lock(s_job_lifecycle_mutex);
+        if (s_standalone_jobs)
+            return std::move(s_standalone_jobs);
+        if (s_active_jobs.load(std::memory_order_acquire))
+            return nullptr;
+        return CreateGlobalJobSystem(thread_count);
+    }
+
     void JobSystem::Shutdown()
     {
-        if (s_instance != nullptr)
-            AL_DELETE(s_instance);
+        Scope<JobSystem> jobs;
+        {
+            std::lock_guard lock(s_job_lifecycle_mutex);
+            jobs = std::move(s_standalone_jobs);
+        }
+        // Drain outside the lifecycle lock. Queued jobs may still consult the active service.
     }
+
     JobSystem& JobSystem::Get()
     {
-        if (s_instance == nullptr)
-            Init(6);
-        return *s_instance;
+        if (auto *jobs = s_active_jobs.load(std::memory_order_acquire))
+            return *jobs;
+        throw std::logic_error("JobSystem::Get requires an initialized EngineRuntime or JobSystem::Init");
     }
 
     Job *JobSystem::JobPool::Fetch()
@@ -131,36 +162,49 @@ namespace Ailu
 
     JobSystem::JobSystem(u32 thread_count): _stop(false)
     {
-        s_instance = this;
-        g_pJobSystem = this;
         if (thread_count == 0u)
             thread_count = 1u;
+        _queues.reserve(thread_count);
+        _threads.reserve(thread_count);
         for (u32 i = 0; i < thread_count; ++i)
-        {
             _queues.emplace_back(std::make_unique<LockFreeJobQueue>(1024));
-            _threads.emplace_back([this, i]()
-                                { WorkerThread(i); });
-        }
         for (u32 i = 0u; i < kMaxJobPoolSize; i++)
             _job_fence[i] = 0u;
         _pool = AL_NEW_TAG(EMemoryTag::kJobSystem, JobPool, 64);
+        try
+        {
+            for (u32 i = 0; i < thread_count; ++i)
+                _threads.emplace_back([this, i]() { WorkerThread(i); });
+        }
+        catch (...)
+        {
+            StopWorkers();
+            AL_DELETE(_pool);
+            throw;
+        }
     }
 
     JobSystem::~JobSystem()
     {
         Wait();
-        _stop = true;
+        StopWorkers();
+        auto *active = this;
+        s_active_jobs.compare_exchange_strong(active, nullptr, std::memory_order_acq_rel);
+        AL_DELETE(_pool);
+    }
+
+    void JobSystem::StopWorkers()
+    {
+        {
+            std::lock_guard lock(_mutex);
+            _stop = true;
+        }
         _cv.notify_all();
         for (auto &thread: _threads)
         {
             if (thread.joinable())
                 thread.join();
         }
-        AL_DELETE(_pool);
-        if (s_instance == this)
-            s_instance = nullptr;
-        if (g_pJobSystem == this)
-            g_pJobSystem = nullptr;
     }
 
     WaitHandle JobSystem::Dispatch(Job *job)
@@ -192,7 +236,11 @@ namespace Ailu
                 return WaitHandle(fu);
             }
         }
-        _cv.notify_one();
+        {
+            // A worker tests all queues under this mutex before sleeping. Pair the wake with that test.
+            std::lock_guard lock(_mutex);
+            _cv.notify_one();
+        }
         //LOG_INFO("Notify job {}-{}", job->Index(), job->Name());
         return WaitHandle(fu);
     }

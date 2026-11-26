@@ -2,9 +2,14 @@
 
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
 
 #include <Ext/rapidjson/inc/filereadstream.h>
 #include <Ext/rapidjson/inc/reader.h>
+#include <limits>
+#include <limits>
 
 namespace Ailu
 {
@@ -127,6 +132,70 @@ namespace Ailu
             bool _in_dependency = false;
             bool _finished = false;
         };
+    }
+
+    void SceneCameraComponentDocument::ApplyTo(ECS::CCamera &component) const
+    {
+        auto &camera = component._camera;
+        if (!_type.empty())
+            camera.Type(Render::CameraTypeFromString(_type));
+        camera.Aspect(_aspect);
+        camera.Far(_far_clip);
+        camera.Near(_near_clip);
+        camera.FovH(_fov_h);
+        camera.PhysicalSettings(_physical_camera_settings);
+        camera.Size(_size);
+        camera.SetLocalViewAxes(_local_forward, _local_up);
+        camera.ProjectionOffset(_projection_offset);
+        camera.ReverseProjectionX(_reverse_projection_x);
+        camera.LockAspect(_lock_aspect);
+        camera.RenderScale(_render_scale);
+        camera.UpsamplingFilter(static_cast<Render::EUpsamplingFilter>(_upsampling_filter));
+        camera.SetAutoTextureMipBiasEnabled(_auto_texture_mip_bias);
+        camera.MarkDirty();
+        camera.RecalculateMatrix(true);
+    }
+
+    void ScenePostprocessVolumeComponentDocument::ApplyTo(ECS::PostprocessVolumeComponent &component) const
+    {
+        component._is_global = _is_global;
+        component._priority = _priority;
+        component._blend_weight = _blend_weight;
+        component._blend_distance = _blend_distance;
+        component._settings = _settings;
+    }
+
+    void SceneSkeletonMeshComponentDocument::ApplyTo(ECS::CSkeletonMesh &component, ResourceMgr *resources) const
+    {
+        component._mesh_guid = _mesh_guid.empty() ? Guid::EmptyGuid() : Guid(_mesh_guid);
+        component._p_mesh.reset();
+        if (resources && !component._mesh_guid.IsEmpty())
+        {
+            resources->Load<Render::SkeletonMesh>(component._mesh_guid);
+            component._p_mesh = resources->GetRef<Render::SkeletonMesh>(component._mesh_guid);
+        }
+        component._transformed_aabbs.resize(component._p_mesh ? component._p_mesh->SubmeshCount() + 1u : 0u);
+        component._material_guids.clear();
+        component._material_guids.reserve(_material_guids.size());
+        component._p_mats.clear();
+        component._p_mats.reserve(_material_guids.size());
+        for (size_t slot = 0; slot < _material_guids.size(); ++slot)
+        {
+            const String &value = _material_guids[slot];
+            const Guid guid = value.empty() ? Guid::EmptyGuid() : Guid(value);
+            component._material_guids.emplace_back(guid);
+            Ref<Render::Material> material;
+            if (resources && !guid.IsEmpty())
+            {
+                resources->Load<Render::Material>(guid);
+                material = resources->GetRef<Render::Material>(guid);
+            }
+            if (!material && component._p_mesh && slot <= std::numeric_limits<u16>::max())
+                material = resources->GetEmbeddedMaterial(component._p_mesh.get(), static_cast<u16>(slot));
+            if (!material && resources)
+                LOG_WARNING("Load material slot {} failed for mesh {}", slot, component._p_mesh ? component._p_mesh->Name() : String("null"));
+            component._p_mats.emplace_back(std::move(material));
+        }
     }
 
     bool LoadAssetDocumentHeader(const WString &sys_path, AssetDocumentHeader &header)

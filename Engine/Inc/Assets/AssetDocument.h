@@ -898,7 +898,7 @@ namespace Ailu
     struct AILU_API SceneCameraComponentDocument
     {
         GENERATED_BODY()
-
+        void ApplyTo(ECS::CCamera &component) const;
         APROPERTY()
         String _type;
         APROPERTY()
@@ -1158,7 +1158,7 @@ namespace Ailu
     struct AILU_API SceneSkeletonMeshComponentDocument
     {
         GENERATED_BODY()
-
+        void ApplyTo(ECS::CSkeletonMesh &component, ResourceMgr *resources) const;
         APROPERTY()
         String _mesh_guid;
         APROPERTY()
@@ -1222,7 +1222,7 @@ namespace Ailu
     struct AILU_API ScenePostprocessVolumeComponentDocument
     {
         GENERATED_BODY()
-
+        void ApplyTo(ECS::PostprocessVolumeComponent &component) const;
         APROPERTY()
         bool _is_global = true;
         APROPERTY()

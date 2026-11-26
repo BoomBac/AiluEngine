@@ -2,6 +2,7 @@
 #include "Scene/EntitySerializer.h"
 #include "Assets/AssetDocument.h"
 #include "Inspector/ComponentEditors/TransformComponentEditor.h"
+#include "Inspector/ComponentEditors/CameraComponentEditor.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/MultiComponentEditor.h"
@@ -27,6 +28,29 @@ static bool Failure(u32 line)
     std::cout << "FAIL assertion at InspectorMultiEditSmoke.cpp:" << line << '\n';
     return false;
 }
+
+template<typename TControl>
+static TControl *FindCameraControl(UI::UIElement &element, StringView key, bool inside_field = false)
+{
+    const bool matches = inside_field || element.Name() == key;
+    if (matches)
+        if (auto *control = dynamic_cast<TControl *>(&element))
+            return control;
+    for (const auto &child : element.GetChildren())
+        if (auto *control = FindCameraControl<TControl>(*child, key, matches))
+            return control;
+    return nullptr;
+}
+
+struct CommandManagerScope
+{
+    explicit CommandManagerScope(CommandManager *manager) : _previous(g_pCommandMgr)
+    {
+        g_pCommandMgr = manager;
+    }
+    ~CommandManagerScope() { g_pCommandMgr = _previous; }
+    CommandManager *_previous;
+};
 
 static bool CheckPropertyPanel()
 {
@@ -636,6 +660,150 @@ static bool CheckGenericPanel()
     return passed;
 }
 
+static bool CheckCameraInspectorUndo()
+{
+    ResourceMgr resource_manager;
+    auto scene = MakeRef<InspectorScene>("CameraInspectorUndo", false);
+    const auto first = scene->AddObject("First Camera");
+    const auto second = scene->AddObject("Second Camera");
+    auto &registry = scene->GetRegister();
+    registry.AddComponent<ECS::CCamera>(first);
+    registry.AddComponent<ECS::CCamera>(second);
+    auto *first_camera = registry.GetComponent<ECS::CCamera>(first);
+    auto *second_camera = registry.GetComponent<ECS::CCamera>(second);
+    first_camera->_camera.Near(0.1f);
+    second_camera->_camera.Near(0.2f);
+    first_camera->_camera.Aspect(1.2f);
+    second_camera->_camera.Aspect(1.8f);
+    first_camera->_camera.Type(Render::ECameraType::kPerspective);
+    second_camera->_camera.Type(Render::ECameraType::kPerspective);
+
+    const auto *info = ComponentEditorRegistry::Get().Find(ECS::CCamera::StaticComponentTypeId());
+    if (info == nullptr) return Failure(__LINE__);
+    CommandManager manager;
+    CommandManagerScope command_manager_scope(&manager);
+    bool passed = true;
+
+    UI::VerticalBox single_panel;
+    UI::CheckBox single_enabled;
+    ComponentEditorContext single_context;
+    single_context._scene = scene.get();
+    single_context._entity = first;
+    single_context._entities = {first};
+    single_context._component_info = info;
+    single_context._content = &single_panel;
+    single_context._enabled_checkbox = &single_enabled;
+    single_context._is_current = [] { return true; };
+    single_enabled.SetChecked(true, false);
+    UI::InputBlock *single_vertical_fov = nullptr;
+    bool single_has_orthographic_size = false;
+    {
+        CameraComponentEditor editor;
+        editor.Build(single_context);
+        auto *near_input = FindCameraControl<UI::InputBlock>(single_panel, "near");
+        auto *aspect_input = FindCameraControl<UI::InputBlock>(single_panel, "aspect");
+        auto *type_dropdown = FindCameraControl<UI::Dropdown>(single_panel, "type");
+        single_vertical_fov = FindCameraControl<UI::InputBlock>(single_panel, "fov");
+        single_has_orthographic_size =
+            FindCameraControl<UI::InputBlock>(single_panel, "size") != nullptr;
+        if (near_input == nullptr || aspect_input == nullptr || single_vertical_fov == nullptr ||
+            single_has_orthographic_size || type_dropdown == nullptr)
+            passed = false;
+        else
+        {
+            near_input->SetContent("0.3");
+            near_input->SetContent("0.35");
+            aspect_input->SetContent("1.6");
+            single_vertical_fov->SetContent("72");
+            passed &= std::abs(first_camera->_camera.Near() - 0.35f) < 0.0001f &&
+                std::abs(first_camera->_camera.Aspect() - 1.6f) < 0.0001f &&
+                std::abs(first_camera->_camera.VerticalFov() - 72.0f) < 0.0001f &&
+                manager.UndoViews().size() == 2u; // FOV is still being previewed until Undo finishes the edit.
+            manager.Undo();
+            passed &= std::abs(first_camera->_camera.VerticalFov() - 60.0f) < 0.0001f;
+            manager.Undo();
+            passed &= std::abs(first_camera->_camera.Aspect() - 1.2f) < 0.0001f &&
+                std::abs(first_camera->_camera.Near() - 0.35f) < 0.0001f;
+            manager.Undo();
+            passed &= std::abs(first_camera->_camera.Near() - 0.1f) < 0.0001f;
+            manager.Redo();
+            passed &= std::abs(first_camera->_camera.Near() - 0.35f) < 0.0001f;
+            manager.Redo();
+            passed &= std::abs(first_camera->_camera.Aspect() - 1.6f) < 0.0001f;
+            manager.Redo();
+            passed &= std::abs(first_camera->_camera.VerticalFov() - 72.0f) < 0.0001f;
+            type_dropdown->SetSelectedIndex(static_cast<i32>(Render::ECameraType::kOrthographic));
+            passed &= first_camera->_camera.Type() == Render::ECameraType::kOrthographic;
+            manager.Undo();
+            passed &= first_camera->_camera.Type() == Render::ECameraType::kPerspective;
+            manager.Redo();
+            passed &= first_camera->_camera.Type() == Render::ECameraType::kOrthographic;
+            single_enabled.SetChecked(false);
+            passed &= !registry.IsComponentEnabled<ECS::CCamera>(first);
+            manager.Undo();
+            passed &= registry.IsComponentEnabled<ECS::CCamera>(first);
+            manager.Redo();
+            passed &= !registry.IsComponentEnabled<ECS::CCamera>(first);
+        }
+    }
+    if (!passed) return Failure(__LINE__);
+    {
+        UI::VerticalBox orthographic_panel;
+        single_context._content = &orthographic_panel;
+        CameraComponentEditor editor;
+        editor.Build(single_context);
+        const bool has_size = FindCameraControl<UI::InputBlock>(orthographic_panel, "size") != nullptr;
+        const bool has_vertical_fov =
+            FindCameraControl<UI::InputBlock>(orthographic_panel, "fov") != nullptr;
+        if (!has_size || has_vertical_fov) return Failure(__LINE__);
+    }
+
+    UI::VerticalBox multi_panel;
+    ComponentEditorContext multi_context;
+    multi_context._scene = scene.get();
+    multi_context._entity = first;
+    multi_context._entities = {first, second};
+    multi_context._component_info = info;
+    multi_context._content = &multi_panel;
+    multi_context._is_current = [] { return true; };
+    {
+        MultiComponentEditor editor;
+        editor.Build(multi_context);
+        auto *near_input = FindCameraControl<UI::InputBlock>(multi_panel, "near");
+        auto *aspect_input = FindCameraControl<UI::InputBlock>(multi_panel, "aspect");
+        if (near_input == nullptr || aspect_input == nullptr)
+            passed = false;
+        else
+        {
+            passed &= near_input->GetContent() == "--" && aspect_input->GetContent() == "--";
+            near_input->SetContent("0.4");
+            near_input->SetContent("0.45");
+            aspect_input->SetContent("1.7");
+            editor.FinishEdit();
+            passed &= std::abs(first_camera->_camera.Near() - 0.45f) < 0.0001f &&
+                std::abs(second_camera->_camera.Near() - 0.45f) < 0.0001f &&
+                std::abs(first_camera->_camera.Aspect() - 1.7f) < 0.0001f &&
+                std::abs(second_camera->_camera.Aspect() - 1.7f) < 0.0001f;
+            manager.Undo();
+            passed &= std::abs(first_camera->_camera.Aspect() - 1.6f) < 0.0001f &&
+                std::abs(second_camera->_camera.Aspect() - 1.8f) < 0.0001f &&
+                std::abs(first_camera->_camera.Near() - 0.45f) < 0.0001f;
+            manager.Undo();
+            passed &= std::abs(first_camera->_camera.Near() - 0.35f) < 0.0001f &&
+                std::abs(second_camera->_camera.Near() - 0.2f) < 0.0001f;
+            manager.Redo();
+            manager.Redo();
+            passed &= std::abs(first_camera->_camera.Near() - 0.45f) < 0.0001f &&
+                std::abs(second_camera->_camera.Near() - 0.45f) < 0.0001f &&
+                std::abs(first_camera->_camera.Aspect() - 1.7f) < 0.0001f &&
+                std::abs(second_camera->_camera.Aspect() - 1.7f) < 0.0001f;
+        }
+    }
+    if (!passed) return Failure(__LINE__);
+    std::cout << "PASS camera_inspector: single and multi Camera fields preserve independent Undo/Redo values\n";
+    return true;
+}
+
 int main()
 {
     std::cout << std::unitbuf;
@@ -655,6 +823,7 @@ int main()
     run("coverage", CheckComponentCoverage);
     run("dynamic", CheckDynamicAndCoupledFields);
     run("generic_panel", CheckGenericPanel);
+    run("camera_inspector_undo", CheckCameraInspectorUndo);
     run("physics", CheckPhysicsConfiguration);
     std::cout << (passed ? "PASS" : "FAIL")
         << ": Inspector mixed-value UI, multi-edit, undo/redo, serialization and lifetime\n";

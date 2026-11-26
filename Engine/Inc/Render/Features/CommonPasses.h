@@ -125,6 +125,7 @@ namespace Ailu
             Ref<RenderTexture> _dummy_main_light_shadow_map;
             Ref<RenderTexture> _dummy_add_light_shadow_maps;
             Ref<RenderTexture> _dummy_point_light_shadow_map;
+            Ref<GPUBuffer> _dummy_surfel_buffer;
         };
 
         class SkyPass : public RenderPass
@@ -161,21 +162,6 @@ namespace Ailu
             Ref<Material> _wireframe_mat;
             std::unordered_map<String, Ref<Material>> _wireframe_mats;
             std::set<String> _wireframe_shaders;
-        };
-
-        class GUIPass : public RenderPass
-        {
-        public:
-            GUIPass();
-            ~GUIPass();
-            void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
-
-        private:
-            AssetRef<Shader> _ui_default_shader;
-            Ref<VertexBuffer> _vbuf;
-            Ref<IndexBuffer> _ibuf;
-            Ref<Material> _ui_default_mat;
-            Ref<ConstantBuffer> _obj_cb;
         };
 
         class MotionVectorPass : public RenderPass

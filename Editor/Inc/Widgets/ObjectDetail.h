@@ -46,7 +46,7 @@ namespace Ailu
             void Rebuild(ECS::Entity entity);
             void ClearComponentEntries();
             void BuildComponentEntry(const ComponentEditorInfo &info, ECS::Entity entity);
-            UI::CollapsibleView *CreateComponentBlock(const ComponentEditorInfo &info, ECS::Entity entity, bool allow_remove);
+            UI::CollapsibleView *CreateComponentBlock(const ComponentEditorInfo &info, ECS::Entity entity, bool allow_remove, UI::CheckBox *&enabled_checkbox);
             ComponentEditorContext BuildContext(const ComponentEditorInfo &info, UI::CollapsibleView *block);
             void ShowAddComponentPopup(UI::UIElement *anchor);
 

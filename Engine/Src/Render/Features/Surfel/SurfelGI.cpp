@@ -1,6 +1,7 @@
-#include "Render/Features/SurfelGI.h"
+#include "Render/Features/Surfel/SurfelGI.h"
 
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/Log.h"
 #include "Framework/Math/MatrixMath.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
@@ -13,7 +14,10 @@
 #include "Scene/Scene.h"
 
 #include <algorithm>
+#include <bit>
+#include <chrono>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 namespace Ailu::Render
@@ -33,7 +37,7 @@ namespace Ailu::Render
     }// namespace
 
     SurfelGIFeature::SurfelGIFeature()
-        : RenderFeature("SurfelGI"), _debug_pass(*this)
+        : RenderFeature("SurfelGI"), _prepare_pass(*this), _debug_pass(*this)
     {
         _debug_disk_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_debug_disk.alasset");
         _coverage_debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_coverage_debug.alasset");
@@ -59,6 +63,7 @@ namespace Ailu::Render
 
     void SurfelGIFeature::LoadDefaultDebugFixture(const Vector3f &anchor)
     {
+        ClearDebugFixture();
         const u32 current_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
         _debug_source.LoadDefaultFixture(anchor, current_frame);
         _debug_stats._fixture_point_count = _debug_source.PointCount();
@@ -68,9 +73,166 @@ namespace Ailu::Render
     void SurfelGIFeature::ClearDebugFixture()
     {
         _debug_source.Clear();
+        _static_scene.reset();
+        _static_surfels.clear();
+        _gpu_surfels.clear();
+        _surfel_buffer.reset();
+        _surfel_buffer_capacity = 0u;
+        _surfel_buffer_dirty = false;
+        const u64 build_serial = _static_stats._build_serial;
+        _static_stats = {};
+        _static_stats._build_serial = build_serial;
         _debug_stats._fixture_point_count = 0u;
         _debug_stats._fixture_buffer_bytes = 0u;
         _debug_stats._rendered_disk_count = 0u;
+    }
+
+    void SurfelGIFeature::SynchronizeStaticScene(const SceneManagement::Scene &scene)
+    {
+        if (!_static_stats._has_result)
+            return;
+        const auto owner = _static_scene.lock();
+        const auto current = scene.LifetimeReference().lock();
+        if (!owner || owner != current || owner->_scene != &scene)
+        {
+            ClearDebugFixture();
+            _static_stats._message = "Scene changed; rebuild";
+        }
+    }
+
+    bool SurfelGIFeature::RebuildStatic(const SceneManagement::Scene &scene)
+    {
+        using Clock = std::chrono::steady_clock;
+        SynchronizeStaticScene(scene);
+        const auto start = Clock::now();
+        SurfelStaticBuildStats attempt;
+        attempt._build_serial = _static_stats._build_serial + 1u;
+        auto fail = [&](const String &message)
+        {
+            attempt._message = message;
+            attempt._has_result = _static_stats._has_result;
+            attempt._total_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            _static_stats = std::move(attempt);
+            LOG_WARNING("CPU Surfel build failed: {} (previous snapshot retained: {})", message, _static_stats._has_result);
+            return false;
+        };
+        try
+        {
+            const auto scene_reference = scene.LifetimeReference();
+            if (!std::isfinite(_static_config._sample_spacing) || _static_config._sample_spacing < 1e-6f ||
+                _static_config._max_candidate_count == 0u || _static_config._max_candidate_count > std::numeric_limits<u32>::max() ||
+                _static_config._max_surfel_count == 0u || _static_config._max_surfel_count > std::numeric_limits<u32>::max())
+                return fail("Invalid spacing or budget");
+
+            auto geometry = ExtractStaticSurfelTriangles(scene);
+            attempt._scene = geometry._stats;
+            attempt._extraction_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            if (!geometry._success)
+                return fail(geometry._error);
+            if (geometry._triangles.empty())
+                return fail("No opaque static geometry");
+
+            SurfelCandidateConfig candidate_config;
+            candidate_config._sample_spacing = _static_config._sample_spacing;
+            candidate_config._max_candidate_count = _static_config._max_candidate_count;
+            const auto candidate_start = Clock::now();
+            auto candidates = GenerateSurfelCandidates(geometry._triangles, candidate_config);
+            attempt._candidates = candidates._stats;
+            attempt._candidate_ms = std::chrono::duration<double, std::milli>(Clock::now() - candidate_start).count();
+            if (!candidates.Succeeded())
+                return fail(SurfelCandidateBuildErrorToString(candidates._error));
+
+            auto placement_config = _static_config;
+            placement_config._max_surfel_count = std::min(placement_config._max_surfel_count, size_t(SurfelDebugSource::kMaxDebugSurfels));
+            auto placement = PlaceStaticSurfels(candidates._candidates, placement_config);
+            attempt._placement = std::move(placement._stats);
+            if (!placement.Succeeded())
+                return fail(SurfelPlacementErrorToString(placement._error));
+
+            Vector<SurfelDebugData> points;
+            points.reserve(placement._surfels.size());
+            Vector<Surfel> gpu_surfels;
+            gpu_surfels.reserve(placement._surfels.size());
+            for (const auto &surfel : placement._surfels)
+            {
+                SurfelDebugData point{};
+                point._position = surfel._position;
+                point._normal = surfel._normal;
+                point._radius = _static_debug_disk_radius; // Debug support only; never controls placement spacing.
+                points.push_back(point); // Zeroed lighting history belongs to this new stable index.
+                Surfel gpu_surfel{};
+                gpu_surfel._position = surfel._position;
+                gpu_surfel._spacing = placement_config._sample_spacing;
+                gpu_surfel._normal = surfel._normal;
+                gpu_surfel._surface_id = surfel._surface_id;
+                gpu_surfel._irradiance = Vector3f::kZero;
+                gpu_surfel._sample_count = 0u;
+                gpu_surfels.push_back(gpu_surfel);
+            }
+            attempt._message = "Ready (static snapshot)";
+            attempt._has_result = true;
+            attempt._last_build_succeeded = true;
+            attempt._total_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            // All CPU validation/allocation precedes replacement. SetPoints cannot clamp this capacity-checked result.
+            _debug_source.SetPoints(points);
+            _static_surfels = std::move(placement._surfels);
+            _gpu_surfels = std::move(gpu_surfels);
+            _surfel_buffer_dirty = true;
+            _static_scene = scene_reference;
+            _static_stats = std::move(attempt);
+            _debug_stats._fixture_point_count = _debug_source.PointCount();
+            LOG_INFO("CPU Surfel build: {} triangles, {} candidates, {} surfels, {} ms", _static_stats._scene._source_triangles,
+                     _static_stats._candidates._candidate_count, _debug_source.PointCount(), _static_stats._total_ms);
+            return true;
+        }
+        catch (const std::bad_alloc &)
+        {
+            return fail("CPU allocation failed");
+        }
+        catch (const std::exception &error)
+        {
+            LOG_WARNING("CPU Surfel exception: {}", error.what());
+            return fail("CPU build exception");
+        }
+    }
+
+    bool SurfelGIFeature::SetStaticDebugDiskRadius(f32 radius)
+    {
+        if (!std::isfinite(radius) || radius <= 0.0f)
+            return false;
+        _static_debug_disk_radius = radius;
+        if (_static_stats._has_result)
+            _debug_source.SetDiskRadius(radius);
+        return true;
+    }
+
+    u64 SurfelGIFeature::StaticGeometryChecksum() const
+    {
+        if (!_static_stats._has_result)
+            return 0u;
+        u64 hash = 14695981039346656037ull;
+        auto append = [&hash](u32 value)
+        {
+            for (u32 byte = 0u; byte < 4u; ++byte)
+            {
+                hash ^= (value >> (byte * 8u)) & 255u;
+                hash *= 1099511628211ull;
+            }
+        };
+        append(_debug_source.PointCount());
+        u32 index = 0u;
+        for (const auto &point : _debug_source.Points())
+        {
+            append(index++);
+            for (const f32 value : {point._position.x, point._position.y, point._position.z, point._normal.x, point._normal.y, point._normal.z})
+                append(std::bit_cast<u32>(value));
+        }
+        for (const auto &surfel : _static_surfels)
+        {
+            append(surfel._surface_id);
+            append(surfel._source_triangle);
+        }
+        return hash;
     }
 
     void SurfelGIFeature::SyncSceneSettings(const SceneManagement::Scene &scene)
@@ -119,12 +281,69 @@ namespace Ailu::Render
         if (!IsActive() || rendering_data._scene_data._scene == nullptr || rendering_data._view._camera == nullptr)
             return;
 
+        SynchronizeStaticScene(*rendering_data._scene_data._scene);
         SyncSceneSettings(*rendering_data._scene_data._scene);
         if (!_has_active_component)
             return;
 
+        renderer.EnqueuePass(&_prepare_pass);
         if (_settings._debug_draw_surfels || _settings._debug_coverage || _settings._debug_draw_tile_grid)
             renderer.EnqueuePass(&_debug_pass);
+    }
+
+    bool SurfelGIFeature::UploadSurfelsIfDirty()
+    {
+        if (_gpu_surfels.empty())
+            return false;
+        const u32 count = static_cast<u32>(_gpu_surfels.size());
+        if (_surfel_buffer == nullptr || _surfel_buffer_capacity < count)
+        {
+            BufferDesc desc;
+            desc._target = EGPUBufferTarget::kStructured;
+            desc._element_size = sizeof(Surfel);
+            desc._element_num = count;
+            desc._size = count * desc._element_size;
+            desc._is_readable = false;
+            desc._is_random_write = true;
+            desc._is_create_srv = true;
+            desc._is_create_uav = true; // Future lighting writers must declare their UAV access in RenderGraph.
+            auto buffer = GPUBuffer::Create(desc, "SurfelGI_Surfels");
+            if (buffer == nullptr)
+                return false;
+            _surfel_buffer = std::move(buffer);
+            _surfel_buffer_capacity = count;
+            _surfel_buffer_dirty = true;
+        }
+        if (_surfel_buffer_dirty)
+        {
+            Vector<Surfel> upload(_surfel_buffer_capacity);
+            std::copy(_gpu_surfels.begin(), _gpu_surfels.end(), upload.begin());
+            _surfel_buffer->SetPersistentData(reinterpret_cast<const u8 *>(upload.data()), static_cast<u32>(upload.size() * sizeof(Surfel)));
+            _surfel_buffer_dirty = false;
+        }
+        return _surfel_buffer->IsReady();
+    }
+
+    void SurfelGIFeature::PrepareDeferredLighting(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
+    {
+        auto &lighting = rendering_data._rg_handles._surfel_lighting;
+        lighting = {};
+        if (!_static_stats._has_result || !UploadSurfelsIfDirty())
+            return;
+        lighting._buffer = _surfel_buffer;
+        lighting._buffer_handle = graph.Import(_surfel_buffer.get());
+        lighting._surfel_count = static_cast<u32>(_gpu_surfels.size());
+    }
+
+    SurfelPreparePass::SurfelPreparePass(SurfelGIFeature &feature)
+        : RenderPass("Surfel Prepare"), _feature(&feature)
+    {
+        _event = ERenderPassEvent::kBeforeDeferedLighting;
+    }
+
+    void SurfelPreparePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
+    {
+        _feature->PrepareDeferredLighting(graph, rendering_data);
     }
 
     SurfelDebugPass::SurfelDebugPass(SurfelGIFeature &feature)

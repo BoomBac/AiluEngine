@@ -145,7 +145,6 @@ namespace Ailu
             void ApplyShadowSetToCameraData(CBufferPerCameraData &camera_data, const ShadowSet *shadow_set);
             void PrepareShadowSet(const Camera &camera, const Scene &scene, const RenderRequest &request, ShadowSet &shadow_set);
             void Cull(const SceneRenderData &scene_data, const ViewCullInput &input, CullResult &output);
-            static void StableSort(Vector<RenderPass *> list);
 
         private:
             GraphicsContext *_p_context = nullptr;
@@ -187,7 +186,6 @@ namespace Ailu
             Scope<CopyColorPass> _copycolor_pass;
             Scope<PostprocessStack> _postprocess_stack;
             Scope<GizmoPass> _gizmo_pass;
-            Scope<GUIPass> _gui_pass;
             Scope<WireFramePass> _wireframe_pass;
             Scope<HZBPass> _hzb_pass;
             Scope<DepthOnlyPass> _depth_only_pass;

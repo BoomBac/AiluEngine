@@ -37,6 +37,7 @@ namespace Ailu::Render
         void SetPoints(std::span<const SurfelDebugData> points);
         void LoadDefaultFixture(const Vector3f &anchor = Vector3f::kZero, u32 base_frame = 0u);
         void Clear();
+        void SetDiskRadius(f32 radius);
 
         u32 PointCount() const { return static_cast<u32>(_points.size()); }
         u32 Capacity() const { return _buffer_capacity; }

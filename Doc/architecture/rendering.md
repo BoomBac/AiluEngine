@@ -402,12 +402,29 @@ Froxel XY dimensions are derived from the current renderer viewport using the fe
 Z slicing uses the runtime depth of the froxel textures. A viewport or quality layout change recreates the light,
 accumulation, and per-camera history textures, which resets temporal history.
 
-### Surfel GI Debug Host & Surface Identity
+### Surfel GI CPU Buffers, Debug Host & Surface Identity
 
-The legacy Surfel GI placement, spatial grid, ray-traced lighting, two-bounce, visibility bounds, and deferred gather algorithms have been removed.
-`SurfelGIFeature` remains registered in `Renderer` solely as a Debug host and future extension point; `DeferredLightingPass` evaluates `DDGI -> Static Diffuse Probe -> Environment IBL` directly and never reads Surfel irradiance or Debug fixture data.
+The legacy GPU Surfel GI placement, spatial grid, ray-traced lighting, two-bounce, visibility bounds, and deferred gather algorithms have been removed.
+`SurfelGIFeature` provides CPU static placement, a runtime structured buffer and independent Debug visualization. `DeferredLightingPass` binds the runtime
+Surfel SRV/count and exposes `SampleSurfelIrradiance`; this hook currently returns false, preserving `DDGI -> Static Diffuse Probe -> Environment IBL`.
 
 - `SurfelDebugSource` stores at most 4,096 CPU-authored `SurfelDebugData` (64-byte) records and allocates GPU buffers (`SurfelGI_DebugFixturePoints` / 1-element `SurfelGI_DebugDummyPoint`) only on demand when debug visualization is active.
+- `Engine/{Inc,Src}/Render/Features/Surfel/` owns the Debug host and CPU static reference placement. The component Inspector explicitly rebuilds
+  a snapshot after joining pending render recording; scene extraction, longest-edge candidate subdivision and seeded spatial rejection never run per frame.
+  Extraction reads retained Mesh CPU vertices/indices from enabled opaque StaticMeshComponent instances, excluding dynamic/kinematic rigid bodies,
+  missing/transparent/alpha-test materials and skeletal geometry. GUID-sorted instance/submesh groups, world-edge geometric normals and bounded CPU
+  candidate/work/final counts define the reference result. A failed rebuild preserves the previous valid snapshot; it never commits truncated points.
+- The host owns the accepted CPU metadata and a weak Scene lifetime identity, without retaining Mesh pointers. A camera view of a different/expired Scene
+  invalidates the snapshot. Placement spacing/seed/budgets are session settings; geometry changes require an explicit rebuild. Debug disk radius only
+  changes visualization data. The checksum hashes stable index/position/normal and CPU surface/source metadata field by field, excluding disk radius.
+  Debug upload reuses SetPersistentData and the existing RenderGraph SRV imports; the Debug buffer has no UAV or GPU placement writer. New indices start
+  with zero lighting history. The Debug buffer is not consumed by GI lighting or reconstruction.
+- Each successful CPU rebuild also creates a separate 48-byte `Surfel` snapshot (`ShaderFeatureInterop.h`): position, float spacing, normal, surface ID,
+  zero irradiance and zero sample count. `SurfelGIFeature` owns its SRV/UAV buffer and uploads only a dirty snapshot, independently of Debug draw flags.
+  A feature-owned prepare pass publishes buffer/ref/count into the per-view context before DeferredLighting, which declares the SRV read and binds
+  `_SurfelBuffer` (t25) / `_SurfelCount`. Disabled, empty or unsupported views use a persistent one-element zero SRV with count zero. Scene changes clear
+  the CPU snapshot and runtime buffer; failed rebuilds retain the previous valid snapshot. The 64-byte Debug buffer is never bound as runtime Surfel data.
+  Future lighting writers must declare UAV writes and publish the resulting RenderGraph version before deferred sampling; no GI algorithm is supplied.
 - `SurfelDebugPass` is enqueued only when an enabled `SurfelGIComponent` enables disk, coverage, or 16px tile-grid visualization, running `surfel_debug_coverage`, `surfel_debug_disk`, and `surfel_tile_grid` without DXR.
 - `SurfelGIComponent` and `SceneSurfelGIComponentDocument` preserve legacy serialized fields for `.almap` / prefab compatibility; legacy algorithm parameters have no runtime effect and are marked inactive in the Inspector.
 - `DeferredGeometryPass` still writes `_SurfacePrimitiveIdentity` (`R32_UINT`, primitive index + 1) alongside the GBuffer attachments.

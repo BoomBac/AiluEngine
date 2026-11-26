@@ -104,7 +104,10 @@ namespace Ailu
             stage_begin = now;
         };
         _launch_config_path = GetWorkingPath() + L"player.json";
-        if (!LoadLaunchConfig())
+        ApplicationInitContext init_ctx;
+        init_ctx._runtime_mode = EApplicationRuntimeMode::kPackagedPlayer;
+        Build::PackageManifest runtime_manifest;
+        if (!LoadLaunchConfig(init_ctx, runtime_manifest))
         {
             LogMgr::Shutdown();
             return 1;
@@ -117,8 +120,6 @@ namespace Ailu
         desc._gameview_width = _window_width;
         desc._gameview_height = _window_height;
 
-        ApplicationInitContext init_ctx;
-        init_ctx._runtime_mode = EApplicationRuntimeMode::kPackagedPlayer;
         init_ctx._runtime_project_root = PathUtils::NormalizeDirectoryPath(fs::path(_launch_config_path).parent_path().wstring());
         init_ctx._runtime_engine_root = _engine_root_path;
         init_ctx._runtime_asset_root = _project_root_path;
@@ -127,7 +128,6 @@ namespace Ailu
         if (PathUtils::NormalizeDirectoryPath(Application::GetAppCachePath()) == default_cache_path)
             Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
         init_ctx._runtime_startup_scene = ToWChar(_startup_scene_path);
-        init_ctx._runtime_manifest_path = _manifest_path;
 
         auto ret = Application::Initialize(desc, init_ctx);
         if (ret != 0)
@@ -191,7 +191,7 @@ namespace Ailu
         return false;
     }
 
-    bool PlayerApp::LoadLaunchConfig()
+    bool PlayerApp::LoadLaunchConfig(ApplicationInitContext &init_context, Build::PackageManifest &manifest)
     {
         String config_text;
         if (!FileManager::ReadFile(_launch_config_path, config_text))
@@ -262,18 +262,15 @@ namespace Ailu
                 LOG_ERROR("player manifest path must be package-relative without traversal");
                 return false;
             }
-            _manifest_path = PathUtils::FormatFilePath((config_dir / manifest_fs_path).wstring());
-            Build::PackageManifest manifest;
+            const WString manifest_path = PathUtils::FormatFilePath((config_dir / manifest_fs_path).wstring());
+            const WString data_root = (config_dir / L"Data").wstring();
             String manifest_error;
-            if (!Build::PackageManifestReader::Load(_manifest_path, (config_dir / L"Data").wstring(),
-                                                    manifest, manifest_error, true))
+            if (!Build::PackageManifestReader::Load(manifest_path, data_root, manifest, manifest_error, true))
             {
                 std::fprintf(stderr, "Player manifest validation failed: %s\n", manifest_error.c_str());
                 LOG_ERROR(L"Player manifest validation failed: {}", ToWChar(manifest_error));
                 return false;
             }
-            if (!manifest._pso_recipe_warning.empty())
-                LOG_WARNING("Optional packaged PSO Recipe ignored: {}", manifest._pso_recipe_warning);
             const auto startup = std::find_if(manifest._assets.begin(), manifest._assets.end(),
                                               [&manifest](const Build::PackageAssetRecord &asset)
             {
@@ -285,6 +282,9 @@ namespace Ailu
                 return false;
             }
             _startup_scene_path = ToChar(startup->_logical_path);
+            init_context._runtime_manifest_path = manifest_path;
+            init_context._runtime_manifest = &manifest;
+            init_context._runtime_manifest_data_root = data_root;
         }
         const WString engine_config_path = PathUtils::FormatFilePath((config_dir / L"EngineConfig.json").wstring());
         if (!FileManager::Exist(engine_config_path))

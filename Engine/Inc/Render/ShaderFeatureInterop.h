@@ -77,6 +77,16 @@ namespace Ailu::Render
         uint _padding;
     };
 
+    struct Surfel
+    {
+        float3 _position;
+        float _spacing;
+        float3 _normal;
+        uint _surface_id;
+        float3 _irradiance;
+        uint _sample_count;
+    };
+
 #ifdef __cplusplus
     static_assert(sizeof(PrimitiveGIData) == 144u);
     static_assert(offsetof(PrimitiveGIData, _sh) == 0u);
@@ -100,6 +110,12 @@ namespace Ailu::Render
     static_assert(sizeof(UnifiedLightBufferConfig) == 16u);
     static_assert(offsetof(UnifiedLightBufferConfig, _sampling_table_count) == 12u);
     static_assert(sizeof(UnifiedLightSamplingData) == 16u);
+    static_assert(sizeof(Surfel) == 48u);
+    static_assert(offsetof(Surfel, _spacing) == 12u);
+    static_assert(offsetof(Surfel, _normal) == 16u);
+    static_assert(offsetof(Surfel, _surface_id) == 28u);
+    static_assert(offsetof(Surfel, _irradiance) == 32u);
+    static_assert(offsetof(Surfel, _sample_count) == 44u);
 }
 #endif
 

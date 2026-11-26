@@ -12,6 +12,7 @@
 #include "Render/Material.h"
 #include "Render/RenderConstants.h"
 #include "Render/ShaderInterop.h"
+#include "Render/ShaderFeatureInterop.h"
 #include "Render/RenderQueue.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
@@ -859,12 +860,39 @@ namespace Ailu::Render
         shadow_desc._dimension = ETextureDimension::kCubeArray;
         _dummy_point_light_shadow_map = RenderTexture::Create(shadow_desc, "_DummyPointLightShadowMap");
 
+        BufferDesc surfel_desc;
+        surfel_desc._target = EGPUBufferTarget::kStructured;
+        surfel_desc._element_size = sizeof(Surfel);
+        surfel_desc._element_num = 1u;
+        surfel_desc._size = sizeof(Surfel);
+        surfel_desc._is_readable = false;
+        surfel_desc._is_random_write = false;
+        surfel_desc._is_create_srv = true;
+        surfel_desc._is_create_uav = false;
+        _dummy_surfel_buffer = GPUBuffer::CreateSync(surfel_desc, "_DummySurfelBuffer");
+        if (_dummy_surfel_buffer != nullptr)
+        {
+            const Surfel zero_surfel{};
+            _dummy_surfel_buffer->SetPersistentData(reinterpret_cast<const u8 *>(&zero_surfel), sizeof(zero_surfel));
+        }
+
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeDeferedLighting) + 25u);
     }
 
     void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
         const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr && rendering_data._view._shadow_set->_valid;
+        const auto &surfel_lighting = rendering_data._rg_handles._surfel_lighting;
+        Ref<GPUBuffer> surfel_buffer = surfel_lighting._buffer;
+        u32 surfel_count = surfel_lighting._surfel_count;
+        RDG::RGHandle surfel_buffer_handle = surfel_lighting._buffer_handle;
+        if (surfel_buffer == nullptr || !surfel_buffer_handle.IsValid() || surfel_count == 0u)
+        {
+            surfel_buffer = _dummy_surfel_buffer;
+            surfel_count = 0u;
+            surfel_buffer_handle = surfel_buffer != nullptr ? graph.Import(surfel_buffer.get()) : RDG::RGHandle{};
+        }
+
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
                           builder.Read(rendering_data._rg_handles._gbuffers[0]);
@@ -891,9 +919,11 @@ namespace Ailu::Render
                               builder.Read(rendering_data._rg_handles._ddgi_lighting._distance_atlas_handle);
                           if (rendering_data._rg_handles._ddgi_lighting._probe_data_handle.IsValid())
                               builder.Read(rendering_data._rg_handles._ddgi_lighting._probe_data_handle);
+                          if (surfel_buffer_handle.IsValid())
+                              builder.Read(surfel_buffer_handle, EResourceUsage::kReadSRV);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                       },
-                          [this](RDG::RenderGraph &graph,
+                          [this, surfel_buffer_handle, surfel_count](RDG::RenderGraph &graph,
                                  CommandBuffer *cmd,
                                  const RenderPassContext &data)
                       {
@@ -936,6 +966,10 @@ namespace Ailu::Render
                             GPUBuffer *ddgi_probe_data = data._rg_handles._ddgi_lighting._probe_data_handle.IsValid()
                                 ? graph.Resolve<GPUBuffer>(data._rg_handles._ddgi_lighting._probe_data_handle) : nullptr;
                             _p_lighting_material->SetBuffer("_DDGI_ProbeData", ddgi_probe_data);
+                            GPUBuffer *surfel_data = surfel_buffer_handle.IsValid()
+                                ? graph.Resolve<GPUBuffer>(surfel_buffer_handle) : _dummy_surfel_buffer.get();
+                            _p_lighting_material->SetBuffer("_SurfelBuffer", surfel_data);
+                            _p_lighting_material->SetInt("_SurfelCount", static_cast<i32>(surfel_count));
                             cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
                             cmd->SetRenderTarget(data._rg_handles._color_target);
                             cmd->DrawFullScreenQuad(_p_lighting_material.get());
@@ -1318,49 +1352,6 @@ namespace Ailu::Render
 
 #pragma endregion
     //-------------------------------------------------------------WireFramePass-------------------------------------------------------------
-
-#pragma region GUIPass
-    //-------------------------------------------------------------GUIPass------------------------------------------------------------------
-    GUIPass::GUIPass() : RenderPass("GUIPass")
-    {
-        _event = ERenderPassEvent::kAfterPostprocess;
-        const u16 vertex_count = 1000u;
-        _ui_default_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/default_ui.alasset");
-        _ui_default_mat = MakeRef<Material>(_ui_default_shader.get(), "DefaultUIMaterial");
-        _ui_default_mat->SetTexture("_MainTex", Texture::s_p_default_white);
-        _ui_default_mat->SetVector("_Color", Colors::kWhite);
-        Vector<VertexBufferLayoutDesc> desc_list;
-        desc_list.push_back({EVertexSemantic::kPosition, EShaderDateType::kFloat3, 0});
-        desc_list.push_back({EVertexSemantic::kTexcoord0, EShaderDateType::kFloat2, 1});
-        _obj_cb = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
-        _vbuf = VertexBuffer::Create(desc_list, "ui_vbuf");
-        _ibuf = IndexBuffer::Create(nullptr, vertex_count, "ui_ibuf", true);
-        f32 box_w = 180.f, box_h = 30.f;
-        Vector3f *vertices = AL_ALLOC_TAG(EMemoryTag::kTemporary, Vector3f, 4);
-        vertices[0] = {-box_w * 0.5f, box_h * 0.5f, 0.0f};
-        vertices[1] = {box_w * 0.5f, box_h * 0.5f, 0.0f};
-        vertices[2] = {-box_w * 0.5f, -box_h * 0.5f, 0.0f};
-        vertices[3] = {box_w * 0.5f, -box_h * 0.5f, 0.0f};
-        u32 *indices = AL_ALLOC_TAG(EMemoryTag::kTemporary, u32, 6);
-        indices[0] = 0; indices[1] = 1; indices[2] = 2; indices[3] = 1; indices[4] = 3; indices[5] = 2;
-        Vector2f *uv0 = AL_ALLOC_TAG(EMemoryTag::kTemporary, Vector2f, 4);
-        uv0[0] = {0.f, 0.f}; uv0[1] = {1.f, 0.f}; uv0[2] = {0.f, 1.f}; uv0[3] = {1.f, 1.f};
-        _vbuf->SetStream(nullptr, vertex_count * sizeof(Vector3f), 0, true);
-        _vbuf->SetStream(nullptr, vertex_count * sizeof(Vector2f), 1, true);
-        _ibuf->SetData((u8 *) indices, 6 * sizeof(u32));
-        AL_FREE(vertices);
-        AL_FREE(indices);
-        AL_FREE(uv0);
-    }
-    GUIPass::~GUIPass()
-    {
-    }
-    void Ailu::Render::GUIPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
-    {
-
-    }
-#pragma endregion
-    //-------------------------------------------------------------GUIPass------------------------------------------------------------------
 
 #pragma region MotionVectorPass
     MotionVectorPass::MotionVectorPass() : RenderPass("MotionVectorPass")

@@ -179,6 +179,9 @@ Shutdown
 
 这是新增长期 runtime subsystem 时优先考虑的 owner。
 
+Base initialization acquires the process JobSystem before starting graphics and resources. A pool explicitly started by a standalone host transfers to
+EngineRuntime at this point. Runtime keeps it available through resource/GPU teardown. See [threading.md](threading.md) for the standalone lifecycle.
+
 Physics3DRuntime initializes before SceneMgr, including CPU-only mode. BeginShutdown stops new physics submissions and Drain joins
 the synchronous SDK work. ShutdownScenes and SceneMgr destruction precede SDK teardown; the existing retired-scene render synchronization
 is retained. SceneMgr receives the owner explicitly; each Scene's Physics3DSystem builds its own World. Scene::Shutdown clears that

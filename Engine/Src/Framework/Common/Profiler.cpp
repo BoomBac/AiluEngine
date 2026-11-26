@@ -162,7 +162,7 @@ namespace Ailu
         profile_data._is_cpu_profile = true;
         profile_data._is_active = true;
         profile_data._last_used_frame = _cur_frame;
-        TimeMgr::Get().Mark();
+        TimeMgr::Mark();
         // TimeMgr local_cpu_timer.Mark();
         profile_data._is_start = true;
         profile_data._is_finished = false;
@@ -177,7 +177,7 @@ namespace Ailu
         ProfileData &profile_data = _cpu_profiles[idx];
         AL_ASSERT(profile_data._is_start != false);
         AL_ASSERT(profile_data._is_finished != true);
-        profile_data._time = TimeMgr::Get().GetElapsedSinceLastMark();
+        profile_data._time = TimeMgr::GetElapsedSinceLastMark();
         profile_data._is_start = false;
         profile_data._is_finished = true;
         profile_data._last_used_frame = _cur_frame;
@@ -381,8 +381,12 @@ namespace Ailu
         _tracy_zone->Name(name.c_str(), name.size());
 #endif
 #if AILU_ENABLE_ENGINE_PROFILER
-        idx = Profiler::Get().StartCPUProfile(name);
-        Profiler::Get().AddCPUProfilerHierarchy(true, idx);
+        // Standalone jobs may run before the application starts its clock.
+        if (TimeMgr::IsInitialized())
+        {
+            idx = Profiler::Get().StartCPUProfile(name);
+            Profiler::Get().AddCPUProfilerHierarchy(true, idx);
+        }
 #endif
     }
     CPUProfileBlock::~CPUProfileBlock()
@@ -392,8 +396,11 @@ namespace Ailu
         AL_ASSERT(_owner_thread_id == std::this_thread::get_id());
     #endif
 #if AILU_ENABLE_ENGINE_PROFILER
-        Profiler::Get().EndCPUProfile(idx);
-        Profiler::Get().AddCPUProfilerHierarchy(false, idx);
+        if (idx != kInvalidProfileIndex)
+        {
+            Profiler::Get().EndCPUProfile(idx);
+            Profiler::Get().AddCPUProfilerHierarchy(false, idx);
+        }
 #endif
 
     #if defined(TRACY_ENABLE)

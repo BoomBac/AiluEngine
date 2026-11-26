@@ -2012,23 +2012,7 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         {
             auto &component = reg.AddComponent<ECS::CCamera>(entity);
             reg.SetComponentEnabled<ECS::CCamera>(entity, !is_component_disabled(entity_doc, "CCamera"));
-            if (!entity_doc._camera_component._type.empty())
-                component._camera.Type(CameraTypeFromString(entity_doc._camera_component._type));
-            component._camera.Aspect(entity_doc._camera_component._aspect);
-            component._camera.Far(entity_doc._camera_component._far_clip);
-            component._camera.Near(entity_doc._camera_component._near_clip);
-            component._camera.FovH(entity_doc._camera_component._fov_h);
-            component._camera.PhysicalSettings(entity_doc._camera_component._physical_camera_settings);
-            component._camera.Size(entity_doc._camera_component._size);
-            component._camera.SetLocalViewAxes(entity_doc._camera_component._local_forward, entity_doc._camera_component._local_up);
-            component._camera.ProjectionOffset(entity_doc._camera_component._projection_offset);
-            component._camera.ReverseProjectionX(entity_doc._camera_component._reverse_projection_x);
-            component._camera.LockAspect(entity_doc._camera_component._lock_aspect);
-            component._camera.RenderScale(entity_doc._camera_component._render_scale);
-            component._camera.UpsamplingFilter(static_cast<Render::EUpsamplingFilter>(entity_doc._camera_component._upsampling_filter));
-            component._camera.SetAutoTextureMipBiasEnabled(entity_doc._camera_component._auto_texture_mip_bias);
-            component._camera.MarkDirty();
-            component._camera.RecalculateMatrix(true);
+            entity_doc._camera_component.ApplyTo(component);
         }
         if (entity_doc._has_local_fog_volume_component)
         {
@@ -2041,12 +2025,7 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
             auto &component = reg.AddComponent<ECS::PostprocessVolumeComponent>(entity);
             reg.SetComponentEnabled<ECS::PostprocessVolumeComponent>(
                 entity, !is_component_disabled(entity_doc, "PostprocessVolumeComponent"));
-            const auto &document = entity_doc._postprocess_volume_component;
-            component._is_global = document._is_global;
-            component._priority = document._priority;
-            component._blend_weight = document._blend_weight;
-            component._blend_distance = document._blend_distance;
-            component._settings = document._settings;
+            entity_doc._postprocess_volume_component.ApplyTo(component);
         }
         if (entity_doc._has_lightprobe_component)
         {
@@ -2172,23 +2151,8 @@ Scope<Asset> SceneAssetHandler::Load(const AssetLoadContext &context)
         if (entity_doc._has_skeleton_mesh_component)
         {
             auto &component = reg.AddComponent<ECS::CSkeletonMesh>(entity);
-            component._mesh_guid = entity_doc._skeleton_mesh_component._mesh_guid.empty()
-                ? Guid::EmptyGuid() : Guid(entity_doc._skeleton_mesh_component._mesh_guid);
-            component._material_guids.clear();
-            for (const String &guid : entity_doc._skeleton_mesh_component._material_guids)
-                component._material_guids.emplace_back(guid.empty() ? Guid::EmptyGuid() : Guid(guid));
+            entity_doc._skeleton_mesh_component.ApplyTo(component, context._resource_mgr);
             reg.SetComponentEnabled<ECS::CSkeletonMesh>(entity, !is_component_disabled(entity_doc, "CSkeletonMesh"));
-            if (!entity_doc._skeleton_mesh_component._mesh_guid.empty())
-            {
-                const Guid mesh_guid(entity_doc._skeleton_mesh_component._mesh_guid);
-                context._resource_mgr->Load<SkeletonMesh>(mesh_guid);
-                component._p_mesh = context._resource_mgr->GetRef<SkeletonMesh>(mesh_guid);
-                if (component._p_mesh != nullptr)
-                {
-                    component._transformed_aabbs.resize(component._p_mesh->SubmeshCount() + 1u);
-                }
-            }
-            loadMaterialRefs(entity_doc._skeleton_mesh_component._material_guids, component._p_mesh.get(), component._p_mats);
         }
         if (entity_doc._has_animator_component)
         {

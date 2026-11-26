@@ -188,12 +188,13 @@ namespace Ailu::Editor
         _editing_binding = -1;
     }
 
-    void MultiComponentEditor::Build(ComponentEditorContext &context)
+    bool MultiComponentEditor::BeginBindings(ComponentEditorContext &context)
     {
         FinishEdit();
         _context = context;
         if (context._scene == nullptr || context._content == nullptr)
-            return;
+            return false;
+        _lifetime = MakeRef<int>(0);
         const auto owner = std::dynamic_pointer_cast<InspectorScene>(context._scene->SharedFromThis());
         _scene = owner;
         _runtime_scene = owner == nullptr ? context._scene : nullptr;
@@ -215,12 +216,42 @@ namespace Ailu::Editor
                     UI::UIManager::Get()->ClearFocus(input);
             });
         }
+        return true;
+    }
+
+    void MultiComponentEditor::Build(ComponentEditorContext &context)
+    {
+        if (!BeginBindings(context))
+            return;
         for (auto &field : BuildComponentInspectorFields(context))
             if (ReadInspectorAggregate(field, *context._scene, _guids)._available)
                 BuildField(std::move(field), context._content);
         _schema_signature = InspectorSchemaSignature(context);
         if (_bindings.empty())
             context._content->AddChild<UI::Text>("This component has no editable properties");
+        Refresh(context);
+    }
+
+    void MultiComponentEditor::BindControls(ComponentEditorContext &context, std::initializer_list<FieldControl> controls)
+    {
+        if (!BeginBindings(context))
+            return;
+        for (auto &field : BuildComponentInspectorFields(context))
+        {
+            const auto it = std::find_if(controls.begin(), controls.end(), [&](const FieldControl &item) { return item._key == field._key; });
+            if (it == controls.end() || !it->_control)
+                continue;
+            it->_control->Name(field._key);
+            auto &binding = _bindings.emplace_back();
+            binding._field = std::move(field);
+            binding._input = dynamic_cast<UI::InputBlock *>(it->_control);
+            binding._dropdown = dynamic_cast<UI::Dropdown *>(it->_control);
+            binding._checkbox = dynamic_cast<UI::CheckBox *>(it->_control);
+            binding._format_number = it->_format_number;
+            if (binding._dropdown && !binding._field._choices.empty())
+                binding._dropdown->SetItems(binding._field._choices);
+            ConnectValueControl(static_cast<u32>(_bindings.size() - 1));
+        }
         Refresh(context);
     }
 
@@ -306,28 +337,15 @@ namespace Ailu::Editor
         }
         else if (binding._field._asset_type != nullptr)
         {
-            auto *dropdown = value_box->AddChild<UI::ObjectAssetDropdown>(binding._field._asset_type);
-            binding._dropdown = dropdown;
-            dropdown->_on_object_asset_selected += [write](Asset *, Object *, const Guid &guid) { write(guid, false); };
+            binding._dropdown = value_box->AddChild<UI::ObjectAssetDropdown>(binding._field._asset_type);
         }
         else if (!binding._field._choices.empty())
         {
             binding._dropdown = value_box->AddChild<UI::Dropdown>(binding._field._choices);
-            binding._dropdown->_on_selected_changed += [write, values = binding._field._choice_values,
-                strings = binding._field._choice_strings, count = binding._field._choices.size()](i32 choice)
-            {
-                if (choice < 0 || static_cast<u32>(choice) >= count)
-                    return;
-                if (!strings.empty())
-                    write(strings[choice], false);
-                else
-                    write(values.empty() ? static_cast<i64>(choice) : values[choice], false);
-            };
         }
         else if (std::holds_alternative<bool>(value))
         {
             binding._checkbox = value_box->AddChild<UI::CheckBox>();
-            binding._checkbox->_on_click += [write](bool checked) { write(checked, false); };
         }
         else if (std::holds_alternative<Vector4f>(value))
         {
@@ -363,15 +381,8 @@ namespace Ailu::Editor
                 binding._error->FontSize(10.f);
                 binding._error->SetVisibility(UI::EVisibility::kCollapsed);
             }
-            input->_on_content_changed += [this, weak = Weak<int>(_lifetime), index](String content)
-            {
-                if (!weak.expired()) ReadInput(index, content, false);
-            };
-            const auto finish = [this, weak = Weak<int>(_lifetime)] { if (!weak.expired()) FinishEdit(); };
-            input->_on_focus_lost += [finish] { finish(); };
-            input->OnMouseUp() += [input, finish](UI::UIEvent &) { if (!input->IsEditing()) finish(); };
-            input->OnKeyDown() += [finish](UI::UIEvent &event) { if (event._key_code == EKey::kRETURN) finish(); };
         }
+        ConnectValueControl(index);
         for (const auto &child : value_box->GetChildren())
             child->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin)
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
@@ -382,6 +393,48 @@ namespace Ailu::Editor
             ApplyEditorTextColor(binding._error, true);
             binding._error->FontSize(10.f);
             binding._error->SetVisibility(UI::EVisibility::kCollapsed);
+        }
+    }
+
+    void MultiComponentEditor::ConnectValueControl(u32 index)
+    {
+        auto &binding = _bindings[index];
+        const auto write = [this, weak = Weak<int>(_lifetime), index](const InspectorValue &value, bool continuous)
+        {
+            if (!weak.expired())
+                Write(index, value, continuous);
+        };
+        if (auto *input = binding._input)
+        {
+            input->_on_content_changed += [this, weak = Weak<int>(_lifetime), index](String content)
+            {
+                if (!weak.expired()) ReadInput(index, content, false);
+            };
+            const auto finish = [this, weak = Weak<int>(_lifetime)] { if (!weak.expired()) FinishEdit(); };
+            input->_on_focus_lost += [finish] { finish(); };
+            input->OnMouseUp() += [input, finish](UI::UIEvent &) { if (!input->IsEditing()) finish(); };
+            input->OnKeyDown() += [finish](UI::UIEvent &event) { if (event._key_code == EKey::kRETURN) finish(); };
+        }
+        else if (auto *dropdown = dynamic_cast<UI::ObjectAssetDropdown *>(binding._dropdown))
+        {
+            dropdown->_on_object_asset_selected += [write](Asset *, Object *, const Guid &guid) { write(guid, false); };
+        }
+        else if (binding._dropdown)
+        {
+            binding._dropdown->_on_selected_changed += [write, values = binding._field._choice_values,
+                strings = binding._field._choice_strings, count = binding._field._choices.size()](i32 choice)
+            {
+                if (choice < 0 || static_cast<u32>(choice) >= count)
+                    return;
+                if (!strings.empty())
+                    write(strings[choice], false);
+                else
+                    write(values.empty() ? static_cast<i64>(choice) : values[choice], false);
+            };
+        }
+        else if (binding._checkbox)
+        {
+            binding._checkbox->_on_click += [write](bool checked) { write(checked, false); };
         }
     }
 
@@ -445,7 +498,8 @@ namespace Ailu::Editor
             if (!aggregate._value)
                 continue;
             const auto &value = *aggregate._value;
-            const String text = aggregate._mixed ? "Multiple values" : FormatValue(value);
+            const String text = aggregate._mixed ? "Multiple values" :
+                binding._format_number ? binding._format_number(std::get<double>(value)) : FormatValue(value);
             if (binding._text)
                 binding._text->SetText(text);
             bool enabled = aggregate._available;
