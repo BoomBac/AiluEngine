@@ -32,7 +32,7 @@ M1 — Performance Dashboard 与 CPU Profile Analyzer · NOT_STARTED
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | PASS | 本阶段提交 | m0-20261126-01/validation.json |
+| M0 | PASS | 02d16b3a + 本次补充提交 | m0-20261126-02/validation.json |
 | M1 | NOT_STARTED | — | — |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
@@ -77,8 +77,11 @@ M0 无阻塞。FrameDebugger 离线导出缺口在 M2 按公开 immutable API �
 
 ## Outcomes
 
-M0 已交付只读 versioned adapter 与 8 项实际回归。测试产物、环境 bridge 均不进入提交。
+M0 已交付只读 versioned adapter。初版 8 项、协调复核补充后 10 项实际回归通过（m0-20261126-02/validation.json）。测试产物、环境 bridge 均不进入提交。
 
 ## Resume Protocol
 
 读 AGENTS、PARALLEL_PROTOCOL、README、本 progress、当前 milestone 和对应源码；必需 Gate 通过后再进入下一阶段。
+
+协调复核补充：保留 hardware.driver；ReadJson bounded read；ConvertUnit 保留 source_value/source_unit，验证 us→ms、ms→s、bytes→MiB 与不兼容维度拒绝。
+

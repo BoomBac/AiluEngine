@@ -74,6 +74,19 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(adapters.AdapterError):
             adapters.ResolvePayload(Path(kArguments.output) / "capture.json", "C:/Windows/win.ini")
 
+    def test_driver_preserved_and_missing(self):
+        self.assertEqual(adapters.Metadata(dict(hardware=dict(driver="32.0.16.1742")))["driver"], "32.0.16.1742")
+        self.assertIsNone(adapters.Metadata(dict(hardware={}))['driver'])
+        self.assertIsNone(adapters.Metadata()['driver'])
+
+    def test_explicit_unit_conversion_preserves_source(self):
+        result = adapters.ConvertUnit(1250, "us", "ms")
+        self.assertEqual(result, dict(source_value=1250, source_unit="us", value=1.25, unit="ms"))
+        self.assertEqual(adapters.ConvertUnit(1024 ** 2, "bytes", "MiB")["value"], 1)
+        self.assertEqual(adapters.ConvertUnit(1000, "ms", "s")["value"], 1)
+        with self.assertRaises(adapters.AdapterError):
+            adapters.ConvertUnit(1, "ms", "bytes")
+
     def test_real_frozen_profile(self):
         result = adapters.Load(kArguments.profile)
         self.assertEqual(result["capture"]["target_samples"], 8266)
@@ -104,3 +117,4 @@ if __name__ == "__main__":
         tests=result.testsRun, failures=len(result.failures), errors=len(result.errors), artificial_fixtures="API edge cases only",
         real_profile=kArguments.profile, real_capture=kArguments.capture), indent=2), encoding="utf-8")
     sys.exit(0 if result.wasSuccessful() else 1)
+

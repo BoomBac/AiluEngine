@@ -15,7 +15,8 @@ class AdapterError(ValueError):
 def ReadJson(path):
     path = Path(path).resolve(strict=True)
     try:
-        blob = path.read_bytes()
+        with path.open("rb") as stream:
+            blob = stream.read(64 * 1024 * 1024 + 1)
         if len(blob) > 64 * 1024 * 1024:
             raise AdapterError("输入超过 64 MiB")
         value = json.loads(blob.decode("utf-8-sig"), parse_constant=lambda token: Reject("非有限 JSON 数值: " + token))
@@ -46,7 +47,7 @@ def Version(value, expected):
 def Metadata(run=None):
     run = run or {}
     return dict(measured_git_sha=run.get("git_sha") or None, dirty=run.get("dirty"), build=run.get("build"),
-                machine=run.get("hardware"), driver=None,
+                machine=run.get("hardware"), driver=(run.get("hardware") or {}).get("driver"),
                 missing=[name for name, value in (("measured_git_sha", run.get("git_sha")), ("build", run.get("build")),
                                                   ("machine", run.get("hardware"))) if not value])
 
@@ -163,3 +164,16 @@ def Load(path, kind="auto"):
     if kind == "capture" or "frames" in value:
         return LoadImageCapture(path)
     raise AdapterError("未知数据格式")
+
+
+def ConvertUnit(value, source_unit, target_unit):
+    """仅展示层换算；调用方仍保留原值与 source_unit，绝不重写测量口径。"""
+    Number(value, "unit conversion")
+    dimensions = {"us": ("time", .001), "ms": ("time", 1), "s": ("time", 1000),
+                  "bytes": ("memory", 1), "KiB": ("memory", 1024), "MiB": ("memory", 1024 ** 2), "GiB": ("memory", 1024 ** 3),
+                  "count": ("count", 1)}
+    if source_unit not in dimensions or target_unit not in dimensions or dimensions[source_unit][0] != dimensions[target_unit][0]:
+        raise AdapterError("不兼容的单位换算")
+    converted = value * dimensions[source_unit][1] / dimensions[target_unit][1]
+    Number(converted, "converted value")
+    return dict(source_value=value, source_unit=source_unit, value=converted, unit=target_unit)
