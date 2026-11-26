@@ -132,7 +132,9 @@ internal sealed class BuildForm : Form
         _cancelButton.Click += (_, _) => CancelProcess();
         var open_folder = new Button { Text = "Open Output", Width = 110 };
         open_folder.Click += (_, _) => OpenOutputFolder();
-        buttons.Controls.AddRange([_runButton, _cancelButton, open_folder]);
+        var report_history = new Button { Text = "Report History", Width = 110 };
+        report_history.Click += (_, _) => ShowReportHistory();
+        buttons.Controls.AddRange([_runButton, _cancelButton, open_folder, report_history]);
         root.Controls.Add(buttons, 1, 7);
         root.SetColumnSpan(buttons, 2);
 
@@ -537,6 +539,28 @@ internal sealed class BuildForm : Form
         {
             AppendLog($"Could not read build report '{report_path}': {error.Message}");
             return "";
+        }
+    }
+
+    private void ShowReportHistory()
+    {
+        using var picker = new OpenFileDialog { Filter = "S6 report summary/comparison (*.json)|*.json", CheckFileExists = true };
+        if (picker.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var report = Ailu.ReleaseTools.BuildReports.ReadObject(picker.FileName);
+            var kind = report["kind"]?.GetValue<string>();
+            if (report["schema"]?.GetValue<int>() != 1 || kind is not ("ailu.release.summary" or "ailu.release.comparison"))
+                throw new InvalidDataException("Select a ReleaseTools summary/comparison schema 1 file.");
+            using var viewer = new Form { Text = "AiluBuild Report History", Size = new Size(900, 650), StartPosition = FormStartPosition.CenterParent };
+            viewer.Controls.Add(new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both,
+                WordWrap = false, Text = "null = unavailable; logical asset bytes and physical package bytes are separate.\r\n\r\n" +
+                    report.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) });
+            viewer.ShowDialog(this);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or JsonException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            AppendLog($"Could not open report history: {error.Message}");
         }
     }
 

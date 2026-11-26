@@ -43,3 +43,39 @@ $ev = 'F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-peripheral-wave2-b1fc
 ```
 
 CPU：48 checks PASS；WinForms collect：Completed、真实 report success/exitCode=0、正常退出 0。M0 不声明 Editor/Player/GPU 或完整发布通过。
+## M1 Public API / Data Flow
+
+`Tools/ReleaseTools/BuildReports.cs` 只有只读消费与显式输出，没有常驻 owner：`Summarize`、`Compare`、`Record`、`WritePair`。
+由独立 CLI、WinForms 和测试直接链接同一文件；无共享 DLL、无核心 schema 修改、无共享 CMake 接入。
+`summary/history` 输入 producer report，package 可显式覆盖；`compare` 输入 S6 schema 1 摘要。
+`command=build` 的 report/Manifest 双 ID 不一致立即拒绝，避免历史报告关联到后续替换的同名包；verify 的运行 ID 不作等值假设。
+JSON/HTML 都是本工具命名空间。历史由显式目录保存，SHA256 filename 不随 basename 冲突；相同摘要导入幂等。
+
+### M1 Ownership / Lifecycle / Threading / Failure Behavior
+
+离线 adapter 同步完成，没有 background service。目录扫描在当前 CLI 线程，支持外部传入的 CancellationToken。
+WinForms 新增 Report History 只显示已生成 JSON，不扫描包、不启动进程、不隐式写历史。窗口由 using scope 在关闭后释放。
+原文件和 Manifest 只读；输出使用独立临时文件和不覆盖 move。JSON/HTML 第二个输出失败回滚本次新建 JSON，清理失败会报明确 PARTIAL_OUTPUT。
+HTML 无脚本/外链并编码输入；损坏 JSON、未知版本、负值、unsafe path 和缺 payload 失败。不复制核心 hash verifier。
+删除 M1 独立提交即移除 adapter/工具/viewer（csproj linked source 一并回滚），M0 runner 可保留。
+
+### M1 Validation
+
+先创建过的 `$tool/$suite/$wt/$ev` 同上；实际使用 `m1-tests-05` / `m1-cli-03`，下次须使用新目录。
+
+```powershell
+& $tool -action Invoke -suite_root $suite -task s6 -resource Cpu -command_path "$wt/Test/ReleaseTools/BuildManaged.ps1" `
+    -command_args @('-worktree',$wt,'-build_root',"$suite/build/s6",'-binary_root',"$suite/artifacts/s6",
+    '-offline_source',"$ev/offline-source",'-fallback_packages','C:/Users/BoomBac/.nuget/packages')
+# $pkg 是 m0-cpu-02 下唯一 PackageBuilderSmoke_*/Build/Windows-x64/windows_development；只读，不执行其文本 Player。
+& $tool -action Invoke -suite_root $suite -task s6 -resource Cpu -command_path dotnet -command_args @(
+    "$suite/artifacts/s6/release-tests/ReleaseToolsTests.dll","$ev/m1-tests-05","$ev/m0-desktop-01/Reports/collect-report.json",$pkg)
+& $tool -action Invoke -suite_root $suite -task s6 -resource Cpu -command_path "$wt/Test/ReleaseTools/InvokeReportTools.ps1" `
+    -command_args @('-tool_dll',"$suite/artifacts/s6/release-tool/ReleaseTools.dll",'-test_data',"$ev/m1-tests-05",
+    '-producer_report',"$ev/m0-desktop-01/Reports/collect-report.json",'-evidence_root',"$ev/m1-cli-03")
+```
+
+29 CPU checks 和 7 CLI 执行 PASS；独立目录扫描核对真实 PackageBuilderSmoke 包字节；缺失耗时 null，逻辑/物理字节分开。
+损坏 JSON、历史同名包被替换、verify 独立 ID、长文件名使 HTML 第二输出失败后的清理均覆盖。
+三 managed 项目 Debug 离线编译 0 warning/error；本阶段无 C++ 修改，Engine build N/A。原生 viewer 检查另见 progress。
+M1 原生 Report History：摘要/比较/损坏 JSON 三项 PASS；m1-desktop-01/native-result.json、summary-native.jpg，正常退出0。用户Esc暂停和后续明确恢复授权保留在progress，不视为失败被豁免。

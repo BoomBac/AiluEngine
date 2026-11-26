@@ -20,14 +20,14 @@
 
 ## Current Milestone
 
-M1 — Build Report / History / Comparison · NOT_STARTED
+M2 — M4 GUI 行为与取消验证 · NOT_STARTED
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
-| M0 | PASS | 本阶段独立提交（见 git log） | `s6/m0-cpu-02/baseline-result.json`；`s6/m0-desktop-01` |
-| M1 | NOT_STARTED | — | — |
+| M0 | PASS | `7a6b0433` | `s6/m0-cpu-02/baseline-result.json`；`s6/m0-desktop-01` |
+| M1 | PASS | 本阶段独立提交（见 git log） | `m1-tests-05` 29 CPU checks；`m1-cli-03` 7 executions；`m1-desktop-01` 原生三项 PASS |
 | M2 | NOT_STARTED | — | — |
 | M3 | NOT_STARTED | — | — |
 | M4 | NOT_STARTED | — | — |
@@ -64,7 +64,7 @@ M0 无未关闭阻塞。当前已归还大型构建与 M0 Desktop 时段；M2 �
 
 ## Next Step
 
-M0 PASS。读取 m1-reports.md，先固定 report/Manifest 消费 fixtures，再实现历史/摘要/比较；不改变 producer schema。
+M1 PASS。读取 m2-gui.md 和现有 UI/TaskService 消费代码，固定 CLI parity/cancel/orphan oracle；先申请准确的构建与桌面/Player时段。
 
 ## Outcomes
 
@@ -82,3 +82,21 @@ M0 交付 CPU baseline runner、持 Desktop 锁的 WinForms launcher、当前契
 - WinForms 离线 Debug 编译 PASS，0 errors/0 warnings（SDK preview 提示保留），输出在 `artifacts/s6/ui`；未联网、未安装。
 - `InvokeDesktopBaseline.ps1` 经 wrapper `-resource Desktop` 持统一锁：真实窗口输入 project/tool/collect/output 并点击 Run；状态 Completed/100%，真实 report exit 0，正常关闭 exit 0。`desktop-start.json`、`desktop-accessibility.json`、`Reports/collect-report.json`、`desktop-exit.json` 位于 `s6/m0-desktop-01`；截图已在本次工具会话显示。初次窗口激活 capture 短暂未就绪，重新观测后只操作唯一 S6 窗口。
 - 精确重跑命令见 [maintainer-guide.md](maintainer-guide.md)。没有 GUI 取消、Editor 双主题、Player 视觉验收；这些仍归 M2/M3。
+### M1 当前证据
+
+- 单一 BuildReports.cs 由 CLI、UI、测试链接；无 Engine/C++ 修改，本阶段 Engine build N/A，按协议使用自身 dotnet Debug 编译和测试。
+- m1-tests-01 FAIL 是 harness 未捕获 InvalidDataException；保留原记录。修复 harness 和消费者 CLI/UI 错误处理后，m1-tests-02 22 checks PASS。
+- 后续缺字段 identity 语义修正后重编译和测试记录在 m1-tests-03。包体 oracle 使用 M0 实际 PackageBuilderSmoke 产物，独立目录扫描核对。
+- 按 asset/type/stage/counter 汇总比较；当前 producer 无 stage byte attribution，stage bytes 不可用；不估算耗时。不可覆盖的 SHA256 历史，HTML 全量编码无脚本。
+
+- 协调复核修复：build report/Manifest 双 ID 不一致拒绝，verify/collect 独立测量明确标注 package_attribution。`m1-tests-04` 27 checks PASS，`m1-cli-02` 7 executions PASS；首次故障与中间成功目录均保留。
+- JSON/HTML 双输出第二项失败回滚本次新建 JSON，清理失败返回 PARTIAL_OUTPUT 路径；长文件名负例和纠正输出路径重试均通过。
+### M1 最终原生验收（本地 2026-11-27，UTC 2026-11-26）
+
+- 用户按 Esc 暂停时未继续原生输入；收到明确“允许恢复 S6 原生验收并在完成后关闭”后，核对 PID 50204/executable、原 wrapper 和独占锁后恢复。
+- 原生摘要文件选择与只读窗口：physical 27845 bytes / 52 files，logical attributed 3737 bytes，duration null；`summary-native.jpg`。
+- 原生比较：alpha→bravo；physical/logical delta=2，duration delta=null，GUID b 的5→7字节可见。
+- 损坏 JSON：主窗口明确记录解析诊断，没有崩溃；正常关闭 exit 0，Desktop wrapper 返回 0 且已归还协调者。
+- CUA 模态 element cache/focus 曾滞后，刷新截图后采用同一已观测 S6 窗口坐标和原生键盘输入，无自建 UI automation helper。
+- 证据：`m1-desktop-01/native-result.json`、`summary-native.jpg`、`desktop-start.json`、`desktop-exit.json`。
+- 最终源码：29 CPU checks + 7 CLI executions PASS，三 managed 项目离线 Debug 编译 0 errors/0 warnings。

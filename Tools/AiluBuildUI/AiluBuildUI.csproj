@@ -11,4 +11,5 @@
     <RootNamespace>Ailu.BuildUI</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup><Compile Include="../ReleaseTools/BuildReports.cs" Link="BuildReports.cs" /></ItemGroup>
 </Project>
