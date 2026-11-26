@@ -8,6 +8,8 @@ sys.dont_write_bytecode = True
 from adapters import Load
 from analysis import CompareBenchmark, FreezeBenchmark, ProfileAnalysis
 from report import WriteReports
+from capture import LoadFrameCapture, FilterEvents, ExportDot, ReplayImages
+from images import InspectImage
 
 
 def Main():
@@ -33,11 +35,37 @@ def Main():
     compare.add_argument("--metrics", nargs="+")
     compare.add_argument("--budgets", help="原 oracle 的可选预算 JSON 文件（非回归阈值）")
     compare.add_argument("--output", required=True)
+    capture = commands.add_parser("capture", help="只读 immutable capture 事件、版本依赖和 DOT")
+    capture.add_argument("input")
+    capture.add_argument("--query", default="")
+    capture.add_argument("--event-type")
+    capture.add_argument("--state")
+    capture.add_argument("--pass-query", default="")
+    capture.add_argument("--resource-handle", type=int)
+    capture.add_argument("--output", required=True)
+    for name in ("image", "replay"):
+        image = commands.add_parser(name, help="图像通道/像素/直方图或 ImageCapture 文件序列回放")
+        image.add_argument("input")
+        image.add_argument("--channel", choices=("r", "g", "b", "a"), default="r")
+        image.add_argument("--pixel", type=int, nargs=2)
+        image.add_argument("--output", required=True)
     options = parser.parse_args()
     if options.command == "freeze":
         FreezeBenchmark(options.runs, options.output)
         return 0
-    if options.command == "profile":
+    if options.command == "capture":
+        value = LoadFrameCapture(options.input)
+        value["selected_events"] = FilterEvents(value, options.query, options.event_type, options.state)
+        value["passes"] = [entry for entry in value["passes"] if options.pass_query.casefold() in entry.get("name", "").casefold()
+                           and (options.resource_handle is None or any(access.get("handle_id") == options.resource_handle
+                                for access in entry.get("accesses", [])))]
+        selected = {"p" + str(entry["id"]) for entry in value["passes"]}
+        value["edges"] = [edge for edge in value["edges"] if edge["source"] in selected or edge["target"] in selected]
+    elif options.command == "image":
+        value = InspectImage(options.input, options.channel, options.pixel)
+    elif options.command == "replay":
+        value = ReplayImages(options.input, options.channel, options.pixel)
+    elif options.command == "profile":
         value = ProfileAnalysis(options.input, options.view, options.query, options.module, options.minimum_samples, options.minimum_share)
     elif options.command == "compare":
         budgets = json.loads(Path(options.budgets).read_text(encoding="utf-8-sig")) if options.budgets else None
@@ -45,8 +73,10 @@ def Main():
     else:
         value = Load(options.input)
     WriteReports(value, options.output)
-    status = value.get("result", {}).get("status")
-    return 2 if status in ("INVALID", "INCOMPARABLE") else 1 if status == "REGRESSION" else 0
+    if options.command == "capture":
+        (Path(options.output) / "capture.dot").write_text(ExportDot(value), encoding="utf-8")
+    status = value.get("result", {}).get("status", value.get("status"))
+    return 2 if status in ("INVALID", "INCOMPARABLE") else 1 if status in ("REGRESSION", "FAIL") else 0
 
 
 if __name__ == "__main__":

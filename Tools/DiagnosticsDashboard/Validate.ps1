@@ -13,5 +13,6 @@ $test_names = @{ m0 = 'test_adapters.py'; m1 = 'test_analysis.py'; m2 = 'test_ca
 $arguments = @('-X', 'utf8', '-B', (Join-Path $repo_root ('Test\DiagnosticsDashboard\' + $test_names[$milestone])), '--output', $output,
     '--profile', 'F:/AiluEngine/TestArtifacts/surfel_reliability/m3/resume_20261110_01/geometry_cpu/analysis/profile.json',
     '--capture', 'F:/AiluEngine/TestArtifacts/RenderArchitecture_M4_20261124/baseline-valid/captures/ToneMapping/session_3/capture.json')
+if ($milestone -eq 'm2') { $arguments += @('--native-executable', (Join-Path $suite_root "artifacts\$task\s7-native\debug\DiagnosticsDashboardNativeFixture.exe")) }
 if ($benchmark) { $arguments += @('--benchmark', $benchmark) }
 & $wrapper -action Invoke -suite_root $suite_root -task $task -resource Cpu -command_path $python -command_args $arguments

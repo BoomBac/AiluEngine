@@ -35,6 +35,23 @@ def RenderReport(value, title="AiluEngine 性能诊断"):
         rows = [dict(metric=name, percentile=quantile, **detail) for name, metric in result.get("metrics", {}).items()
                 for quantile, detail in metric.items()]
         sections.append(Table(rows))
+    if value.get("kind") == "immutable-frame-capture-v1":
+        sections.append('<h2>事件树（parent/depth）</h2>' + Table(value.get("selected_events", value.get("events"))))
+        sections.append('<h2>Pass 与版本资源依赖</h2>' + Table(value.get("edges")))
+        sections.append('<h2>Barrier（原始状态位）</h2>' + Table(value.get("barriers")))
+    image_rows = value.get("analyses", []) if value.get("kind") == "image-replay-v1" else [dict(image=value)] if value.get("kind") == "image-inspection-v1" else []
+    for frame in image_rows:
+        inspected = frame["image"]
+        histogram = inspected["histogram"]
+        counts = histogram["counts"]
+        peak = max(counts) or 1
+        bars = ''.join('<rect x="' + str(index * 512 / len(counts)) + '" y="' + str(80 - count / peak * 80) +
+                       '" width="' + str(512 / len(counts)) + '" height="' + str(count / peak * 80) + '" fill="#3973b8"/>'
+                       for index, count in enumerate(counts))
+        sections.append('<h2>图像通道 ' + Cell(inspected["selected_channel"]) + ' · 帧 ' + Cell(frame.get("engine_frame")) + '</h2>' +
+                        '<p>数值域：' + Cell(inspected["domain"]) + '；范围：' + Cell(histogram["minimum"]) + ' .. ' + Cell(histogram["maximum"]) +
+                        '；均值：' + Cell(inspected["mean"]) + '</p><svg viewBox="0 0 512 80" role="img" aria-label="所选通道直方图">' +
+                        bars + '</svg><p>所选像素：' + Cell(inspected["selected_pixel"]) + '</p>')
     data = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
     sections.append('<details open><summary>来源、缺失字段与完整结果</summary><pre>' + html.escape(data) + '</pre></details>')
     style = 'body{font:15px system-ui,sans-serif;margin:24px;color:#20242a;background:#f4f6f8}h1{font-size:24px}h2{font-size:18px}'

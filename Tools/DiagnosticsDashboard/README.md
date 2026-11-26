@@ -30,3 +30,6 @@ python -B Tools/DiagnosticsDashboard/dashboard.py compare --baseline '<baseline.
 工具不自动采集。真实 CPU 辅助入口为 CollectDebugBenchmark.py，必须 Cpu wrapper 运行；原 idle Gate 不通过则 BLOCKED。
 真实已注册 RHI 入口为 CollectRhiBenchmark.py，必须先取得 GPU 预约再经 Gpu wrapper 运行；保留 rhi.compute65 原采样与正确性 oracle。
 完整参数、数据边界、失败/移除方式见任务目录 maintainer-guide.md；当前阶段状态见 progress.md。
+
+M2 只读 capture 与图像入口：`capture`（事件/资源版本/DOT）、`image`（通道/直方图/像素）、`replay`（历史清单序列完整性）。
+原生 `native/CaptureExporter.h` 只消费 const FrameCapture；native/Targets.cmake 为独立自有 CPU 测试 target。运行方式和格式限制见 maintainer-guide.md。

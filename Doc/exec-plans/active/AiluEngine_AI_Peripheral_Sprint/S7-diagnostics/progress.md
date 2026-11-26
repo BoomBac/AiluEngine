@@ -26,15 +26,15 @@ Tools/DiagnosticsDashboard/adapters.py、Validate.ps1；Test/DiagnosticsDashboar
 
 ## Current Milestone
 
-M2 — Frame Capture / RenderGraph Viewer · NOT_STARTED
+M3 — PSO、显存与历史浏览 · NOT_STARTED
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
 | M0 | PASS | 02d16b3a + 本次补充提交 | m0-20261126-04/validation.json |
-| M1 | PASS | 本阶段提交 | m1-final-20261126-01/validation.json；m1-rhi-producer-20261126-01 |
-| M2 | NOT_STARTED | — | — |
+| M1 | PASS | 793447c7 | m1-final-20261126-01/validation.json；m1-rhi-producer-20261126-01 |
+| M2 | PASS | 本阶段提交 | m2-20261127-02/validation.json |
 | M3 | NOT_STARTED | — | — |
 | M4 | NOT_STARTED | — | — |
 
@@ -65,7 +65,7 @@ wrapper cwd 是任务 runtime，脚本必须传绝对路径；首次相对脚本
 
 ## Blockers
 
-M1 必需真实 Benchmark 已通过原注册的 rhi.compute65 三轮数据满足。CPU 专项两次 CheckCpuIdle BLOCKED 原样保留，native 未启动，绝不改称 CPU 通过。M2 尚未评估。
+M1 必需真实 Benchmark 已通过原注册的 rhi.compute65 三轮数据满足。CPU 专项两次 CheckCpuIdle BLOCKED 原样保留，native 未启动，绝不改称 CPU 通过。M2 无阻塞；native build-debug/7项回归通过。
 
 ## Known Follow-ups
 
@@ -73,7 +73,7 @@ M1 必需真实 Benchmark 已通过原注册的 rhi.compute65 三轮数据满足
 
 ## Next Step
 
-读取 M2，按实际 immutable capture API 和既有真实证据实现最小只读帧图消费，不改 producer。
+读取 M3，依据已有真实字段消费 PSO/显存和历史，不推断缺失计数或实际显存。
 
 ## Outcomes
 
@@ -95,3 +95,8 @@ M1 完整回归：Validate.ps1 -milestone m1 -output <证据根>/m1-final-202611
 原 Freeze/Compare 对真实原始分布交叉核对精确一致，同一三轮与自身对比为 NO_CLEAR_CHANGE；此处不作优化/退化收益主张。
 基线源码为 b1fc386c；本次测量 producer run 的 git_sha 为 aac3f109 所属提交（完整值与二进制/驱动见各 run.json 和 build-provenance.json），与之后 dashboard 提交身份分离。
 首编 RhiValidation 的 C1083 及已批准的进程局部 SDK include 补充见 integration-request.md IR-S7-002。Debug 只验工具消费/正确性，不作 Release 证明。
+
+M2：native immutable exporter + FrameCaptureSession/Writer/Finalizer 受控 fixture，纯 CPU，五事件/两个 pass/三个访问；source/binary hash 保存在 m2-20261127-02/native-provenance.json。
+M2 原生 Configure/Build wrapper build-debug target DiagnosticsDashboardNativeFixture PASS；只修改私有 CMakeCache 的 CMAKE_PROJECT_INCLUDE 注入自有 Targets.cmake，协调者已批准，未改共享文件/preset bridge。
+M2 Validate.ps1 -milestone m2 -output <证据根>/m2-20261127-02：7 tests/0 failures，PASS。原生事件状态/ID+版本/DOT边/缺字段/parent环、CLI筛选、HDR/R8独立数值oracle及896×512三帧历史真实PNG回放均通过。
+M2 不声称生产 GPU FrameDebugger 事件已现场验收；实际历史回放是 ImageCapture，受控 writer fixture 和真实文件证据分列。无 GPU/Editor 新运行。

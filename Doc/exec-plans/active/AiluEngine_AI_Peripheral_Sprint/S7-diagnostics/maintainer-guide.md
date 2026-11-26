@@ -55,3 +55,21 @@ RHI 已注册 producer：CollectRhiBenchmark.py 原样调用 RunBenchmark.Main �
 结果索引严格按 output/run_id/rhi.compute65/repeats.json 解析，并调用原 LoadCohort 校验；已有完整结果可用
 `CollectRhiBenchmark.py --index-existing --output <原证据根>` 离线重建索引，无需重复 GPU。
 RhiValidation 的本次隔离 include 环境补充及最小集成请求见 integration-request.md IR-S7-002。
+
+## M2 capture / 图像
+
+`dashboard.py capture <S7 immutable-capture.json> --event-type draw --state skipped_pso_not_ready --pass-query <名称> --resource-handle 7 --output <新目录>`。
+写出 report.json/report.html/capture.dot，资源节点为 handle+version；资源 ID、usage、subresource 及原始 barrier 位保留。
+`dashboard.py image <png或dds> --channel r --pixel 10 10 --output <新目录>`；`replay <capture.json>` 使用同样通道/像素参数。
+支持 PNG8 gray/RGB/RGBA（非交错）与单层单mip DDS DX10 R8/R32F/RGBA16F/RGBA32F，其他格式明确拒绝。
+PNG 数值是 display 域，DDS 浮点保持 native linear 原值；不做曝光、色彩空间或格式猜测。直方图范围取实际 min..max，固定单值落第一 bin。
+
+`native/CaptureExporter.h` 的 WriteCapture 只借用 `const FrameCapture&` 同步写出 S7 自有 version1 格式，不修改 Engine capture producer/schema。
+调用者必须在原 capture owner 合法持有期调用，不留存指针；只读 CPU metadata，无 GPU API/资源所有权或线程切换。
+受控 native fixture 用未改动的公共 Writer/Finalizer 生成五个事件、两个 pass、三个访问；它没有 GPU，executed 仅为受控 metadata，不能声称 GPU 已执行。
+真实序列回放另使用历史 ImageCapture 文件，二者在测试报告分列。缺失物理 allocation/alias/lifetime 明确 null。
+
+原生构建最小接入：仅私有 build/s7/CMakeCache.txt 设置
+`CMAKE_PROJECT_INCLUDE:FILEPATH=<物理worktree>/Tools/DiagnosticsDashboard/native/Targets.cmake`，再经 wrapper Configure/Build target DiagnosticsDashboardNativeFixture。
+未编辑共享 CMake/preset bridge。该 target 编译三份未改动的 FrameCapture 源文件加自有 fixture，纯 CPU，不依赖 Engine DLL 或 live session。
+移除：清除私有 cache 的此键后重新 Configure，删除 S7 自有 target 文件；不影响任何共享 target。
