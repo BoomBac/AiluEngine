@@ -1,5 +1,7 @@
 #ifndef __SAMPLING_HLSLI__
 #define __SAMPLING_HLSLI__
+#include "../light_transport/shared_math.hlsli"
+#include "../light_transport/opaque_bsdf.hlsli"
 #include "../brdf.hlsli"
 #include "../color_space_utils.hlsli"
 #include "rt_common.hlsli"
@@ -17,15 +19,12 @@ void InitSeed(inout RandomCtx ctx,uint2 pixel, uint frame, uint bounce = 0)
 
 void pcg_hash(inout uint seed)
 {
-    uint state = seed * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    seed = (word >> 22u) ^ word;
+    seed = PcgHash(seed);
 }
 
 float rand(inout RandomCtx ctx)
 {
-    pcg_hash(ctx.seed.x);
-    return float(ctx.seed.x) / 4294967296.0;
+    return SampleUnit(ctx.seed.x);
 }
 
 float2 rand2(inout RandomCtx ctx)
@@ -42,125 +41,36 @@ float2 rand2(inout RandomCtx ctx)
 // 返回矩阵列为 (tangent, bitangent, normal)
 void build_onb(float3 n, out float3 t, out float3 b)
 {
-    float sign = n.z >= 0 ? 1 : -1;
-    float a = -1.0 / (sign + n.z);
-    float b2 = n.x * n.y * a;
-
-    t = float3(1 + sign * n.x * n.x * a, sign * b2, -sign * n.x);
-    b = float3(b2, sign + n.y * n.y * a, -n.y);
+    const Onb frame = BuildOnb(n);
+    t = frame._tangent;
+    b = frame._bitangent;
 }
 
 // seed 是 uint，用于产生随机数
 float3 sample_cosine_hemisphere(float3 n, float r1, float r2)
 {
-    float u1 = r1;
-    float u2 = r2;
-
-    float r_sqrt = sqrt(u1);
-    float phi = 2.0 * 3.14159265359 * u2;
-    float x = r_sqrt * cos(phi);
-    float y = r_sqrt * sin(phi);
-    float z = sqrt(max(0.0, 1.0 - u1)); // z 朝上（局部）
-
-    // 局部->世界
-    float3 t, b;
-    build_onb(n, t, b);
-    float3 sampled_dir = normalize(x * t + y * b + z * n);
-    return sampled_dir;
+    return SampleCosineHemisphere(n, float2(r1, r2));
 }
 //GTR2
-float3 SampleGGX(float3 n, float alpha, float u1, float u2)
-{
-    float a2 = alpha * alpha;
-
-    // ---- 采样 theta_h ----
-    // Compute both components independently; 1 - cos(theta)^2 loses small GGX slopes.
-    float denominator = (1.0 - u1) + a2 * u1;
-    float cosTheta = sqrt(max(0.0, (1.0 - u1) / denominator));
-    float sinTheta = sqrt(max(0.0, a2 * u1 / denominator));
-
-    float phi = 2.0 * PI * u2;
-
-    float x = sinTheta * cos(phi);
-    float y = sinTheta * sin(phi);
-    float z = cosTheta;
-
-    float3 t, b;
-    build_onb(n, t, b);
-    return normalize(x * t + y * b + z * n);
-}
-
 float3 SampleGGX_VNDF(float3 n, float3 wo, float alpha, float u1, float u2)
 {
-    // Heitz, Sampling the GGX Distribution of Visible Normals (JCGT 2018, corrected 2019).
-    // https://jcgt.org/published/0007/04/01/ -- n faces wo, including dielectric exits.
-    float3 t, b;
-    build_onb(n, t, b);
-    float3 view = float3(dot(wo, t), dot(wo, b), dot(wo, n));
-    float3 stretched_view = normalize(float3(alpha * view.xy, view.z));
-    float length_squared = dot(stretched_view.xy, stretched_view.xy);
-    float3 tangent = length_squared > 0.0f
-        ? float3(-stretched_view.y, stretched_view.x, 0.0f) * rsqrt(length_squared) : float3(1, 0, 0);
-    float3 bitangent = cross(stretched_view, tangent);
-    float r = sqrt(saturate(u1));
-    float phi = 2.0f * PI * u2;
-    float t1 = r * cos(phi);
-    float t2 = r * sin(phi);
-    float blend = 0.5f * (1.0f + stretched_view.z);
-    t2 = lerp(sqrt(max(0.0f, 1.0f - t1 * t1)), t2, blend);
-    float3 normal = t1 * tangent + t2 * bitangent +
-                    sqrt(max(0.0f, 1.0f - t1 * t1 - t2 * t2)) * stretched_view;
-    float3 h = normalize(float3(alpha * normal.xy, max(0.0f, normal.z)));
-    return normalize(h.x * t + h.y * b + h.z * n);
+    return SampleGGXVndf(n, wo, alpha, u1, u2);
 }
 
 
 // The cross product retains small slopes when dot(n, h) rounds to one.
 float D_PathGGX(float alpha, float3 n, float3 h)
 {
-    float a2 = alpha * alpha;
-    float nh = dot(n, h);
-    float3 tangent_h = cross(n, h);
-    float denominator = dot(tangent_h, tangent_h) + a2 * nh * nh;
-    return a2 / (PI * denominator * denominator);
+    return DPathGGX(alpha, n, h);
 }
 
 float PdfGGX(float alpha, float dotNH, float dotVH)
 {
-    float nh = saturate(dotNH);
-    float vh = max(saturate(dotVH), 1e-4);
-    float D = D_GTR2(max(alpha, 1e-6), nh);
-    // pdf_wi = D(h) * |dot(h, wo)| / 4
-    return D * vh / 4.0;
-}
-
-float SmithG1GGX(float dotNV, float alpha)
-{
-    float a = alpha;
-    float a2 = a * a;
-
-    float b = dotNV * dotNV;
-
-    return 2.0 * dotNV /
-           (dotNV + sqrt(a2 + b - a2 * b));
-}
-
-float PdfGGX_VNDF(
-    float alpha,
-    float dotNH,
-    float dotVH,
-    float dotNV)
-{
-    float nh = saturate(dotNH);
-    float vh = max(saturate(dotVH), 1e-4);
-    float nv = max(saturate(dotNV), 1e-4);
-    float a = max(alpha, 1e-6);
-
-    float D = D_GTR2(a, nh);
-
-    float G1 = SmithG1GGX(nv, a);
-
-    return D * G1 / (4.0 * nv);
+    const float nh = saturate(dotNH);
+    const float vh = max(saturate(dotVH), 1e-4f);
+    const float a = max(alpha, 1e-6f);
+    const float denominator = max(1.0f - nh * nh, 0.0f) + a * a * nh * nh;
+    return (a * a / (PI * denominator * denominator)) * vh / 4.0f;
 }
 
 // 返回采样方向 wi 和对应的 PDF
@@ -182,11 +92,10 @@ struct SampleBRDFResult
 
 float ComputeBRDFSpecularSamplingProb(float3 base_color, float metallic)
 {
-    float3 f0 = lerp(DIELECTRIC_SPECULAR.xxx, base_color, metallic.xxx);
-    float diffuse_weight = Luminance(base_color * (1.0 - metallic));
-    float specular_weight = Luminance(f0);
-    float denom = max(diffuse_weight + specular_weight, 1e-5);
-    return diffuse_weight <= 0.0f ? 1.0f : clamp(specular_weight / denom, 0.05, 0.95);
+    OpaqueMaterial material = (OpaqueMaterial)0;
+    material._albedo = base_color;
+    material._metallic = metallic;
+    return OpaqueSpecularSamplingProbability(material);
 }
 
 float PdfSpecularBRDF(float3 n, float3 wo, float3 wi, float alpha)
@@ -213,7 +122,7 @@ float PdfSpecularBRDF(float3 n, float3 wo, float3 wi, float alpha)
 
 float PdfDiffuseBRDF(float3 n, float3 wi)
 {
-    return saturate(dot(n, wi)) / PI;
+    return PdfCosineHemisphere(dot(n, wi));
 }
 
 float PdfMixedBRDF(float3 n, float3 wo, float3 wi, float alpha, float3 base_color, float metallic)
@@ -348,38 +257,20 @@ float3 EvalGlassTransmissionLobe(float3 n, float3 wo, float3 wi, float3 h,
 // `_transmission < 1` 时能把「非透射的那部分」按不透明表面着色。
 float3 EvalOpaqueBRDF(TraceContext ctx, float3 n, float3 wo, float3 wi, out float pdf)
 {
-    Material mat = ctx._mat;
-    pdf = 0.0;
-
-    float3 h = !mat._is_glass && ctx._lobe == kBSDFLobeReflection && any(ctx._sampled_h != 0.0.xxx)
-        ? ctx._sampled_h : BuildReflectionHalfVector(wo, wi);
-    if (all(h == 0.0.xxx))
-        return 0.0.xxx;
-
-    float nv = saturate(dot(n, wo));
-    float nl = saturate(dot(n, wi));
-    float nh = saturate(dot(n, h));
-    float vh = max(saturate(dot(wo, h)), 1e-4);
-    if (nv <= 0.0 || nl <= 0.0)
-        return 0.0.xxx;
-
-    float alpha = RoughnessToAlpha(mat._roughness);
-    float D = mat._roughness <= 1e-3f ? 0.0f : D_PathGGX(alpha, n, h);
-    float V = V_SmithGGXCorrelated(nv, nl, alpha);
-    float3 f0 = lerp(DIELECTRIC_SPECULAR.xxx, mat._albedo, mat._metallic.xxx);
-    float3 F = F_Schlick(f0, vh);
-    float3 f_specular = D * V * F;
-    float3 f_diffuse = mat._albedo / PI;
-    float3 kd = (1 - F) * (1 - mat._metallic);
-    float specular_prob = ComputeBRDFSpecularSamplingProb(mat._albedo, mat._metallic);
-    float diffuse_pdf = nl / PI;
-    float specular_pdf = D * nh / (4.0 * vh + 1e-6);
+    OpaqueMaterial opaque_material = (OpaqueMaterial)0;
+    opaque_material._albedo = ctx._mat._albedo;
+    opaque_material._roughness = ctx._mat._roughness;
+    opaque_material._metallic = ctx._mat._metallic;
+    const bool has_sampled_h = !ctx._mat._is_glass && ctx._lobe == kBSDFLobeReflection && any(ctx._sampled_h != 0.0.xxx);
 #if SAMPLE_BRDF_VNDF_GGX
-    float g1_over_nv = 2.0f / (nv + sqrt(alpha * alpha + (1.0f - alpha * alpha) * nv * nv));
-    specular_pdf = D * g1_over_nv * 0.25f;
+    const bool use_vndf = true;
+#else
+    const bool use_vndf = false;
 #endif
-    pdf = lerp(diffuse_pdf, specular_pdf, specular_prob);
-    return kd * f_diffuse + f_specular;
+    const OpaqueBsdfEval evaluation = EvaluateOpaqueBsdfProfile(n, wo, wi, opaque_material, use_vndf,
+                                                                 has_sampled_h, ctx._sampled_h);
+    pdf = evaluation._pdf;
+    return evaluation._value;
 }
 
 // 求值单个玻璃瓣。采样端与求值端共用这一份公式，任何一侧改了都必须同步。
@@ -502,16 +393,12 @@ float3 EvalGlassBSDFAnalytic(TraceContext ctx, float3 n, float3 wo, float3 wi, o
 
 float PdfAreaFromSolidAngle(float pdf_omega, float dist2, float cos_theta_l)
 {
-    if (pdf_omega <= 0.0 || dist2 <= 1e-6 || cos_theta_l <= 0.0)
-        return 0.0;
-    return pdf_omega * cos_theta_l / dist2;
+    return PdfSolidAngleToArea(pdf_omega, dist2, cos_theta_l);
 }
 
 float PdfSolidAngleFromArea(float pdf_area, float dist2, float cos_theta_l)
 {
-    if (pdf_area <= 0.0 || dist2 <= 1e-6 || cos_theta_l <= 0.0)
-        return 0.0;
-    return pdf_area * dist2 / cos_theta_l;
+    return PdfAreaToSolidAngle(pdf_area, dist2, cos_theta_l);
 }
 
 // SampleBRDFResult SampleSpecularBRDF_Direction(float3 n, float3 wo, float alpha, float r1, float r2)
@@ -608,33 +495,29 @@ bool SampleGlassLobeDirection(TraceContext ctx, float3 n, float3 wo, float r1, f
 
 SampleBRDFResult SampleOpaqueBRDF(TraceContext ctx, float3 n, float3 wo, float r_select, float r1, float r2)
 {
-    SampleBRDFResult result = (SampleBRDFResult)0;
     const Material mat = ctx._mat;
-    result._lobe = mat._is_glass ? kBSDFLobeOpaque : kBSDFLobeAnalytic;
-    const float specular_prob = ComputeBRDFSpecularSamplingProb(mat._albedo, mat._metallic);
-    if (r_select < specular_prob)
-    {
-        if (mat._roughness <= 1e-3f)
-        {
-            result._h = n;
-            result.wi = normalize(reflect(-wo, n));
-            result._is_delta = true;
-            float3 f0 = lerp(DIELECTRIC_SPECULAR.xxx, mat._albedo, mat._metallic.xxx);
-            result._delta_weight = F_Schlick(f0, saturate(dot(n, wo))) / specular_prob;
-            result._delta_pdf = (mat._is_glass ? 1.0f - saturate(mat._transmission) : 1.0f) * specular_prob;
-            return result;
-        }
+    OpaqueMaterial opaque_material = (OpaqueMaterial)0;
+    opaque_material._albedo = mat._albedo;
+    opaque_material._roughness = mat._roughness;
+    opaque_material._metallic = mat._metallic;
 #if SAMPLE_BRDF_VNDF_GGX
-        result._h = SampleGGX_VNDF(n, wo, RoughnessToAlpha(mat._roughness), r1, r2);
+    const bool use_vndf = true;
 #else
-        result._h = SampleGGX(n, RoughnessToAlpha(mat._roughness), r1, r2);
+    const bool use_vndf = false;
 #endif
-        result.wi = reflect(-wo, result._h);
-        if (!mat._is_glass)
-            result._lobe = kBSDFLobeReflection;
-    }
-    else
-        result.wi = sample_cosine_hemisphere(n, r1, r2);
+    const OpaqueBsdfSample sampled = SampleOpaqueBsdfDirectionProfile(n, wo, opaque_material, r_select, r1, r2, use_vndf);
+    SampleBRDFResult result = (SampleBRDFResult)0;
+    result._lobe = mat._is_glass ? kBSDFLobeOpaque : kBSDFLobeAnalytic;
+    result.wi = sampled._wi;
+    result._h = sampled._h;
+    result._is_delta = sampled._is_delta;
+    result._delta_weight = sampled._weight;
+    if (sampled._is_delta)
+        result._delta_pdf = (mat._is_glass ? 1.0f - saturate(mat._transmission) : 1.0f) * sampled._pdf;
+    if (sampled._is_delta && !mat._is_glass && !sampled._valid)
+        result.wi = 0.0.xxx;
+    if (!sampled._is_delta && r_select < ComputeBRDFSpecularSamplingProb(mat._albedo, mat._metallic) && !mat._is_glass)
+        result._lobe = kBSDFLobeReflection;
     return result;
 }
 
@@ -670,44 +553,6 @@ SampleBRDFResult SampleBRDF(TraceContext ctx, float3 n, float3 wo, float r_selec
     }
 
     return SampleOpaqueBRDF(ctx, n, wo, r_select, r1, r2);
-}
-
-float LightRangeAttenuation(float light_distance, float light_range)
-{
-    if (light_range <= 0.0)
-        return 1.0;
-    float normalized_distance = light_distance / light_range;
-    if (normalized_distance >= 1.0)
-        return 0.0;
-    return Pow2(saturate(1.0 - pow(normalized_distance, 4.0)));
-}
-
-float PointLightDistanceAttenuation(float3 light_pos, float light_range, float3 x, float source_radius = 0.01f)
-{
-    float distance_to_center = distance(light_pos, x);
-    float distance_squared = max(distance_to_center * distance_to_center, max(source_radius, 1e-4) * max(source_radius, 1e-4));
-    return rcp(distance_squared) * LightRangeAttenuation(distance_to_center, light_range);
-}
-
-float PointLightSolidAngle(float3 light_pos, float light_radius, float3 x)
-{
-    float3 to_center = light_pos - x;
-    float dist2 = dot(to_center, to_center);
-    float radius = max(light_radius, 1e-6);
-    if (dist2 <= radius * radius)
-        return 4.0 * PI;
-
-    float sin_theta_max2 = saturate(radius * radius / dist2);
-    float cos_theta_max = sqrt(max(0.0, 1.0 - sin_theta_max2));
-    return 2.0 * PI * (1.0 - cos_theta_max);
-}
-
-float SpotLightAngleAttenuation(float3 light_pos, float3 light_dir, float light_angle_scale, float light_angle_offset, float3 x)
-{
-    float3 light_to_surface = normalize(x - light_pos);
-    float cd = dot(normalize(light_dir), light_to_surface);
-    float attenuation = saturate(cd * light_angle_scale + light_angle_offset);
-    return attenuation * attenuation;
 }
 
 LightSample SamplePointLight(SampleLightData light, float3 x, float2 u)
@@ -816,22 +661,6 @@ LightSample SampleSpotLight(SampleLightData light, float3 x, float2 u)
 }
 
 //返回指向光源的入射方向wi，pdf为该方向的概率密度
-float DirectionalLightAngularRadius(SampleLightData light)
-{
-    return max(light._radius_or_sun_angle, 1e-4f) * (PI / 180.0f);
-}
-
-float DirectionalLightOneMinusCos(SampleLightData light)
-{
-    float sine = sin(0.5f * DirectionalLightAngularRadius(light));
-    return 2.0f * sine * sine;
-}
-
-float DirectionalLightSolidAngle(SampleLightData light)
-{
-    return 2.0f * PI * DirectionalLightOneMinusCos(light);
-}
-
 LightSample SampleLight(SampleLightData light, float3 x, float3 n, inout RandomCtx ctx)
 {
     float2 u = rand2(ctx);

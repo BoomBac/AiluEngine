@@ -65,12 +65,12 @@ namespace Ailu::Editor
             fields.back()._rebuild = true;
             RANGE("Color Temperature (K)", _light._color_temperature_kelvin, 1000, 40000);
             conditioned([](const T &c) { return c._light._use_color_temperature; });
-            RANGE("Angular Radius", _light._angular_radius, .01, 5);
+            RANGE("Angular Radius", _light._angular_radius, 0, 5);
             conditioned([](const T &c) { return c._type == ECS::ELightType::kDirectional; });
             RANGE("Range", _light._range, 0, 500);
             conditioned([](const T &c) { return c._type != ECS::ELightType::kDirectional; });
-            RANGE("Point Radius", _light._source_radius, 0, 1);
-            conditioned([](const T &c) { return c._type == ECS::ELightType::kPoint; });
+            RANGE("Source Radius", _light._source_radius, 0, 10);
+            conditioned([](const T &c) { return c._type == ECS::ELightType::kPoint || c._type == ECS::ELightType::kSpot; });
             RANGE("Inner Angle", _light._spot_inner_angle, 0, 180);
             conditioned([](const T &c) { return c._type == ECS::ELightType::kSpot; });
             RANGE("Outer Angle", _light._spot_outer_angle, 0, 180);

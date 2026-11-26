@@ -41,14 +41,16 @@ M3 优先 SingleBounceIndirect；DirectIrradiance 只在能力允许时交付完
 
 ## 3. Validation / Acceptance Criteria
 
-- [ ] 同源 irradiance 函数由 CPU 编译并至少通过 HLSL 编译/测试 harness；CPU 无需 GPU 设备运行积分测试。
-- [ ] 常量 incident radiance L 的 `IntegrateHemisphere` 输出 πL（数值容差）；零光场 E=0；无遮挡平面纯 single-bounce E=0（即使环境非零）；改变 receiver albedo 不改变缓存 E。
-- [ ] 单次间接命中红色 Lambert 反射面，得到合理色溢；白墙/红地面固定点与独立高 spp reference 或可计算直接光 fixture 比较。直接 emitter 与 miss、首次发光表面、终止发光贡献的分类测试通过。
-- [ ] 在非 delta finite light 或 emitter 测试 NEE+BSDF MIS，和独立仅一种完整采样技术的高 spp oracle 统计一致；包含遮挡、光源 PMF、环境 MIS 开关，禁止仅通过平滑图像验收。
-- [ ] 64/256/4096/16384 spp 或适合预算的序列收敛报告：至少 8 个独立 seeds 估计统计不确定度。对比 CPU 高 spp reference 时采用预设绝对+相对容差与 3 倍合并标准误中的较大者，并报告绝对误差、均值和标准误；不能以高噪声掩盖系统性偏差，必须提高 spp/检查多点一致趋势。数值阈值在运行前登记。解析常量使用严格容差而非统计豁免。
-- [ ] 相同 seed/snapshot/sample index 结果可复现；一次 N 样本与分批累计在规定浮点误差内等价；不写入接收面 albedo 或显示变换。
-- [ ] 现有 GPU path core 复用被提取的共享数学/transport step，M0 基线回归通过。未支持能力记录在 progress。
+- [x] 同源 irradiance 函数由 CPU 编译并至少通过 HLSL 编译/测试 harness；CPU 无需 GPU 设备运行积分测试。
+- [x] 常量 incident radiance L 的 `IntegrateHemisphere` 输出 πL（数值容差）；零光场 E=0；无遮挡平面纯 single-bounce E=0（即使环境非零）；改变 receiver albedo 不改变缓存 E。
+- [x] 单次间接命中红色 Lambert 反射面，得到合理色溢；白墙/红地面固定点与独立高 spp reference 或可计算直接光 fixture 比较。直接 emitter 与 miss、首次发光表面、终止发光贡献的分类测试通过。
+- [x] 在非 delta finite light 或 emitter 测试 NEE+BSDF MIS，和独立仅一种完整采样技术的高 spp oracle 统计一致；包含遮挡、光源 PMF、环境 MIS 开关，禁止仅通过平滑图像验收。
+- [x] 64/256/4096/16384 spp 或适合预算的序列收敛报告：至少 8 个独立 seeds 估计统计不确定度。对比 CPU 高 spp reference 时采用预设绝对+相对容差与 3 倍合并标准误中的较大者，并报告绝对误差、均值和标准误；不能以高噪声掩盖系统性偏差，必须提高 spp/检查多点一致趋势。数值阈值在运行前登记。解析常量使用严格容差而非统计豁免。
+- [x] 相同 seed/snapshot/sample index 结果可复现；一次 N 样本与分批累计在规定浮点误差内等价；不写入接收面 albedo 或显示变换。
+- [x] 现有 GPU path core 复用被提取的共享数学/transport step，M0 基线回归通过。未支持能力记录在 progress。
 
 ## Handoff
 
 提供 CPU 单点与批量积分 API、测试输出及可复现诊断参数。若算法未通过，本阶段停止，不进入 Surfel UI 或重建调参。
+
+Acceptance: 2026-11-26 passed with explicit D12 GPU-image/hardware-DXR waiver; those levels remain unverified. See m3-results.md and F:/AiluEngine/TestArtifacts/LightTransport_M3_20261126/validation.json.

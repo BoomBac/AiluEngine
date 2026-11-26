@@ -19,12 +19,14 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] 编辑器中明确触发三种填充模式，使用同一静态点集；位置/法线/稳定 ID/数量在填充前后完全相同（记录 hash 或逐字段验证）。
-- [ ] ManualConstant/AnalyticGradient 导出值与解析值一致；CPU Reference 单点结果与 M3 harness 一致；真实 scene 静态点集（或明确标注 fixture）具有合理色溢且无非有限值。
-- [ ] 连续帧、相机移动、重复上传不改变 CPU 填充结果；同 snapshot+seed 重跑复现；Reset/切换场景/模式、点集修改、失败及容量上限行为正确，无 GPU 覆盖。
-- [ ] 现有 Debug Draw 可看到原始 irradiance；如果已有重建流程可消费同一数据，提供使用说明与 A/B 观察，但不修改重建且不以最终平滑作为本任务验收（圆盘本身 Debug Draw 不代表重建结果）。
-- [ ] CPU Placement 实际端到端验证通过后，M4 标为 Pass；若未合入，明确标为 fixture 子验收完成、端到端 blocker，按 README 门禁处理。
-- [ ] 输出用户操作步骤、支持场景、截图/数据路径、已知限制、耗时与 test result。提供稳定 checkpoint，不需要 M5-M7 才能使用。
+- [x] 编辑器命令明确触发三种填充模式，同一 32 点 snapshot/hash；真实 Feature 测试逐字段检查位置/法线/ID/order/count。
+- [x] Manual/Gradient 导出与解析值一致；CPU 单点与 M3 一致；真实 ECS Placement 的红色溢出比例正确、所有数值有限。
+- [x] 连续帧、相机移动、重复上传保持 E；同 seed 重跑一致。Reset/Scene switch/点集修改/失败/4096容量边界通过 CPU 和 Editor command 测试。
+- [x] 原始 E 已接入现有 Debug Draw 数据和模式；图像及实际可见效果按 D12 **豁免且未验证**。Deferred 重建入口仍为 user-owned false stub，未修改。
+- [x] 实际 `SurfelGIFeature::RebuildStatic -> FillReference` 端到端通过（4 triangles/14 points），另有真实 Editor 项目 32 points/4096 spp 验收。
+- [x] 结果、支持范围、数据路径和耗时见 `m4-results.md`；操作见 `m4-editor-guide.md`。原生点击及两主题视觉状态留待人工验证，未声明通过。
+
+2026-11-26：M4 在明确 D12 豁免下通过工程门禁；用户随后明确确认“M4通过”，人工验收完成。保持停止，不进入 M5；既有 GPU 图像和硬件 DXR 未验证记录不变。
 
 ## Handoff
 

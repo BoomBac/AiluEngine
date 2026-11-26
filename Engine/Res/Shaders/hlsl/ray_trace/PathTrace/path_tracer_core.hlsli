@@ -5,6 +5,8 @@
 #include "path_tracer_environment.hlsli"
 #include "path_tracer_material.hlsli"
 #include "path_tracer_manifold.hlsli"
+#include "../../light_transport/transport_step.hlsli"
+#include "../../light_transport/path_types.hlsli"
 #define PATH_TRACER_GUIDE_BINDINGS
 #include "path_tracer_bindings.hlsli"
 
@@ -61,7 +63,7 @@ float3 EvaluatePathDirectLighting(PathHit hit, TraceContext trace_context, float
                     const float mis_weight = selected_light._type == LIGHT_TYPE_DIRECTIONAL
                         ? PowerHeuristicThree(light_pdf, bsdf_pdf, light_sample._pdf)
                         : PowerHeuristic(light_pdf, bsdf_pdf);
-                    direct_lighting += light_sample._radiance * bsdf * cos_theta * (mis_weight / light_pdf);
+                    direct_lighting += TransportNeeContribution(light_sample._radiance, bsdf, cos_theta, light_pdf, mis_weight);
                 }
             }
 #if defined(PATH_TRACER_MNEE)
@@ -91,7 +93,7 @@ float3 EvaluatePathDirectLighting(PathHit hit, TraceContext trace_context, float
         const float3 bsdf = EvalBRDF(trace_context, hit._shading_normal, wo, light_sample._wi, bsdf_pdf);
         const float unified_pdf = light_sample._pdf * GetPathUnifiedLightSelectionPMF(light_index, light_count);
         const float mis_weight = PowerHeuristicThree(light_sample._pdf, unified_pdf, bsdf_pdf);
-        direct_lighting += light_sample._radiance * bsdf * cos_theta * (mis_weight / light_sample._pdf);
+        direct_lighting += TransportNeeContribution(light_sample._radiance, bsdf, cos_theta, light_sample._pdf, mis_weight);
     }
 
     if (_enable_environment_nee)
@@ -110,8 +112,8 @@ float3 EvaluatePathDirectLighting(PathHit hit, TraceContext trace_context, float
                 const float3 bsdf = EvalBRDF(trace_context, hit._shading_normal, wo,
                                              environment_sample._direction, bsdf_pdf);
                 const float mis_weight = PowerHeuristic(environment_sample._pdf, bsdf_pdf);
-                direct_lighting += environment_sample._radiance * bsdf * environment_cos_theta *
-                                   (mis_weight / environment_sample._pdf);
+                direct_lighting += TransportNeeContribution(environment_sample._radiance, bsdf, environment_cos_theta,
+                                                            environment_sample._pdf, mis_weight);
             }
         }
     }
@@ -235,182 +237,189 @@ PathBounceSample SamplePathBounce(PathHit hit, TraceContext trace_context, float
     return bounce;
 }
 
-bool ApplyPathRussianRoulette(uint depth, inout RandomCtx random_context, inout float3 throughput)
+struct PathIntegratorGpuContext
 {
-    if (depth <= 2u)
-        return true;
+    PathHit _backend_hit;
+#if defined(PATH_TRACER_MNEE)
+    bool _has_manifold_receiver;
+    float _manifold_receiver_bsdf_pdf;
+    float3 _manifold_receiver_position;
+    ManifoldPath _manifold_path;
+#endif
+};
 
-    float survival_probability = saturate(max(throughput.r, max(throughput.g, throughput.b)));
-    if (rand(random_context) > survival_probability)
-        return false;
-    throughput /= max(survival_probability, 1e-6f);
-    return true;
+LtPathHit BuildLtPathHit(PathHit path_hit)
+{
+    LtPathHit hit = (LtPathHit)0;
+    hit._kind = path_hit._type == kPathHitMiss ? kLtPathMiss
+        : path_hit._type == kPathHitLight ? kLtPathAnalyticLight : kLtPathSurface;
+    hit._surface_token = path_hit._primitive_index;
+    hit._light_index = path_hit._light_index;
+    hit._distance = path_hit._hit_t;
+    hit._light_pdf = path_hit._light_pdf;
+    hit._opacity = path_hit._type == kPathHitSurface ? path_hit._material._opacity : 1.0f;
+    hit._position = path_hit._world_position;
+    hit._geometric_normal = path_hit._geometric_normal;
+    hit._shading_normal = path_hit._shading_normal;
+    hit._albedo = path_hit._material._albedo;
+    hit._radiance = path_hit._light_radiance;
+    hit._emission = path_hit._material._emission;
+    hit._is_glass = path_hit._material._is_glass;
+    hit._is_emissive_light = path_hit._type == kPathHitSurface && path_hit._light_index != 0xffffffffu;
+    hit._front_face = path_hit._front_face;
+    return hit;
 }
+
+LtPathHit TracePathIntegratorClosest(inout PathIntegratorGpuContext context, float3 ray_origin, float3 ray_direction)
+{
+    context._backend_hit = TracePathRay(ray_origin, ray_direction);
+    return BuildLtPathHit(context._backend_hit);
+}
+
+LtPathScatterStep EvaluatePathIntegratorScatter(inout PathIntegratorGpuContext context, LtPathHit hit,
+                                                 float3 wo, uint depth, inout RandomCtx random_context)
+{
+    LtPathScatterStep result = (LtPathScatterStep)0;
+    PathHit backend_hit = context._backend_hit;
+    TraceContext trace_context = CreatePathTraceContext(backend_hit._material, backend_hit._front_face != 0u);
+    if (dot(backend_hit._shading_normal, wo) <= 0.0f)
+        backend_hit._shading_normal = backend_hit._geometric_normal;
+#if defined(PROBE_GEOMETRY_ONLY)
+    result._direct_lighting = 0.0.xxx;
+#else
+    result._direct_lighting = EvaluatePathDirectLighting(backend_hit, trace_context, wo, random_context);
+#endif
+    const PathBounceSample bounce = SamplePathBounce(backend_hit, trace_context, wo, random_context);
+    result._valid = bounce._valid;
+    result._carry_mis = bounce._carry_mis;
+    result._is_delta = bounce._is_delta;
+    result._is_transmission = bounce._is_transmission;
+    result._bsdf_pdf = bounce._pdf;
+    result._ray_origin = bounce._ray_origin;
+    result._ray_direction = bounce._ray_direction;
+    result._throughput_weight = bounce._throughput_weight;
+    result._next_medium_sigma_a = backend_hit._front_face != 0u ? backend_hit._material._sigma_a : 0.0.xxx;
+    return result;
+}
+
+float3 PathIntegratorMissContribution(PathIntegratorGpuContext context, float3 throughput, float3 ray_direction,
+                                      float previous_bsdf_pdf, bool has_previous_bsdf_sample)
+{
+    float environment_mis_weight = 1.0f;
+    if (_enable_environment_nee && has_previous_bsdf_sample)
+        environment_mis_weight = PowerHeuristic(previous_bsdf_pdf, PdfEnvironment(ray_direction));
+    return throughput * EvaluateEnvironmentRadiance(ray_direction) * environment_mis_weight +
+           throughput * EvaluateDirectionalLightMiss(GetUnifiedLightCount(), ray_direction,
+                                                       previous_bsdf_pdf, has_previous_bsdf_sample);
+}
+
+float3 PathIntegratorAbsorption(PathIntegratorGpuContext context, float3 sigma_a, float distance)
+{
+    return ApplyMediumAbsorption(sigma_a, distance);
+}
+
+#if defined(PATH_TRACER_MNEE)
+float PathIntegratorLightHitMis(PathIntegratorGpuContext context, LtPathHit hit, LtPathIntegratorState state)
+{
+    if (context._has_manifold_receiver && context._manifold_path._vertex_count > 0u)
+    {
+        const uint light_count = GetUnifiedLightCount();
+        return EvaluateManifoldHitMIS(context._manifold_path, context._manifold_receiver_position,
+                                      hit._light_index, context._manifold_receiver_bsdf_pdf,
+                                      context._backend_hit._world_position,
+                                      GetPathUnifiedLightSelectionPMF(hit._light_index, light_count));
+    }
+    return state._has_previous_bsdf_sample ? PowerHeuristic(state._previous_bsdf_pdf, hit._light_pdf) : 1.0f;
+}
+
+float PathIntegratorSurfaceEmissionMis(PathIntegratorGpuContext context, LtPathHit hit, LtPathIntegratorState state)
+{
+    if (context._has_manifold_receiver && context._manifold_path._vertex_count > 0u)
+        return EvaluateManifoldHitMIS(context._manifold_path, context._manifold_receiver_position, hit._light_index,
+            context._manifold_receiver_bsdf_pdf, context._backend_hit._world_position,
+            GetPathUnifiedLightSelectionPMF(hit._light_index, GetUnifiedLightCount()));
+    return state._has_previous_bsdf_sample ? PowerHeuristic(state._previous_bsdf_pdf, hit._light_pdf) : 1.0f;
+}
+
+void PathIntegratorAfterBounce(inout PathIntegratorGpuContext context, LtPathHit hit, LtPathScatterStep bounce,
+                               LtPathIntegratorState state)
+{
+    const PathHit backend_hit = context._backend_hit;
+    if (bounce._is_delta)
+    {
+        if (context._has_manifold_receiver && bounce._is_transmission &&
+            context._manifold_path._vertex_count < kMaxManifoldVertices &&
+            AppendManifoldVertex(context._manifold_path, backend_hit))
+        {
+            context._manifold_path._event_pdf *= bounce._bsdf_pdf;
+        }
+        else
+        {
+            context._has_manifold_receiver = false;
+        }
+    }
+    else
+    {
+        context._has_manifold_receiver = true;
+        context._manifold_receiver_bsdf_pdf = bounce._bsdf_pdf;
+        context._manifold_receiver_position = backend_hit._world_position;
+        context._manifold_path = (ManifoldPath)0;
+        context._manifold_path._event_pdf = 1.0f;
+    }
+}
+#endif
+
+#define LT_PATH_CONTEXT_PARAMETER inout PathIntegratorGpuContext context
+#define LT_PATH_CONTEXT context
+#define LT_PATH_RNG_TYPE RandomCtx
+#define LT_PATH_SAMPLE_UNIT(random_state) rand(random_state)
+#define LT_PATH_TRACE_CLOSEST(context, origin, direction) TracePathIntegratorClosest(context, origin, direction)
+#define LT_PATH_EVALUATE_SCATTER(context, hit, outgoing, depth, random_state) \
+    EvaluatePathIntegratorScatter(context, hit, outgoing, depth, random_state)
+#define LT_PATH_MISS_CONTRIBUTION(context, throughput, direction, previous_pdf, has_previous) \
+    PathIntegratorMissContribution(context, throughput, direction, previous_pdf, has_previous)
+#define LT_PATH_OFFSET_ORIGIN(context, hit, direction) \
+    OffsetPathRayOrigin(hit._position, hit._geometric_normal, direction, hit._distance)
+#define LT_PATH_MEDIUM_ABSORPTION(context, sigma, distance) PathIntegratorAbsorption(context, sigma, distance)
+#if defined(PATH_TRACER_MNEE)
+#define LT_PATH_LIGHT_HIT_MIS(context, hit, state) PathIntegratorLightHitMis(context, hit, state)
+#define LT_PATH_SURFACE_EMISSION_MIS(context, hit, state) PathIntegratorSurfaceEmissionMis(context, hit, state)
+#define LT_PATH_AFTER_BOUNCE(context, hit, bounce, state) PathIntegratorAfterBounce(context, hit, bounce, state)
+#endif
+#define LT_PATH_ACCEPTED_SURFACE(context, hit, depth) ((void)0)
+#if defined(PATH_TRACER_OIDN_GUIDES)
+#define LT_PATH_CAPTURE_GUIDES 1
+#endif
+#include "../../light_transport/path_integrator.hlsli"
+#if defined(PATH_TRACER_OIDN_GUIDES)
+#undef LT_PATH_CAPTURE_GUIDES
+#endif
+#undef LT_PATH_ACCEPTED_SURFACE
+#if defined(PATH_TRACER_MNEE)
+#undef LT_PATH_AFTER_BOUNCE
+#undef LT_PATH_SURFACE_EMISSION_MIS
+#undef LT_PATH_LIGHT_HIT_MIS
+#endif
+#undef LT_PATH_MEDIUM_ABSORPTION
+#undef LT_PATH_OFFSET_ORIGIN
+#undef LT_PATH_MISS_CONTRIBUTION
+#undef LT_PATH_EVALUATE_SCATTER
+#undef LT_PATH_TRACE_CLOSEST
+#undef LT_PATH_SAMPLE_UNIT
+#undef LT_PATH_RNG_TYPE
+#undef LT_PATH_CONTEXT
+#undef LT_PATH_CONTEXT_PARAMETER
 
 float3 TracePath(uint2 pixel, float3 ray_origin, float3 ray_direction, uint max_depth,
                  inout RandomCtx random_context)
 {
-    float3 radiance = 0.0.xxx;
+    PathIntegratorGpuContext context = (PathIntegratorGpuContext)0;
+    const LtPathIntegratorResult result = IntegratePath(context, ray_origin, ray_direction, max_depth, random_context);
 #if defined(PATH_TRACER_OIDN_GUIDES)
-    // Miss / analytic emitter: no surface guide. Alpha records accumulated surface coverage for diagnostics.
-    float4 guide_albedo = 0.0.xxxx;
-    float4 guide_normal = 0.0.xxxx;
+    StorePathGuides(pixel, float4(result._first_hit_albedo, result._first_hit_coverage),
+                    float4(result._first_hit_normal, result._first_hit_coverage));
 #endif
-    float3 throughput = 1.0.xxx;
-    float previous_bsdf_pdf = 0.0f;
-    bool has_previous_bsdf_sample = false;
-#if defined(PATH_TRACER_MNEE)
-    bool has_manifold_receiver = false;
-    float manifold_receiver_bsdf_pdf = 0.0f;
-    float3 manifold_receiver_position = 0.0.xxx;
-    ManifoldPath manifold_path = (ManifoldPath)0;
-#endif
-    // 当前所在介质每单位长度的吸收系数。0 = 在空气里（或无损介质）。
-    float3 medium_sigma_a = 0.0.xxx;
-
-    // Trace the terminal segment too: last-bounce NEE and BSDF environment hits need the same depth limit.
-    uint depth = 0u;
-    [loop]
-    for (uint segment = 0u; segment <= max_depth + 16u; ++segment)
-    {
-        PathHit hit = TracePathRay(ray_origin, ray_direction);
-        if (hit._type == kPathHitMiss)
-        {
-            // 离开介质前的最后一段也要衰减
-            throughput *= ApplyMediumAbsorption(medium_sigma_a, hit._hit_t);
-            float environment_mis_weight = 1.0f;
-            if (_enable_environment_nee && has_previous_bsdf_sample)
-                environment_mis_weight = PowerHeuristic(previous_bsdf_pdf, PdfEnvironment(ray_direction));
-            radiance += throughput * EvaluateEnvironmentRadiance(ray_direction) * environment_mis_weight;
-            radiance += throughput * EvaluateDirectionalLightMiss(GetUnifiedLightCount(), ray_direction, previous_bsdf_pdf, has_previous_bsdf_sample);
-            break;
-        }
-
-        if (hit._type == kPathHitLight)
-        {
-            throughput *= ApplyMediumAbsorption(medium_sigma_a, hit._hit_t);
-            float mis_weight = 1.0f;
-#if defined(PATH_TRACER_MNEE)
-            if (has_manifold_receiver && manifold_path._vertex_count > 0u)
-            {
-                const uint light_count = GetUnifiedLightCount();
-                mis_weight = EvaluateManifoldHitMIS(manifold_path, manifold_receiver_position, hit._light_index,
-                                                    manifold_receiver_bsdf_pdf, hit._world_position,
-                                                    GetPathUnifiedLightSelectionPMF(hit._light_index, light_count));
-            }
-            else if (has_previous_bsdf_sample)
-#else
-            if (has_previous_bsdf_sample)
-#endif
-            {
-                mis_weight = PowerHeuristic(previous_bsdf_pdf, hit._light_pdf);
-            }
-            radiance += throughput * hit._light_radiance * mis_weight;
-            break;
-        }
-
-        // 表面之前的那一段按当前介质衰减（光线离开介质时，这一段仍是介质内的行程）
-        throughput *= ApplyMediumAbsorption(medium_sigma_a, hit._hit_t);
-
-        // Coverage is a null event, independent of dielectric refraction. Preserve MIS across the straight ray.
-        if (hit._material._opacity < 1.0f && rand(random_context) >= hit._material._opacity)
-        {
-            ray_origin = OffsetPathRayOrigin(hit._world_position, hit._geometric_normal, ray_direction, hit._hit_t);
-            continue;
-        }
-
-        float emission_mis_weight = 1.0f;
-#if defined(PATH_TRACER_OIDN_GUIDES)
-        if (depth == 0u)
-        {
-            // Capture after stochastic coverage acceptance and before any reflection/refraction event.
-            const float3 normal = dot(hit._shading_normal, -ray_direction) > 0.0f
-                ? hit._shading_normal : hit._geometric_normal;
-            guide_albedo = float4(hit._material._is_glass ? 1.0.xxx : saturate(hit._material._albedo), 1.0f);
-            const float normal_length_squared = dot(normal, normal);
-            guide_normal = float4(normal_length_squared > 1e-12f && all(isfinite(normal))
-                ? normal * rsqrt(normal_length_squared) : 0.0.xxx, 1.0f);
-        }
-#endif
-        if (hit._light_index != 0xffffffffu)
-        {
-#if defined(PATH_TRACER_MNEE)
-            if (has_manifold_receiver && manifold_path._vertex_count > 0u)
-                emission_mis_weight = EvaluateManifoldHitMIS(manifold_path, manifold_receiver_position, hit._light_index,
-                    manifold_receiver_bsdf_pdf, hit._world_position,
-                    GetPathUnifiedLightSelectionPMF(hit._light_index, GetUnifiedLightCount()));
-            else
-#endif
-            if (has_previous_bsdf_sample)
-                emission_mis_weight = PowerHeuristic(previous_bsdf_pdf, hit._light_pdf);
-        }
-        const float3 emission = hit._light_index != 0xffffffffu ? hit._light_radiance : hit._material._emission;
-        radiance += throughput * emission * emission_mis_weight;
-        if (depth == max_depth)
-            break;
-
-        TraceContext trace_context = CreatePathTraceContext(hit._material, hit._front_face != 0u);
-        float3 wo = -ray_direction;
-        // Smooth corner normals can face away from a grazing ray even on a front-facing triangle.
-        // Use the oriented geometric normal in that case so BSDF evaluation and sampling remain valid.
-        if (dot(hit._shading_normal, wo) <= 0.0f)
-            hit._shading_normal = hit._geometric_normal;
-
-        // 临时诊断开关：定义后只统计穿透/反射到几何体或环境的能量，跳过直接光与光源采样，
-        // 用来区分「黑边来自几何/遍历」还是「来自光照估计」。排查完应保持注释状态。
-        // #define PROBE_GEOMETRY_ONLY 1
-#if defined(PROBE_GEOMETRY_ONLY)
-        radiance += 0.0.xxx;
-#else
-        radiance += throughput * EvaluatePathDirectLighting(hit, trace_context, wo, random_context);
-#endif
-
-        PathBounceSample bounce = SamplePathBounce(hit, trace_context, wo, random_context);
-        if (!bounce._valid)
-            break;
-
-#if defined(PATH_TRACER_MNEE)
-        if (bounce._is_delta)
-        {
-            if (has_manifold_receiver && bounce._is_transmission &&
-                manifold_path._vertex_count < kMaxManifoldVertices && AppendManifoldVertex(manifold_path, hit))
-            {
-                manifold_path._event_pdf *= bounce._pdf;
-            }
-            else
-            {
-                has_manifold_receiver = false;
-            }
-        }
-        else
-        {
-            has_manifold_receiver = true;
-            manifold_receiver_bsdf_pdf = bounce._pdf;
-            manifold_receiver_position = hit._world_position;
-            manifold_path = (ManifoldPath)0;
-            manifold_path._event_pdf = 1.0f;
-        }
-#endif
-
-        // 法线已朝向入射侧，折射方向在进出两种情况下都与它反向；用几何面的正背面区分进出。
-        if (bounce._is_transmission)
-            medium_sigma_a = hit._front_face != 0u ? hit._material._sigma_a : 0.0.xxx;
-
-        throughput *= bounce._throughput_weight;
-        if (!ApplyPathRussianRoulette(depth, random_context, throughput))
-            break;
-
-        previous_bsdf_pdf = bounce._pdf;
-        has_previous_bsdf_sample = bounce._carry_mis;
-        ray_origin = bounce._ray_origin;
-        ray_direction = bounce._ray_direction;
-        ++depth;
-    }
-
-#if defined(PATH_TRACER_OIDN_GUIDES)
-    StorePathGuides(pixel, guide_albedo, guide_normal);
-#endif
-    return max(radiance, 0.0.xxx);
+    return result._radiance;
 }
 
 #endif // PATH_TRACER_CORE_HLSLI

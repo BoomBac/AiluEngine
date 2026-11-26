@@ -3,6 +3,7 @@
 #include "Assets/AssetDocument.h"
 #include "Inspector/ComponentEditors/TransformComponentEditor.h"
 #include "Inspector/ComponentEditors/CameraComponentEditor.h"
+#include "Inspector/ComponentEditors/LightComponentEditor.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/MultiComponentEditor.h"
@@ -15,6 +16,9 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ResourceMgr.h"
+#include "Render/LightTransport/CpuTraceSceneAdapter.h"
+#include "Render/LightTransport/CpuTransportSceneAccess.h"
+#include "Scene/TransformSystem.h"
 #include <iostream>
 #include <limits>
 
@@ -804,7 +808,89 @@ static bool CheckCameraInspectorUndo()
     return true;
 }
 
-int main()
+static bool CheckLightRadiusInspector()
+{
+    ResourceMgr resource_manager;
+    auto scene = MakeRef<SceneManagement::Scene>("LightRadiusInspectorSmoke", false);
+    const auto first = scene->AddObject("FirstLight");
+    scene->GetRegister().AddComponent<ECS::LightComponent>(first);
+    auto &scene_registry = scene->GetRegister();
+    ECS::Signature transform_signature;
+    transform_signature.set(scene_registry.GetComponentTypeID<ECS::TransformComponent>(), true);
+    auto *transforms = scene_registry.RegisterSystem<ECS::TransformSystem>(transform_signature);
+    const auto light = [&](ECS::Entity entity) { return scene->GetRegister().GetComponent<ECS::LightComponent>(entity); };
+    const auto accepts_cpu_profile = [&]()
+    {
+        for (auto entity : scene_registry.EntityView<ECS::TransformComponent>())
+            scene_registry.EntitySignatureChanged(entity);
+        transforms->Update(scene_registry, 0.0f);
+        auto snapshot = Render::LightTransport::BuildCpuTraceSceneSnapshot(*scene);
+        if (!snapshot._success)
+        {
+            std::cout << "CPU snapshot fixture failed: " << snapshot._error << '\n';
+            return false;
+        }
+        Render::LightTransport::CpuTransportSceneAccess access;
+        String error;
+        return Render::LightTransport::BuildCpuTransportSceneAccess(snapshot._scene, Vector3f::kZero, false, access, error);
+    };
+    for (const auto type : {ECS::ELightType::kSpot, ECS::ELightType::kPoint, ECS::ELightType::kDirectional})
+    {
+        light(first)->_type = type;
+        light(first)->_light._source_radius = 0.05f;
+        light(first)->_light._angular_radius = 0.265f;
+        if (accepts_cpu_profile()) return Failure(__LINE__);
+        UI::VerticalBox panel;
+        ComponentEditorContext context;
+        context._scene = scene.get();
+        context._entity = first;
+        context._entities = {first};
+        context._content = &panel;
+        LightComponentEditor editor;
+        editor.Build(context);
+        auto *radius = FindCameraControl<UI::Slider>(panel,
+            type == ECS::ELightType::kDirectional ? "LightAngularRadius" : "LightSourceRadius");
+        if (radius == nullptr) return Failure(__LINE__);
+        const auto revision = scene->EditRevision();
+        radius->SetValue(0.0f);
+        if (radius->GetValue() != 0.0f || scene->EditRevision() <= revision || !accepts_cpu_profile())
+            return Failure(__LINE__);
+    }
+    const auto second = scene->AddObject("SecondLight");
+    scene->GetRegister().AddComponent<ECS::LightComponent>(second);
+    light(first)->_type = ECS::ELightType::kSpot;
+    light(first)->_light._source_radius = 0.05f;
+    light(second)->_type = ECS::ELightType::kPoint;
+    light(second)->_light._source_radius = 0.2f;
+    auto &registry = ComponentEditorRegistry::Get();
+    if (registry.Find(ECS::LightComponent::StaticComponentTypeId()) == nullptr)
+        registry.Register<ECS::LightComponent>("Light");
+    ComponentEditorContext context;
+    context._scene = scene.get();
+    context._entity = first;
+    context._entities = {first, second};
+    context._component_info = registry.Find(ECS::LightComponent::StaticComponentTypeId());
+    bool found = false;
+    for (const auto &field : BuildComponentInspectorFields(context))
+    {
+        if (field._key != "_light._source_radius") continue;
+        if (!field._read(*scene, first) || !field._read(*scene, second)) return Failure(__LINE__);
+        InspectorPropertyCommand command(scene, {*scene->FindEntityGuid(first), *scene->FindEntityGuid(second)}, field);
+        command.Preview(0.0);
+        command.Execute();
+        if (light(first)->_light._source_radius != 0.0f || light(second)->_light._source_radius != 0.0f || !accepts_cpu_profile())
+            return Failure(__LINE__);
+        command.Undo();
+        if (light(first)->_light._source_radius != 0.05f || light(second)->_light._source_radius != 0.2f || accepts_cpu_profile())
+            return Failure(__LINE__);
+        command.Execute();
+        if (!accepts_cpu_profile()) return Failure(__LINE__);
+        found = true;
+    }
+    return found;
+}
+
+int main(int argc, char **argv)
 {
     std::cout << std::unitbuf;
     LogMgr::Init();
@@ -818,15 +904,23 @@ int main()
         std::cout << (result ? "PASS group=" : "FAIL group=") << name << '\n';
         passed &= result;
     };
-    run("transform", CheckMultiEdit);
-    run("transform_panel", CheckPropertyPanel);
-    run("coverage", CheckComponentCoverage);
-    run("dynamic", CheckDynamicAndCoupledFields);
-    run("generic_panel", CheckGenericPanel);
-    run("camera_inspector_undo", CheckCameraInspectorUndo);
-    run("physics", CheckPhysicsConfiguration);
+    const bool light_only = argc > 1 && StringView(argv[1]) == "--light-radius";
+    if (light_only)
+        run("light_radius_inspector", CheckLightRadiusInspector);
+    else
+    {
+        run("transform", CheckMultiEdit);
+        run("transform_panel", CheckPropertyPanel);
+        run("coverage", CheckComponentCoverage);
+        run("dynamic", CheckDynamicAndCoupledFields);
+        run("generic_panel", CheckGenericPanel);
+        run("camera_inspector_undo", CheckCameraInspectorUndo);
+        run("physics", CheckPhysicsConfiguration);
+        run("light_radius_inspector", CheckLightRadiusInspector);
+    }
     std::cout << (passed ? "PASS" : "FAIL")
-        << ": Inspector mixed-value UI, multi-edit, undo/redo, serialization and lifetime\n";
+        << (light_only ? ": Light radius Inspector controls, multi-edit Undo/Redo and CPU transport profile\n"
+                       : ": Inspector mixed-value UI, multi-edit, undo/redo, serialization and lifetime\n");
     ProjectManager::Shutdown();
     ObjectRegister::Shutdown();
     Allocator::Shutdown();

@@ -23,4 +23,35 @@
 
 ## Handoff
 
-记录实际共享算法覆盖与三端能力矩阵；基础 profile 已对等。尚未支持的 CPU 高级功能进入 M6/M7，不能宣称全量 parity。
+记录实际共享算法覆盖与三端能力矩阵；只有三端基础 profile 验证完成后才能声明对等。尚未支持的 CPU 高级功能进入 M6/M7，不能宣称全量 parity。
+
+## Current result
+
+M5 **User released with known defect / 用户明确放行**（2026-11-26，D32）。[LT-001](known-defects.md)仍Open；
+失败和未运行项保持原状态，不表示全部Acceptance Criteria通过。允许后续进入M6，本次未启动M6。
+
+- [x] 单源基础循环、GPU output 分离、CPU Path/Direct/Single/Full；生产 Compute/DXR 及消费者 shader 编译。
+- [x] CPU 302 checks、独立 path state 16 checks、既有 M1–M4 CPU 回归。
+- [x] Software Compute：同一四三角形数据的128 path +768 receiver数值及命中/RNG/分量比较。
+- [x] 生产 Software Compute/BVH：普通及玻璃/矩形光/斜法线场景各8配置，原生 HDR/guide before/after；denoiser host contract、compute PSO cache smoke。
+- [x] RTX5070 固定点 DXR：896样本 CPU/Compute/DXR、命中/RNG/分量与色溢比较通过，详见 `m5-dxr-results.md`。
+- [x] 独立 OIDN CUDA/DX12 实际执行：guided/color-only 前后输入及输出比较通过；Engine 的 OIDN 配置仍为 OFF。
+- [ ] 生产DXR全部HDR/guide组合及三端整体验收；MNEE功能回归保留为LT-001，D32仅解除M5推进阻塞。
+
+原Acceptance Criteria中未通过/未完成项保持未勾选；本次放行为独立的D32用户决定，不沿用M0–M4豁免，也不把缺陷改为Pass。
+
+
+## Current execution contract (2026-11-26)
+
+- M5 was explicitly user-released with known defect LT-001 on2026-11-26 (D32). M6 may subsequently start;
+  it has not started in this documentation-only update. Its own gates remain unchanged.
+- Historical pre-M5 sources were recorded at `F:/AiluEngine/TestArtifacts/LightTransport_M5_20261126/baseline-shaders`;
+  that directory is unavailable on the current machine. Do not claim its exact inputs were recovered.
+- Current continuation uses `F:/AiluEngine/TestArtifacts/LightTransport_M5_Dxr_20261126_01/` and the explicit original-Git
+  baseline described in `m5-dxr-results.md`. Prior evidence and unrelated dirty files are retained.
+- Numerical policy, registered before first M5 run: integer RNG exact; deterministic CPU/GPU values use
+  `abs_error <= 2e-5 + 2e-4 * abs(reference)`; every reported output finite. Independent statistical comparisons use
+  `max(2e-4 + 0.02 * abs(reference), 3 * hypot(stderr, reference_stderr))`, with seeds `11,23,37,53,71,97,131,173`.
+- Production regression supplements actual tests with optimized, debug/reflection-stripped DXIL byte comparisons of all
+  16 existing Compute/DXR variants. A mismatch requires investigation. Offline equality does not prove GPU images or supported-DXR execution.
+- M0–M4 GPU/DXR waiver does not automatically apply to M5. Record supported-DXR and production image tests separately.

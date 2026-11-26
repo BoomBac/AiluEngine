@@ -35,12 +35,15 @@ namespace Ailu::Render
         static constexpr u32 kMaxDebugSurfels = 4096u;
 
         void SetPoints(std::span<const SurfelDebugData> points);
+        bool TrySetPoints(std::span<const SurfelDebugData> points);
+        bool TryApplyLighting(u64 expected_point_revision, std::span<const SurfelDebugData> points);
         void LoadDefaultFixture(const Vector3f &anchor = Vector3f::kZero, u32 base_frame = 0u);
         void Clear();
         void SetDiskRadius(f32 radius);
 
         u32 PointCount() const { return static_cast<u32>(_points.size()); }
         u32 Capacity() const { return _buffer_capacity; }
+        u64 PointRevision() const { return _point_revision; }
         bool IsEmpty() const { return _points.empty(); }
         GPUBuffer *Buffer() const { return _debug_points.get(); }
         GPUBuffer *CoverageBuffer() const
@@ -57,6 +60,7 @@ namespace Ailu::Render
         Ref<GPUBuffer> _debug_points;
         Ref<GPUBuffer> _dummy_buffer;
         u32 _buffer_capacity = 0u;
+        u64 _point_revision = 0u;
         bool _dirty = false;
     };
 }

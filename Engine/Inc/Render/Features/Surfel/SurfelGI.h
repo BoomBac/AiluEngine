@@ -7,11 +7,13 @@
 #include "Render/Features/RenderFeature.h"
 #include "Render/Features/Surfel/SurfelDebugData.h"
 #include "Render/Features/Surfel/SurfelSceneGeometry.h"
+#include "Render/LightTransport/SurfelReferenceFill.h"
 #include "Render/Shader.h"
 #include "Render/ShaderFeatureInterop.h"
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace Ailu::SceneManagement
 {
@@ -107,6 +109,22 @@ namespace Ailu::Render
         bool SetStaticDebugDiskRadius(f32 radius);
         f32 StaticDebugDiskRadius() const { return _static_debug_disk_radius; }
         u64 StaticGeometryChecksum() const;
+        u64 ReferenceLightingHash() const;
+        std::span<const Surfel> StaticSurfelData() const { return _gpu_surfels; }
+        LightTransport::SurfelReferenceSettings &ReferenceConfig() { return _reference_config; }
+        const LightTransport::SurfelReferenceSettings &ReferenceConfig() const { return _reference_config; }
+        const LightTransport::SurfelReferenceFillResult &ReferenceStats() const { return _reference_result; }
+        const String &ReferenceLastMessage() const { return _reference_last_message; }
+        bool ReferenceLastSucceeded() const
+        {
+            return _reference_last_succeeded && !_reference_stale &&
+                   (!_reference_result._success ||
+                    (_reference_result._point_revision == _debug_source.PointRevision() &&
+                     _reference_result._settings._mode == _reference_config._mode));
+        }
+        bool FillReference(const SceneManagement::Scene *scene, String &error);
+        void ResetReference();
+        bool ExportReference(const String &path, String &error) const;
         // Runtime 48B records. Count stays zero while a rebuilt snapshot is waiting for its upload.
         GPUBuffer *SurfelBuffer() const { return _surfel_buffer.get(); }
         u32 SurfelCount() const
@@ -126,6 +144,14 @@ namespace Ailu::Render
         bool _has_active_component = false;
         SurfelPlacementConfig _static_config;
         SurfelStaticBuildStats _static_stats;
+        LightTransport::SurfelReferenceSettings _reference_config;
+        LightTransport::SurfelReferenceFillResult _reference_result;
+        String _reference_last_message = "Not filled";
+        bool _reference_last_succeeded = false;
+        bool _reference_scene_bound = false;
+        bool _reference_stale = false;
+        u64 _reference_scene_edit_revision = 0u;
+        std::weak_ptr<SceneManagement::SceneLifetimeReference> _reference_scene;
         std::weak_ptr<SceneManagement::SceneLifetimeReference> _static_scene;
         std::vector<SurfelCandidate> _static_surfels;
         f32 _static_debug_disk_radius = 0.1f;

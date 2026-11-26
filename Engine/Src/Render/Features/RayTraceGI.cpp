@@ -402,6 +402,11 @@ namespace Ailu
             const auto view = _view_passes.find(view_id);
             return view != _view_passes.end() ? view->second._pass->_primary_dispatch_count : 0u;
         }
+        u32 RayTraceGI::GetViewSampleIndex(u64 view_id) const
+        {
+            const auto view = _view_passes.find(view_id);
+            return view != _view_passes.end() ? view->second._pass->_frame_counter : 0u;
+        }
         PathTracingDenoiserDiagnostics RayTraceGI::DenoiserDiagnostics() const
         {
             std::lock_guard lock(_denoiser_diagnostics_mutex);

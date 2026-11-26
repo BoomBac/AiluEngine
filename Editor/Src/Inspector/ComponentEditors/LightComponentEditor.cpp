@@ -191,12 +191,12 @@ namespace Ailu
 
             if (comp->_type == ECS::ELightType::kDirectional)
             {
-                Editor::AddFloatSliderRow(context._content, "Angular Radius", 0.01f, 5.0f, light_data._angular_radius,
+                Editor::AddFloatSliderRow(context._content, "Angular Radius", 0.0f, 5.0f, light_data._angular_radius,
                                           [&light_data, context](f32 value)
                 {
                     light_data._angular_radius = value;
                     context.MarkSceneDirty();
-                });
+                })->Name("LightAngularRadius");
             }
             else if (comp->_type == ECS::ELightType::kArea)
             {
@@ -274,12 +274,15 @@ namespace Ailu
                     light_data._range = value;
                     context.MarkSceneDirty();
                 });
+            }
+            if (comp->_type == ECS::ELightType::kPoint || comp->_type == ECS::ELightType::kSpot)
+            {
                 Editor::AddFloatSliderRow(context._content, "Source Radius", 0.0f, 10.0f, light_data._source_radius,
                                           [&light_data, context](f32 value)
                 {
                     light_data._source_radius = value;
                     context.MarkSceneDirty();
-                });
+                })->Name("LightSourceRadius");
             }
         }
 

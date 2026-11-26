@@ -3,6 +3,7 @@
 #define INSPECTOR_COMPONENTEDITORS_SURFELGICOMPONENTEDITOR_H
 
 #include "Inspector/IComponentEditor.h"
+#include "Framework/Core/String.h"
 
 namespace Ailu::UI
 {
@@ -24,11 +25,22 @@ namespace Ailu::Editor
 
     private:
         void RefreshStaticStatus(Render::SurfelGIFeature *feature);
+        void RefreshReferenceStatus(Render::SurfelGIFeature *feature);
 
         UI::Text *_static_state = nullptr;
         UI::Text *_static_counts = nullptr;
         UI::Text *_static_time = nullptr;
         UI::Text *_static_detail = nullptr;
+        UI::Text *_gi_status = nullptr;
+        UI::Text *_reference_state = nullptr;
+        UI::Text *_reference_counts = nullptr;
+        UI::Text *_reference_time = nullptr;
+        UI::Text *_reference_range = nullptr;
+        UI::Text *_reference_errors = nullptr;
+        UI::Text *_reference_provenance = nullptr;
+        UI::Text *_reference_export_status = nullptr;
+        String _reference_csv_path;
+        String _reference_json_path;
     };
 }
 

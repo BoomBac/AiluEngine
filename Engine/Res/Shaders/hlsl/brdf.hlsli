@@ -1,5 +1,7 @@
 #ifndef __BRDF_H__
 #define __BRDF_H__
+#include "light_transport/shared_math.hlsli"
+#include "light_transport/opaque_bsdf.hlsli"
 #include "constants.hlsli"
 //#include "cbuffer.hlsl"
 #include "input.hlsli"
@@ -13,11 +15,6 @@
 #endif //MEDIUMP_FLT_MAX
 
 //https://github.com/EpicGames/UnrealEngine/blob/release/Engine/Shaders/Private/BRDF.ush
-
-float RoughnessToAlpha(float roughness)
-{
-    return max(roughness * roughness, 1e-6);
-}
 
 //----------Specular D,Normal Distribution Function（法线分布）--------------------------------------------
 // Generalized-Trowbridge-Reitz distribution
@@ -101,12 +98,12 @@ half Pow5(half v)
 //计算寒霜优化版diffuse
 float3 F_Schlick(in float3 f0 , in float f90 , in float hov)
 {
-	return f0 + ( f90 - f0 ) * Pow5(1.f - hov);
+    return FresnelSchlick(f0, f90, hov);
 }
 //FRESNEL近似版本
 float3 F_Schlick(float3 f0,float hov)
 {
-	return f0 + ( 1 - f0 ) * Pow5(1.f - hov);
+    return FresnelSchlick(f0, 1.0f, hov);
 }
 //for ibl diffuse
 float3 F_SchlickRoughness(float cosTheta, float3 f0, float roughness)
@@ -177,15 +174,7 @@ float G_GGX(float dotVN, float alphag)
 // Heitz 2014, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs"
 float V_SmithGGXCorrelated(float NoV, float NoL, float roughness) 
 {
-    float a2 = roughness * roughness;
-    // TODO: lambdaV can be pre-computed for all the lights, it should be moved out of this function
-    float lambdaV = NoL * sqrt((NoV - a2 * NoV) * NoV + a2);
-    float lambdaL = NoV * sqrt((NoL - a2 * NoL) * NoL + a2);
-    float v = 0.5 / (lambdaV + lambdaL);
-    // a2=0 => v = 1 / 4*NoL*NoV   => min=1/4, max=+inf
-    // a2=1 => v = 1 / 2*(NoL+NoV) => min=1/4, max=+inf
-    // clamp to the maximum value representable in mediump
-    return min(v,MEDIUMP_FLT_MAX);
+    return OpaqueSmithVisibility(NoV, NoL, roughness);
 }
 //SchlickGGX近似
 float GeometrySchlickGGX(float cos_theta, float roughness)

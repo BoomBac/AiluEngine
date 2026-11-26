@@ -698,6 +698,10 @@ add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MeshInspectorFields.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/TransformComponentEditor.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/CameraComponentEditor.cpp)
+target_sources(InspectorMultiEditSmoke PRIVATE
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/LightComponentEditor.cpp
+    ${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp
+    ${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp)
 ailu_configure_test_target(InspectorMultiEditSmoke)
 add_custom_command(TARGET InspectorMultiEditSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:InspectorMultiEditSmoke>")
@@ -1115,6 +1119,140 @@ target_link_libraries(ShaderCookSmoke PRIVATE Engine
     "${AILU_EXT_PACKAGES_DIR}/dxc/lib/x64/dxcompiler.lib" d3dcompiler dxguid)
 add_custom_command(TARGET ShaderCookSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ShaderCookSmoke>")
+
+add_executable(LightTransportCompileProbe LightTransportCompileProbe.cpp)
+ailu_configure_test_target(LightTransportCompileProbe)
+target_include_directories(LightTransportCompileProbe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(LightTransportCompileProbe PRIVATE
+    AILU_LIGHT_TRANSPORT_PROBE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/LightTransportProbe"
+    AILU_LIGHT_TRANSPORT_SHARED_SOURCE_DIR="${ENGINE_ROOT_PATH}/Res/Shaders/hlsl/light_transport")
+target_link_libraries(LightTransportCompileProbe PRIVATE Engine d3d12 dxgi)
+add_custom_command(TARGET LightTransportCompileProbe POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LightTransportCompileProbe>"
+    VERBATIM)
+
+add_executable(LightTransportMathSmoke LightTransportMathSmoke.cpp)
+target_include_directories(LightTransportMathSmoke PRIVATE "${ENGINE_ROOT_PATH}/Res/Shaders/hlsl")
+target_link_libraries(LightTransportMathSmoke PRIVATE Ailu::Math)
+set_target_properties(LightTransportMathSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME LightTransportMathSmoke COMMAND LightTransportMathSmoke)
+
+add_executable(LightTransportSceneSmoke LightTransportSceneSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTraceScene.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/BVHBuilder.cpp")
+target_compile_definitions(LightTransportSceneSmoke PRIVATE AILU_BUILD_DLL)
+target_link_libraries(LightTransportSceneSmoke PRIVATE Ailu::Math)
+set_target_properties(LightTransportSceneSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME LightTransportSceneSmoke COMMAND LightTransportSceneSmoke)
+
+add_executable(LightTransportIrradianceSmoke LightTransportIrradianceSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/IrradianceIntegrator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTransportSceneAccess.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTraceScene.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/BVHBuilder.cpp")
+target_compile_definitions(LightTransportIrradianceSmoke PRIVATE AILU_BUILD_DLL)
+target_include_directories(LightTransportIrradianceSmoke PRIVATE "${ENGINE_ROOT_PATH}")
+target_link_libraries(LightTransportIrradianceSmoke PRIVATE Ailu::Math)
+set_target_properties(LightTransportIrradianceSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(LightTransportIrradianceSmoke PRIVATE /utf-8)
+endif()
+add_test(NAME LightTransportIrradianceSmoke COMMAND LightTransportIrradianceSmoke)
+
+add_executable(LightTransportSurfelReferenceSmoke LightTransportSurfelReferenceSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/SurfelReferenceFill.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/IrradianceIntegrator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTransportSceneAccess.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTraceScene.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/BVHBuilder.cpp")
+target_compile_definitions(LightTransportSurfelReferenceSmoke PRIVATE AILU_BUILD_DLL)
+target_include_directories(LightTransportSurfelReferenceSmoke PRIVATE "${ENGINE_ROOT_PATH}")
+target_link_libraries(LightTransportSurfelReferenceSmoke PRIVATE Ailu::Math)
+if(MSVC)
+    target_compile_options(LightTransportSurfelReferenceSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(LightTransportSurfelReferenceSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME LightTransportSurfelReferenceSmoke COMMAND LightTransportSurfelReferenceSmoke)
+
+add_executable(LightTransportSurfelReferenceSceneSmoke LightTransportSurfelReferenceSceneSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/PipelineState.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp")
+ailu_configure_test_target(LightTransportSurfelReferenceSceneSmoke)
+target_link_libraries(LightTransportSurfelReferenceSceneSmoke PRIVATE Engine)
+add_custom_command(TARGET LightTransportSurfelReferenceSceneSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LightTransportSurfelReferenceSceneSmoke>"
+    VERBATIM)
+
+add_executable(LightTransportSceneAdapterSmoke LightTransportSceneAdapterSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/PipelineState.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp")
+ailu_configure_test_target(LightTransportSceneAdapterSmoke)
+target_link_libraries(LightTransportSceneAdapterSmoke PRIVATE Engine)
+add_custom_command(TARGET LightTransportSceneAdapterSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LightTransportSceneAdapterSmoke>"
+    VERBATIM)
+
+add_executable(LightTransportMathGpuSmoke LightTransportMathGpuSmoke.cpp "${ENGINE_ROOT_PATH}/Src/Render/ShaderArtifact.cpp")
+ailu_configure_test_target(LightTransportMathGpuSmoke)
+target_compile_definitions(LightTransportMathGpuSmoke PRIVATE
+    AILU_LIGHT_TRANSPORT_SHARED_SOURCE_DIR="${ENGINE_ROOT_PATH}/Res/Shaders/hlsl/light_transport")
+target_link_libraries(LightTransportMathGpuSmoke PRIVATE Engine d3d12 dxgi)
+add_custom_command(TARGET LightTransportMathGpuSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LightTransportMathGpuSmoke>"
+    VERBATIM)
+
+add_executable(LightTransportPathStateSmoke LightTransportPathStateSmoke.cpp)
+target_include_directories(LightTransportPathStateSmoke PRIVATE "${ENGINE_ROOT_PATH}")
+target_link_libraries(LightTransportPathStateSmoke PRIVATE Ailu::Math)
+set_target_properties(LightTransportPathStateSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME LightTransportPathStateSmoke COMMAND LightTransportPathStateSmoke)
+
+add_executable(LightTransportPathSmoke LightTransportPathSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/PathIntegrator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/IrradianceIntegrator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTransportSceneAccess.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/LightTransport/CpuTraceScene.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/BVHBuilder.cpp")
+target_compile_definitions(LightTransportPathSmoke PRIVATE AILU_BUILD_DLL)
+target_include_directories(LightTransportPathSmoke PRIVATE "${ENGINE_ROOT_PATH}")
+target_link_libraries(LightTransportPathSmoke PRIVATE Ailu::Math)
+set_target_properties(LightTransportPathSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if(MSVC)
+    target_compile_options(LightTransportPathSmoke PRIVATE /utf-8)
+endif()
+add_test(NAME LightTransportPathSmoke COMMAND LightTransportPathSmoke)
+
+add_executable(LightTransportPathGpuSmoke LightTransportPathGpuSmoke.cpp
+    "${ENGINE_ROOT_PATH}/Src/Render/ShaderArtifact.cpp")
+ailu_configure_test_target(LightTransportPathGpuSmoke)
+target_link_libraries(LightTransportPathGpuSmoke PRIVATE Engine d3d12 dxgi)
+add_custom_command(TARGET LightTransportPathGpuSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LightTransportPathGpuSmoke>"
+    VERBATIM)
+
+add_executable(LightTransportProductionGpuAcceptance EXCLUDE_FROM_ALL LightTransportProductionGpuAcceptance.cpp)
+ailu_configure_test_target(LightTransportProductionGpuAcceptance)
+target_link_libraries(LightTransportProductionGpuAcceptance PRIVATE d3d12)
+add_custom_command(TARGET LightTransportProductionGpuAcceptance POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:LightTransportProductionGpuAcceptance>"
+    VERBATIM)
+
+# Exercise the optional dynamic CUDA runtime on captured transport inputs without changing the Engine's OFF/ON configuration.
+add_executable(LightTransportOidnGpuAcceptance EXCLUDE_FROM_ALL LightTransportOidnGpuAcceptance.cpp
+    "${ENGINE_ROOT_PATH}/Src/RHI/DX12/OidnGpuInteropD3D12.cpp")
+target_include_directories(LightTransportOidnGpuAcceptance PRIVATE "${ENGINE_ROOT_PATH}/Src" "${ENGINE_ROOT_PATH}/Ext/DirectXTex/DirectXTex")
+target_compile_definitions(LightTransportOidnGpuAcceptance PRIVATE AILU_WITH_OIDN_GPU=1)
+target_link_libraries(LightTransportOidnGpuAcceptance PRIVATE DirectXTex d3d12 dxgi dxguid ole32 windowscodecs)
+set_target_properties(LightTransportOidnGpuAcceptance PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 
 add_executable(PackageBuilderSmoke PackageBuilderSmoke.cpp)
 ailu_configure_test_target(PackageBuilderSmoke)

@@ -36,11 +36,13 @@ struct CpuTraceTriangle
 
 ## Validation / Acceptance Criteria
 
-- [ ] Headless CPU test 不初始化 GPU/RHI，空/单三角形/多个实例可构建/销毁；snapshot 使用期间无外部 mutable 引用或悬空引用。
-- [ ] closest / any 与暴力 oracle 一致（至少 10,000 条固定 seed 测试射线，含边界、近平行、遮挡及有限 t）。任何边界 tie 采用明示规则，不算任意成功。
-- [ ] 负缩放、非均匀缩放、法线方向、UV、ID、BVH 重排映射测试通过；ray offset 的 self-intersection 测试通过或明确留给 M3。
-- [ ] 记录 CPU 支持及拒绝的输入；真实小型静态场景 snapshot 可构建，报告三角形/node 数、构建时间及内存（仅记录，不设性能优化目标）。
-- [ ] GPU baseline 保持不变；若场景提取接口发生变化，相关 GPU 回归通过。
+- [x] Headless CPU test 不初始化 GPU/RHI，空/单三角形/多个实例可构建/销毁；snapshot 使用期间无外部 mutable 引用或悬空引用。
+- [x] closest / any 与暴力 oracle 一致（12,000 条固定 seed 射线）；tie 选择最低原始 triangle index。
+- [x] 负缩放、非均匀缩放、斜法线逆转置、UV、ID、BVH 重排测试通过；ray offset / self-intersection 明确留给 M3。
+- [x] 严格 profile 与拒绝诊断、真实 ECS 场景、tri/node/time/owned bytes 已记录。
+- [x] M2 未修改 shader 或原 GPU extraction；GPU 图像/硬件 DXR 按用户 D12 豁免，保持未验证。
+
+2026-11-26：Passed with explicit waiver，执行记录见 [m2-results.md](m2-results.md)。
 
 ## Handoff
 

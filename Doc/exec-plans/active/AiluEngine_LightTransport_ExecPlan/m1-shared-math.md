@@ -24,10 +24,12 @@
 
 ## Validation / Acceptance Criteria
 
-- [ ] C++ 与 HLSL 编译同一物理算法文件，纯数学不包含 GPU binding、RHI/RDG；确认实际 shader package 能找到共享头。
-- [ ] CPU/Compute 数值 harness 通过 RNG、ONB、cosine/PDF、MIS、已迁移 BSDF/光源数学测试，包含 grazing 与零/极值案例。
-- [ ] DXR 与 Compute 的既有 variants 全部按 M0 验收，现有 PT/其他共享采样消费者无回归；未迁移高级算法保持原功能。
-- [ ] 列出已迁移及待迁移函数、旧 wrapper、依赖变化、CPU/HLSL 构建日志。不存在同一能力的双份有效数学实现。
+- [x] C++ 与 HLSL 编译同一物理算法文件，纯数学不包含 GPU binding、RHI/RDG；确认实际 shader package 能找到共享头。
+- [x] CPU/Compute 数值 harness 通过 RNG、ONB、cosine/PDF、MIS、已迁移 BSDF/光源数学测试，包含 grazing 与零/极值案例。
+- [x] DXR 与 Compute 既有 variants 和其他消费者离线编译 21/21 通过；GPU 图像/硬件 DXR 按用户 D12 明确豁免，未验证。
+- [x] 列出已迁移及待迁移函数、旧 wrapper、依赖变化、CPU/HLSL 构建日志。不存在同一能力的双份有效数学实现。
+
+2026-11-26 独立验收：Passed with explicit waiver。实现清单、未迁移范围、初次失败与最终命令见 [m1-results.md](m1-results.md)。
 
 ## Handoff
 

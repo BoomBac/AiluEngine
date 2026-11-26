@@ -1,7 +1,7 @@
 # AiluEngine — Cross-Backend Light Transport Library ExecPlan
 
 > 类型：分阶段 ExecPlan · 面向 Codex / 实现 Agent\
-> 状态：待实施 · 不包含任何已执行的源码修改或测试结果\
+> 状态：M5 已获用户明确放行（User released with known defect）；生产DXR MNEE失败保留为LT-001，测试未全通过。M6可后续进入，尚未开始；详见 `progress.md` 与 `known-defects.md`\
 > 基线参考：GitHub `master` @ `34fc58931e60c8319943f78ff38a4d0e016ff35b`\
 > 首个可用交付点：M4 — CPU 静态 Surfel 参考辐照度填充。最终目标：同一份光传输算法在 CPU、DXR、Software GPU 三种后端运行。
 
@@ -147,10 +147,12 @@ struct TransportHit { uint32_t _kind, _primitive_index, _triangle_index, _front_
 
 ## 9. Current Milestone / Progress / Decision Log / Surprises & Discoveries / Validation / Outcomes
 
-全部维护在 [progress.md](progress.md)，不得在每个 Milestone 重复维护多份全局状态。各 Milestone 文件仅写当前阶段的实现细节和验收。初始状态 M0 未开始。
+全部维护在 [progress.md](progress.md)，不得在每个 Milestone 重复维护多份全局状态。各 Milestone 文件仅写当前阶段的实现细节和验收。
+当前状态以 progress 为准；M5 已于2026-11-26获用户明确放行，LT-001仍Open，允许后续进入M6。本次只记录放行，未启动M6。
 
 ## 10. Known Follow-ups
 
+- [LT-001：生产 DXR MNEE HDR 回归](known-defects.md)：M5用户放行遗留，未修复；保留失败/未运行矩阵及复现入口。
 - GPU 动态 Surfel Placement、重建核/空间索引及实时累积预算；本计划只提供可控输入和参考积分器。
 - 大场景 CPU TLAS/BLAS、SIMD、并行/任务调度和动态场景；只有性能/内存证据才启动。
 - Lightmap Baking / DDGI 复用该库、通用路径记录 UI；本次不新增这些功能。

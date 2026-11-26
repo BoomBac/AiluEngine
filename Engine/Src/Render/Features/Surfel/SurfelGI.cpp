@@ -1,3 +1,8 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
 #include "Render/Features/Surfel/SurfelGI.h"
 
 #include "Framework/Common/ResourceMgr.h"
@@ -10,13 +15,18 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
 #include "Render/Texture.h"
+#include "Render/LightTransport/CpuTraceSceneAdapter.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <cctype>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 
@@ -25,6 +35,7 @@ namespace Ailu::Render
     namespace
     {
         constexpr u32 kMaxCascadeCount = 5u;
+        std::atomic<u64> s_reference_export_serial{0u};
 
         const ShaderPropertyId kCameraDepthTexturePropertyId = Shader::PropertyID("_CameraDepthTexture");
         const ShaderPropertyId kCameraNormalsTexturePropertyId = Shader::PropertyID("_CameraNormalsTexture");
@@ -82,6 +93,13 @@ namespace Ailu::Render
         const u64 build_serial = _static_stats._build_serial;
         _static_stats = {};
         _static_stats._build_serial = build_serial;
+        _reference_result = {};
+        _reference_last_message = "Point set cleared";
+        _reference_last_succeeded = false;
+        _reference_scene_bound = false;
+        _reference_stale = false;
+        _reference_scene_edit_revision = 0u;
+        _reference_scene.reset();
         _debug_stats._fixture_point_count = 0u;
         _debug_stats._fixture_buffer_bytes = 0u;
         _debug_stats._rendered_disk_count = 0u;
@@ -89,10 +107,24 @@ namespace Ailu::Render
 
     void SurfelGIFeature::SynchronizeStaticScene(const SceneManagement::Scene &scene)
     {
+        const auto current = scene.LifetimeReference().lock();
+        const auto reference_owner = _reference_scene.lock();
+        if (_reference_result._success && _reference_scene_bound &&
+            (!reference_owner || reference_owner != current || reference_owner->_scene != &scene))
+        {
+            ResetReference();
+            _reference_last_message = "Scene changed; previous scene-bound reference lighting reset";
+        }
+        else if (_reference_result._success && _reference_scene_bound &&
+                 scene.EditRevision() != _reference_scene_edit_revision)
+        {
+            _reference_stale = true;
+            _reference_last_succeeded = false;
+            _reference_last_message = "Scene edit revision changed; published reference is stale; refill explicitly";
+        }
         if (!_static_stats._has_result)
             return;
         const auto owner = _static_scene.lock();
-        const auto current = scene.LifetimeReference().lock();
         if (!owner || owner != current || owner->_scene != &scene)
         {
             ClearDebugFixture();
@@ -174,9 +206,17 @@ namespace Ailu::Render
             attempt._last_build_succeeded = true;
             attempt._total_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
             // All CPU validation/allocation precedes replacement. SetPoints cannot clamp this capacity-checked result.
-            _debug_source.SetPoints(points);
+            if (!_debug_source.TrySetPoints(points))
+                return fail("Unable to atomically publish the complete debug point set");
             _static_surfels = std::move(placement._surfels);
             _gpu_surfels = std::move(gpu_surfels);
+            _reference_result = {};
+            _reference_last_message = "Placement changed; reference lighting reset";
+            _reference_last_succeeded = false;
+            _reference_scene_bound = false;
+            _reference_stale = false;
+            _reference_scene_edit_revision = 0u;
+            _reference_scene.reset();
             _surfel_buffer_dirty = true;
             _static_scene = scene_reference;
             _static_stats = std::move(attempt);
@@ -202,8 +242,279 @@ namespace Ailu::Render
             return false;
         _static_debug_disk_radius = radius;
         if (_static_stats._has_result)
+        {
             _debug_source.SetDiskRadius(radius);
+            ResetReference();
+        }
         return true;
+    }
+
+    bool SurfelGIFeature::FillReference(const SceneManagement::Scene *scene, String &error)
+    try
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto operation_start = Clock::now();
+        auto fail = [this, &error](const String &message)
+        {
+            error = message;
+            _reference_last_message = message;
+            _reference_last_succeeded = false;
+            return false;
+        };
+        if (_reference_result._success &&
+            _reference_result._point_revision != _debug_source.PointRevision())
+        {
+            _reference_result = {};
+            _reference_last_message = "Point revision changed; previous reference result invalidated";
+            _reference_last_succeeded = false;
+            _reference_scene_bound = false;
+            _reference_stale = false;
+            _reference_scene_edit_revision = 0u;
+            _reference_scene.reset();
+        }
+        if (_debug_source.PointCount() == 0u)
+            return fail("Reference fill requires a non-empty Surfel point set");
+        if (scene != nullptr)
+        {
+            SynchronizeStaticScene(*scene);
+            if (_debug_source.PointCount() == 0u)
+                return fail("Scene synchronization cleared the stale Surfel point set; rebuild placement first");
+        }
+        if (_debug_source.PointCount() > SurfelDebugSource::kMaxDebugSurfels ||
+            _debug_source.PointCount() > LightTransport::kMaxSurfelReferencePoints)
+            return fail("Reference fill rejects Surfel point sets above the fixed 4096 point capacity");
+        if (_gpu_surfels.size() != 0u && _gpu_surfels.size() != _debug_source.PointCount())
+            return fail("Runtime Surfel and debug point counts differ; rebuild or clear the point set");
+
+        const auto point_revision = _debug_source.PointRevision();
+        LightTransport::CpuTraceSceneSnapshot snapshot;
+        const LightTransport::CpuTraceScene *trace_scene = nullptr;
+        u64 scene_revision = 0u;
+        if (_reference_config._mode == LightTransport::ESurfelReferenceMode::kCpuReference)
+        {
+            if (scene == nullptr)
+                return fail("CPU reference fill requires a live Scene");
+            snapshot = LightTransport::BuildCpuTraceSceneSnapshot(*scene);
+            if (!snapshot._success)
+                return fail(snapshot._error.empty() ? String("CPU trace scene snapshot failed") : snapshot._error);
+            trace_scene = &snapshot._scene;
+            scene_revision = snapshot._scene.SnapshotRevision();
+        }
+
+        Vector<LightTransport::SurfelReferencePoint> input_points;
+        input_points.reserve(_debug_source.PointCount());
+        for (u32 point_index = 0u; point_index < _debug_source.PointCount(); ++point_index)
+        {
+            const auto &source = _debug_source.Points()[point_index];
+            LightTransport::SurfelReferencePoint point;
+            point._stable_id = point_index;
+            point._position = source._position;
+            point._normal = source._normal;
+            input_points.push_back(point);
+        }
+
+        auto candidate = LightTransport::FillSurfelReference(input_points, trace_scene, scene_revision,
+                                                              point_revision, _reference_config);
+        if (!candidate._success)
+            return fail(candidate._error.empty() ? String("Surfel reference fill failed") : candidate._error);
+        if (candidate._points.size() != _debug_source.PointCount() || point_revision != _debug_source.PointRevision())
+            return fail("Surfel point revision or count changed before reference publication");
+
+        Vector<SurfelDebugData> debug_candidate = _debug_source.Points();
+        const u32 update_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
+        for (size_t point_index = 0u; point_index < candidate._points.size(); ++point_index)
+        {
+            const auto &filled = candidate._points[point_index];
+            if (filled._stable_id != point_index)
+                return fail("Reference result stable IDs do not match the fixed point ordering");
+            debug_candidate[point_index]._irradiance = filled._irradiance;
+            debug_candidate[point_index]._sample_count = filled._sample_count;
+            debug_candidate[point_index]._last_update_frame = update_frame;
+            if (!_gpu_surfels.empty())
+            {
+                const auto &source = _debug_source.Points()[point_index];
+                const auto &runtime = _gpu_surfels[point_index];
+                if (runtime._position != source._position || runtime._normal != source._normal)
+                    return fail("Runtime Surfel geometry identity differs from the debug point set");
+                if (!_static_surfels.empty() &&
+                    (runtime._surface_id != _static_surfels[point_index]._surface_id ||
+                     runtime._spacing != _static_config._sample_spacing))
+                    return fail("Runtime Surfel stable ID or placement spacing changed");
+            }
+        }
+        if (!_debug_source.TryApplyLighting(point_revision, debug_candidate))
+            return fail("Surfel point revision or geometry identity changed before lighting publication");
+        for (size_t point_index = 0u; point_index < candidate._points.size() && !_gpu_surfels.empty(); ++point_index)
+        {
+            _gpu_surfels[point_index]._irradiance = candidate._points[point_index]._irradiance;
+            _gpu_surfels[point_index]._sample_count = candidate._points[point_index]._sample_count;
+        }
+        _surfel_buffer_dirty = !_gpu_surfels.empty();
+
+        _reference_result = std::move(candidate);
+        _reference_result._elapsed_milliseconds =
+            std::chrono::duration<double, std::milli>(Clock::now() - operation_start).count();
+        _reference_last_message = "Reference fill completed";
+        _reference_last_succeeded = true;
+        _reference_stale = false;
+        if (scene != nullptr)
+        {
+            _reference_scene = scene->LifetimeReference();
+            _reference_scene_bound = true;
+            _reference_scene_edit_revision = scene->EditRevision();
+        }
+        else
+        {
+            _reference_scene.reset();
+            _reference_scene_bound = false;
+            _reference_scene_edit_revision = 0u;
+        }
+        error.clear();
+        return true;
+    }
+    catch (const std::bad_alloc &)
+    {
+        error = "Surfel reference allocation failed; previous complete result retained";
+        _reference_last_message = error;
+        _reference_last_succeeded = false;
+        return false;
+    }
+    catch (const std::exception &exception)
+    {
+        error = String("Surfel reference operation failed: ") + exception.what();
+        _reference_last_message = error;
+        _reference_last_succeeded = false;
+        return false;
+    }
+
+    void SurfelGIFeature::ResetReference()
+    {
+        Vector<SurfelDebugData> debug_candidate = _debug_source.Points();
+        const u32 update_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
+        for (auto &point : debug_candidate)
+        {
+            point._irradiance = Vector3f::kZero;
+            point._sample_count = 0u;
+            point._last_update_frame = update_frame;
+        }
+        if (!_debug_source.TryApplyLighting(_debug_source.PointRevision(), debug_candidate))
+        {
+            _reference_last_message = "Reset failed because the Surfel point set changed";
+            _reference_last_succeeded = false;
+            return;
+        }
+        for (auto &surfel : _gpu_surfels)
+        {
+            surfel._irradiance = Vector3f::kZero;
+            surfel._sample_count = 0u;
+        }
+        _surfel_buffer_dirty = !_gpu_surfels.empty();
+        _reference_result = {};
+        _reference_last_message = "Reference lighting reset";
+        _reference_last_succeeded = true;
+        _reference_scene_bound = false;
+        _reference_stale = false;
+        _reference_scene_edit_revision = 0u;
+        _reference_scene.reset();
+    }
+
+    bool SurfelGIFeature::ExportReference(const String &path, String &error) const
+    {
+        if (!_reference_result._success)
+        {
+            error = "No completed Surfel reference result is available";
+            return false;
+        }
+        if (_reference_result._settings._mode != _reference_config._mode)
+        {
+            error = "Cannot export a result after the active reference mode changed";
+            return false;
+        }
+        if (_reference_result._point_revision != _debug_source.PointRevision())
+        {
+            error = "Cannot export a reference result after its Surfel point revision changed";
+            return false;
+        }
+        if (_reference_stale)
+        {
+            error = "Cannot export a stale Surfel reference result; refill after the scene edit";
+            return false;
+        }
+        const auto reference_owner = _reference_scene.lock();
+        if (_reference_scene_bound && (!reference_owner || reference_owner->_scene == nullptr))
+        {
+            error = "Cannot export a scene-bound reference result after its source Scene was destroyed";
+            return false;
+        }
+        if (_reference_scene_bound && reference_owner->_scene->EditRevision() != _reference_scene_edit_revision)
+        {
+            error = "Cannot export a stale scene-bound reference result; refill after the scene edit";
+            return false;
+        }
+        std::filesystem::path temporary_path;
+        try
+        {
+            const std::filesystem::path output_path = std::filesystem::u8path(path);
+            String extension = output_path.extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                           [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+            if (extension != ".csv" && extension != ".json")
+            {
+                error = "Surfel reference export supports only .csv and .json";
+                return false;
+            }
+            const auto serial = s_reference_export_serial.fetch_add(1u, std::memory_order_relaxed);
+            const std::wstring temporary_suffix = L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                                                  std::to_wstring(serial) + L"." +
+                                                  std::to_wstring(std::chrono::steady_clock::now().time_since_epoch().count());
+            temporary_path = std::filesystem::path(output_path.wstring() + temporary_suffix);
+            bool succeeded = false;
+            {
+                std::ofstream output(temporary_path, std::ios::out | std::ios::trunc);
+                if (!output)
+                {
+                    std::error_code ignored;
+                    std::filesystem::remove(temporary_path, ignored);
+                    error = "Unable to open Surfel reference temporary export path";
+                    return false;
+                }
+                succeeded = extension == ".csv"
+                    ? LightTransport::WriteSurfelReferenceCsv(output, _reference_result, error)
+                    : LightTransport::WriteSurfelReferenceJson(output, _reference_result, error);
+                output.flush();
+                succeeded = succeeded && output.good();
+                output.close();
+                succeeded = succeeded && !output.fail();
+            }
+            if (!succeeded)
+            {
+                std::error_code ignored;
+                std::filesystem::remove(temporary_path, ignored);
+                if (error.empty())
+                    error = "Failed while writing Surfel reference temporary export";
+                return false;
+            }
+            if (MoveFileExW(temporary_path.c_str(), output_path.c_str(),
+                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0)
+            {
+                std::error_code ignored;
+                std::filesystem::remove(temporary_path, ignored);
+                error = "Unable to atomically replace Surfel reference export";
+                return false;
+            }
+            error.clear();
+            return true;
+        }
+        catch (const std::exception &exception)
+        {
+            if (!temporary_path.empty())
+            {
+                std::error_code ignored;
+                std::filesystem::remove(temporary_path, ignored);
+            }
+            error = String("Surfel reference export failed: ") + exception.what();
+            return false;
+        }
     }
 
     u64 SurfelGIFeature::StaticGeometryChecksum() const
@@ -231,6 +542,30 @@ namespace Ailu::Render
         {
             append(surfel._surface_id);
             append(surfel._source_triangle);
+        }
+        return hash;
+    }
+
+    u64 SurfelGIFeature::ReferenceLightingHash() const
+    {
+        if (!_reference_result._success)
+            return 0u;
+        u64 hash = 14695981039346656037ull;
+        auto append = [&hash](u32 value)
+        {
+            for (u32 byte = 0u; byte < 4u; ++byte)
+            {
+                hash ^= (value >> (byte * 8u)) & 255u;
+                hash *= 1099511628211ull;
+            }
+        };
+        for (const auto &point : _reference_result._points)
+        {
+            append(point._stable_id);
+            append(std::bit_cast<u32>(point._irradiance.x));
+            append(std::bit_cast<u32>(point._irradiance.y));
+            append(std::bit_cast<u32>(point._irradiance.z));
+            append(point._sample_count);
         }
         return hash;
     }

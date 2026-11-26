@@ -20,6 +20,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Content authoring | `content-authoring.md` | `AutomationContentService`, GameRecipe, script/sprite/prefab creation |
 | End-to-end game acceptance | `e2e-game-acceptance.md` | `E2EGameAcceptance`, `GameplayRunSession`, external fixtures (`AILU_E2E_FIXTURES`) |
 | Rendering | `rendering.md` | `RenderPipeline`, `Renderer`, `RenderPassContext` |
+| Light transport | `light-transport.md` | shared transport math, CPU reference boundaries |
 | RenderGraph | `render-graph.md` | `Engine/Inc/Render/RenderGraph` |
 | RHI / DX12 | `rhi-dx12.md` | `GraphicsContext`, `Engine/*/RHI/DX12` |
 | Texture sampling | `texture-sampling.md` | `SamplerDesc`, `Texture`, `Material`, `D3DDescriptorMgr` |

@@ -17,9 +17,15 @@
 
 - [ ] 实际编译、测试执行命令和可复现参数写入 progress 或引用的 artifact；至少明确 GPU 两后端当前 baseline 及其已知问题。
 - [ ] 普通及现有高级 feature 的基线固定；输出采用未 tone map 的线性数据，图像比较和统计阈值在重构前设定。
-- [ ] 明确 CPU snapshot 输入、Ray Hit/ID/法线/PDF/深度语义、支持 profile、共享 include 的位置和打包路径。
-- [ ] 双语言 tiny compile probe 成功，并通过实际 shader package 路径（若适用）。任何无法运行的 DXR 验证记为 Not Run/blocker，不伪造通过；按 README 门禁处理。
-- [ ] 不修改生产光传输算法；允许添加独立测试工具或基线记录。
+- [x] 明确 CPU snapshot 输入、Ray Hit/ID/法线/PDF/深度语义、支持 profile、共享 include 的位置和打包路径。
+- [x] 双语言 tiny compile probe 成功，并通过实际 shader package 路径（若适用）。任何无法运行的 DXR 验证记为 Not Run/blocker，不伪造通过；按 README 门禁处理。
+- [x] 不修改生产光传输算法；允许添加独立测试工具或基线记录。
+
+2026-11-26：前两项仍未通过，**M0 不验收、不推进 M1**。执行结果和缺口见 [m0-results.md](m0-results.md)；
+其中 tiny probe 通过不能覆盖硬件 DXR 图像验收。本轮整体停止点仍为 M4 通过后等待人工验证。
+
+后续用户决定（2026-11-26）：明确豁免本轮 M0–M4 的硬件 DXR 和 GPU 图像门禁，记为未验证；编译和 CPU 数值测试仍必须通过。
+因此 M0 以 Passed with explicit waiver 交接 M1，前两项 GPU 图像内容并未被补验或改写为 Pass。
 
 ## Handoff
 

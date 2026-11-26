@@ -8,6 +8,7 @@
 #include "../../sampler.hlsli"
 #include "../../material_sampling.hlsli"
 #include "path_tracer_common.hlsli"
+#include "path_tracer_bindings.hlsli"
 
 float3 LoadBindlessFloat3(ByteAddressBuffer buffer, uint byte_offset)
 {
@@ -335,13 +336,6 @@ bool HitTriangleAreaLight(SampleLightData light, float3 ray_origin, float3 ray_d
     return is_hit;
 }
 
-float PowerHeuristic(float pdfA, float pdfB)
-{
-    float a2 = pdfA * pdfA;
-    float b2 = pdfB * pdfB;
-    return a2 / max(a2 + b2, 1e-6);
-}
-
 float3 PointLightRadiance(SampleLightData light, float3 x)
 {
     float irradiance = PointLightDistanceAttenuation(light._position, light._range, x, light._radius_or_sun_angle);
@@ -476,15 +470,6 @@ float PdfDirectionalLight(SampleLightData light, float3 wi)
     if (dot(light_direction, wi) <= 0.0f || dot(tangent_direction, tangent_direction) > sine_radius * sine_radius)
         return 0.0f;
     return 1.0f / DirectionalLightSolidAngle(light);
-}
-
-float PowerHeuristicThree(float technique_pdf, float other_pdf, float third_pdf)
-{
-    const float scale = max(technique_pdf, max(other_pdf, third_pdf));
-    if (scale <= 0.0f)
-        return 0.0f;
-    const float3 relative_pdf = float3(technique_pdf, other_pdf, third_pdf) / scale;
-    return relative_pdf.x * relative_pdf.x / dot(relative_pdf, relative_pdf);
 }
 
 // Directional lights live at infinity, so BSDF rays evaluate them only after a scene miss.

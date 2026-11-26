@@ -16,6 +16,7 @@
 #include "Render/Features/RayTraceGI.h"
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/Features/VolumetricFog.h"
+#include "Render/LightTransport/SurfelReferenceFill.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 
@@ -142,6 +143,99 @@ namespace Ailu
                 result.emplace("runtime_buffer_capacity", AutomationValue(static_cast<i64>(feature.SurfelBufferCapacity())));
                 result.emplace("runtime_buffer_stride", AutomationValue(static_cast<i64>(sizeof(Surfel))));
                 result.emplace("runtime_buffer_uav", AutomationValue(runtime_buffer != nullptr && runtime_buffer->IsRandomAccess()));
+                return result;
+            }
+
+            bool ReadSurfelReferenceVector(const AutomationObject &arguments, const char *name, Vector3f &value, String &error)
+            {
+                const auto it = arguments.find(name);
+                if (it == arguments.end())
+                    return true;
+                if (!it->second.IsArray() || it->second.AsArray().size() != 3u)
+                {
+                    error = std::format("{} must be a three-component vector", name);
+                    return false;
+                }
+                const auto &array = it->second.AsArray();
+                for (const auto &component : array)
+                    if (!component.IsNumber() || !std::isfinite(component.AsFloat()) ||
+                        std::abs(component.AsFloat()) > std::numeric_limits<f32>::max())
+                    {
+                        error = std::format("{} components must be finite float values", name);
+                        return false;
+                    }
+                value = Vector3f(static_cast<f32>(array[0].AsFloat()), static_cast<f32>(array[1].AsFloat()),
+                                 static_cast<f32>(array[2].AsFloat()));
+                return true;
+            }
+
+            const char *SurfelReferenceModeName(LightTransport::ESurfelReferenceMode mode)
+            {
+                switch (mode)
+                {
+                case LightTransport::ESurfelReferenceMode::kManualConstant: return "manual_constant";
+                case LightTransport::ESurfelReferenceMode::kAnalyticGradient: return "analytic_gradient";
+                case LightTransport::ESurfelReferenceMode::kCpuReference: return "cpu_reference";
+                default: return "invalid";
+                }
+            }
+
+            AutomationArray SurfelReferenceVectorValue(const Vector3f &value)
+            {
+                return {AutomationValue(value.x), AutomationValue(value.y), AutomationValue(value.z)};
+            }
+
+            AutomationObject BuildSurfelReferenceStatus(const SceneManagement::Scene *scene, const SurfelGIFeature &feature,
+                                                        const String &action, const String &export_path = {})
+            {
+                const auto &stats = feature.ReferenceStats();
+                const auto &settings = feature.ReferenceConfig();
+                AutomationObject result;
+                result.emplace("action", AutomationValue(action));
+                const bool result_succeeded = stats._success;
+                result.emplace("mode", AutomationValue(SurfelReferenceModeName(result_succeeded ? stats._settings._mode : settings._mode)));
+                result.emplace("requested_mode", AutomationValue(SurfelReferenceModeName(settings._mode)));
+                result.emplace("applied_mode", AutomationValue(result_succeeded
+                    ? SurfelReferenceModeName(stats._settings._mode) : "none"));
+                result.emplace("last_succeeded", AutomationValue(feature.ReferenceLastSucceeded()));
+                result.emplace("result_succeeded", AutomationValue(result_succeeded));
+                result.emplace("message", AutomationValue(feature.ReferenceLastMessage()));
+                result.emplace("error", AutomationValue(stats._error));
+                result.emplace("provenance", AutomationValue(result_succeeded
+                    ? stats._settings._mode == LightTransport::ESurfelReferenceMode::kCpuReference ? "cpu_reference" : "manual"
+                    : "none"));
+                result.emplace("scene_name", AutomationValue(scene != nullptr ? scene->Name() : String{}));
+                result.emplace("scene_guid", AutomationValue(scene != nullptr ? scene->AssetGuid().ToString() : String{}));
+                result.emplace("scene_revision", AutomationValue(std::to_string(stats._scene_revision)));
+                result.emplace("scene_edit_revision", AutomationValue(std::to_string(scene != nullptr ? scene->EditRevision() : 0u)));
+                result.emplace("lighting_revision", AutomationValue(std::to_string(stats._scene_revision)));
+                result.emplace("lighting_hash", AutomationValue(std::format("{:016x}", feature.ReferenceLightingHash())));
+                result.emplace("geometry_hash", AutomationValue(std::format("{:016x}", feature.StaticGeometryChecksum())));
+                result.emplace("point_count", AutomationValue(static_cast<i64>(feature.DebugSource().PointCount())));
+                result.emplace("point_revision", AutomationValue(std::to_string(feature.DebugSource().PointRevision())));
+                result.emplace("input_point_hash", AutomationValue(std::to_string(stats._input_point_hash)));
+                result.emplace("output_point_hash", AutomationValue(std::to_string(stats._output_point_hash)));
+                result.emplace("total_samples", AutomationValue(std::to_string(stats._total_samples)));
+                result.emplace("samples_per_surfel", AutomationValue(static_cast<i64>(settings._samples_per_surfel)));
+                result.emplace("seed", AutomationValue(static_cast<i64>(settings._seed)));
+                const auto profile = result_succeeded ? stats._settings._profile : settings._profile;
+                const String profile_name = profile == LightTransport::ECpuIrradianceProfile::kLambertReference
+                    ? "lambert_reference" : "opaque_ggx_single_surface_scatter";
+                result.emplace("profile", AutomationValue(profile_name));
+                result.emplace("minimum_irradiance", AutomationValue(SurfelReferenceVectorValue(stats._minimum_irradiance)));
+                result.emplace("maximum_irradiance", AutomationValue(SurfelReferenceVectorValue(stats._maximum_irradiance)));
+                result.emplace("elapsed_milliseconds", AutomationValue(stats._elapsed_milliseconds));
+                result.emplace("error_count", AutomationValue(static_cast<i64>(stats._error_count)));
+                result.emplace("non_finite_count", AutomationValue(static_cast<i64>(stats._non_finite_count)));
+                result.emplace("max_total_samples", AutomationValue(std::to_string(settings._max_total_samples)));
+                result.emplace("manual_irradiance", AutomationValue(SurfelReferenceVectorValue(settings._manual_irradiance)));
+                result.emplace("gradient_axis", AutomationValue(SurfelReferenceVectorValue(settings._gradient_axis)));
+                result.emplace("gradient_scale", AutomationValue(SurfelReferenceVectorValue(settings._gradient_scale)));
+                result.emplace("gradient_offset", AutomationValue(SurfelReferenceVectorValue(settings._gradient_offset)));
+                result.emplace("constant_environment", AutomationValue(SurfelReferenceVectorValue(settings._constant_environment)));
+                result.emplace("environment_enabled", AutomationValue(settings._environment_enabled));
+                result.emplace("environment_nee", AutomationValue(settings._environment_nee));
+                result.emplace("export_path", AutomationValue(export_path));
                 return result;
             }
 
@@ -525,6 +619,195 @@ namespace Ailu
 
                         return AutomationResult::Ok(AutomationValue(
                             BuildSurfelStaticStatus(*scene, *surfel_feature, action)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.surfel_reference";
+                desc._description = "Inspect, explicitly fill, reset, or export CPU Surfel reference irradiance for the current point set.";
+                desc._permission = EAutomationPermission::kExternalEffect;
+                desc._input_schema.AddParam("action", "status (default), fill, reset, or export.", EAutomationValueType::kString)
+                    ._enum_values = {"status", "fill", "reset", "export"};
+                desc._input_schema.AddParam("mode", "manual_constant, analytic_gradient, or cpu_reference.",
+                                            EAutomationValueType::kString)
+                    ._enum_values = {"manual_constant", "analytic_gradient", "cpu_reference"};
+                desc._input_schema.AddParam("rgb", "Linear RGB value for manual_constant.", EAutomationValueType::kVector);
+                desc._input_schema.AddParam("gradient_axis", "World-space gradient axis.", EAutomationValueType::kVector);
+                desc._input_schema.AddParam("gradient_scale", "Per-channel scale applied to dot(position, axis).",
+                                            EAutomationValueType::kVector);
+                desc._input_schema.AddParam("gradient_offset", "Per-channel non-negative gradient offset.",
+                                            EAutomationValueType::kVector);
+                desc._input_schema.AddParam("samples_per_surfel", "CPU reference sample count per point; total scene work is capped by the reference budget.",
+                                            EAutomationValueType::kInteger).SetRange(
+                                                1.0, static_cast<f64>(LightTransport::kMaxSurfelReferenceTotalSamples));
+                desc._input_schema.AddParam("seed", "Exact uint32 CPU reference seed.", EAutomationValueType::kInteger)
+                    .SetRange(0.0, static_cast<f64>(std::numeric_limits<u32>::max()));
+                desc._input_schema.AddParam("profile", "lambert_reference or opaque_ggx_single_surface_scatter.",
+                                            EAutomationValueType::kString)
+                    ._enum_values = {"lambert_reference", "opaque_ggx_single_surface_scatter"};
+                desc._input_schema.AddParam("max_distance", "Finite maximum CPU transport ray distance.", EAutomationValueType::kFloat);
+                desc._input_schema.AddParam("ray_offset", "Positive geometric-normal ray offset.", EAutomationValueType::kFloat);
+                desc._input_schema.AddParam("environment_nee", "Enable CPU environment next-event sampling.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("environment_enabled", "Explicitly enable constant CPU environment radiance.",
+                                            EAutomationValueType::kBool);
+                desc._input_schema.AddParam("constant_environment", "Explicit linear RGB environment radiance.",
+                                            EAutomationValueType::kVector);
+                desc._input_schema.AddParam("path", "CSV/JSON export destination; required for export.", EAutomationValueType::kString);
+                registry.Register("render.surfel_reference", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &arguments) -> AutomationResult
+                    {
+                        const String action = arguments.contains("action") ? arguments.at("action").AsString() : String("status");
+                        auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+                        SurfelGIFeature *feature = FindSurfelGIFeature();
+                        if (feature == nullptr)
+                            return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "SurfelGIFeature unavailable");
+
+                        if (action == "status")
+                            return AutomationResult::Ok(AutomationValue(BuildSurfelReferenceStatus(scene, *feature, action)));
+
+                        if (action == "export")
+                        {
+                            const auto path_it = arguments.find("path");
+                            if (path_it == arguments.end() || !path_it->second.IsString() || path_it->second.AsString().empty())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "path is required for export");
+                            String error;
+                            if (!feature->ExportReference(path_it->second.AsString(), error))
+                            {
+                                AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action, path_it->second.AsString());
+                                result.emplace("operation_succeeded", AutomationValue(false));
+                                result.emplace("error", AutomationValue(error));
+                                return AutomationResult::Ok(AutomationValue(std::move(result)));
+                            }
+                            AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action, path_it->second.AsString());
+                            result.emplace("operation_succeeded", AutomationValue(true));
+                            return AutomationResult::Ok(AutomationValue(std::move(result)));
+                        }
+
+                        if (action != "fill" && action != "reset")
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "action must be status, fill, reset, or export");
+
+                        if (action == "reset")
+                        {
+                            Application::Get().WaitForPendingRenderFrame();
+                            feature->ResetReference();
+                            AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
+                            result.emplace("operation_succeeded", AutomationValue(feature->ReferenceLastSucceeded()));
+                            return AutomationResult::Ok(AutomationValue(std::move(result)));
+                        }
+
+                        auto &config = feature->ReferenceConfig();
+                        const auto mode_it = arguments.find("mode");
+                        if (mode_it != arguments.end())
+                        {
+                            const String mode = mode_it->second.AsString();
+                            if (mode == "manual_constant") config._mode = LightTransport::ESurfelReferenceMode::kManualConstant;
+                            else if (mode == "analytic_gradient") config._mode = LightTransport::ESurfelReferenceMode::kAnalyticGradient;
+                            else if (mode == "cpu_reference") config._mode = LightTransport::ESurfelReferenceMode::kCpuReference;
+                        }
+                        String parse_error;
+                        if (!ReadSurfelReferenceVector(arguments, "rgb", config._manual_irradiance, parse_error) ||
+                            !ReadSurfelReferenceVector(arguments, "gradient_axis", config._gradient_axis, parse_error) ||
+                            !ReadSurfelReferenceVector(arguments, "gradient_scale", config._gradient_scale, parse_error) ||
+                            !ReadSurfelReferenceVector(arguments, "gradient_offset", config._gradient_offset, parse_error) ||
+                            !ReadSurfelReferenceVector(arguments, "constant_environment", config._constant_environment, parse_error))
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, parse_error);
+
+                        if (const auto it = arguments.find("samples_per_surfel"); it != arguments.end())
+                        {
+                            if (!it->second.IsInt() || it->second.AsInt() < 1 || it->second.AsInt() >
+                                    static_cast<i64>(LightTransport::kMaxSurfelReferenceTotalSamples))
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "samples_per_surfel must be a positive integer within the reference sample budget");
+                            config._samples_per_surfel = static_cast<u32>(it->second.AsInt());
+                        }
+                        if (const auto it = arguments.find("seed"); it != arguments.end())
+                        {
+                            if (!it->second.IsInt() || it->second.AsInt() < 0 || static_cast<u64>(it->second.AsInt()) >
+                                    std::numeric_limits<u32>::max())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                              "seed must be in [0, 4294967295]");
+                            config._seed = static_cast<u32>(it->second.AsInt());
+                        }
+                        if (const auto it = arguments.find("profile"); it != arguments.end())
+                        {
+                            const String profile = it->second.AsString();
+                            if (profile == "lambert_reference") config._profile = LightTransport::ECpuIrradianceProfile::kLambertReference;
+                            else if (profile == "opaque_ggx_single_surface_scatter")
+                                config._profile = LightTransport::ECpuIrradianceProfile::kOpaqueGgxSingleSurfaceScatter;
+                            else return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unsupported CPU reference profile");
+                        }
+                        auto read_positive_float = [&](const char *name, float &target, bool allow_zero)
+                        {
+                            const auto it = arguments.find(name);
+                            if (it == arguments.end()) return true;
+                            if (!it->second.IsNumber() || !std::isfinite(it->second.AsFloat()) ||
+                                it->second.AsFloat() > std::numeric_limits<float>::max() ||
+                                (allow_zero ? it->second.AsFloat() < 0.0 : it->second.AsFloat() <= 0.0))
+                            {
+                                parse_error = std::format("{} must be finite and {}", name, allow_zero ? "non-negative" : "positive");
+                                return false;
+                            }
+                            target = static_cast<float>(it->second.AsFloat());
+                            if (!std::isfinite(target) || (allow_zero ? target < 0.0f : target <= 0.0f))
+                            {
+                                parse_error = std::format("{} is outside the supported float range", name);
+                                return false;
+                            }
+                            return true;
+                        };
+                        if (!read_positive_float("max_distance", config._max_distance, false) ||
+                            !read_positive_float("ray_offset", config._ray_offset, false))
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, parse_error);
+                        if (const auto it = arguments.find("environment_nee"); it != arguments.end())
+                        {
+                            if (!it->second.IsBool())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "environment_nee must be boolean");
+                            config._environment_nee = it->second.AsBool();
+                        }
+                        if (const auto it = arguments.find("environment_enabled"); it != arguments.end())
+                        {
+                            if (!it->second.IsBool())
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "environment_enabled must be boolean");
+                            config._environment_enabled = it->second.AsBool();
+                        }
+                        if (config._mode == LightTransport::ESurfelReferenceMode::kCpuReference &&
+                            config._environment_enabled && !arguments.contains("constant_environment"))
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "constant_environment must be explicit when environment_enabled is true");
+
+                        if (scene != nullptr)
+                        {
+                            Application::Get().WaitForPendingRenderFrame();
+                            feature->SynchronizeStaticScene(*scene);
+                        }
+                        if (feature->DebugSource().PointCount() == 0u)
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                          "No Surfel points; call render.surfel_cpu_static rebuild or load a debug fixture first");
+                        const u64 geometry_hash = feature->StaticGeometryChecksum();
+                        const u32 point_count = feature->DebugSource().PointCount();
+                        const u64 point_revision = feature->DebugSource().PointRevision();
+                        const bool cpu_reference = config._mode == LightTransport::ESurfelReferenceMode::kCpuReference;
+                        String error;
+                        const bool filled = feature->FillReference(cpu_reference ? scene : nullptr, error);
+                        const bool geometry_stable = geometry_hash == feature->StaticGeometryChecksum() &&
+                                                     point_count == feature->DebugSource().PointCount() &&
+                                                     point_revision == feature->DebugSource().PointRevision();
+                        if (!filled || !geometry_stable)
+                        {
+                            if (!geometry_stable)
+                                error = "Reference operation changed the fixed Surfel point set";
+                            AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
+                            result.emplace("operation_succeeded", AutomationValue(false));
+                            result.emplace("geometry_stable", AutomationValue(geometry_stable));
+                            result.emplace("error", AutomationValue(error));
+                            return AutomationResult::Ok(AutomationValue(std::move(result)));
+                        }
+
+                        AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
+                        result.emplace("operation_succeeded", AutomationValue(true));
+                        result.emplace("geometry_stable", AutomationValue(true));
+                        return AutomationResult::Ok(AutomationValue(std::move(result)));
                     });
             }
             {

@@ -36,6 +36,8 @@ namespace Ailu
             void SetPipelineActive(bool is_active, u64 view_id);
             u64 GetViewStateCount() const { return static_cast<u64>(_view_passes.size()); }
             u64 GetViewDispatchCount(u64 view_id) const;
+            // Owner-thread diagnostic: RNG frame index bound for the view's current path dispatch.
+            u32 GetViewSampleIndex(u64 view_id) const;
             EDenoiserStatus DenoiserStatus() const;
             String DenoiserReason() const;
             PathTracingDenoiserDiagnostics DenoiserDiagnostics() const;
