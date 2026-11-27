@@ -2,7 +2,7 @@
 
 ## Purpose / Scope / Non-goals
 
-Integrate user-authorized S1/S2/S4 into local master, including the real S4 Window menu entry. No push, S2 GPU preview, other Sprint task, new project-lifecycle API or live CI activation.
+Wave 1 integrated S1/S2/S4 into local master, including the real S4 Window menu entry. No push, S2 GPU preview, other Sprint task, new project-lifecycle API or live CI activation.
 
 ## Architecture Constraints / Baseline / Target Outcome
 
@@ -19,8 +19,8 @@ Development baseline: 7d079cd1cc8000bdf677fcb07db1a1477c5ef8a8. Merged code + pe
 | S3 | NOT_STARTED | — | — | — | NOT_RUN |
 | S4 | CLI M0–M3 + panel M4 PASS; M5 BLOCKED | 1d023e272d9858535da605643d684f37a7cf2dc6 | f63373a9 | Window → Asset Doctor, reflected Dock factory | Supported integration checks PASS; full M5 still BLOCKED |
 | S5 | NOT_STARTED | — | — | — | NOT_RUN |
-| S6 | NOT_STARTED | — | — | — | NOT_RUN |
-| S7 | NOT_STARTED | — | — | — | NOT_RUN |
+| S6 | M0–M4 implementation delivered; remaining interactive checks USER_SKIPPED | 1cf96060 | 35f56abc | No shared registration required | PASS for merged Debug build and noninteractive regressions |
+| S7 | M0–M4 PASS | 91055523 | 1e62b757 | Standalone CLI/HTML and a private native fixture | PASS for merged Debug build and 38 offline checks |
 
 ## Relevant Files / Milestones / Decision Log
 
@@ -65,3 +65,19 @@ S4 M5 project-switch/no-project host support remains BLOCKED by the missing safe
 ## Outcomes / Next Step / Resume Protocol
 
 S1/S2/S4 and the permanent Asset Doctor menu are committed in local master; defined integration checks passed. Read current Git state and this record before resuming. Keep the fresh Suite and receipts, use build-debug only and own session/resource lease. Additional S4 M5 lifecycle work requires an owner-supported safe entry; it is not part of this integration. Rollback needs a reviewed revert with the correct merge mainline, never reset/clean/stash another worktree. No push was performed.
+
+## S6 / S7 local master integration
+
+The two merge commits preserve both task histories from the frozen baseline `b1fc386c`. Verification used an isolated worktree at `1e62b757`, separate from the uncommitted changes in the main checkout. Evidence is under `F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-peripheral-wave2-b1fc386c/wave2-merge-01/reports/`.
+
+| Merged-source check | Result | Evidence |
+|---|---|---|
+| Native Debug build | PASS, default build-debug plus the S7 native fixture and S6 CLI/smoke targets | Private build tree `wave2-merge-01` |
+| S6 CPU smoke | 52 checks passed, including BuildCliSmoke and PackageBuilderSmoke | `s6-native-02/baseline-result.json` |
+| S6 managed build and reporting | All three .NET projects built; 38 model checks and 7 CLI executions passed | `s6-model/`, `s6-cli/` |
+| S6 package verification and distribution | 13 verifier executions and 35 distribution checks/executions passed | `s6-verify/`, `s6-distribution/` |
+| S7 diagnostic tools | All 38 checks passed, replaying the original benchmark/capture evidence with the merged native fixture | `s7-all/validation.json` |
+
+The first S6 smoke attempt stopped before running AiluBuild because the default preset had not built the CLI. Explicitly building the three S6 targets and rerunning in fresh output resolved it. The S7 fixture used its task-local CMake include, and the isolated build used the documented SDK include path. The merge added no shared CMake registration. No new GPU measurement or interactive acceptance was performed.
+
+[S6 delivery report](S6-build-release/delivery-report.md) · [S7 delivery report](S7-diagnostics/delivery-report.md)
