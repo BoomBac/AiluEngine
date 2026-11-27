@@ -11,21 +11,21 @@ namespace Ailu::Render::LightTransport
 #define LT_TRANSPORT_STEP_INLINE
 #endif
 
-LT_TRANSPORT_STEP_INLINE Vec3 TransportNeeContribution(Vec3 incident_radiance, Vec3 bsdf, float cosine,
+LT_TRANSPORT_STEP_INLINE float3 TransportNeeContribution(float3 incident_radiance, float3 bsdf, float cosine,
                                                        float light_pdf, float mis_weight)
 {
     if (light_pdf <= 0.0f || cosine <= 0.0f)
-        return Vec3(0.0f, 0.0f, 0.0f);
+        return float3(0.0f, 0.0f, 0.0f);
     return (incident_radiance * bsdf * cosine) * (mis_weight / light_pdf);
 }
 
-LT_TRANSPORT_STEP_INLINE Vec3 TransportTerminalContribution(Vec3 throughput, Vec3 terminal_radiance,
+LT_TRANSPORT_STEP_INLINE float3 TransportTerminalContribution(float3 throughput, float3 terminal_radiance,
                                                             float mis_weight)
 {
     return throughput * terminal_radiance * mis_weight;
 }
 
-LT_TRANSPORT_STEP_INLINE Vec3 TransportCosineIrradianceSample(Vec3 outgoing_radiance)
+LT_TRANSPORT_STEP_INLINE float3 TransportCosineIrradianceSample(float3 outgoing_radiance)
 {
     return outgoing_radiance * kTransportPi;
 }

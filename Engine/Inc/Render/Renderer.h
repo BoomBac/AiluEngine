@@ -94,6 +94,15 @@ namespace Ailu
             bool IsFeatureScheduled(const RenderFeature &feature) const;
             const ResolvedRenderViewConfig &LastResolvedViewConfig() const { return _last_resolved_view_config; }
             const Vector<ViewRenderData> &FrameViews() const { return _view_data; }
+        struct FrameScenePreparationStats
+        {
+            u64 _frame_index = 0u;
+            u32 _primitive_count = 0u;
+            u32 _prepare_count = 0u;
+            bool _available = false;
+        };
+        void SetFrameScenePreparationStatsEnabled(bool enabled) { _frame_scene_preparation_stats_enabled = enabled; }
+        FrameScenePreparationStats GetFrameScenePreparationStats(const Scene &scene, u64 frame_index) const;
             void ResizeBuffer(u32 width, u32 height);
             void RegisterEventBeforeTick(BeforeTickEvent e);
             void RegisterEventAfterTick(AfterTickEvent e);
@@ -162,6 +171,8 @@ namespace Ailu
                 u64 _last_used_frame = 0u;
             };
             HashMap<u64, ScenePreparationEntry> _scene_preparations;
+            HashMap<u64, FrameScenePreparationStats> _frame_scene_preparation_stats;
+            bool _frame_scene_preparation_stats_enabled = false;
             Vector<ViewRenderData> _view_data;
             struct ViewSizeState
             {

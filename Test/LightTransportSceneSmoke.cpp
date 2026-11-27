@@ -36,29 +36,29 @@ namespace
         }
     }
 
-    float Dot(const Vec3 &left, const Vec3 &right)
+    float Dot(const float3 &left, const float3 &right)
     {
         return left.x * right.x + left.y * right.y + left.z * right.z;
     }
 
-    Vec3 Normalize(const Vec3 &value)
+    float3 Normalize(const float3 &value)
     {
         const float inverse_length = 1.0f / std::sqrt(Dot(value, value));
-        return Vec3(value.x * inverse_length, value.y * inverse_length, value.z * inverse_length);
+        return float3(value.x * inverse_length, value.y * inverse_length, value.z * inverse_length);
     }
 
     CpuTraceTriangle MakeTriangle(float z, float extent, uint32_t primitive_index, uint32_t local_triangle_index,
                                   uint32_t material_index, uint32_t mask = 0xffffffffu)
     {
         CpuTraceTriangle triangle;
-        triangle._positions[0] = Vec3(-extent, -extent, z);
-        triangle._positions[1] = Vec3(extent, -extent, z);
-        triangle._positions[2] = Vec3(-extent, extent, z);
+        triangle._positions[0] = float3(-extent, -extent, z);
+        triangle._positions[1] = float3(extent, -extent, z);
+        triangle._positions[2] = float3(-extent, extent, z);
         for (auto &normal : triangle._normals)
-            normal = Vec3(0.0f, 0.0f, -1.0f); // Verify incident-facing recovery flips authored normals for front hits.
-        triangle._uvs[0] = Vec2(0.1f, 0.2f);
-        triangle._uvs[1] = Vec2(0.9f, 0.2f);
-        triangle._uvs[2] = Vec2(0.1f, 0.8f);
+            normal = float3(0.0f, 0.0f, -1.0f); // Verify incident-facing recovery flips authored normals for front hits.
+        triangle._uvs[0] = float2(0.1f, 0.2f);
+        triangle._uvs[1] = float2(0.9f, 0.2f);
+        triangle._uvs[2] = float2(0.1f, 0.8f);
         triangle._primitive_index = primitive_index;
         triangle._submesh_index = primitive_index + 100u;
         triangle._triangle_index = local_triangle_index;
@@ -70,9 +70,9 @@ namespace
     std::vector<CpuTraceMaterial> MakeMaterials()
     {
         CpuTraceMaterial first;
-        first._albedo = Vec3(0.8f, 0.2f, 0.1f);
+        first._albedo = float3(0.8f, 0.2f, 0.1f);
         CpuTraceMaterial second;
-        second._albedo = Vec3(0.1f, 0.6f, 0.9f);
+        second._albedo = float3(0.1f, 0.6f, 0.9f);
         return {first, second};
     }
 
@@ -157,17 +157,17 @@ namespace
         std::vector<CpuTraceTriangle> triangles{MakeTriangle(0.0f, 2.0f, 7u, 3u, 0u)};
         CpuTraceLight light;
         light._id = 23u;
-        light._position = Vec3(1.0f, 2.0f, 3.0f);
-        light._radiance = Vec3(4.0f, 5.0f, 6.0f);
+        light._position = float3(1.0f, 2.0f, 3.0f);
+        light._radiance = float3(4.0f, 5.0f, 6.0f);
         std::vector<CpuTraceLight> lights{light};
         Check(BuildScene(scene, triangles, materials, 2u, error, lights), "single triangle builds");
         const auto old_revision = scene.SnapshotRevision();
         const auto old_triangle = scene.Triangles()[0]._positions[0];
         const auto old_albedo = scene.Materials()[0]._albedo;
         const auto old_light_position = scene.Lights()[0]._position;
-        triangles[0]._positions[0] = Vec3(500.0f, 600.0f, 700.0f);
-        materials[0]._albedo = Vec3(0.0f, 0.0f, 0.0f);
-        lights[0]._position = Vec3(90.0f, 80.0f, 70.0f);
+        triangles[0]._positions[0] = float3(500.0f, 600.0f, 700.0f);
+        materials[0]._albedo = float3(0.0f, 0.0f, 0.0f);
+        lights[0]._position = float3(90.0f, 80.0f, 70.0f);
         Check(scene.Triangles()[0]._positions[0] == old_triangle && scene.Materials()[0]._albedo == old_albedo &&
                   scene.Lights()[0]._position == old_light_position,
               "snapshot owns geometry, material, and light values independently of caller storage");
@@ -196,8 +196,8 @@ namespace
               "BVH stores every source triangle with a reordered index map");
 
         CpuTraceRay ray;
-        ray._origin = Vec3(0.0f, 0.0f, 2.0f);
-        ray._direction = Vec3(0.0f, 0.0f, -1.0f);
+        ray._origin = float3(0.0f, 0.0f, 2.0f);
+        ray._direction = float3(0.0f, 0.0f, -1.0f);
         ray._mask = 3u;
         CpuTraceHit hit;
         Check(scene.TraceClosest(ray, hit) && scene.TraceAny(ray), "front-facing finite ray intersects the nearest masked triangle");
@@ -215,11 +215,11 @@ namespace
               "surface recovery interpolates UV with barycentric weights for v1 and v2");
 
         ray._mask = 1u;
-        ray._origin = Vec3(0.0f, 0.0f, 1.0f);
+        ray._origin = float3(0.0f, 0.0f, 1.0f);
         Check(scene.TraceClosest(ray, hit) && hit._primitive_index == 17u,
               "shared diagonal edge intersection follows the oracle barycentric convention");
 
-        ray._origin = Vec3(0.0f, 0.0f, 1.0f);
+        ray._origin = float3(0.0f, 0.0f, 1.0f);
         ray._t_min = 1.0f;
         ray._t_max = 1.0f + 1e-4f;
         Check(scene.TraceClosest(ray, hit) && std::abs(hit._t - 1.0f) < 1e-6f,
@@ -233,18 +233,18 @@ namespace
         Check(!scene.TraceClosest(ray, hit) && !scene.TraceAny(ray), "non-overlapping ray mask rejects all geometry");
 
         ray._mask = 0xffffffffu;
-        ray._direction = Vec3(0.0f, 0.0f, -2.0f);
+        ray._direction = float3(0.0f, 0.0f, -2.0f);
         Check(!scene.TraceClosest(ray, hit), "non-unit ray directions are rejected");
-        ray._direction = Vec3(0.0f, 0.0f, 0.0f);
+        ray._direction = float3(0.0f, 0.0f, 0.0f);
         Check(!scene.TraceAny(ray), "zero ray direction is rejected");
-        ray._direction = Vec3(0.0f, 0.0f, -1.0f);
+        ray._direction = float3(0.0f, 0.0f, -1.0f);
         ray._t_min = -1.0f;
         Check(!scene.TraceClosest(ray, hit), "negative ray t_min is rejected");
 
         ray._t_min = 0.0f;
         ray._t_max = 10.0f;
-        ray._origin = Vec3(0.0f, 0.0f, -2.0f);
-        ray._direction = Vec3(0.0f, 0.0f, 1.0f);
+        ray._origin = float3(0.0f, 0.0f, -2.0f);
+        ray._direction = float3(0.0f, 0.0f, 1.0f);
         Check(scene.TraceClosest(ray, hit) && !hit._front_face, "back-side geometry remains two-sided and reports winding consistently");
         Check(scene.LoadSurface(ray, hit, surface) && surface._shading_normal.z < -0.999f && surface._geometric_normal.z > 0.999f,
               "back hit preserves geometric winding but flips shading normal toward the incident side");
@@ -273,14 +273,14 @@ namespace
             MakeTriangle(0.5f, 0.5f, 43u, 1u, 0u, 2u),
             MakeTriangle(-2.0f, 100000.0f, 59u, 9u, 1u, 1u)};
         // Separate geometry makes the large/near-plane fixture skinny but non-degenerate.
-        triangles[3]._positions[0] = Vec3(100000.0f, 100000.0f, -2.0f);
-        triangles[3]._positions[1] = Vec3(100100.0f, 100000.0f, -2.0f);
-        triangles[3]._positions[2] = Vec3(100000.0f, 100000.01f, -2.0f);
+        triangles[3]._positions[0] = float3(100000.0f, 100000.0f, -2.0f);
+        triangles[3]._positions[1] = float3(100100.0f, 100000.0f, -2.0f);
+        triangles[3]._positions[2] = float3(100000.0f, 100000.01f, -2.0f);
         for (uint32_t index = 0u; index < 128u; ++index)
         {
             const uint32_t cell = (index * 17u) % 128u;
             auto triangle = MakeTriangle(float(cell % 5u) * 0.2f, 0.5f, 1000u + index, index, index % 2u, 1u << (index % 2u));
-            const Vec3 offset(float(cell % 16u) * 3.0f + 10.0f, float(cell / 16u) * 3.0f + 10.0f, 0.0f);
+            const float3 offset(float(cell % 16u) * 3.0f + 10.0f, float(cell / 16u) * 3.0f + 10.0f, 0.0f);
             for (auto &position : triangle._positions)
                 position += offset;
             triangles.push_back(triangle);
@@ -318,15 +318,15 @@ namespace
                 bary_v = 1.0f - bary_v;
             }
             const float bary_w = 1.0f - bary_u - bary_v;
-            Vec3 target(target_triangle._positions[0].x * bary_w + target_triangle._positions[1].x * bary_u +
+            float3 target(target_triangle._positions[0].x * bary_w + target_triangle._positions[1].x * bary_u +
                             target_triangle._positions[2].x * bary_v,
                         target_triangle._positions[0].y * bary_w + target_triangle._positions[1].y * bary_u +
                             target_triangle._positions[2].y * bary_v,
                         target_triangle._positions[0].z * bary_w + target_triangle._positions[1].z * bary_u +
                             target_triangle._positions[2].z * bary_v);
             if (!aim_at_geometry)
-                target = Vec3(target.x + 5.0f, target.y + 5.0f, target.z);
-            Vec3 direction(RandomRange(random_state, -0.25f, 0.25f), RandomRange(random_state, -0.25f, 0.25f),
+                target = float3(target.x + 5.0f, target.y + 5.0f, target.z);
+            float3 direction(RandomRange(random_state, -0.25f, 0.25f), RandomRange(random_state, -0.25f, 0.25f),
                            (ray_index & 1u) == 0u ? -1.0f : 1.0f);
             const bool target_below = target.z < -0.5f;
             const bool direction_points_toward = target_below ? direction.z > 0.0f : direction.z < 0.0f;
@@ -417,43 +417,43 @@ namespace
         tied._primitive_index = 202u;
         tied._triangle_index = 3u;
         auto large_skinny = MakeTriangle(-3.0f, 1.0f, 303u, 7u, 1u);
-        large_skinny._positions[0] = Vec3(100000.0f, 100000.0f, -3.0f);
-        large_skinny._positions[1] = Vec3(100100.0f, 100000.0f, -3.0f);
-        large_skinny._positions[2] = Vec3(100000.0f, 100000.01f, -3.0f);
+        large_skinny._positions[0] = float3(100000.0f, 100000.0f, -3.0f);
+        large_skinny._positions[1] = float3(100100.0f, 100000.0f, -3.0f);
+        large_skinny._positions[2] = float3(100000.0f, 100000.01f, -3.0f);
         const std::vector<CpuTraceTriangle> triangles{first, tied, large_skinny};
         CpuTraceScene scene;
         String error;
         Check(BuildScene(scene, triangles, materials, 88u, error), "tie and large skinny triangle fixture builds");
 
         CpuTraceRay ray;
-        ray._origin = Vec3(0.0f, 0.0f, 1.0f);
-        ray._direction = Vec3(0.0f, 0.0f, -1.0f);
+        ray._origin = float3(0.0f, 0.0f, 1.0f);
+        ray._direction = float3(0.0f, 0.0f, -1.0f);
         CpuTraceHit hit;
         Check(scene.TraceClosest(ray, hit) && hit._primitive_index == first._primitive_index &&
                   hit._source_triangle_index == 0u,
               "equidistant hits resolve to the lowest stable source-triangle index");
 
-        ray._origin = Vec3(100010.0f, 100000.002f, -2.0f);
-        ray._direction = Vec3(0.0f, 0.0f, -1.0f);
+        ray._origin = float3(100010.0f, 100000.002f, -2.0f);
+        ray._direction = float3(0.0f, 0.0f, -1.0f);
         ray._t_max = 2.0f;
         Check(scene.TraceClosest(ray, hit) && hit._primitive_index == large_skinny._primitive_index &&
                   std::abs(hit._t - 1.0f) < 1e-5f,
               "large-coordinate skinny triangle retains a finite near-plane intersection");
 
         CpuTraceTriangle sliver;
-        sliver._positions[0] = Vec3(0.0f, 0.0f, 0.0f);
-        sliver._positions[1] = Vec3(1.0f, 0.0f, 0.0f);
-        sliver._positions[2] = Vec3(1.0f, 1e-9f, 0.0f);
+        sliver._positions[0] = float3(0.0f, 0.0f, 0.0f);
+        sliver._positions[1] = float3(1.0f, 0.0f, 0.0f);
+        sliver._positions[2] = float3(1.0f, 1e-9f, 0.0f);
         for (auto &normal : sliver._normals)
-            normal = Vec3(0.0f, 0.0f, 1.0f);
+            normal = float3(0.0f, 0.0f, 1.0f);
         sliver._primitive_index = 404u;
         sliver._material_index = kNoCpuTraceMaterial;
         const std::vector<CpuTraceTriangle> sliver_triangles{sliver};
         const std::vector<CpuTraceMaterial> no_materials;
         Check(BuildScene(scene, sliver_triangles, no_materials, 89u, error),
               "finite, non-degenerate sliver triangle builds");
-        ray._origin = Vec3(0.5f, 2e-10f, 1.0f);
-        ray._direction = Vec3(0.0f, 0.0f, -1.0f);
+        ray._origin = float3(0.5f, 2e-10f, 1.0f);
+        ray._direction = float3(0.0f, 0.0f, -1.0f);
         ray._t_min = 0.0f;
         ray._t_max = 2.0f;
         Check(scene.TraceClosest(ray, hit) && hit._primitive_index == sliver._primitive_index &&

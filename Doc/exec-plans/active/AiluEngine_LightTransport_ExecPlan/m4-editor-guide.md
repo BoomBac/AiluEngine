@@ -3,6 +3,9 @@
 本入口给固定 Surfel 点集填充**线性 HDR 辐照度 E**。不预乘接收面 albedo，不保存曝光或 tone mapping 后的颜色。
 本轮止于 M4；硬件 DXR、GPU 图像和实际视觉效果未验证，按 D12 豁免。数值和业务验证结果见 `m4-results.md`。
 
+后续异步更新：以下 Fill 操作现返回请求已提交；全局进度面板显示采样进度并通知完成/失败/取消，关闭 Inspector 仍继续更新。
+当前调度/通知边界见 [CPU Jobs 补充](followup-async-cpu-tracing/README.md)；原 M4 验证证据保持历史记录。
+
 ## 1. 准备场景与固定点集
 
 1. 执行 `cmake --build --preset build-debug`。Debug 编辑器通常位于
@@ -51,12 +54,13 @@ E(position) = max(0, offset_rgb + scale_rgb * dot(position, axis))
    这是显式参考环境，**不会读取场景的 sky texture、procedural sky 或 CDF**。默认关闭；无光源且关闭环境时结果为零。
 4. **Environment NEE** 控制环境的配对采样技术；关闭后保留 BSDF 终止环境贡献。
    Max Ray Distance、Ray Offset 是世界单位；小尺度/薄片场景需选择合适 offset。
-5. 点击 **Fill Current Mode**，等待同步操作完成。界面报告点数、真实 samples、耗时、min/max 和错误。
+5. 点击 **Fill Current Mode**，请求提交后可继续操作。全局通知显示已完成/总 samples，完成后界面报告点数、耗时、min/max 和错误。
 
 这里计算接收点之后**恰好一次其他表面散射**：排除接收点初始可见环境、直接灯光及初次命中的 emission；
 首次发光表面仍可反射，散射后的终止 emission/environment 会计入。Direct/Full 模式尚未提供。
 每次 Fill 从 sample index 0 重新计算并完整替换，不是渐进累积；相同点集、snapshot、seed 和设置可以复现。
-当前操作同步执行，没有中途取消按钮；大请求先降低 spp。失败保留上一份完整 lighting，不发布部分点。
+当前采样使用 JobSystem 异步执行；主线程输入提取/BVH 准备仍同步。没有独立中途取消按钮，Reset/Clear/场景或点集失效会取消请求。
+请求运行中拒绝重复提交；失败保留上一份完整 lighting，不发布部分点。
 
 ## 5. 导出、重置与失效
 

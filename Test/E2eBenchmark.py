@@ -35,7 +35,43 @@ kMetrics = {
     "working_set_bytes": ("bytes", "GetProcessMemoryInfo after CPU timing; capture overhead remains in frame interval"),
     "private_commit_bytes": ("bytes", "GetProcessMemoryInfo PrivateUsage after CPU timing"),
     "render_texture_bytes": ("bytes", "RenderTexture allocation counter, not total adapter memory"),
+    "view_count": ("count", "actual Renderer FrameViews count for this frame"),
+    "scene_primitive_count": ("count", "prepared production ScenePrimitive count"),
+    "scene_prepare_count": ("count", "SceneRenderPreparation executions in this captured frame"),
+    "visible_primitive_count": ("count", "sum of production CullResult visible primitive counts across executed views"),
+    "visible_queue_count": ("count", "sum of production visible render queues across executed views; nullable if unavailable"),
+    "render_graph_execution_count": ("count", "successful production RenderGraph Execute calls this frame"),
+    "render_graph_pass_count": ("count", "compiled RenderGraph pass count; single-view only"),
+    "render_graph_resource_count": ("count", "compiled graph resources; single-view only"),
+    "render_graph_resource_version_count": ("count", "compiled graph resource versions; single-view only"),
+    "render_graph_dependency_edge_count": ("count", "compiled graph dependency edges; single-view only"),
+    "render_graph_usage_count": ("count", "compiled graph usages; single-view only"),
+    "draw_sort_item_count": ("count", "Draw Submission items entering sort"),
+    "draw_sort_compare_count": ("count", "Draw Submission sort comparisons"),
+    "draw_batch_compare_count": ("count", "Draw Submission batch comparisons"),
+    "draw_state_bucket_count": ("count", "Draw Submission state buckets"),
+    "draw_batch_count": ("count", "Draw Submission batches"),
+    "draw_instanced_batch_count": ("count", "Draw Submission instanced batches"),
+    "draw_instanced_primitive_count": ("count", "primitives submitted through instanced batches"),
+    "draw_non_contiguous_batch_count": ("count", "Draw Submission non-contiguous batches"),
+    "material_submission_cache_hit_count": ("count", "material submission cache hits"),
+    "material_submission_cache_miss_count": ("count", "material submission cache misses"),
+    "pipeline_intern_count": ("count", "interned pipeline state count"),
+    "material_intern_count": ("count", "interned material state count"),
+    "cpu_render_recording_ms": ("ms", "RenderGraph pass recording loop CPU wall from RenderingStates snapshot"),
+    "driver_transform_ms": ("ms", "benchmark transform driver work outside Renderer measurement scope"),
 }
+kRenderCpuCountMetrics = tuple(name for name, (unit, _) in kMetrics.items() if unit == "count" and name not in {
+    "draw_count", "scene_draw_count", "dispatch_count", "pass_count", "entity_count"})
+kGraphMetrics = ("render_graph_pass_count", "render_graph_resource_count", "render_graph_resource_version_count", "render_graph_dependency_edge_count",
+                 "render_graph_usage_count")
+kRenderCpuMetrics = ("view_count", "scene_primitive_count", "scene_prepare_count", "visible_primitive_count", "visible_queue_count",
+                     "render_graph_execution_count", *kGraphMetrics,
+                     "draw_sort_item_count", "draw_sort_compare_count", "draw_batch_compare_count", "draw_state_bucket_count",
+                     "draw_batch_count", "draw_instanced_batch_count", "draw_instanced_primitive_count",
+                     "draw_non_contiguous_batch_count", "material_submission_cache_hit_count",
+                     "material_submission_cache_miss_count", "pipeline_intern_count", "material_intern_count",
+                     "cpu_render_recording_ms", "driver_transform_ms")
 kSources = ("Test/E2eFrameCapture.h", "Test/E2eBenchmark.py", "Test/E2eBenchmarkCases.json", "Test/E2eBenchmarkTests.py",
             "Test/BenchmarkGpuQueries.h", "Test/BenchmarkData.py", "Test/BenchmarkSchema.json", "Test/BenchmarkCases.json",
             "Test/CpuBenchmark.py", "Test/RunBenchmark.py", "Editor/Src/EditorMain.cpp", "Player/Src/PlayerMain.cpp",
@@ -46,7 +82,10 @@ kSources = ("Test/E2eFrameCapture.h", "Test/E2eBenchmark.py", "Test/E2eBenchmark
             "Editor/Res/UI/EditorStyle.json", "Editor/Res/UI/UITheme_Dark.json", "Editor/Res/UI/main_widget.json",
             "Editor/Res/Icons/B1Controls.png", "Editor/Res/Icons/B1Controls.alasset", "Editor/Res/Icons/B1Controls.json",
             "Engine/Inc/RHI/DX12/D3DContext.h", "Engine/Src/RHI/DX12/D3DContext.cpp", "Engine/Inc/Render/RenderingStates.h",
-            "Engine/Src/Render/RenderPipeline.cpp", "Engine/Src/Render/Renderer.cpp", "Engine/Src/UI/UIRenderer.cpp", "CMakePresets.json")
+            "Engine/Inc/Render/ShaderInteropTypes.h", "Engine/Inc/Render/Renderer.h", "Engine/Src/Render/SceneRenderPreparation.h",
+            "Test/RhiPerformanceValidation.h", "Test/RenderCpuBenchmarkDriver.h", "Test/RunRhiValidation.ps1",
+            "Test/RhiValidation.cpp", "Engine/Src/Render/RenderPipeline.cpp",
+            "Engine/Src/Render/Renderer.cpp", "Engine/Src/UI/UIRenderer.cpp", "CMakePresets.json")
 
 
 def Golden(directory):
@@ -84,12 +123,13 @@ def CompareGolden(image, reference, policy=None):
     if any(image[key] != reference[key] for key in ("width", "height", "format")):
         raise ValueError("Independent Debug scene golden differs: dimensions/format")
     policy = policy or {"mode": "exact"}
-    if policy["mode"] not in ("exact", "r11g11b10_ulp"):
+    if policy["mode"] not in ("exact", "r11g11b10_ulp", "render_cpu_workload"):
         raise ValueError("Unknown golden comparison policy")
     if policy["mode"] == "r11g11b10_ulp" and policy.get("max_channel_ulp") != 1:
         raise ValueError("Only the user-authorized one-ULP golden policy is supported")
     if image["payload_sha256"] == reference["payload_sha256"]:
-        return dict(mode=policy["mode"], exact=True, changed_pixels=0, max_channel_ulp=[0, 0, 0], passed=True)
+        return dict(mode=policy["mode"], exact=True, payload_match=True, changed_pixels=0, max_channel_ulp=[0, 0, 0],
+                    passed=True, pixel_acceptance="diagnostic_only" if policy["mode"] == "render_cpu_workload" else "enforced")
     if policy["mode"] == "exact": raise ValueError("Independent Debug scene golden differs")
     def ReadWords(item):
         path = item.get("native_dds")
@@ -113,9 +153,106 @@ def CompareGolden(image, reference, policy=None):
             mask = (1 << bits) - 1
             maximum[index] = max(maximum[index], abs(((actual >> shift) & mask) - ((expected >> shift) & mask)))
     result = dict(mode=policy["mode"], exact=False, max_channel_ulp=maximum,
-                  changed_pixels=sum(a != b for a, b in zip(actual_words, expected_words)), passed=max(maximum) <= 1)
+                  payload_match=False, changed_pixels=sum(a != b for a, b in zip(actual_words, expected_words)),
+                  passed=policy["mode"] == "render_cpu_workload" or max(maximum) <= 1,
+                  pixel_acceptance="diagnostic_only" if policy["mode"] == "render_cpu_workload" else "enforced")
+    if policy["mode"] == "render_cpu_workload":
+        result["diagnostic_reason"] = "Payload mismatch is diagnostic; Renderer workload and image integrity oracles are enforced"
+        return result
     if not result["passed"]: raise ValueError("Independent Debug scene golden differs: exceeds one channel ULP")
     return result
+
+
+def LoadRenderCpuFixture(fixture_root, case):
+    """Load and cross-check the deterministic manifest staged with a Renderer CPU scene."""
+    workload = case.get("render_cpu")
+    if not workload:
+        return None
+    fixture_root = Path(fixture_root).resolve(strict=True)
+    scene_name = case["scene"]
+    manifest_path = fixture_root / "Assets/Scenes" / (scene_name + ".scene-fixture.json")
+    if not manifest_path.is_file():
+        manifest_path = fixture_root / "scene-fixture.json"
+    manifest = ReadJson(manifest_path)
+    required = ("case_id", "version", "seed", "entity_count", "primitive_count", "material_count", "geometry_class_count",
+                "visible_percent", "expected_visible_primitive_count", "dirty_percent", "view_count", "camera_pose",
+                "view_camera_poses", "render_width", "render_height", "scene_name")
+    missing = [name for name in required if name not in manifest]
+    if manifest.get("view_count", 0) > 1:
+        missing += [name for name in ("expected_visible_primitive_count_total", "expected_visible_primitive_counts") if name not in manifest]
+    if missing:
+        raise ValueError("Render CPU fixture manifest missing: " + ", ".join(missing))
+    if manifest["case_id"] != workload.get("case_id", case["fixture_case"]):
+        raise ValueError("Render CPU fixture case_id mismatch")
+    if manifest["scene_name"] != scene_name:
+        raise ValueError("Render CPU fixture scene_name mismatch")
+    for name in required:
+        if name in workload and manifest[name] != workload[name]:
+            raise ValueError("Render CPU fixture metadata mismatch: " + name)
+    for name in ("expected_visible_primitive_count_total", "expected_visible_primitive_counts"):
+        if name in workload and manifest.get(name) != workload[name]:
+            raise ValueError("Render CPU fixture metadata mismatch: " + name)
+    scene_path = fixture_root / "Assets/Scenes" / (scene_name + ".almap")
+    scene_entities = ReadJson(scene_path).get("_entities", [])
+    if len(scene_entities) != manifest["entity_count"]:
+        raise ValueError("Render CPU fixture Entity count differs from scene file")
+    if manifest["primitive_count"] <= 0 or manifest["view_count"] <= 0:
+        raise ValueError("Render CPU fixture has empty Primitive/View workload")
+    if manifest["primitive_count"] > 131072:
+        raise ValueError("Render CPU fixture exceeds RenderConstants::kMaxScenePrimitiveCount")
+    if manifest["render_width"] <= 0 or manifest["render_height"] <= 0:
+        raise ValueError("Render CPU fixture has invalid render dimensions")
+    if manifest["view_count"] > 1 and len(manifest["expected_visible_primitive_counts"]) != manifest["view_count"]:
+        raise ValueError("Render CPU fixture per-view visibility oracle count mismatch")
+    if len(manifest["view_camera_poses"]) != manifest["view_count"]:
+        raise ValueError("Render CPU fixture camera pose count mismatch")
+    if not 0 <= manifest["visible_percent"] <= 100 or not 0 <= manifest["dirty_percent"] <= 100:
+        raise ValueError("Render CPU fixture percentage is outside 0..100")
+    manifest["manifest_path"] = str(manifest_path)
+    pose = manifest["camera_pose"]
+    position = pose.get("position", pose)
+    if isinstance(position, list):
+        if len(position) != 3: raise ValueError("Render CPU fixture camera position must have three components")
+        manifest["camera_pose"] = dict(pose, **dict(zip(("x", "y", "z"), position)))
+    elif not all(axis in position for axis in ("x", "y", "z")):
+        raise ValueError("Render CPU fixture camera pose missing x/y/z position")
+    manifest["kind"] = workload.get("kind", case["fixture_case"].split(".")[2])
+    for name in ("submission_mode", "expected_draw_sort_item_count", "minimum_draw_state_bucket_count", "minimum_draw_batch_count"):
+        if name in workload:
+            manifest[name] = workload[name]
+    if manifest["kind"] == "submission":
+        expected_items = manifest.get("expected_visible_primitive_count_total", manifest["expected_visible_primitive_count"])
+        if manifest.get("expected_draw_sort_item_count", expected_items) != expected_items:
+            raise ValueError("Submission Fixture draw-item oracle must equal the total visible Primitive count")
+        mode_minimum = {"same": 1, "material16": 16, "geometry4": 4, "mixed": 64}.get(manifest.get("submission_mode"))
+        if mode_minimum is None:
+            raise ValueError("Unknown CPU Rendering submission state distribution")
+        if manifest.get("minimum_draw_state_bucket_count", mode_minimum) != mode_minimum:
+            raise ValueError("Submission state bucket oracle differs from declared state distribution")
+        manifest.setdefault("expected_draw_sort_item_count", expected_items)
+        manifest.setdefault("minimum_draw_state_bucket_count", mode_minimum)
+        manifest.setdefault("minimum_draw_batch_count", mode_minimum)
+    manifest["manifest_sha256"] = hashlib.sha256(manifest_path.read_bytes()).hexdigest().upper()
+    manifest["scene_sha256"] = hashlib.sha256(scene_path.read_bytes()).hexdigest().upper()
+    return manifest
+
+
+def RenderCpuAssetFingerprint(staged_files):
+    asset_files = {name.replace("\\", "/"): digest for name, digest in staged_files.items()
+                   if name.replace("\\", "/").startswith(("project/Assets/", "project/Engine/Res/")) or
+                   name.replace("\\", "/") == "project/Library/AssetDatabase.json"}
+    if not asset_files:
+        raise ValueError("CPU Renderer fixture staging produced no hashed project assets")
+    digest = hashlib.sha256(json.dumps(asset_files, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest().upper()
+    return dict(files=asset_files, sha256=digest)
+
+
+def RequireMatchingRenderCpuAssets(actual, reference):
+    actual_assets = RenderCpuAssetFingerprint(actual.get("files", {}))
+    reference_assets = RenderCpuAssetFingerprint(reference.get("files", {}))
+    if actual_assets["files"] != reference_assets["files"]:
+        raise ValueError("Debug correctness reference uses different staged Scene/Material/Mesh/Engine assets")
+    return actual_assets
 
 
 def AnalyzeE2e(directory):
@@ -134,8 +271,35 @@ def AnalyzeE2e(directory):
     unavailable.pop("native_record_cpu_ms", None)
     unavailable["gpu_pass_elapsed_ms"] = "M3 ring validates tool-owned passes; production rolling timer lacks acceptable per-frame identity"
     unavailable["gpu_busy_ms"] = "DIRECT marker interval includes queue gaps; no PIX/ETW busy trace collected"
+    render_cpu = run.get("render_cpu")
+    policy_mode = run.get("golden_comparison_policy", {"mode": "exact"}).get("mode", "exact")
+    if policy_mode == "render_cpu_workload" and (not run.get("case_id", "").startswith("render.cpu.") or not render_cpu):
+        failures.append("render_cpu_workload golden policy is restricted to render.cpu.* workloads")
+    if not render_cpu:
+        unavailable.update({name: "Not collected by this legacy E2E fixture" for name in kRenderCpuMetrics})
+    elif not render_cpu.get("graph_stats_available", True):
+        unavailable.update({name: "Per-view graph stats are not summed for multi-view frames" for name in kGraphMetrics})
+        unavailable["pass_count"] = "The production snapshot exposes only the last View Graph; the full-frame count is unavailable"
+    if render_cpu and not render_cpu.get("visible_queue_count_available", True):
+        unavailable["visible_queue_count"] = "Production view snapshot does not expose visible queue count"
+    if render_cpu and run["configuration"] == "Release":
+        for name in ("draw_sort_compare_count", "draw_batch_compare_count"):
+            unavailable[name] = "Comparison counters are compiled out when Engine profiler and Tracy are disabled"
     try:
         if run["launch"].get("status") == "BLOCKED": raise ValueError(run["launch"].get("reason", "Native launch blocked"))
+        if render_cpu:
+            runtime = run.get("collection", {}).get("render_cpu_runtime")
+            if not runtime or runtime.get("availability") != "available":
+                raise ValueError("Missing actual JobSystem/render runtime configuration snapshot")
+            if not isinstance(runtime.get("job_system_worker_count"), int) or runtime["job_system_worker_count"] < 1:
+                raise ValueError("JobSystem runtime reports no initialized workers")
+            if runtime.get("serialized_render") is not True or runtime.get("graphics_job") is not False:
+                raise ValueError("Actual rendering/graphics-job mode differs from declared serialized mode")
+            expect_background = run.get("window_mode") == "background_hidden_window"
+            if runtime.get("background") is not expect_background:
+                raise ValueError("Actual Editor background mode differs from requested workload mode")
+            if expect_background and (runtime.get("window_mode") != "hidden_compat" or runtime.get("window_hidden") is not True):
+                raise ValueError("Background Renderer case did not retain a hidden compatibility window")
         with (directory / "native.csv").open(encoding="utf-8", newline="") as source:
             raw = list(csv.DictReader(source))
         if not run.get("source_unchanged", True): raise ValueError("Source changed during native execution")
@@ -144,16 +308,24 @@ def AnalyzeE2e(directory):
                           "pso_skips", "entity_count", "pass_count", "render_width", "render_height", "foreground", "working_set_bytes",
                           "private_commit_bytes", "render_texture_bytes", "marker_submit_id", "marker_fence", "completed_fence",
                           "timestamp_frequency", "tick0", "tick1", "tick2", "tick3", "production_fence", "query_slot", "adapter_luid")
-        float_fields = tuple(key for key, value in kMetrics.items() if value[0] == "ms" and key != "gpu_queue_elapsed_ms") + (
-            "camera_x", "camera_y", "camera_z")
+        if render_cpu and render_cpu["view_count"] > 1:
+            integer_fields = tuple(name for name in integer_fields if name != "pass_count")
+        if render_cpu:
+            integer_fields += tuple(name for name in kRenderCpuMetrics if name not in unavailable and kMetrics[name][0] == "count")
+        float_fields = tuple(key for key, value in kMetrics.items() if value[0] == "ms" and key != "gpu_queue_elapsed_ms"
+                             and key not in kRenderCpuMetrics) + tuple(name for name in ("cpu_render_recording_ms", "driver_transform_ms")
+                             if render_cpu and name not in unavailable) + ("camera_x", "camera_y", "camera_z")
         for index, row in enumerate(raw):
             parsed = {}
             for key in integer_fields:
-                value = row[key]
+                value = row.get(key, "")
                 if not re.fullmatch(r"[0-9]+", value): raise ValueError("Invalid integer identity/counter: " + key)
                 parsed[key] = int(value)
                 if parsed[key] > (1 << 64) - 1: raise ValueError("Integer overflow")
             for key in float_fields:
+                if key in unavailable:
+                    parsed[key] = None
+                    continue
                 value = float(row[key])
                 if not math.isfinite(value) or (key not in ("camera_x", "camera_y", "camera_z") and value < 0):
                     raise ValueError("Nonfinite/negative timing: " + key)
@@ -171,6 +343,23 @@ def AnalyzeE2e(directory):
             if index and any(parsed[key] != rows[0][key] for key in ("timestamp_frequency", "adapter_luid")):
                 raise ValueError("GPU identity changed")
             parsed["gpu_queue_elapsed_ms"] = (ticks[3] - ticks[0]) * 1000 / parsed["timestamp_frequency"]
+            for name in kRenderCpuMetrics:
+                if name in unavailable:
+                    parsed[name] = None
+                elif name not in parsed:
+                    value = row.get(name, "")
+                    if value == "" and name in kGraphMetrics and not render_cpu.get("graph_stats_available", True):
+                        parsed[name] = None
+                    elif value == "" and name == "visible_queue_count" and not render_cpu.get("visible_queue_count_available", True):
+                        parsed[name] = None
+                    elif kMetrics[name][0] == "ms":
+                        number = float(value)
+                        if not math.isfinite(number) or number < 0: raise ValueError("Nonfinite/negative timing: " + name)
+                        parsed[name] = number
+                    elif re.fullmatch(r"[0-9]+", value):
+                        parsed[name] = int(value)
+                    else:
+                        raise ValueError("Missing/invalid Renderer workload field: " + name)
             parsed["stage"] = "sample" if sample else "warmup"
             parsed.update(source_frame_id=parsed["frame_id"], source_frame_kind="engine", engine_frame_id=parsed["frame_id"],
                           queue_id="DIRECT/0", submit_id=parsed["marker_submit_id"], submitted_fence=parsed["marker_fence"],
@@ -181,25 +370,85 @@ def AnalyzeE2e(directory):
                 parsed[name + "_availability"] = "unavailable" if name in unavailable else "available"
                 parsed[name + "_reason"] = unavailable.get(name, "")
             if sample:
-                if not parsed["foreground"]: raise ValueError("Sample window lost foreground")
+                if run.get("window_mode") != "background_hidden_window" and not parsed["foreground"]:
+                    raise ValueError("Sample window lost foreground")
                 if (parsed["render_width"], parsed["render_height"]) != tuple(run["expected_render_size"]):
                     raise ValueError("Actual render dimensions differ from declared workload")
                 if parsed["entity_count"] != run["expected_entities"]: raise ValueError("Actual scene entity count mismatch")
-                if not parsed["draw_count"] or not parsed["pass_count"]: raise ValueError("Missing actual render work")
-                if run["scene"] == "Baseline3D" and not parsed["scene_draw_count"]: raise ValueError("Raster fixture rendered no scene geometry")
+                if render_cpu:
+                    if not parsed["draw_count"] or not parsed["view_count"]: raise ValueError("Missing actual Renderer/View work")
+                elif not parsed["draw_count"] or not parsed["pass_count"]:
+                    raise ValueError("Missing actual render work")
+                expected_draw_range = render_cpu.get("scene_draw_count_range") if render_cpu else None
+                if expected_draw_range:
+                    if not expected_draw_range[0] <= parsed["scene_draw_count"] <= expected_draw_range[1]:
+                        raise ValueError("Scene draw count outside Fixture Manifest range")
+                elif run["scene"] == "Baseline3D" and not parsed["scene_draw_count"]:
+                    raise ValueError("Raster fixture rendered no scene geometry")
+                if render_cpu:
+                    visible_metric = "expected_visible_primitive_count_total" if render_cpu["view_count"] > 1 else "expected_visible_primitive_count"
+                    expected_counts = (("view_count", "view_count"), ("scene_primitive_count", "primitive_count"),
+                                       ("visible_primitive_count", visible_metric))
+                    for metric_name, manifest_name in expected_counts:
+                        if parsed[metric_name] != render_cpu[manifest_name]:
+                            raise ValueError("Actual Renderer workload mismatch: " + metric_name)
+                    if parsed["view_count"] != render_cpu["view_count"]:
+                        raise ValueError("Actual Renderer workload mismatch: view_count")
+                    expected_visible_total = render_cpu.get("expected_visible_primitive_count_total",
+                        render_cpu["expected_visible_primitive_count"] * render_cpu["view_count"])
+                    if policy_mode == "render_cpu_workload" and expected_visible_total > 0 and parsed["scene_draw_count"] == 0:
+                        raise ValueError("Visible Renderer primitives produced no SceneDraw submissions")
+                    if parsed["scene_prepare_count"] != 1:
+                        raise ValueError("SceneRenderPreparation must run once in each captured frame")
+                    if parsed["render_graph_execution_count"] != render_cpu["view_count"]:
+                        raise ValueError("Actual RenderGraph execution count differs from active View count")
+                    if render_cpu["view_count"] == 1 and parsed["render_graph_pass_count"] != parsed["pass_count"]:
+                        raise ValueError("RenderGraph pass count snapshots disagree")
+                    if render_cpu["view_count"] > 1:
+                        try:
+                            visible_by_view = json.loads(row["view_visible_primitive_counts"])
+                        except (KeyError, json.JSONDecodeError) as error:
+                            raise ValueError("Missing/invalid per-view visibility oracle") from error
+                        if visible_by_view != render_cpu["expected_visible_primitive_counts"]:
+                            raise ValueError("Per-view CullResult counts differ from Fixture Manifest")
+                    if render_cpu.get("draw_sort_item_count") is not None and parsed["draw_sort_item_count"] != render_cpu["draw_sort_item_count"]:
+                        raise ValueError("Actual Renderer workload mismatch: draw_sort_item_count")
+                    if render_cpu["kind"] == "submission":
+                        if parsed["draw_sort_item_count"] != render_cpu["expected_draw_sort_item_count"]:
+                            raise ValueError("Draw Sort Item count differs from the visible Primitive oracle")
+                        minimum = render_cpu["minimum_draw_state_bucket_count"]
+                        if parsed["draw_state_bucket_count"] < minimum or parsed["draw_batch_count"] < render_cpu["minimum_draw_batch_count"]:
+                            raise ValueError("Draw Submission state buckets/batches below the state-distribution oracle")
+                        if parsed["draw_state_bucket_count"] != parsed["draw_batch_count"]:
+                            raise ValueError("Each Draw Submission state bucket must have one batch")
+                        if parsed["draw_instanced_primitive_count"] != render_cpu["expected_visible_primitive_count_total"]:
+                            raise ValueError("Draw Submission instanced primitive count differs from visible Primitive workload")
+                        if render_cpu["submission_mode"] == "same" and (parsed["draw_state_bucket_count"] != 1 or
+                                parsed["draw_batch_count"] != 1 or parsed["draw_instanced_batch_count"] != 1):
+                            raise ValueError("Same-state submission must produce one stable GBuffer batch")
                 if parsed["pso_misses"] or parsed["pso_skips"]: raise ValueError("PSO/Shader workload not warmed up")
                 for key, bounds in run.get("reference_workload_counts", {}).items():
                     if not bounds[0] <= parsed[key] <= bounds[1]: raise ValueError("Debug reference workload count differs: " + key)
-                expected_x = math.sin(index % 120 * math.tau / 120) if run["dynamic"] else 0
-                if not math.isclose(parsed["camera_x"], expected_x, abs_tol=2e-5) or not math.isclose(parsed["camera_y"], 3, abs_tol=2e-5):
-                    raise ValueError("Actual camera trajectory mismatch")
-                if not math.isclose(parsed["camera_z"], -10, abs_tol=2e-5): raise ValueError("Actual camera depth mismatch")
+                if render_cpu:
+                    pose = render_cpu["camera_pose"]
+                    for axis, key in zip("xyz", ("camera_x", "camera_y", "camera_z")):
+                        if not math.isclose(parsed[key], pose[axis], abs_tol=2e-5): raise ValueError("Actual camera pose mismatch")
+                else:
+                    expected_x = math.sin(index % 120 * math.tau / 120) if run["dynamic"] else 0
+                    if not math.isclose(parsed["camera_x"], expected_x, abs_tol=2e-5) or not math.isclose(parsed["camera_y"], 3, abs_tol=2e-5):
+                        raise ValueError("Actual camera trajectory mismatch")
+                    if not math.isclose(parsed["camera_z"], -10, abs_tol=2e-5): raise ValueError("Actual camera depth mismatch")
             rows.append(parsed)
         image = Golden(directory / "golden")
         if min(image["capture_frame_id"], image["window_capture_frame_id"]) <= rows[-1]["gpu_frame_id"]:
             raise ValueError("Image capture overlaps measured GPU frames")
         if [image["width"], image["height"]] != run["expected_render_size"]: raise ValueError("Golden dimensions mismatch")
         if run["scene"] == "Baseline3D" and image["distinct_pixels"] < 32: raise ValueError("Blank raster golden")
+        if render_cpu and policy_mode == "render_cpu_workload":
+            expected_visible_total = render_cpu.get("expected_visible_primitive_count_total",
+                render_cpu["expected_visible_primitive_count"] * render_cpu["view_count"])
+            if expected_visible_total > 0 and image["distinct_pixels"] < 32:
+                raise ValueError("Visible Renderer CPU fixture produced a blank scene image")
         reference = run.get("golden_reference")
         if reference: image_comparison = CompareGolden(image, reference, run.get("golden_comparison_policy"))
         if run["configuration"] == "Release" and not CpuIdleAccepted(run["cpu_idle_preflight"]):
@@ -237,6 +486,14 @@ def AnalyzeE2e(directory):
     missing_samples = max(0, run["samples"] - len(sample_rows) - invalid_samples)
     metrics = {}
     for key, (unit, scope) in metric_specs.items():
+        if render_cpu and key == "cpu_frame_wall_ms":
+            scope = "Renderer CPU fixture: after per-frame driver work through after_update; excludes driver and sample bookkeeping"
+        elif render_cpu and key == "frame_interval_ms":
+            scope = "Consecutive before_update boundaries; includes transform driver and SubmitCapture request setup, message pump and bookkeeping"
+        elif render_cpu and key == "cpu_main_work_ms":
+            scope = "Renderer CPU fixture: after driver work to PrepareRender; serialized main thread, includes marker/camera setup"
+        elif render_cpu and key == "driver_transform_ms":
+            scope = "Only the measured Transform update loop; excludes SubmitCapture request construction and renderer work"
         values = [row[key] for row in sample_rows if row[key] is not None]
         source_key = "cpu_render_work_ms" if key == "native_record_cpu_ms" else key
         metrics[key] = dict(unit=unit, scope=scope, source="unavailable_in_e2e" if key in unavailable else "native.csv/" + source_key,
@@ -252,10 +509,60 @@ def AnalyzeE2e(directory):
                       row_count=len(rows), invalid_count=sum(not row["valid"] for row in rows),
                       unvalidated_rows=len(raw) - decoded_count, slow_frames_removed=0)
     summary = dict(schema_version=1, status=validation["status"], case_id=run["case_id"], measurement_tier=run["measurement_tier"],
+                   window_mode=run.get("window_mode", "foreground_window"),
+                   golden_comparison_policy=run.get("golden_comparison_policy", {"mode": "exact"}),
                    percentile_method="sorted linear interpolation at (n-1)*p", percentile_definition="sorted linear interpolation at (n-1)*p",
                    sample_count=len(sample_rows), warmup_count=sum(row["stage"] == "warmup" for row in rows),
                    invalid_count=validation["invalid_count"], metrics=metrics, golden=image, golden_comparison=image_comparison,
                    native_identity=dict(adapter_luid=rows[0]["adapter_luid"], queue_id="DIRECT/0") if rows and "adapter_luid" in rows[0] else None)
+    if render_cpu:
+        primitive_count = render_cpu["primitive_count"]
+        visible_count = render_cpu.get("expected_visible_primitive_count_total", render_cpu["expected_visible_primitive_count"])
+        sort_count = metrics["draw_sort_item_count"]["p50"]
+        frame_p50 = metrics["cpu_frame_wall_ms"]["p50"]
+        recording_p50 = metrics["cpu_render_recording_ms"]["p50"]
+        def Derived(value, unit, scope, source, reason=None):
+            return dict(value=value, unit=unit, scope=scope, source=source,
+                        availability="available" if value is not None else "unavailable", reason=reason)
+        derived = {
+            "primitive_per_second_p50": Derived(primitive_count * 1000.0 / frame_p50 if frame_p50 and frame_p50 > 0 else None,
+                "primitive/s", "Fixture primitive count divided by P50 cpu_frame_wall_ms", "run.json render_cpu.primitive_count; native.csv/cpu_frame_wall_ms",
+                "P50 frame wall is zero or unavailable"),
+            "cpu_frame_wall_ms_per_primitive_p50": Derived(frame_p50 / primitive_count if frame_p50 is not None and primitive_count else None,
+                "ms/primitive", "Complete Renderer frame P50 divided by total prepared Primitive count; includes non-queued MotionVector/Pick draws",
+                "native.csv/cpu_frame_wall_ms; run.json render_cpu.primitive_count",
+                "Primitive count is zero or frame wall unavailable"),
+            "cpu_frame_wall_ms_per_visible_primitive_p50": Derived(frame_p50 / visible_count if frame_p50 is not None and visible_count else None,
+                "ms/visible_primitive", "Complete Renderer frame P50 divided by total visible Primitive count across views; includes non-queued MotionVector/Pick draws",
+                "native.csv/cpu_frame_wall_ms; run.json render_cpu expected visibility",
+                "Visible primitive count is zero or frame wall unavailable"),
+            "draw_sort_items_per_second_p50": Derived(sort_count * 1000.0 / frame_p50 if sort_count is not None and frame_p50 and frame_p50 > 0 else None,
+                "draw_sort_item/s", "P50 Draw Sort Item count divided by P50 cpu_frame_wall_ms",
+                "native.csv/draw_sort_item_count; native.csv/cpu_frame_wall_ms", "Draw Sort Item count or frame wall unavailable/zero"),
+            "cpu_render_recording_ms_per_draw_sort_item_p50": Derived(recording_p50 / sort_count if recording_p50 is not None and sort_count else None,
+                "ms/draw_sort_item", "Whole RenderGraph pass-recording CPU time divided by P50 Draw Sort Item count; includes passes beyond queued submission",
+                "native.csv/cpu_render_recording_ms; native.csv/draw_sort_item_count", "Draw Sort Item count is zero or a source metric unavailable")}
+        summary["render_cpu_workload"] = dict(
+            fixture_sha256=render_cpu["manifest_sha256"], scene_sha256=render_cpu["scene_sha256"],
+            asset_tree_sha256=render_cpu.get("asset_tree_sha256"),
+            primitive_count=primitive_count, expected_visible_primitive_count=visible_count,
+            view_count=render_cpu["view_count"], material_count=render_cpu["material_count"],
+            geometry_class_count=render_cpu["geometry_class_count"], dirty_percent=render_cpu["dirty_percent"],
+            visible_percent=render_cpu["visible_percent"],
+            primitive_per_second_p50=(primitive_count * 1000.0 / frame_p50) if frame_p50 and frame_p50 > 0 else None,
+            cpu_frame_wall_ms_per_primitive_p50=(frame_p50 / primitive_count) if frame_p50 is not None and primitive_count else None,
+            cpu_frame_wall_ms_per_visible_primitive_p50=(frame_p50 / visible_count) if frame_p50 is not None and visible_count else None,
+            draw_sort_items_per_second_p50=(sort_count * 1000.0 / frame_p50) if sort_count is not None and frame_p50 and frame_p50 > 0 else None,
+            cpu_render_recording_ms_per_draw_sort_item_p50=(metrics["cpu_render_recording_ms"]["p50"] / sort_count)
+                if metrics["cpu_render_recording_ms"]["p50"] is not None and sort_count else None,
+            driver_transform_ms_p50=metrics["driver_transform_ms"]["p50"],
+            ratio_denominator_reasons={"visible": "visible count is zero" if not visible_count else None,
+                                       "draw_sort_item": "draw sort item count unavailable or zero" if not sort_count else None},
+            derived_metrics=derived)
+    if run.get("shader_tree_sha256"):
+        summary["shader_tree_sha256"] = run["shader_tree_sha256"]
+    if render_cpu:
+        summary["render_cpu_runtime"] = run.get("collection", {}).get("render_cpu_runtime")
     with (directory / "frames.csv").open("w", encoding="utf-8", newline="") as target:
         fields = list(dict.fromkeys(key for row in rows for key in row)) if rows else [
             "frame_id", "source_frame_id", "source_frame_kind", "engine_frame_id", "gpu_frame_id", "queue_id", "submit_id",
@@ -315,6 +622,9 @@ def Stage(directory, options, case, build):
                  runtime / "libfbxsdk.dll")
     for name in ("Assets", "Library", "Engine"):
         shutil.copytree(fixture / name, project / name)
+    interop = project / "Engine/Res/Shaders/Inc/Render"
+    interop.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInteropTypes.h", interop / "ShaderInteropTypes.h")
     config = ReadJson(kRepo / "Editor/EngineConfig.json")
     config.update(isMultiThreadRender=False, enable_graphics_job=False, _enable_vsync=False, _enable_pix=False, _enable_rdc=False,
                   _enable_d3d12_debug_layer=case["configuration"] == "Debug", _enable_async_pso_compilation=False,
@@ -323,7 +633,10 @@ def Stage(directory, options, case, build):
     native = directory / "native.csv"
     if host == "Editor":
         config = ReadJson(kRepo / "Editor/EditorConfig.json")
-        config.update(_window_size=[1280, 720], _position=[0., 3., -10.], _rotation=[0., 0., 0., 1.], _controller_rot=[0., 0.],
+        camera_pose = case.get("render_cpu", {}).get("camera_pose", {"position": [0., 3., -10.]})
+        camera_position = camera_pose.get("position", [camera_pose.get(axis, default) for axis, default in zip("xyz", (0., 3., -10.))])
+        config.update(_window_size=[case.get("window_width", 1280), case.get("window_height", 720)],
+                      _position=list(camera_position), _rotation=[0., 0., 0., 1.], _controller_rot=[0., 0.],
                       _scene_path="project://Scenes/" + case["scene"] + ".almap")
         WriteJson(runtime / "EditorConfig.json", config)
         shutil.copy2(kRepo / "Editor/dock_layout.json", runtime / "dock_layout.json")
@@ -333,12 +646,22 @@ def Stage(directory, options, case, build):
         command = [str(runtime / "Editor.exe"), str(project / "Benchmark.ailuproject"), "--scene", config["_scene_path"],
                    "--engine-res-root", str(project / "Engine/Res"), "--e2e-capture", str(options.warmup_frames),
                    str(options.sample_frames), str(native)]
+        if case.get("render_cpu"):
+            manifest_source = fixture / "Assets/Scenes" / (case["scene"] + ".scene-fixture.json")
+            if not manifest_source.is_file(): manifest_source = fixture / "scene-fixture.json"
+            manifest_target = project / manifest_source.relative_to(fixture)
+            manifest_target.parent.mkdir(parents=True, exist_ok=True)
+            if manifest_source.resolve() != manifest_target.resolve(): shutil.copy2(manifest_source, manifest_target)
+            command += ["--e2e-render-cpu-config", str(manifest_target)]
+            if case.get("window_mode") == "background_hidden_window": command.append("--e2e-background")
         if case.get("dynamic"): command.append("--e2e-dynamic")
     else:
         # Package-relative layout, isolated user data, explicit loose-compatible runtime mode.
         (runtime / "Data/Inc/Render").mkdir(parents=True)
         shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInterop.h", runtime / "Data/Inc/Render/ShaderInterop.h")
+        shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInteropTypes.h", runtime / "Data/Inc/Render/ShaderInteropTypes.h")
         shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInterop.h", project / "Engine/Res/Shaders/ShaderInterop.h")
+        shutil.copy2(kRepo / "Engine/Inc/Render/ShaderInteropTypes.h", project / "Engine/Res/Shaders/Inc/Render/ShaderInteropTypes.h")
         # Directory junctions are unnecessary: use package-relative directories inside this owned runtime.
         shutil.copytree(project / "Engine/Res", runtime / "Data/Engine")
         shutil.copytree(project / "Assets", runtime / "Data/Project")
@@ -359,7 +682,7 @@ def Stage(directory, options, case, build):
     return command, len(ReadJson(source_scene)["_entities"]) + 1
 
 
-def Launch(command, directory, timeout, gbv=False, debug=False):
+def Launch(command, directory, timeout, gbv=False, debug=False, background=False):
     from ctypes import wintypes
     from RunBenchmark import Hash, kProtected, kRepo
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -370,7 +693,7 @@ def Launch(command, directory, timeout, gbv=False, debug=False):
     user.SetForegroundWindow.argtypes = [wintypes.HWND]
     user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user.GetForegroundWindow.restype = wintypes.HWND
-    previous_foreground = user.GetForegroundWindow()
+    previous_foreground = user.GetForegroundWindow() if not background else None
     protected = {name: Hash(kRepo / name) if (kRepo / name).is_file() else None for name in kProtected}
     class KeyboardInput(ctypes.Structure):
         _fields_ = [("virtual_key", wintypes.WORD), ("scan_code", wintypes.WORD), ("flags", wintypes.DWORD),
@@ -381,8 +704,9 @@ def Launch(command, directory, timeout, gbv=False, debug=False):
         _fields_ = [("type", wintypes.DWORD), ("data", InputUnion)]
     user.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
     user.SendInput.restype = wintypes.UINT
-    result = dict(arguments=command, pid=None, exit_code=None, timed_out=False, foreground_activated=False,
-                  foreground_alt_attempted=False, foreground_changes=[], started_unix=time.time())
+    result = dict(arguments=command, pid=None, exit_code=None, timed_out=False,
+                  window_mode="background_hidden_window" if background else "foreground_window",
+                  foreground_activated=False, foreground_alt_attempted=False, foreground_changes=[], started_unix=time.time())
     env = os.environ.copy()
     env.pop("AILU_D3D12_VALIDATION_REPORT", None)
     env.pop("AILU_D3D12_GBV", None)
@@ -398,6 +722,7 @@ def Launch(command, directory, timeout, gbv=False, debug=False):
             WriteJson(directory / "process.json", result)
             @callback_type
             def Activate(window, unused):
+                if background: return True
                 owner = wintypes.DWORD()
                 user.GetWindowThreadProcessId(window, ctypes.byref(owner))
                 if owner.value == process.pid and user.IsWindowVisible(window):
@@ -418,14 +743,14 @@ def Launch(command, directory, timeout, gbv=False, debug=False):
             last_foreground = None
             while process.poll() is None:
                 ready_path = directory / "ready.json"
-                if ready_path.exists():
+                if not background and ready_path.exists():
                     foreground = int(user.GetForegroundWindow() or 0)
                     if foreground != last_foreground:
                         foreground_owner = wintypes.DWORD()
                         user.GetWindowThreadProcessId(foreground, ctypes.byref(foreground_owner))
                         result["foreground_changes"].append(dict(unix=time.time(), window_handle=foreground, pid=foreground_owner.value))
                         last_foreground = foreground
-                if not result["foreground_activated"] and ready_path.exists():
+                if not background and not result["foreground_activated"] and ready_path.exists():
                     ready = ReadJson(ready_path)
                     owner = wintypes.DWORD()
                     user.GetWindowThreadProcessId(ready["window_handle"], ctypes.byref(owner))
@@ -445,7 +770,7 @@ def Launch(command, directory, timeout, gbv=False, debug=False):
             process.kill()
             process.wait(timeout=10)
         if process is not None: result["exit_code"] = process.returncode
-        user.SetForegroundWindow(previous_foreground)
+        if not background: user.SetForegroundWindow(previous_foreground)
         result["workspace_integrity"] = {name: (Hash(kRepo / name) if (kRepo / name).is_file() else None) == value
                                           for name, value in protected.items()}
         result["ended_unix"] = time.time()
@@ -455,7 +780,14 @@ def Launch(command, directory, timeout, gbv=False, debug=False):
 
 
 def RunE2e(options, case):
-    from RunBenchmark import Environment, FailureEvidence, GpuLock, Hash, ClockObservation, kRepo
+    from RunBenchmark import Environment, FailureEvidence, GpuLock, Hash, ClockObservation, ShaderHash, kRepo
+    case = dict(case)
+    background = bool(getattr(options, "background", False))
+    if background and not case.get("render_cpu"):
+        raise ValueError("Background mode is supported only by render.cpu.* Editor E2E cases")
+    window_mode = "background_hidden_window" if background else "foreground_window"
+    case["window_mode"] = window_mode
+    case["background"] = background
     if not options.fixture_root: raise ValueError("E2E cases require --fixture-root")
     if case["configuration"] == "Release" and (options.warmup_frames < 120 or options.sample_frames < 300 or options.repeats < 3):
         raise ValueError("Formal M4 requires >=120 warmup, >=300 samples, >=3 independent runs")
@@ -473,60 +805,117 @@ def RunE2e(options, case):
         build = Build(options, case)
         environment = Environment(shutil.which("pwsh"))
         sources = {path: Hash(kRepo / path) for path in kSources}
+        shader_tree_sha256 = ShaderHash()
         dirty = subprocess.check_output(["git", "status", "--porcelain=v1"], cwd=kRepo, text=True).splitlines()
         reference_report = ReadJson(options.golden_reference) if options.golden_reference else None
         if reference_report:
-            reference_case = {"editor.idle": "editor.debug.idle", "editor.scene_dynamic": "editor.debug.scene_dynamic",
-                              "player.raster": "player.debug.raster"}[case["fixture_case"]]
-            if (reference_report["status"] != "PASS" or reference_report["measurement_tier"] != "Debug_correctness_only" or
-                    reference_report["case_id"] != reference_case): raise ValueError("Reference must be the matching passed independent Debug case")
+            reference_case = case.get("debug_reference_case") or {"editor.idle": "editor.debug.idle", "editor.scene_dynamic": "editor.debug.scene_dynamic",
+                              "player.raster": "player.debug.raster"}.get(case["fixture_case"])
+            expected_reference_tier = "Debug_correctness_only_background" if background else "Debug_correctness_only"
+            if (reference_report["status"] != "PASS" or reference_report["measurement_tier"] != expected_reference_tier or
+                    reference_report.get("window_mode", "foreground_window") != window_mode or
+                    reference_report["case_id"] != reference_case):
+                raise ValueError("Reference must be the matching passed independent Debug case with the same window mode")
         reference = reference_report["golden"] if reference_report else None
         if case["configuration"] == "Release" and reference is None: raise ValueError("Release requires independent Debug --golden-reference summary.json")
+        fixture_manifest = LoadRenderCpuFixture(options.fixture_root, case)
+        if fixture_manifest and reference_report:
+            reference_workload = reference_report.get("render_cpu_workload") or {}
+            if reference_workload.get("fixture_sha256") != fixture_manifest["manifest_sha256"] or \
+                    reference_workload.get("scene_sha256") != fixture_manifest["scene_sha256"]:
+                raise ValueError("Debug correctness reference does not use the same CPU scene fixture")
+            if reference_report.get("shader_tree_sha256") != shader_tree_sha256:
+                raise ValueError("Debug correctness reference uses different Shader sources")
+        reference_workload_counts = {}
+        if reference_report:
+            if fixture_manifest:
+                names = ["scene_draw_count", "dispatch_count", "draw_sort_item_count", "draw_state_bucket_count",
+                         "draw_batch_count", "draw_instanced_batch_count", "draw_instanced_primitive_count"]
+                if fixture_manifest["view_count"] == 1:
+                    names.append("pass_count")
+            else:
+                names = ["scene_draw_count", "dispatch_count", "pass_count"]
+            for name in names:
+                metric = reference_report.get("metrics", {}).get(name, {})
+                if metric.get("availability") == "available" and metric.get("min") is not None and metric.get("max") is not None:
+                    reference_workload_counts[name] = [metric["min"], metric["max"]]
         for repeat in range(options.repeats):
             directory = suite / ("%02d" % (repeat + 1))
             directory.mkdir()
             command, entities = Stage(directory, options, case, build)
             staged = ReadJson(directory / "stage.json")
+            render_cpu_assets = None
+            if fixture_manifest:
+                render_cpu_assets = RenderCpuAssetFingerprint(staged["files"])
+                if reference_report:
+                    reference_stage_path = Path(options.golden_reference).resolve().parent / "stage.json"
+                    if not reference_stage_path.is_file():
+                        raise ValueError("Debug correctness reference is missing its staged Asset hash manifest")
+                    render_cpu_assets = RequireMatchingRenderCpuAssets(staged,
+                        ReadJson(reference_stage_path))
             workload_files = {path.replace("\\", "/"): digest for path, digest in staged["files"].items()
                               if path.replace("\\", "/").startswith("project/")}
             workload_inputs = {name: digest for name, digest in staged["inputs"].items() if name != "player.json"}
+            if fixture_manifest:
+                workload_inputs["scene-fixture.json"] = fixture_manifest["manifest_sha256"]
             identity = dict(case=case, files=workload_files, inputs=workload_inputs)
             workload_fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
+            render_size = [fixture_manifest["render_width"], fixture_manifest["render_height"]] if fixture_manifest else [704, 384]
+            expected_entities = fixture_manifest["entity_count"] + 1 if fixture_manifest else entities
+            render_cpu = dict(fixture_manifest or {})
+            if render_cpu:
+                render_cpu["graph_stats_available"] = render_cpu["view_count"] == 1
+                render_cpu["visible_queue_count_available"] = True
+                render_cpu["asset_tree_sha256"] = render_cpu_assets["sha256"]
             run = dict(schema_version=1, run_id=suite.parent.name, repeat_id=repeat + 1, case_id=options.case,
                        case=dict(id=options.case, **case), configuration=case["configuration"],
-                       measurement_tier="optimized_end_to_end" if case["configuration"] == "Release" else "Debug_correctness_only",
+                       measurement_tier=("optimized_end_to_end_background" if background else "optimized_end_to_end")
+                           if case["configuration"] == "Release" else
+                           ("Debug_correctness_only_background" if background else "Debug_correctness_only"),
                        warmup=options.warmup_frames, samples=options.sample_frames, scene=case["scene"], dynamic=bool(case.get("dynamic")),
-                       expected_entities=entities, expected_render_size=[704, 384], build=build,
+                       expected_entities=expected_entities, expected_render_size=render_size, build=build,
+                       render_cpu=render_cpu or None,
                        hardware=dict(environment=environment, gpu_luid=None), workload=dict(scene=case["scene"], seed=17,
-                           render_width=704, render_height=384, fingerprint=workload_fingerprint, inputs=str(directory / "inputs")),
-                       collection=dict(worker_mode="serialized_main", graphics_jobs=False, window_mode="foreground_window", vsync=False,
+                           render_width=render_size[0], render_height=render_size[1], fingerprint=workload_fingerprint, inputs=str(directory / "inputs"),
+                           scene_fixture_sha256=fixture_manifest["manifest_sha256"] if fixture_manifest else None),
+                       collection=dict(worker_mode="serialized_main", graphics_jobs=False, window_mode=window_mode, vsync=False,
                            frame_limit=None, debug_layer=case["configuration"] == "Debug", gbv=options.gbv, pix=False, renderdoc=False),
                        warmup_frames=options.warmup_frames, sample_frames=options.sample_frames, statistics_enabled=True,
                        source_frame_kind="application_and_dx12_context_frames", gpu_frame_source="D3DContext::GetFrameCount at begin marker",
                        workload_fingerprint=workload_fingerprint,
-                       source_sha256=sources, git_sha=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=kRepo, text=True).strip(),
-                       dirty=dirty, seed=17, window_mode="foreground_window", vsync=False, frame_limit=None,
+                       source_sha256=sources, shader_tree_sha256=shader_tree_sha256,
+                       git_sha=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=kRepo, text=True).strip(),
+                       dirty=dirty, seed=17, window_mode=window_mode, vsync=False, frame_limit=None,
                        queue_id="DIRECT/0", queue_identity_source="D3DContext production queue; native constructor requires DIRECT descriptor",
                        debug_report_required=case["configuration"] == "Debug",
-                       worker_mode="serialized_main", worker_scope="Main/render loop and native recording; production UI may dispatch JobSystem jobs",
+                       worker_mode="serialized_main", worker_scope="Render submission/recording serialized; JobSystem may execute scene preparation, culling and UI jobs",
                        golden_reference=reference, golden_comparison_policy=case.get("golden_comparison_policy", {"mode": "exact"}),
-                       reference_workload_counts={name: [reference_report["metrics"][name]["min"],
-                           reference_report["metrics"][name]["max"]] for name in ("scene_draw_count", "dispatch_count", "pass_count")}
-                           if reference_report else {}, gpu_clock_before=ClockObservation(), source_hashes=sources,
+                       reference_workload_counts=reference_workload_counts, gpu_clock_before=ClockObservation(), source_hashes=sources,
                        launch=dict(status="BLOCKED", exit_code=None, timed_out=False, workspace_integrity={},
                                    reason="CPU idle preflight failed; native not launched"), warnings=[
                            "No frequency lock or continuous clock/temperature/background-load control",
                            "Frame interval and queue elapsed include collector cost; no overhead-free claim",
                            "Scope is small raster fixture; no M5 regression or CPU/GPU bound conclusion"])
+            if render_cpu:
+                run["warnings"].append("Frame/recording CPU ratios are whole-Renderer costs; MotionVector and Editor Pick draws are not included in queued-draw counters")
             run["cpu_idle_preflight"] = CheckCpuIdle() if case["configuration"] == "Release" else dict(status="NOT_REQUIRED", reason="Debug correctness only")
             if case["configuration"] == "Release" and not CpuIdleAccepted(run["cpu_idle_preflight"]):
                 WriteJson(directory / "run.json", run)
                 AnalyzeE2e(directory)
                 WriteJson(suite / "report.json", dict(status="BLOCKED", runs=reports, blocked=str(directory)))
                 return 3, suite
-            run["launch"] = Launch(command, directory, options.timeout_seconds, options.gbv, case["configuration"] == "Debug")
+            run["launch"] = Launch(command, directory, options.timeout_seconds, options.gbv,
+                                    case["configuration"] == "Debug", background=background)
+            if fixture_manifest:
+                runtime_path = directory / "render-cpu-runtime.json"
+                if runtime_path.is_file():
+                    runtime = ReadJson(runtime_path)
+                    run["collection"]["render_cpu_runtime"] = dict(runtime, availability="available", source=str(runtime_path))
+                else:
+                    run["collection"]["render_cpu_runtime"] = dict(availability="unavailable", reason="Native runtime snapshot missing",
+                                                                      source=str(runtime_path))
             run["gpu_clock_after"] = ClockObservation()
-            run["source_unchanged"] = all(Hash(kRepo / path) == digest for path, digest in sources.items())
+            run["source_unchanged"] = all(Hash(kRepo / path) == digest for path, digest in sources.items()) and ShaderHash() == shader_tree_sha256
             if (directory / "native.csv").exists():
                 with (directory / "native.csv").open(encoding="utf-8", newline="") as stream:
                     first = next(csv.DictReader(stream), {})
@@ -543,6 +932,6 @@ def RunE2e(options, case):
                 len({item["git_sha"] for item in reports}) != 1 or
                 len({item["summary"]["native_identity"]["adapter_luid"] for item in reports}) != 1): status = "INCOMPARABLE"
         WriteJson(suite / "report.json", dict(schema_version=1, status=status, runs=reports,
-                  scope="M4 measurement/correctness; no regression threshold or CPU/GPU bound claim"))
+                  scope="CPU Renderer workload measurement/correctness; no regression threshold or CPU/GPU bound claim"))
         print(json.dumps(dict(status=status, directory=str(suite))))
         return (0 if status == "PASS" else 2), suite

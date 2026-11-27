@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$RenderCpuCase,
     [ValidateSet('RG-UAV', 'RESIZE-CHURN', 'FRAME-POOL', 'BASE-01', 'BASE-02', 'BASE-03', 'BASE-04', 'BASE-05', 'BASE-06', 'BASE-07', 'BASE-08',
         'CREATE-SCENES', 'PERF-COMPUTE', 'PERF-RESIZE', 'DESC-RING', 'DESC-BINDLESS', 'DESC-WORKER', 'DESC-IMGUI',
         'STATE-CORRECTNESS', 'STATE-LIFETIME', 'STATE-NATIVE-CONTROL', 'STATE-OVERLAY', 'STATE-SUBMIT-FAILURE', 'RG-IMPORT',
@@ -17,6 +18,7 @@ param(
     [string]$ArtifactRoot = 'F:\AiluEngine\TestArtifacts'
 )
 $ErrorActionPreference = 'Stop'
+if ($RenderCpuCase -and $Case -ne 'CREATE-SCENES') { throw '-RenderCpuCase requires -Case CREATE-SCENES.' }
 $output_path = [IO.Path]::GetFullPath($OutputDirectory)
 $artifact_root = [IO.Path]::GetFullPath($ArtifactRoot).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
 if (-not $output_path.StartsWith($artifact_root, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under ArtifactRoot.' }
@@ -30,6 +32,7 @@ $arguments = @('--case', $Case, '--seed', $Seed, '--iterations', $Iterations, '-
 $arguments += @('--warmup', $Warmup)
 if ($EnableGBV) { $arguments += '--gbv' }
 if ($NoStatistics) { $arguments += '--no-statistics' }
+if ($RenderCpuCase) { $arguments += @('--render-cpu-case', $RenderCpuCase) }
 $protected_files = @('Editor\EngineConfig.json', 'Editor\EditorConfig.json', 'Editor\dock_layout.json',
     'Engine\Res\Materials\StandardPBR.alasset', 'FileAppender_log.txt', 'imgui.ini', 'render_graph.dot', 'render_graph_timeline.dot')
 $before = @{}

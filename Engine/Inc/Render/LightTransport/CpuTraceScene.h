@@ -2,6 +2,8 @@
 
 #include "Framework/Math/BVHBuilder.h"
 #include "Render/LightTransport/TransportMath.h"
+#include "Render/LightTransport/CpuTextureSnapshot.h"
+#include "../../../Res/Shaders/hlsl/light_transport/material_eval.hlsli"
 
 #include <cstddef>
 #include <limits>
@@ -9,41 +11,62 @@
 
 namespace Ailu::Render::LightTransport
 {
-    inline constexpr UInt kNoCpuTraceMaterial = 0xffffffffu;
+    inline constexpr uint kNoCpuTraceMaterial = 0xffffffffu;
+    inline constexpr uint kNoCpuTraceTexture = 0xffffffffu;
+
+    enum class CpuTraceSceneProfile : uint { kUntexturedOpaque, kTexturedOpaque, kStandardSurface };
+    enum class CpuTraceEmitterMembership : uint { kInferFromMaterial, kIncluded, kExcluded };
+
+    struct CpuMaterialTextureBinding
+    {
+        uint _texture_index = kNoCpuTraceTexture;
+        CpuTextureSampler _sampler;
+    };
 
     struct CpuTraceRay
     {
-        Vec3 _origin = Vec3::kZero;
-        Vec3 _direction = Vec3(0.0f, 0.0f, 1.0f);
+        float3 _origin = float3::kZero;
+        float3 _direction = float3(0.0f, 0.0f, 1.0f);
         float _t_min = 0.0f;
         float _t_max = std::numeric_limits<float>::infinity();
-        UInt _mask = 0xffffffffu;
+        uint _mask = 0xffffffffu;
     };
 
     struct CpuTraceTriangle
     {
-        Vec3 _positions[3]{};
-        Vec3 _normals[3]{};
-        Vec2 _uvs[3]{};
-        UInt _primitive_index = 0u;
-        UInt _submesh_index = 0u;
-        UInt _triangle_index = 0u;
-        UInt _material_index = kNoCpuTraceMaterial;
-        UInt _mask = 0xffffffffu;
+        float3 _positions[3]{};
+        float3 _normals[3]{};
+        float2 _uvs[3]{};
+        uint _primitive_index = 0u;
+        uint _submesh_index = 0u;
+        uint _triangle_index = 0u;
+        uint _material_index = kNoCpuTraceMaterial;
+        uint _mask = 0xffffffffu;
+        CpuTraceEmitterMembership _emitter_membership = CpuTraceEmitterMembership::kInferFromMaterial;
     };
 
     struct CpuTraceMaterial
     {
-        Vec3 _albedo = Vec3(1.0f, 1.0f, 1.0f);
-        Vec3 _emission = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _albedo = float3(1.0f, 1.0f, 1.0f);
+        float3 _emission = float3(0.0f, 0.0f, 0.0f);
         float _roughness = 0.5f;
         float _metallic = 0.0f;
+        float _opacity = 1.0f;
+        float _ior = 1.5f;
+        float _transmission = 0.0f;
+        float _anisotropy = 0.0f;
+        float3 _sigma_a = float3(0.0f, 0.0f, 0.0f);
+        bool _alpha_blend = false;
         bool _is_opaque = true;
         bool _has_textures = false;
         bool _has_transmission = false;
+        CpuMaterialTextureBinding _albedo_texture;
+        CpuMaterialTextureBinding _roughness_texture;
+        CpuMaterialTextureBinding _metallic_texture;
+        CpuMaterialTextureBinding _emission_texture;
     };
 
-    enum class CpuTraceLightType : UInt
+    enum class CpuTraceLightType : uint
     {
         kDirectional = 0u,
         kPoint = 1u,
@@ -54,19 +77,19 @@ namespace Ailu::Render::LightTransport
 
     struct CpuTraceLight
     {
-        UInt _id = 0u;
+        uint _id = 0u;
         CpuTraceLightType _type = CpuTraceLightType::kPoint;
-        Vec3 _position = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _direction = Vec3(0.0f, 0.0f, -1.0f);
-        Vec3 _radiance = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _shape_u = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _shape_v = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _position = float3(0.0f, 0.0f, 0.0f);
+        float3 _direction = float3(0.0f, 0.0f, -1.0f);
+        float3 _radiance = float3(0.0f, 0.0f, 0.0f);
+        float3 _shape_u = float3(0.0f, 0.0f, 0.0f);
+        float3 _shape_v = float3(0.0f, 0.0f, 0.0f);
         float _range = 0.0f;
         float _radius_or_sun_angle = 0.01f;
         float _spot_angle_scale = 0.0f;
         float _spot_angle_offset = 0.0f;
         float _selection_pmf = 0.0f;
-        UInt _mask = 0xffffffffu;
+        uint _mask = 0xffffffffu;
         bool _is_double_sided = false;
     };
 
@@ -76,31 +99,33 @@ namespace Ailu::Render::LightTransport
         std::span<const CpuTraceMaterial> _materials;
         std::span<const CpuTraceLight> _lights;
         u64 _snapshot_revision = 0u;
+        std::span<const CpuTextureSnapshot> _textures;
+        CpuTraceSceneProfile _profile = CpuTraceSceneProfile::kUntexturedOpaque;
     };
 
     struct CpuTraceHit
     {
         float _t = std::numeric_limits<float>::infinity();
-        Vec2 _barycentrics = Vec2(0.0f, 0.0f);
-        UInt _primitive_index = 0u;
-        UInt _submesh_index = 0u;
-        UInt _triangle_index = 0u;
-        UInt _material_index = 0u;
-        UInt _source_triangle_index = 0u;
+        float2 _barycentrics = float2(0.0f, 0.0f);
+        uint _primitive_index = 0u;
+        uint _submesh_index = 0u;
+        uint _triangle_index = 0u;
+        uint _material_index = 0u;
+        uint _source_triangle_index = 0u;
         u64 _snapshot_revision = 0u;
         bool _front_face = false;
     };
 
     struct CpuTraceSurface
     {
-        Vec3 _world_position = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _geometric_normal = Vec3(0.0f, 0.0f, 1.0f);
-        Vec3 _shading_normal = Vec3(0.0f, 0.0f, 1.0f);
-        Vec2 _uv = Vec2(0.0f, 0.0f);
-        UInt _primitive_index = 0u;
-        UInt _submesh_index = 0u;
-        UInt _triangle_index = 0u;
-        UInt _material_index = 0u;
+        float3 _world_position = float3(0.0f, 0.0f, 0.0f);
+        float3 _geometric_normal = float3(0.0f, 0.0f, 1.0f);
+        float3 _shading_normal = float3(0.0f, 0.0f, 1.0f);
+        float2 _uv = float2(0.0f, 0.0f);
+        uint _primitive_index = 0u;
+        uint _submesh_index = 0u;
+        uint _triangle_index = 0u;
+        uint _material_index = 0u;
         bool _front_face = false;
     };
 
@@ -112,10 +137,13 @@ namespace Ailu::Render::LightTransport
         bool TraceClosest(const CpuTraceRay &ray, CpuTraceHit &hit) const;
         bool TraceAny(const CpuTraceRay &ray) const;
         bool LoadSurface(const CpuTraceRay &ray, const CpuTraceHit &hit, CpuTraceSurface &surface) const;
+        Material EvaluateMaterial(uint material_index, float2 uv, float manual_mip_bias = 0.0f) const;
 
         std::span<const CpuTraceTriangle> Triangles() const { return _triangles; }
         std::span<const CpuTraceMaterial> Materials() const { return _materials; }
         std::span<const CpuTraceLight> Lights() const { return _lights; }
+        std::span<const CpuTextureSnapshot> Textures() const { return _textures; }
+        CpuTraceSceneProfile Profile() const { return _profile; }
         std::span<const BVHNode> BvhNodes() const { return _bvh_nodes; }
         std::span<const u32> ReorderedIndices() const { return _reordered_indices; }
         u64 SnapshotRevision() const { return _snapshot_revision; }
@@ -130,6 +158,8 @@ namespace Ailu::Render::LightTransport
         Vector<CpuTraceTriangle> _triangles;
         Vector<CpuTraceMaterial> _materials;
         Vector<CpuTraceLight> _lights;
+        Vector<CpuTextureSnapshot> _textures;
+        CpuTraceSceneProfile _profile = CpuTraceSceneProfile::kUntexturedOpaque;
         Vector<BVHNode> _bvh_nodes;
         Vector<u32> _reordered_indices;
         u64 _snapshot_revision = 0u;

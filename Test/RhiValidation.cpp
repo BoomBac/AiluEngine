@@ -71,6 +71,7 @@ namespace
     struct Options
     {
         std::wstring _case;
+        std::wstring _render_cpu_case;
         std::filesystem::path _output;
         u32 _seed = 17u;
         u32 _iterations = 12u;
@@ -98,6 +99,7 @@ namespace
             Require(index + 1 < argc, "Option requires a value");
             const std::wstring value(argv[++index]);
             if (argument == L"--case") options._case = value;
+            else if (argument == L"--render-cpu-case") options._render_cpu_case = value;
             else if (argument == L"--output")
                 options._output = value;
             else if (argument == L"--seed" || argument == L"--iterations" || argument == L"--warmup")
@@ -131,6 +133,7 @@ namespace
                         options._case == L"RG-CONTRACT" || options._case == L"BUSINESS-BRIDGE" || options._case == L"RG-STATIC" ||
                         options._case == L"BIND-NULL" || options._case == L"LENSFLARE-CBUFFER",
                 "Unknown case");
+        Require(options._render_cpu_case.empty() || options._case == L"CREATE-SCENES", "--render-cpu-case requires --case CREATE-SCENES");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
         Require(!options._output.empty() && options._iterations > 0u && options._iterations <= max_iterations, "Invalid output/iterations");
         Require(options._warmup <= 10000u, "Warmup exceeds 10000 frames");
@@ -298,6 +301,7 @@ int wmain(int argc, wchar_t **argv)
         std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
                      "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS; packets: CMD-WORKER\n"
                      "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
+                     "  CREATE-SCENES --render-cpu-case render.cpu.prepare.1k creates one deterministic CPU rendering fixture.\n"
                      "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
         return 0;
     }
@@ -327,6 +331,7 @@ int wmain(int argc, wchar_t **argv)
     ValidationLog validation;
     validation._stream.open(options._output / "debug_messages.log");
     std::unique_ptr<RHI::DX12::D3DDebugMessageCapture> message_capture;
+    const bool is_render_cpu_fixture = options._case == L"CREATE-SCENES" && !options._render_cpu_case.empty();
     bool initialized = false, callback_registered = false, complete_message_evidence = false, failed = false, expected_failure = false;
     std::string message_transport = "unavailable";
     try
@@ -345,13 +350,16 @@ int wmain(int argc, wchar_t **argv)
         ApplicationInitContext init;
         init._project_file_path = project.wstring();
         init._enable_audio = false;
+        // CPU fixtures save their Scene, Materials, and asset database explicitly. Batch mode keeps ResourceMgr::Finalize
+        // from serializing the large fixture again during each shutdown drain; EngineRuntime still performs full teardown.
+        init._batch = is_render_cpu_fixture;
         init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
         const auto source_engine = std::filesystem::path(Application::GetAiluRoot()) / "Engine";
         const auto fixture_engine = options._output / "Engine";
         const auto engine_resources = fixture_engine / "Res";
         const auto shader_headers = std::filesystem::path("Inc/Render");
         std::filesystem::create_directories(fixture_engine / shader_headers);
-        for (const char *header : {"ShaderInterop.h", "ShaderFeatureInterop.h"})
+        for (const char *header : {"ShaderInterop.h", "ShaderFeatureInterop.h", "ShaderInteropTypes.h"})
             std::filesystem::copy_file(source_engine / shader_headers / header, fixture_engine / shader_headers / header);
         std::filesystem::copy(source_engine / "Res", engine_resources, std::filesystem::copy_options::recursive);
         init._runtime_engine_root = engine_resources.wstring();
@@ -457,7 +465,19 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"BASE-08")
             Tests::RunAsyncResize(options._iterations, options._output);
         else if (options._case == L"CREATE-SCENES")
-            Tests::CreatePerformanceScenes(options._output);
+        {
+            if (options._render_cpu_case.empty())
+                Tests::CreatePerformanceScenes(options._output);
+            else
+            {
+                String case_id;
+                case_id.reserve(options._render_cpu_case.size());
+                for (wchar_t character : options._render_cpu_case) case_id.push_back(static_cast<char>(character));
+                std::cout << "[CPU_RENDER_FIXTURE] generation begin case=" << case_id << std::endl;
+                Tests::CreateRenderCpuBenchmarkScene(options._output, case_id, options._seed);
+                std::cout << "[CPU_RENDER_FIXTURE] generation end case=" << case_id << std::endl;
+            }
+        }
         else if (options._case == L"PERF-COMPUTE" || options._case == L"PERF-RESIZE")
         {
             // The per-frame probe owns the exclusive capture. Whole-process evidence remains incomplete after this handoff.
@@ -493,7 +513,9 @@ int wmain(int argc, wchar_t **argv)
 #endif
         if (drain_packets) GraphicsContext::Get().EndFrame();
         GraphicsContext::Get().WaitForGpu();
+        if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization begin" << std::endl;
         app.Finalize();
+        if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization end" << std::endl;
     }
     if (message_capture)
     {

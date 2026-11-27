@@ -1,7 +1,7 @@
 # AiluEngine — Cross-Backend Light Transport Library ExecPlan
 
 > 类型：分阶段 ExecPlan · 面向 Codex / 实现 Agent\
-> 状态：M5 已获用户明确放行（User released with known defect）；生产DXR MNEE失败保留为LT-001，测试未全通过。M6可后续进入，尚未开始；详见 `progress.md` 与 `known-defects.md`\
+> 状态：M6 A/B/C已放行，M7审计、LT-L005生成环境支持、Jobs异步Surfel与实时进度补充已交付并验证，待M7独立验收、未归档。D43排除CPU高级玻璃/MNEE；详见progress。\
 > 基线参考：GitHub `master` @ `34fc58931e60c8319943f78ff38a4d0e016ff35b`\
 > 首个可用交付点：M4 — CPU 静态 Surfel 参考辐照度填充。最终目标：同一份光传输算法在 CPU、DXR、Software GPU 三种后端运行。
 
@@ -18,16 +18,19 @@
 - 建立与像素、相机及渲染输出无关的 Irradiance / Path Integrator 和后端访问约定。
 - 接入现有 Surfel Debug / Placement 数据流程，支持常量、解析梯度和 CPU 参考辐照度填充；后续三端同积分器 A/B。
 - 建立单元测试、跨后端数值测试、统计收敛测试、现有 GPU Path Tracing 回归测试。
-- 按阶段补齐当前 Path Tracer 的材质、光源、环境重要性采样、透射和 MNEE 等能力；不支持的功能必须显式报告。
+- 按阶段补齐当前 Path Tracer 的材质、光源、环境重要性采样与基础透射能力；GPU保留MNEE，D43明确不要求其CPU迁移。
+  不支持的功能必须显式报告，范围与实测覆盖分别列入M7能力矩阵。
 
 ## 3. Non-goals
 
 - 不实现生产级 Surfel GI、GPU 动态 Placement、Reconstruction/插值、Surfel 生命周期、多次间接缓存传播或 DDGI 改造。
 - 不新增 CPU RHI，不重构 Renderer、RenderGraph、资产系统或统一任务调度框架。
-- 不追求 CPU 实时渲染、CPU SIMD/Embree、多线程调优、动态/蒙皮几何、TLAS/BLAS 实例化 CPU 优化；先使用静态世界空间 BVH。
+- 不追求 CPU 实时渲染、CPU SIMD/Embree、动态/蒙皮几何、TLAS/BLAS 实例化 CPU 优化；使用静态世界空间 BVH。
+  后续用户明确要求的 JobSystem 加速与异步 Surfel 烘焙见[独立补充](followup-async-cpu-tracing/README.md)。
 - 不强行共享 CPU/GPU BVH 遍历、GPU 资源布局、纹理存储或 Shader Entry Point；不构造通用 HLSL 模拟器或新的 DSL/代码生成器。
 - 不要求 CPU 与 GPU 浮点结果逐位相同，不用降低 GPU 画质或移除现有特性来获得一致性。
 - 不擅自为全引擎增加 CPU 纹理/网格常驻副本；缺失资源能力按明确的阶段能力边界处理。
+- 不提供CPU高级玻璃/MNEE/焦散求解器，不新增嵌套介质或透明阴影；D43收窄M7，已有基础StandardSurface opt-in保留。
 
 ## 4. Architecture Constraints
 
@@ -96,7 +99,9 @@ struct TransportHit { uint32_t _kind, _primitive_index, _triangle_index, _front_
 
 **中期（M4）**：固定静态 Surfel 点集可显式选择常量、解析梯度、CPU 单次间接参考；使用正确的线性 HDR irradiance，任意点可复现并逐光线检查。CPU 求交及积分不依赖 GPU 设备；只在最终显示时通过既有 GPU 上传路径。不得改变点的位置/法线/ID/数量。此阶段即可开展用户的光照累积/重建实验。
 
-**最终（M7）**：相同输入、相同 feature profile、相同采样/光源/PDF/深度约定，CPU/DXR/Software GPU 共用一套光传输算法，三端通过解析和统计验收。保留 GPU 的既有高级特性。若某高级特性 CPU 尚不支持，项目状态标为部分完成、明确能力矩阵，不能声称完整三端对等。
+**最终（M7，D43修订）**：对声明支持的基础profile共用光传输算法，审计访问边界、ownership、打包与验收证据，提供能力矩阵和操作说明。
+GPU保留既有MNEE/高级玻璃，CPU明确不支持该范围；不再要求CPU MNEE迁移或其solver三端验收。已有失败/未运行项保持原事实，
+不能将用户放行写成完整三端对等。最终交付区分可用CPU参考基础设施、GPU高级路径与已知限制。
 
 ### 功能能力交付矩阵（计划，不是当前结果）
 
@@ -108,7 +113,7 @@ struct TransportHit { uint32_t _kind, _primitive_index, _triangle_index, _front_
 | CPU Surfel 手动参考数据填充 | M4 | Editor 可显式触发与查看 |
 | 统一 Path / Irradiance Integrator + 三端对照 | M5 | 普通不透明 profile 对等 |
 | CPU 纹理、环境 CDF、现有材质/光源、透射等 | M6 | 扩展 GPU 现有 profile 对等 |
-| MNEE 与最终三端审计 | M7 | 完整目标；未支持项显式阻塞 |
+| 最终架构/能力/证据审计 | M7 | D43排除CPU高级玻璃/MNEE；GPU保留，残余缺口明确记录 |
 
 ## 7. Relevant Files
 
@@ -141,16 +146,24 @@ struct TransportHit { uint32_t _kind, _primitive_index, _triangle_index, _front_
 | M4 | 编辑器 CPU 填充、固定点集与数据导出 | [m4-surfel-reference.md](m4-surfel-reference.md) |
 | M5 | 三端共享路径积分、跨后端验收 | [m5-unified-integrator.md](m5-unified-integrator.md) |
 | M6 | 材质、纹理、环境、透射及光源对等 | [m6-feature-parity.md](m6-feature-parity.md) |
-| M7 | MNEE 共享及完整审计 | [m7-advanced-and-final.md](m7-advanced-and-final.md) |
+| M7 | D43范围下的最终审计、能力矩阵与使用说明 | [m7-advanced-and-final.md](m7-advanced-and-final.md) |
 
 推荐顺序 M0 → M1 → M2 → M3 → M4（用户可开始 Surfel 实验）→ M5 → M6 → M7。M4 是正式 checkpoint，不需要等待其后的通用 PT 高级能力。
 
 ## 9. Current Milestone / Progress / Decision Log / Surprises & Discoveries / Validation / Outcomes
 
 全部维护在 [progress.md](progress.md)，不得在每个 Milestone 重复维护多份全局状态。各 Milestone 文件仅写当前阶段的实现细节和验收。
-当前状态以 progress 为准；M5 已于2026-11-26获用户明确放行，LT-001仍Open，允许后续进入M6。本次只记录放行，未启动M6。
+当前状态以progress为准；M5依据D32、M6 Gate A/B/C依据D35/D38/D42放行；当前为[M7](m7-advanced-and-final.md)。
+M7后已补齐[LT-L005生成环境支持](l005-results.md)；新增实现由该补充的新构建/测试覆盖，原M7无代码变更的历史观察保留。
 
 ## 10. Known Follow-ups
+
+- [LT-L006–008](known-limitations.md)：镜像StandardSurface法线约定、完整场景/视觉验收缺口和CPU高级玻璃排除；D42放行C，D43收窄M7。
+
+- [LT-L003/LT-L004](known-limitations.md)：native cube角点数值、当前设备DXR限制仍Open；原始Fail/NotSupported保留。
+  LT-L005已补齐生成环境的显式GPU-to-CPU快照入口并验证关闭，见[l005-results.md](l005-results.md)。
+
+- [LT-L001/LT-L002](known-limitations.md)：native anisotropic SampleLevel与任意sRGB border精度对等限制；用户按D35放行Gate A，CPU明确拒绝行为保留。
 
 - [LT-001：生产 DXR MNEE HDR 回归](known-defects.md)：M5用户放行遗留，未修复；保留失败/未运行矩阵及复现入口。
 - GPU 动态 Surfel Placement、重建核/空间索引及实时累积预算；本计划只提供可控输入和参考积分器。

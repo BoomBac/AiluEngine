@@ -1,8 +1,18 @@
 #include "light_transport/shared_math.hlsli"
 #include "light_transport/opaque_bsdf.hlsli"
+#include "Render/ShaderFeatureInterop.h"
+#include "Render/ShaderFeatureInterop.h"
 
 #if defined(LT_INLINE) || defined(LT_INOUT) || defined(LT_PI) || defined(LT_OPAQUE_INLINE)
 #error Light transport private macros must not leak into C++ consumers.
+#endif
+
+#if defined(float2) || defined(float3) || defined(float4) || defined(float4x4) || defined(int4) || defined(uint)
+#error Shader interop types must be C++ aliases, not macros that rewrite qualified LightTransport names.
+#endif
+
+#if defined(float2) || defined(float3) || defined(float4) || defined(float4x4) || defined(int4) || defined(uint)
+#error Shader interop types must be C++ aliases, not macros that rewrite qualified LightTransport names.
 #endif
 
 #include <algorithm>
@@ -27,12 +37,12 @@ namespace
         return std::isfinite(actual) && std::abs(actual - expected) <= tolerance;
     }
 
-    float Dot(const Vec3 &lhs, const Vec3 &rhs)
+    float Dot(const float3 &lhs, const float3 &rhs)
     {
         return lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z;
     }
 
-    float Length(const Vec3 &value)
+    float Length(const float3 &value)
     {
         return std::sqrt(Dot(value, value));
     }
@@ -74,7 +84,7 @@ namespace
 
     bool TestOnbAndCosineSampling()
     {
-        const Vec3 normal(0.26726124f, -0.53452248f, 0.80178373f);
+        const float3 normal(0.26726124f, -0.53452248f, 0.80178373f);
         const Onb basis = BuildOnb(normal);
         if (!Check(Near(Dot(basis._tangent, basis._tangent), 1.0f) &&
                        Near(Dot(basis._bitangent, basis._bitangent), 1.0f) &&
@@ -83,8 +93,8 @@ namespace
                    "ONB vectors are not an orthonormal tangent frame"))
             return false;
 
-        const Vec3 z_normal(0.0f, 0.0f, 1.0f);
-        const Vec3 pole = SampleCosineHemisphere(z_normal, Vec2(0.0f, 0.37f));
+        const float3 z_normal(0.0f, 0.0f, 1.0f);
+        const float3 pole = SampleCosineHemisphere(z_normal, float2(0.0f, 0.37f));
         if (!Check(Near(pole.x, 0.0f) && Near(pole.y, 0.0f) && Near(pole.z, 1.0f),
                    "cosine sample at the pole differs from analytic direction"))
             return false;
@@ -93,7 +103,7 @@ namespace
         {
             const float u = (static_cast<float>(index) + 0.5f) / 64.0f;
             const float v = std::fmod(static_cast<float>(index) * 0.61803398875f, 1.0f);
-            const Vec3 direction = SampleCosineHemisphere(normal, Vec2(u, v));
+            const float3 direction = SampleCosineHemisphere(normal, float2(u, v));
             const float cosine = Dot(normal, direction);
             if (!Check(std::isfinite(direction.x) && std::isfinite(direction.y) && std::isfinite(direction.z) &&
                            Near(Length(direction), 1.0f, 3.0e-6f) && cosine >= -1.0e-6f &&
@@ -113,16 +123,16 @@ namespace
                    "power heuristic fails balance, dominance, or zero-density cases"))
             return false;
 
-        const Vec3 f0(0.04f, 0.2f, 0.8f);
-        const Vec3 grazing = FresnelSchlick(f0, 1.0f, 0.0f);
-        const Vec3 normal_incidence = FresnelSchlick(f0, 1.0f, 1.0f);
+        const float3 f0(0.04f, 0.2f, 0.8f);
+        const float3 grazing = FresnelSchlick(f0, 1.0f, 0.0f);
+        const float3 normal_incidence = FresnelSchlick(f0, 1.0f, 1.0f);
         if (!Check(Near(grazing.x, 1.0f) && Near(grazing.y, 1.0f) && Near(grazing.z, 1.0f) &&
                        Near(normal_incidence.x, f0.x) && Near(normal_incidence.y, f0.y) &&
                        Near(normal_incidence.z, f0.z),
                    "Schlick Fresnel misses its grazing or normal-incidence limit"))
             return false;
 
-        if (!Check(Near(RoughnessToAlpha(0.5f), 0.25f) && Near(DPathGGX(0.5f, Vec3(0, 0, 1), Vec3(0, 0, 1)),
+        if (!Check(Near(RoughnessToAlpha(0.5f), 0.25f) && Near(DPathGGX(0.5f, float3(0, 0, 1), float3(0, 0, 1)),
                                                                   1.27323954f) &&
                        Near(SmithG1GGX(1.0f, 0.5f), 1.0f) &&
                        Near(PdfGGX_VNDF(0.5f, 0.5f, 0.5f, 0.5f), 0.0518940343f, 3.0e-6f),
@@ -134,14 +144,14 @@ namespace
                    "grazing VNDF PDF is not finite and non-negative"))
             return false;
 
-        const Vec3 normal(0.0f, 0.0f, 1.0f);
-        const Vec3 wo(0.3f, 0.4f, 0.866025404f);
+        const float3 normal(0.0f, 0.0f, 1.0f);
+        const float3 wo(0.3f, 0.4f, 0.866025404f);
         for (uint32_t index = 0u; index < 64u; ++index)
         {
             const float u = (static_cast<float>(index) + 0.5f) / 64.0f;
             const float v = std::fmod(static_cast<float>(index) * 0.61803398875f, 1.0f);
-            const Vec3 ggx_h = SampleGGX(normal, 0.25f, u, v);
-            const Vec3 vndf_h = SampleGGXVndf(normal, wo, 0.25f, u, v);
+            const float3 ggx_h = SampleGGX(normal, 0.25f, u, v);
+            const float3 vndf_h = SampleGGXVndf(normal, wo, 0.25f, u, v);
             if (!Check(std::isfinite(Length(ggx_h)) && Near(Length(ggx_h), 1.0f, 3.0e-6f) &&
                            Dot(normal, ggx_h) >= -1.0e-6f && std::isfinite(Length(vndf_h)) &&
                            Near(Length(vndf_h), 1.0f, 3.0e-6f) && Dot(normal, vndf_h) >= -1.0e-6f &&
@@ -172,33 +182,33 @@ namespace
                    "light range attenuation is not finite at the source"))
             return false;
 
-        const Vec3 light_position(0.0f, 0.0f, 0.0f);
-        const float point_attenuation = PointLightDistanceAttenuation(light_position, 0.0f, Vec3(0.0f, 0.0f, 2.0f));
+        const float3 light_position(0.0f, 0.0f, 0.0f);
+        const float point_attenuation = PointLightDistanceAttenuation(light_position, 0.0f, float3(0.0f, 0.0f, 2.0f));
         if (!Check(Near(point_attenuation, 0.25f),
                    "unranged point light must preserve inverse-square attenuation"))
             return false;
 
         constexpr float kPi = 3.14159265358979323846f;
-        const float point_solid_angle = PointLightSolidAngle(light_position, 1.0f, Vec3(0.0f, 0.0f, 2.0f));
+        const float point_solid_angle = PointLightSolidAngle(light_position, 1.0f, float3(0.0f, 0.0f, 2.0f));
         const float expected_solid_angle = 2.0f * kPi * (1.0f - std::sqrt(0.75f));
         if (!Check(Near(point_solid_angle, expected_solid_angle) &&
                        Near(PointLightSolidAngle(light_position, 1.0f, light_position), 4.0f * kPi),
                    "point light subtended solid angle differs outside or inside its source"))
             return false;
 
-        const Vec3 spot_direction(0.0f, 0.0f, 1.0f);
+        const float3 spot_direction(0.0f, 0.0f, 1.0f);
         const float spot_inside = SpotLightAngleAttenuation(light_position, spot_direction, 2.0f, -1.0f,
-                                                            Vec3(3.0f, 0.0f, 4.0f));
+                                                            float3(3.0f, 0.0f, 4.0f));
         const float spot_outside = SpotLightAngleAttenuation(light_position, spot_direction, 2.0f, -1.0f,
-                                                             Vec3(1.0f, 0.0f, 0.0f));
+                                                             float3(1.0f, 0.0f, 0.0f));
         return Check(Near(spot_inside, 0.36f) && spot_outside == 0.0f,
                      "spot angular attenuation differs from fixed cone boundary fixtures");
     }
 
     bool TestOpaqueBsdf()
     {
-        const Vec3 n(0.0f, 0.0f, 1.0f);
-        const OpaqueMaterial material{Vec3(1.0f, 1.0f, 1.0f), 0.5f, 0.0f};
+        const float3 n(0.0f, 0.0f, 1.0f);
+        const OpaqueMaterial material{float3(1.0f, 1.0f, 1.0f), 0.5f, 0.0f};
         const OpaqueBsdfEval normal_eval = EvaluateOpaqueBsdf(n, n, n, material);
         if (!Check(normal_eval._valid && Near(normal_eval._value.x, 0.356507073f, 3.0e-6f) &&
                        Near(normal_eval._value.y, 0.356507073f, 3.0e-6f) &&
@@ -221,15 +231,15 @@ namespace
                    "sampled opaque throughput is inconsistent with BSDF value, cosine, and mixed PDF"))
             return false;
 
-        const OpaqueMaterial metallic{Vec3(0.8f, 0.4f, 0.2f), 0.5f, 1.0f};
-        const OpaqueBsdfEval below_surface = EvaluateOpaqueBsdf(n, n, Vec3(0.0f, 0.0f, -1.0f), metallic);
+        const OpaqueMaterial metallic{float3(0.8f, 0.4f, 0.2f), 0.5f, 1.0f};
+        const OpaqueBsdfEval below_surface = EvaluateOpaqueBsdf(n, n, float3(0.0f, 0.0f, -1.0f), metallic);
         if (!Check(below_surface._pdf == 0.0f &&
                        (!below_surface._valid || (below_surface._value.x == 0.0f && below_surface._value.y == 0.0f &&
                                                   below_surface._value.z == 0.0f)),
                    "opaque BSDF must reject below-surface directions"))
             return false;
 
-        const OpaqueMaterial smooth_metal{Vec3(0.8f, 0.4f, 0.2f), 0.0f, 1.0f};
+        const OpaqueMaterial smooth_metal{float3(0.8f, 0.4f, 0.2f), 0.0f, 1.0f};
         const OpaqueBsdfSample delta = SampleOpaqueBsdf(n, n, smooth_metal, 0.5f, 0.37f, 0.81f);
         if (!Check(delta._valid && delta._is_delta && Near(Length(delta._wi), 1.0f) && Near(delta._wi.x, n.x) &&
                        Near(delta._wi.y, n.y) && Near(delta._wi.z, n.z) && Near(delta._pdf, 1.0f) &&
@@ -239,8 +249,8 @@ namespace
                    "smooth pure-metal delta reflection differs from analytic normal-incidence fixture"))
             return false;
 
-        const Vec3 grazing_wo(0.99995f, 0.0f, 0.01f);
-        const OpaqueMaterial grazing_material{Vec3(0.8f, 0.6f, 0.4f), 0.1f, 0.2f};
+        const float3 grazing_wo(0.99995f, 0.0f, 0.01f);
+        const OpaqueMaterial grazing_material{float3(0.8f, 0.6f, 0.4f), 0.1f, 0.2f};
         const OpaqueBsdfEval grazing_eval = EvaluateOpaqueBsdf(n, grazing_wo, grazing_wo, grazing_material);
         return Check(grazing_eval._valid && std::isfinite(grazing_eval._value.x) &&
                          std::isfinite(grazing_eval._value.y) && std::isfinite(grazing_eval._value.z) &&

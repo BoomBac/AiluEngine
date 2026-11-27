@@ -23,6 +23,7 @@
 #include "CoreType.h"
 #include <map>
 #include <mutex>
+#include <span>
 #include <stdint.h>
 
 #include "Assets/Asset.h"
@@ -737,6 +738,8 @@ namespace Ailu
             Color GetPixelBilinear(float u, float v) const;
             bool TryGetPixel(u16 x, u16 y, Color &color) const;
             bool TryGetPixelBilinear(float u, float v, Color &color) const;
+            // Borrowed bytes follow the GPU upload backing; owner-thread callers must copy before texture mutation/release.
+            std::span<const u8> TryGetCpuMipData(u16 mipmap) const;
             Ptr GetPixelData(u16 mipmap);
             void SetPixel(u16 x, u16 y, Color color, u16 mipmap);
             void SetPixel32(u16 x, u16 y, Color32 color, u16 mipmap);
@@ -804,6 +807,7 @@ namespace Ailu
             Color GetPixel32(ECubemapFace face, u16 x, u16 y);
             Color GetPixel(ECubemapFace face, u16 x, u16 y);
             Ptr GetPixelData(ECubemapFace face, u16 mipmap);
+            std::span<const u8> TryGetCpuMipData(ECubemapFace face, u16 mipmap) const;
             void SetPixel(ECubemapFace face, u16 x, u16 y, Color color, u16 mipmap);
             void SetPixel32(ECubemapFace face, u16 x, u16 y, Color32 color, u16 mipmap);
             void SetPixelData(ECubemapFace face, u8 *data, u16 mipmap, u64 offset = 0u);
@@ -922,7 +926,8 @@ namespace Ailu
             {
                 GenerateMipmap(cmd);
             };
-            // Returned data is allocated with AL_ALLOC and must be released with AL_FREE.
+            // D3D RenderTexture readback is synchronous and main-thread-only. It returns one tightly packed mip/slice
+            // (select a cube face explicitly), leaves that subresource in tracked Common state, and requires AL_FREE.
             virtual void *ReadBack(u16 mipmap, u16 array_slice = 0, ECubemapFace face = ECubemapFace::kUnknown) { return nullptr; };
             virtual void ReadBackAsync(std::function<void(void *)> callback, u16 mipmap, u16 array_slice = 0, ECubemapFace face = ECubemapFace::kUnknown) {};
             bool IsSwapChain() const { return _is_swapchain; }

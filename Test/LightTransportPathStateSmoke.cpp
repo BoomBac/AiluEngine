@@ -10,19 +10,19 @@ namespace Ailu::Render::LightTransport
     struct LtPathScatterStep;
     struct PathStateFixture
     {
-        UInt _scenario = 0u;
-        UInt _trace_count = 0u;
-        UInt _scatter_count = 0u;
-        UInt _accepted_count = 0u;
-        UInt _offset_count = 0u;
+        uint _scenario = 0u;
+        uint _trace_count = 0u;
+        uint _scatter_count = 0u;
+        uint _accepted_count = 0u;
+        uint _offset_count = 0u;
         float _observed_previous_pdf = 0.0f;
         bool _observed_previous_sample = false;
     };
-    LtPathHit FixtureTrace(PathStateFixture &context, Vec3 origin, Vec3 direction);
-    LtPathScatterStep FixtureScatter(PathStateFixture &context, const LtPathHit &hit, Vec3 outgoing, UInt depth, RandomState &rng);
-    Vec3 FixtureMiss(PathStateFixture &context, Vec3 direction, float previous_pdf, bool previous_sample);
-    Vec3 FixtureOffset(PathStateFixture &context, const LtPathHit &hit, Vec3 direction);
-    void FixtureAccepted(PathStateFixture &context, const LtPathHit &hit, UInt depth);
+    LtPathHit FixtureTrace(PathStateFixture &context, float3 origin, float3 direction);
+    LtPathScatterStep FixtureScatter(PathStateFixture &context, const LtPathHit &hit, float3 outgoing, uint depth, RandomState &rng);
+    float3 FixtureMiss(PathStateFixture &context, float3 direction, float previous_pdf, bool previous_sample);
+    float3 FixtureOffset(PathStateFixture &context, const LtPathHit &hit, float3 direction);
+    void FixtureAccepted(PathStateFixture &context, const LtPathHit &hit, uint depth);
 }
 
 #define LT_PATH_CONTEXT_PARAMETER PathStateFixture &context
@@ -49,15 +49,15 @@ namespace Ailu::Render::LightTransport
 
 namespace Ailu::Render::LightTransport
 {
-    LtPathHit FixtureTrace(PathStateFixture &context, Vec3, Vec3)
+    LtPathHit FixtureTrace(PathStateFixture &context, float3, float3)
     {
         ++context._trace_count;
         LtPathHit hit{};
         hit._distance = 1.0f;
         hit._opacity = 1.0f;
-        hit._geometric_normal = Vec3(0.0f, 0.0f, -1.0f);
-        hit._shading_normal = Vec3(0.0f, 0.0f, -2.0f);
-        hit._albedo = Vec3(2.0f, 0.5f, -1.0f);
+        hit._geometric_normal = float3(0.0f, 0.0f, -1.0f);
+        hit._shading_normal = float3(0.0f, 0.0f, -2.0f);
+        hit._albedo = float3(2.0f, 0.5f, -1.0f);
         if (context._scenario == 0u || (context._scenario == 2u && context._trace_count > 1u) ||
             (context._scenario == 3u && context._trace_count > 1u) || (context._scenario == 5u && context._trace_count > 2u))
         {
@@ -65,57 +65,57 @@ namespace Ailu::Render::LightTransport
             return hit;
         }
         hit._kind = kLtPathSurface;
-        hit._emission = Vec3(1.0f, 1.0f, 1.0f);
+        hit._emission = float3(1.0f, 1.0f, 1.0f);
         if (context._scenario == 2u || (context._scenario == 5u && context._trace_count == 2u))
             hit._opacity = 0.0f;
         if (context._scenario == 3u || context._scenario == 5u)
-            hit._emission = Vec3(0.0f, 0.0f, 0.0f);
+            hit._emission = float3(0.0f, 0.0f, 0.0f);
         return hit;
     }
 
-    LtPathScatterStep FixtureScatter(PathStateFixture &context, const LtPathHit &, Vec3, UInt, RandomState &)
+    LtPathScatterStep FixtureScatter(PathStateFixture &context, const LtPathHit &, float3, uint, RandomState &)
     {
         ++context._scatter_count;
         LtPathScatterStep step{};
         step._valid = context._scenario != 4u;
-        step._ray_direction = Vec3(0.0f, 0.0f, 1.0f);
-        step._throughput_weight = Vec3(0.5f, 0.5f, 0.5f);
-        step._direct_lighting = Vec3(2.0f, 2.0f, 2.0f);
+        step._ray_direction = float3(0.0f, 0.0f, 1.0f);
+        step._throughput_weight = float3(0.5f, 0.5f, 0.5f);
+        step._direct_lighting = float3(2.0f, 2.0f, 2.0f);
         step._bsdf_pdf = 0.25f;
         step._carry_mis = true;
         if (context._scenario == 3u || context._scenario == 5u)
         {
-            step._throughput_weight = Vec3(1.0f, 1.0f, 1.0f);
-            step._direct_lighting = Vec3(0.0f, 0.0f, 0.0f);
+            step._throughput_weight = float3(1.0f, 1.0f, 1.0f);
+            step._direct_lighting = float3(0.0f, 0.0f, 0.0f);
         }
         if (context._scenario == 3u)
         {
             step._is_transmission = true;
-            step._next_medium_sigma_a = Vec3(std::log(2.0f), std::log(2.0f), std::log(2.0f));
+            step._next_medium_sigma_a = float3(std::log(2.0f), std::log(2.0f), std::log(2.0f));
         }
         return step;
     }
 
-    Vec3 FixtureMiss(PathStateFixture &context, Vec3, float previous_pdf, bool previous_sample)
+    float3 FixtureMiss(PathStateFixture &context, float3, float previous_pdf, bool previous_sample)
     {
         context._observed_previous_pdf = previous_pdf;
         context._observed_previous_sample = previous_sample;
-        return Vec3(2.0f, 3.0f, 4.0f);
+        return float3(2.0f, 3.0f, 4.0f);
     }
 
-    Vec3 FixtureOffset(PathStateFixture &context, const LtPathHit &, Vec3)
+    float3 FixtureOffset(PathStateFixture &context, const LtPathHit &, float3)
     {
         ++context._offset_count;
-        return Vec3(0.0f, 0.0f, 0.0f);
+        return float3(0.0f, 0.0f, 0.0f);
     }
 
-    void FixtureAccepted(PathStateFixture &context, const LtPathHit &, UInt) { ++context._accepted_count; }
+    void FixtureAccepted(PathStateFixture &context, const LtPathHit &, uint) { ++context._accepted_count; }
 }
 
 int main()
 {
     using namespace Ailu::Render::LightTransport;
-    UInt checks = 0u;
+    uint checks = 0u;
     auto require = [&](bool condition, const char *description)
     {
         ++checks;
@@ -125,35 +125,35 @@ int main()
     {
         RandomState rng{};
         PathStateFixture fixture;
-        auto result = IntegratePath(fixture, Vec3::kZero, Vec3(0.0f, 0.0f, 1.0f), 2u, rng);
+        auto result = IntegratePath(fixture, float3::kZero, float3(0.0f, 0.0f, 1.0f), 2u, rng);
         require(result._radiance.x == 2.0f && result._radiance.y == 3.0f && result._scatter_count == 0u, "primary miss");
         require(result._first_hit_coverage == 0.0f, "miss has no guide coverage");
         fixture = {}; fixture._scenario = 1u;
-        result = IntegratePath(fixture, Vec3::kZero, Vec3(0.0f, 0.0f, 1.0f), 2u, rng);
+        result = IntegratePath(fixture, float3::kZero, float3(0.0f, 0.0f, 1.0f), 2u, rng);
         require(result._radiance.x == 4.75f, "terminal emission survives exhausted depth");
         require(fixture._trace_count == 3u && fixture._scatter_count == 2u, "terminal does not sample BSDF or NEE");
         require(result._scatter_count == 2u && fixture._accepted_count == 3u, "scatter and segment counts differ");
         require(result._first_hit_albedo.x == 1.0f && result._first_hit_albedo.z == 0.0f, "guide albedo clamps");
         require(result._first_hit_normal.z == -1.0f && result._first_hit_coverage == 1.0f, "unit incident-facing guide normal");
         fixture = {}; fixture._scenario = 2u;
-        result = IntegratePath(fixture, Vec3::kZero, Vec3(0.0f, 0.0f, 1.0f), 0u, rng);
+        result = IntegratePath(fixture, float3::kZero, float3(0.0f, 0.0f, 1.0f), 0u, rng);
         require(result._radiance.x == 2.0f && fixture._trace_count == 2u && fixture._offset_count == 1u, "coverage null preserves depth");
         require(fixture._accepted_count == 0u && fixture._scatter_count == 0u && result._first_hit_coverage == 0.0f,
                 "rejected coverage has no emission or guides");
         fixture = {}; fixture._scenario = 3u;
-        result = IntegratePath(fixture, Vec3::kZero, Vec3(0.0f, 0.0f, 1.0f), 1u, rng);
+        result = IntegratePath(fixture, float3::kZero, float3(0.0f, 0.0f, 1.0f), 1u, rng);
         require(std::abs(result._radiance.x - 1.0f) < 1e-6f && std::abs(result._radiance.z - 2.0f) < 1e-6f, "terminal segment medium absorption");
         fixture = {}; fixture._scenario = 4u;
-        result = IntegratePath(fixture, Vec3::kZero, Vec3(0.0f, 0.0f, 1.0f), 2u, rng);
+        result = IntegratePath(fixture, float3::kZero, float3(0.0f, 0.0f, 1.0f), 2u, rng);
         require(result._radiance.x == 3.0f && result._scatter_count == 0u, "invalid bounce retains direct lighting");
         fixture = {}; fixture._scenario = 5u;
-        result = IntegratePath(fixture, Vec3::kZero, Vec3(0.0f, 0.0f, 1.0f), 1u, rng);
+        result = IntegratePath(fixture, float3::kZero, float3(0.0f, 0.0f, 1.0f), 1u, rng);
         require(fixture._trace_count == 3u && fixture._scatter_count == 1u, "null segment consumes no scatter budget");
         require(fixture._observed_previous_sample && fixture._observed_previous_pdf == 0.25f, "null segment retains prior MIS state");
-        Vec3 throughput(0.25f, 0.25f, 0.25f);
+        float3 throughput(0.25f, 0.25f, 0.25f);
         require(LtPathApplyRussianRoulette(2u, rng, throughput) && throughput.x == 0.25f, "roulette starts after depth two");
         require(!LtPathApplyRussianRoulette(3u, rng, throughput), "roulette terminates rejected path");
-        throughput = Vec3(0.75f, 0.75f, 0.75f);
+        throughput = float3(0.75f, 0.75f, 0.75f);
         require(LtPathApplyRussianRoulette(3u, rng, throughput) && throughput.x == 1.0f, "roulette compensates surviving throughput");
         std::cout << "LightTransportPathStateSmoke PASS: " << checks << " checks\n";
         return 0;

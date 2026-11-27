@@ -2,6 +2,7 @@
 
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/ComponentEditorRegistry.h"
+#include "EditorApp.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Render/Features/Surfel/SurfelGI.h"
@@ -479,11 +480,42 @@ namespace Ailu::Editor
                 editor_context.MarkSceneDirty();
 
             String error;
-            const bool success = feature->FillReference(scene, error);
-            if (!success)
+            auto progress = EditorApp::GetEditor()->GetProgressService().BeginTask("Surfel reference fill", 0u, false);
+            const bool accepted = feature->FillReference(scene, error,
+                [progress](u64, bool succeeded, const String &message) mutable
+                {
+                    if (succeeded)
+                    {
+                        progress.SetMessage("Surfel reference fill completed");
+                        progress.Complete();
+                    }
+                    else if (message.find("Reference fill cancelled") != String::npos)
+                    {
+                        progress.SetMessage(message);
+                        progress.Cancel();
+                    }
+                    else
+                    {
+                        progress.SetMessage(message);
+                        progress.Fail(message);
+                    }
+                },
+                [progress](u64 completed, u64 total) mutable
+                {
+                    progress.SetTotal(total);
+                    progress.SetCompleted(completed);
+                });
+            if (!accepted)
             {
-                LOG_WARNING("Surfel reference fill failed: {}", error.empty() ? feature->ReferenceLastMessage() : error);
+                const String message = error.empty() ? feature->ReferenceLastMessage() : error;
+                progress.Fail(message);
+                LOG_WARNING("Surfel reference fill request failed: {}", message);
                 SetStatusText(_reference_state, error.empty() ? feature->ReferenceLastMessage() : error);
+            }
+            else
+            {
+                progress.SetMessage("Fill accepted; CPU samples are running");
+                SetStatusText(_reference_state, "Running");
             }
             RefreshStaticStatus(feature);
             RefreshReferenceStatus(feature);
@@ -787,11 +819,19 @@ namespace Ailu::Editor
             SetStatusText(_reference_provenance, "-");
             return;
         }
+        feature->PollReferenceFill();
         SetStatusText(_gi_status, "CPU reference fill available");
 
         const auto &result = feature->ReferenceStats();
         const auto &last_message = feature->ReferenceLastMessage();
-        if (result._success && feature->ReferenceLastSucceeded())
+        const bool pending = feature->ReferencePending();
+        if (pending)
+        {
+            SetStatusText(_reference_state, std::format("Running request {}", feature->ReferenceRequestId()));
+            SetStatusText(_reference_counts, std::format("{} / {} samples", feature->ReferenceCompletedSamples(),
+                                                         feature->ReferenceTotalSamples()));
+        }
+        else if (result._success && feature->ReferenceLastSucceeded())
         {
             const auto requested_mode = feature->ReferenceConfig()._mode;
             const String state = requested_mode == result._settings._mode
@@ -804,7 +844,8 @@ namespace Ailu::Editor
             SetStatusText(_reference_state, "Failed; previous result kept");
         else
             SetStatusText(_reference_state, last_message.empty() ? "Not filled" : CompactStatus(last_message, 54u));
-        SetStatusText(_reference_counts, std::format("{} / {}", feature->DebugSource().PointCount(), result._total_samples));
+        if (!pending)
+            SetStatusText(_reference_counts, std::format("{} / {}", feature->DebugSource().PointCount(), result._total_samples));
         SetStatusText(_reference_time, result._success ? std::format("{:.1f} ms", result._elapsed_milliseconds) : "-");
         SetStatusText(_reference_range, result._success
             ? std::format("{} / {}", FormatVec3(result._minimum_irradiance), FormatVec3(result._maximum_irradiance))

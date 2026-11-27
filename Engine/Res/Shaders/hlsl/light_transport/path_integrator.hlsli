@@ -55,18 +55,18 @@ namespace Ailu::Render::LightTransport
 #define LT_PATH_ISFINITE(value) isfinite(value)
 #endif
 
-LT_PATH_INLINE Vec3 LtPathApplyMediumAbsorption(LT_PATH_CONTEXT_PARAMETER, Vec3 sigma_a, float distance)
+LT_PATH_INLINE float3 LtPathApplyMediumAbsorption(LT_PATH_CONTEXT_PARAMETER, float3 sigma_a, float distance)
 {
 #ifdef LT_PATH_MEDIUM_ABSORPTION
     return LT_PATH_MEDIUM_ABSORPTION(LT_PATH_CONTEXT, sigma_a, distance);
 #else
-    return Vec3(LT_PATH_EXP(-sigma_a.x * distance), LT_PATH_EXP(-sigma_a.y * distance),
+    return float3(LT_PATH_EXP(-sigma_a.x * distance), LT_PATH_EXP(-sigma_a.y * distance),
                 LT_PATH_EXP(-sigma_a.z * distance));
 #endif
 }
 
-LT_PATH_INLINE bool LtPathApplyRussianRoulette(UInt depth, LT_PATH_INOUT(LT_PATH_RNG_TYPE) random_state,
-                                                LT_PATH_INOUT(Vec3) throughput)
+LT_PATH_INLINE bool LtPathApplyRussianRoulette(uint depth, LT_PATH_INOUT(LT_PATH_RNG_TYPE) random_state,
+                                                LT_PATH_INOUT(float3) throughput)
 {
     if (depth <= 2u)
         return true;
@@ -77,19 +77,19 @@ LT_PATH_INLINE bool LtPathApplyRussianRoulette(UInt depth, LT_PATH_INOUT(LT_PATH
     return true;
 }
 
-LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, Vec3 ray_origin, Vec3 ray_direction,
-                                                     UInt max_depth, LT_PATH_INOUT(LT_PATH_RNG_TYPE) random_state)
+LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, float3 ray_origin, float3 ray_direction,
+                                                     uint max_depth, LT_PATH_INOUT(LT_PATH_RNG_TYPE) random_state)
 {
     LtPathIntegratorState state = LT_PATH_ZERO(LtPathIntegratorState);
     state._ray_origin = ray_origin;
     state._ray_direction = ray_direction;
-    state._throughput = Vec3(1.0f, 1.0f, 1.0f);
-    state._radiance = Vec3(0.0f, 0.0f, 0.0f);
-    state._direct_radiance = Vec3(0.0f, 0.0f, 0.0f);
-    state._indirect_radiance = Vec3(0.0f, 0.0f, 0.0f);
-    state._medium_sigma_a = Vec3(0.0f, 0.0f, 0.0f);
-    state._first_hit_albedo = Vec3(0.0f, 0.0f, 0.0f);
-    state._first_hit_normal = Vec3(0.0f, 0.0f, 0.0f);
+    state._throughput = float3(1.0f, 1.0f, 1.0f);
+    state._radiance = float3(0.0f, 0.0f, 0.0f);
+    state._direct_radiance = float3(0.0f, 0.0f, 0.0f);
+    state._indirect_radiance = float3(0.0f, 0.0f, 0.0f);
+    state._medium_sigma_a = float3(0.0f, 0.0f, 0.0f);
+    state._first_hit_albedo = float3(0.0f, 0.0f, 0.0f);
+    state._first_hit_normal = float3(0.0f, 0.0f, 0.0f);
     state._first_hit_coverage = 0.0f;
     state._previous_bsdf_pdf = 0.0f;
     state._depth = 0u;
@@ -97,14 +97,14 @@ LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, V
     state._has_previous_bsdf_sample = false;
 
     LT_PATH_LOOP
-    for (UInt segment = 0u; segment <= max_depth + 16u; ++segment)
+    for (uint segment = 0u; segment <= max_depth + 16u; ++segment)
     {
         const LtPathHit hit = LT_PATH_TRACE_CLOSEST(LT_PATH_CONTEXT, state._ray_origin, state._ray_direction);
         if (hit._kind == kLtPathMiss)
         {
             state._throughput = state._throughput * LtPathApplyMediumAbsorption(
                 LT_PATH_CONTEXT, state._medium_sigma_a, hit._distance);
-            const Vec3 contribution = LT_PATH_MISS_CONTRIBUTION(
+            const float3 contribution = LT_PATH_MISS_CONTRIBUTION(
                 LT_PATH_CONTEXT, state._throughput, state._ray_direction,
                 state._previous_bsdf_pdf, state._has_previous_bsdf_sample);
             state._radiance += contribution;
@@ -126,7 +126,7 @@ LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, V
             if (state._has_previous_bsdf_sample)
                 mis_weight = PowerHeuristic(state._previous_bsdf_pdf, hit._light_pdf);
 #endif
-            const Vec3 contribution = state._throughput * hit._radiance * mis_weight;
+            const float3 contribution = state._throughput * hit._radiance * mis_weight;
             state._radiance += contribution;
             if (LT_PATH_CLASSIFY_DIRECT(LT_PATH_CONTEXT, state, kLtPathAnalyticLight))
                 state._direct_radiance += contribution;
@@ -150,16 +150,16 @@ LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, V
 #if LT_PATH_CAPTURE_GUIDES
         if (state._depth == 0u && state._first_hit_coverage == 0.0f)
         {
-            Vec3 first_hit_normal = LT_Dot(hit._shading_normal, -state._ray_direction) > 0.0f
+            float3 first_hit_normal = LT_Dot(hit._shading_normal, -state._ray_direction) > 0.0f
                 ? hit._shading_normal : hit._geometric_normal;
             const float normal_length_squared = LT_Dot(first_hit_normal, first_hit_normal);
             if (normal_length_squared > 1e-12f && LT_PATH_ISFINITE(normal_length_squared))
                 first_hit_normal = first_hit_normal * LT_Rsqrt(normal_length_squared);
             else
-                first_hit_normal = Vec3(0.0f, 0.0f, 0.0f);
+                first_hit_normal = float3(0.0f, 0.0f, 0.0f);
             state._first_hit_albedo = hit._is_glass
-                ? Vec3(1.0f, 1.0f, 1.0f)
-                : Vec3(LT_Saturate(hit._albedo.x), LT_Saturate(hit._albedo.y), LT_Saturate(hit._albedo.z));
+                ? float3(1.0f, 1.0f, 1.0f)
+                : float3(LT_Saturate(hit._albedo.x), LT_Saturate(hit._albedo.y), LT_Saturate(hit._albedo.z));
             state._first_hit_normal = first_hit_normal;
             state._first_hit_coverage = 1.0f;
         }
@@ -174,8 +174,8 @@ LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, V
             emission_mis_weight = LT_PATH_SURFACE_EMISSION_MIS(LT_PATH_CONTEXT, hit, state);
 #endif
         }
-        const Vec3 emission = hit._is_emissive_light ? hit._radiance : hit._emission;
-        const Vec3 emission_contribution = state._throughput * emission * emission_mis_weight;
+        const float3 emission = hit._is_emissive_light ? hit._radiance : hit._emission;
+        const float3 emission_contribution = state._throughput * emission * emission_mis_weight;
         state._radiance += emission_contribution;
         if (LT_PATH_CLASSIFY_DIRECT(LT_PATH_CONTEXT, state, kLtPathSurface))
             state._direct_radiance += emission_contribution;
@@ -185,10 +185,10 @@ LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, V
         if (state._depth == max_depth)
             break;
 
-        const Vec3 outgoing = -state._ray_direction;
+        const float3 outgoing = -state._ray_direction;
         const LtPathScatterStep scatter = LT_PATH_EVALUATE_SCATTER(
             LT_PATH_CONTEXT, hit, outgoing, state._depth, random_state);
-        const Vec3 direct_contribution = state._throughput * scatter._direct_lighting;
+        const float3 direct_contribution = state._throughput * scatter._direct_lighting;
         state._radiance += direct_contribution;
         if (state._depth == 0u)
             state._direct_radiance += direct_contribution;
@@ -214,7 +214,7 @@ LT_PATH_INLINE LtPathIntegratorResult IntegratePath(LT_PATH_CONTEXT_PARAMETER, V
     }
 
     LtPathIntegratorResult result = LT_PATH_ZERO(LtPathIntegratorResult);
-    result._radiance = LT_Max(state._radiance, Vec3(0.0f, 0.0f, 0.0f));
+    result._radiance = LT_Max(state._radiance, float3(0.0f, 0.0f, 0.0f));
     result._direct_radiance = state._direct_radiance;
     result._indirect_radiance = state._indirect_radiance;
     result._first_hit_albedo = state._first_hit_albedo;

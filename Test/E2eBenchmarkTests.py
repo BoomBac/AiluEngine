@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from BenchmarkData import ReadJson, WriteJson
-from E2eBenchmark import AnalyzeE2e, CompareGolden
+from E2eBenchmark import AnalyzeE2e, CompareGolden, LoadRenderCpuFixture, RequireMatchingRenderCpuAssets
+from RenderCpuBenchmarkReport import BuildRenderCpuReport
+from RunBenchmark import Main as RunBenchmarkMain
 
 
 kArtifactRoot = None
@@ -57,7 +59,7 @@ class E2eTests(unittest.TestCase):
     def test_exact_identity_percentiles_and_recompute(self):
         self.rows[2]["cpu_frame_wall_ms"] = 5
         validation, summary = self.Analyze()
-        self.assertEqual("PASS", validation["status"])
+        self.assertEqual("PASS", validation["status"], validation["failures"])
         self.assertEqual(4, summary["metrics"]["cpu_frame_wall_ms"]["p50"])
         self.assertAlmostEqual(4.9, summary["metrics"]["cpu_frame_wall_ms"]["p95"])
         self.assertAlmostEqual(4.98, summary["metrics"]["cpu_frame_wall_ms"]["p99"])
@@ -94,6 +96,24 @@ class E2eTests(unittest.TestCase):
     def test_background_sample(self):
         self.rows[1]["foreground"] = 0
         self.Reject("foreground")
+
+    def test_hidden_background_sample_keeps_raw_foreground_without_gate(self):
+        self.run["window_mode"] = "background_hidden_window"
+        self.run["collection"] = {"render_cpu_runtime": dict(availability="available", job_system_worker_count=4,
+            serialized_render=True, graphics_job=False, background=True, window_mode="hidden_compat", window_hidden=True)}
+        for row in self.rows:
+            row["foreground"] = 0
+        validation, summary = self.Analyze()
+        self.assertEqual("PASS", validation["status"], validation["failures"])
+        self.assertEqual("background_hidden_window", summary["window_mode"])
+        with (self.directory / "frames.csv").open(encoding="utf-8", newline="") as source:
+            rows = list(csv.DictReader(source))
+        self.assertEqual("0", rows[1]["foreground"])
+
+    def test_background_flag_restricted_to_renderer_cpu_cases(self):
+        with self.assertRaisesRegex(ValueError, "only by render.cpu"):
+            RunBenchmarkMain(["--case", "editor.idle", "--executable", "unused.exe", "--build-directory", "unused",
+                              "--fixture-root", "unused", "--output-root", "F:/AiluEngine/TestArtifacts/unused", "--background"])
 
     def test_false_render_size(self):
         self.rows[1]["render_width"] = 1
@@ -179,6 +199,27 @@ class E2eTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds one"):
             self.ComparePixels(2, dict(mode="r11g11b10_ulp", max_channel_ulp=1))
 
+    def test_render_cpu_pixel_difference_is_diagnostic_only(self):
+        comparison = self.ComparePixels(2, dict(mode="render_cpu_workload"))
+        self.assertTrue(comparison["passed"])
+        self.assertFalse(comparison["exact"])
+        self.assertEqual("diagnostic_only", comparison["pixel_acceptance"])
+        self.assertEqual(1, comparison["changed_pixels"])
+
+    def test_render_cpu_policy_requires_dimensions_and_format(self):
+        image = dict(self.golden, width=705)
+        with self.assertRaisesRegex(ValueError, "dimensions/format"):
+            CompareGolden(image, self.golden, dict(mode="render_cpu_workload"))
+
+    def test_render_cpu_hash_mismatch_is_diagnostic_but_legacy_exact_stays_enforced(self):
+        result = self.ComparePixels(2, dict(mode="render_cpu_workload"))
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["payload_match"])
+        self.assertEqual(1, result["changed_pixels"])
+        self.assertEqual("diagnostic_only", result["pixel_acceptance"])
+        with self.assertRaisesRegex(ValueError, "golden differs"):
+            self.ComparePixels(2, dict(mode="exact"))
+
     def test_legacy_exact_unchanged(self):
         with self.assertRaisesRegex(ValueError, "golden differs"):
             self.ComparePixels(1, None)
@@ -190,7 +231,7 @@ class E2eTests(unittest.TestCase):
     def test_reference_workload_counts(self):
         self.run["reference_workload_counts"] = {"scene_draw_count": [10, 10], "pass_count": [16, 16], "dispatch_count": [4, 4]}
         validation, _ = self.Analyze()
-        self.assertEqual("PASS", validation["status"])
+        self.assertEqual("PASS", validation["status"], validation["failures"])
         self.rows[2]["scene_draw_count"] = 9
         self.Reject("Debug reference workload count differs")
 
@@ -220,6 +261,165 @@ class E2eTests(unittest.TestCase):
         self.assertEqual(str((1 << 60) + 1), rows[1]["source_frame_id"])
         self.assertEqual("", rows[1]["cpu_frame_wall_ms"])
         self.assertIn("foreground", rows[1]["invalid_reason"])
+
+    def test_render_cpu_fixture_and_per_frame_oracle(self):
+        scene = "CpuRender_prepare_1k"
+        manifest = dict(case_id="render.cpu.prepare.1k", version=1, seed=17, entity_count=12, primitive_count=100,
+                        material_count=1, geometry_class_count=1, visible_percent=60, expected_visible_primitive_count=60,
+                        dirty_percent=0, view_count=1, camera_pose=dict(position=[0, 3, -10], forward=[0, 0, 1],
+                        fov_y=60, near=.1, far=100), view_camera_poses=[dict(position=[0, 3, -10], forward=[0, 0, 1],
+                        fov_y=60, near=.1, far=100)], render_width=704, render_height=384, scene_name=scene)
+        scene_dir = self.directory / "Assets/Scenes"
+        scene_dir.mkdir(parents=True)
+        WriteJson(scene_dir / (scene + ".almap"), {"_entities": [None] * 12})
+        WriteJson(scene_dir / (scene + ".scene-fixture.json"), manifest)
+        case = dict(scene=scene, fixture_case=manifest["case_id"], render_cpu=dict(manifest))
+        loaded = LoadRenderCpuFixture(self.directory, case)
+        self.assertEqual(64, len(loaded["manifest_sha256"]))
+        self.run.update(case_id=manifest["case_id"], scene=scene,
+                        render_cpu=dict(loaded, graph_stats_available=True, visible_queue_count_available=True))
+        self.run["golden_comparison_policy"] = {"mode": "render_cpu_workload"}
+        self.run["collection"] = {"render_cpu_runtime": dict(availability="available", job_system_worker_count=4,
+            serialized_render=True, graphics_job=False, background=False, window_mode="foreground_window", window_hidden=False)}
+        self.run["render_cpu"]["camera_pose"].update(x=0, y=3, z=-10)
+        count_values = dict(view_count=1, scene_primitive_count=100, scene_prepare_count=1, visible_primitive_count=60,
+                            visible_queue_count=1, render_graph_execution_count=1, render_graph_pass_count=16,
+                            render_graph_resource_count=12, render_graph_resource_version_count=10,
+                            render_graph_dependency_edge_count=20, render_graph_usage_count=30, draw_sort_item_count=60,
+                            draw_sort_compare_count=0, draw_batch_compare_count=0, draw_state_bucket_count=4, draw_batch_count=5,
+                            draw_instanced_batch_count=1, draw_instanced_primitive_count=2, draw_non_contiguous_batch_count=0,
+                            material_submission_cache_hit_count=4, material_submission_cache_miss_count=1, pipeline_intern_count=1,
+                            material_intern_count=1, cpu_render_recording_ms=.1, driver_transform_ms=0)
+        for row in self.rows:
+            row.update(count_values)
+        validation, summary = self.Analyze()
+        self.assertEqual("PASS", validation["status"], validation["failures"])
+        self.assertEqual(100 * 1000 / 3, summary["render_cpu_workload"]["primitive_per_second_p50"])
+        self.assertEqual(60, summary["render_cpu_workload"]["expected_visible_primitive_count"])
+        self.assertEqual(1, summary["metrics"]["scene_prepare_count"]["p50"])
+        self.assertIn("after per-frame driver work", summary["metrics"]["cpu_frame_wall_ms"]["scope"])
+
+    def test_render_cpu_missing_visibility_field_is_invalid(self):
+        self.test_render_cpu_fixture_and_per_frame_oracle()
+        self.rows[1].pop("visible_primitive_count")
+        validation, _ = self.Analyze()
+        self.assertEqual("INVALID", validation["status"])
+        self.assertIn("visible_primitive_count", str(validation["failures"]))
+
+    def test_render_cpu_requires_draw_and_nonblank_image_when_visible(self):
+        self.test_render_cpu_fixture_and_per_frame_oracle()
+        self.rows[1]["scene_draw_count"] = 0
+        validation, _ = self.Analyze()
+        self.assertEqual("INVALID", validation["status"])
+        self.assertIn("no SceneDraw", str(validation["failures"]))
+        self.rows[1]["scene_draw_count"] = 10
+        self.golden["distinct_pixels"] = 1
+        validation, _ = self.Analyze()
+        self.assertEqual("INVALID", validation["status"])
+        self.assertIn("blank scene image", str(validation["failures"]))
+
+    def test_render_cpu_policy_cannot_disable_legacy_golden_gate(self):
+        self.run["golden_comparison_policy"] = dict(mode="render_cpu_workload")
+        self.Reject("restricted to render.cpu")
+
+    def test_historical_render_cpu_exact_policy_keeps_original_acceptance(self):
+        self.test_render_cpu_fixture_and_per_frame_oracle()
+        self.run["golden_comparison_policy"] = dict(mode="exact")
+        self.rows[1]["scene_draw_count"] = 0
+        self.golden["distinct_pixels"] = 1
+        validation, _ = self.Analyze()
+        self.assertEqual("PASS", validation["status"], validation["failures"])
+
+    def test_render_cpu_debug_workload_bounds_apply_to_release_samples(self):
+        self.test_render_cpu_fixture_and_per_frame_oracle()
+        self.run["reference_workload_counts"] = {"draw_sort_item_count": [60, 60], "scene_draw_count": [10, 10]}
+        self.assertEqual("PASS", self.Analyze()[0]["status"])
+        self.rows[2]["draw_sort_item_count"] = 61
+        validation, _ = self.Analyze()
+        self.assertEqual("INVALID", validation["status"])
+        self.assertIn("Debug reference workload count differs: draw_sort_item_count", str(validation["failures"]))
+
+    def test_debug_reference_requires_identical_staged_renderer_assets(self):
+        staged = dict(files={"project/Assets/Scenes/Cpu.almap": "a" * 64,
+                             "project/Assets/Materials/Shared.alasset": "b" * 64,
+                             "project/Engine/Res/Shaders/hlsl/test.hlsl": "c" * 64,
+                             "project/Library/AssetDatabase.json": "d" * 64,
+                             "project/Library/ShaderCache.bin": "debug-cache-a"})
+        reference_files = dict(staged["files"])
+        reference_files["project/Library/ShaderCache.bin"] = "release-cache-b"
+        reference = dict(files=reference_files)
+        match = RequireMatchingRenderCpuAssets(staged, reference)
+        self.assertEqual(64, len(match["sha256"]))
+        reference["files"]["project/Assets/Materials/Shared.alasset"] = "d" * 64
+        with self.assertRaisesRegex(ValueError, "different staged Scene/Material/Mesh/Engine assets"):
+            RequireMatchingRenderCpuAssets(staged, reference)
+        reference["files"]["project/Assets/Materials/Shared.alasset"] = staged["files"]["project/Assets/Materials/Shared.alasset"]
+        reference["files"]["project/Library/AssetDatabase.json"] = "e" * 64
+        with self.assertRaisesRegex(ValueError, "different staged Scene/Material/Mesh/Engine assets"):
+            RequireMatchingRenderCpuAssets(staged, reference)
+
+    def test_multiview_per_view_visibility_oracle(self):
+        self.run["scene"] = "CpuRender_multiview_2"
+        self.run["case_id"] = "render.cpu.multiview.2"
+        self.run["render_cpu"] = dict(case_id="render.cpu.multiview.2", kind="multiview", view_count=2, primitive_count=100,
+            expected_visible_primitive_count=60, expected_visible_primitive_count_total=90,
+            expected_visible_primitive_counts=[60, 30], material_count=1, geometry_class_count=1, dirty_percent=0,
+            visible_percent=100, camera_pose=dict(x=0, y=3, z=-10), manifest_sha256="a" * 64, scene_sha256="b" * 64,
+            graph_stats_available=False, visible_queue_count_available=True)
+        self.run["golden_comparison_policy"] = {"mode": "render_cpu_workload"}
+        self.run["collection"] = {"render_cpu_runtime": dict(availability="available", job_system_worker_count=4,
+            serialized_render=True, graphics_job=False, background=False, window_mode="foreground_window", window_hidden=False)}
+        self.run["expected_entities"] = 12
+        for row in self.rows:
+            row.update(view_count=2, scene_primitive_count=100, scene_prepare_count=1, visible_primitive_count=90,
+                       visible_queue_count=1, render_graph_execution_count=2, render_graph_pass_count="",
+                       render_graph_resource_count="", render_graph_resource_version_count="", render_graph_dependency_edge_count="",
+                       render_graph_usage_count="", pass_count="", view_visible_primitive_counts="[60,30]",
+                       draw_sort_item_count=90, draw_sort_compare_count=0, draw_batch_compare_count=0, draw_state_bucket_count=4,
+                       draw_batch_count=5, draw_instanced_batch_count=1, draw_instanced_primitive_count=2,
+                       draw_non_contiguous_batch_count=0, material_submission_cache_hit_count=4,
+                       material_submission_cache_miss_count=1, pipeline_intern_count=1, material_intern_count=1,
+                       cpu_render_recording_ms=.1, driver_transform_ms=0)
+        validation, summary = self.Analyze()
+        self.assertEqual("PASS", validation["status"], validation["failures"])
+        self.assertEqual("unavailable", summary["metrics"]["pass_count"]["availability"])
+        self.rows[2]["view_visible_primitive_counts"] = "[59,31]"
+        validation, _ = self.Analyze()
+        self.assertEqual("INVALID", validation["status"])
+        self.assertIn("Per-view CullResult", str(validation["failures"]))
+
+    def test_submission_counts_gbuffer_items_and_state_buckets(self):
+        self.run["scene"] = "CpuRender_submission_1k_same"
+        self.run["case_id"] = "render.cpu.submission.1k.same"
+        self.run["render_cpu"] = dict(case_id="render.cpu.submission.1k.same", kind="submission", submission_mode="same",
+            view_count=1, primitive_count=100, expected_visible_primitive_count=100, expected_visible_primitive_count_total=100,
+            expected_visible_primitive_counts=[100], expected_draw_sort_item_count=100,
+            minimum_draw_state_bucket_count=1, minimum_draw_batch_count=1, material_count=1, geometry_class_count=1,
+            dirty_percent=0, visible_percent=100, camera_pose=dict(x=0, y=3, z=-10), manifest_sha256="a" * 64,
+            scene_sha256="b" * 64, graph_stats_available=True, visible_queue_count_available=True)
+        self.run["golden_comparison_policy"] = {"mode": "render_cpu_workload"}
+        self.run["collection"] = {"render_cpu_runtime": dict(availability="available", job_system_worker_count=4,
+            serialized_render=True, graphics_job=False, background=False, window_mode="foreground_window", window_hidden=False)}
+        fields = dict(view_count=1, scene_primitive_count=100, scene_prepare_count=1, visible_primitive_count=100,
+                      visible_queue_count=1, render_graph_execution_count=1, render_graph_pass_count=16,
+                      render_graph_resource_count=12, render_graph_resource_version_count=10,
+                      render_graph_dependency_edge_count=20, render_graph_usage_count=30, draw_sort_item_count=100,
+                      draw_sort_compare_count=0, draw_batch_compare_count=0, draw_state_bucket_count=1, draw_batch_count=1,
+                      draw_instanced_batch_count=1, draw_instanced_primitive_count=100, draw_non_contiguous_batch_count=0,
+                      material_submission_cache_hit_count=4, material_submission_cache_miss_count=1, pipeline_intern_count=1,
+                      material_intern_count=1, cpu_render_recording_ms=.1, driver_transform_ms=0)
+        for row in self.rows: row.update(fields)
+        validation, _ = self.Analyze()
+        self.assertEqual("PASS", validation["status"], validation["failures"])
+        self.rows[1]["draw_sort_item_count"] = 200
+        validation, _ = self.Analyze()
+        self.assertEqual("INVALID", validation["status"])
+        self.assertIn("visible Primitive oracle", str(validation["failures"]))
+
+    def test_render_cpu_report_marks_unmeasured_formal_cases(self):
+        report = BuildRenderCpuReport([], cases_path=Path(__file__).with_name("BenchmarkCases.json"))
+        self.assertGreater(report["formal_case_count"], 0)
+        self.assertTrue(all(item["status"] == "NOT_RUN" for item in report["cases"]))
 
 
 if __name__ == "__main__":

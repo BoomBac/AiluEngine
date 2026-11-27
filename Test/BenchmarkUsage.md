@@ -238,6 +238,53 @@ its isolated state. `stage.json` retains asset/config/DLL hashes; run.json recor
 Only normalized frames.csv/summary.json/validation.json are replaced by `python -B Test/AnalyzeBenchmark.py <repeat-directory>`.
 Editor and Player have different UI/gizmo/projection paths; whole-frame times cannot be subtracted to infer Editor overhead.
 
+## Renderer CPU scenarios (M1)
+
+`render.cpu.*` runs deterministic scenes through the normal Editor Renderer, Scene Preparation, per-View Culling, RenderGraph and Draw Submission paths. The Editor still creates a real DX12 device and submits work; GPU timings are retained only as query/fence evidence and are excluded from CPU conclusions.
+
+Fixture cases live in `E2eBenchmarkCases.json`. The suite includes preparation at 1K/4K/16K/64K, 16K Transform dirty ratios, culling scales and visibility ratios, submission state distributions, and one/two Views. All 31 cases have Debug correctness entries. The 20 Release formal cases cover the four preparation scales, dirty 0/10/100%, culling at 50% across 4K/16K/64K and at 10%/100% for 16K, same-state submission at 1K/4K/8K plus the three 4K state variants, and one/two Views. Material variants and other culling percentages remain Debug smoke cases.
+
+Generate each fixture into a new directory under the task artifact root. The generated scene and its adjacent `.scene-fixture.json` manifest carry stable Entity, Primitive, Material, Geometry, visibility, View, camera and output-size parameters.
+
+```powershell
+$task = 'F:/AiluEngine/TestArtifacts/CpuRendering_20261127'
+pwsh -NoProfile -File Test/RunRhiValidation.ps1 `
+  -Case CREATE-SCENES -RenderCpuCase render.cpu.prepare.1k `
+  -Executable <debug-build>/out/test/bin/x64/debug/RhiValidation.exe `
+  -OutputDirectory "$task/fixtures/render.cpu.prepare.1k"
+```
+
+Run Debug first to verify scene counts and rendering correctness. Debug timings are correctness diagnostics only.
+
+```powershell
+python -B Test/RunBenchmark.py `
+  --case render.cpu.debug.prepare.1k `
+  --executable <debug-build>/out/editor/bin/x64/debug/Editor.exe `
+  --build-directory <debug-build> --fixture-root "$task/fixtures/render.cpu.prepare.1k" `
+  --output-root "$task/runs" --warmup-frames 120 --sample-frames 300 --repeats 1
+```
+
+Release needs a passed Debug reference from the same scene and Shader sources, plus 120 warmup frames, 300 samples and three independent processes. Add `--background` to use a hidden compatibility window for every run in that cohort, including its matching Debug reference; the runner never raises or restores foreground focus in this mode. Foreground and background runs have distinct window-mode metadata and are not pooled together.
+
+```powershell
+python -B Test/RunBenchmark.py `
+  --case render.cpu.prepare.1k `
+  --executable <benchmark-build>/out/editor/bin/x64/release/Editor.exe `
+  --build-directory <benchmark-build> --fixture-root "$task/fixtures/render.cpu.prepare.1k" `
+  --output-root "$task/runs" --golden-reference <matching-debug-repeat>/summary.json `
+  --warmup-frames 120 --sample-frames 300 --repeats 3 --background
+```
+
+The per-repeat `native.csv` is preserved. `frames.csv`, `summary.json` and `validation.json` can be independently regenerated with `Test/AnalyzeBenchmark.py`. The analyzer checks actual View and CullResult counts, Scene Primitive count, one Scene Preparation per frame, per-View visibility, Graph executions, submission work and the actual JobSystem/window configuration. Metrics declare units, scopes and unavailable reasons. Multi-View per-Graph compile counts, Release sort-comparison counters, and GPU busy time remain unavailable when the production capture cannot identify them safely.
+
+Renderer CPU cases use the `render_cpu_workload` correctness policy. DDS/PNG structure, dimensions, format, finite pixels, later capture-frame identity, and nonblank output when visible geometry is expected remain checked; pixel hashes and changed-pixel counts are retained as diagnostics. Each Release sample must also stay within the matching Debug run's real SceneDraw, Dispatch, Draw Item, Bucket, Batch, instancing and single-View Graph workload ranges. Legacy E2E cases retain exact or authorized one-ULP image comparison.
+
+Build a report from the E2E `report.json` files. The tool writes `report.json`, `curves.csv` and `report.md` with repeat P50/P95/P99, comparable control-variable curves, unit-work costs, adjacent-scale deltas, fixture and build provenance, and explicit `NOT_RUN` cases. If both window modes are present, the report keeps their curves separate; use `--window-mode` to write one mode only.
+
+```powershell
+python -B Test/RenderCpuBenchmarkReport.py "$task/runs" --output "$task/report.json"
+```
+
 ## Next full runner backfill
 
 2026-11-06 / user decision D044: the benchmark plan is USER_RELEASED with missing integration data deferred to the next full runner session.

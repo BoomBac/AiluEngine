@@ -18,12 +18,7 @@
 #ifdef __cplusplus
     #include <cstddef>
     #include "Framework/Math/ALMath.hpp"
-    #define float2 Vector2f
-    #define float3 Vector3f
-    #define float4 Vector4f
-    #define float4x4 Matrix4x4f
-    #define int4 Vector4Int
-    #define uint u32
+    #include "ShaderInteropTypes.h"
 #endif//__cplusplus
 
 #if defined(__cplusplus) || defined(AL_SHADER_INTEROP_CBUFFER_AS_STRUCT)

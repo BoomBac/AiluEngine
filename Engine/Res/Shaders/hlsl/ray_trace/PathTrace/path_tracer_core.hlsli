@@ -144,33 +144,14 @@ PathBounceSample SamplePathBounce(PathHit hit, TraceContext trace_context, float
         {
             bounce._is_delta = true;
             const float3 normal = hit._geometric_normal;
-            const float fresnel = FresnelDielectric(dot(wo, normal), trace_context._ior_i, trace_context._ior_t);
             const float event_sample = rand(random_context);
-            if (event_sample < fresnel)
-            {
-                bounce._ray_direction = normalize(reflect(-wo, normal));
-                bounce._pdf = transmission * fresnel;
-                bounce._throughput_weight = 1.0.xxx;
-            }
-            else
-            {
-                const float3 refracted = refract(-wo, normal, trace_context._eta);
-                if (dot(refracted, refracted) <= 1e-12f)
-                {
-                    bounce._ray_direction = normalize(reflect(-wo, normal));
-                    bounce._pdf = transmission;
-                    bounce._throughput_weight = 1.0.xxx;
-                }
-                else
-                {
-                    bounce._ray_direction = normalize(refracted);
-                    bounce._pdf = transmission * (1.0f - fresnel);
-                    // Radiance transport scales transmission by (eta_i / eta_t)^2.
-                    bounce._throughput_weight = (trace_context._eta * trace_context._eta).xxx;
-                    bounce._is_transmission = true;
-                }
-            }
-            bounce._valid = bounce._pdf > 1e-6f;
+            const LtDielectricBounce dielectric = LtSampleSmoothDielectric(trace_context, normal, wo,
+                                                                            lobe_sample, event_sample);
+            bounce._ray_direction = dielectric._direction;
+            bounce._throughput_weight = dielectric._throughput_weight;
+            bounce._pdf = dielectric._pdf;
+            bounce._valid = dielectric._valid;
+            bounce._is_transmission = dielectric._is_transmission;
             bounce._carry_mis = false;
             bounce._ray_origin = OffsetPathRayOrigin(hit._world_position, normal, bounce._ray_direction, hit._hit_t);
             return bounce;
@@ -282,8 +263,7 @@ LtPathScatterStep EvaluatePathIntegratorScatter(inout PathIntegratorGpuContext c
     LtPathScatterStep result = (LtPathScatterStep)0;
     PathHit backend_hit = context._backend_hit;
     TraceContext trace_context = CreatePathTraceContext(backend_hit._material, backend_hit._front_face != 0u);
-    if (dot(backend_hit._shading_normal, wo) <= 0.0f)
-        backend_hit._shading_normal = backend_hit._geometric_normal;
+    backend_hit._shading_normal = LtPathShadingNormal(backend_hit._geometric_normal, backend_hit._shading_normal, wo);
 #if defined(PROBE_GEOMETRY_ONLY)
     result._direct_lighting = 0.0.xxx;
 #else

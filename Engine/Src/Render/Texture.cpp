@@ -543,6 +543,31 @@ namespace Ailu::Render
         return true;
     }
 
+    std::span<const u8> Texture2D::TryGetCpuMipData(u16 mipmap) const
+    {
+        if (mipmap >= _mipmap_count || mipmap >= _is_data_filled.size() || !_is_data_filled[mipmap])
+            return {};
+        RHI::EPixelFormat format;
+        RHI::FormatFootprint footprint;
+        const auto [width, height] = CalculateMipSize(_width, _height, mipmap);
+        if (RHI::ToPixelFormat(_pixel_format, format) != RHI::EFormatStatus::kSuccess ||
+            RHI::CalculateFormatFootprint(format, width, height, 1u, footprint) != RHI::EFormatStatus::kSuccess)
+            return {};
+        if (!_imported_subresources.empty())
+        {
+            if (mipmap >= _imported_subresources.size())
+                return {};
+            const auto &subresource = _imported_subresources[mipmap];
+            if (subresource._size != footprint._total_bytes || subresource._offset > _imported_pixel_data.size() ||
+                subresource._size > _imported_pixel_data.size() - subresource._offset)
+                return {};
+            return {_imported_pixel_data.data() + subresource._offset, static_cast<size_t>(subresource._size)};
+        }
+        if (mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr || _pixel_size == 0u)
+            return {};
+        return {_pixel_data[mipmap], static_cast<size_t>(footprint._total_bytes)};
+    }
+
     Ptr Texture2D::GetPixelData(u16 mipmap)
     {
         if (IsValidMipmap(mipmap))
@@ -642,6 +667,7 @@ namespace Ailu::Render
         if (width > 16384 || GetPixelByteSize(ConvertTextureFormatToPixelFormat(format)) == 0)
             throw std::invalid_argument("Legacy CPU CubeMap requires a supported uncompressed format and valid extent");
         _width = std::max<u16>(width, 1u);
+        _height = _width;
         _pixel_format = ConvertTextureFormatToPixelFormat(format);
         _format = format;
         _mipmap_count = mipmap_chain ? MaxMipmapCount(width, width) : 1;
@@ -649,6 +675,7 @@ namespace Ailu::Render
         _is_srgb = linear;
         _pixel_size = GetPixelByteSize(_pixel_format);
         _pixel_data.resize(_mipmap_count * 6);
+        _is_data_filled.assign(_mipmap_count * 6u, false);
         _is_random_access = random_access;
         _dimension = ETextureDimension::kCube;
         for (u16 face = 0; face < 6; ++face)
@@ -687,6 +714,18 @@ namespace Ailu::Render
         return index < _pixel_data.size() ? _pixel_data[index] : nullptr;
     }
 
+    std::span<const u8> CubeMap::TryGetCpuMipData(ECubemapFace face, u16 mipmap) const
+    {
+        const auto face_index = static_cast<u32>(face);
+        if (face_index < 1u || face_index > 6u || mipmap >= _mipmap_count || _pixel_size == 0u)
+            return {};
+        const size_t index = size_t(face_index - 1u) * _mipmap_count + mipmap;
+        if (index >= _pixel_data.size() || index >= _is_data_filled.size() || !_is_data_filled[index] || _pixel_data[index] == nullptr)
+            return {};
+        const auto [width, height] = CalculateMipSize(_width, _width, mipmap);
+        return {_pixel_data[index], size_t(width) * height * _pixel_size};
+    }
+
     void CubeMap::SetPixel(ECubemapFace face, u16 x, u16 y, Color color, u16 mipmap)
     {
         auto *pixel_data = static_cast<u8 *>(GetPixelData(face, mipmap));
@@ -694,6 +733,7 @@ namespace Ailu::Render
         auto [w, h] = Texture::CalculateMipSize(_width, _width, mipmap);
         if (x >= w || y >= h) throw std::out_of_range("CubeMap SetPixel coordinates exceed the mip extent");
         EncodeTexturePixel(_pixel_format, color, pixel_data + (static_cast<u64>(y) * w + x) * _pixel_size);
+        _is_data_filled[(static_cast<u32>(face) - 1u) * _mipmap_count + mipmap] = true;
     }
 
     void CubeMap::SetPixel32(ECubemapFace face, u16 x, u16 y, Color32 color, u16 mipmap)
@@ -713,6 +753,7 @@ namespace Ailu::Render
         if (pixel_data == nullptr || data == nullptr) throw std::invalid_argument("CubeMap SetPixelData requires a valid face, mip and source");
         auto [w, h] = (Texture::CalculateMipSize(_width, _width, mipmap));
         memcpy(pixel_data, data + offset, static_cast<u64>(w) * h * _pixel_size);
+        _is_data_filled[(static_cast<u32>(face) - 1u) * _mipmap_count + mipmap] = true;
     }
 #pragma endregion
     //-----------------------------------------------------------------------CubeMap----------------------------------------------------------------------------------

@@ -6,6 +6,7 @@
 #include "Render/Features/Surfel/SurfelGI.h"
 
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Math/MatrixMath.h"
 #include "Render/Camera.h"
@@ -47,9 +48,16 @@ namespace Ailu::Render
         const ShaderPropertyId kDebugFrameIndexPropertyId = Shader::PropertyID("_DebugFrameIndex");
     }// namespace
 
+    struct SurfelGIFeature::ReferenceCompletionOwner
+    {
+        SurfelGIFeature *_feature = nullptr;
+    };
+
     SurfelGIFeature::SurfelGIFeature()
         : RenderFeature("SurfelGI"), _prepare_pass(*this), _debug_pass(*this)
     {
+        _reference_completion_owner = MakeRef<ReferenceCompletionOwner>();
+        _reference_completion_owner->_feature = this;
         _debug_disk_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_debug_disk.alasset");
         _coverage_debug_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_coverage_debug.alasset");
         _tile_grid_shader = ResourceMgr::Get().LoadAssetRef<Shader>("Shaders/hlsl/surfel_tile_grid.alasset");
@@ -64,6 +72,14 @@ namespace Ailu::Render
             _coverage_debug_material = MakeRef<Material>(_coverage_debug_shader.get(), "Runtime/SurfelCoverageDebug");
         if (_tile_grid_shader != nullptr)
             _tile_grid_material = MakeRef<Material>(_tile_grid_shader.get(), "Runtime/SurfelTileGrid");
+    }
+
+    SurfelGIFeature::~SurfelGIFeature()
+    {
+        _reference_stopping = true;
+        if (_reference_completion_owner)
+            _reference_completion_owner->_feature = nullptr;
+        CancelReferenceFill();
     }
 
     bool SurfelGIFeature::SupportsView(const ResolvedRenderViewConfig &view_config) const
@@ -83,6 +99,7 @@ namespace Ailu::Render
 
     void SurfelGIFeature::ClearDebugFixture()
     {
+        CancelReferenceFill();
         _debug_source.Clear();
         _static_scene.reset();
         _static_surfels.clear();
@@ -108,6 +125,13 @@ namespace Ailu::Render
     void SurfelGIFeature::SynchronizeStaticScene(const SceneManagement::Scene &scene)
     {
         const auto current = scene.LifetimeReference().lock();
+        if (ReferencePending() && _pending_reference_scene_bound)
+        {
+            const auto pending_owner = _pending_reference_scene.lock();
+            if (!pending_owner || pending_owner != current || pending_owner->_scene != &scene ||
+                scene.EditRevision() != _pending_reference_scene_edit_revision)
+                CancelReferenceFill();
+        }
         const auto reference_owner = _reference_scene.lock();
         if (_reference_result._success && _reference_scene_bound &&
             (!reference_owner || reference_owner != current || reference_owner->_scene != &scene))
@@ -249,11 +273,22 @@ namespace Ailu::Render
         return true;
     }
 
-    bool SurfelGIFeature::FillReference(const SceneManagement::Scene *scene, String &error)
+    bool SurfelGIFeature::FillReference(const SceneManagement::Scene *scene, String &error,
+                                       ReferenceCompletionCallback completion, ReferenceProgressCallback progress)
     try
     {
         using Clock = std::chrono::steady_clock;
         const auto operation_start = Clock::now();
+        if (_reference_stopping || ReferencePending())
+        {
+            error = _reference_stopping ? "Surfel reference owner is shutting down" : "A Surfel reference fill request is already pending";
+            return false;
+        }
+        if (auto *app = Application::Instance(); app != nullptr && !Application::IsMainThread())
+        {
+            error = "Surfel reference submission requires the owner/main thread";
+            return false;
+        }
         auto fail = [this, &error](const String &message)
         {
             error = message;
@@ -313,10 +348,147 @@ namespace Ailu::Render
             input_points.push_back(point);
         }
 
-        auto candidate = LightTransport::FillSurfelReference(input_points, trace_scene, scene_revision,
-                                                              point_revision, _reference_config);
-        if (!candidate._success)
-            return fail(candidate._error.empty() ? String("Surfel reference fill failed") : candidate._error);
+        const auto settings = _reference_config;
+        if (!LightTransport::ValidateSurfelReferenceRequest(input_points, trace_scene, scene_revision, settings, error))
+            return fail(error);
+        std::shared_ptr<const LightTransport::CpuTraceScene> owned_scene;
+        if (trace_scene != nullptr)
+            owned_scene = MakeRef<LightTransport::CpuTraceScene>(std::move(snapshot._scene));
+        const u64 request_id = ++_reference_request_id;
+        const std::weak_ptr<ReferenceCompletionOwner> owner = _reference_completion_owner;
+        auto ready = [owner, request_id]()
+        {
+            if (auto *app = Application::Instance())
+                app->_dispatcher.Enqueue([owner, request_id]()
+                {
+                    if (const auto target = owner.lock(); target && target->_feature != nullptr &&
+                        target->_feature->ReferenceRequestId() == request_id)
+                        target->_feature->PollReferenceFill();
+                });
+        };
+        _reference_prepare_ms = std::chrono::duration<double, std::milli>(Clock::now() - operation_start).count();
+        _reference_job = LightTransport::SubmitSurfelReferenceFill(JobSystem::Get(), std::move(input_points), std::move(owned_scene),
+            scene_revision, point_revision, settings, std::move(ready), std::move(progress));
+        if (!_reference_job.IsValid())
+            return fail("Surfel reference request could not be scheduled");
+        _pending_reference_scene = scene != nullptr ? scene->LifetimeReference() : std::weak_ptr<SceneManagement::SceneLifetimeReference>{};
+        _pending_reference_scene_bound = scene != nullptr;
+        _pending_reference_scene_edit_revision = scene != nullptr ? scene->EditRevision() : 0u;
+        _pending_reference_point_revision = point_revision;
+        _reference_completion = std::move(completion);
+        _reference_completed_samples = 0u;
+        _reference_total_samples = _reference_job.TotalSamples();
+        _reference_last_message = "Reference fill running";
+        _reference_last_succeeded = false;
+        error.clear();
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        error = String("Surfel reference request failed: ") + exception.what();
+        _reference_last_message = error;
+        _reference_last_succeeded = false;
+        return false;
+    }
+
+    u64 SurfelGIFeature::ReferenceCompletedSamples() const
+    {
+        return ReferencePending() ? _reference_job.CompletedSamples() : _reference_completed_samples;
+    }
+
+    u64 SurfelGIFeature::ReferenceTotalSamples() const
+    {
+        return ReferencePending() ? _reference_job.TotalSamples() : _reference_total_samples;
+    }
+
+    void SurfelGIFeature::NotifyReferenceCompletion(u64 request_id, bool success, const String &message)
+    {
+        auto notification = std::move(_reference_completion);
+        _reference_completion = {};
+        if (success)
+        {
+            LOG_INFO("Surfel reference request {} completed: {}", request_id, message);
+        }
+        else
+        {
+            LOG_WARNING("Surfel reference request {} finished: {}", request_id, message);
+        }
+        if (notification)
+        {
+            try { notification(request_id, success, message); }
+            catch (const std::exception &exception) { LOG_WARNING("Surfel reference completion callback failed: {}", exception.what()); }
+            catch (...) { LOG_WARNING("Surfel reference completion callback failed"); }
+        }
+    }
+
+    void SurfelGIFeature::CancelReferenceFill()
+    {
+        if (!ReferencePending())
+            return;
+        const u64 request_id = _reference_request_id;
+        _reference_completed_samples = _reference_job.CompletedSamples();
+        _reference_total_samples = _reference_job.TotalSamples();
+        _reference_job.Cancel();
+        _reference_job = {};
+        _pending_reference_scene.reset();
+        _pending_reference_scene_bound = false;
+        _reference_last_message = "Reference fill cancelled";
+        _reference_last_succeeded = false;
+        NotifyReferenceCompletion(request_id, false, _reference_last_message);
+    }
+
+    void SurfelGIFeature::PollReferenceFill()
+    {
+        if (!ReferencePending() || _reference_stopping)
+            return;
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+            return;
+        const auto source = _pending_reference_scene.lock();
+        const SceneManagement::Scene *scene = source != nullptr ? source->_scene : nullptr;
+        if ((_pending_reference_scene_bound &&
+             (scene == nullptr || scene->EditRevision() != _pending_reference_scene_edit_revision)) ||
+            _pending_reference_point_revision != _debug_source.PointRevision())
+        {
+            CancelReferenceFill();
+            _reference_last_message = "Reference fill cancelled because its scene or point revision changed";
+            return;
+        }
+        if (!_reference_job.IsReady())
+            return;
+        if (auto *app = Application::Instance())
+            app->WaitForPendingRenderFrame();
+        LightTransport::SurfelReferenceFillResult candidate;
+        if (!_reference_job.TryTakeResult(candidate))
+            return;
+        const u64 request_id = _reference_request_id;
+        _reference_completed_samples = _reference_job.CompletedSamples();
+        _reference_total_samples = _reference_job.TotalSamples();
+        _reference_job = {};
+        _pending_reference_scene.reset();
+        _pending_reference_scene_bound = false;
+        String error;
+        bool success = candidate._success;
+        if (success)
+        {
+            try { success = PublishReferenceResult(std::move(candidate), scene, error); }
+            catch (const std::exception &exception) { success = false; error = exception.what(); }
+            catch (...) { success = false; error = "Unknown reference publication error"; }
+        }
+        else
+            error = candidate._error.empty() ? String("Surfel reference worker failed") : candidate._error;
+        if (!success)
+        {
+            _reference_last_succeeded = false;
+            _reference_last_message = error;
+        }
+        NotifyReferenceCompletion(request_id, success, _reference_last_message);
+    }
+
+    bool SurfelGIFeature::PublishReferenceResult(LightTransport::SurfelReferenceFillResult candidate,
+                                                   const SceneManagement::Scene *scene, String &error)
+    {
+        const u64 point_revision = candidate._point_revision;
+        auto fail = [&error](const String &message) { error = message; return false; };
         if (candidate._points.size() != _debug_source.PointCount() || point_revision != _debug_source.PointRevision())
             return fail("Surfel point revision or count changed before reference publication");
 
@@ -352,8 +524,7 @@ namespace Ailu::Render
         _surfel_buffer_dirty = !_gpu_surfels.empty();
 
         _reference_result = std::move(candidate);
-        _reference_result._elapsed_milliseconds =
-            std::chrono::duration<double, std::milli>(Clock::now() - operation_start).count();
+        _reference_result._elapsed_milliseconds += _reference_prepare_ms;
         _reference_last_message = "Reference fill completed";
         _reference_last_succeeded = true;
         _reference_stale = false;
@@ -372,23 +543,10 @@ namespace Ailu::Render
         error.clear();
         return true;
     }
-    catch (const std::bad_alloc &)
-    {
-        error = "Surfel reference allocation failed; previous complete result retained";
-        _reference_last_message = error;
-        _reference_last_succeeded = false;
-        return false;
-    }
-    catch (const std::exception &exception)
-    {
-        error = String("Surfel reference operation failed: ") + exception.what();
-        _reference_last_message = error;
-        _reference_last_succeeded = false;
-        return false;
-    }
 
     void SurfelGIFeature::ResetReference()
     {
+        CancelReferenceFill();
         Vector<SurfelDebugData> debug_candidate = _debug_source.Points();
         const u32 update_frame = g_pGfxContext != nullptr ? static_cast<u32>(g_pGfxContext->GetFrameCount()) : 0u;
         for (auto &point : debug_candidate)

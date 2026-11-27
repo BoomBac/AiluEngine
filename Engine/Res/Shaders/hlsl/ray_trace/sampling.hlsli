@@ -2,6 +2,7 @@
 #define __SAMPLING_HLSLI__
 #include "../light_transport/shared_math.hlsli"
 #include "../light_transport/opaque_bsdf.hlsli"
+#include "../light_transport/light_sampling.hlsli"
 #include "../brdf.hlsli"
 #include "../color_space_utils.hlsli"
 #include "rt_common.hlsli"
@@ -36,6 +37,7 @@ float2 rand2(inout RandomCtx ctx)
 #ifndef SAMPLE_BRDF_VNDF_GGX
 #define SAMPLE_BRDF_VNDF_GGX 1
 #endif
+#include "../light_transport/path_bsdf.hlsli"
 //#define SAMPLE_BRDF_COSINE_HEMISPHERE 1
 // n：单位法线（世界空间）
 // 返回矩阵列为 (tangent, bitangent, normal)
@@ -61,7 +63,7 @@ float3 SampleGGX_VNDF(float3 n, float3 wo, float alpha, float u1, float u2)
 // The cross product retains small slopes when dot(n, h) rounds to one.
 float D_PathGGX(float alpha, float3 n, float3 h)
 {
-    return DPathGGX(alpha, n, h);
+    return LtPathDggx(alpha, n, h);
 }
 
 float PdfGGX(float alpha, float dotNH, float dotVH)
@@ -135,23 +137,12 @@ float PdfMixedBRDF(float3 n, float3 wo, float3 wi, float alpha, float3 base_colo
 
 float PdfMicrofacetNormal(float alpha, float3 n, float3 wo, float3 h)
 {
-#if SAMPLE_BRDF_VNDF_GGX
-    float nv = abs(dot(n, wo));
-    float vh = dot(wo, h);
-    if (nv <= 0.0f || vh <= 0.0f || dot(n, h) <= 0.0f)
-        return 0.0f;
-    float g1_over_nv = 2.0f / (nv + sqrt(alpha * alpha + (1.0f - alpha * alpha) * nv * nv));
-    return D_PathGGX(alpha, n, h) * g1_over_nv * vh;
-#else
-    return D_PathGGX(alpha, n, h) * saturate(abs(dot(n, h)));
-#endif
+    return LtPathPdfMicrofacetNormal(alpha, n, wo, h);
 }
 
 float3 BuildReflectionHalfVector(float3 wo, float3 wi)
 {
-    float3 h = wo + wi;
-    float len2 = dot(h, h);
-    return len2 > 1e-12 ? h * rsqrt(len2) : 0.0.xxx;
+    return LtBuildReflectionHalfVector(wo, wi);
 }
 
 // 折射瓣使用的半程向量。约定：wo 指回观察侧、wi 是出射方向，两者都朝表面之外。
@@ -167,33 +158,19 @@ float3 BuildReflectionHalfVector(float3 wo, float3 wi)
 // 该构造在透明（ior_i < ior_t）与出射（ior_i > ior_t）两种情况下都成立。
 float3 BuildTransmissionHalfVector(float3 wo, float3 wi, float ior_i, float ior_t)
 {
-    float3 h = wi * ior_t + wo * ior_i;
-    float len2 = dot(h, h);
-    if (len2 <= 1e-12)
-        return 0.0.xxx;
-    h *= rsqrt(len2);
-    return dot(h, wo) < 0.0 ? -h : h;
+    return LtBuildTransmissionHalfVector(wo, wi, ior_i, ior_t);
 }
 
 float FresnelDielectric(float cos_i, float ior_i, float ior_t)
 {
-    cos_i = saturate(abs(cos_i));
-    const float eta = ior_i / max(ior_t, 1e-6f);
-    const float sin_t2 = eta * eta * max(0.0f, 1.0f - cos_i * cos_i);
-    if (sin_t2 >= 1.0f)
-        return 1.0f;
-
-    const float cos_t = sqrt(max(0.0f, 1.0f - sin_t2));
-    const float rs = (ior_i * cos_i - ior_t * cos_t) / max(ior_i * cos_i + ior_t * cos_t, 1e-6f);
-    const float rp = (ior_t * cos_i - ior_i * cos_t) / max(ior_t * cos_i + ior_i * cos_t, 1e-6f);
-    return saturate(0.5f * (rs * rs + rp * rp));
+    return LtFresnelDielectric(cos_i, ior_i, ior_t);
 }
 
 // 采到该半程向量后选择反射（而非折射）的概率。采样与求值必须共用同一个函数，
 // 否则 BSDF 采样分布和 NEE 的 pdf 对不上。
 float GlassReflectionSelectProb(TraceContext ctx, float3 wo, float3 h)
 {
-    return FresnelDielectric(dot(wo, h), ctx._ior_i, ctx._ior_t);
+    return LtGlassReflectionSelectProbability(ctx, wo, h);
 }
 
 // 反射瓣：f = D * G * F / (4 |n·wo| |n·wi|)，pdf = p(h|wo) / (4 |wo·h|)
@@ -203,21 +180,7 @@ float GlassReflectionSelectProb(TraceContext ctx, float3 wo, float3 h)
 float3 EvalGlassReflectionLobe(float3 n, float3 wo, float3 wi, float3 h,
                                float alpha, float fresnel, out float pdf)
 {
-    pdf = 0.0;
-    if (all(h == 0.0.xxx))
-        return 0.0.xxx;
-
-    float nl = abs(dot(n, wi));
-    float nv = abs(dot(n, wo));
-    float vh = abs(dot(wo, h));
-    if (nl <= 1e-6 || nv <= 1e-6 || vh <= 1e-6)
-        return 0.0.xxx;
-
-    float nh = saturate(abs(dot(n, h)));
-    float D = D_PathGGX(alpha, n, h);
-    float G = 4.0f * nl * nv * V_SmithGGXCorrelated(nv, nl, alpha);
-    pdf = PdfMicrofacetNormal(alpha, n, wo, h) / max(4.0 * vh, 1e-6);
-    return D * G * fresnel / max(4.0 * nl * nv, 1e-6);
+    return LtEvaluateGlassReflectionLobe(n, wo, wi, h, alpha, fresnel, pdf);
 }
 
 // Walter 的粗糙介质 BTDF，按 radiance transport 加上 (ior_i/ior_t)^2。
@@ -226,51 +189,14 @@ float3 EvalGlassTransmissionLobe(float3 n, float3 wo, float3 wi, float3 h,
                                  float alpha, float fresnel, float ior_i, float ior_t,
                                  out float pdf)
 {
-    pdf = 0.0;
-    if (all(h == 0.0.xxx))
-        return 0.0.xxx;
-
-    float nl = abs(dot(n, wi));
-    float nv = abs(dot(n, wo));
-    float vh = abs(dot(wo, h));
-    if (nl <= 1e-6 || nv <= 1e-6 || vh <= 1e-6)
-        return 0.0.xxx;
-
-    float nh = saturate(abs(dot(n, h)));
-    float wi_h = dot(wi, h);
-    float wo_h = dot(wo, h);
-
-    float eta = ior_t / max(ior_i, 1e-6f);
-    float denom = wi_h + wo_h / eta;
-    if (abs(denom) <= 1e-6)
-        return 0.0.xxx;
-
-    float D = D_PathGGX(alpha, n, h);
-    float G = 4.0f * nl * nv * V_SmithGGXCorrelated(nv, nl, alpha);
-    float denom2 = denom * denom;
-    pdf = PdfMicrofacetNormal(alpha, n, wo, h) * abs(wi_h) / denom2;
-    return (1.0f - fresnel) * D * G * abs(wi_h * wo_h) /
-           (max(nl * nv, 1e-6f) * denom2 * eta * eta);
+    return LtEvaluateGlassTransmissionLobe(n, wo, wi, h, alpha, fresnel, ior_i, ior_t, pdf);
 }
 
 // 不透明表面的 BRDF（GGX 高光 + Lambert 漫反射）。抽出来是为了让玻璃分支在
 // `_transmission < 1` 时能把「非透射的那部分」按不透明表面着色。
 float3 EvalOpaqueBRDF(TraceContext ctx, float3 n, float3 wo, float3 wi, out float pdf)
 {
-    OpaqueMaterial opaque_material = (OpaqueMaterial)0;
-    opaque_material._albedo = ctx._mat._albedo;
-    opaque_material._roughness = ctx._mat._roughness;
-    opaque_material._metallic = ctx._mat._metallic;
-    const bool has_sampled_h = !ctx._mat._is_glass && ctx._lobe == kBSDFLobeReflection && any(ctx._sampled_h != 0.0.xxx);
-#if SAMPLE_BRDF_VNDF_GGX
-    const bool use_vndf = true;
-#else
-    const bool use_vndf = false;
-#endif
-    const OpaqueBsdfEval evaluation = EvaluateOpaqueBsdfProfile(n, wo, wi, opaque_material, use_vndf,
-                                                                 has_sampled_h, ctx._sampled_h);
-    pdf = evaluation._pdf;
-    return evaluation._value;
+    return LtEvaluateOpaqueBrdf(ctx, n, wo, wi, pdf);
 }
 
 // 求值单个玻璃瓣。采样端与求值端共用这一份公式，任何一侧改了都必须同步。
@@ -279,18 +205,7 @@ float3 EvalOpaqueBRDF(TraceContext ctx, float3 n, float3 wo, float3 wi, out floa
 float3 EvalGlassLobe(TraceContext ctx, float3 n, float3 wo, float3 wi, float3 h,
                      bool is_reflection, float reflect_prob, out float pdf)
 {
-    const float alpha = RoughnessToAlpha(ctx._mat._roughness);
-    if (is_reflection)
-    {
-        float3 f = EvalGlassReflectionLobe(n, wo, wi, h, alpha, reflect_prob, pdf);
-        pdf *= reflect_prob;
-        return f;
-    }
-    // 接近全反射时 p_R 趋近 1，折射瓣的 pdf 恰好趋近 0，采样端也永远不会选到它
-    float3 f = EvalGlassTransmissionLobe(n, wo, wi, h, alpha, reflect_prob,
-                                          ctx._ior_i, ctx._ior_t, pdf);
-    pdf *= 1.0 - reflect_prob;
-    return f;
+    return LtEvaluateGlassLobe(ctx, n, wo, wi, h, is_reflection, reflect_prob, pdf);
 }
 
 // 完整的粗糙玻璃 BSDF：反射 + 折射，按 Fresnel 分瓣，
@@ -306,28 +221,7 @@ float3 EvalGlassBSDFAnalytic(TraceContext ctx, float3 n, float3 wo, float3 wi, o
 float3 EvalGlassBSDF(TraceContext ctx, float3 n, float3 wo, float3 wi,
                      uint lobe, float3 sampled_h, out float pdf)
 {
-    pdf = 0.0;
-
-    const float tr = saturate(ctx._mat._transmission);
-    const float opaque_weight = 1.0 - tr;
-
-    if (lobe == kBSDFLobeOpaque)
-        return EvalGlassBSDFAnalytic(ctx, n, wo, wi, pdf);
-
-    float pdf_opaque = 0.0;
-    float3 f_opaque = opaque_weight > 0.0
-        ? opaque_weight * EvalOpaqueBRDF(ctx, n, wo, wi, pdf_opaque)
-        : 0.0.xxx;
-
-    // 选瓣概率必须和采样端 SampleBRDF 完全一致：都是基于采样到的那个半程向量
-    const float reflect_prob = GlassReflectionSelectProb(ctx, wo, sampled_h);
-
-    float pdf_lobe = 0.0;
-    float3 f_lobe = EvalGlassLobe(ctx, n, wo, wi, sampled_h,
-                                  lobe == kBSDFLobeReflection, reflect_prob, pdf_lobe);
-
-    pdf = tr * pdf_lobe + opaque_weight * pdf_opaque;
-    return tr * f_lobe + f_opaque;
+    return LtEvaluateGlassBsdf(ctx, n, wo, wi, lobe, sampled_h, pdf);
 }
 
 // 任意方向求值（NEE / MIS）。
@@ -336,59 +230,7 @@ float3 EvalGlassBSDF(TraceContext ctx, float3 n, float3 wo, float3 wi,
 // 而近镜面玻璃采到的是 delta 瓣（不做光源 MIS），影响可以忽略。
 float3 EvalGlassBSDFAnalytic(TraceContext ctx, float3 n, float3 wo, float3 wi, out float pdf)
 {
-    pdf = 0.0;
-
-    const float tr = saturate(ctx._mat._transmission);
-    const float opaque_weight = 1.0 - tr;
-    const float alpha = RoughnessToAlpha(ctx._mat._roughness);
-    float pdf_opaque = 0.0;
-    float3 f_opaque = opaque_weight > 0.0
-        ? opaque_weight * EvalOpaqueBRDF(ctx, n, wo, wi, pdf_opaque)
-        : 0.0.xxx;
-
-    if (ctx._mat._is_smooth_dielectric)
-    {
-        pdf = opaque_weight * pdf_opaque;
-        return f_opaque;
-    }
-
-    float3 h_reflect = BuildReflectionHalfVector(wo, wi);
-    if (dot(h_reflect, wo) < 0.0)
-        h_reflect = -h_reflect;
-
-    const bool is_reflection = dot(n, wo) * dot(n, wi) > 0.0f;
-    float3 h_transmit = BuildTransmissionHalfVector(wo, wi, ctx._ior_i, ctx._ior_t);
-    if (all(h_transmit == 0.0.xxx))
-    {
-        if (!is_reflection)
-        {
-            pdf = opaque_weight * pdf_opaque;
-            return f_opaque;
-        }
-        float pdf_reflect_only = 0.0;
-        float reflect_only_prob = GlassReflectionSelectProb(ctx, wo, h_reflect);
-        float3 f_only = EvalGlassReflectionLobe(n, wo, wi, h_reflect, alpha, reflect_only_prob,
-                                                 pdf_reflect_only);
-        pdf = tr * reflect_only_prob * pdf_reflect_only + opaque_weight * pdf_opaque;
-        return tr * f_only + f_opaque;
-    }
-
-    const float reflect_prob = GlassReflectionSelectProb(ctx, wo, h_reflect);
-    const float transmit_prob = 1.0f - GlassReflectionSelectProb(ctx, wo, h_transmit);
-
-    float pdf_reflect = 0.0;
-    float pdf_transmit = 0.0;
-    float3 f_reflect = is_reflection && reflect_prob > 0.0f
-        ? EvalGlassReflectionLobe(n, wo, wi, h_reflect, alpha, reflect_prob, pdf_reflect)
-        : 0.0.xxx;
-    float3 f_transmit = !is_reflection && transmit_prob > 0.0f
-        ? EvalGlassTransmissionLobe(n, wo, wi, h_transmit, alpha, 1.0f - transmit_prob,
-                                    ctx._ior_i, ctx._ior_t, pdf_transmit)
-        : 0.0.xxx;
-
-    // 反射/折射方向分属法线两侧；选瓣概率只进入对应方向的 pdf。
-    pdf = tr * (reflect_prob * pdf_reflect + transmit_prob * pdf_transmit) + opaque_weight * pdf_opaque;
-    return tr * (f_reflect + f_transmit) + f_opaque;
+    return LtEvaluateGlassBsdfAnalytic(ctx, n, wo, wi, pdf);
 }
 
 float PdfAreaFromSolidAngle(float pdf_omega, float dist2, float cos_theta_l)
@@ -435,19 +277,7 @@ static const uint kBSDFLobeAnalytic = 2u;
 
 float3 EvalBRDF(TraceContext ctx,float3 n,float3 wo, float3 wi,out float pdf)
 {
-    Material mat = ctx._mat;
-    pdf = 1.0;
-
-    if (mat._is_glass)
-    {
-        // 微表面法线由 lobe 决定：反射 h = normalize(wi + wo)，折射 h = normalize(wi * ior_t + wo * ior_i)。
-        // 求值端绝不能只按折射反推 h，否则反射方向的返回值与 pdf 都是错的。
-        if (ctx._lobe == kBSDFLobeAnalytic)
-            return EvalGlassBSDFAnalytic(ctx, n, wo, wi, pdf);
-        return EvalGlassBSDF(ctx, n, wo, wi, ctx._lobe, ctx._sampled_h, pdf);
-    }
-
-    return EvalOpaqueBRDF(ctx, n, wo, wi, pdf);
+    return LtEvaluateBsdf(ctx, n, wo, wi, pdf);
 }
 
 // 采样端用它来「先采半程向量，再按 Fresnel 决定这一票是反射还是折射」。
@@ -455,69 +285,19 @@ float3 EvalBRDF(TraceContext ctx,float3 n,float3 wo, float3 wi,out float pdf)
 bool SampleGlassLobeDirection(TraceContext ctx, float3 n, float3 wo, float r1, float r2, float r_lobe,
                               out uint lobe, out float3 h, out float3 wi)
 {
-    lobe = kBSDFLobeReflection;
-#if SAMPLE_BRDF_VNDF_GGX
-    h = SampleGGX_VNDF(n, wo, RoughnessToAlpha(ctx._mat._roughness), r1, r2);
-#else
-    h = SampleGGX(n, RoughnessToAlpha(ctx._mat._roughness), r1, r2);
-#endif
-    if (dot(h, n) < 0.0)
-        h = -h;
-
-    // 微表面法线上的 Fresnel 反射概率，与 EvalGlassLobe 用的是同一个函数
-    const float reflect_prob = GlassReflectionSelectProb(ctx, wo, h);
-
-    // 反射方向必须留在入射侧。
-    // 判据不能写成 dot(wi, n) > 0：介质内部命中时法线已经被翻到外侧，
-    // 此时出射方向与法线点乘正是负的，那样写会把内部所有反射样本全部丢掉。
-    const float wo_side = dot(wo, n);
-
-    // 选瓣使用独立随机数，不能复用采样 h 的 r1/r2。
-    if (r_lobe < reflect_prob)
-    {
-        wi = reflect(-wo, h);
-        return dot(wi, n) * wo_side > 0.0;
-    }
-
-    // 折射。全反射时 refract 返回 0，此时正确做法是回退到反射解（全反射本来就是反射），
-    // 而不是丢掉这条路径。
-    const float3 refracted = refract(-wo, h, ctx._eta);
-    if (dot(refracted, refracted) < 1e-12)
-    {
-        wi = reflect(-wo, h);
-        return dot(wi, n) * wo_side > 0.0;
-    }
-
-    lobe = kBSDFLobeTransmission;
-    wi = refracted;
-    return true;
+    return LtSampleGlassLobeDirection(ctx, n, wo, r1, r2, r_lobe, lobe, h, wi);
 }
 
 SampleBRDFResult SampleOpaqueBRDF(TraceContext ctx, float3 n, float3 wo, float r_select, float r1, float r2)
 {
-    const Material mat = ctx._mat;
-    OpaqueMaterial opaque_material = (OpaqueMaterial)0;
-    opaque_material._albedo = mat._albedo;
-    opaque_material._roughness = mat._roughness;
-    opaque_material._metallic = mat._metallic;
-#if SAMPLE_BRDF_VNDF_GGX
-    const bool use_vndf = true;
-#else
-    const bool use_vndf = false;
-#endif
-    const OpaqueBsdfSample sampled = SampleOpaqueBsdfDirectionProfile(n, wo, opaque_material, r_select, r1, r2, use_vndf);
+    const LtBsdfSample sampled = LtSampleOpaqueBrdf(ctx, n, wo, r_select, r1, r2);
     SampleBRDFResult result = (SampleBRDFResult)0;
-    result._lobe = mat._is_glass ? kBSDFLobeOpaque : kBSDFLobeAnalytic;
+    result._lobe = sampled._lobe;
     result.wi = sampled._wi;
     result._h = sampled._h;
     result._is_delta = sampled._is_delta;
-    result._delta_weight = sampled._weight;
-    if (sampled._is_delta)
-        result._delta_pdf = (mat._is_glass ? 1.0f - saturate(mat._transmission) : 1.0f) * sampled._pdf;
-    if (sampled._is_delta && !mat._is_glass && !sampled._valid)
-        result.wi = 0.0.xxx;
-    if (!sampled._is_delta && r_select < ComputeBRDFSpecularSamplingProb(mat._albedo, mat._metallic) && !mat._is_glass)
-        result._lobe = kBSDFLobeReflection;
+    result._delta_weight = sampled._delta_weight;
+    result._delta_pdf = sampled._delta_pdf;
     return result;
 }
 
@@ -529,267 +309,54 @@ SampleBRDFResult SampleOpaqueBRDF(TraceContext ctx, float3 n, float3 wo, float r
 SampleBRDFResult SampleBRDF(TraceContext ctx, float3 n, float3 wo, float r_select, float r1, float r2,
                             float r_lobe)
 {
+    const LtBsdfSample sampled = LtSampleBrdf(ctx, n, wo, r_select, r1, r2, r_lobe);
     SampleBRDFResult result = (SampleBRDFResult)0;
-    const Material mat = ctx._mat;
-
-    if (mat._is_glass)
-    {
-        // 先按 `_transmission` 决定这一票是「玻璃」还是「不透明表面」。
-        // 采样分布必须和 EvalGlassBSDF 里的混合 pdf 完全一致，否则估计量有偏。
-        const float tr = saturate(mat._transmission);
-        if (r_select >= tr)
-            return SampleOpaqueBRDF(ctx, n, wo, r_lobe, r1, r2);
-
-        result._lobe = kBSDFLobeReflection;
-        if (!SampleGlassLobeDirection(ctx, n, wo, r1, r2, r_lobe, result._lobe, result._h, result.wi))
-        {
-            result.wi = 0.0.xxx;
-            return result;
-        }
-        // 粗糙度虽低，采样仍来自有限宽度的 GGX 分布，不能作为 delta 跳过 MIS。
-        result._is_delta = false;
-        result._is_transmission = result._lobe == kBSDFLobeTransmission;
-        return result;
-    }
-
-    return SampleOpaqueBRDF(ctx, n, wo, r_select, r1, r2);
+    result._lobe = sampled._lobe;
+    result.wi = sampled._wi;
+    result._delta_weight = sampled._delta_weight;
+    result._delta_pdf = sampled._delta_pdf;
+    result._is_delta = sampled._is_delta;
+    result._is_transmission = sampled._is_transmission;
+    result._h = sampled._h;
+    return result;
 }
 
 LightSample SamplePointLight(SampleLightData light, float3 x, float2 u)
 {
-    LightSample result = (LightSample)0;
-    float3 center = light._position;
-    float radius = light._radius_or_sun_angle;
-
-    float3 wc = center - x;
-    float dist2 = dot(wc, wc);
-    float dist = sqrt(dist2);
-
-    // inside sphere fallback
-    if (dist <= radius)
-    {
-        float z = 1.0 - 2.0 * u.x;
-        float xy = sqrt(max(0.0, 1.0 - z * z));
-        float phi = 2.0 * PI * u.y;
-
-        // Keep point-light PDFs in solid-angle measure for MIS.
-        float3 wi = float3(xy * cos(phi), xy * sin(phi), z);
-        float3 oc = x - center;
-        float b = dot(wi, oc);
-        float c = dot(oc, oc) - radius * radius;
-        float h = b * b - c;
-        if (h < 0.0)
-            return result;
-
-        float t = -b + sqrt(h);
-        if (t <= 1e-6)
-            return result;
-
-        float3 y = x + t * wi;
-        float3 light_normal = normalize(y - center);
-
-        result._pdf = 1.0 / (4.0 * PI);
-        result._wi = wi;
-        result._t = t;
-        result._normal = light_normal;
-        result._position = y;
-        result._pdf_area = result._pdf * abs(dot(light_normal, -wi)) / max(t * t, 1e-6f);
-        float irradiance = PointLightDistanceAttenuation(light._position, light._range, x, light._radius_or_sun_angle);
-        float solid_angle = PointLightSolidAngle(light._position, light._radius_or_sun_angle, x);
-        result._radiance = light._color * irradiance / max(solid_angle, 1e-6);
-        return result;
-    }
-
-    // ===== solid angle sampling =====
-
-    float3 w = wc / dist;
-    float sin_theta_max2 = radius * radius / dist2;
-    float cos_theta_max = sqrt(max(0.0, 1.0 - sin_theta_max2));
-
-    float cos_theta = 1.0 - u.x * (1.0 - cos_theta_max);
-    float sin_theta = sqrt(max(0.0, 1.0 - cos_theta * cos_theta));
-    float phi = 2.0 * PI * u.y;
-    float3 local_dir = float3(cos(phi) * sin_theta, sin(phi) * sin_theta, cos_theta);
-
-    float3 up = abs(w.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
-    float3 tangent = normalize(cross(up, w));
-    float3 bitangent = cross(w, tangent);
-    float3 wi = normalize(local_dir.x * tangent + local_dir.y * bitangent + local_dir.z * w);
-
-    float3 oc = x - center;
-    float b = dot(wi, oc);
-    float c = dot(oc, oc) - radius * radius;
-    float h = b * b - c;
-    if (h < 0.0)
-        return result;
-
-    float t = -b - sqrt(h);
-    float3 y = x + t * wi;
-    float3 light_normal = normalize(y - center);
-    float cos_theta_l = dot(light_normal, -wi);
-    if (cos_theta_l <= 0.0)
-        return result;
-
-    result._pdf = 1.0 / (2.0 * PI * (1.0 - cos_theta_max));
-    result._wi = wi;
-    result._t = t;
-    result._normal = light_normal;
-    result._position = y;
-    result._pdf_area = result._pdf * cos_theta_l / max(t * t, 1e-6f);
-    float irradiance = PointLightDistanceAttenuation(light._position, light._range, x, light._radius_or_sun_angle);
-    float solid_angle = PointLightSolidAngle(light._position, light._radius_or_sun_angle, x);
-    result._radiance = light._color * irradiance / max(solid_angle, 1e-6);
-    return result;
+    return LtSamplePointLight(light, x, u);
 }
 
 LightSample SampleSpotLight(SampleLightData light, float3 x, float2 u)
 {
-    LightSample result = SamplePointLight(light, x, u);
-    if (result._pdf <= 0.0)
-        return result;
-
-    float attenuation = SpotLightAngleAttenuation(
-        light._position, light._direction, light._light_u.x, light._light_u.y, x);
-    if (attenuation <= 0.0)
-    {
-        result._radiance = 0.0.xxx;
-        return result;
-    }
-
-    result._radiance *= attenuation;
-    return result;
+    return LtSampleSpotLight(light, x, u);
 }
 
 //返回指向光源的入射方向wi，pdf为该方向的概率密度
 LightSample SampleLight(SampleLightData light, float3 x, float3 n, inout RandomCtx ctx)
 {
     float2 u = rand2(ctx);
-    LightSample result = (LightSample)0;
     if (light._type == LIGHT_TYPE_DIRECTIONAL)
-    {
-        float3 light_dir = normalize(light._direction);
-        float one_minus_cos_theta = u.x * DirectionalLightOneMinusCos(light);
-        float cos_theta = 1.0f - one_minus_cos_theta;
-        float sin_theta = sqrt(max(0.0f, one_minus_cos_theta * (2.0f - one_minus_cos_theta)));
-        float phi = 2.0 * PI * u.y;
-
-        float3 tangent;
-        float3 bitangent;
-        build_onb(light_dir, tangent, bitangent);
-
-        float3 wi = normalize(
-            cos(phi) * sin_theta * tangent +
-            sin(phi) * sin_theta * bitangent +
-            cos_theta * light_dir);
-
-        float sun_solid_angle = DirectionalLightSolidAngle(light);
-        result._pdf = 1.0f / sun_solid_angle;
-        result._wi = wi;
-        result._t = 1e6; // directional light 没有具体位置，设置一个很大的距离
-        result._radiance = light._color / sun_solid_angle;
-        return result;
-    }
-    else if (light._type == LIGHT_TYPE_RECT_AREA)
-    {
-        float3 light_u = light._light_u;
-        float3 light_v = light._light_v;
-        float3 light_normal = -normalize(cross(light_u, light_v));
-        u -= 0.5;
-        float3 y = light._position + u.x * light_u + u.y * light_v;
-        float3 wi = y - x;
-        float r2 = dot(wi, wi);
-        float r = sqrt(r2);
-        wi = normalize(wi);
-        float cos_theta_l = dot(light_normal, -wi);
-        float area = length(cross(light_u, light_v));
-        result._pdf_area = rcp(max(area, 1e-6f));
-        result._position = y;
-        result._normal = light_normal;
-        result._radiance = light._color * LightRangeAttenuation(r, light._range);
-        if (light._is_double_sided)
-            cos_theta_l = abs(cos_theta_l);
-        if (cos_theta_l <= 0)
-            return result;
-
-        result._pdf = PdfSolidAngleFromArea(result._pdf_area, r2, cos_theta_l);
-        result._wi = wi;
-        result._t = r;
-        return result;
-    }
-    else if (light._type == LIGHT_TYPE_SPOT)
-    {
-        return SampleSpotLight(light, x, u);
-    }
-    else if (light._type == LIGHT_TYPE_POINT)
-    {
-        return SamplePointLight(light, x, u);
-    }
-    return result;
+        return LtSampleDirectionalLight(light, u);
+    if (light._type == LIGHT_TYPE_RECT_AREA)
+        return LtSampleRectangleLight(light, x, u, true);
+    if (light._type == LIGHT_TYPE_SPOT)
+        return LtSampleSpotLight(light, x, u);
+    if (light._type == LIGHT_TYPE_POINT)
+        return LtSamplePointLight(light, x, u);
+    return (LightSample)0;
 }
 
 LightSample SampleLight(SampleLightData light, float3 x, float3 n, float2 u)
 {
-    LightSample result = (LightSample)0;
     if (light._type == LIGHT_TYPE_DIRECTIONAL)
-    {
-        float3 light_dir = normalize(light._direction);
-        float one_minus_cos_theta = u.x * DirectionalLightOneMinusCos(light);
-        float cos_theta = 1.0f - one_minus_cos_theta;
-        float sin_theta = sqrt(max(0.0f, one_minus_cos_theta * (2.0f - one_minus_cos_theta)));
-        float phi = 2.0 * PI * u.y;
-
-        float3 tangent;
-        float3 bitangent;
-        build_onb(light_dir, tangent, bitangent);
-
-        float3 wi = normalize(
-            cos(phi) * sin_theta * tangent +
-            sin(phi) * sin_theta * bitangent +
-            cos_theta * light_dir);
-
-        float sun_solid_angle = DirectionalLightSolidAngle(light);
-        result._pdf = 1.0f / sun_solid_angle;
-        result._wi = wi;
-        result._t = 1e6; // directional light 没有具体位置，设置一个很大的距离
-        result._radiance = light._color / sun_solid_angle;
-        return result;
-    }
-    else if (light._type == LIGHT_TYPE_RECT_AREA)
-    {
-        float3 light_u = light._light_u;
-        float3 light_v = light._light_v;
-        float3 light_normal = -normalize(cross(light_u, light_v));
-        u -= 0.5;
-        float3 y = light._position + u.x * light_u + u.y * light_v;
-        float3 wi = y - x;
-        float r2 = dot(wi, wi);
-        float r = sqrt(r2);
-        wi = normalize(wi);
-        float cos_theta_l = dot(light_normal, -wi);
-        float area = length(cross(light_u, light_v));
-        result._pdf_area = rcp(max(area, 1e-6f));
-        result._position = y;
-        result._normal = light_normal;
-        result._radiance = light._color;
-        if (light._is_double_sided)
-            cos_theta_l = abs(cos_theta_l);
-        if (cos_theta_l <= 0)
-            return result;
-
-        result._pdf = PdfSolidAngleFromArea(result._pdf_area, r2, cos_theta_l);
-        result._wi = wi;
-        result._t = r;
-        return result;
-    }
-    else if (light._type == LIGHT_TYPE_SPOT)
-    {
-        return SampleSpotLight(light, x, u);
-    }
-    else if (light._type == LIGHT_TYPE_POINT)
-    {
-        return SamplePointLight(light, x, u);
-    }
-    return result;
+        return LtSampleDirectionalLight(light, u);
+    if (light._type == LIGHT_TYPE_RECT_AREA)
+        return LtSampleRectangleLight(light, x, u, false);
+    if (light._type == LIGHT_TYPE_SPOT)
+        return LtSampleSpotLight(light, x, u);
+    if (light._type == LIGHT_TYPE_POINT)
+        return LtSamplePointLight(light, x, u);
+    return (LightSample)0;
 }
 
 #endif// __SAMPLING_HLSLI__

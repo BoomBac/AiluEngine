@@ -59,6 +59,1923 @@
         "max_channel_ulp": 1,
         "authorization": "user-2026-11-06"
       }
-    }
+    },
+    "render.cpu.prepare.1k":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_1k",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.1k",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 1000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_1k"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.4k":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_4k",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.4k",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_4k"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.16k":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_16k",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.16k",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_16k"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.64k":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_64k",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.64k",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 64000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_64k"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.4k.material16":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_4k_material16",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.4k.material16",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 16,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_4k_material16"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.4k.material128":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_4k_material128",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.4k.material128",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 128,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_4k_material128"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.16k.material16":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_16k_material16",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.16k.material16",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 16,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_16k_material16"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare.16k.material128":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_16k_material128",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare.16k.material128",
+          "kind": "prepare",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 128,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_16k_material128"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare_dirty.0":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_dirty_0",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare_dirty.0",
+          "kind": "prepare_dirty",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_dirty_0"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare_dirty.10":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_dirty_10",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare_dirty.10",
+          "kind": "prepare_dirty",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 10,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_dirty_10"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.prepare_dirty.100":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_prepare_dirty_100",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.prepare_dirty.100",
+          "kind": "prepare_dirty",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 0,
+          "expected_visible_primitive_count": 0,
+          "dirty_percent": 100,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_prepare_dirty_100"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.4k.1":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_4k_1",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.4k.1",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 1,
+          "expected_visible_primitive_count": 40,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_4k_1"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.4k.10":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_4k_10",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.4k.10",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 10,
+          "expected_visible_primitive_count": 400,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_4k_10"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.4k.50":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_4k_50",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.4k.50",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 50,
+          "expected_visible_primitive_count": 2000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_4k_50"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.4k.100":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_4k_100",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.4k.100",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 4000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_4k_100"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.16k.1":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_16k_1",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.16k.1",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 1,
+          "expected_visible_primitive_count": 160,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_16k_1"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.16k.10":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_16k_10",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.16k.10",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 10,
+          "expected_visible_primitive_count": 1600,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_16k_10"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.16k.50":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_16k_50",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.16k.50",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 50,
+          "expected_visible_primitive_count": 8000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_16k_50"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.16k.100":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_16k_100",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.16k.100",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 16000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_16k_100"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.64k.1":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_64k_1",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.64k.1",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 64000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 1,
+          "expected_visible_primitive_count": 640,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_64k_1"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.64k.10":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_64k_10",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.64k.10",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 64000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 10,
+          "expected_visible_primitive_count": 6400,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_64k_10"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.64k.50":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_64k_50",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.64k.50",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 64000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 50,
+          "expected_visible_primitive_count": 32000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_64k_50"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.culling.64k.100":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_culling_64k_100",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.culling.64k.100",
+          "kind": "culling",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 64000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 64000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_culling_64k_100"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.submission.1k.same":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_submission_1k_same",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.submission.1k.same",
+          "kind": "submission",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 1000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 1000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_submission_1k_same",
+          "submission_mode": "same"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.submission.4k.same":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_submission_4k_same",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.submission.4k.same",
+          "kind": "submission",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 4000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_submission_4k_same",
+          "submission_mode": "same"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.submission.4k.material16":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_submission_4k_material16",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.submission.4k.material16",
+          "kind": "submission",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 16,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 4000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_submission_4k_material16",
+          "submission_mode": "material16"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.submission.4k.geometry4":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_submission_4k_geometry4",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.submission.4k.geometry4",
+          "kind": "submission",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 1,
+          "geometry_class_count": 4,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 4000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_submission_4k_geometry4",
+          "submission_mode": "geometry4"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.submission.4k.mixed":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_submission_4k_mixed",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.submission.4k.mixed",
+          "kind": "submission",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 4000,
+          "material_count": 16,
+          "geometry_class_count": 4,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 4000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_submission_4k_mixed",
+          "submission_mode": "mixed"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.submission.8k.same":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_submission_8k_same",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.submission.8k.same",
+          "kind": "submission",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 8000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 8000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_submission_8k_same",
+          "submission_mode": "same"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.multiview.1":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_multiview_1",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.multiview.1",
+          "kind": "multiview",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 16000,
+          "dirty_percent": 0,
+          "view_count": 1,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_multiview_1"
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      },
+    "render.cpu.multiview.2":     {
+        "version": 1,
+        "host": "Editor",
+        "scene": "CpuRender_multiview_2",
+        "window_width": 1280,
+        "window_height": 720,
+        "camera": "fixed_manifest_pose",
+        "window_mode": "foreground_window",
+        "vsync": false,
+        "frame_limit": null,
+        "worker_mode": "serialized_main",
+        "render_cpu": {
+          "case_id": "render.cpu.multiview.2",
+          "kind": "multiview",
+          "version": 1,
+          "seed": 17,
+          "primitive_count": 16000,
+          "material_count": 1,
+          "geometry_class_count": 1,
+          "visible_percent": 100,
+          "expected_visible_primitive_count": 16000,
+          "dirty_percent": 0,
+          "view_count": 2,
+          "camera_pose": {
+            "position": [
+              0.0,
+              3.0,
+              -10.0
+            ],
+            "forward": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "fov_y": 60.0,
+            "near": 0.1,
+            "far": 100.0
+          },
+          "view_camera_poses": [
+            {
+              "position": [
+                0,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            },
+            {
+              "position": [
+                9.5,
+                3,
+                -10
+              ],
+              "forward": [
+                0,
+                0,
+                1
+              ],
+              "fov_y": 60,
+              "near": 0.1,
+              "far": 100
+            }
+          ],
+          "render_width": 704,
+          "render_height": 384,
+          "scene_name": "CpuRender_multiview_2",
+          "expected_visible_primitive_count_total": 24000,
+          "expected_visible_primitive_counts": [
+            16000,
+            8000
+          ]
+        },
+        "workload_note": "Real Renderer CPU workload; DX12/GPU remains active, GPU time is excluded from CPU conclusions."
+      }
   }
 }

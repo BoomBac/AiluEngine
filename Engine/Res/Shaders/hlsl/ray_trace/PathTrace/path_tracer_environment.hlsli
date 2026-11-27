@@ -4,6 +4,7 @@
 #include "../rt_common.hlsli"
 #include "../sampling.hlsli"
 #include "../../sampler.hlsli"
+#include "../../light_transport/environment_sampling.hlsli"
 #define PATH_TRACER_ENVIRONMENT_BINDINGS
 #include "path_tracer_bindings.hlsli"
 
@@ -17,62 +18,9 @@ struct EnvironmentSample
     float _pdf;
 };
 
-float3 CubeFaceDirection(uint face, float2 uv)
-{
-    float3 direction;
-    if (face == 0u) direction = float3(1.0f, -uv.y, -uv.x);
-    else if (face == 1u) direction = float3(-1.0f, -uv.y, uv.x);
-    else if (face == 2u) direction = float3(uv.x, 1.0f, uv.y);
-    else if (face == 3u) direction = float3(uv.x, -1.0f, -uv.y);
-    else if (face == 4u) direction = float3(uv.x, -uv.y, 1.0f);
-    else direction = float3(-uv.x, -uv.y, -1.0f);
-    return normalize(direction);
-}
-
-void DirectionToCubeFace(float3 direction, out uint face, out float2 uv)
-{
-    float3 absolute_direction = abs(direction);
-    if (absolute_direction.x >= absolute_direction.y && absolute_direction.x >= absolute_direction.z)
-    {
-        if (direction.x >= 0.0f) { face = 0u; uv = float2(-direction.z, -direction.y) / absolute_direction.x; }
-        else { face = 1u; uv = float2(direction.z, -direction.y) / absolute_direction.x; }
-    }
-    else if (absolute_direction.y >= absolute_direction.z)
-    {
-        if (direction.y >= 0.0f) { face = 2u; uv = float2(direction.x, direction.z) / absolute_direction.y; }
-        else { face = 3u; uv = float2(direction.x, -direction.z) / absolute_direction.y; }
-    }
-    else
-    {
-        if (direction.z >= 0.0f) { face = 4u; uv = float2(direction.x, -direction.y) / absolute_direction.z; }
-        else { face = 5u; uv = float2(-direction.x, -direction.y) / absolute_direction.z; }
-    }
-}
-
-float CubeAreaElement(float x, float y)
-{
-    return atan2(x * y, sqrt(x * x + y * y + 1.0f));
-}
-
 float CubeTexelSolidAngle(uint2 pixel, uint resolution)
 {
-    float2 lower = (float2(pixel) / resolution) * 2.0f - 1.0f;
-    float2 upper = (float2(pixel + 1u) / resolution) * 2.0f - 1.0f;
-    return CubeAreaElement(upper.x, upper.y) - CubeAreaElement(lower.x, upper.y) -
-           CubeAreaElement(upper.x, lower.y) + CubeAreaElement(lower.x, lower.y);
-}
-
-float EnvironmentTexelJacobian(float2 uv)
-{
-    // uv is in [-1, 1], matching uv_cell_area = 4 / resolution^2.
-    float inverse_length = rsqrt(1.0f + dot(uv, uv));
-    return inverse_length * inverse_length * inverse_length;
-}
-
-float EnvironmentCellPdf(float cell_probability, uint resolution, float2 uv)
-{
-    float uv_cell_area = 4.0f / ((float)resolution * resolution);
-    return cell_probability / max(uv_cell_area * EnvironmentTexelJacobian(uv), 1e-12f);
+    return CubeTexelSolidAngle(pixel.x, pixel.y, resolution);
 }
 
 float3 InverseRotatePathEnvironmentDirection(float3 direction)
@@ -82,11 +30,7 @@ float3 InverseRotatePathEnvironmentDirection(float3 direction)
 #else
     const float rotation = g_EnvironmentRotation;
 #endif
-    float sine = sin(rotation);
-    float cosine = cos(rotation);
-    return float3(cosine * direction.x + sine * direction.z,
-                  direction.y,
-                  -sine * direction.x + cosine * direction.z);
+    return InverseRotateEnvironmentDirection(direction, rotation);
 }
 
 uint2 EnvironmentDistributionTexel(uint index, uint resolution, uint width)
@@ -138,46 +82,23 @@ EnvironmentSample SampleEnvironment(inout RandomCtx random_ctx)
 
     uint count = 6u * resolution * resolution;
     float target = rand(random_ctx);
-    uint lower = 0u;
-    uint upper = count - 1u;
-    // BuildEnvironmentCDF sets the final entry to one. Keep CDF(lower-1) and CDF(upper).
-    float lower_cdf = 0.0f;
-    float upper_cdf = 1.0f;
+    EnvironmentCdfSearch search = BeginEnvironmentCdfSearch(count);
     [loop]
-    while (lower < upper)
+    while (search._lower < search._upper)
     {
-        uint middle = lower + (upper - lower) / 2u;
+        uint middle = EnvironmentCdfSearchMiddle(search);
         float cdf = _EnvironmentDistribution.Load(int3(EnvironmentDistributionTexel(middle, resolution, width), 0)).x;
-        if (cdf < target)
-        {
-            lower = middle + 1u;
-            lower_cdf = cdf;
-        }
-        else
-        {
-            upper = middle;
-            upper_cdf = cdf;
-        }
+        AdvanceEnvironmentCdfSearch(search, middle, cdf, target);
     }
 
-    uint index = lower;
+    uint index = search._lower;
     uint2 pixel = uint2(index % resolution, (index / resolution) % resolution);
     uint face = index / (resolution * resolution);
-    float2 face_uv = ((float2(pixel) + rand2(random_ctx)) / resolution) * 2.0f - 1.0f;
+    float2 face_uv = EnvironmentFaceUv(pixel.x, pixel.y, resolution, rand2(random_ctx));
     sample._direction = InverseRotatePathEnvironmentDirection(CubeFaceDirection(face, face_uv));
-    sample._pdf = EnvironmentCellPdf(max(upper_cdf - lower_cdf, 0.0f), resolution, face_uv);
+    sample._pdf = EnvironmentCellPdf(max(search._upper_cdf - search._lower_cdf, 0.0f), resolution, face_uv);
     sample._radiance = EvaluateEnvironmentRadiance(sample._direction);
     return sample;
-}
-
-float3 DecodeDistributionRadiance(float3 radiance)
-{
-    return max(radiance, 0.0.xxx);
-}
-
-float EnvironmentLuminance(float3 color)
-{
-    return dot(color, float3(0.2126f, 0.7152f, 0.0722f));
 }
 
 float EnvironmentDistributionWeight(uint index, uint resolution)
@@ -185,7 +106,7 @@ float EnvironmentDistributionWeight(uint index, uint resolution)
     uint face = index / (resolution * resolution);
     uint local_index = index % (resolution * resolution);
     uint2 pixel = uint2(local_index % resolution, local_index / resolution);
-    float2 uv = ((float2(pixel) + 0.5f) / resolution) * 2.0f - 1.0f;
+    float2 uv = EnvironmentFaceUv(pixel.x, pixel.y, resolution, float2(0.5f, 0.5f));
     float3 radiance = DecodeDistributionRadiance(
         _EnvironmentSky.SampleLevel(g_LinearClampSampler, CubeFaceDirection(face, uv), 0.0f).rgb);
     return EnvironmentLuminance(radiance) * CubeTexelSolidAngle(pixel, resolution);
@@ -226,7 +147,7 @@ void BuildEnvironmentCDF(uint3 dispatch_thread_id : SV_DispatchThreadID)
         uint2 texel = EnvironmentDistributionTexel(weight_index, resolution, width);
         total_weight += _EnvironmentDistributionOutput[texel].y;
     }
-    const bool use_solid_angle_fallback = total_weight <= 1e-12f;
+    const bool use_solid_angle_fallback = EnvironmentUsesSolidAngleFallback(total_weight);
     if (use_solid_angle_fallback)
         total_weight = 4.0f * PI;
     float cumulative = 0.0f;
@@ -239,7 +160,7 @@ void BuildEnvironmentCDF(uint3 dispatch_thread_id : SV_DispatchThreadID)
         // Normalize the accumulated weights once. Summing normalized increments can overshoot 1
         // under high dynamic range and make the forced final CDF entry decrease.
         cumulative += weight;
-        distribution.x = min(cumulative / total_weight, 1.0f);
+        distribution.x = EnvironmentCdfValue(cumulative, total_weight);
         _EnvironmentDistributionOutput[output_pixel] = distribution;
     }
     _EnvironmentDistributionOutput[uint2(width - 1u, height - 1u)].x = 1.0f;
@@ -253,11 +174,7 @@ float3 RotatePathEnvironmentDirection(float3 direction)
 #else
     const float rotation = g_EnvironmentRotation;
 #endif
-    float sine = sin(rotation);
-    float cosine = cos(rotation);
-    return float3(cosine * direction.x - sine * direction.z,
-                  direction.y,
-                  sine * direction.x + cosine * direction.z);
+    return RotateEnvironmentDirection(direction, rotation);
 }
 
 float GetPathEnvironmentIntensity()

@@ -86,6 +86,30 @@ Per-command recording statistics also retain parallel batch wall-time/queue-dela
 
 当前内部名为 `LockFreeJobQueue` 的队列实现实际上仍使用 mutex；不要根据类型名假设它是 lock-free。
 
+### Light Transport jobs
+
+`Render/LightTransport/CpuTransportJobs.h` is an explicit adapter over a borrowed `JobSystem`; callers do not create a hidden global pool.
+Synchronous path-radiance and receiver-irradiance helpers use bounded waves of sample chunks (default 256 samples, at most 2×worker-count
+in flight, capped at 128). Every submitted handle is waited and `Get()` is observed before the wrapper returns, so its borrowed immutable
+scene access and input references remain alive through callable-capture release. Partial results are reduced in stable chunk order.
+
+Surfel reference fill uses a different lifetime because the owner returns immediately. The owner thread validates/copies point data, settings,
+and the immutable `CpuTraceScene`; CPU scene access owns its copied emitter/environment tables and borrows only that shared scene snapshot.
+The async job stores no Feature, ECS Scene, Editor widget or render pointer. Its continuation lanes process at most 256 samples for one Surfel
+per queued job and resubmit the next bounded leaf; no job waits for a group or runs a whole bake on one worker. This bounds work stealing too:
+`JobSystem::Wait` may help by running one of these leaves, but cannot be captured by one unbounded bake job.
+
+Each leaf writes a distinct result slot. When the active lanes drain, finalization aggregates points and chunks in fixed order and marks the
+polling handle ready. Progress callbacks are serialized and report a monotonic completed-sample count; completion/progress callbacks run on
+workers and may only touch thread-safe sinks or enqueue owner-thread work. They must not call UI or mutate the feature.
+The Feature's main-thread dispatcher callback polls the request and checks its generation/request ID, point revision/geometry, weak scene
+lifetime/edit revision before applying the whole candidate transactionally; the worker validates the immutable snapshot revision. Stale, failed and cancelled requests do not
+publish partial values. Reset/replacement requests cancellation without waiting; current leaves finish and do not schedule more work.
+
+Runtime teardown drains JobSystem jobs before destroying the pool; Feature/Scene owners may retire earlier because jobs own their inputs.
+A standalone host must keep the borrowed JobSystem alive
+until all submitted Surfel handles are ready and released. This path does not join from the main thread just to post completion.
+
 ### JobSystem usage principles
 
 适合：

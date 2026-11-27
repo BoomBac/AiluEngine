@@ -15,8 +15,8 @@ namespace
 
     struct CheckState
     {
-        UInt _checks = 0u;
-        UInt _failures = 0u;
+        uint _checks = 0u;
+        uint _failures = 0u;
     };
 
     void Check(CheckState &state, bool condition, const std::string &message)
@@ -28,7 +28,7 @@ namespace
         std::cerr << "FAIL: " << message << '\n';
     }
 
-    bool IsFinite(Vec3 value)
+    bool IsFinite(float3 value)
     {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
@@ -38,13 +38,13 @@ namespace
         return std::isfinite(lhs) && std::abs(lhs - rhs) <= tolerance;
     }
 
-    SurfelReferencePoint MakePoint(UInt stable_id, Vec3 position, Vec3 normal = Vec3(0.0f, 0.0f, 1.0f))
+    SurfelReferencePoint MakePoint(uint stable_id, float3 position, float3 normal = float3(0.0f, 0.0f, 1.0f))
     {
         SurfelReferencePoint point;
         point._stable_id = stable_id;
         point._position = position;
         point._normal = normal;
-        point._irradiance = Vec3(9.0f, 8.0f, 7.0f);
+        point._irradiance = float3(9.0f, 8.0f, 7.0f);
         point._sample_count = 123u;
         return point;
     }
@@ -65,12 +65,12 @@ namespace
     void TestManualAndGradient(CheckState &checks)
     {
         std::vector<SurfelReferencePoint> points{
-            MakePoint(101u, Vec3(0.0f, 0.0f, 0.0f)), MakePoint(203u, Vec3(2.0f, 1.0f, -1.0f)),
-            MakePoint(307u, Vec3(4.0f, -2.0f, 3.0f))};
+            MakePoint(101u, float3(0.0f, 0.0f, 0.0f)), MakePoint(203u, float3(2.0f, 1.0f, -1.0f)),
+            MakePoint(307u, float3(4.0f, -2.0f, 3.0f))};
         const auto original = points;
         SurfelReferenceSettings settings;
         settings._mode = ESurfelReferenceMode::kManualConstant;
-        settings._manual_irradiance = Vec3(1.25f, 2.5f, 4.0f);
+        settings._manual_irradiance = float3(1.25f, 2.5f, 4.0f);
         const auto manual = FillSurfelReference(points, nullptr, 71u, 19u, settings);
         Check(checks, manual._success && manual._points.size() == points.size(), "manual constant mode fills the complete point set");
         Check(checks, SameGeometryAndIds(points, manual._points) && manual._input_point_hash == manual._output_point_hash,
@@ -93,24 +93,24 @@ namespace
 
         settings = {};
         settings._mode = ESurfelReferenceMode::kAnalyticGradient;
-        settings._gradient_axis = Vec3(1.0f, 0.0f, 0.0f);
-        settings._gradient_scale = Vec3(0.5f, 0.25f, 0.125f);
-        settings._gradient_offset = Vec3(2.0f, 1.0f, 0.5f);
+        settings._gradient_axis = float3(1.0f, 0.0f, 0.0f);
+        settings._gradient_scale = float3(0.5f, 0.25f, 0.125f);
+        settings._gradient_offset = float3(2.0f, 1.0f, 0.5f);
         const auto gradient = FillSurfelReference(points, nullptr, 72u, 20u, settings);
         Check(checks, gradient._success && SameGeometryAndIds(points, gradient._points), "analytic gradient fills the same fixed point set");
         bool exact_gradient = gradient._success;
         for (size_t index = 0u; index < points.size() && exact_gradient; ++index)
         {
             const float x = points[index]._position.x;
-            const Vec3 expected = settings._gradient_offset + settings._gradient_scale * x;
+            const float3 expected = settings._gradient_offset + settings._gradient_scale * x;
             exact_gradient = gradient._points[index]._irradiance == expected && gradient._points[index]._sample_count == 0u;
         }
         Check(checks, exact_gradient, "analytic gradient exports the exact axis/scale/offset values with sample_count zero");
 
-        auto overflow_point = MakePoint(409u, Vec3(2.0f, 0.0f, 0.0f));
+        auto overflow_point = MakePoint(409u, float3(2.0f, 0.0f, 0.0f));
         const std::array<SurfelReferencePoint, 1> overflow_points{overflow_point};
         auto overflow_settings = settings;
-        overflow_settings._gradient_scale = Vec3(std::numeric_limits<float>::max(), 0.0f, 0.0f);
+        overflow_settings._gradient_scale = float3(std::numeric_limits<float>::max(), 0.0f, 0.0f);
         const auto overflow = FillSurfelReference(overflow_points, nullptr, 73u, 21u, overflow_settings);
         Check(checks, !overflow._success && overflow._points.empty() && overflow._non_finite_count > 0u,
               "finite gradient coefficients whose raw multiply overflows are rejected without clamping the infinity");
@@ -134,34 +134,34 @@ namespace
     CpuTraceScene BuildColorBleedScene()
     {
         constexpr float kExtent = 10000.0f;
-        const Vec3 p0(1.0f, -kExtent, -kExtent);
-        const Vec3 p1(1.0f, kExtent, -kExtent);
-        const Vec3 p2(1.0f, kExtent, kExtent);
-        const Vec3 p3(1.0f, -kExtent, kExtent);
+        const float3 p0(1.0f, -kExtent, -kExtent);
+        const float3 p1(1.0f, kExtent, -kExtent);
+        const float3 p2(1.0f, kExtent, kExtent);
+        const float3 p3(1.0f, -kExtent, kExtent);
         std::vector<CpuTraceTriangle> triangles(2u);
-        const std::array<std::array<Vec3, 3>, 2> positions{{{{p0, p2, p1}}, {{p0, p3, p2}}}};
-        for (UInt triangle_index = 0u; triangle_index < 2u; ++triangle_index)
+        const std::array<std::array<float3, 3>, 2> positions{{{{p0, p2, p1}}, {{p0, p3, p2}}}};
+        for (uint triangle_index = 0u; triangle_index < 2u; ++triangle_index)
         {
             auto &triangle = triangles[triangle_index];
-            for (UInt corner = 0u; corner < 3u; ++corner)
+            for (uint corner = 0u; corner < 3u; ++corner)
             {
                 triangle._positions[corner] = positions[triangle_index][corner];
-                triangle._normals[corner] = Vec3(-1.0f, 0.0f, 0.0f);
+                triangle._normals[corner] = float3(-1.0f, 0.0f, 0.0f);
             }
             triangle._primitive_index = 1u;
             triangle._triangle_index = triangle_index;
             triangle._material_index = 0u;
         }
         CpuTraceMaterial material;
-        material._albedo = Vec3(0.8f, 0.2f, 0.1f);
+        material._albedo = float3(0.8f, 0.2f, 0.1f);
         material._roughness = 0.6f;
         CpuTraceLight light;
         light._id = 7u;
         light._type = CpuTraceLightType::kRectangle;
-        light._position = Vec3(-1.0f, 0.0f, 0.0f);
-        light._shape_u = Vec3(0.0f, 0.0f, 4.0f);
-        light._shape_v = Vec3(0.0f, 4.0f, 0.0f);
-        light._radiance = Vec3(1.0f, 1.0f, 1.0f);
+        light._position = float3(-1.0f, 0.0f, 0.0f);
+        light._shape_u = float3(0.0f, 0.0f, 4.0f);
+        light._shape_v = float3(0.0f, 4.0f, 0.0f);
+        light._radiance = float3(1.0f, 1.0f, 1.0f);
         Ailu::String error;
         CpuTraceScene scene;
         if (!scene.Build({triangles, std::span<const CpuTraceMaterial>(&material, 1u),
@@ -173,7 +173,7 @@ namespace
     void TestCpuReferenceAndEightSeeds(CheckState &checks)
     {
         const CpuTraceScene scene = BuildColorBleedScene();
-        const std::vector<SurfelReferencePoint> points{MakePoint(811u, Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f))};
+        const std::vector<SurfelReferencePoint> points{MakePoint(811u, float3(0.0f, 0.0f, 0.0f), float3(1.0f, 0.0f, 0.0f))};
         SurfelReferenceSettings settings;
         settings._mode = ESurfelReferenceMode::kCpuReference;
         settings._profile = ECpuIrradianceProfile::kLambertReference;
@@ -211,9 +211,9 @@ namespace
         Check(checks, !stale._success && stale._points.empty() && !stale._error.empty(),
               "CPU reference rejects a stale scene revision without returning candidate data");
 
-        constexpr std::array<UInt, 8> kSeeds{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u};
+        constexpr std::array<uint, 8> kSeeds{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u};
         bool positive_color_bleed = true;
-        for (UInt seed : kSeeds)
+        for (uint seed : kSeeds)
         {
             settings._seed = seed;
             settings._samples_per_surfel = 512u;
@@ -223,7 +223,7 @@ namespace
                 positive_color_bleed = false;
                 continue;
             }
-            const Vec3 value = sample._points[0]._irradiance;
+            const float3 value = sample._points[0]._irradiance;
             positive_color_bleed = positive_color_bleed && value.x > 0.0f && value.y > 0.0f && value.z > 0.0f &&
                                    Near(value.x, value.y * 4.0f, 1e-4f) && Near(value.x, value.z * 8.0f, 1e-4f) &&
                                    sample._non_finite_count == 0u && sample._error_count == 0u;
@@ -242,8 +242,8 @@ namespace
     {
         std::vector<SurfelReferencePoint> points;
         points.reserve(kMaxSurfelReferencePoints + 1u);
-        for (UInt index = 0u; index < kMaxSurfelReferencePoints + 1u; ++index)
-            points.push_back(MakePoint(index + 1u, Vec3(static_cast<float>(index), 0.0f, 0.0f)));
+        for (uint index = 0u; index < kMaxSurfelReferencePoints + 1u; ++index)
+            points.push_back(MakePoint(index + 1u, float3(static_cast<float>(index), 0.0f, 0.0f)));
         SurfelReferenceSettings settings;
         settings._mode = ESurfelReferenceMode::kManualConstant;
         const auto at_capacity = FillSurfelReference(std::span<const SurfelReferencePoint>(points.data(), kMaxSurfelReferencePoints),
@@ -270,11 +270,11 @@ namespace
         invalid._mode = static_cast<ESurfelReferenceMode>(77u);
         fail_atomic(invalid, "unsupported reference mode fails atomically");
         invalid = settings;
-        invalid._manual_irradiance = Vec3(-1.0f, 0.0f, 1.0f);
+        invalid._manual_irradiance = float3(-1.0f, 0.0f, 1.0f);
         fail_atomic(invalid, "negative manual irradiance is rejected");
         invalid = settings;
         invalid._mode = ESurfelReferenceMode::kCpuReference;
-        invalid._samples_per_surfel = static_cast<UInt>(kMaxSurfelReferenceTotalSamples + 1u);
+        invalid._samples_per_surfel = static_cast<uint>(kMaxSurfelReferenceTotalSamples + 1u);
         invalid._max_total_samples = kMaxSurfelReferenceTotalSamples + 1u;
         fail_atomic(invalid, "sample count above the hard total-work ceiling fails before tracing");
         invalid = settings;

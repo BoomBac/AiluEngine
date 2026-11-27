@@ -9,7 +9,7 @@
             "_title": "null",
             "_window_id": 0,
             "_tab_id": "0",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 40.0],
             "_size": [1352.0, 792.0],
@@ -25,7 +25,7 @@
             "_title": "null",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 74.0],
             "_size": [1352.0, 758.0],
@@ -41,7 +41,7 @@
             "_title": "null",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 74.0],
             "_size": [1023.1561889648438, 758.0],
@@ -57,7 +57,7 @@
             "_title": "null",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 74.0],
             "_size": [1023.1561889648438, 481.9364013671875],
@@ -73,7 +73,7 @@
             "_title": "null",
             "_window_id": 0,
             "_tab_id": "0",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 74.0],
             "_size": [211.89564514160156, 481.9364013671875],
@@ -81,7 +81,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::WorldOutline",
-            "_id": 2110,
+            "_id": 2114,
             "_parent_id": 101,
             "_type": 2,
             "_is_vertical_split": true,
@@ -89,7 +89,7 @@
             "_title": "WorldOutline",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 74.0],
             "_size": [211.89564514160156, 481.9364013671875],
@@ -97,7 +97,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::PlaceActor",
-            "_id": 2111,
+            "_id": 2115,
             "_parent_id": 101,
             "_type": 2,
             "_is_vertical_split": true,
@@ -105,7 +105,7 @@
             "_title": "Place Actor",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 74.0],
             "_size": [211.89564514160156, 481.9364013671875],
@@ -121,7 +121,7 @@
             "_title": "null",
             "_window_id": 0,
             "_tab_id": "0",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [255.89564514160156, 74.0],
             "_size": [811.2605590820313, 481.9364013671875],
@@ -129,7 +129,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::SceneView",
-            "_id": 2112,
+            "_id": 2116,
             "_parent_id": 5,
             "_type": 2,
             "_is_vertical_split": true,
@@ -137,7 +137,7 @@
             "_title": "SceneView",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [255.89564514160156, 74.0],
             "_size": [811.2605590820313, 481.9364013671875],
@@ -145,7 +145,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::GameView",
-            "_id": 2113,
+            "_id": 2117,
             "_parent_id": 5,
             "_type": 2,
             "_is_vertical_split": true,
@@ -153,7 +153,7 @@
             "_title": "GameView",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [255.89564514160156, 74.0],
             "_size": [811.2605590820313, 481.9364013671875],
@@ -169,7 +169,7 @@
             "_title": "AssetBrowser",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [44.0, 555.9364013671875],
             "_size": [1023.1561889648438, 276.0635986328125],
@@ -185,7 +185,7 @@
             "_title": "ObjectDetail",
             "_window_id": 0,
             "_tab_id": "",
-            "_window_position": [320.0, 208.0],
+            "_window_position": [317.0, 133.0],
             "_window_size": [1396.0, 856.0],
             "_position": [1067.15625, 74.0],
             "_size": [328.84381103515625, 758.0],
@@ -196,7 +196,7 @@
             "_dock_id": "Ailu::Editor::WorldOutline",
             "_position": [44.0, 74.0],
             "_size": [211.89564514160156, 481.9364013671875],
-            "_native_window_position": [320.0, 208.0],
+            "_native_window_position": [317.0, 133.0],
             "_native_window_size": [1396.0, 856.0],
             "_is_external_window": false
         }, {
@@ -210,35 +210,35 @@
             "_dock_id": "Ailu::Editor::SceneView",
             "_position": [255.89564514160156, 74.0],
             "_size": [811.2605590820313, 481.9364013671875],
-            "_native_window_position": [320.0, 208.0],
+            "_native_window_position": [317.0, 133.0],
             "_native_window_size": [1396.0, 856.0],
             "_is_external_window": false
         }, {
             "_dock_id": "Ailu::Editor::GameView",
             "_position": [255.89564514160156, 74.0],
             "_size": [811.2605590820313, 481.9364013671875],
-            "_native_window_position": [320.0, 208.0],
+            "_native_window_position": [317.0, 133.0],
             "_native_window_size": [1396.0, 856.0],
             "_is_external_window": false
         }, {
             "_dock_id": "Ailu::Editor::AssetBrowser",
             "_position": [44.0, 555.9364013671875],
             "_size": [1023.1561889648438, 276.0635986328125],
-            "_native_window_position": [320.0, 208.0],
+            "_native_window_position": [317.0, 133.0],
             "_native_window_size": [1396.0, 856.0],
             "_is_external_window": false
         }, {
             "_dock_id": "Ailu::Editor::ObjectDetail",
             "_position": [1067.15625, 74.0],
             "_size": [328.84381103515625, 758.0],
-            "_native_window_position": [320.0, 208.0],
+            "_native_window_position": [317.0, 133.0],
             "_native_window_size": [1396.0, 856.0],
             "_is_external_window": false
         }, {
             "_dock_id": "Ailu::Editor::PlaceActor",
             "_position": [44.0, 74.0],
             "_size": [211.89564514160156, 481.9364013671875],
-            "_native_window_position": [320.0, 208.0],
+            "_native_window_position": [317.0, 133.0],
             "_native_window_size": [1396.0, 856.0],
             "_is_external_window": false
         }, {

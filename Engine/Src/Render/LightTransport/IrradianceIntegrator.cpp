@@ -9,7 +9,7 @@ namespace Ailu::Render::LightTransport
 {
     namespace
     {
-        bool IsFinite(Vec3 value)
+        bool IsFinite(float3 value)
         {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
         }
@@ -17,7 +17,7 @@ namespace Ailu::Render::LightTransport
         IrradiancePathHit AdaptHit(const CpuTransportPathHit &hit)
         {
             IrradiancePathHit result{};
-            result._kind = static_cast<UInt>(hit._type);
+            result._kind = static_cast<uint>(hit._type);
             result._surface._position = hit._surface._world_position;
             result._surface._geometric_normal = hit._surface._geometric_normal;
             result._surface._shading_normal = hit._surface._shading_normal;
@@ -27,9 +27,11 @@ namespace Ailu::Render::LightTransport
             result._surface._triangle_index = hit._surface._triangle_index;
             result._surface._source_triangle_index = hit._trace_hit._source_triangle_index;
             result._surface._barycentrics = hit._trace_hit._barycentrics;
+            result._surface._uv = hit._surface._uv;
             result._surface._front_face = hit._surface._front_face;
             result._light_index = hit._light_index;
             result._distance = hit._t;
+            result._light_pdf = hit._light_pdf;
             result._radiance = hit._radiance;
             result._primitive_index = hit._trace_hit._primitive_index;
             result._submesh_index = hit._trace_hit._submesh_index;
@@ -40,7 +42,7 @@ namespace Ailu::Render::LightTransport
             return result;
         }
 
-        IrradiancePathHit TraceIrradianceClosest(const CpuTransportSceneAccess &access, Vec3 origin, Vec3 direction,
+        IrradiancePathHit TraceIrradianceClosest(const CpuTransportSceneAccess &access, float3 origin, float3 direction,
                                                  float maximum_distance)
         {
             CpuTraceRay ray;
@@ -51,7 +53,7 @@ namespace Ailu::Render::LightTransport
             return AdaptHit(TraceClosest(access, ray));
         }
 
-        bool TraceIrradianceAny(const CpuTransportSceneAccess &access, Vec3 origin, Vec3 direction, float maximum_distance)
+        bool TraceIrradianceAny(const CpuTransportSceneAccess &access, float3 origin, float3 direction, float maximum_distance)
         {
             return IsOccluded(access, origin, direction, maximum_distance);
         }
@@ -61,23 +63,24 @@ namespace Ailu::Render::LightTransport
             return hit._surface;
         }
 
-        IrradianceMaterial LoadIrradianceMaterial(const CpuTransportSceneAccess &access, UInt material_index)
+        IrradianceMaterial LoadIrradianceMaterial(const CpuTransportSceneAccess &access, const IrradianceSurface &surface)
         {
+            const uint material_index = surface._material_index;
             IrradianceMaterial result{};
             result._supported = false;
             if (access._scene == nullptr || material_index >= access._scene->Materials().size())
                 return result;
-            const CpuTraceMaterial &material = access._scene->Materials()[material_index];
+            const Material material = access._scene->EvaluateMaterial(material_index, surface._uv, access._material_mip_bias);
             result._albedo = material._albedo;
             result._emission = material._emission;
             result._roughness = material._roughness;
             result._metallic = material._metallic;
-            result._supported = material._is_opaque && !material._has_textures && !material._has_transmission;
+            result._supported = !material._is_glass;
             return result;
         }
 
-        IrradianceLightSample SampleIrradianceLight(const CpuTransportSceneAccess &access, Vec3 position, Vec3,
-                                                   float selection_u, Vec2 shape_u)
+        IrradianceLightSample SampleIrradianceLight(const CpuTransportSceneAccess &access, float3 position, float3,
+                                                   float selection_u, float2 shape_u)
         {
             const CpuTransportLightSample sample = SampleLight(access, position, selection_u, shape_u);
             IrradianceLightSample result{};
@@ -91,15 +94,22 @@ namespace Ailu::Render::LightTransport
             result._is_delta = sample._is_delta;
             result._valid = sample._valid;
             result._position = sample._position;
+            if (access._light_profile != CpuTransportLightProfile::kReferenceUniform)
+            {
+                result._shadow_fraction = 0.98f;
+                if (sample._light_index < access._emitters.size() && access._emitters[sample._light_index]._light._type == 0u)
+                    result._additional_nee_pdf = sample._conditional_pdf;
+            }
             return result;
         }
 
-        float PdfIrradianceLightHit(const CpuTransportSceneAccess &access, Vec3 position, const IrradiancePathHit &hit)
+        float PdfIrradianceLightHit(const CpuTransportSceneAccess &access, float3 position, const IrradiancePathHit &hit)
         {
             CpuTransportPathHit adapted{};
             adapted._type = static_cast<CpuTransportHitType>(hit._kind);
             adapted._light_index = hit._light_index;
             adapted._t = hit._distance;
+            adapted._light_pdf = hit._light_pdf;
             adapted._radiance = hit._radiance;
             adapted._surface._world_position = hit._surface._position;
             adapted._surface._geometric_normal = hit._surface._geometric_normal;
@@ -108,7 +118,7 @@ namespace Ailu::Render::LightTransport
             return PdfLightForHit(access, position, adapted);
         }
 
-        IrradianceEnvironmentSample SampleIrradianceEnvironment(const CpuTransportSceneAccess &access, Vec2 u)
+        IrradianceEnvironmentSample SampleIrradianceEnvironment(const CpuTransportSceneAccess &access, float2 u)
         {
             const CpuTransportEnvironmentSample sample = SampleEnvironment(access, u);
             IrradianceEnvironmentSample result{};
@@ -119,12 +129,22 @@ namespace Ailu::Render::LightTransport
             return result;
         }
 
-        Vec3 EvaluateIrradianceEnvironment(const CpuTransportSceneAccess &access, Vec3 direction)
+        IrradianceEnvironmentSample SampleIrradianceEnvironment(const CpuTransportSceneAccess &access, RandomState &random_state)
+        {
+            const auto sample = SampleEnvironment(access, random_state);
+            return {sample._direction, sample._radiance, sample._pdf, sample._valid};
+        }
+
+        float3 EvaluateIrradianceDirectionalDirect(const CpuTransportSceneAccess &access, const IrradianceSurface &surface,
+                                                const IrradianceMaterial &material, float3 normal, float3 outgoing, uint profile,
+                                                float maximum_distance, float ray_offset, RandomState &random_state);
+
+        float3 EvaluateIrradianceEnvironment(const CpuTransportSceneAccess &access, float3 direction)
         {
             return EvaluateEnvironment(access, direction);
         }
 
-        float PdfIrradianceEnvironment(const CpuTransportSceneAccess &access, Vec3 direction)
+        float PdfIrradianceEnvironment(const CpuTransportSceneAccess &access, float3 direction)
         {
             return PdfEnvironment(access, direction);
         }
@@ -138,11 +158,14 @@ namespace Ailu::Render::LightTransport
 #define LT_IRRADIANCE_TRACE_ANY(context, origin, direction, maximum_distance) \
     TraceIrradianceAny(context, origin, direction, maximum_distance)
 #define LT_IRRADIANCE_LOAD_SURFACE(context, hit) LoadIrradianceSurface(context, hit)
-#define LT_IRRADIANCE_LOAD_MATERIAL(context, material_index) LoadIrradianceMaterial(context, material_index)
+#define LT_IRRADIANCE_LOAD_MATERIAL(context, surface) LoadIrradianceMaterial(context, surface)
 #define LT_IRRADIANCE_SAMPLE_LIGHT(context, position, normal, select_u, shape_u) \
     SampleIrradianceLight(context, position, normal, select_u, shape_u)
 #define LT_IRRADIANCE_PDF_LIGHT_HIT(context, position, hit) PdfIrradianceLightHit(context, position, hit)
 #define LT_IRRADIANCE_SAMPLE_ENVIRONMENT(context, u) SampleIrradianceEnvironment(context, u)
+#define LT_IRRADIANCE_SAMPLE_ENVIRONMENT_RNG(context, random_state) SampleIrradianceEnvironment(context, random_state)
+#define LT_IRRADIANCE_ADDITIONAL_DIRECT EvaluateIrradianceDirectionalDirect
+#define LT_IRRADIANCE_DIRECTIONAL_MISS EvaluateDirectionalMiss
 #define LT_IRRADIANCE_EVALUATE_ENVIRONMENT(context, direction) EvaluateIrradianceEnvironment(context, direction)
 #define LT_IRRADIANCE_PDF_ENVIRONMENT(context, direction) PdfIrradianceEnvironment(context, direction)
 #include "../../../Res/Shaders/hlsl/light_transport/irradiance_integrator.hlsli"
@@ -155,6 +178,9 @@ namespace Ailu::Render::LightTransport
 #undef LT_IRRADIANCE_SAMPLE_LIGHT
 #undef LT_IRRADIANCE_PDF_LIGHT_HIT
 #undef LT_IRRADIANCE_SAMPLE_ENVIRONMENT
+#undef LT_IRRADIANCE_SAMPLE_ENVIRONMENT_RNG
+#undef LT_IRRADIANCE_ADDITIONAL_DIRECT
+#undef LT_IRRADIANCE_DIRECTIONAL_MISS
 #undef LT_IRRADIANCE_EVALUATE_ENVIRONMENT
 #undef LT_IRRADIANCE_PDF_ENVIRONMENT
 
@@ -162,6 +188,33 @@ namespace Ailu::Render::LightTransport
 {
     namespace
     {
+        float3 EvaluateIrradianceDirectionalDirect(const CpuTransportSceneAccess &access, const IrradianceSurface &surface,
+                                                const IrradianceMaterial &material, float3 normal, float3 outgoing, uint profile,
+                                                float maximum_distance, float ray_offset, RandomState &random_state)
+        {
+            float3 result = float3::kZero;
+            if (access._light_profile == CpuTransportLightProfile::kReferenceUniform)
+                return result;
+            for (uint index : access._directional_emitters)
+            {
+                const float u = SampleUnit(random_state);
+                const float v = SampleUnit(random_state);
+                const auto sample = SampleLightByIndex(access, index, surface._position, float2(u, v), true);
+                const float cosine = LT_Dot(normal, sample._wi);
+                if (!sample._valid || cosine <= 1e-6f)
+                    continue;
+                const auto origin = IrradianceOffsetRayOrigin(surface._position, surface._geometric_normal, sample._wi, ray_offset);
+                if (IsOccluded(access, origin, sample._wi, maximum_distance))
+                    continue;
+                float bsdf_pdf = 0.0f;
+                const auto bsdf = IrradianceEvaluateBsdf(profile, material, normal, outgoing, sample._wi, bsdf_pdf);
+                const float unified_pdf = sample._conditional_pdf * LightSelectionPmf(access, index);
+                const float weight = PowerHeuristicThree(sample._conditional_pdf, unified_pdf, bsdf_pdf);
+                result += TransportNeeContribution(sample._radiance, bsdf, cosine, sample._conditional_pdf, weight);
+            }
+            return result;
+        }
+
         bool ValidateSettings(const CpuIrradianceSettings &settings, String &error)
         {
             if (settings._sample_count == 0u)
@@ -175,7 +228,7 @@ namespace Ailu::Render::LightTransport
                 error = "Irradiance distance and ray offset must be finite and non-negative";
                 return false;
             }
-            if (settings._sample_begin > std::numeric_limits<UInt>::max() - settings._sample_count)
+            if (settings._sample_begin > std::numeric_limits<uint>::max() - settings._sample_count)
             {
                 error = "Irradiance sample index range overflows uint32";
                 return false;
@@ -189,18 +242,18 @@ namespace Ailu::Render::LightTransport
             return true;
         }
 
-        void Accumulate(CpuIrradianceResult &result, Vec3 value)
+        void Accumulate(CpuIrradianceResult &result, float3 value)
         {
             result._sum[0] += static_cast<double>(value.x);
             result._sum[1] += static_cast<double>(value.y);
             result._sum[2] += static_cast<double>(value.z);
         }
 
-        CpuIrradianceResult Finish(CpuIrradianceResult result, UInt count)
+        CpuIrradianceResult Finish(CpuIrradianceResult result, uint count)
         {
             result._sample_count = count;
             const double inverse_count = 1.0 / static_cast<double>(count);
-            result._irradiance = Vec3(static_cast<float>(result._sum[0] * inverse_count),
+            result._irradiance = float3(static_cast<float>(result._sum[0] * inverse_count),
                                       static_cast<float>(result._sum[1] * inverse_count),
                                       static_cast<float>(result._sum[2] * inverse_count));
             if (!IsFinite(result._irradiance))
@@ -229,13 +282,13 @@ namespace Ailu::Render::LightTransport
         }
     }
 
-    Vec3 EvaluateLambertReference(Vec3 albedo, Vec3 incident_radiance)
+    float3 EvaluateLambertReference(float3 albedo, float3 incident_radiance)
     {
         return albedo * incident_radiance;
     }
 
     CpuIrradianceResult IntegrateHemisphereConstantEnvironment(const CpuIrradianceReceiver &receiver,
-                                                               Vec3 incident_radiance, UInt stable_id,
+                                                               float3 incident_radiance, uint stable_id,
                                                                const CpuIrradianceSettings &settings)
     {
         CpuIrradianceResult result;
@@ -246,11 +299,11 @@ namespace Ailu::Render::LightTransport
                 result._error = "Constant-radiance fixture contains non-finite input";
             return result;
         }
-        const Vec3 normal = LT_Normalize(receiver._shading_normal);
-        for (UInt offset = 0u; offset < settings._sample_count; ++offset)
+        const float3 normal = LT_Normalize(receiver._shading_normal);
+        for (uint offset = 0u; offset < settings._sample_count; ++offset)
         {
             RandomState random_state = InitSampleSeed(stable_id, settings._sample_begin + offset, settings._seed);
-            const Vec3 direction = SampleCosineHemisphere(normal, Vec2(SampleUnit(random_state), SampleUnit(random_state)));
+            const float3 direction = SampleCosineHemisphere(normal, float2(SampleUnit(random_state), SampleUnit(random_state)));
             if (!IsFinite(direction))
             {
                 result._error = "Cosine sampling produced a non-finite direction";
@@ -262,7 +315,7 @@ namespace Ailu::Render::LightTransport
     }
 
     CpuIrradianceResult IntegrateSingleBounceIndirect(const CpuTransportSceneAccess &scene_access,
-                                                       const CpuIrradianceReceiver &receiver, UInt stable_id,
+                                                       const CpuIrradianceReceiver &receiver, uint stable_id,
                                                        const CpuIrradianceSettings &settings,
                                                        std::span<CpuTransportDiagnostic> diagnostics)
     {
@@ -275,11 +328,16 @@ namespace Ailu::Render::LightTransport
             result._error = "Irradiance requires a current built immutable CPU transport snapshot";
             return result;
         }
-        const UInt profile = settings._profile == ECpuIrradianceProfile::kLambertReference
-            ? kIrradianceProfileLambertReference : kIrradianceProfileOpaqueGgx;
-        for (UInt offset = 0u; offset < settings._sample_count; ++offset)
+        if (scene_access._scene->Profile() == CpuTraceSceneProfile::kStandardSurface)
         {
-            const UInt sample_index = settings._sample_begin + offset;
+            result._error = "StandardSurface requires IntegrateSurfaceIrradiance and its shared coverage/medium path loop";
+            return result;
+        }
+        const uint profile = settings._profile == ECpuIrradianceProfile::kLambertReference
+            ? kIrradianceProfileLambertReference : kIrradianceProfileOpaqueGgx;
+        for (uint offset = 0u; offset < settings._sample_count; ++offset)
+        {
+            const uint sample_index = settings._sample_begin + offset;
             const IrradianceSingleSampleResult sample = IntegrateSingleBounceIndirectSample(
                 scene_access, receiver._position, LT_Normalize(receiver._geometric_normal),
                 LT_Normalize(receiver._shading_normal), receiver._material_index, stable_id, sample_index,
@@ -303,6 +361,7 @@ namespace Ailu::Render::LightTransport
                 diagnostic._initial_hit._surface._world_position = sample._initial_hit._surface._position;
                 diagnostic._initial_hit._surface._geometric_normal = sample._initial_hit._surface._geometric_normal;
                 diagnostic._initial_hit._surface._shading_normal = sample._initial_hit._surface._shading_normal;
+                diagnostic._initial_hit._surface._uv = sample._initial_hit._surface._uv;
                 diagnostic._initial_hit._surface._material_index = sample._initial_hit._surface._material_index;
                 diagnostic._initial_hit._surface._primitive_index = sample._initial_hit._surface._primitive_index;
                 diagnostic._initial_hit._surface._submesh_index = sample._initial_hit._surface._submesh_index;
@@ -321,6 +380,7 @@ namespace Ailu::Render::LightTransport
                 diagnostic._secondary_hit._surface._world_position = sample._terminal_hit._surface._position;
                 diagnostic._secondary_hit._surface._geometric_normal = sample._terminal_hit._surface._geometric_normal;
                 diagnostic._secondary_hit._surface._shading_normal = sample._terminal_hit._surface._shading_normal;
+                diagnostic._secondary_hit._surface._uv = sample._terminal_hit._surface._uv;
                 diagnostic._secondary_hit._surface._material_index = sample._terminal_hit._surface._material_index;
                 diagnostic._secondary_hit._surface._primitive_index = sample._terminal_hit._surface._primitive_index;
                 diagnostic._secondary_hit._surface._submesh_index = sample._terminal_hit._surface._submesh_index;

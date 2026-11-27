@@ -162,6 +162,7 @@ namespace Ailu::RHI::DX12
     class D3DContext : public Render::GraphicsContext
     {
         friend class D3DCommandBuffer;
+        friend class D3DRenderTexture;
         friend class RHI::RHIDevice;
         friend class RHI::RHIQueue;
         friend class RHI::RHISwapchain;

@@ -10,6 +10,7 @@
 #include "Render/Mesh.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
+#include "LightTransportGeneratedEnvironmentValidation.h"
 #include "RhiBaselineValidation.h"
 #include <array>
 #include <cstring>
@@ -227,6 +228,20 @@ namespace Ailu::Tests
         check(synthetic->FindPass("SkyAtmosphereCubemap") < 0 && synthetic->FindPass("CompatibleColor") == 0,
               "sky-compatible-source-has-only-color-pass-zero");
         run("rendergraph-color-fallback");
+        Ailu::Render::LightTransport::CpuEnvironmentSnapshot green_snapshot;
+        String green_error;
+        check(Ailu::Render::LightTransport::BuildCpuEnvironmentSnapshot(*generation->_src_cubemap, green_snapshot,
+                                                                        green_error, 16u, 0.0f, 1.0f),
+              "sky-generated-green-sentinel-cubemap-builds-cpu-environment-snapshot");
+        bool green_snapshot_matches_packed_oracle = Ailu::Render::LightTransport::ValidateCpuEnvironmentSnapshot(green_snapshot);
+        for (const auto &face : green_snapshot._faces)
+        {
+            const auto &center = face._texels[size_t(face._height / 2u) * face._width + face._width / 2u];
+            green_snapshot_matches_packed_oracle &= center.x == 0.0f && std::abs(center.y - 1.0f) < 1e-6f && center.z == 0.0f;
+        }
+        check(green_snapshot_matches_packed_oracle,
+              "sky-generated-green-snapshot-matches-independent-six-face-r11g11b10-packed-readback-oracle");
+        RunGeneratedEnvironmentSnapshotValidation(app, directory, check);
         generation.reset(); material.reset(); synthetic.reset(); lut.reset(); main_pipeline.reset(); cube_pipeline.reset(); real_sky.reset();
         drain(); drain();
         g_engine_config._enable_async_pso_compilation = restore._asynchronous;

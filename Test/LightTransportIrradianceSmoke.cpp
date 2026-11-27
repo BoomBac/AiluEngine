@@ -19,16 +19,16 @@ namespace
 {
     using namespace Ailu::Render::LightTransport;
 
-    constexpr std::array<UInt, 8> kSeedSet{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u};
-    constexpr std::array<UInt, 4> kSppSet{64u, 256u, 4096u, 16384u};
-    constexpr UInt kReceiverStableId = 0x1839a5u;
+    constexpr std::array<uint, 8> kSeedSet{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u};
+    constexpr std::array<uint, 4> kSppSet{64u, 256u, 4096u, 16384u};
+    constexpr uint kReceiverStableId = 0x1839a5u;
     constexpr float kAbsoluteTolerance = 2.0e-4f;
     constexpr float kRelativeTolerance = 2.0e-2f;
 
     struct CheckState
     {
-        UInt _checks = 0u;
-        UInt _failures = 0u;
+        uint _checks = 0u;
+        uint _failures = 0u;
         std::vector<std::string> _messages;
     };
 
@@ -48,7 +48,7 @@ namespace
         std::cerr << "FAIL: " << message << '\n';
     }
 
-    bool IsFinite(const Vec3 &value)
+    bool IsFinite(const float3 &value)
     {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
@@ -60,11 +60,11 @@ namespace
                std::abs(actual - expected) <= absolute_tolerance + relative_tolerance * std::abs(expected);
     }
 
-    CpuTraceTriangle MakeTriangle(const std::array<Vec3, 3> &positions, const Vec3 &normal,
-                                  UInt primitive_index, UInt triangle_index, UInt material_index)
+    CpuTraceTriangle MakeTriangle(const std::array<float3, 3> &positions, const float3 &normal,
+                                  uint primitive_index, uint triangle_index, uint material_index)
     {
         CpuTraceTriangle triangle;
-        for (UInt corner = 0u; corner < 3u; ++corner)
+        for (uint corner = 0u; corner < 3u; ++corner)
         {
             triangle._positions[corner] = positions[corner];
             triangle._normals[corner] = normal;
@@ -75,13 +75,13 @@ namespace
         return triangle;
     }
 
-    void AppendXPlane(std::vector<CpuTraceTriangle> &triangles, float x, float extent, Vec3 normal,
-                      UInt primitive_index, UInt material_index)
+    void AppendXPlane(std::vector<CpuTraceTriangle> &triangles, float x, float extent, float3 normal,
+                      uint primitive_index, uint material_index)
     {
-        const Vec3 p0(x, -extent, -extent);
-        const Vec3 p1(x, -extent, extent);
-        const Vec3 p2(x, extent, extent);
-        const Vec3 p3(x, extent, -extent);
+        const float3 p0(x, -extent, -extent);
+        const float3 p1(x, -extent, extent);
+        const float3 p2(x, extent, extent);
+        const float3 p3(x, extent, -extent);
         if (normal.x >= 0.0f)
         {
             triangles.push_back(MakeTriangle({p0, p3, p2}, normal, primitive_index, 0u, material_index));
@@ -105,7 +105,7 @@ namespace
         return scene;
     }
 
-    CpuTransportSceneAccess BuildAccess(const CpuTraceScene &scene, Vec3 environment, bool environment_enabled)
+    CpuTransportSceneAccess BuildAccess(const CpuTraceScene &scene, float3 environment, bool environment_enabled)
     {
         CpuTransportSceneAccess access;
         Ailu::String error;
@@ -114,7 +114,7 @@ namespace
         return access;
     }
 
-    CpuIrradianceReceiver MakeReceiver(Vec3 position, Vec3 normal, UInt material_index)
+    CpuIrradianceReceiver MakeReceiver(float3 position, float3 normal, uint material_index)
     {
         CpuIrradianceReceiver receiver;
         receiver._position = position;
@@ -124,7 +124,7 @@ namespace
         return receiver;
     }
 
-    CpuIrradianceSettings MakeSettings(UInt seed, UInt sample_begin, UInt sample_count, bool environment_nee = true)
+    CpuIrradianceSettings MakeSettings(uint seed, uint sample_begin, uint sample_count, bool environment_nee = true)
     {
         CpuIrradianceSettings settings;
         settings._profile = ECpuIrradianceProfile::kLambertReference;
@@ -137,12 +137,12 @@ namespace
         return settings;
     }
 
-    Vec3 ExpectedPanelIrradiance(Vec3 albedo, Vec3 incident_radiance)
+    float3 ExpectedPanelIrradiance(float3 albedo, float3 incident_radiance)
     {
         return albedo * incident_radiance * 3.14159265358979323846f;
     }
 
-    CpuTraceMaterial MakeMaterial(Vec3 albedo, Vec3 emission = Vec3(0.0f, 0.0f, 0.0f),
+    CpuTraceMaterial MakeMaterial(float3 albedo, float3 emission = float3(0.0f, 0.0f, 0.0f),
                                   float roughness = 0.5f, float metallic = 0.0f)
     {
         CpuTraceMaterial material;
@@ -153,7 +153,7 @@ namespace
         return material;
     }
 
-    Statistics Measure(const std::vector<Vec3> &samples)
+    Statistics Measure(const std::vector<float3> &samples)
     {
         if (samples.size() < 2u)
             throw std::runtime_error("statistics require at least two independent seeds");
@@ -173,7 +173,7 @@ namespace
         {
             const std::array<double, 3> difference{sample.x - result._mean[0], sample.y - result._mean[1],
                                                    sample.z - result._mean[2]};
-            for (UInt channel = 0u; channel < 3u; ++channel)
+            for (uint channel = 0u; channel < 3u; ++channel)
                 result._standard_error[channel] += difference[channel] * difference[channel];
         }
         for (double &standard_error : result._standard_error)
@@ -190,12 +190,12 @@ namespace
         return std::abs(actual_mean - reference_mean) <= std::max(absolute_relative, 3.0 * standard_error);
     }
 
-    float Channel(const Vec3 &value, UInt channel)
+    float Channel(const float3 &value, uint channel)
     {
         return channel == 0u ? value.x : channel == 1u ? value.y : value.z;
     }
 
-    UInt NextOracleRandom(UInt &state)
+    uint NextOracleRandom(uint &state)
     {
         state ^= state << 13u;
         state ^= state >> 17u;
@@ -203,31 +203,31 @@ namespace
         return state;
     }
 
-    double OracleUnit(UInt &state)
+    double OracleUnit(uint &state)
     {
         return (static_cast<double>(NextOracleRandom(state)) + 0.5) / 4294967296.0;
     }
 
-    Vec3 IntegrateRectangleOneTechniqueOracle(const CpuTransportSceneAccess &access, Vec3 receiver_position,
-                                               Vec3 receiver_normal, Vec3 albedo, Vec3 light_position,
-                                               Vec3 shape_u, Vec3 shape_v, Vec3 light_normal, Vec3 emission,
-                                               UInt seed, UInt sample_count)
+    float3 IntegrateRectangleOneTechniqueOracle(const CpuTransportSceneAccess &access, float3 receiver_position,
+                                               float3 receiver_normal, float3 albedo, float3 light_position,
+                                               float3 shape_u, float3 shape_v, float3 light_normal, float3 emission,
+                                               uint seed, uint sample_count)
     {
         std::array<double, 3> sum{};
-        UInt state = seed == 0u ? 0x9e3779b9u : seed;
+        uint state = seed == 0u ? 0x9e3779b9u : seed;
         constexpr double kPi = 3.14159265358979323846;
-        const Vec3 area_vector = LT_Cross(shape_u, shape_v);
+        const float3 area_vector = LT_Cross(shape_u, shape_v);
         const double area = std::sqrt(static_cast<double>(LT_Dot(area_vector, area_vector)));
-        for (UInt sample_index = 0u; sample_index < sample_count; ++sample_index)
+        for (uint sample_index = 0u; sample_index < sample_count; ++sample_index)
         {
             const double radius = std::sqrt(OracleUnit(state));
             const double phi = 2.0 * kPi * OracleUnit(state);
             const double local_x = radius * std::cos(phi);
             const double local_y = radius * std::sin(phi);
             const double local_z = std::sqrt(std::max(0.0, 1.0 - radius * radius));
-            const Vec3 tangent(0.0f, 1.0f, 0.0f);
-            const Vec3 bitangent(0.0f, 0.0f, -1.0f);
-            const Vec3 direction = receiver_normal * static_cast<float>(local_z) + tangent * static_cast<float>(local_x) +
+            const float3 tangent(0.0f, 1.0f, 0.0f);
+            const float3 bitangent(0.0f, 0.0f, -1.0f);
+            const float3 direction = receiver_normal * static_cast<float>(local_z) + tangent * static_cast<float>(local_x) +
                                    bitangent * static_cast<float>(local_y);
             CpuTraceRay primary_ray;
             primary_ray._origin = receiver_position;
@@ -240,10 +240,10 @@ namespace
 
             const double light_u = OracleUnit(state) - 0.5;
             const double light_v = OracleUnit(state) - 0.5;
-            const Vec3 sampled_light = light_position + shape_u * static_cast<float>(light_u) + shape_v * static_cast<float>(light_v);
-            const Vec3 to_light = sampled_light - primary_hit._surface._world_position;
+            const float3 sampled_light = light_position + shape_u * static_cast<float>(light_u) + shape_v * static_cast<float>(light_v);
+            const float3 to_light = sampled_light - primary_hit._surface._world_position;
             const double distance_squared = LT_Dot(to_light, to_light);
-            const Vec3 wi = to_light / static_cast<float>(std::sqrt(distance_squared));
+            const float3 wi = to_light / static_cast<float>(std::sqrt(distance_squared));
             const double surface_cosine = std::max(0.0, static_cast<double>(LT_Dot(primary_hit._surface._shading_normal, wi)));
             const double light_cosine = std::max(0.0, static_cast<double>(LT_Dot(light_normal, -wi)));
             if (surface_cosine == 0.0 || light_cosine == 0.0 ||
@@ -255,32 +255,32 @@ namespace
                 static_cast<double>(albedo.x) * emission.x * geometry,
                 static_cast<double>(albedo.y) * emission.y * geometry,
                 static_cast<double>(albedo.z) * emission.z * geometry};
-            for (UInt channel = 0u; channel < 3u; ++channel)
+            for (uint channel = 0u; channel < 3u; ++channel)
                 sum[channel] += contribution[channel];
         }
         const double inverse_count = 1.0 / static_cast<double>(sample_count);
-        return Vec3(static_cast<float>(sum[0] * inverse_count), static_cast<float>(sum[1] * inverse_count),
+        return float3(static_cast<float>(sum[0] * inverse_count), static_cast<float>(sum[1] * inverse_count),
                     static_cast<float>(sum[2] * inverse_count));
     }
 
     struct ConvergenceRecord
     {
-        UInt _sample_count = 0u;
+        uint _sample_count = 0u;
         bool _environment_nee = false;
         Statistics _statistics;
-        Vec3 _reference = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _reference = float3(0.0f, 0.0f, 0.0f);
         bool _passed = false;
     };
 
     void TestConstantAndZeroOracle(CheckState &checks)
     {
-        const auto receiver = MakeReceiver(Vec3(3.0f, -2.0f, 1.0f), Vec3(0.0f, 0.0f, 1.0f), 0u);
-        const Vec3 incident(0.25f, 1.5f, 4.0f);
-        for (const UInt sample_count : {1u, 7u, 64u, 4096u})
+        const auto receiver = MakeReceiver(float3(3.0f, -2.0f, 1.0f), float3(0.0f, 0.0f, 1.0f), 0u);
+        const float3 incident(0.25f, 1.5f, 4.0f);
+        for (const uint sample_count : {1u, 7u, 64u, 4096u})
         {
             const auto settings = MakeSettings(0x923u, 43u, sample_count);
             const auto result = IntegrateHemisphereConstantEnvironment(receiver, incident, kReceiverStableId, settings);
-            const Vec3 expected = incident * 3.14159265358979323846f;
+            const float3 expected = incident * 3.14159265358979323846f;
             Check(checks, result._success && result._sample_count == sample_count,
                   "constant hemisphere fixture succeeds and reports its actual sample count");
             Check(checks, IsFinite(result._irradiance) && Near(result._irradiance.x, expected.x, 2e-5f, 2e-6f) &&
@@ -293,23 +293,23 @@ namespace
         const auto invalid = IntegrateHemisphereConstantEnvironment(receiver, incident, kReceiverStableId, invalid_settings);
         Check(checks, !invalid._success && !invalid._error.empty(), "zero sample count is rejected with an explicit error");
 
-        const auto empty_scene = BuildScene({}, {MakeMaterial(Vec3(0.7f, 0.3f, 0.1f))}, {});
+        const auto empty_scene = BuildScene({}, {MakeMaterial(float3(0.7f, 0.3f, 0.1f))}, {});
         const auto empty_access = BuildAccess(empty_scene, incident, true);
         const auto indirect = IntegrateSingleBounceIndirect(empty_access, receiver, kReceiverStableId, MakeSettings(19u, 0u, 512u));
-        Check(checks, indirect._success && indirect._sample_count == 512u && indirect._irradiance == Vec3(0.0f, 0.0f, 0.0f),
+        Check(checks, indirect._success && indirect._sample_count == 512u && indirect._irradiance == float3(0.0f, 0.0f, 0.0f),
               "an unoccluded receiver sees nonzero environment as a direct miss, which pure single-bounce indirect excludes");
 
         CpuTraceLight point;
         point._id = 4u;
         point._type = CpuTraceLightType::kPoint;
-        point._position = Vec3(1.0f, 0.0f, 0.0f);
-        point._radiance = Vec3(20.0f, 10.0f, 5.0f);
+        point._position = float3(1.0f, 0.0f, 0.0f);
+        point._radiance = float3(20.0f, 10.0f, 5.0f);
         point._radius_or_sun_angle = 0.0f;
-        const auto direct_only_scene = BuildScene({}, {MakeMaterial(Vec3(1.0f, 1.0f, 1.0f))}, {point});
-        const auto direct_only_access = BuildAccess(direct_only_scene, Vec3(0.0f, 0.0f, 0.0f), false);
+        const auto direct_only_scene = BuildScene({}, {MakeMaterial(float3(1.0f, 1.0f, 1.0f))}, {point});
+        const auto direct_only_access = BuildAccess(direct_only_scene, float3(0.0f, 0.0f, 0.0f), false);
         const auto direct_miss = IntegrateSingleBounceIndirect(direct_only_access, receiver, kReceiverStableId,
                                                                MakeSettings(19u, 0u, 512u));
-        Check(checks, direct_miss._success && direct_miss._irradiance == Vec3(0.0f, 0.0f, 0.0f),
+        Check(checks, direct_miss._success && direct_miss._irradiance == float3(0.0f, 0.0f, 0.0f),
               "visible point light only along an initial miss remains outside the indirect partition");
     }
 
@@ -317,63 +317,63 @@ namespace
     {
         CpuTraceScene _scene;
         CpuIrradianceReceiver _receiver;
-        Vec3 _reference = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _environment = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _reference = float3(0.0f, 0.0f, 0.0f);
+        float3 _environment = float3(0.0f, 0.0f, 0.0f);
         bool _environment_enabled = false;
 
         CpuTransportSceneAccess MakeAccess() const { return BuildAccess(_scene, _environment, _environment_enabled); }
     };
 
-    PanelFixture MakeEnvironmentBounceFixture(Vec3 environment)
+    PanelFixture MakeEnvironmentBounceFixture(float3 environment)
     {
         constexpr float kExtent = 10000.0f;
-        const Vec3 albedo(0.8f, 0.25f, 0.1f);
+        const float3 albedo(0.8f, 0.25f, 0.1f);
         std::vector<CpuTraceTriangle> triangles;
-        AppendXPlane(triangles, 1.0f, kExtent, Vec3(1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(triangles, 1.0f, kExtent, float3(1.0f, 0.0f, 0.0f), 1u, 0u);
         PanelFixture fixture;
-        fixture._scene = BuildScene(triangles, {MakeMaterial(albedo), MakeMaterial(Vec3(0.1f, 0.9f, 0.3f))}, {});
+        fixture._scene = BuildScene(triangles, {MakeMaterial(albedo), MakeMaterial(float3(0.1f, 0.9f, 0.3f))}, {});
         fixture._environment = environment;
         fixture._environment_enabled = true;
-        fixture._receiver = MakeReceiver(Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 0u);
+        fixture._receiver = MakeReceiver(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 0.0f, 0.0f), 0u);
         fixture._reference = ExpectedPanelIrradiance(albedo, environment);
         return fixture;
     }
 
-    PanelFixture MakeTerminalEmitterFixture(Vec3 emission)
+    PanelFixture MakeTerminalEmitterFixture(float3 emission)
     {
         constexpr float kExtent = 10000.0f;
-        const Vec3 albedo(0.65f, 0.35f, 0.2f);
+        const float3 albedo(0.65f, 0.35f, 0.2f);
         std::vector<CpuTraceTriangle> triangles;
-        AppendXPlane(triangles, 1.0f, kExtent, Vec3(-1.0f, 0.0f, 0.0f), 1u, 0u);
-        AppendXPlane(triangles, -1.0f, kExtent, Vec3(1.0f, 0.0f, 0.0f), 2u, 1u);
+        AppendXPlane(triangles, 1.0f, kExtent, float3(-1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(triangles, -1.0f, kExtent, float3(1.0f, 0.0f, 0.0f), 2u, 1u);
         PanelFixture fixture;
-        fixture._scene = BuildScene(triangles, {MakeMaterial(albedo), MakeMaterial(Vec3(0.0f, 0.0f, 0.0f), emission)}, {});
-        fixture._receiver = MakeReceiver(Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 0u);
+        fixture._scene = BuildScene(triangles, {MakeMaterial(albedo), MakeMaterial(float3(0.0f, 0.0f, 0.0f), emission)}, {});
+        fixture._receiver = MakeReceiver(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 0.0f, 0.0f), 0u);
         fixture._reference = ExpectedPanelIrradiance(albedo, emission);
         return fixture;
     }
 
-    PanelFixture MakeInitialEmitterFixture(Vec3 environment, Vec3 emission)
+    PanelFixture MakeInitialEmitterFixture(float3 environment, float3 emission)
     {
         constexpr float kExtent = 10000.0f;
-        const Vec3 albedo(0.4f, 0.7f, 0.2f);
+        const float3 albedo(0.4f, 0.7f, 0.2f);
         std::vector<CpuTraceTriangle> triangles;
-        AppendXPlane(triangles, 1.0f, kExtent, Vec3(-1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(triangles, 1.0f, kExtent, float3(-1.0f, 0.0f, 0.0f), 1u, 0u);
         PanelFixture fixture;
         fixture._scene = BuildScene(triangles, {MakeMaterial(albedo, emission)}, {});
         fixture._environment = environment;
         fixture._environment_enabled = true;
-        fixture._receiver = MakeReceiver(Vec3(2.0f, 0.0f, 0.0f), Vec3(-1.0f, 0.0f, 0.0f), 0u);
+        fixture._receiver = MakeReceiver(float3(2.0f, 0.0f, 0.0f), float3(-1.0f, 0.0f, 0.0f), 0u);
         fixture._reference = ExpectedPanelIrradiance(albedo, environment);
         return fixture;
     }
 
-    std::vector<Vec3> IntegrateSeeds(const CpuTransportSceneAccess &access, const CpuIrradianceReceiver &receiver,
-                                     UInt sample_count, bool environment_nee)
+    std::vector<float3> IntegrateSeeds(const CpuTransportSceneAccess &access, const CpuIrradianceReceiver &receiver,
+                                     uint sample_count, bool environment_nee)
     {
-        std::vector<Vec3> values;
+        std::vector<float3> values;
         values.reserve(kSeedSet.size());
-        for (const UInt seed : kSeedSet)
+        for (const uint seed : kSeedSet)
         {
             const auto result = IntegrateSingleBounceIndirect(access, receiver, kReceiverStableId,
                                                               MakeSettings(seed, 0u, sample_count, environment_nee));
@@ -425,7 +425,7 @@ namespace
               "batched integration maintains and adds the exact sample count");
         if (whole._success && first._success && second._success)
         {
-            const Vec3 batch_mean(static_cast<float>((first._sum[0] + second._sum[0]) / whole._sample_count),
+            const float3 batch_mean(static_cast<float>((first._sum[0] + second._sum[0]) / whole._sample_count),
                                   static_cast<float>((first._sum[1] + second._sum[1]) / whole._sample_count),
                                   static_cast<float>((first._sum[2] + second._sum[2]) / whole._sample_count));
             Check(checks, std::abs(batch_mean.x - whole._irradiance.x) <= 1e-12f &&
@@ -440,7 +440,7 @@ namespace
 
     void TestEnvironmentScatterAndConvergence(CheckState &checks, std::vector<ConvergenceRecord> &records)
     {
-        const Vec3 environment(0.5f, 1.0f, 2.0f);
+        const float3 environment(0.5f, 1.0f, 2.0f);
         const auto fixture = MakeEnvironmentBounceFixture(environment);
         const auto different_receiver = MakeReceiver(fixture._receiver._position, fixture._receiver._geometric_normal, 1u);
         const auto settings = MakeSettings(31u, 0u, 8192u, true);
@@ -451,14 +451,14 @@ namespace
                           indirect._sum[1] == other_albedo._sum[1] && indirect._sum[2] == other_albedo._sum[2],
               "same receiver point with a different receiver material index/albedo returns the same stored irradiance");
 
-        for (const UInt sample_count : kSppSet)
+        for (const uint sample_count : kSppSet)
         {
             for (const bool environment_nee : {false, true})
             {
                 const auto samples = IntegrateSeeds(access, fixture._receiver, sample_count, environment_nee);
                 const Statistics statistics = Measure(samples);
                 bool passed = true;
-                for (UInt channel = 0u; channel < 3u; ++channel)
+                for (uint channel = 0u; channel < 3u; ++channel)
                     passed = passed && WithinPreRegisteredTolerance(statistics._mean[channel],
                                                                     Channel(fixture._reference, channel),
                                                                     statistics._standard_error[channel]);
@@ -468,11 +468,11 @@ namespace
             }
         }
 
-        const auto no_environment_fixture = MakeEnvironmentBounceFixture(Vec3(0.0f, 0.0f, 0.0f));
+        const auto no_environment_fixture = MakeEnvironmentBounceFixture(float3(0.0f, 0.0f, 0.0f));
         const auto no_environment_access = no_environment_fixture.MakeAccess();
         const auto zero = IntegrateSingleBounceIndirect(no_environment_access, no_environment_fixture._receiver,
                                                         kReceiverStableId, MakeSettings(77u, 0u, 1024u));
-        Check(checks, zero._success && zero._irradiance == Vec3(0.0f, 0.0f, 0.0f),
+        Check(checks, zero._success && zero._irradiance == float3(0.0f, 0.0f, 0.0f),
               "zero environment and no light field produce zero irradiance");
 
         TestReproducibilityAndBatching(checks, fixture);
@@ -480,13 +480,13 @@ namespace
 
     void TestInputValidationOcclusionAndGgx(CheckState &checks)
     {
-        const Vec3 environment(0.5f, 1.0f, 2.0f);
+        const float3 environment(0.5f, 1.0f, 2.0f);
         auto fixture = MakeEnvironmentBounceFixture(environment);
         auto access = fixture.MakeAccess();
         auto settings = MakeSettings(43u, 0u, 256u);
         settings._max_distance = 0.5f;
         const auto distance_limited = IntegrateSingleBounceIndirect(access, fixture._receiver, kReceiverStableId, settings);
-        Check(checks, distance_limited._success && distance_limited._irradiance == Vec3(0.0f, 0.0f, 0.0f),
+        Check(checks, distance_limited._success && distance_limited._irradiance == float3(0.0f, 0.0f, 0.0f),
               "maximum path distance excludes the receiver's more distant first surface");
 
         auto invalid_receiver = fixture._receiver;
@@ -510,38 +510,38 @@ namespace
               "supported opaque GGX profile returns finite nonzero single-surface scatter");
 
         std::vector<CpuTraceTriangle> directional_triangles;
-        AppendXPlane(directional_triangles, 1.0f, 1000.0f, Vec3(-1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(directional_triangles, 1.0f, 1000.0f, float3(-1.0f, 0.0f, 0.0f), 1u, 0u);
         CpuTraceLight directional;
         directional._type = CpuTraceLightType::kDirectional;
-        directional._direction = Vec3(-1.0f, 0.0f, 0.0f);
-        directional._radiance = Vec3(2.0f, 1.0f, 0.5f);
+        directional._direction = float3(-1.0f, 0.0f, 0.0f);
+        directional._radiance = float3(2.0f, 1.0f, 0.5f);
         directional._radius_or_sun_angle = 0.0f;
-        const auto directional_scene = BuildScene(directional_triangles, {MakeMaterial(Vec3(0.8f, 0.4f, 0.2f))}, {directional});
-        const auto directional_access = BuildAccess(directional_scene, Vec3(0.0f, 0.0f, 0.0f), false);
+        const auto directional_scene = BuildScene(directional_triangles, {MakeMaterial(float3(0.8f, 0.4f, 0.2f))}, {directional});
+        const auto directional_access = BuildAccess(directional_scene, float3(0.0f, 0.0f, 0.0f), false);
         const auto directional_result = IntegrateSingleBounceIndirect(directional_access,
-            MakeReceiver(Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), 0u), 0x761u, MakeSettings(73u, 0u, 64u));
+            MakeReceiver(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 0.0f, 0.0f), 0u), 0x761u, MakeSettings(73u, 0u, 64u));
         Check(checks, directional_result._success && IsFinite(directional_result._irradiance) &&
                           (directional_result._irradiance.x > 0.0f || directional_result._irradiance.y > 0.0f ||
                            directional_result._irradiance.z > 0.0f),
               "true directional delta NEE contributes nonzero energy despite its infinite source distance");
 
         std::vector<CpuTraceTriangle> triangles;
-        AppendXPlane(triangles, 1.0f, 1000.0f, Vec3(-1.0f, 0.0f, 0.0f), 1u, 0u);
-        AppendXPlane(triangles, -0.5f, 1000.0f, Vec3(1.0f, 0.0f, 0.0f), 2u, 1u);
+        AppendXPlane(triangles, 1.0f, 1000.0f, float3(-1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(triangles, -0.5f, 1000.0f, float3(1.0f, 0.0f, 0.0f), 2u, 1u);
         CpuTraceLight rectangle;
         rectangle._type = CpuTraceLightType::kRectangle;
-        rectangle._position = Vec3(-1.0f, 0.0f, 0.0f);
-        rectangle._shape_u = Vec3(0.0f, 0.0f, 4.0f);
-        rectangle._shape_v = Vec3(0.0f, 4.0f, 0.0f);
-        rectangle._radiance = Vec3(1.0f, 2.0f, 3.0f);
+        rectangle._position = float3(-1.0f, 0.0f, 0.0f);
+        rectangle._shape_u = float3(0.0f, 0.0f, 4.0f);
+        rectangle._shape_v = float3(0.0f, 4.0f, 0.0f);
+        rectangle._radiance = float3(1.0f, 2.0f, 3.0f);
         const auto blocked_scene = BuildScene(triangles,
-            {MakeMaterial(Vec3(0.65f, 0.35f, 0.2f)), MakeMaterial(Vec3(1.0f, 1.0f, 1.0f))}, {rectangle});
-        const auto blocked_access = BuildAccess(blocked_scene, Vec3(0.0f, 0.0f, 0.0f), false);
-        Check(checks, IsOccluded(blocked_access, Vec3(1.0f, 0.0f, 0.0f), Vec3(-1.0f, 0.0f, 0.0f), 1.6f),
+            {MakeMaterial(float3(0.65f, 0.35f, 0.2f)), MakeMaterial(float3(1.0f, 1.0f, 1.0f))}, {rectangle});
+        const auto blocked_access = BuildAccess(blocked_scene, float3(0.0f, 0.0f, 0.0f), false);
+        Check(checks, IsOccluded(blocked_access, float3(1.0f, 0.0f, 0.0f), float3(-1.0f, 0.0f, 0.0f), 1.6f),
               "intervening geometry blocks a finite-light segment");
-        const auto blocked = IntegrateSingleBounceIndirect(blocked_access, MakeReceiver(Vec3(0.0f, 0.0f, 0.0f),
-            Vec3(1.0f, 0.0f, 0.0f), 0u), 0x84au, MakeSettings(61u, 0u, 2048u));
-        Check(checks, blocked._success && blocked._irradiance == Vec3(0.0f, 0.0f, 0.0f),
+        const auto blocked = IntegrateSingleBounceIndirect(blocked_access, MakeReceiver(float3(0.0f, 0.0f, 0.0f),
+            float3(1.0f, 0.0f, 0.0f), 0u), 0x84au, MakeSettings(61u, 0u, 2048u));
+        Check(checks, blocked._success && blocked._irradiance == float3(0.0f, 0.0f, 0.0f),
               "occluder suppresses both direct-light and BSDF paths to the terminal rectangle");
 
         CpuTransportSceneAccess stale_access = access;
@@ -556,8 +556,8 @@ namespace
 
     void TestInitialEmitterReflection(CheckState &checks)
     {
-        const auto no_emission = MakeInitialEmitterFixture(Vec3(0.25f, 0.5f, 1.0f), Vec3(0.0f, 0.0f, 0.0f));
-        const auto emitting = MakeInitialEmitterFixture(Vec3(0.25f, 0.5f, 1.0f), Vec3(20.0f, 8.0f, 4.0f));
+        const auto no_emission = MakeInitialEmitterFixture(float3(0.25f, 0.5f, 1.0f), float3(0.0f, 0.0f, 0.0f));
+        const auto emitting = MakeInitialEmitterFixture(float3(0.25f, 0.5f, 1.0f), float3(20.0f, 8.0f, 4.0f));
         const auto settings = MakeSettings(111u, 0u, 8192u);
         const auto no_emission_access = no_emission.MakeAccess();
         const auto emitting_access = emitting.MakeAccess();
@@ -569,16 +569,16 @@ namespace
                           Near(reference._irradiance.z, initial_emitter._irradiance.z, 1e-6f, 1e-6f),
               "an initially emissive but scattering surface keeps reflectance while its own emission is excluded");
 
-        const auto emitter_only = MakeInitialEmitterFixture(Vec3(0.0f, 0.0f, 0.0f), Vec3(20.0f, 8.0f, 4.0f));
+        const auto emitter_only = MakeInitialEmitterFixture(float3(0.0f, 0.0f, 0.0f), float3(20.0f, 8.0f, 4.0f));
         auto no_env_access = emitter_only.MakeAccess();
         const auto excluded = IntegrateSingleBounceIndirect(no_env_access, emitter_only._receiver, 0x712u, settings);
-        Check(checks, excluded._success && excluded._irradiance == Vec3(0.0f, 0.0f, 0.0f),
+        Check(checks, excluded._success && excluded._irradiance == float3(0.0f, 0.0f, 0.0f),
               "initial direct emitter radiance is excluded from the pure indirect partition");
     }
 
     void TestTerminalEmitterAndRectangleMIS(CheckState &checks, const std::filesystem::path &output_root)
     {
-        const Vec3 emission(0.5f, 1.25f, 2.0f);
+        const float3 emission(0.5f, 1.25f, 2.0f);
         const auto fixture = MakeTerminalEmitterFixture(emission);
         const auto settings = MakeSettings(0x58f21u, 0u, 16384u);
         std::vector<CpuTransportDiagnostic> diagnostics(settings._sample_count);
@@ -591,7 +591,7 @@ namespace
                           Near(result._irradiance.z, fixture._reference.z, 2e-4f, 2e-2f),
               "one-surface Lambert scatter to an almost hemispheric finite emitter matches the independent analytic one-technique integral");
 
-        UInt valid_nee_diagnostics = 0u;
+        uint valid_nee_diagnostics = 0u;
         for (const auto &diagnostic : diagnostics)
         {
             if (diagnostic._light_pdf > 0.0f && std::isfinite(diagnostic._mis_weight) &&
@@ -602,24 +602,24 @@ namespace
               "finite emitter paired estimator records a valid light PDF, BSDF PDF and MIS weight");
 
         std::vector<CpuTraceTriangle> rectangle_scene_triangles;
-        AppendXPlane(rectangle_scene_triangles, 1.0f, 1000.0f, Vec3(-1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(rectangle_scene_triangles, 1.0f, 1000.0f, float3(-1.0f, 0.0f, 0.0f), 1u, 0u);
         CpuTraceLight rectangle;
         rectangle._type = CpuTraceLightType::kRectangle;
-        rectangle._position = Vec3(-1.0f, 0.0f, 0.0f);
-        rectangle._shape_u = Vec3(0.0f, 0.0f, 2.0f);
-        rectangle._shape_v = Vec3(0.0f, 2.0f, 0.0f);
+        rectangle._position = float3(-1.0f, 0.0f, 0.0f);
+        rectangle._shape_u = float3(0.0f, 0.0f, 2.0f);
+        rectangle._shape_v = float3(0.0f, 2.0f, 0.0f);
         rectangle._radiance = emission;
-        const auto rectangle_scene = BuildScene(rectangle_scene_triangles, {MakeMaterial(Vec3(0.65f, 0.35f, 0.2f))}, {rectangle});
-        const auto rectangle_access = BuildAccess(rectangle_scene, Vec3(0.0f, 0.0f, 0.0f), false);
+        const auto rectangle_scene = BuildScene(rectangle_scene_triangles, {MakeMaterial(float3(0.65f, 0.35f, 0.2f))}, {rectangle});
+        const auto rectangle_access = BuildAccess(rectangle_scene, float3(0.0f, 0.0f, 0.0f), false);
         std::vector<CpuTransportDiagnostic> rectangle_diagnostics(settings._sample_count);
-        const auto rectangle_result = IntegrateSingleBounceIndirect(rectangle_access, MakeReceiver(Vec3(0.0f, 0.0f, 0.0f),
-            Vec3(1.0f, 0.0f, 0.0f), 0u), 0x84au, settings, rectangle_diagnostics);
-        UInt paired_rectangle_samples = 0u, rectangle_nee_samples = 0u, rectangle_bsdf_samples = 0u;
+        const auto rectangle_result = IntegrateSingleBounceIndirect(rectangle_access, MakeReceiver(float3(0.0f, 0.0f, 0.0f),
+            float3(1.0f, 0.0f, 0.0f), 0u), 0x84au, settings, rectangle_diagnostics);
+        uint paired_rectangle_samples = 0u, rectangle_nee_samples = 0u, rectangle_bsdf_samples = 0u;
         for (const auto &diagnostic : rectangle_diagnostics)
         {
-            rectangle_nee_samples += diagnostic._nee_contribution != Vec3(0.0f, 0.0f, 0.0f);
+            rectangle_nee_samples += diagnostic._nee_contribution != float3(0.0f, 0.0f, 0.0f);
             rectangle_bsdf_samples += diagnostic._secondary_hit._type == CpuTransportHitType::kAnalyticLight &&
-                                      diagnostic._terminal_contribution != Vec3(0.0f, 0.0f, 0.0f);
+                                      diagnostic._terminal_contribution != float3(0.0f, 0.0f, 0.0f);
             if (diagnostic._secondary_hit._type == CpuTransportHitType::kAnalyticLight && diagnostic._light_pdf > 0.0f &&
                 diagnostic._bsdf_pdf > 0.0f && diagnostic._terminal_mis_weight > 0.0f &&
                 diagnostic._terminal_mis_weight < 1.0f)
@@ -628,16 +628,16 @@ namespace
         Check(checks, rectangle_result._success && paired_rectangle_samples > 0u && rectangle_nee_samples > 0u && rectangle_bsdf_samples > 0u,
               "4x4 finite rectangle records nonzero NEE, BSDF-hit, and paired MIS samples");
 
-        std::vector<Vec3> paired_seed_values, oracle_seed_values;
+        std::vector<float3> paired_seed_values, oracle_seed_values;
         paired_seed_values.reserve(kSeedSet.size());
         oracle_seed_values.reserve(kSeedSet.size());
-        for (const UInt seed : kSeedSet)
+        for (const uint seed : kSeedSet)
         {
-            const auto paired = IntegrateSingleBounceIndirect(rectangle_access, MakeReceiver(Vec3(0.0f, 0.0f, 0.0f),
-                Vec3(1.0f, 0.0f, 0.0f), 0u), 0x84au, MakeSettings(seed, 0u, 16384u, true));
-            const Vec3 oracle = IntegrateRectangleOneTechniqueOracle(rectangle_access, Vec3(0.0f, 0.0f, 0.0f),
-                Vec3(1.0f, 0.0f, 0.0f), Vec3(0.65f, 0.35f, 0.2f), rectangle._position,
-                rectangle._shape_u, rectangle._shape_v, Vec3(1.0f, 0.0f, 0.0f), emission, seed, 1048576u);
+            const auto paired = IntegrateSingleBounceIndirect(rectangle_access, MakeReceiver(float3(0.0f, 0.0f, 0.0f),
+                float3(1.0f, 0.0f, 0.0f), 0u), 0x84au, MakeSettings(seed, 0u, 16384u, true));
+            const float3 oracle = IntegrateRectangleOneTechniqueOracle(rectangle_access, float3(0.0f, 0.0f, 0.0f),
+                float3(1.0f, 0.0f, 0.0f), float3(0.65f, 0.35f, 0.2f), rectangle._position,
+                rectangle._shape_u, rectangle._shape_v, float3(1.0f, 0.0f, 0.0f), emission, seed, 1048576u);
             Check(checks, paired._success && IsFinite(paired._irradiance) && IsFinite(oracle),
                   "finite rectangle paired-MIS and independent 1,048,576-sample direct-area oracle produce finite results");
             paired_seed_values.push_back(paired._irradiance);
@@ -646,7 +646,7 @@ namespace
         const Statistics paired_stats = Measure(paired_seed_values);
         const Statistics oracle_stats = Measure(oracle_seed_values);
         bool oracle_match = true;
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
         {
             const double combined_se = std::hypot(paired_stats._standard_error[channel], oracle_stats._standard_error[channel]);
             const double bound = std::max(kAbsoluteTolerance + kRelativeTolerance * std::abs(oracle_stats._mean[channel]),
@@ -661,7 +661,7 @@ namespace
                     << "  \"seed_count\": " << kSeedSet.size() << ",\n  \"paired_path_counts\": {\"nee_contribution\": "
                     << rectangle_nee_samples << ", \"bsdf_emitter_hit\": " << rectangle_bsdf_samples
                     << ", \"paired_mis\": " << paired_rectangle_samples << "},\n  \"channels\": [\n";
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
         {
             const double error = paired_stats._mean[channel] - oracle_stats._mean[channel];
             mis_summary << "    {\"channel\": " << channel << ", \"paired_mean\": " << paired_stats._mean[channel]
@@ -680,8 +680,8 @@ namespace
                        "ray0_x,ray0_y,ray0_z,ray1_x,ray1_y,ray1_z\n";
         path_report << std::setprecision(12);
         for (const auto &diagnostic : rectangle_diagnostics)
-            path_report << diagnostic._sample_index << ',' << static_cast<UInt>(diagnostic._initial_hit._type) << ','
-                        << static_cast<UInt>(diagnostic._secondary_hit._type) << ','
+            path_report << diagnostic._sample_index << ',' << static_cast<uint>(diagnostic._initial_hit._type) << ','
+                        << static_cast<uint>(diagnostic._secondary_hit._type) << ','
                         << diagnostic._initial_hit._trace_hit._primitive_index << ','
                         << diagnostic._secondary_hit._trace_hit._primitive_index << ',' << diagnostic._light_index << ','
                         << diagnostic._light_selection_pmf << ',' << diagnostic._light_conditional_pdf << ','
@@ -698,39 +698,39 @@ namespace
         CpuTraceLight dark_point;
         dark_point._id = 2u;
         dark_point._type = CpuTraceLightType::kPoint;
-        dark_point._position = Vec3(-1.0f, 0.0f, 0.0f);
-        dark_point._radiance = Vec3(0.0f, 0.0f, 0.0f);
+        dark_point._position = float3(-1.0f, 0.0f, 0.0f);
+        dark_point._radiance = float3(0.0f, 0.0f, 0.0f);
         dark_point._radius_or_sun_angle = 0.0f;
-        const auto two_light_scene = BuildScene(rectangle_scene_triangles, {MakeMaterial(Vec3(0.65f, 0.35f, 0.2f))},
+        const auto two_light_scene = BuildScene(rectangle_scene_triangles, {MakeMaterial(float3(0.65f, 0.35f, 0.2f))},
                                                  {rectangle, dark_point});
-        const auto two_light_access = BuildAccess(two_light_scene, Vec3(0.0f, 0.0f, 0.0f), false);
-        const auto light_sample = SampleLight(two_light_access, Vec3(1.0f, 0.0f, 0.0f), 0.25f, Vec2(0.5f, 0.5f));
+        const auto two_light_access = BuildAccess(two_light_scene, float3(0.0f, 0.0f, 0.0f), false);
+        const auto light_sample = SampleLight(two_light_access, float3(1.0f, 0.0f, 0.0f), 0.25f, float2(0.5f, 0.5f));
         Check(checks, light_sample._valid && std::abs(light_sample._selection_pmf - 0.5f) <= 1e-6f &&
                           std::abs(light_sample._pdf - light_sample._selection_pmf * light_sample._conditional_pdf) <= 1e-6f,
               "uniform two-light PMF includes zero-radiance emitters and multiplies selection PMF by conditional PDF");
-        std::vector<Vec3> two_light_values;
-        for (const UInt seed : kSeedSet)
-            two_light_values.push_back(IntegrateSingleBounceIndirect(two_light_access, MakeReceiver(Vec3(0.0f, 0.0f, 0.0f),
-                Vec3(1.0f, 0.0f, 0.0f), 0u), 0x84au, MakeSettings(seed, 0u, 16384u, true))._irradiance);
+        std::vector<float3> two_light_values;
+        for (const uint seed : kSeedSet)
+            two_light_values.push_back(IntegrateSingleBounceIndirect(two_light_access, MakeReceiver(float3(0.0f, 0.0f, 0.0f),
+                float3(1.0f, 0.0f, 0.0f), 0u), 0x84au, MakeSettings(seed, 0u, 16384u, true))._irradiance);
         const Statistics two_light_stats = Measure(two_light_values);
         bool pmf_invariant = true;
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
             pmf_invariant = pmf_invariant && std::abs(two_light_stats._mean[channel] - paired_stats._mean[channel]) <=
                 std::max(kAbsoluteTolerance + kRelativeTolerance * std::abs(paired_stats._mean[channel]),
                          3.0 * std::hypot(two_light_stats._standard_error[channel], paired_stats._standard_error[channel]));
         Check(checks, pmf_invariant, "adding a zero-radiance light preserves finite-light energy within preregistered statistical tolerance");
 
         std::vector<CpuTraceTriangle> delta_triangles;
-        AppendXPlane(delta_triangles, 1.0f, 10000.0f, Vec3(-1.0f, 0.0f, 0.0f), 1u, 0u);
+        AppendXPlane(delta_triangles, 1.0f, 10000.0f, float3(-1.0f, 0.0f, 0.0f), 1u, 0u);
         CpuTraceLight point_light;
         point_light._type = CpuTraceLightType::kPoint;
-        point_light._position = Vec3(-1.0f, 0.0f, 0.0f);
+        point_light._position = float3(-1.0f, 0.0f, 0.0f);
         point_light._radiance = emission;
         point_light._radius_or_sun_angle = 0.0f;
-        const auto delta_light_scene = BuildScene(delta_triangles, {MakeMaterial(Vec3(0.65f, 0.35f, 0.2f))}, {point_light});
-        const auto delta_light_access = BuildAccess(delta_light_scene, Vec3(0.0f, 0.0f, 0.0f), false);
-        const auto delta = IntegrateSingleBounceIndirect(delta_light_access, MakeReceiver(Vec3(0.0f, 0.0f, 0.0f),
-            Vec3(1.0f, 0.0f, 0.0f), 0u), 0x84au,
+        const auto delta_light_scene = BuildScene(delta_triangles, {MakeMaterial(float3(0.65f, 0.35f, 0.2f))}, {point_light});
+        const auto delta_light_access = BuildAccess(delta_light_scene, float3(0.0f, 0.0f, 0.0f), false);
+        const auto delta = IntegrateSingleBounceIndirect(delta_light_access, MakeReceiver(float3(0.0f, 0.0f, 0.0f),
+            float3(1.0f, 0.0f, 0.0f), 0u), 0x84au,
                                                          MakeSettings(23u, 0u, 1024u));
         Check(checks, delta._success && IsFinite(delta._irradiance) &&
                           (delta._irradiance.x > 0.0f || delta._irradiance.y > 0.0f || delta._irradiance.z > 0.0f),

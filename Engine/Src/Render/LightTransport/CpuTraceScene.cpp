@@ -15,12 +15,12 @@ namespace Ailu::Render::LightTransport
         constexpr double kParallelRelativeTolerance = 1e-8;
         constexpr double kBarycentricTolerance = 1e-7;
 
-        bool IsFinite(const Vec2 &value)
+        bool IsFinite(const float2 &value)
         {
             return std::isfinite(value.x) && std::isfinite(value.y);
         }
 
-        bool IsFinite(const Vec3 &value)
+        bool IsFinite(const float3 &value)
         {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
         }
@@ -29,24 +29,24 @@ namespace Ailu::Render::LightTransport
         double DotDouble(const std::array<double, 3> &left, const std::array<double, 3> &right);
         double LengthSquaredDouble(const std::array<double, 3> &value);
 
-        double DotDouble(const Vec3 &left, const Vec3 &right)
+        double DotDouble(const float3 &left, const float3 &right)
         {
             return DotDouble(std::array<double, 3>{left.x, left.y, left.z},
                              std::array<double, 3>{right.x, right.y, right.z});
         }
 
-        std::array<double, 3> CrossDouble(const Vec3 &left, const Vec3 &right)
+        std::array<double, 3> CrossDouble(const float3 &left, const float3 &right)
         {
             return CrossDouble(std::array<double, 3>{left.x, left.y, left.z},
                                std::array<double, 3>{right.x, right.y, right.z});
         }
 
-        double LengthSquaredDouble(const Vec3 &value)
+        double LengthSquaredDouble(const float3 &value)
         {
             return LengthSquaredDouble(std::array<double, 3>{value.x, value.y, value.z});
         }
 
-        std::array<double, 3> SubtractDouble(const Vec3 &left, const Vec3 &right)
+        std::array<double, 3> SubtractDouble(const float3 &left, const float3 &right)
         {
             return {double(left.x) - right.x, double(left.y) - right.y, double(left.z) - right.z};
         }
@@ -106,15 +106,15 @@ namespace Ailu::Render::LightTransport
         struct TriangleIntersection
         {
             float _t;
-            Vec2 _barycentrics;
+            float2 _barycentrics;
         };
 
         bool IntersectTriangle(const CpuTraceTriangle &triangle, const CpuTraceRay &ray, float max_t,
                                TriangleIntersection &intersection)
         {
-            const Vec3 &position_a = triangle._positions[0];
-            const Vec3 &position_b = triangle._positions[1];
-            const Vec3 &position_c = triangle._positions[2];
+            const float3 &position_a = triangle._positions[0];
+            const float3 &position_b = triangle._positions[1];
+            const float3 &position_c = triangle._positions[2];
             const auto edge_ab = SubtractDouble(position_b, position_a);
             const auto edge_ac = SubtractDouble(position_c, position_a);
             const std::array<double, 3> direction{ray._direction.x, ray._direction.y, ray._direction.z};
@@ -149,7 +149,7 @@ namespace Ailu::Render::LightTransport
                 barycentric_v /= barycentric_sum;
             }
             intersection._t = static_cast<float>(t);
-            intersection._barycentrics = Vec2(static_cast<float>(barycentric_u), static_cast<float>(barycentric_v));
+            intersection._barycentrics = float2(static_cast<float>(barycentric_u), static_cast<float>(barycentric_v));
             return std::isfinite(intersection._t);
         }
 
@@ -178,6 +178,14 @@ namespace Ailu::Render::LightTransport
         candidate._materials.assign(input._materials.begin(), input._materials.end());
         candidate._lights.assign(input._lights.begin(), input._lights.end());
         candidate._triangles.assign(input._triangles.begin(), input._triangles.end());
+        candidate._textures.assign(input._textures.begin(), input._textures.end());
+        candidate._profile = input._profile;
+        if (input._profile != CpuTraceSceneProfile::kUntexturedOpaque && input._profile != CpuTraceSceneProfile::kTexturedOpaque &&
+            input._profile != CpuTraceSceneProfile::kStandardSurface)
+            return fail("CPU trace profile is invalid");
+        for (const auto &texture : candidate._textures)
+            if (!ValidateCpuTexture(texture))
+                return fail("CPU texture snapshot contains an invalid mip chain or non-finite texels");
 
         for (const auto &material : candidate._materials)
         {
@@ -185,14 +193,43 @@ namespace Ailu::Render::LightTransport
                 !std::isfinite(material._metallic) || material._roughness < 0.0f || material._roughness > 1.0f ||
                 material._metallic < 0.0f || material._metallic > 1.0f)
                 return fail("Material contains invalid numeric values");
-            if (!material._is_opaque || material._has_textures || material._has_transmission)
-                return fail("CPU trace profile only accepts untextured opaque materials");
+            if (input._profile == CpuTraceSceneProfile::kStandardSurface &&
+                (!std::isfinite(material._opacity) || material._opacity < 0.0f || material._opacity > 1.0f ||
+                 !std::isfinite(material._ior) || !std::isfinite(material._transmission) || material._transmission < 0.0f ||
+                 material._transmission > 1.0f || !std::isfinite(material._anisotropy) || !IsFinite(material._sigma_a) ||
+                 material._sigma_a.x < 0.0f || material._sigma_a.y < 0.0f || material._sigma_a.z < 0.0f))
+                return fail("Standard surface material contains invalid opacity, IOR, transmission, anisotropy or absorption values");
+            if (input._profile != CpuTraceSceneProfile::kStandardSurface &&
+                (!material._is_opaque || material._has_transmission || material._transmission != 0.0f || material._alpha_blend))
+                return fail("CPU trace profile only accepts opaque materials without transmission");
+            if (input._profile == CpuTraceSceneProfile::kStandardSurface && !material._is_opaque && !material._alpha_blend)
+                return fail("Standard surface profile only supports opaque or alpha-blended materials");
+            bool has_textures = false;
+            for (const auto *binding : {&material._albedo_texture, &material._roughness_texture, &material._metallic_texture, &material._emission_texture})
+            {
+                if (binding->_texture_index == kNoCpuTraceTexture)
+                    continue;
+                has_textures = true;
+                if (binding->_texture_index >= candidate._textures.size() || !ValidateCpuTextureSampler(binding->_sampler))
+                    return fail("CPU material texture binding references a missing snapshot or invalid sampler");
+                if (candidate._textures[binding->_texture_index]._is_srgb &&
+                    (binding->_sampler._address_u == CpuTextureAddress::kBorder || binding->_sampler._address_v == CpuTextureAddress::kBorder))
+                {
+                    const auto &border = binding->_sampler._border_color;
+                    for (float component : {border.x, border.y, border.z, border.w})
+                        if (component != 0.0f && component != 1.0f)
+                            return fail("CPU sRGB border profile requires exact 0/1 components; arbitrary hardware border precision is not supported");
+                }
+            }
+            if ((material._has_textures && !has_textures) ||
+                ((material._has_textures || has_textures) && input._profile == CpuTraceSceneProfile::kUntexturedOpaque))
+                return fail("CPU trace profile rejects material textures without an explicit supported texture snapshot");
         }
         for (const auto &light : candidate._lights)
         {
             if (!IsFinite(light))
                 return fail("Light snapshot contains invalid values");
-            if (static_cast<UInt>(light._type) > static_cast<UInt>(CpuTraceLightType::kTriangle))
+            if (static_cast<uint>(light._type) > static_cast<uint>(CpuTraceLightType::kTriangle))
                 return fail("Light snapshot contains an unsupported light type");
         }
 
@@ -201,13 +238,15 @@ namespace Ailu::Render::LightTransport
         for (size_t triangle_index = 0u; triangle_index < candidate._triangles.size(); ++triangle_index)
         {
             const auto &triangle = candidate._triangles[triangle_index];
+            if (uint(triangle._emitter_membership) > uint(CpuTraceEmitterMembership::kExcluded))
+                return fail("CPU triangle has invalid emitter membership");
             if (triangle._mask == 0u)
                 return fail("Triangle mask must contain at least one bit");
             if (triangle._material_index != kNoCpuTraceMaterial && triangle._material_index >= candidate._materials.size())
                 return fail("Triangle material index is outside the owned material snapshot");
 
-            const Vec3 edge_ab = triangle._positions[1] - triangle._positions[0];
-            const Vec3 edge_ac = triangle._positions[2] - triangle._positions[0];
+            const float3 edge_ab = triangle._positions[1] - triangle._positions[0];
+            const float3 edge_ac = triangle._positions[2] - triangle._positions[0];
             if (!IsFinite(triangle._positions[0]) || !IsFinite(triangle._positions[1]) || !IsFinite(triangle._positions[2]) ||
                 !IsFinite(triangle._uvs[0]) || !IsFinite(triangle._uvs[1]) || !IsFinite(triangle._uvs[2]) ||
                 !IsFinite(triangle._normals[0]) || !IsFinite(triangle._normals[1]) || !IsFinite(triangle._normals[2]) ||
@@ -364,6 +403,32 @@ namespace Ailu::Render::LightTransport
         return found_hit;
     }
 
+    Material CpuTraceScene::EvaluateMaterial(uint material_index, float2 uv, float manual_mip_bias) const
+    {
+        const auto &source = _materials[material_index];
+        const auto sample = [&](const CpuMaterialTextureBinding &binding)
+        {
+            return binding._texture_index == kNoCpuTraceTexture ? CpuTextureTexel(1.0f, 1.0f, 1.0f, 1.0f) :
+                SampleCpuTexture(_textures[binding._texture_index], binding._sampler, uv, manual_mip_bias);
+        };
+        PathMaterialParameters parameters{};
+        parameters._base_color = source._albedo;
+        parameters._opacity = source._opacity;
+        parameters._roughness = source._roughness;
+        parameters._metallic = source._metallic;
+        parameters._anisotropy = source._anisotropy;
+        parameters._ior = source._ior;
+        parameters._transmission = source._transmission;
+        parameters._sigma_a = source._sigma_a;
+        parameters._emission = source._emission;
+        parameters._emission_strength = 1.0f;
+        parameters._alpha_blend = source._alpha_blend;
+        const auto albedo = sample(source._albedo_texture);
+        const auto emission = sample(source._emission_texture);
+        return EvaluatePathMaterialSamples(parameters, albedo.xyz, albedo.w, sample(source._roughness_texture).x,
+                                           sample(source._metallic_texture).x, emission.xyz, source._emission_texture._texture_index != kNoCpuTraceTexture);
+    }
+
     bool CpuTraceScene::TraceClosest(const CpuTraceRay &ray, CpuTraceHit &hit) const
     {
         hit = CpuTraceHit{};
@@ -393,19 +458,19 @@ namespace Ailu::Render::LightTransport
         const auto geometric_cross = CrossDouble(SubtractDouble(triangle._positions[1], triangle._positions[0]),
                                                  SubtractDouble(triangle._positions[2], triangle._positions[0]));
         const double geometric_length = std::sqrt(LengthSquaredDouble(geometric_cross));
-        const Vec3 geometric_normal(static_cast<float>(geometric_cross[0] / geometric_length),
+        const float3 geometric_normal(static_cast<float>(geometric_cross[0] / geometric_length),
                                     static_cast<float>(geometric_cross[1] / geometric_length),
                                     static_cast<float>(geometric_cross[2] / geometric_length));
         const std::array<double, 3> direction{ray._direction.x, ray._direction.y, ray._direction.z};
         const bool expected_front_face = DotDouble(direction, geometric_cross) < 0.0;
         if (hit._front_face != expected_front_face)
             return false;
-        Vec3 shading_normal = triangle._normals[0] * barycentric_w + triangle._normals[1] * barycentric_u +
+        float3 shading_normal = triangle._normals[0] * barycentric_w + triangle._normals[1] * barycentric_u +
                               triangle._normals[2] * barycentric_v;
         if (!IsFinite(shading_normal) || LengthSquaredDouble(shading_normal) <= 1e-20)
             return false;
         shading_normal = Math::Normalize(shading_normal);
-        if (DotDouble(shading_normal, geometric_normal) < 0.0)
+        if (_profile != CpuTraceSceneProfile::kStandardSurface && DotDouble(shading_normal, geometric_normal) < 0.0)
             shading_normal = -shading_normal;
         if (!hit._front_face)
             shading_normal = -shading_normal;

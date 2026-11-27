@@ -8,6 +8,7 @@
 #include "Render/Features/Surfel/SurfelDebugData.h"
 #include "Render/Features/Surfel/SurfelSceneGeometry.h"
 #include "Render/LightTransport/SurfelReferenceFill.h"
+#include "Render/LightTransport/CpuTransportJobs.h"
 #include "Render/Shader.h"
 #include "Render/ShaderFeatureInterop.h"
 
@@ -90,6 +91,7 @@ namespace Ailu::Render
 
     public:
         SurfelGIFeature();
+        ~SurfelGIFeature() override;
         bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
         void AddRenderPasses(Renderer &renderer, const RenderPassContext &rendering_data,
                              const ResolvedRenderViewConfig &view_config) final;
@@ -122,7 +124,19 @@ namespace Ailu::Render
                     (_reference_result._point_revision == _debug_source.PointRevision() &&
                      _reference_result._settings._mode == _reference_config._mode));
         }
-        bool FillReference(const SceneManagement::Scene *scene, String &error);
+        using ReferenceCompletionCallback = std::function<void(u64, bool, const String &)>;
+        // Progress is worker-safe state notification only; callbacks must not access UI/Scene/Feature objects.
+        using ReferenceProgressCallback = std::function<void(u64, u64)>;
+        // True means accepted. Scene extraction stays on the owner thread; tracing and filling finish asynchronously.
+        bool FillReference(const SceneManagement::Scene *scene, String &error,
+                           ReferenceCompletionCallback completion = {}, ReferenceProgressCallback progress = {});
+        bool ReferencePending() const { return _reference_job.IsValid(); }
+        u64 ReferenceRequestId() const { return _reference_request_id; }
+        u64 ReferenceCompletedSamples() const;
+        u64 ReferenceTotalSamples() const;
+        // Nonblocking unless a ready result needs the existing main/render publication synchronization.
+        void PollReferenceFill();
+        void CancelReferenceFill();
         void ResetReference();
         bool ExportReference(const String &path, String &error) const;
         // Runtime 48B records. Count stays zero while a rebuilt snapshot is waiting for its upload.
@@ -135,6 +149,9 @@ namespace Ailu::Render
         u32 SurfelBufferCapacity() const { return _surfel_buffer_capacity; }
 
     private:
+        struct ReferenceCompletionOwner;
+        bool PublishReferenceResult(LightTransport::SurfelReferenceFillResult candidate, const SceneManagement::Scene *scene, String &error);
+        void NotifyReferenceCompletion(u64 request_id, bool success, const String &message);
         void SyncSceneSettings(const SceneManagement::Scene &scene);
         void PrepareDeferredLighting(RDG::RenderGraph &graph, RenderPassContext &rendering_data);
         bool UploadSurfelsIfDirty();
@@ -146,6 +163,18 @@ namespace Ailu::Render
         SurfelStaticBuildStats _static_stats;
         LightTransport::SurfelReferenceSettings _reference_config;
         LightTransport::SurfelReferenceFillResult _reference_result;
+        LightTransport::CpuSurfelFillJob _reference_job;
+        std::shared_ptr<ReferenceCompletionOwner> _reference_completion_owner;
+        ReferenceCompletionCallback _reference_completion;
+        std::weak_ptr<SceneManagement::SceneLifetimeReference> _pending_reference_scene;
+        u64 _reference_request_id = 0u;
+        u64 _reference_completed_samples = 0u;
+        u64 _reference_total_samples = 0u;
+        double _reference_prepare_ms = 0.0;
+        u64 _pending_reference_scene_edit_revision = 0u;
+        u64 _pending_reference_point_revision = 0u;
+        bool _pending_reference_scene_bound = false;
+        bool _reference_stopping = false;
         String _reference_last_message = "Not filled";
         bool _reference_last_succeeded = false;
         bool _reference_scene_bound = false;

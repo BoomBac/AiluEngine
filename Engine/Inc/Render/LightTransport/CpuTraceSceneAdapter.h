@@ -36,7 +36,8 @@ namespace Ailu::Render::LightTransport
     };
 
     // Owner-thread/synchronized extraction. The returned scene owns every value used during tracing.
-    // M2 profile: static opaque Standard Lit, untextured materials, no environment or emissive geometry.
+    // The default preserves the M2/M4 reference profile. Textured opaque extraction is an explicit opt-in.
     AILU_API CpuTraceSceneSnapshot BuildCpuTraceSceneSnapshot(const SceneManagement::Scene &scene,
-                                                              u32 max_triangles = 262144u);
+                                                              u32 max_triangles = 262144u,
+                                                              CpuTraceSceneProfile profile = CpuTraceSceneProfile::kUntexturedOpaque);
 }

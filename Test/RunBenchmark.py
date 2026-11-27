@@ -22,7 +22,9 @@ kProtected = ("Editor/EngineConfig.json", "Editor/EditorConfig.json", "Editor/do
               "Engine/Res/Materials/StandardPBR.alasset", "FileAppender_log.txt", "imgui.ini", "render_graph.dot", "render_graph_timeline.dot")
 kSourceFiles = ("Test/RunBenchmark.py", "Test/RunBenchmark.ps1", "Test/BenchmarkData.py", "Test/AnalyzeBenchmark.py", "Test/BenchmarkSchema.json",
                 "Test/BenchmarkCases.json", "Test/RunRhiValidation.ps1", "Test/RunRhiEditorBaseline.ps1", "Test/AnalyzeRhiPerformance.py",
-                "Test/CompareRhiPerformance.py", "Editor/Src/EditorMain.cpp", "Editor/Inc/Automation/BenchmarkFrameCapture.h", "CMakePresets.json")
+                "Test/CompareRhiPerformance.py", "Editor/Src/EditorMain.cpp", "Editor/Inc/Automation/BenchmarkFrameCapture.h",
+                "Test/RhiValidation.cpp", "Test/RhiPerformanceValidation.h", "Test/RenderCpuBenchmarkDriver.h",
+                "Engine/Inc/Render/ShaderInterop.h", "Engine/Inc/Render/ShaderInteropTypes.h", "CMakePresets.json")
 
 
 def Hash(path):
@@ -32,7 +34,7 @@ def Hash(path):
 def ShaderHash():
     digest = hashlib.sha256()
     paths = [path for path in (kRepo / "Engine/Res").rglob("*") if path.is_file() and path.suffix.lower() in (".hlsl", ".hlsli", ".shader")]
-    paths.append(kRepo / "Engine/Inc/Render/ShaderInterop.h")
+    paths.extend((kRepo / "Engine/Inc/Render/ShaderInterop.h", kRepo / "Engine/Inc/Render/ShaderInteropTypes.h"))
     for path in sorted(paths):
         digest.update(str(path.relative_to(kRepo)).replace("\\", "/").encode())
         digest.update(path.read_bytes())
@@ -220,6 +222,7 @@ def Main(argv=None):
     parser.add_argument("--timeout-seconds", type=int, default=300)
     parser.add_argument("--no-statistics", action="store_true")
     parser.add_argument("--gbv", action="store_true", help="GPU Debug correctness adapter only")
+    parser.add_argument("--background", action="store_true", help="Hidden-window CPU Renderer E2E; does not change foreground state")
     parser.add_argument("--size", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--regression-rounds", type=int, default=0, help="CPU-only measured fault-injection work, zero normally")
@@ -232,6 +235,8 @@ def Main(argv=None):
         raise ValueError("Invalid warmup/timeout/seed")
     if not 0 <= options.regression_rounds <= 1000000 or (options.regression_rounds and case["adapter"] != "cpu"):
         raise ValueError("Regression injection requires a CPU case and at most1000000 rounds")
+    if options.background and (case["adapter"] != "e2e" or not case.get("fixture_case", "").startswith("render.cpu.")):
+        raise ValueError("--background is supported only by render.cpu.* Editor E2E cases")
     if case["adapter"] == "e2e":
         from E2eBenchmark import RunE2e
         fixture_case = ReadJson(kRepo / "Test/E2eBenchmarkCases.json")["cases"][case["fixture_case"]]

@@ -16,28 +16,28 @@ namespace Ailu::Render::LightTransport
 
     struct SurfelReferencePoint
     {
-        UInt _stable_id = 0u;
-        Vec3 _position = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _normal = Vec3(0.0f, 0.0f, 1.0f);
-        Vec3 _irradiance = Vec3(0.0f, 0.0f, 0.0f);
-        UInt _sample_count = 0u;
+        uint _stable_id = 0u;
+        float3 _position = float3(0.0f, 0.0f, 0.0f);
+        float3 _normal = float3(0.0f, 0.0f, 1.0f);
+        float3 _irradiance = float3(0.0f, 0.0f, 0.0f);
+        uint _sample_count = 0u;
     };
 
     struct SurfelReferenceSettings
     {
         ESurfelReferenceMode _mode = ESurfelReferenceMode::kManualConstant;
-        Vec3 _manual_irradiance = Vec3(1.0f, 1.0f, 1.0f);
-        Vec3 _gradient_axis = Vec3(0.0f, 0.0f, 1.0f);
-        Vec3 _gradient_scale = Vec3(1.0f, 1.0f, 1.0f);
-        Vec3 _gradient_offset = Vec3(0.0f, 0.0f, 0.0f);
-        UInt _seed = 0u;
-        UInt _samples_per_surfel = 4096u;
+        float3 _manual_irradiance = float3(1.0f, 1.0f, 1.0f);
+        float3 _gradient_axis = float3(0.0f, 0.0f, 1.0f);
+        float3 _gradient_scale = float3(1.0f, 1.0f, 1.0f);
+        float3 _gradient_offset = float3(0.0f, 0.0f, 0.0f);
+        uint _seed = 0u;
+        uint _samples_per_surfel = 4096u;
         u64 _max_total_samples = 16777216u;
         ECpuIrradianceProfile _profile = ECpuIrradianceProfile::kOpaqueGgxSingleSurfaceScatter;
         float _max_distance = 10000.0f;
         float _ray_offset = 1e-4f;
         bool _environment_nee = true;
-        Vec3 _constant_environment = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _constant_environment = float3(0.0f, 0.0f, 0.0f);
         bool _environment_enabled = false;
     };
 
@@ -50,16 +50,16 @@ namespace Ailu::Render::LightTransport
         u64 _input_point_hash = 0u;
         u64 _output_point_hash = 0u;
         u64 _total_samples = 0u;
-        Vec3 _minimum_irradiance = Vec3(0.0f, 0.0f, 0.0f);
-        Vec3 _maximum_irradiance = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _minimum_irradiance = float3(0.0f, 0.0f, 0.0f);
+        float3 _maximum_irradiance = float3(0.0f, 0.0f, 0.0f);
         double _elapsed_milliseconds = 0.0;
-        UInt _error_count = 0u;
-        UInt _non_finite_count = 0u;
+        uint _error_count = 0u;
+        uint _non_finite_count = 0u;
         bool _success = false;
         String _error;
     };
 
-    inline constexpr UInt kMaxSurfelReferencePoints = 4096u;
+    inline constexpr uint kMaxSurfelReferencePoints = 4096u;
     inline constexpr u64 kMaxSurfelReferenceTotalSamples = 16777216u;
 
     // Builds a complete candidate without changing the supplied point span. Callers publish only successful results.
@@ -68,6 +68,31 @@ namespace Ailu::Render::LightTransport
                                                             const CpuTraceScene *scene, u64 scene_revision,
                                                             u64 point_revision,
                                                             const SurfelReferenceSettings &settings);
+
+    struct SurfelReferenceSampleChunkResult
+    {
+        double _sum[3]{};
+        uint _sample_count = 0u;
+        bool _success = false;
+        bool _non_finite = false;
+        String _error;
+    };
+
+    AILU_API bool ValidateSurfelReferenceFillInput(std::span<const SurfelReferencePoint> points,
+                                                   const CpuTraceScene *scene, u64 scene_revision,
+                                                   const SurfelReferenceSettings &settings, String &error,
+                                                   uint &error_count, uint &non_finite_count);
+    AILU_API bool ValidateSurfelReferenceRequest(std::span<const SurfelReferencePoint> points,
+                                                  const CpuTraceScene *scene, u64 scene_revision,
+                                                  const SurfelReferenceSettings &settings, String &error);
+    AILU_API SurfelReferenceSampleChunkResult IntegrateSurfelReferenceSampleChunk(
+        const CpuTransportSceneAccess &scene_access, const SurfelReferencePoint &point,
+        const SurfelReferenceSettings &settings, uint sample_begin, uint sample_count);
+    AILU_API SurfelReferenceFillResult FinalizeSurfelReferenceFill(
+        std::span<const SurfelReferencePoint> input_points, std::span<const float3> irradiance,
+        std::span<const uint> sample_counts, const SurfelReferenceSettings &settings,
+        u64 scene_revision, u64 point_revision, u64 total_samples, double elapsed_milliseconds,
+        uint error_count = 0u, uint non_finite_count = 0u);
 
     AILU_API bool WriteSurfelReferenceCsv(std::ostream &output, const SurfelReferenceFillResult &result,
                                           String &error);

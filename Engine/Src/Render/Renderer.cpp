@@ -532,10 +532,33 @@ namespace Ailu::Render
         auto &entry = _scene_preparations[s.HashCode()];
         if (entry._preparation == nullptr)
             entry._preparation = MakeScope<SceneRenderPreparation>();
-        entry._last_used_frame = _p_context->GetFrameCount();
-        if (!entry._preparation->IsPrepared(s, entry._last_used_frame))
+        const u64 frame_index = _p_context->GetFrameCount();
+        entry._last_used_frame = frame_index;
+        const bool should_prepare = !entry._preparation->IsPrepared(s, frame_index);
+        if (should_prepare)
             entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
+        if (_frame_scene_preparation_stats_enabled)
+        {
+            auto &stats = _frame_scene_preparation_stats[s.HashCode()];
+            if (stats._frame_index != frame_index)
+                stats = FrameScenePreparationStats{frame_index, 0u, 0u, false};
+            if (should_prepare)
+                ++stats._prepare_count;
+            const auto &primitives = entry._preparation->Data()._primitives;
+            stats._primitive_count = primitives != nullptr ? static_cast<u32>(primitives->size()) : 0u;
+            stats._available = entry._preparation->IsPrepared(s, frame_index);
+        }
         return *entry._preparation;
+    }
+
+    Renderer::FrameScenePreparationStats Renderer::GetFrameScenePreparationStats(const Scene &scene, u64 frame_index) const
+    {
+        if (!_frame_scene_preparation_stats_enabled)
+            return {};
+        const auto entry = _frame_scene_preparation_stats.find(scene.HashCode());
+        if (entry == _frame_scene_preparation_stats.end() || entry->second._frame_index != frame_index)
+            return {};
+        return entry->second;
     }
 
     ViewRenderData &Renderer::PrepareViews(const Scene &s, const Camera &cam, const RenderPassContext &rendering_data)

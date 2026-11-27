@@ -190,6 +190,7 @@ namespace Ailu
             {
                 const auto &stats = feature.ReferenceStats();
                 const auto &settings = feature.ReferenceConfig();
+                const bool pending = feature.ReferencePending();
                 AutomationObject result;
                 result.emplace("action", AutomationValue(action));
                 const bool result_succeeded = stats._success;
@@ -199,6 +200,12 @@ namespace Ailu
                     ? SurfelReferenceModeName(stats._settings._mode) : "none"));
                 result.emplace("last_succeeded", AutomationValue(feature.ReferenceLastSucceeded()));
                 result.emplace("result_succeeded", AutomationValue(result_succeeded));
+                result.emplace("pending", AutomationValue(pending));
+                result.emplace("request_id", AutomationValue(std::to_string(feature.ReferenceRequestId())));
+                result.emplace("completed_samples", AutomationValue(std::to_string(feature.ReferenceCompletedSamples())));
+                result.emplace("requested_samples", AutomationValue(std::to_string(feature.ReferenceTotalSamples())));
+                result.emplace("operation_state", AutomationValue(pending ? "running" :
+                    result_succeeded && feature.ReferenceLastSucceeded() ? "completed" : "idle_or_failed"));
                 result.emplace("message", AutomationValue(feature.ReferenceLastMessage()));
                 result.emplace("error", AutomationValue(stats._error));
                 result.emplace("provenance", AutomationValue(result_succeeded
@@ -624,7 +631,7 @@ namespace Ailu
             {
                 AutomationMethodDesc desc;
                 desc._name = "render.surfel_reference";
-                desc._description = "Inspect, explicitly fill, reset, or export CPU Surfel reference irradiance for the current point set.";
+                desc._description = "Inspect, submit asynchronous CPU Surfel reference fill, reset, or export the current point set. Poll status by request_id for completion.";
                 desc._permission = EAutomationPermission::kExternalEffect;
                 desc._input_schema.AddParam("action", "status (default), fill, reset, or export.", EAutomationValueType::kString)
                     ._enum_values = {"status", "fill", "reset", "export"};
@@ -663,7 +670,10 @@ namespace Ailu
                             return AutomationResult::Fail(AutomationErrors::kEditorNotReady, "SurfelGIFeature unavailable");
 
                         if (action == "status")
+                        {
+                            feature->PollReferenceFill();
                             return AutomationResult::Ok(AutomationValue(BuildSurfelReferenceStatus(scene, *feature, action)));
+                        }
 
                         if (action == "export")
                         {
@@ -693,6 +703,14 @@ namespace Ailu
                             feature->ResetReference();
                             AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
                             result.emplace("operation_succeeded", AutomationValue(feature->ReferenceLastSucceeded()));
+                            return AutomationResult::Ok(AutomationValue(std::move(result)));
+                        }
+                        if (feature->ReferencePending())
+                        {
+                            AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
+                            result.emplace("operation_accepted", AutomationValue(false));
+                            result.emplace("operation_succeeded", AutomationValue(false));
+                            result.emplace("error", AutomationValue("A Surfel reference fill is already running"));
                             return AutomationResult::Ok(AutomationValue(std::move(result)));
                         }
 
@@ -789,23 +807,57 @@ namespace Ailu
                         const u64 point_revision = feature->DebugSource().PointRevision();
                         const bool cpu_reference = config._mode == LightTransport::ESurfelReferenceMode::kCpuReference;
                         String error;
-                        const bool filled = feature->FillReference(cpu_reference ? scene : nullptr, error);
+                        auto progress = EditorApp::GetEditor()->GetProgressService().BeginTask("Surfel reference fill", 0u, false);
+                        if (!progress.Id())
+                            return AutomationResult::Fail(AutomationErrors::kEditorNotReady,
+                                                          "Editor progress service is shutting down");
+                        const bool accepted = feature->FillReference(cpu_reference ? scene : nullptr, error,
+                            [progress](u64, bool succeeded, const String &message) mutable
+                            {
+                                if (succeeded)
+                                {
+                                    progress.SetMessage("Surfel reference fill completed");
+                                    progress.Complete();
+                                }
+                                else if (message.find("Reference fill cancelled") != String::npos)
+                                {
+                                    progress.SetMessage(message);
+                                    progress.Cancel();
+                                }
+                                else
+                                {
+                                    progress.SetMessage(message);
+                                    progress.Fail(message);
+                                }
+                            },
+                            [progress](u64 completed, u64 total) mutable
+                            {
+                                progress.SetTotal(total);
+                                progress.SetCompleted(completed);
+                            });
                         const bool geometry_stable = geometry_hash == feature->StaticGeometryChecksum() &&
                                                      point_count == feature->DebugSource().PointCount() &&
                                                      point_revision == feature->DebugSource().PointRevision();
-                        if (!filled || !geometry_stable)
+                        if (!accepted || !geometry_stable)
                         {
                             if (!geometry_stable)
                                 error = "Reference operation changed the fixed Surfel point set";
                             AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
+                            result.emplace("operation_accepted", AutomationValue(false));
                             result.emplace("operation_succeeded", AutomationValue(false));
                             result.emplace("geometry_stable", AutomationValue(geometry_stable));
                             result.emplace("error", AutomationValue(error));
+                            progress.Fail(error);
                             return AutomationResult::Ok(AutomationValue(std::move(result)));
                         }
 
+                        progress.SetMessage("Fill accepted; CPU samples are running");
                         AutomationObject result = BuildSurfelReferenceStatus(scene, *feature, action);
-                        result.emplace("operation_succeeded", AutomationValue(true));
+                        result.emplace("operation_accepted", AutomationValue(true));
+                        result.emplace("operation_succeeded", AutomationValue(!feature->ReferencePending() &&
+                                                                               feature->ReferenceLastSucceeded()));
+                        result.emplace("pending", AutomationValue(feature->ReferencePending()));
+                        result.emplace("request_id", AutomationValue(std::to_string(feature->ReferenceRequestId())));
                         result.emplace("geometry_stable", AutomationValue(true));
                         return AutomationResult::Ok(AutomationValue(std::move(result)));
                     });

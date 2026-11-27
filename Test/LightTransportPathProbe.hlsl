@@ -10,69 +10,69 @@
 
 struct ProbeTriangle
 {
-    Vec3 _p0;
-    Vec3 _p1;
-    Vec3 _p2;
-    Vec3 _albedo;
+    float3 _p0;
+    float3 _p1;
+    float3 _p2;
+    float3 _albedo;
     float _roughness;
     float _metallic;
 };
 
 struct ProbeScene
 {
-    UInt _profile;
-    UInt _mode;
-    UInt _receiver_index;
+    uint _profile;
+    uint _mode;
+    uint _receiver_index;
     bool _environment_nee;
-    Vec3 _receiver_position;
-    Vec3 _receiver_normal;
-    Vec3 _environment;
+    float3 _receiver_position;
+    float3 _receiver_normal;
+    float3 _environment;
 };
 
 StructuredBuffer<ProbeTriangle> g_triangles : register(t0);
-RWStructuredBuffer<UInt> g_output : register(u0);
+RWStructuredBuffer<uint> g_output : register(u0);
 #ifdef LT_PROBE_DXR
 RaytracingAccelerationStructure g_scene : register(t1);
 #endif
 
-static const UInt kProbeTriangleCount = 4u;
-static const UInt kProbeSamplesPerProfile = 64u;
-static const UInt kProbeProfileCount = 2u;
-static const UInt kProbeReceiverPointCount = 4u;
-static const UInt kProbeReceiverModeCount = 3u;
-static const UInt kProbePathModeCount = 2u;
-static const UInt kProbeWordsPerRecord = 24u;
-static const UInt kProbeStableId = 0x13579bdu;
-static const UInt kProbeSeed = 0x2468ace0u;
-static const UInt kProbeMaxDepth = 2u;
+static const uint kProbeTriangleCount = 4u;
+static const uint kProbeSamplesPerProfile = 64u;
+static const uint kProbeProfileCount = 2u;
+static const uint kProbeReceiverPointCount = 4u;
+static const uint kProbeReceiverModeCount = 3u;
+static const uint kProbePathModeCount = 2u;
+static const uint kProbeWordsPerRecord = 24u;
+static const uint kProbeStableId = 0x13579bdu;
+static const uint kProbeSeed = 0x2468ace0u;
+static const uint kProbeMaxDepth = 2u;
 
 struct ProbeTriangleHit
 {
     float _distance;
     float _bary_u;
     float _bary_v;
-    UInt _triangle_index;
-    UInt _front_face;
-    Vec3 _geometric_normal;
+    uint _triangle_index;
+    uint _front_face;
+    float3 _geometric_normal;
 };
 
 #ifndef LT_PROBE_DXR
-ProbeTriangleHit ProbeIntersectTriangle(Vec3 origin, Vec3 direction, ProbeTriangle triangle_data, UInt triangle_index,
+ProbeTriangleHit ProbeIntersectTriangle(float3 origin, float3 direction, ProbeTriangle triangle_data, uint triangle_index,
                                         float closest_distance)
 {
     ProbeTriangleHit hit = (ProbeTriangleHit)0;
-    const Vec3 edge1 = triangle_data._p1 - triangle_data._p0;
-    const Vec3 edge2 = triangle_data._p2 - triangle_data._p0;
-    const Vec3 p = LT_Cross(direction, edge2);
+    const float3 edge1 = triangle_data._p1 - triangle_data._p0;
+    const float3 edge2 = triangle_data._p2 - triangle_data._p0;
+    const float3 p = LT_Cross(direction, edge2);
     const float determinant = LT_Dot(edge1, p);
     if (abs(determinant) <= 1e-7f)
         return hit;
     const float inverse_determinant = 1.0f / determinant;
-    const Vec3 t = origin - triangle_data._p0;
+    const float3 t = origin - triangle_data._p0;
     const float u = LT_Dot(t, p) * inverse_determinant;
     if (u < 0.0f || u > 1.0f)
         return hit;
-    const Vec3 q = LT_Cross(t, edge1);
+    const float3 q = LT_Cross(t, edge1);
     const float v = LT_Dot(direction, q) * inverse_determinant;
     if (v < 0.0f || u + v > 1.0f)
         return hit;
@@ -88,13 +88,13 @@ ProbeTriangleHit ProbeIntersectTriangle(Vec3 origin, Vec3 direction, ProbeTriang
     return hit;
 }
 
-ProbeTriangleHit ProbeTraceClosestTriangle(Vec3 origin, Vec3 direction)
+ProbeTriangleHit ProbeTraceClosestTriangle(float3 origin, float3 direction)
 {
     ProbeTriangleHit closest = (ProbeTriangleHit)0;
     closest._distance = 1e20f;
     closest._triangle_index = 0xffffffffu;
     [loop]
-    for (UInt triangle_index = 0u; triangle_index < kProbeTriangleCount; ++triangle_index)
+    for (uint triangle_index = 0u; triangle_index < kProbeTriangleCount; ++triangle_index)
     {
         const ProbeTriangleHit candidate = ProbeIntersectTriangle(origin, direction, g_triangles[triangle_index],
                                                                   triangle_index, closest._distance);
@@ -123,7 +123,7 @@ void ProbeMiss(inout ProbeTriangleHit hit)
     hit._triangle_index = 0xffffffffu;
 }
 
-ProbeTriangleHit ProbeTraceClosestTriangle(Vec3 origin, Vec3 direction)
+ProbeTriangleHit ProbeTraceClosestTriangle(float3 origin, float3 direction)
 {
     ProbeTriangleHit hit = (ProbeTriangleHit)0;
     hit._distance = 1e20f;
@@ -138,15 +138,15 @@ ProbeTriangleHit ProbeTraceClosestTriangle(Vec3 origin, Vec3 direction)
 }
 #endif
 
-Vec3 ProbeGetReceiverPosition(UInt receiver_index)
+float3 ProbeGetReceiverPosition(uint receiver_index)
 {
-    if (receiver_index == 0u) return Vec3(0.0f, 0.0f, 0.0f);
-    if (receiver_index == 1u) return Vec3(0.95f, 0.0f, 0.0f);
-    if (receiver_index == 2u) return Vec3(0.0f, 0.0f, -0.25f);
-    return Vec3(1.1f, 0.0f, 0.0f);
+    if (receiver_index == 0u) return float3(0.0f, 0.0f, 0.0f);
+    if (receiver_index == 1u) return float3(0.95f, 0.0f, 0.0f);
+    if (receiver_index == 2u) return float3(0.0f, 0.0f, -0.25f);
+    return float3(1.1f, 0.0f, 0.0f);
 }
 
-LtPathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 direction)
+LtPathHit ProbeTraceClosest(ProbeScene scene, float3 origin, float3 direction)
 {
     LtPathHit result = (LtPathHit)0;
     result._kind = kLtPathMiss;
@@ -155,17 +155,17 @@ LtPathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 direction)
     result._distance = 1e20f;
     result._light_pdf = 0.0f;
     result._opacity = 1.0f;
-    result._position = Vec3(0.0f, 0.0f, 0.0f);
-    result._geometric_normal = Vec3(0.0f, 0.0f, 1.0f);
-    result._shading_normal = Vec3(0.0f, 0.0f, 1.0f);
-    result._albedo = Vec3(0.0f, 0.0f, 0.0f);
-    result._radiance = Vec3(0.0f, 0.0f, 0.0f);
-    result._emission = Vec3(0.0f, 0.0f, 0.0f);
+    result._position = float3(0.0f, 0.0f, 0.0f);
+    result._geometric_normal = float3(0.0f, 0.0f, 1.0f);
+    result._shading_normal = float3(0.0f, 0.0f, 1.0f);
+    result._albedo = float3(0.0f, 0.0f, 0.0f);
+    result._radiance = float3(0.0f, 0.0f, 0.0f);
+    result._emission = float3(0.0f, 0.0f, 0.0f);
     result._is_glass = false;
     result._is_emissive_light = false;
     result._front_face = 0u;
 
-    const Vec3 receiver_delta = origin - scene._receiver_position;
+    const float3 receiver_delta = origin - scene._receiver_position;
     if ((scene._mode == 1u || scene._mode == 2u) && LT_Dot(receiver_delta, receiver_delta) < 1e-12f)
     {
         result._kind = kLtPathSurface;
@@ -174,7 +174,7 @@ LtPathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 direction)
         result._position = scene._receiver_position;
         result._geometric_normal = scene._receiver_normal;
         result._shading_normal = scene._receiver_normal;
-        result._albedo = Vec3(kTransportPi, kTransportPi, kTransportPi);
+        result._albedo = float3(kTransportPi, kTransportPi, kTransportPi);
         return result;
     }
 
@@ -191,7 +191,7 @@ LtPathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 direction)
         result._shading_normal = triangle_hit._front_face != 0u
             ? triangle_hit._geometric_normal : -triangle_hit._geometric_normal;
         result._albedo = triangle_data._albedo;
-        result._emission = Vec3(0.0f, 0.0f, 0.0f);
+        result._emission = float3(0.0f, 0.0f, 0.0f);
     }
     return result;
 }
@@ -200,25 +200,25 @@ LtPathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 direction)
 // Preserve this adapter boundary: DXC -Od otherwise miscompiles its returned state across TraceRay in the caller's loop.
 [noinline]
 #endif
-LtPathScatterStep ProbeEvaluateScatter(ProbeScene scene, LtPathHit hit, Vec3 outgoing,
-                                       UInt depth, inout RandomState random_state)
+LtPathScatterStep ProbeEvaluateScatter(ProbeScene scene, LtPathHit hit, float3 outgoing,
+                                       uint depth, inout RandomState random_state)
 {
     LtPathScatterStep result = (LtPathScatterStep)0;
-    result._direct_lighting = Vec3(0.0f, 0.0f, 0.0f);
-    result._ray_origin = Vec3(0.0f, 0.0f, 0.0f);
-    result._ray_direction = Vec3(0.0f, 0.0f, 1.0f);
-    result._throughput_weight = Vec3(0.0f, 0.0f, 0.0f);
-    result._next_medium_sigma_a = Vec3(0.0f, 0.0f, 0.0f);
+    result._direct_lighting = float3(0.0f, 0.0f, 0.0f);
+    result._ray_origin = float3(0.0f, 0.0f, 0.0f);
+    result._ray_direction = float3(0.0f, 0.0f, 1.0f);
+    result._throughput_weight = float3(0.0f, 0.0f, 0.0f);
+    result._next_medium_sigma_a = float3(0.0f, 0.0f, 0.0f);
     result._bsdf_pdf = 0.0f;
     result._valid = false;
     result._carry_mis = false;
     result._is_transmission = false;
 
-    Vec3 normal = hit._shading_normal;
+    float3 normal = hit._shading_normal;
     if (LT_Dot(normal, outgoing) <= 0.0f)
         normal = hit._geometric_normal;
     const bool synthetic_receiver = hit._surface_token == 0xffffffffu;
-    Vec3 direct_lighting = Vec3(0.0f, 0.0f, 0.0f);
+    float3 direct_lighting = float3(0.0f, 0.0f, 0.0f);
     if (scene._environment_nee)
     {
         const float environment_u = SampleUnit(random_state);
@@ -226,14 +226,14 @@ LtPathScatterStep ProbeEvaluateScatter(ProbeScene scene, LtPathHit hit, Vec3 out
         const float environment_z = 1.0f - 2.0f * environment_u;
         const float environment_radius = LT_Sqrt(LT_Max(0.0f, 1.0f - environment_z * environment_z));
         const float environment_phi = 2.0f * kTransportPi * environment_v;
-        const Vec3 environment_direction = Vec3(environment_radius * LT_Cos(environment_phi),
+        const float3 environment_direction = float3(environment_radius * LT_Cos(environment_phi),
             environment_radius * LT_Sin(environment_phi), environment_z);
         const float environment_pdf = 1.0f / (4.0f * kTransportPi);
         const float cosine = LT_Max(LT_Dot(normal, environment_direction), 0.0f);
         if (cosine > 0.0f)
         {
             float environment_bsdf_pdf = 0.0f;
-            Vec3 environment_bsdf;
+            float3 environment_bsdf;
             if (synthetic_receiver || scene._profile == 0u)
             {
                 environment_bsdf = hit._albedo * (1.0f / kTransportPi);
@@ -250,7 +250,7 @@ LtPathScatterStep ProbeEvaluateScatter(ProbeScene scene, LtPathHit hit, Vec3 out
                 environment_bsdf_pdf = evaluation._pdf;
             }
             const float side = LT_Dot(hit._geometric_normal, environment_direction) >= 0.0f ? 1.0f : -1.0f;
-            const Vec3 shadow_origin = hit._position + hit._geometric_normal * (side * 1e-4f);
+            const float3 shadow_origin = hit._position + hit._geometric_normal * (side * 1e-4f);
             const LtPathHit blocker = ProbeTraceClosest(scene, shadow_origin, environment_direction);
             if (blocker._kind == kLtPathMiss)
             {
@@ -260,14 +260,14 @@ LtPathScatterStep ProbeEvaluateScatter(ProbeScene scene, LtPathHit hit, Vec3 out
             }
         }
     }
-    Vec3 direction;
-    Vec3 weight;
+    float3 direction;
+    float3 weight;
     float pdf = 0.0f;
     if (synthetic_receiver || scene._profile == 0u)
     {
         const float sample_u = SampleUnit(random_state);
         const float sample_v = SampleUnit(random_state);
-        direction = SampleCosineHemisphere(normal, Vec2(sample_u, sample_v));
+        direction = SampleCosineHemisphere(normal, float2(sample_u, sample_v));
         weight = hit._albedo;
         pdf = PdfCosineHemisphere(LT_Dot(normal, direction));
     }
@@ -302,7 +302,7 @@ LtPathScatterStep ProbeEvaluateScatter(ProbeScene scene, LtPathHit hit, Vec3 out
     return result;
 }
 
-Vec3 ProbeMissContribution(ProbeScene scene, Vec3 throughput, Vec3 direction,
+float3 ProbeMissContribution(ProbeScene scene, float3 throughput, float3 direction,
                            float previous_bsdf_pdf, bool has_previous_bsdf_sample)
 {
     float mis_weight = 1.0f;
@@ -311,7 +311,7 @@ Vec3 ProbeMissContribution(ProbeScene scene, Vec3 throughput, Vec3 direction,
     return throughput * scene._environment * mis_weight;
 }
 
-Vec3 ProbeOffsetOrigin(ProbeScene scene, LtPathHit hit, Vec3 direction)
+float3 ProbeOffsetOrigin(ProbeScene scene, LtPathHit hit, float3 direction)
 {
     const float side = LT_Dot(hit._geometric_normal, direction) >= 0.0f ? 1.0f : -1.0f;
     return hit._position + hit._geometric_normal * (side * 1e-4f);
@@ -340,7 +340,7 @@ Vec3 ProbeOffsetOrigin(ProbeScene scene, LtPathHit hit, Vec3 direction)
 #undef LT_PATH_OFFSET_ORIGIN
 #undef LT_PATH_CLASSIFY_DIRECT
 
-IrradiancePathHit ProbeTraceIrradianceClosest(ProbeScene scene, Vec3 origin, Vec3 direction, float maximum_distance)
+IrradiancePathHit ProbeTraceIrradianceClosest(ProbeScene scene, float3 origin, float3 direction, float maximum_distance)
 {
     IrradiancePathHit result = (IrradiancePathHit)0;
     const LtPathHit path_hit = ProbeTraceClosest(scene, origin, direction);
@@ -355,21 +355,21 @@ IrradiancePathHit ProbeTraceIrradianceClosest(ProbeScene scene, Vec3 origin, Vec
     result._primitive_index = 0u;
     result._triangle_index = path_hit._surface_token;
     result._source_triangle_index = path_hit._kind == kLtPathSurface ? path_hit._surface_token : 0xffffffffu;
-    result._barycentrics = Vec2(0.0f, 0.0f);
+    result._barycentrics = float2(0.0f, 0.0f);
     result._front_face = path_hit._front_face != 0u;
     if (path_hit._kind == kLtPathSurface)
     {
         const ProbeTriangleHit triangle_hit = ProbeTraceClosestTriangle(origin, direction);
-        result._barycentrics = Vec2(triangle_hit._bary_u, triangle_hit._bary_v);
+        result._barycentrics = float2(triangle_hit._bary_u, triangle_hit._bary_v);
         result._surface._barycentrics = result._barycentrics;
     }
     result._distance = path_hit._distance;
     result._light_index = 0xffffffffu;
-    result._radiance = Vec3(0.0f, 0.0f, 0.0f);
+    result._radiance = float3(0.0f, 0.0f, 0.0f);
     return result;
 }
 
-bool ProbeTraceIrradianceAny(ProbeScene scene, Vec3 origin, Vec3 direction, float maximum_distance)
+bool ProbeTraceIrradianceAny(ProbeScene scene, float3 origin, float3 direction, float maximum_distance)
 {
     const LtPathHit hit = ProbeTraceClosest(scene, origin, direction);
     return hit._kind == kLtPathSurface && hit._distance < maximum_distance;
@@ -380,19 +380,19 @@ IrradianceSurface ProbeLoadIrradianceSurface(ProbeScene scene, IrradiancePathHit
     return hit._surface;
 }
 
-IrradianceMaterial ProbeLoadIrradianceMaterial(ProbeScene scene, UInt material_index)
+IrradianceMaterial ProbeLoadIrradianceMaterial(ProbeScene scene, uint material_index)
 {
     IrradianceMaterial material = (IrradianceMaterial)0;
-    material._albedo = Vec3(0.7f, 0.15f, 0.05f);
-    material._emission = Vec3(0.0f, 0.0f, 0.0f);
+    material._albedo = float3(0.7f, 0.15f, 0.05f);
+    material._emission = float3(0.0f, 0.0f, 0.0f);
     material._roughness = 0.5f;
     material._metallic = 0.0f;
     material._supported = material_index == 0u;
     return material;
 }
 
-IrradianceLightSample ProbeSampleIrradianceLight(ProbeScene scene, Vec3 position, Vec3 normal,
-                                                float selection, Vec2 sample_uv)
+IrradianceLightSample ProbeSampleIrradianceLight(ProbeScene scene, float3 position, float3 normal,
+                                                float selection, float2 sample_uv)
 {
     IrradianceLightSample light = (IrradianceLightSample)0;
     light._light_index = 0xffffffffu;
@@ -400,12 +400,12 @@ IrradianceLightSample ProbeSampleIrradianceLight(ProbeScene scene, Vec3 position
     return light;
 }
 
-float ProbePdfIrradianceLightHit(ProbeScene scene, Vec3 position, IrradiancePathHit hit)
+float ProbePdfIrradianceLightHit(ProbeScene scene, float3 position, IrradiancePathHit hit)
 {
     return 0.0f;
 }
 
-IrradianceEnvironmentSample ProbeSampleIrradianceEnvironment(ProbeScene scene, Vec2 sample_uv)
+IrradianceEnvironmentSample ProbeSampleIrradianceEnvironment(ProbeScene scene, float2 sample_uv)
 {
     IrradianceEnvironmentSample sample = (IrradianceEnvironmentSample)0;
     if (!scene._environment_nee)
@@ -413,19 +413,19 @@ IrradianceEnvironmentSample ProbeSampleIrradianceEnvironment(ProbeScene scene, V
     const float z = 1.0f - 2.0f * sample_uv.x;
     const float radius = LT_Sqrt(LT_Max(0.0f, 1.0f - z * z));
     const float phi = 2.0f * kTransportPi * sample_uv.y;
-    sample._direction = Vec3(radius * LT_Cos(phi), radius * LT_Sin(phi), z);
+    sample._direction = float3(radius * LT_Cos(phi), radius * LT_Sin(phi), z);
     sample._radiance = scene._environment;
     sample._pdf = 1.0f / (4.0f * kTransportPi);
     sample._valid = true;
     return sample;
 }
 
-Vec3 ProbeEvaluateIrradianceEnvironment(ProbeScene scene, Vec3 direction)
+float3 ProbeEvaluateIrradianceEnvironment(ProbeScene scene, float3 direction)
 {
     return scene._environment;
 }
 
-float ProbePdfIrradianceEnvironment(ProbeScene scene, Vec3 direction)
+float ProbePdfIrradianceEnvironment(ProbeScene scene, float3 direction)
 {
     return scene._environment_nee ? 1.0f / (4.0f * kTransportPi) : 0.0f;
 }
@@ -435,7 +435,7 @@ float ProbePdfIrradianceEnvironment(ProbeScene scene, Vec3 direction)
 #define LT_IRRADIANCE_TRACE_CLOSEST ProbeTraceIrradianceClosest
 #define LT_IRRADIANCE_TRACE_ANY ProbeTraceIrradianceAny
 #define LT_IRRADIANCE_LOAD_SURFACE ProbeLoadIrradianceSurface
-#define LT_IRRADIANCE_LOAD_MATERIAL ProbeLoadIrradianceMaterial
+#define LT_IRRADIANCE_LOAD_MATERIAL(context, surface) ProbeLoadIrradianceMaterial(context, (surface)._material_index)
 #define LT_IRRADIANCE_SAMPLE_LIGHT ProbeSampleIrradianceLight
 #define LT_IRRADIANCE_PDF_LIGHT_HIT ProbePdfIrradianceLightHit
 #define LT_IRRADIANCE_SAMPLE_ENVIRONMENT ProbeSampleIrradianceEnvironment
@@ -458,35 +458,35 @@ float ProbePdfIrradianceEnvironment(ProbeScene scene, Vec3 direction)
 [shader("raygeneration")]
 void ProbeRayGen()
 {
-    const UInt sample_index = DispatchRaysIndex().x;
+    const uint sample_index = DispatchRaysIndex().x;
 #else
 [numthreads(64, 1, 1)]
 void LightTransportPathProbe(uint3 dispatch_id : SV_DispatchThreadID)
 {
-    const UInt sample_index = dispatch_id.x;
+    const uint sample_index = dispatch_id.x;
 #endif
     if (sample_index >= kProbeSamplesPerProfile)
         return;
 
-    const Vec3 ray_origin = Vec3(0.05f, 0.1f, 0.5f);
-    const Vec3 ray_direction = Vec3(0.0f, 0.0f, 1.0f);
+    const float3 ray_origin = float3(0.05f, 0.1f, 0.5f);
+    const float3 ray_direction = float3(0.0f, 0.0f, 1.0f);
     [loop]
-    for (UInt profile = 0u; profile < 2u; ++profile)
+    for (uint profile = 0u; profile < 2u; ++profile)
     {
         ProbeScene scene = (ProbeScene)0;
         scene._profile = profile;
         scene._mode = 0u;
         scene._receiver_index = 0u;
         scene._environment_nee = false;
-        scene._receiver_position = Vec3(0.0f, 0.0f, 0.0f);
-        scene._receiver_normal = Vec3(0.0f, 0.0f, 1.0f);
-        scene._environment = Vec3(0.25f, 0.5f, 1.0f);
+        scene._receiver_position = float3(0.0f, 0.0f, 0.0f);
+        scene._receiver_normal = float3(0.0f, 0.0f, 1.0f);
+        scene._environment = float3(0.25f, 0.5f, 1.0f);
         RandomState random_state = InitSampleSeed(kProbeStableId, sample_index, kProbeSeed);
         const LtPathHit primary_hit = ProbeTraceClosest(scene, ray_origin, ray_direction);
         const LtPathIntegratorResult result = IntegratePath(scene, ray_origin, ray_direction,
                                                             kProbeMaxDepth, random_state);
-        const UInt record = 1u + profile * kProbeSamplesPerProfile + sample_index;
-        const UInt output = record * kProbeWordsPerRecord;
+        const uint record = 1u + profile * kProbeSamplesPerProfile + sample_index;
+        const uint output = record * kProbeWordsPerRecord;
         g_output[output + 0u] = asuint(result._radiance.x);
         g_output[output + 1u] = asuint(result._radiance.y);
         g_output[output + 2u] = asuint(result._radiance.z);
@@ -514,10 +514,10 @@ void LightTransportPathProbe(uint3 dispatch_id : SV_DispatchThreadID)
     }
 
     [loop]
-    for (UInt mode_index = 0u; mode_index < 2u; ++mode_index)
+    for (uint mode_index = 0u; mode_index < 2u; ++mode_index)
     {
         [loop]
-        for (UInt receiver_index = 0u; receiver_index < kProbeReceiverPointCount; ++receiver_index)
+        for (uint receiver_index = 0u; receiver_index < kProbeReceiverPointCount; ++receiver_index)
         {
             ProbeScene scene = (ProbeScene)0;
             scene._profile = 0u;
@@ -525,20 +525,20 @@ void LightTransportPathProbe(uint3 dispatch_id : SV_DispatchThreadID)
             scene._receiver_index = receiver_index;
             scene._environment_nee = true;
             scene._receiver_position = ProbeGetReceiverPosition(receiver_index);
-            scene._receiver_normal = Vec3(0.0f, 0.0f, 1.0f);
-            scene._environment = Vec3(0.25f, 0.5f, 1.0f);
+            scene._receiver_normal = float3(0.0f, 0.0f, 1.0f);
+            scene._environment = float3(0.25f, 0.5f, 1.0f);
             RandomState receiver_random = InitSampleSeed(kProbeStableId, sample_index, kProbeSeed);
-            const UInt maximum_depth = mode_index == 0u ? 1u : 3u;
+            const uint maximum_depth = mode_index == 0u ? 1u : 3u;
             LtPathIntegratorResult receiver_result = IntegratePath(scene, scene._receiver_position,
                 -scene._receiver_normal, maximum_depth, receiver_random);
             if (mode_index == 0u)
             {
                 receiver_result._radiance = receiver_result._direct_radiance;
-                receiver_result._indirect_radiance = Vec3(0.0f, 0.0f, 0.0f);
+                receiver_result._indirect_radiance = float3(0.0f, 0.0f, 0.0f);
             }
-            const UInt receiver_record = 1u + kProbePathModeCount * kProbeSamplesPerProfile +
+            const uint receiver_record = 1u + kProbePathModeCount * kProbeSamplesPerProfile +
                 (mode_index * kProbeReceiverPointCount + receiver_index) * kProbeSamplesPerProfile + sample_index;
-            const UInt receiver_output = receiver_record * kProbeWordsPerRecord;
+            const uint receiver_output = receiver_record * kProbeWordsPerRecord;
             g_output[receiver_output + 0u] = asuint(receiver_result._radiance.x);
             g_output[receiver_output + 1u] = asuint(receiver_result._radiance.y);
             g_output[receiver_output + 2u] = asuint(receiver_result._radiance.z);
@@ -567,7 +567,7 @@ void LightTransportPathProbe(uint3 dispatch_id : SV_DispatchThreadID)
     }
 
     [loop]
-    for (UInt receiver_index = 0u; receiver_index < kProbeReceiverPointCount; ++receiver_index)
+    for (uint receiver_index = 0u; receiver_index < kProbeReceiverPointCount; ++receiver_index)
     {
         ProbeScene scene = (ProbeScene)0;
         scene._profile = 0u;
@@ -575,14 +575,14 @@ void LightTransportPathProbe(uint3 dispatch_id : SV_DispatchThreadID)
         scene._receiver_index = receiver_index;
         scene._environment_nee = false;
         scene._receiver_position = ProbeGetReceiverPosition(receiver_index);
-        scene._receiver_normal = Vec3(0.0f, 0.0f, 1.0f);
-        scene._environment = Vec3(0.25f, 0.5f, 1.0f);
+        scene._receiver_normal = float3(0.0f, 0.0f, 1.0f);
+        scene._environment = float3(0.25f, 0.5f, 1.0f);
         const IrradianceSingleSampleResult result = IntegrateSingleBounceIndirectSample(
             scene, scene._receiver_position, scene._receiver_normal, scene._receiver_normal, 0u,
             kProbeStableId, sample_index, kProbeSeed, kIrradianceProfileLambertReference, false, 10000.0f, 1e-4f);
-        const UInt receiver_record = 1u + kProbeProfileCount * kProbeSamplesPerProfile +
+        const uint receiver_record = 1u + kProbeProfileCount * kProbeSamplesPerProfile +
             (2u * kProbeReceiverPointCount + receiver_index) * kProbeSamplesPerProfile + sample_index;
-        const UInt receiver_output = receiver_record * kProbeWordsPerRecord;
+        const uint receiver_output = receiver_record * kProbeWordsPerRecord;
         g_output[receiver_output + 0u] = asuint(result._irradiance.x);
         g_output[receiver_output + 1u] = asuint(result._irradiance.y);
         g_output[receiver_output + 2u] = asuint(result._irradiance.z);
@@ -613,7 +613,7 @@ void LightTransportPathProbe(uint3 dispatch_id : SV_DispatchThreadID)
     {
         ProbeScene scene = (ProbeScene)0;
         scene._profile = 0u;
-        scene._environment = Vec3(0.25f, 0.5f, 1.0f);
+        scene._environment = float3(0.25f, 0.5f, 1.0f);
         const LtPathHit hit = ProbeTraceClosest(scene, ray_origin, ray_direction);
         g_output[0u] = asuint(hit._distance);
         g_output[1u] = hit._kind;

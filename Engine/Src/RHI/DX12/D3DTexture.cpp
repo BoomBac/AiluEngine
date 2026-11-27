@@ -1088,65 +1088,146 @@ namespace Ailu::RHI::DX12
 
     void *D3DRenderTexture::ReadBack(u16 mipmap, u16 array_slice, ECubemapFace face)
     {
-        return nullptr;
-        // auto d3d_device = dynamic_cast<D3DContext *>(g_pGfxContext)->GetDevice();
-        // // Get the copy target location
-        // auto [w, h] = CalculateMipSize(_width, _height, mipmap);
-        // u64 buffer_size = w * h * _pixel_size;
-        // // buffer_size = Math::AlignTo(buffer_size, 256);
-        // D3D12_PLACED_SUBRESOURCE_FOOTPRINT bufferFootprint = {};
-        // u32 row_count;
-        // u64 aligned_row_pitch, aligned_buffer_size;//pitch size must 256 align
-        // u32 subres_index = 0;
-        // if (_dimension == Render::ETextureDimension::kTex2D)
-        //     subres_index = mipmap;
-        // else if (_dimension == Render::ETextureDimension::kCube)
-        //     subres_index = (face - 1) * _mipmap_count + mipmap;
-        // else
-        //     AL_ASSERT(false);
-        // d3d_device->GetCopyableFootprints(&_tex_desc, subres_index, 1, 0, &bufferFootprint, &row_count, &aligned_row_pitch, &aligned_buffer_size);
-        // aligned_row_pitch = bufferFootprint.Footprint.RowPitch;
-        // bufferFootprint.Footprint.Format = ConvertToDXGIFormat(_pixel_format);
-        // bufferFootprint.Footprint.Width = w;
-        // bufferFootprint.Footprint.Height = h;
-        // bufferFootprint.Footprint.Depth = 1;
-        // //bufferFootprint.Offset = std::max<u64>(buf_size_need - buffer_size, 0);
-        // D3D12_HEAP_PROPERTIES readbackHeapProperties{CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK)};
-        // D3D12_RESOURCE_DESC readbackBufferDesc{CD3DX12_RESOURCE_DESC::Buffer(aligned_buffer_size)};
-        // ComPtr<ID3D12Resource> readback_buf;
-        // d3d_device->CreateCommittedResource(&readbackHeapProperties, D3D12_HEAP_FLAG_NONE, &readbackBufferDesc, D3D12_RESOURCE_STATE_COPY_DEST,
-        //                                     nullptr, IID_PPV_ARGS(readback_buf.GetAddressOf()));
-        // auto cmd = CommandBufferPool::Get("Readback", ECommandBufferType::kCommandBufTypeCopy);
-        // auto d3d_cmd = static_cast<D3DCommandBuffer *>(cmd.get())->NativeCmdList();
-        // // bufferFootprint.Footprint.RowPitch = static_cast<u32>(_pixel_size * w);
-        // // bufferFootprint.Footprint.Format = ConvertToDXGIFormat(_pixel_format);
-        // const CD3DX12_TEXTURE_COPY_LOCATION copyDest(readback_buf.Get(), bufferFootprint);
-        // AL_ASSERT(mipmap <= _mipmap_count);
-        // const CD3DX12_TEXTURE_COPY_LOCATION copySrc(_p_d3dres.Get(), subres_index);
-        // d3d_cmd->CopyTextureRegion(&copyDest, 0, 0, 0, &copySrc, nullptr);
-        // //d3d_cmd->CopyResource(readback_buf.Get(), _p_d3dres.Get());
-        // g_pGfxContext->ExecuteAndWaitCommandBuffer(cmd);
-        // D3D12_RANGE readbackBufferRange{0, aligned_buffer_size};
-        // f32 *data;
-        // readback_buf->Map(0, &readbackBufferRange, reinterpret_cast<void **>(&data));
-        // //use data here
-        // u8 *aligned_out_data = new u8[aligned_buffer_size];
-        // memcpy(aligned_out_data, data, aligned_buffer_size);
-        // //end use
-        // D3D12_RANGE emptyRange{0, 0};
-        // readback_buf->Unmap(0, &emptyRange);
-        // if (aligned_buffer_size != buffer_size)
-        // {
-        //     u8 *out_data = new u8[buffer_size];
-        //     u32 row_pitch = _pixel_size * w;
-        //     for (u32 i = 0; i < row_count; i++)
-        //     {
-        //         memcpy(out_data + row_pitch * i, aligned_out_data + aligned_row_pitch * i, row_pitch);
-        //     }
-        //     delete[] aligned_out_data;
-        //     return out_data;
-        // }
-        // return aligned_out_data;
+        auto *context = dynamic_cast<D3DContext *>(g_pGfxContext);
+        if (context == nullptr || !Application::IsMainThread())
+        {
+            LOG_ERROR("RenderTexture readback requires the active DirectX 12 context and main thread");
+            return nullptr;
+        }
+        context->SyncGpuResourcesForImmediateRecording();
+        if (!_p_d3dres || mipmap >= _mipmap_count || _tex_desc.SampleDesc.Count != 1u ||
+            HasAnyFlags(GetFormatInfo(_physical_desc._format)._aspects, EFormatAspect::kDepth | EFormatAspect::kStencil) ||
+            !HasAnyFlags(_physical_desc._usage, ETextureUsage::kCopySource))
+        {
+            LOG_ERROR("RenderTexture readback requires a live single-sample copy-source color texture and a valid mip");
+            return nullptr;
+        }
+
+        const u32 array_layers = _tex_desc.DepthOrArraySize;
+        u64 subresource_index = mipmap;
+        switch (_dimension)
+        {
+        case Render::ETextureDimension::kTex2D:
+            if (array_slice != 0u || face != Render::ECubemapFace::kUnknown)
+                return nullptr;
+            subresource_index = mipmap;
+            break;
+        case Render::ETextureDimension::kTex2DArray:
+            if (face != Render::ECubemapFace::kUnknown || array_slice >= array_layers)
+                return nullptr;
+            subresource_index = u64(_mipmap_count) * array_slice + mipmap;
+            break;
+        case Render::ETextureDimension::kCube:
+            if (array_slice != 0u || face < Render::ECubemapFace::kPositiveX || face > Render::ECubemapFace::kNegativeZ)
+                return nullptr;
+            subresource_index = u64(static_cast<u32>(face) - 1u) * _mipmap_count + mipmap;
+            break;
+        case Render::ETextureDimension::kCubeArray:
+            if (array_layers % 6u != 0u || array_slice >= array_layers / 6u ||
+                face < Render::ECubemapFace::kPositiveX || face > Render::ECubemapFace::kNegativeZ)
+                return nullptr;
+            subresource_index = (u64(array_slice) * 6u + static_cast<u32>(face) - 1u) * _mipmap_count + mipmap;
+            break;
+        default:
+            LOG_ERROR("RenderTexture readback does not support this texture dimension");
+            return nullptr;
+        }
+        if (subresource_index >= _p_d3dres._subresource_count)
+        {
+            LOG_ERROR("RenderTexture readback resolved an invalid D3D12 subresource");
+            return nullptr;
+        }
+        const u32 subresource = static_cast<u32>(subresource_index);
+
+        ID3D12Device *device = context->GetDevice();
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+        UINT row_count = 0u;
+        UINT64 row_size = 0u;
+        UINT64 readback_size = 0u;
+        device->GetCopyableFootprints(&_tex_desc, subresource, 1u, 0u, &footprint, &row_count, &row_size, &readback_size);
+        if (row_count == 0u || row_size == 0u || footprint.Footprint.RowPitch < row_size || readback_size == 0u ||
+            readback_size > std::numeric_limits<size_t>::max() || row_size > std::numeric_limits<size_t>::max() / row_count)
+        {
+            LOG_ERROR("RenderTexture readback received an invalid D3D12 copy footprint");
+            return nullptr;
+        }
+        const size_t compact_size = static_cast<size_t>(row_size * row_count);
+
+        const CD3DX12_HEAP_PROPERTIES heap_properties(D3D12_HEAP_TYPE_READBACK);
+        const CD3DX12_RESOURCE_DESC buffer_desc = CD3DX12_RESOURCE_DESC::Buffer(readback_size);
+        Microsoft::WRL::ComPtr<ID3D12Resource> readback;
+        if (FAILED(device->CreateCommittedResource(&heap_properties, D3D12_HEAP_FLAG_NONE, &buffer_desc,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(readback.GetAddressOf()))))
+        {
+            LOG_ERROR("RenderTexture readback buffer allocation failed");
+            return nullptr;
+        }
+
+        auto command = CommandBufferPool::Get("RenderTexture synchronous readback");
+        const auto release_command = [&command]()
+        {
+            if (command != nullptr)
+            {
+                CommandBufferPool::Release(command);
+                command.reset();
+            }
+        };
+        try
+        {
+            ID3D12Resource *source = _p_d3dres.Get();
+            command->RecordNativeCallback([this, source, readback, footprint, subresource](RHICommandBuffer *recording)
+            {
+                auto *d3d_command = static_cast<D3DCommandBuffer *>(recording);
+                d3d_command->SetRenderTargets(0u, nullptr, nullptr);
+                RequireState(recording, EResourceState::kCopySource, subresource);
+
+                D3D12_TEXTURE_COPY_LOCATION destination{};
+                destination.pResource = readback.Get();
+                destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                destination.PlacedFootprint = footprint;
+                D3D12_TEXTURE_COPY_LOCATION copy_source{};
+                copy_source.pResource = source;
+                copy_source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                copy_source.SubresourceIndex = subresource;
+                d3d_command->RetainResource(readback.Get());
+                d3d_command->NativeCmdList()->CopyTextureRegion(&destination, 0u, 0u, 0u, &copy_source, nullptr);
+                RequireState(recording, EResourceState::kCommon, subresource);
+            });
+            context->ExecuteCommandBufferSync(command);
+            context->WaitForGpu();
+            release_command();
+        }
+        catch (const std::exception &error)
+        {
+            release_command();
+            LOG_ERROR("RenderTexture readback command failed: {}", error.what());
+            return nullptr;
+        }
+        catch (...)
+        {
+            release_command();
+            LOG_ERROR("RenderTexture readback command failed with an unknown error");
+            return nullptr;
+        }
+
+        void *result = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, compact_size);
+        if (result == nullptr)
+            return nullptr;
+        const D3D12_RANGE read_range{0u, static_cast<SIZE_T>(readback_size)};
+        const D3D12_RANGE no_write{0u, 0u};
+        u8 *mapped = nullptr;
+        if (FAILED(readback->Map(0u, &read_range, reinterpret_cast<void **>(&mapped))) || mapped == nullptr)
+        {
+            AL_FREE(result);
+            LOG_ERROR("RenderTexture readback mapping failed");
+            return nullptr;
+        }
+        for (UINT row = 0u; row < row_count; ++row)
+            std::memcpy(static_cast<u8 *>(result) + size_t(row) * row_size,
+                        mapped + footprint.Offset + size_t(row) * footprint.Footprint.RowPitch, static_cast<size_t>(row_size));
+        readback->Unmap(0u, &no_write);
+        return result;
     }
 
     void D3DRenderTexture::ReadBackAsync(std::function<void(void *)> callback, u16 mipmap, u16 array_slice, ECubemapFace face)

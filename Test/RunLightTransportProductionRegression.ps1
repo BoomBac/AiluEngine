@@ -6,6 +6,7 @@ param(
     [ValidateRange(0, 7)][int[]]$Variants = @(0, 1, 2, 3, 4, 5, 6, 7),
     [ValidateRange(1, 3600)][int]$TimeoutSeconds = 300,
     [switch]$Glass,
+    [switch]$ShadingNormal,
     [switch]$Dxr,
     [string]$PythonExecutable = 'python',
     [string]$BaselineRunDirectory = ''
@@ -50,6 +51,7 @@ try {
             $engine_root = Join-Path $case_inputs 'Engine\Res'
             $arguments = '"{0}" "{1}" "{2}" {3} {4}' -f $project_file, $engine_root, $case_root, $Samples, $variant
             if ($Glass) { $arguments += ' --glass' }
+            if ($ShadingNormal) { $arguments += ' --shading-normal' }
             if ($Dxr) { $arguments += ' --dxr' }
             $stopwatch = [Diagnostics.Stopwatch]::StartNew()
             $process = Start-Process -FilePath $executable_path -ArgumentList $arguments -WorkingDirectory $case_root `
@@ -81,6 +83,7 @@ finally {
     [ordered]@{passed=$passed; executable=$executable_path; source_executable=$source_executable_path;
         executable_sha256=(Get-FileHash -LiteralPath $executable_path).Hash;
         inputs_root=$inputs_root; baseline_run=$BaselineRunDirectory; samples=$Samples; variants=$Variants;
-        glass=$Glass.IsPresent; dxr=$Dxr.IsPresent; runs=$results} |
+        glass=$Glass.IsPresent; shading_normal_fixture=$ShadingNormal.IsPresent;
+        dxr=$Dxr.IsPresent; runs=$results} |
         ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output_root 'production-regression.json') -Encoding utf8
 }

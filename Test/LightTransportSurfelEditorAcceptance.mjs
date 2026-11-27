@@ -10,7 +10,8 @@ if (!project_arg || !output_arg || !expected_pid_arg) {
 const project = path.resolve(project_arg);
 const output = path.resolve(output_arg);
 const expected_pid = Number(expected_pid_arg);
-const kCpuSamplesPerSurfel = 4096;
+const kMaxCpuSamplesPerSurfel = 16384;
+const kMaxCpuReferenceSamples = 16777216;
 if (!Number.isSafeInteger(expected_pid) || expected_pid <= 0) throw Error('EXPECTED_EDITOR_PID must be a positive integer');
 const session_path = path.join(project, '.ailu', 'editor_session.json');
 const session = JSON.parse(fs.readFileSync(session_path, 'utf8'));
@@ -70,14 +71,106 @@ function Require(condition, message) {
 }
 
 function VerifyFill(result, expected_mode, geometry_hash, point_count) {
-  Require(result.action === 'fill' && result.operation_succeeded === true && result.last_succeeded === true,
+  Require(result.pending === false && result.operation_state === 'completed' &&
+          result.result_succeeded === true && result.last_succeeded === true,
           `${expected_mode} fill failed: ${result.error || result.message}`);
   Require(result.mode === expected_mode, `${expected_mode} fill returned mode ${result.mode}`);
-  Require(result.geometry_stable === true && result.geometry_hash === geometry_hash,
+  Require(result.geometry_hash === geometry_hash,
           `${expected_mode} changed static Placement geometry`);
   Require(result.point_count === point_count, `${expected_mode} changed the fixed Surfel count`);
   Require(result.input_point_hash === result.output_point_hash, `${expected_mode} changed stable point identity/order`);
   Require(result.error_count === 0 && result.non_finite_count === 0, `${expected_mode} reported numerical errors`);
+}
+
+async function SubmitAndWaitForFill(arguments_, expected_mode, geometry_hash, point_count,
+                                    {require_visible_progress = false, initial_frame = 0, allow_failure = false} = {}) {
+  const submit_started = Date.now();
+  const accepted = await Rpc('render.surfel_reference', arguments_);
+  const submit_elapsed_ms = Date.now() - submit_started;
+  const diagnostic = {submission: accepted, polls: []};
+  report.async_diagnostics[accepted.request_id || `${expected_mode}-${Date.now()}`] = diagnostic;
+  if (allow_failure && accepted.operation_accepted === false)
+    return {...accepted, action: 'fill', last_succeeded: false};
+  Require(accepted.operation_accepted === true && accepted.pending === true &&
+          typeof accepted.request_id === 'string' && accepted.request_id.length > 0,
+          `${expected_mode} fill was not accepted asynchronously: ${accepted.error || accepted.message}`);
+  Require(accepted.geometry_stable === true && accepted.geometry_hash === geometry_hash &&
+          accepted.point_count === point_count,
+          `${expected_mode} submission did not preserve static Placement geometry`);
+  const request_id = accepted.request_id;
+  const submitted_total = Number(accepted.requested_samples);
+  if (require_visible_progress)
+    Require(Number.isSafeInteger(submitted_total) && submitted_total > 0,
+      'CPU reference request did not publish its total sample count');
+
+  const deadline = Date.now() + 10 * 60 * 1000;
+  let observed_progress = false;
+  let observed_frame_while_pending = false;
+  let editor_responsive_while_pending = false;
+  let last_completed = 0;
+  const progress_timeline = [];
+  let terminal;
+  const observeProgress = status => {
+    const completed = Number(status.completed_samples);
+    const total = Number(status.requested_samples);
+    if (Number.isSafeInteger(total) && total > 0) {
+      Require(Number.isSafeInteger(completed) && completed >= last_completed && completed <= total,
+        `${expected_mode} progress was invalid or regressed: ${completed}/${total}, previous=${last_completed}`);
+      if (require_visible_progress)
+        Require(total === submitted_total, `${expected_mode} total sample count changed while running`);
+      if (completed > last_completed)
+        progress_timeline.push({completed_samples: completed, total_samples: total, elapsed_ms: Date.now() - submit_started});
+      last_completed = completed;
+      if (completed > 0 && completed < total) observed_progress = true;
+    }
+  };
+  while (Date.now() < deadline) {
+    terminal = await Rpc('render.surfel_reference', {action: 'status'});
+    diagnostic.polls.push({elapsed_ms: Date.now() - submit_started, status: terminal});
+    Require(terminal.request_id === request_id,
+      `Surfel request changed while polling ${expected_mode}: ${terminal.request_id}`);
+    observeProgress(terminal);
+    if (!terminal.pending) break;
+    Require(terminal.operation_state === 'running', `${expected_mode} request was not reported as running`);
+
+    if (require_visible_progress) {
+      const editor_theme = await Rpc('editor.theme');
+      editor_responsive_while_pending = typeof editor_theme.preset === 'string';
+      const frame_status = await Rpc('render.surfel_cpu_static', {action: 'status'});
+      if (Number(frame_status.frame_index) > initial_frame) {
+        const after_frame = await Rpc('render.surfel_reference', {action: 'status'});
+        diagnostic.polls.push({elapsed_ms: Date.now() - submit_started,
+          frame_index: frame_status.frame_index, status: after_frame});
+        observeProgress(after_frame);
+        if (after_frame.request_id === request_id && after_frame.pending &&
+            Number(after_frame.completed_samples) > 0 && Number(after_frame.completed_samples) < submitted_total)
+          observed_frame_while_pending = true;
+        terminal = after_frame;
+      }
+    }
+    if (!terminal.pending) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+
+  Require(terminal && terminal.pending === false, `${expected_mode} fill timed out (request ${request_id})`);
+  if (terminal.operation_state === 'completed')
+    VerifyFill(terminal, expected_mode, geometry_hash, point_count);
+  else {
+    Require(allow_failure && terminal.operation_state === 'idle_or_failed' && terminal.last_succeeded === false &&
+            typeof terminal.error === 'string' && terminal.error.length > 0,
+      `${expected_mode} fill did not complete successfully: ${terminal.error || terminal.message}`);
+  }
+  if (require_visible_progress && terminal.operation_state === 'completed') {
+    Require(observed_progress, 'CPU reference fill completed without an observable intermediate sample-progress update');
+    Require(observed_frame_while_pending,
+      'Editor frame did not advance while CPU samples were progressing; the fill may still be blocking the main thread');
+    Require(editor_responsive_while_pending,
+      'Editor main-thread RPC stopped responding while CPU reference samples were running');
+  }
+  return {...terminal, action: 'fill', operation_accepted: true,
+    geometry_stable: accepted.geometry_stable,
+    submission_elapsed_ms: submit_elapsed_ms, observed_intermediate_progress: observed_progress,
+    observed_frame_while_pending, editor_responsive_while_pending, progress_timeline};
 }
 
 function ReadCsv(path_name) {
@@ -144,6 +237,7 @@ const report = {
   session_id: session.session_id,
   outputs: {},
   operations: {},
+  async_diagnostics: {},
 };
 
 try {
@@ -155,6 +249,10 @@ try {
   const point_count = placement.point_count;
   Require(typeof geometry_hash === 'string' && geometry_hash.length > 0 && point_count > 0,
           'CPU Static placement produced no stable geometry snapshot');
+  const cpu_samples_per_surfel = Math.min(kMaxCpuSamplesPerSurfel,
+    Math.floor(kMaxCpuReferenceSamples / point_count));
+  Require(cpu_samples_per_surfel >= 4096,
+    `CPU reference fixture has too many points for a meaningful progress check: ${point_count}`);
   report.placement = {geometry_hash, point_count, build_serial: placement.build_serial};
 
   // Set visualization flags before producing a scene-bound CPU result so this
@@ -165,7 +263,8 @@ try {
           debug_state.debug_lighting_mode === 1, 'Surfel irradiance debug flags were not applied');
 
   const manual_rgb = [0.25, 0.5, 0.75];
-  const manual = await Rpc('render.surfel_reference', {action: 'fill', mode: 'manual_constant', rgb: manual_rgb});
+  const manual = await SubmitAndWaitForFill({action: 'fill', mode: 'manual_constant', rgb: manual_rgb},
+    'manual_constant', geometry_hash, point_count);
   report.operations.manual_constant = manual;
   VerifyFill(manual, 'manual_constant', geometry_hash, point_count);
   const manual_path = path.join(output, 'manual_constant.csv');
@@ -177,8 +276,8 @@ try {
   const gradient_axis = [0, 0, 1];
   const gradient_scale = [0.25, 0.5, 0.75];
   const gradient_offset = [1, 1.5, 2];
-  const gradient = await Rpc('render.surfel_reference', {action: 'fill', mode: 'analytic_gradient',
-    gradient_axis, gradient_scale, gradient_offset});
+  const gradient = await SubmitAndWaitForFill({action: 'fill', mode: 'analytic_gradient',
+    gradient_axis, gradient_scale, gradient_offset}, 'analytic_gradient', geometry_hash, point_count);
   report.operations.analytic_gradient = gradient;
   VerifyFill(gradient, 'analytic_gradient', geometry_hash, point_count);
   Require(gradient.input_point_hash === manual.input_point_hash, 'gradient fill must reuse the ManualConstant point snapshot');
@@ -188,26 +287,30 @@ try {
   report.outputs.analytic_gradient = {path: gradient_path, input_point_hash: gradient.input_point_hash,
     geometry_hash: gradient.geometry_hash, lighting_hash: gradient.lighting_hash};
 
-  const cpu_reference = await Rpc('render.surfel_reference', {action: 'fill', mode: 'cpu_reference',
-    samples_per_surfel: kCpuSamplesPerSurfel, seed: 731, profile: 'opaque_ggx_single_surface_scatter',
-    environment_enabled: true, constant_environment: [0.1, 0.12, 0.15]});
+  const cpu_frame_before = Number((await Rpc('render.surfel_cpu_static', {action: 'status'})).frame_index);
+  const cpu_reference = await SubmitAndWaitForFill({action: 'fill', mode: 'cpu_reference',
+    samples_per_surfel: cpu_samples_per_surfel, seed: 731, profile: 'opaque_ggx_single_surface_scatter',
+    environment_enabled: true, constant_environment: [0.1, 0.12, 0.15]},
+    'cpu_reference', geometry_hash, point_count,
+    {require_visible_progress: true, initial_frame: cpu_frame_before, allow_failure: true});
   report.operations.cpu_reference = cpu_reference;
-  if (cpu_reference.operation_succeeded === true) {
+  if (cpu_reference.last_succeeded === true) {
     VerifyFill(cpu_reference, 'cpu_reference', geometry_hash, point_count);
     Require(cpu_reference.input_point_hash === manual.input_point_hash, 'CPU reference fill must reuse the same fixed point snapshot');
-    Require(cpu_reference.total_samples === String(point_count * kCpuSamplesPerSurfel), 'CPU reference sample count differs from requested budget');
+    Require(cpu_reference.total_samples === String(point_count * cpu_samples_per_surfel), 'CPU reference sample count differs from requested budget');
     const cpu_path = path.join(output, 'cpu_reference.csv');
     await Rpc('render.surfel_reference', {action: 'export', path: cpu_path});
     const {rows} = ReadCsv(cpu_path);
-    Require(rows.length === point_count && rows.every(row => Number(row.sample_count) === kCpuSamplesPerSurfel),
+    Require(rows.length === point_count && rows.every(row => Number(row.sample_count) === cpu_samples_per_surfel),
             'CPU reference export has incomplete point/sample data');
     report.outputs.cpu_reference = {status: 'passed', path: cpu_path, input_point_hash: cpu_reference.input_point_hash,
       geometry_hash: cpu_reference.geometry_hash, lighting_hash: cpu_reference.lighting_hash,
       total_samples: cpu_reference.total_samples};
 
-    const repeated = await Rpc('render.surfel_reference', {action: 'fill', mode: 'cpu_reference',
-      samples_per_surfel: kCpuSamplesPerSurfel, seed: 731, profile: 'opaque_ggx_single_surface_scatter',
-      environment_enabled: true, constant_environment: [0.1, 0.12, 0.15]});
+    const repeated = await SubmitAndWaitForFill({action: 'fill', mode: 'cpu_reference',
+      samples_per_surfel: cpu_samples_per_surfel, seed: 731, profile: 'opaque_ggx_single_surface_scatter',
+      environment_enabled: true, constant_environment: [0.1, 0.12, 0.15]},
+      'cpu_reference', geometry_hash, point_count);
     VerifyFill(repeated, 'cpu_reference', geometry_hash, point_count);
     Require(repeated.lighting_hash === cpu_reference.lighting_hash &&
       repeated.input_point_hash === cpu_reference.input_point_hash && repeated.output_point_hash === cpu_reference.output_point_hash,

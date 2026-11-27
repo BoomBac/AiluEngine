@@ -55,6 +55,14 @@ namespace Ailu::Render
         _sky_view_lut = RenderTexture::Create(_sky_lut_size.x, _sky_lut_size.y, "_EnvironmentSkyViewLUT",
                                               ERenderTargetFormat::kRGBAHalf, false, false, true);
         auto cmd = CommandBufferPool::Get("EnvironmentLutGen");
+        // Fallback is real black radiance, not unspecified new texture contents; CPU snapshots consume these same faces.
+        for (u16 face = 0u; face < 6u; ++face)
+        {
+            const auto view = _fallback_cubemap->CalculateViewIndex(Texture::ETextureViewType::kRTV, static_cast<ECubemapFace>(face + 1u), 0u, 0u);
+            cmd->SetRenderTarget(_fallback_cubemap.get(), view);
+            cmd->ClearRenderTarget(Colors::kBlack);
+        }
+        cmd->RequireState(_fallback_cubemap.get(), EResourceState::kCommon);
         _lut_generator->SetTexture(_transmittance_lut_kernel, "_TransmittanceLUT", _transmittance_lut.get());
         cmd->Dispatch(_lut_generator.get(), _transmittance_lut_kernel, _transmittance_lut_size.x / 16u,
                       _transmittance_lut_size.y / 16u, 1u);

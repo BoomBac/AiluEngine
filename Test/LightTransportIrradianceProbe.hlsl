@@ -8,15 +8,15 @@ struct ProbeScene
     uint _tag;
 };
 
-IrradiancePathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 direction, float maximum_distance)
+IrradiancePathHit ProbeTraceClosest(ProbeScene scene, float3 origin, float3 direction, float maximum_distance)
 {
     IrradiancePathHit hit = (IrradiancePathHit)0;
     if (origin.z < 0.5f)
     {
         hit._kind = kIrradianceHitSurface;
-        hit._surface._position = Vec3(0.0f, 0.0f, 1.0f);
-        hit._surface._geometric_normal = Vec3(0.0f, 0.0f, -1.0f);
-        hit._surface._shading_normal = Vec3(0.0f, 0.0f, -1.0f);
+        hit._surface._position = float3(0.0f, 0.0f, 1.0f);
+        hit._surface._geometric_normal = float3(0.0f, 0.0f, -1.0f);
+        hit._surface._shading_normal = float3(0.0f, 0.0f, -1.0f);
         hit._surface._material_index = 0u;
         hit._distance = 1.0f;
     }
@@ -25,7 +25,7 @@ IrradiancePathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 directio
         hit._kind = kIrradianceHitAnalyticLight;
         hit._light_index = 0u;
         hit._distance = 1.0f;
-        hit._radiance = Vec3(0.0f, 2.0f, 0.0f);
+        hit._radiance = float3(0.0f, 2.0f, 0.0f);
     }
     else
     {
@@ -34,7 +34,7 @@ IrradiancePathHit ProbeTraceClosest(ProbeScene scene, Vec3 origin, Vec3 directio
     return hit;
 }
 
-bool ProbeTraceAny(ProbeScene scene, Vec3 origin, Vec3 direction, float maximum_distance)
+bool ProbeTraceAny(ProbeScene scene, float3 origin, float3 direction, float maximum_distance)
 {
     return false;
 }
@@ -44,22 +44,22 @@ IrradianceSurface ProbeLoadSurface(ProbeScene scene, IrradiancePathHit hit)
     return hit._surface;
 }
 
-IrradianceMaterial ProbeLoadMaterial(ProbeScene scene, UInt material_index)
+IrradianceMaterial ProbeLoadMaterial(ProbeScene scene, uint material_index)
 {
     IrradianceMaterial material = (IrradianceMaterial)0;
-    material._albedo = Vec3(1.0f, 1.0f, 1.0f);
+    material._albedo = float3(1.0f, 1.0f, 1.0f);
     material._roughness = 1.0f;
     material._metallic = 0.0f;
     material._supported = material_index == 0u;
     return material;
 }
 
-IrradianceLightSample ProbeSampleLight(ProbeScene scene, Vec3 position, Vec3 normal, float selection, Vec2 sample_uv)
+IrradianceLightSample ProbeSampleLight(ProbeScene scene, float3 position, float3 normal, float selection, float2 sample_uv)
 {
     IrradianceLightSample light = (IrradianceLightSample)0;
     light._light_index = 0u;
-    light._direction = Vec3(0.0f, 0.0f, -1.0f);
-    light._radiance = Vec3(2.0f, 0.0f, 0.0f);
+    light._direction = float3(0.0f, 0.0f, -1.0f);
+    light._radiance = float3(2.0f, 0.0f, 0.0f);
     light._pdf = 1.0f;
     light._distance = 1.0f;
     light._is_delta = true;
@@ -67,22 +67,22 @@ IrradianceLightSample ProbeSampleLight(ProbeScene scene, Vec3 position, Vec3 nor
     return light;
 }
 
-float ProbePdfLightHit(ProbeScene scene, Vec3 origin, IrradiancePathHit hit)
+float ProbePdfLightHit(ProbeScene scene, float3 origin, IrradiancePathHit hit)
 {
     return hit._kind == kIrradianceHitAnalyticLight ? 0.0f : 0.0f;
 }
 
-IrradianceEnvironmentSample ProbeSampleEnvironment(ProbeScene scene, Vec2 sample_uv)
+IrradianceEnvironmentSample ProbeSampleEnvironment(ProbeScene scene, float2 sample_uv)
 {
     return (IrradianceEnvironmentSample)0;
 }
 
-Vec3 ProbeEvaluateEnvironment(ProbeScene scene, Vec3 direction)
+float3 ProbeEvaluateEnvironment(ProbeScene scene, float3 direction)
 {
-    return Vec3(0.0f, 0.0f, 0.0f);
+    return float3(0.0f, 0.0f, 0.0f);
 }
 
-float ProbePdfEnvironment(ProbeScene scene, Vec3 direction)
+float ProbePdfEnvironment(ProbeScene scene, float3 direction)
 {
     return 0.0f;
 }
@@ -92,7 +92,7 @@ float ProbePdfEnvironment(ProbeScene scene, Vec3 direction)
 #define LT_IRRADIANCE_TRACE_CLOSEST ProbeTraceClosest
 #define LT_IRRADIANCE_TRACE_ANY ProbeTraceAny
 #define LT_IRRADIANCE_LOAD_SURFACE ProbeLoadSurface
-#define LT_IRRADIANCE_LOAD_MATERIAL ProbeLoadMaterial
+#define LT_IRRADIANCE_LOAD_MATERIAL(context, surface) ProbeLoadMaterial(context, (surface)._material_index)
 #define LT_IRRADIANCE_SAMPLE_LIGHT ProbeSampleLight
 #define LT_IRRADIANCE_PDF_LIGHT_HIT ProbePdfLightHit
 #define LT_IRRADIANCE_SAMPLE_ENVIRONMENT ProbeSampleEnvironment
@@ -108,7 +108,7 @@ void LightTransportIrradianceProbe(uint3 dispatch_id : SV_DispatchThreadID)
     ProbeScene scene;
     scene._tag = 0u;
     const IrradianceSingleSampleResult result = IntegrateSingleBounceIndirectSample(
-        scene, Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f), Vec3(0.0f, 0.0f, 1.0f),
+        scene, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 1.0f), float3(0.0f, 0.0f, 1.0f),
         0u, 17u, 0u, 123u, kIrradianceProfileLambertReference, false, 10.0f, 1e-4f);
     g_output[0] = float4(result._irradiance.x, result._irradiance.y, result._irradiance.z,
                          result._valid ? 1.0f : 0.0f);

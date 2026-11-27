@@ -17,9 +17,9 @@ namespace
 {
     using namespace Ailu::Render::LightTransport;
 
-    constexpr UInt kProbeSampleCount = 64u;
-    constexpr UInt kProbeSeed = 0x2468ace0u;
-    constexpr UInt kProbeStableId = 0x13579bdu;
+    constexpr uint kProbeSampleCount = 64u;
+    constexpr uint kProbeSeed = 0x2468ace0u;
+    constexpr uint kProbeStableId = 0x13579bdu;
     constexpr double kExactAbsoluteTolerance = 2.0e-5;
     constexpr double kExactRelativeTolerance = 2.0e-4;
     constexpr double kStatisticalAbsoluteTolerance = 2.0e-4;
@@ -27,8 +27,8 @@ namespace
 
     struct Checks
     {
-        UInt _count = 0u;
-        UInt _failures = 0u;
+        uint _count = 0u;
+        uint _failures = 0u;
     };
 
     struct Statistics
@@ -62,17 +62,17 @@ namespace
                kExactAbsoluteTolerance + kExactRelativeTolerance * std::abs(expected);
     }
 
-    bool IsFinite(Vec3 value)
+    bool IsFinite(float3 value)
     {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
 
-    double Channel(Vec3 value, UInt channel)
+    double Channel(float3 value, uint channel)
     {
         return channel == 0u ? value.x : channel == 1u ? value.y : value.z;
     }
 
-    CpuTraceTriangle MakeTriangle(Vec3 a, Vec3 b, Vec3 c, UInt triangle_index, UInt material_index, Vec3 normal)
+    CpuTraceTriangle MakeTriangle(float3 a, float3 b, float3 c, uint triangle_index, uint material_index, float3 normal)
     {
         CpuTraceTriangle triangle;
         triangle._positions[0] = a;
@@ -87,20 +87,20 @@ namespace
         return triangle;
     }
 
-    void AppendProbePlanes(std::vector<CpuTraceTriangle> &triangles, UInt material_index)
+    void AppendProbePlanes(std::vector<CpuTraceTriangle> &triangles, uint material_index)
     {
-        const Vec3 p0(-1.0f, -1.0f, 0.0f);
-        const Vec3 p1(1.0f, -1.0f, 0.0f);
-        const Vec3 p2(1.0f, 1.0f, 0.0f);
-        const Vec3 p3(-1.0f, 1.0f, 0.0f);
-        const Vec3 c0(-1.0f, -1.0f, 1.0f);
-        const Vec3 c1(1.0f, -1.0f, 1.0f);
-        const Vec3 c2(1.0f, 1.0f, 1.0f);
-        const Vec3 c3(-1.0f, 1.0f, 1.0f);
-        triangles.push_back(MakeTriangle(c0, c2, c1, 0u, material_index, Vec3(0.0f, 0.0f, -1.0f)));
-        triangles.push_back(MakeTriangle(c0, c3, c2, 1u, material_index, Vec3(0.0f, 0.0f, -1.0f)));
-        triangles.push_back(MakeTriangle(p0, p1, p2, 2u, material_index, Vec3(0.0f, 0.0f, 1.0f)));
-        triangles.push_back(MakeTriangle(p0, p2, p3, 3u, material_index, Vec3(0.0f, 0.0f, 1.0f)));
+        const float3 p0(-1.0f, -1.0f, 0.0f);
+        const float3 p1(1.0f, -1.0f, 0.0f);
+        const float3 p2(1.0f, 1.0f, 0.0f);
+        const float3 p3(-1.0f, 1.0f, 0.0f);
+        const float3 c0(-1.0f, -1.0f, 1.0f);
+        const float3 c1(1.0f, -1.0f, 1.0f);
+        const float3 c2(1.0f, 1.0f, 1.0f);
+        const float3 c3(-1.0f, 1.0f, 1.0f);
+        triangles.push_back(MakeTriangle(c0, c2, c1, 0u, material_index, float3(0.0f, 0.0f, -1.0f)));
+        triangles.push_back(MakeTriangle(c0, c3, c2, 1u, material_index, float3(0.0f, 0.0f, -1.0f)));
+        triangles.push_back(MakeTriangle(p0, p1, p2, 2u, material_index, float3(0.0f, 0.0f, 1.0f)));
+        triangles.push_back(MakeTriangle(p0, p2, p3, 3u, material_index, float3(0.0f, 0.0f, 1.0f)));
     }
 
     CpuTraceScene BuildScene(const std::vector<CpuTraceTriangle> &triangles,
@@ -114,7 +114,7 @@ namespace
         return scene;
     }
 
-    CpuTransportSceneAccess BuildAccess(const CpuTraceScene &scene, Vec3 environment, bool enabled)
+    CpuTransportSceneAccess BuildAccess(const CpuTraceScene &scene, float3 environment, bool enabled)
     {
         CpuTransportSceneAccess access;
         Ailu::String error;
@@ -123,12 +123,12 @@ namespace
         return access;
     }
 
-    Statistics Measure(const std::vector<Vec3> &values)
+    Statistics Measure(const std::vector<float3> &values)
     {
         if (values.size() < 2u)
             throw std::runtime_error("statistics require at least two seeds");
         Statistics result;
-        for (const Vec3 value : values)
+        for (const float3 value : values)
         {
             if (!IsFinite(value))
                 throw std::runtime_error("statistics contain a non-finite value");
@@ -139,10 +139,10 @@ namespace
         const double inverse_count = 1.0 / static_cast<double>(values.size());
         for (double &mean : result._mean)
             mean *= inverse_count;
-        for (const Vec3 value : values)
+        for (const float3 value : values)
         {
             const double delta[3]{value.x - result._mean[0], value.y - result._mean[1], value.z - result._mean[2]};
-            for (UInt channel = 0u; channel < 3u; ++channel)
+            for (uint channel = 0u; channel < 3u; ++channel)
                 result._standard_error[channel] += delta[channel] * delta[channel];
         }
         for (double &standard_error : result._standard_error)
@@ -157,7 +157,7 @@ namespace
                         3.0 * standard_error);
     }
 
-    CpuPathIntegratorSettings MakeSettings(ECpuIrradianceProfile profile, UInt seed, UInt count,
+    CpuPathIntegratorSettings MakeSettings(ECpuIrradianceProfile profile, uint seed, uint count,
                                            ECpuPathIntegratorMode mode)
     {
         CpuPathIntegratorSettings settings;
@@ -177,14 +177,14 @@ namespace
         std::vector<CpuTraceTriangle> triangles;
         AppendProbePlanes(triangles, 0u);
         CpuTraceMaterial material;
-        material._albedo = Vec3(0.7f, 0.7f, 0.7f);
+        material._albedo = float3(0.7f, 0.7f, 0.7f);
         material._roughness = 0.5f;
         material._metallic = 0.0f;
         const CpuTraceScene scene = BuildScene(triangles, {material}, {});
-        const CpuTransportSceneAccess access = BuildAccess(scene, Vec3(0.25f, 0.5f, 1.0f), true);
+        const CpuTransportSceneAccess access = BuildAccess(scene, float3(0.25f, 0.5f, 1.0f), true);
         CpuTraceRay ray;
-        ray._origin = Vec3(0.05f, 0.1f, 0.5f);
-        ray._direction = Vec3(0.0f, 0.0f, 1.0f);
+        ray._origin = float3(0.05f, 0.1f, 0.5f);
+        ray._direction = float3(0.0f, 0.0f, 1.0f);
         ray._t_min = 1e-5f;
         ray._t_max = 10000.0f;
         CpuTraceHit primary_hit;
@@ -205,14 +205,14 @@ namespace
                << primary_hit._barycentrics.x << ", " << primary_hit._barycentrics.y << "]},\n"
                << "  \"profiles\": {\n";
 
-        UInt two_scatter_samples[2]{};
-        UInt profile_index = 0u;
+        uint two_scatter_samples[2]{};
+        uint profile_index = 0u;
         for (const auto [profile, label] : std::array{
                  std::pair{ECpuIrradianceProfile::kLambertReference, "lambert"},
                  std::pair{ECpuIrradianceProfile::kOpaqueGgxSingleSurfaceScatter, "opaque_ggx"}})
         {
             output << "    \"" << label << "\": {\"samples\": [\n";
-            for (UInt sample_index = 0u; sample_index < kProbeSampleCount; ++sample_index)
+            for (uint sample_index = 0u; sample_index < kProbeSampleCount; ++sample_index)
             {
                 auto settings = MakeSettings(profile, kProbeSeed, 1u, ECpuPathIntegratorMode::kPathRadiance);
                 settings._sample_begin = sample_index;
@@ -260,12 +260,12 @@ namespace
         Check(checks, !IntegratePathRadiance(access, ray, kProbeStableId, invalid_settings)._success,
               "path integration rejects an empty sample range");
         invalid_settings = replay_settings;
-        invalid_settings._sample_begin = std::numeric_limits<UInt>::max();
+        invalid_settings._sample_begin = std::numeric_limits<uint>::max();
         invalid_settings._sample_count = 1u;
         Check(checks, !IntegratePathRadiance(access, ray, kProbeStableId, invalid_settings)._success,
               "path integration rejects a uint32-overflowing sample range");
         CpuTraceRay invalid_ray = ray;
-        invalid_ray._direction = Vec3(0.0f, 0.0f, 2.0f);
+        invalid_ray._direction = float3(0.0f, 0.0f, 2.0f);
         Check(checks, !IntegratePathRadiance(access, invalid_ray, kProbeStableId, replay_settings)._success,
               "path integration rejects non-normalized rays");
         invalid_ray = ray;
@@ -292,7 +292,7 @@ namespace
               "path adapter preserves the initial finite ray t_min");
     }
 
-    CpuIrradianceReceiver MakeReceiver(Vec3 position, Vec3 normal)
+    CpuIrradianceReceiver MakeReceiver(float3 position, float3 normal)
     {
         CpuIrradianceReceiver receiver;
         receiver._position = position;
@@ -303,10 +303,10 @@ namespace
 
     void TestDirectAndFullIrradiance(Checks &checks, std::vector<MetricRecord> &metrics)
     {
-        const Vec3 environment(0.25f, 0.5f, 1.0f);
+        const float3 environment(0.25f, 0.5f, 1.0f);
         const CpuTraceScene empty_scene = BuildScene({}, {}, {});
         const CpuTransportSceneAccess environment_access = BuildAccess(empty_scene, environment, true);
-        const CpuIrradianceReceiver receiver = MakeReceiver(Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
+        const CpuIrradianceReceiver receiver = MakeReceiver(float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 1.0f));
         auto direct_off_settings = MakeSettings(ECpuIrradianceProfile::kLambertReference, 37u, 64u,
                                                 ECpuPathIntegratorMode::kDirectIrradiance);
         direct_off_settings._environment_nee = false;
@@ -318,8 +318,8 @@ namespace
                       NearExact(direct_off._indirect_irradiance.x, 0.0f),
               "receiver direct irradiance without environment NEE has the analytic cosine integral");
 
-        std::vector<Vec3> environment_nee_values;
-        for (const UInt seed : std::array<UInt, 8>{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u})
+        std::vector<float3> environment_nee_values;
+        for (const uint seed : std::array<uint, 8>{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u})
         {
             auto settings = MakeSettings(ECpuIrradianceProfile::kLambertReference, seed, 4096u,
                                          ECpuPathIntegratorMode::kDirectIrradiance);
@@ -332,7 +332,7 @@ namespace
         }
         const Statistics environment_stats = Measure(environment_nee_values);
         bool environment_nee_converged = true;
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
             environment_nee_converged = environment_nee_converged && WithinStatisticalTolerance(
                 environment_stats._mean[channel], kTransportPi * Channel(environment, channel),
                 environment_stats._standard_error[channel]);
@@ -342,7 +342,7 @@ namespace
         environment_record._name = "constant_environment_direct_nee";
         environment_record._mean = environment_stats._mean;
         environment_record._standard_error = environment_stats._standard_error;
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
         {
             environment_record._reference[channel] = kTransportPi * Channel(environment, channel);
             environment_record._absolute_error[channel] =
@@ -364,11 +364,11 @@ namespace
 
         CpuTraceLight point_light;
         point_light._type = CpuTraceLightType::kPoint;
-        point_light._position = Vec3(0.0f, 0.0f, 2.0f);
-        point_light._radiance = Vec3(4.0f, 2.0f, 1.0f);
+        point_light._position = float3(0.0f, 0.0f, 2.0f);
+        point_light._radiance = float3(4.0f, 2.0f, 1.0f);
         point_light._radius_or_sun_angle = 0.0f;
         const CpuTraceScene point_scene = BuildScene({}, {}, {point_light});
-        const CpuTransportSceneAccess point_access = BuildAccess(point_scene, Vec3(0.0f, 0.0f, 0.0f), false);
+        const CpuTransportSceneAccess point_access = BuildAccess(point_scene, float3(0.0f, 0.0f, 0.0f), false);
         auto point_settings = MakeSettings(ECpuIrradianceProfile::kLambertReference, 17u, 64u,
                                            ECpuPathIntegratorMode::kDirectIrradiance);
         point_settings._environment_nee = false;
@@ -379,15 +379,15 @@ namespace
 
         CpuTraceLight rectangle;
         rectangle._type = CpuTraceLightType::kRectangle;
-        rectangle._position = Vec3(0.4f, 0.2f, 2.0f);
-        rectangle._shape_u = Vec3(1.0f, 0.0f, 0.0f);
-        rectangle._shape_v = Vec3(0.0f, 1.0f, 0.0f);
-        rectangle._radiance = Vec3(2.0f, 1.0f, 0.5f);
+        rectangle._position = float3(0.4f, 0.2f, 2.0f);
+        rectangle._shape_u = float3(1.0f, 0.0f, 0.0f);
+        rectangle._shape_v = float3(0.0f, 1.0f, 0.0f);
+        rectangle._radiance = float3(2.0f, 1.0f, 0.5f);
         const CpuTraceScene rectangle_scene = BuildScene({}, {}, {rectangle});
-        const CpuTransportSceneAccess rectangle_access = BuildAccess(rectangle_scene, Vec3(0.0f, 0.0f, 0.0f), false);
-        const CpuIrradianceReceiver offset_receiver = MakeReceiver(Vec3(0.2f, -0.1f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
-        std::vector<Vec3> rectangle_values;
-        for (const UInt seed : std::array<UInt, 8>{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u})
+        const CpuTransportSceneAccess rectangle_access = BuildAccess(rectangle_scene, float3(0.0f, 0.0f, 0.0f), false);
+        const CpuIrradianceReceiver offset_receiver = MakeReceiver(float3(0.2f, -0.1f, 0.0f), float3(0.0f, 0.0f, 1.0f));
+        std::vector<float3> rectangle_values;
+        for (const uint seed : std::array<uint, 8>{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u})
         {
             auto settings = MakeSettings(ECpuIrradianceProfile::kLambertReference, seed, 4096u,
                                          ECpuPathIntegratorMode::kDirectIrradiance);
@@ -401,21 +401,21 @@ namespace
         }
         const Statistics rectangle_stats = Measure(rectangle_values);
         std::array<double, 3> rectangle_reference{};
-        constexpr UInt kAreaGridSize = 512u;
+        constexpr uint kAreaGridSize = 512u;
         const double cell_area = 1.0 / static_cast<double>(kAreaGridSize * kAreaGridSize);
         const double receiver_x = offset_receiver._position.x;
         const double receiver_y = offset_receiver._position.y;
-        for (UInt y = 0u; y < kAreaGridSize; ++y)
+        for (uint y = 0u; y < kAreaGridSize; ++y)
         {
             const double light_y = 0.2 - 0.5 + (static_cast<double>(y) + 0.5) / kAreaGridSize;
-            for (UInt x = 0u; x < kAreaGridSize; ++x)
+            for (uint x = 0u; x < kAreaGridSize; ++x)
             {
                 const double light_x = 0.4 - 0.5 + (static_cast<double>(x) + 0.5) / kAreaGridSize;
                 const double dx = light_x - receiver_x;
                 const double dy = light_y - receiver_y;
                 const double distance_squared = dx * dx + dy * dy + 4.0;
                 const double geometry = 4.0 / (distance_squared * distance_squared);
-                for (UInt channel = 0u; channel < 3u; ++channel)
+                for (uint channel = 0u; channel < 3u; ++channel)
                     rectangle_reference[channel] += Channel(rectangle._radiance, channel) * geometry * cell_area;
             }
         }
@@ -425,7 +425,7 @@ namespace
         rectangle_record._standard_error = rectangle_stats._standard_error;
         rectangle_record._reference = rectangle_reference;
         rectangle_record._passed = true;
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
         {
             rectangle_record._absolute_error[channel] =
                 std::abs(rectangle_stats._mean[channel] - rectangle_reference[channel]);
@@ -442,18 +442,18 @@ namespace
         std::vector<CpuTraceTriangle> cavity_triangles;
         AppendProbePlanes(cavity_triangles, 0u);
         CpuTraceMaterial material;
-        material._albedo = Vec3(0.8f, 0.8f, 0.8f);
+        material._albedo = float3(0.8f, 0.8f, 0.8f);
         material._roughness = 1.0f;
         CpuTraceLight point_light;
         point_light._type = CpuTraceLightType::kPoint;
-        point_light._position = Vec3(0.0f, 0.0f, 0.5f);
-        point_light._radiance = Vec3(0.25f, 0.5f, 1.0f);
+        point_light._position = float3(0.0f, 0.0f, 0.5f);
+        point_light._radiance = float3(0.25f, 0.5f, 1.0f);
         point_light._radius_or_sun_angle = 0.0f;
         const CpuTraceScene cavity_scene = BuildScene(cavity_triangles, {material}, {point_light});
-        const CpuTransportSceneAccess cavity_access = BuildAccess(cavity_scene, Vec3(0.0f, 0.0f, 0.0f), false);
-        const CpuIrradianceReceiver receiver = MakeReceiver(Vec3(0.0f, 0.0f, 0.25f), Vec3(0.0f, 0.0f, 1.0f));
+        const CpuTransportSceneAccess cavity_access = BuildAccess(cavity_scene, float3(0.0f, 0.0f, 0.0f), false);
+        const CpuIrradianceReceiver receiver = MakeReceiver(float3(0.0f, 0.0f, 0.25f), float3(0.0f, 0.0f, 1.0f));
         std::array<CpuPathIntegratorResult, 3> depth_results;
-        for (UInt real_scatter_depth = 0u; real_scatter_depth < depth_results.size(); ++real_scatter_depth)
+        for (uint real_scatter_depth = 0u; real_scatter_depth < depth_results.size(); ++real_scatter_depth)
         {
             auto settings = MakeSettings(ECpuIrradianceProfile::kLambertReference, 23u, 512u,
                                          ECpuPathIntegratorMode::kFullIrradiance);
@@ -494,10 +494,10 @@ namespace
                       NearExact(shared_single._direct_irradiance.x, 0.0f),
               "SingleBounceIndirect wrapper reproduces the existing M3 shared integrator exactly");
 
-        std::vector<Vec3> m3_by_seed;
-        std::vector<Vec3> full_by_seed;
-        std::vector<Vec3> full_minus_m3;
-        for (const UInt seed : std::array<UInt, 8>{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u})
+        std::vector<float3> m3_by_seed;
+        std::vector<float3> full_by_seed;
+        std::vector<float3> full_minus_m3;
+        for (const uint seed : std::array<uint, 8>{11u, 23u, 37u, 53u, 71u, 97u, 131u, 173u})
         {
             m3_settings._seed = seed;
             m3_settings._sample_count = 2048u;
@@ -524,7 +524,7 @@ namespace
         scatter_record._standard_error = difference_stats._standard_error;
         scatter_record._reference = {0.0, 0.0, 0.0};
         scatter_record._passed = true;
-        for (UInt channel = 0u; channel < 3u; ++channel)
+        for (uint channel = 0u; channel < 3u; ++channel)
         {
             scatter_record._absolute_error[channel] = std::abs(difference_stats._mean[channel]);
             const double combined_error = std::hypot(m3_stats._standard_error[channel],
@@ -537,16 +537,16 @@ namespace
         metrics.push_back(scatter_record);
 
         std::vector<CpuTraceTriangle> blocked_triangles;
-        const Vec3 p0(-1.0f, -1.0f, 1.0f);
-        const Vec3 p1(1.0f, -1.0f, 1.0f);
-        const Vec3 p2(1.0f, 1.0f, 1.0f);
-        const Vec3 p3(-1.0f, 1.0f, 1.0f);
-        blocked_triangles.push_back(MakeTriangle(p0, p1, p2, 0u, 0u, Vec3(0.0f, 0.0f, -1.0f)));
-        blocked_triangles.push_back(MakeTriangle(p0, p2, p3, 1u, 0u, Vec3(0.0f, 0.0f, -1.0f)));
+        const float3 p0(-1.0f, -1.0f, 1.0f);
+        const float3 p1(1.0f, -1.0f, 1.0f);
+        const float3 p2(1.0f, 1.0f, 1.0f);
+        const float3 p3(-1.0f, 1.0f, 1.0f);
+        blocked_triangles.push_back(MakeTriangle(p0, p1, p2, 0u, 0u, float3(0.0f, 0.0f, -1.0f)));
+        blocked_triangles.push_back(MakeTriangle(p0, p2, p3, 1u, 0u, float3(0.0f, 0.0f, -1.0f)));
         CpuTraceLight blocked_point_light = point_light;
-        blocked_point_light._position = Vec3(0.0f, 0.0f, 2.0f);
+        blocked_point_light._position = float3(0.0f, 0.0f, 2.0f);
         const CpuTraceScene blocked_scene = BuildScene(blocked_triangles, {material}, {blocked_point_light});
-        const CpuTransportSceneAccess blocked_access = BuildAccess(blocked_scene, Vec3(0.0f, 0.0f, 0.0f), false);
+        const CpuTransportSceneAccess blocked_access = BuildAccess(blocked_scene, float3(0.0f, 0.0f, 0.0f), false);
         auto direct_settings = MakeSettings(ECpuIrradianceProfile::kLambertReference, 17u, 128u,
                                            ECpuPathIntegratorMode::kDirectIrradiance);
         direct_settings._environment_nee = false;

@@ -1,5 +1,6 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/JobSystem.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Features/Surfel/SurfelPlacement.h"
@@ -14,12 +15,17 @@
 #include "Scene/TransformSystem.h"
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -110,6 +116,72 @@ namespace
         system->Update(registry, 0.0f);
     }
 
+    void WaitForReferenceFill(SurfelGIFeature &feature, const String &expected_phase)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (feature.ReferencePending() && std::chrono::steady_clock::now() < deadline)
+        {
+            feature.PollReferenceFill();
+            if (feature.ReferencePending())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        feature.PollReferenceFill();
+        Require(!feature.ReferencePending(), expected_phase + " timed out waiting for CPU job completion");
+        Require(feature.ReferenceLastSucceeded(), expected_phase + " failed: " + feature.ReferenceLastMessage());
+    }
+
+    struct BlockedJobWorkers
+    {
+        explicit BlockedJobWorkers(JobSystem &jobs) : _jobs(&jobs), _release(_release_promise.get_future().share())
+        {
+            const u32 worker_count = std::max(jobs.GetWorkerCount(), 1u);
+            _handles.reserve(worker_count);
+            for (u32 worker_index = 0u; worker_index < worker_count; ++worker_index)
+            {
+                _handles.emplace_back(jobs.Dispatch([this]
+                {
+                    {
+                        std::lock_guard lock(_mutex);
+                        ++_started;
+                    }
+                    _started_cv.notify_one();
+                    _release.wait();
+                }));
+            }
+            std::unique_lock lock(_mutex);
+            _started_cv.wait(lock, [this, worker_count] { return _started == worker_count; });
+        }
+
+        ~BlockedJobWorkers()
+        {
+            if (!_released)
+                Release(*_jobs);
+        }
+
+        void Release(JobSystem &jobs)
+        {
+            if (_released)
+                return;
+            _released = true;
+            _release_promise.set_value();
+            for (const auto &handle : _handles)
+            {
+                jobs.Wait(handle);
+                handle.Get();
+            }
+            _handles.clear();
+        }
+
+        JobSystem *_jobs = nullptr;
+        std::promise<void> _release_promise;
+        std::shared_future<void> _release;
+        std::mutex _mutex;
+        std::condition_variable _started_cv;
+        u32 _started = 0u;
+        std::vector<WaitHandle> _handles;
+        bool _released = false;
+    };
+
     void AddFloorAndRedWall(Scene &scene, const Ref<FixtureStandardShader> &shader)
     {
         const auto floor = MakeMesh(
@@ -138,6 +210,11 @@ namespace
 
     void TestRealPlacementReference(const std::filesystem::path &artifact_root)
     {
+        JobSystem::Init(4u);
+        struct JobSystemShutdown
+        {
+            ~JobSystemShutdown() { JobSystem::Shutdown(); }
+        } job_system_shutdown;
         ResourceMgr resources;
         const auto metadata_engine_root = artifact_root / "metadata-engine";
         std::filesystem::create_directories(metadata_engine_root);
@@ -190,7 +267,7 @@ namespace
         {
             const auto &surfel = initial_debug_points[index];
             LT::SurfelReferencePoint point;
-            point._stable_id = static_cast<LT::UInt>(index);
+            point._stable_id = static_cast<LT::uint>(index);
             point._position = surfel._position;
             point._normal = surfel._normal;
             points.push_back(point);
@@ -212,8 +289,9 @@ namespace
         auto &settings = feature.ReferenceConfig();
         String fill_error;
         settings._mode = LT::ESurfelReferenceMode::kManualConstant;
-        settings._manual_irradiance = LT::Vec3(0.75f, 0.5f, 0.25f);
-        Require(feature.FillReference(nullptr, fill_error), "feature manual reference fill failed: " + fill_error);
+        settings._manual_irradiance = LT::float3(0.75f, 0.5f, 0.25f);
+        Require(feature.FillReference(nullptr, fill_error), "feature manual reference fill was not accepted: " + fill_error);
+        WaitForReferenceFill(feature, "manual reference fill");
         for (size_t index = 0u; index < feature.DebugSource().Points().size(); ++index)
         {
             const auto &point = feature.DebugSource().Points()[index];
@@ -223,15 +301,16 @@ namespace
         }
 
         settings._mode = LT::ESurfelReferenceMode::kAnalyticGradient;
-        settings._gradient_axis = LT::Vec3(1.0f, 0.0f, 0.0f);
-        settings._gradient_scale = LT::Vec3(0.1f, 0.2f, 0.3f);
-        settings._gradient_offset = LT::Vec3(0.3f, 0.2f, 0.1f);
-        Require(feature.FillReference(nullptr, fill_error), "feature analytic gradient fill failed: " + fill_error);
+        settings._gradient_axis = LT::float3(1.0f, 0.0f, 0.0f);
+        settings._gradient_scale = LT::float3(0.1f, 0.2f, 0.3f);
+        settings._gradient_offset = LT::float3(0.3f, 0.2f, 0.1f);
+        Require(feature.FillReference(nullptr, fill_error), "feature gradient reference fill was not accepted: " + fill_error);
+        WaitForReferenceFill(feature, "analytic gradient reference fill");
         for (size_t index = 0u; index < feature.DebugSource().Points().size(); ++index)
         {
             const auto &point = feature.DebugSource().Points()[index];
             const float x = initial_debug_points[index]._position.x;
-            const LT::Vec3 expected(std::max(0.0f, 0.3f + 0.1f * x), std::max(0.0f, 0.2f + 0.2f * x),
+            const LT::float3 expected(std::max(0.0f, 0.3f + 0.1f * x), std::max(0.0f, 0.2f + 0.2f * x),
                                     std::max(0.0f, 0.1f + 0.3f * x));
             Require(point._irradiance == Vector3f(expected.x, expected.y, expected.z) && point._sample_count == 0u,
                     "feature AnalyticGradient writes the exact world-space values with no traced samples");
@@ -243,7 +322,46 @@ namespace
         settings._samples_per_surfel = 512u;
         settings._max_total_samples = LT::kMaxSurfelReferenceTotalSamples;
         settings._environment_enabled = false;
-        Require(feature.FillReference(&scene, fill_error), "feature CPU reference fill failed: " + fill_error);
+        std::mutex progress_mutex;
+        std::vector<u64> progress_samples;
+        const auto on_progress = [&progress_mutex, &progress_samples](u64 completed, u64 total)
+        {
+            if (completed > total)
+                throw std::runtime_error("feature CPU reference progress exceeded total samples");
+            std::lock_guard lock(progress_mutex);
+            progress_samples.push_back(completed);
+        };
+        const std::thread::id owner_thread = std::this_thread::get_id();
+        u32 completion_count = 0u;
+        u64 completion_request_id = 0u;
+        bool completion_succeeded = false;
+        std::thread::id completion_thread;
+        const auto on_complete = [&](u64 request_id, bool succeeded, const String &)
+        {
+            ++completion_count;
+            completion_request_id = request_id;
+            completion_succeeded = succeeded;
+            completion_thread = std::this_thread::get_id();
+        };
+        Require(feature.FillReference(&scene, fill_error, on_complete, on_progress),
+                "feature CPU reference fill was not accepted: " + fill_error);
+        Require(feature.ReferencePending(), "CPU reference fill must return while its JobSystem request is pending");
+        String duplicate_error;
+        Require(!feature.FillReference(&scene, duplicate_error),
+                "feature must reject a duplicate request while a fill is pending");
+        const u64 first_request_id = feature.ReferenceRequestId();
+        Require(first_request_id != 0u && feature.ReferenceTotalSamples() == points.size() * settings._samples_per_surfel,
+                "accepted CPU fill exposes its request ID and total sample work");
+        WaitForReferenceFill(feature, "first CPU reference fill");
+        Require(completion_count == 1u && completion_request_id == first_request_id && completion_succeeded &&
+                    completion_thread == owner_thread,
+                "feature completion callback reports the request exactly once on the owner thread");
+        {
+            std::lock_guard lock(progress_mutex);
+            Require(!progress_samples.empty() && progress_samples.back() == feature.ReferenceTotalSamples() &&
+                        std::is_sorted(progress_samples.begin(), progress_samples.end()),
+                    "feature forwards monotonic worker progress and reaches the requested sample total");
+        }
         Require(feature.ReferenceLastSucceeded(), "feature must publish a successful CPU reference result");
         const auto &filled = feature.ReferenceStats();
         Require(filled._points.size() == points.size() && filled._input_point_hash == filled._output_point_hash &&
@@ -277,7 +395,9 @@ namespace
                 "CPU reference fill must not change placement geometry or stable ordering");
 
         const auto first_fill_values = filled._points;
-        Require(feature.FillReference(&scene, fill_error), "repeat feature CPU fill failed: " + fill_error);
+        Require(feature.FillReference(&scene, fill_error), "repeat feature CPU fill was not accepted: " + fill_error);
+        Require(feature.ReferenceRequestId() > first_request_id, "repeat fill must receive a fresh request ID");
+        WaitForReferenceFill(feature, "repeat CPU reference fill");
         const auto &repeated = feature.ReferenceStats();
         Require(repeated._points.size() == first_fill_values.size(), "repeat fill retains the placement point count");
         for (size_t index = 0u; index < repeated._points.size(); ++index)
@@ -343,7 +463,8 @@ namespace
             Require(point._irradiance == Vector3f::kZero && point._sample_count == 0u,
                     "Reset restores zero irradiance and zero actual sample counts");
 
-        Require(feature.FillReference(&scene, fill_error), "reference refill before scene-switch test must succeed");
+        Require(feature.FillReference(&scene, fill_error), "reference refill before scene-switch test must be accepted");
+        WaitForReferenceFill(feature, "reference refill before scene-switch test");
         Scene next_scene("SurfelReferenceNextScene", false);
         feature.SynchronizeStaticScene(next_scene);
         Require(feature.DebugSource().IsEmpty() && feature.StaticSurfelData().empty() && !feature.ReferenceStats()._success,
@@ -359,6 +480,89 @@ namespace
         Require(capacity_source.PointCount() == 4096u && capacity_source.PointRevision() == capacity_revision &&
                     !capacity_source.TrySetPoints(capacity_points),
                 "both actual source entry points must reject 4097 points without truncation or replacing the prior snapshot");
+
+        auto &jobs = JobSystem::Get();
+        {
+            BlockedJobWorkers blocked(jobs);
+            feature.LoadDefaultDebugFixture();
+            feature.ReferenceConfig()._mode = LT::ESurfelReferenceMode::kCpuReference;
+            feature.ReferenceConfig()._profile = LT::ECpuIrradianceProfile::kLambertReference;
+            feature.ReferenceConfig()._samples_per_surfel = 4096u;
+            u32 cancel_notification_count = 0u;
+            u64 cancelled_request_id = 0u;
+            bool cancellation_succeeded = true;
+            std::thread::id cancellation_thread;
+            Require(feature.FillReference(&next_scene, fill_error,
+                        [&](u64 request_id, bool succeeded, const String &)
+                        {
+                            ++cancel_notification_count;
+                            cancelled_request_id = request_id;
+                            cancellation_succeeded = succeeded;
+                            cancellation_thread = std::this_thread::get_id();
+                        }) && feature.ReferencePending(),
+                    "CPU reference request remains pending while all JobSystem workers are occupied");
+            const u64 pending_request_id = feature.ReferenceRequestId();
+            feature.ClearDebugFixture();
+            Require(cancel_notification_count == 1u && cancelled_request_id == pending_request_id &&
+                        !cancellation_succeeded && cancellation_thread == owner_thread,
+                    "clearing the point set notifies the accepted request exactly once on the owner thread");
+            blocked.Release(jobs);
+            jobs.Wait();
+            Require(!feature.ReferencePending() && feature.DebugSource().IsEmpty() && !feature.ReferenceStats()._success,
+                    "clearing the point set cancels pending reference publication safely");
+        }
+        {
+            BlockedJobWorkers blocked(jobs);
+            {
+                SurfelGIFeature retiring_feature;
+                retiring_feature.LoadDefaultDebugFixture();
+                retiring_feature.ReferenceConfig()._mode = LT::ESurfelReferenceMode::kCpuReference;
+                retiring_feature.ReferenceConfig()._profile = LT::ECpuIrradianceProfile::kLambertReference;
+                retiring_feature.ReferenceConfig()._samples_per_surfel = 4096u;
+                Require(retiring_feature.FillReference(&next_scene, fill_error) && retiring_feature.ReferencePending(),
+                        "feature destruction test successfully queues CPU reference work");
+            }
+            blocked.Release(jobs);
+            jobs.Wait();
+            Require(jobs.GetWorkerCount() > 0u,
+                    "pending JobSystem work drains after its Surfel feature owner is destroyed");
+        }
+        {
+            BlockedJobWorkers blocked(jobs);
+            Scene edited_scene("SurfelReferenceEditedDuringFill", false);
+            SurfelGIFeature edited_feature;
+            edited_feature.LoadDefaultDebugFixture();
+            edited_feature.ReferenceConfig()._mode = LT::ESurfelReferenceMode::kCpuReference;
+            edited_feature.ReferenceConfig()._profile = LT::ECpuIrradianceProfile::kLambertReference;
+            edited_feature.ReferenceConfig()._samples_per_surfel = 4096u;
+            Require(edited_feature.FillReference(&edited_scene, fill_error) && edited_feature.ReferencePending(),
+                    "scene-revision invalidation test queued an asynchronous CPU request");
+            edited_scene.MarkStructureChanged();
+            blocked.Release(jobs);
+            edited_feature.PollReferenceFill();
+            jobs.Wait();
+            edited_feature.PollReferenceFill();
+            Require(!edited_feature.ReferencePending() && !edited_feature.ReferenceStats()._success,
+                    "scene edit revision changes cancel stale worker output before publication");
+        }
+        {
+            BlockedJobWorkers blocked(jobs);
+            auto retiring_scene = std::make_unique<Scene>("SurfelReferenceDestroyedScene", false);
+            SurfelGIFeature scene_bound_feature;
+            scene_bound_feature.LoadDefaultDebugFixture();
+            scene_bound_feature.ReferenceConfig()._mode = LT::ESurfelReferenceMode::kCpuReference;
+            scene_bound_feature.ReferenceConfig()._profile = LT::ECpuIrradianceProfile::kLambertReference;
+            scene_bound_feature.ReferenceConfig()._samples_per_surfel = 4096u;
+            Require(scene_bound_feature.FillReference(retiring_scene.get(), fill_error) &&
+                        scene_bound_feature.ReferencePending(),
+                    "scene-destruction invalidation test queued an asynchronous CPU request");
+            retiring_scene.reset();
+            blocked.Release(jobs);
+            scene_bound_feature.PollReferenceFill();
+            jobs.Wait();
+            Require(!scene_bound_feature.ReferencePending() && !scene_bound_feature.ReferenceStats()._success,
+                    "destroyed Scene lifetime invalidates worker output without dereferencing the retired Scene");
+        }
         }
         resources.Finalize();
     }

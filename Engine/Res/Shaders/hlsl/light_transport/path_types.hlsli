@@ -8,36 +8,36 @@ namespace Ailu::Render::LightTransport
 {
 #endif
 
-static const UInt kLtPathMiss = 0u;
-static const UInt kLtPathAnalyticLight = 1u;
-static const UInt kLtPathSurface = 2u;
+static const uint kLtPathMiss = 0u;
+static const uint kLtPathAnalyticLight = 1u;
+static const uint kLtPathSurface = 2u;
 
 struct LtPathHit
 {
-    UInt _kind;
-    UInt _surface_token;
-    UInt _light_index;
+    uint _kind;
+    uint _surface_token;
+    uint _light_index;
     float _distance;
     float _light_pdf;
     float _opacity;
-    Vec3 _position;
-    Vec3 _geometric_normal;
-    Vec3 _shading_normal;
-    Vec3 _albedo;
-    Vec3 _radiance;
-    Vec3 _emission;
+    float3 _position;
+    float3 _geometric_normal;
+    float3 _shading_normal;
+    float3 _albedo;
+    float3 _radiance;
+    float3 _emission;
     bool _is_glass;
     bool _is_emissive_light;
-    UInt _front_face;
+    uint _front_face;
 };
 
 struct LtPathScatterStep
 {
-    Vec3 _direct_lighting;
-    Vec3 _ray_origin;
-    Vec3 _ray_direction;
-    Vec3 _throughput_weight;
-    Vec3 _next_medium_sigma_a;
+    float3 _direct_lighting;
+    float3 _ray_origin;
+    float3 _ray_direction;
+    float3 _throughput_weight;
+    float3 _next_medium_sigma_a;
     float _bsdf_pdf;
     bool _valid;
     bool _carry_mis;
@@ -47,31 +47,31 @@ struct LtPathScatterStep
 
 struct LtPathIntegratorState
 {
-    Vec3 _ray_origin;
-    Vec3 _ray_direction;
-    Vec3 _throughput;
-    Vec3 _radiance;
-    Vec3 _direct_radiance;
-    Vec3 _indirect_radiance;
-    Vec3 _medium_sigma_a;
-    Vec3 _first_hit_albedo;
-    Vec3 _first_hit_normal;
+    float3 _ray_origin;
+    float3 _ray_direction;
+    float3 _throughput;
+    float3 _radiance;
+    float3 _direct_radiance;
+    float3 _indirect_radiance;
+    float3 _medium_sigma_a;
+    float3 _first_hit_albedo;
+    float3 _first_hit_normal;
     float _first_hit_coverage;
     float _previous_bsdf_pdf;
-    UInt _depth;
-    UInt _scatter_count;
+    uint _depth;
+    uint _scatter_count;
     bool _has_previous_bsdf_sample;
 };
 
 struct LtPathIntegratorResult
 {
-    Vec3 _radiance;
-    Vec3 _direct_radiance;
-    Vec3 _indirect_radiance;
-    Vec3 _first_hit_albedo;
-    Vec3 _first_hit_normal;
+    float3 _radiance;
+    float3 _direct_radiance;
+    float3 _indirect_radiance;
+    float3 _first_hit_albedo;
+    float3 _first_hit_normal;
     float _first_hit_coverage;
-    UInt _scatter_count;
+    uint _scatter_count;
 };
 
 #ifdef __cplusplus

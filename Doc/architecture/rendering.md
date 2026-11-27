@@ -128,6 +128,15 @@ and UnitlessLegacy calibration also remains open.
 
 ## Current high-level flow
 
+### Benchmark scene preparation snapshots
+
+Renderer offers an opt-in `FrameScenePreparationStats` snapshot for test collectors. It reports the actual prepared primitive count and
+the number of executed SceneRenderPreparation calls for a Scene and graphics frame; it adds no stage timers. Normal rendering leaves
+collection disabled. A collector queries by the graphics frame ID saved before rendering, because Present advances that counter before
+Application's after-update callback. Snapshots and `FrameViews()` are borrowed render-owned observations and require serialized recording
+or an equivalent existing synchronization boundary. The RenderGraph compile statistics accessor describes the last View graph, rather
+than a sum over all Views in the frame.
+
 ### Raster thin glass
 
 Standard Lit transparent materials with `_Transmission > 0` use straight screen-space background transmission

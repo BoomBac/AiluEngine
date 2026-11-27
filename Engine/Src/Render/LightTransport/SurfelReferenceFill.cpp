@@ -17,12 +17,12 @@ namespace Ailu::Render::LightTransport
     {
         using Clock = std::chrono::steady_clock;
 
-        bool IsFinite(Vec3 value)
+        bool IsFinite(float3 value)
         {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
         }
 
-        bool IsNonNegative(Vec3 value)
+        bool IsNonNegative(float3 value)
         {
             return value.x >= 0.0f && value.y >= 0.0f && value.z >= 0.0f;
         }
@@ -48,21 +48,21 @@ namespace Ailu::Render::LightTransport
             }
         }
 
-        void HashByte(u64 &hash, UInt byte)
+        void HashByte(u64 &hash, uint byte)
         {
             hash ^= static_cast<u64>(byte & 0xffu);
             hash *= 1099511628211ull;
         }
 
-        void HashUInt(u64 &hash, UInt value)
+        void HashUInt(u64 &hash, uint value)
         {
-            for (UInt shift = 0u; shift < 32u; shift += 8u)
+            for (uint shift = 0u; shift < 32u; shift += 8u)
                 HashByte(hash, value >> shift);
         }
 
         void HashFloat(u64 &hash, float value)
         {
-            UInt bits = 0u;
+            uint bits = 0u;
             static_assert(sizeof(bits) == sizeof(value));
             std::memcpy(&bits, &value, sizeof(value));
             HashUInt(hash, bits);
@@ -71,7 +71,7 @@ namespace Ailu::Render::LightTransport
         u64 HashPoints(std::span<const SurfelReferencePoint> points)
         {
             u64 hash = 14695981039346656037ull;
-            HashUInt(hash, static_cast<UInt>(points.size()));
+            HashUInt(hash, static_cast<uint>(points.size()));
             for (const SurfelReferencePoint &point : points)
             {
                 HashUInt(hash, point._stable_id);
@@ -86,7 +86,7 @@ namespace Ailu::Render::LightTransport
         }
 
         bool ValidateSettings(const SurfelReferenceSettings &settings, std::span<const SurfelReferencePoint> points,
-                              String &error, UInt &error_count)
+                              String &error, uint &error_count)
         {
             if (settings._mode != ESurfelReferenceMode::kManualConstant &&
                 settings._mode != ESurfelReferenceMode::kAnalyticGradient &&
@@ -172,10 +172,10 @@ namespace Ailu::Render::LightTransport
             return true;
         }
 
-        bool ValidatePoints(std::span<const SurfelReferencePoint> points, String &error, UInt &error_count,
-                            UInt &non_finite_count)
+        bool ValidatePoints(std::span<const SurfelReferencePoint> points, String &error, uint &error_count,
+                            uint &non_finite_count)
         {
-            Vector<UInt> stable_ids;
+            Vector<uint> stable_ids;
             stable_ids.reserve(points.size());
             for (const SurfelReferencePoint &point : points)
             {
@@ -208,30 +208,167 @@ namespace Ailu::Render::LightTransport
             return true;
         }
 
-        bool GradientValue(const SurfelReferencePoint &point, const SurfelReferenceSettings &settings, Vec3 &value)
+        bool GradientValue(const SurfelReferencePoint &point, const SurfelReferenceSettings &settings, float3 &value)
         {
             const float position_axis = point._position.x * settings._gradient_axis.x +
                                         point._position.y * settings._gradient_axis.y +
                                         point._position.z * settings._gradient_axis.z;
-            const Vec3 raw_value(settings._gradient_offset.x + settings._gradient_scale.x * position_axis,
+            const float3 raw_value(settings._gradient_offset.x + settings._gradient_scale.x * position_axis,
                                  settings._gradient_offset.y + settings._gradient_scale.y * position_axis,
                                  settings._gradient_offset.z + settings._gradient_scale.z * position_axis);
             if (!std::isfinite(position_axis) || !IsFinite(raw_value))
                 return false;
-            value = Vec3(std::max(0.0f, raw_value.x), std::max(0.0f, raw_value.y), std::max(0.0f, raw_value.z));
+            value = float3(std::max(0.0f, raw_value.x), std::max(0.0f, raw_value.y), std::max(0.0f, raw_value.z));
             return true;
         }
 
-        bool WriteVec3(std::ostream &output, Vec3 value)
+        bool WriteVec3(std::ostream &output, float3 value)
         {
             output << value.x << ',' << value.y << ',' << value.z;
             return static_cast<bool>(output);
         }
 
-        void WriteJsonVec3(std::ostream &output, Vec3 value)
+        void WriteJsonVec3(std::ostream &output, float3 value)
         {
             output << '[' << value.x << ',' << value.y << ',' << value.z << ']';
         }
+    }
+
+    bool ValidateSurfelReferenceFillInput(std::span<const SurfelReferencePoint> points, const CpuTraceScene *scene,
+                                          u64 scene_revision, const SurfelReferenceSettings &settings, String &error,
+                                          uint &error_count, uint &non_finite_count)
+    {
+        if (!ValidateSettings(settings, points, error, error_count) ||
+            !ValidatePoints(points, error, error_count, non_finite_count))
+            return false;
+        if (settings._mode == ESurfelReferenceMode::kCpuReference &&
+            (scene == nullptr || !scene->IsBuilt() || scene->SnapshotRevision() != scene_revision))
+        {
+            error = "CPU reference requires a built scene matching the requested scene revision";
+            ++error_count;
+            return false;
+        }
+        error.clear();
+        return true;
+    }
+
+    bool ValidateSurfelReferenceRequest(std::span<const SurfelReferencePoint> points, const CpuTraceScene *scene,
+                                        u64 scene_revision, const SurfelReferenceSettings &settings, String &error)
+    {
+        uint error_count = 0u;
+        uint non_finite_count = 0u;
+        return ValidateSurfelReferenceFillInput(points, scene, scene_revision, settings, error, error_count, non_finite_count);
+    }
+
+    SurfelReferenceSampleChunkResult IntegrateSurfelReferenceSampleChunk(
+        const CpuTransportSceneAccess &scene_access, const SurfelReferencePoint &point,
+        const SurfelReferenceSettings &settings, uint sample_begin, uint sample_count)
+    {
+        SurfelReferenceSampleChunkResult result;
+        if (settings._mode != ESurfelReferenceMode::kCpuReference || sample_count == 0u ||
+            sample_begin > std::numeric_limits<uint>::max() - sample_count)
+        {
+            result._error = "Surfel reference sample chunk has an invalid mode or range";
+            return result;
+        }
+        CpuIrradianceReceiver receiver;
+        receiver._position = point._position;
+        receiver._geometric_normal = point._normal;
+        receiver._shading_normal = point._normal;
+        receiver._material_index = kNoCpuTraceMaterial;
+        CpuIrradianceSettings cpu_settings;
+        cpu_settings._profile = settings._profile;
+        cpu_settings._seed = settings._seed;
+        cpu_settings._sample_begin = sample_begin;
+        cpu_settings._sample_count = sample_count;
+        cpu_settings._max_distance = settings._max_distance;
+        cpu_settings._ray_offset = settings._ray_offset;
+        cpu_settings._environment_nee = settings._environment_nee;
+        const CpuIrradianceResult cpu_result = IntegrateSingleBounceIndirect(
+            scene_access, receiver, point._stable_id, cpu_settings);
+        if (!cpu_result._success)
+        {
+            result._error = "CPU reference integration failed for stable ID " + std::to_string(point._stable_id) + ": " +
+                            cpu_result._error;
+            result._non_finite = cpu_result._error.find("non-finite") != String::npos;
+            return result;
+        }
+        for (uint channel = 0u; channel < 3u; ++channel)
+        {
+            result._sum[channel] = cpu_result._sum[channel];
+            if (!std::isfinite(result._sum[channel]) || result._sum[channel] < 0.0)
+            {
+                result._error = "CPU reference sample chunk produced invalid radiance";
+                result._non_finite = !std::isfinite(result._sum[channel]);
+                return result;
+            }
+        }
+        if (!std::isfinite(result._sum[0]) || !std::isfinite(result._sum[1]) || !std::isfinite(result._sum[2]))
+        {
+            result._error = "CPU reference sample chunk produced invalid radiance";
+            result._non_finite = true;
+            return result;
+        }
+        result._sample_count = cpu_result._sample_count;
+        result._success = true;
+        return result;
+    }
+
+    SurfelReferenceFillResult FinalizeSurfelReferenceFill(
+        std::span<const SurfelReferencePoint> input_points, std::span<const float3> irradiance,
+        std::span<const uint> sample_counts, const SurfelReferenceSettings &settings,
+        u64 scene_revision, u64 point_revision, u64 total_samples, double elapsed_milliseconds,
+        uint error_count, uint non_finite_count)
+    {
+        SurfelReferenceFillResult result;
+        result._settings = settings;
+        result._scene_revision = scene_revision;
+        result._point_revision = point_revision;
+        result._input_point_hash = HashPoints(input_points);
+        result._total_samples = total_samples;
+        result._elapsed_milliseconds = elapsed_milliseconds;
+        result._error_count = error_count;
+        result._non_finite_count = non_finite_count;
+        if (input_points.empty() || irradiance.size() != input_points.size() || sample_counts.size() != input_points.size())
+        {
+            result._error = "Surfel reference aggregation has mismatched point and sample arrays";
+            result._error_count = std::max(1u, result._error_count);
+            return result;
+        }
+        const float infinity = std::numeric_limits<float>::infinity();
+        result._minimum_irradiance = float3(infinity, infinity, infinity);
+        result._maximum_irradiance = float3(-infinity, -infinity, -infinity);
+        result._points.reserve(input_points.size());
+        for (size_t index = 0u; index < input_points.size(); ++index)
+        {
+            if (!IsFinite(irradiance[index]) || !IsNonNegative(irradiance[index]))
+            {
+                result._error = "Surfel reference aggregation contains invalid irradiance";
+                result._error_count = std::max(1u, result._error_count);
+                if (!IsFinite(irradiance[index])) ++result._non_finite_count;
+                return result;
+            }
+            SurfelReferencePoint point = input_points[index];
+            point._irradiance = irradiance[index];
+            point._sample_count = sample_counts[index];
+            result._minimum_irradiance = float3(std::min(result._minimum_irradiance.x, point._irradiance.x),
+                                                 std::min(result._minimum_irradiance.y, point._irradiance.y),
+                                                 std::min(result._minimum_irradiance.z, point._irradiance.z));
+            result._maximum_irradiance = float3(std::max(result._maximum_irradiance.x, point._irradiance.x),
+                                                 std::max(result._maximum_irradiance.y, point._irradiance.y),
+                                                 std::max(result._maximum_irradiance.z, point._irradiance.z));
+            result._points.push_back(point);
+        }
+        result._output_point_hash = HashPoints(result._points);
+        if (result._input_point_hash != result._output_point_hash)
+        {
+            result._error = "Surfel fill changed point geometry, stable IDs, ordering, or point count";
+            result._error_count = std::max(1u, result._error_count);
+            result._points.clear();
+            return result;
+        }
+        result._success = true;
+        return result;
     }
 
     SurfelReferenceFillResult FillSurfelReference(std::span<const SurfelReferencePoint> points,
@@ -252,8 +389,8 @@ namespace Ailu::Render::LightTransport
             if (non_finite)
                 ++result._non_finite_count;
             result._points.clear();
-            result._minimum_irradiance = Vec3(0.0f, 0.0f, 0.0f);
-            result._maximum_irradiance = Vec3(0.0f, 0.0f, 0.0f);
+            result._minimum_irradiance = float3(0.0f, 0.0f, 0.0f);
+            result._maximum_irradiance = float3(0.0f, 0.0f, 0.0f);
             result._elapsed_milliseconds = std::chrono::duration<double, std::milli>(Clock::now() - start_time).count();
             return result;
         };
@@ -281,8 +418,8 @@ namespace Ailu::Render::LightTransport
 
         result._points.reserve(points.size());
         const float infinity = std::numeric_limits<float>::infinity();
-        result._minimum_irradiance = Vec3(infinity, infinity, infinity);
-        result._maximum_irradiance = Vec3(-infinity, -infinity, -infinity);
+        result._minimum_irradiance = float3(infinity, infinity, infinity);
+        result._maximum_irradiance = float3(-infinity, -infinity, -infinity);
         result._total_samples = 0u;
 
         for (const SurfelReferencePoint &input : points)
@@ -327,10 +464,10 @@ namespace Ailu::Render::LightTransport
 
             if (!IsFinite(output._irradiance) || !IsNonNegative(output._irradiance))
                 return fail("Surfel fill produced a non-finite or negative irradiance", !IsFinite(output._irradiance));
-            result._minimum_irradiance = Vec3(std::min(result._minimum_irradiance.x, output._irradiance.x),
+            result._minimum_irradiance = float3(std::min(result._minimum_irradiance.x, output._irradiance.x),
                                               std::min(result._minimum_irradiance.y, output._irradiance.y),
                                               std::min(result._minimum_irradiance.z, output._irradiance.z));
-            result._maximum_irradiance = Vec3(std::max(result._maximum_irradiance.x, output._irradiance.x),
+            result._maximum_irradiance = float3(std::max(result._maximum_irradiance.x, output._irradiance.x),
                                               std::max(result._maximum_irradiance.y, output._irradiance.y),
                                               std::max(result._maximum_irradiance.z, output._irradiance.z));
             result._points.push_back(output);

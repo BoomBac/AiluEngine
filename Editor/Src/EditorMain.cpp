@@ -393,12 +393,14 @@ int WINAPI WinMain(
     std::optional<ProfileCaptureOptions> profile_capture;
     std::optional<ProfileCaptureOptions> benchmark_capture;
     std::optional<ProfileCaptureOptions> e2e_capture;
+    std::optional<std::filesystem::path> e2e_render_cpu_config;
     std::optional<std::filesystem::path> physics_validation;
     std::optional<std::filesystem::path> startup_dock_layout;
     Editor::AutomationPermissionSet automation_grant;
     bool automation_grant_specified = false;
     WString startup_plugin_path;
     bool e2e_dynamic = false;
+    bool e2e_background = false;
     bool rhi_baseline = false, rhi_statistics = true;
     bool is_batch = false;
     bool list_tests = false;
@@ -653,6 +655,17 @@ int WINAPI WinMain(
                 continue;
             }
             if (argument == L"--e2e-dynamic") { e2e_dynamic = true; continue; }
+            if (argument == L"--e2e-background") { e2e_background = true; continue; }
+            if (argument == L"--e2e-render-cpu-config")
+            {
+                if (++argument_index == context._arguments.size())
+                    throw std::invalid_argument("Missing CPU renderer fixture manifest path");
+                const auto path = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal();
+                if (!std::filesystem::is_regular_file(path))
+                    throw std::invalid_argument("CPU renderer fixture manifest does not exist");
+                e2e_render_cpu_config = path;
+                continue;
+            }
             if (argument == L"--profile-capture" || argument == L"--benchmark-frame-capture" || argument == L"--e2e-capture")
             {
                 if (argument_index + 3 >= context._arguments.size())
@@ -712,6 +725,14 @@ int WINAPI WinMain(
         if (e2e_capture && (benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty() || rhi_baseline))
             throw std::invalid_argument("e2e-capture cannot be combined with other lifecycle modes");
         if (e2e_dynamic && !e2e_capture) throw std::invalid_argument("e2e-dynamic requires e2e-capture");
+        if (e2e_render_cpu_config && !e2e_capture)
+            throw std::invalid_argument("e2e-render-cpu-config requires e2e-capture");
+        if (e2e_background && (!e2e_capture || !e2e_render_cpu_config))
+            throw std::invalid_argument("e2e-background requires e2e-capture and e2e-render-cpu-config");
+        if (e2e_background && graphics_mode_specified && graphics_mode != EApplicationGraphicsMode::kHiddenCompat)
+            throw std::invalid_argument("e2e-background requires hidden-compat graphics mode");
+        if (e2e_dynamic && e2e_render_cpu_config)
+            throw std::invalid_argument("e2e-dynamic cannot be combined with e2e-render-cpu-config");
         if (physics_validation && (e2e_capture || benchmark_capture || profile_capture || exit_after_frames || is_batch || !smoke_plugin_path.empty()))
             throw std::invalid_argument("physics-validation cannot be combined with other lifecycle modes");
         if (rhi_baseline && !profile_capture)
@@ -753,6 +774,8 @@ int WINAPI WinMain(
         if (report_path.empty())
             report_path = startup_batch._report_path;
     }
+    if (e2e_background)
+        context._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
     if (!scene_path.empty())
         context._scene_path = ToChar(scene_path);
     context._ui_only_capture_directory = launcher_capture_directory;
@@ -835,11 +858,19 @@ int WINAPI WinMain(
     if (physics_validation) physics_run = MakeScope<Tests::Physics3DDelivery::ApplicationRun>(app, *physics_validation);
     if (e2e_capture)
     {
-        Tests::E2eFrameCapture::AwaitForeground(app, std::filesystem::path(e2e_capture->_output_path).parent_path() / "ready.json");
+        if (!e2e_background)
+            Tests::E2eFrameCapture::AwaitForeground(app, std::filesystem::path(e2e_capture->_output_path).parent_path() / "ready.json");
         auto &controller = app.GetSceneCameraController();
         controller.SnapTo(app.GetEditorConfig()._position, app.GetEditorConfig()._rotation);
         controller._lerp_speed_multifactor = 0;
         controller._is_receive_input = false;
+        std::optional<Tests::RenderCpuBenchmarkConfig> render_cpu_config;
+        if (e2e_render_cpu_config)
+        {
+            render_cpu_config = Tests::RenderCpuBenchmarkConfig::Load(*e2e_render_cpu_config);
+            const auto &pose = render_cpu_config->_camera_pose;
+            controller.SnapTo(pose._position, pose.PitchDegrees(), pose.YawDegrees());
+        }
         e2e_frames = MakeScope<Tests::E2eFrameCapture>(app, e2e_capture->_warmup_frames, e2e_capture->_sample_frames,
             [&](u32 frame)
             {
@@ -847,7 +878,7 @@ int WINAPI WinMain(
                 auto position = config._position;
                 if (e2e_dynamic) position.x += std::sin(static_cast<float>(frame % 120) * 6.28318530718f / 120.0f);
                 controller.SnapTo(position, config._rotation);
-            });
+            }, std::move(render_cpu_config), e2e_background);
     }
     struct BenchmarkCallbackGuard
     {

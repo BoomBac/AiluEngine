@@ -160,7 +160,7 @@ namespace
         return MakeQuad(name, {p0, p1, p2, p3}, normal);
     }
 
-    void AddFixedScene(Scene &scene, bool include_glass)
+    void AddFixedScene(Scene &scene, bool include_glass, bool include_shading_normal)
     {
         auto *renderer = RenderPipeline::Instance()->GetRenderer();
         Require(renderer != nullptr, "production render pipeline is unavailable");
@@ -239,6 +239,18 @@ namespace
             const auto normal_material = MakeMaterial("M5 shading-normal material", Vector4f(0.7f, 0.75f, 0.8f, 1.0f), Vector4f(0.0f));
             normal_material->SetFloat("_RoughnessValue", 0.28f);
             scene.AddObject(MakeQuad("M5 grazing shading-normal card",
+                {{{0.9f, -0.7f, 0.7f}, {0.9f, 0.3f, 0.7f}, {1.6f, 0.3f, 0.7f}, {1.6f, -0.7f, 0.7f}}},
+                {0.0f, 0.0f, -1.0f}, corner_normals), normal_material);
+        }
+        if (include_shading_normal)
+        {
+            const std::array<Vector3f, 4u> corner_normals = {
+                Vector3f(0.0f, 0.0f, -1.0f), Math::Normalize(Vector3f(0.98f, 0.0f, -0.2f)),
+                Math::Normalize(Vector3f(0.98f, 0.0f, 0.2f)), Math::Normalize(Vector3f(0.3f, 0.0f, -0.9539392f))};
+            const auto normal_material = MakeMaterial("M6C authored shading-normal material",
+                                                       Vector4f(0.7f, 0.75f, 0.8f, 1.0f), Vector4f(0.0f));
+            normal_material->SetFloat("_RoughnessValue", 0.28f);
+            scene.AddObject(MakeQuad("M6C tilted and back-facing shading-normal card",
                 {{{0.9f, -0.7f, 0.7f}, {0.9f, 0.3f, 0.7f}, {1.6f, 0.3f, 0.7f}, {1.6f, -0.7f, 0.7f}}},
                 {0.0f, 0.0f, -1.0f}, corner_normals), normal_material);
         }
@@ -438,10 +450,10 @@ namespace
 
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc < 6 || argc > 8)
+    if (argc < 6 || argc > 9)
     {
         std::wcerr << L"Usage: LightTransportProductionGpuAcceptance <project-file> <runtime-engine-res-root> "
-                      L"<output-dir> <spp> <variant-0-to-7> [--glass] [--dxr]\n";
+                      L"<output-dir> <spp> <variant-0-to-7> [--glass] [--shading-normal] [--dxr]\n";
         return 2;
     }
     const std::filesystem::path project_path(argv[1]);
@@ -450,11 +462,13 @@ int wmain(int argc, wchar_t **argv)
     const u32 sample_count = ParseU32(argv[4], "SPP must be a uint32");
     const u32 variant = ParseU32(argv[5], "Variant must be a uint32");
     bool include_glass = false;
+    bool include_shading_normal = false;
     bool use_dxr = false;
     for (int index = 6; index < argc; ++index)
     {
         const WString option(argv[index]);
         if (option == L"--glass") include_glass = true;
+        else if (option == L"--shading-normal") include_shading_normal = true;
         else if (option == L"--dxr") use_dxr = true;
         else Require(false, "unknown optional argument");
     }
@@ -514,7 +528,7 @@ int wmain(int argc, wchar_t **argv)
         pipeline = MakeScope<RenderPipeline>();
         RenderPipeline::Register(pipeline.get());
         scene = MakeRef<Scene>("LightTransportProductionGpuAcceptance");
-        AddFixedScene(*scene, include_glass);
+        AddFixedScene(*scene, include_glass, include_shading_normal);
         SceneMgr::Get().OpenTemporaryScene(scene);
         Camera::sCurrent = camera.get();
 
@@ -612,7 +626,10 @@ int wmain(int argc, wchar_t **argv)
                << ",\n  \"dispatch_count_delta\": " << state._captured_samples
                << ",\n  \"glass_slab_and_analytic_rectangle\": " << (include_glass ? "true" : "false")
                << ",\n  \"scene\": \"generated diffuse color-bleed room with finite emissive panel and point light"
-               << (include_glass ? ", smooth glass slab, analytic rectangle and grazing shading-normal card" : "") << "\",\n"
+               << (include_glass ? ", smooth glass slab, analytic rectangle and grazing shading-normal card" : "")
+               << (include_shading_normal ? ", authored tilted/back-facing shading-normal card" : "")
+               << "\",\n  \"shading_normal_fixture\": "
+               << (include_shading_normal ? "true" : "false") << ",\n"
                << "  \"runtime_engine_root\": \"" << JsonEscape(engine_res_root.string()) << "\",\n"
                << "  \"raw_session_id\": " << state._raw_session
                << ",\n  \"guide_albedo_session_id\": " << state._guide_albedo_session

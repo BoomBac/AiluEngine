@@ -498,7 +498,7 @@ namespace Ailu::RHI::DX12
     {
     }
 
-    void D3DRayTracingShader::DispatchRays(RHICommandBuffer *cmd, uint w, uint h, uint depth,
+    void D3DRayTracingShader::DispatchRays(RHICommandBuffer *cmd, u32 w, u32 h, u32 depth,
                                            const Render::DispatchBindingSnapshot &snapshot)
     {
         const auto it = _dxr_variants.find(snapshot._variant_hash);

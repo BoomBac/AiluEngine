@@ -2,6 +2,7 @@
 
 #include "../../../Res/Shaders/hlsl/light_transport/irradiance_types.hlsli"
 #include "../../../Res/Shaders/hlsl/light_transport/opaque_bsdf.hlsli"
+#include "../../../Res/Shaders/hlsl/light_transport/path_bsdf.hlsli"
 #include "../../../Res/Shaders/hlsl/light_transport/path_types.hlsli"
 
 #include <algorithm>
@@ -21,23 +22,23 @@ namespace Ailu::Render::LightTransport
         bool _environment_nee = true;
         bool _receiver_pending = false;
         bool _first_ray_pending = false;
-        UInt _ray_mask = 0xffffffffu;
+        uint _ray_mask = 0xffffffffu;
         float _initial_t_min = 1e-5f;
         float _initial_t_max = 10000.0f;
         bool _surface_irradiance = false;
         bool _scattered_at_real_surface = false;
-        Vec3 _previous_surface_position = Vec3(0.0f, 0.0f, 0.0f);
+        float3 _previous_surface_position = float3(0.0f, 0.0f, 0.0f);
         std::vector<CpuTransportPathHit> _hits;
         String _error;
     };
 
-    LtPathHit TracePathClosest(CpuPathContext &context, Vec3 origin, Vec3 direction);
-    LtPathScatterStep EvaluatePathScatter(CpuPathContext &context, const LtPathHit &hit, Vec3 outgoing, UInt depth,
+    LtPathHit TracePathClosest(CpuPathContext &context, float3 origin, float3 direction);
+    LtPathScatterStep EvaluatePathScatter(CpuPathContext &context, const LtPathHit &hit, float3 outgoing, uint depth,
                                           RandomState &random_state);
-    Vec3 EvaluatePathMiss(CpuPathContext &context, Vec3 throughput, Vec3 direction, float previous_pdf,
+    float3 EvaluatePathMiss(CpuPathContext &context, float3 throughput, float3 direction, float previous_pdf,
                           bool has_previous_sample);
-    Vec3 OffsetPathOrigin(CpuPathContext &context, const LtPathHit &hit, Vec3 direction);
-    bool ClassifyPathDirect(CpuPathContext &context, const LtPathIntegratorState &state, UInt event_kind);
+    float3 OffsetPathOrigin(CpuPathContext &context, const LtPathHit &hit, float3 direction);
+    bool ClassifyPathDirect(CpuPathContext &context, const LtPathIntegratorState &state, uint event_kind);
 
 }
 
@@ -52,6 +53,7 @@ namespace Ailu::Render::LightTransport
     EvaluatePathMiss(context, throughput, direction, previous_pdf, has_previous_sample)
 #define LT_PATH_OFFSET_ORIGIN(context, hit, direction) OffsetPathOrigin(context, hit, direction)
 #define LT_PATH_CLASSIFY_DIRECT(context, state, event_kind) ClassifyPathDirect(context, state, event_kind)
+#define LT_PATH_MEDIUM_ABSORPTION(context, sigma_a, distance) LtApplyMediumAbsorption(sigma_a, distance)
 #include "../../../Res/Shaders/hlsl/light_transport/path_integrator.hlsli"
 #undef LT_PATH_CONTEXT_PARAMETER
 #undef LT_PATH_CONTEXT
@@ -62,19 +64,20 @@ namespace Ailu::Render::LightTransport
 #undef LT_PATH_MISS_CONTRIBUTION
 #undef LT_PATH_OFFSET_ORIGIN
 #undef LT_PATH_CLASSIFY_DIRECT
+#undef LT_PATH_MEDIUM_ABSORPTION
 
 namespace Ailu::Render::LightTransport
 {
     namespace
     {
-        constexpr UInt kSyntheticReceiverToken = std::numeric_limits<UInt>::max();
+        constexpr uint kSyntheticReceiverToken = std::numeric_limits<uint>::max();
 
-        bool IsFinite(Vec3 value)
+        bool IsFinite(float3 value)
         {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
         }
 
-        Vec3 OrientedNormal(Vec3 geometric_normal, Vec3 shading_normal, Vec3 outgoing)
+        float3 OrientedNormal(float3 geometric_normal, float3 shading_normal, float3 outgoing)
         {
             geometric_normal = LT_Normalize(geometric_normal);
             if (LT_Dot(geometric_normal, outgoing) < 0.0f)
@@ -85,39 +88,11 @@ namespace Ailu::Render::LightTransport
             return LT_Dot(shading_normal, outgoing) > 0.0f ? shading_normal : geometric_normal;
         }
 
-        IrradianceMaterial LoadMaterial(CpuPathContext &context, UInt material_index, bool synthetic_receiver)
+        float3 EvaluateBsdf(CpuPathContext &context, const Material &material, float3 normal, float3 outgoing,
+                          float3 incoming, float &pdf, bool synthetic_receiver, bool front_face = true)
         {
-            IrradianceMaterial result{};
-            result._supported = false;
-            if (synthetic_receiver)
-            {
-                result._albedo = Vec3(kTransportPi, kTransportPi, kTransportPi);
-                result._emission = Vec3(0.0f, 0.0f, 0.0f);
-                result._roughness = 1.0f;
-                result._metallic = 0.0f;
-                result._supported = true;
-                return result;
-            }
-            if (context._scene_access == nullptr || context._scene_access->_scene == nullptr ||
-                material_index >= context._scene_access->_scene->Materials().size())
-            {
-                context._error = "Path hit references a missing CPU material";
-                return result;
-            }
-            const CpuTraceMaterial &material = context._scene_access->_scene->Materials()[material_index];
-            result._albedo = material._albedo;
-            result._emission = material._emission;
-            result._roughness = material._roughness;
-            result._metallic = material._metallic;
-            result._supported = material._is_opaque && !material._has_textures && !material._has_transmission;
-            if (!result._supported)
-                context._error = "CPU path profile supports opaque untextured materials only";
-            return result;
-        }
-
-        Vec3 EvaluateBsdf(CpuPathContext &context, const IrradianceMaterial &material, Vec3 normal, Vec3 outgoing,
-                          Vec3 incoming, float &pdf, bool synthetic_receiver)
-        {
+            if (!synthetic_receiver && context._profile == ECpuIrradianceProfile::kStandardSurface)
+                return LtEvaluateBsdf(LtCreateTraceContext(material, front_face), normal, outgoing, incoming, pdf);
             if (synthetic_receiver || context._profile == ECpuIrradianceProfile::kLambertReference)
             {
                 pdf = PdfCosineHemisphere(LT_Dot(normal, incoming));
@@ -132,16 +107,16 @@ namespace Ailu::Render::LightTransport
             return evaluation._value;
         }
 
-        OpaqueBsdfSample SampleBsdf(CpuPathContext &context, const IrradianceMaterial &material, Vec3 normal,
-                                    Vec3 outgoing, RandomState &random_state, bool synthetic_receiver)
+        OpaqueBsdfSample SampleBsdf(CpuPathContext &context, const Material &material, float3 normal,
+                                    float3 outgoing, RandomState &random_state, bool synthetic_receiver)
         {
             if (synthetic_receiver || context._profile == ECpuIrradianceProfile::kLambertReference)
             {
                 OpaqueBsdfSample result{};
                 const float sample_u = SampleUnit(random_state);
                 const float sample_v = SampleUnit(random_state);
-                result._wi = SampleCosineHemisphere(normal, Vec2(sample_u, sample_v));
-                result._h = Vec3(0.0f, 0.0f, 0.0f);
+                result._wi = SampleCosineHemisphere(normal, float2(sample_u, sample_v));
+                result._h = float3(0.0f, 0.0f, 0.0f);
                 result._weight = material._albedo;
                 result._pdf = PdfCosineHemisphere(LT_Dot(normal, result._wi));
                 result._is_delta = false;
@@ -162,13 +137,18 @@ namespace Ailu::Render::LightTransport
             return sample;
         }
 
-        bool IsBlocked(const CpuPathContext &context, Vec3 origin, const CpuTransportLightSample &light_sample)
+        bool IsBlocked(const CpuPathContext &context, float3 origin, const CpuTransportLightSample &light_sample)
         {
+            if (context._scene_access->_light_profile != CpuTransportLightProfile::kReferenceUniform)
+            {
+                const float maximum = std::isfinite(light_sample._distance) ? light_sample._distance * 0.98f : context._max_distance;
+                return IsOccluded(*context._scene_access, origin, light_sample._wi, maximum);
+            }
             float shadow_max = context._max_distance;
-            Vec3 shadow_direction = light_sample._wi;
+            float3 shadow_direction = light_sample._wi;
             if (std::isfinite(light_sample._distance))
             {
-                const Vec3 to_light = light_sample._position - origin;
+                const float3 to_light = light_sample._position - origin;
                 const float distance_squared = LT_Dot(to_light, to_light);
                 if (distance_squared <= 1e-10f)
                     return false;
@@ -181,54 +161,153 @@ namespace Ailu::Render::LightTransport
             return IsOccluded(*context._scene_access, origin, shadow_direction, shadow_max);
         }
 
-        Vec3 EvaluateDirectLighting(CpuPathContext &context, const LtPathHit &path_hit, Vec3 outgoing,
-                                    const IrradianceMaterial &material, bool synthetic_receiver,
+        LtPathScatterStep SampleStandardScatter(CpuPathContext &context, const LtPathHit &hit, const Material &material,
+                                                float3 outgoing, RandomState &random_state)
+        {
+            LtPathScatterStep result{};
+            TraceContext trace_context = LtCreateTraceContext(material, hit._front_face != 0u);
+            LtBsdfSample sample{};
+            if (material._is_smooth_dielectric)
+            {
+                const float lobe_u = SampleUnit(random_state);
+                if (lobe_u < LT_Saturate(material._transmission))
+                {
+                    const float event_u = SampleUnit(random_state);
+                    const auto bounce = LtSampleSmoothDielectric(trace_context, hit._geometric_normal, outgoing, lobe_u, event_u);
+                    result._ray_direction = bounce._direction;
+                    result._throughput_weight = bounce._throughput_weight;
+                    result._bsdf_pdf = bounce._pdf;
+                    result._valid = bounce._valid;
+                    result._is_delta = true;
+                    result._is_transmission = bounce._is_transmission;
+                    result._ray_origin = LtOffsetRayOrigin(hit._position, hit._geometric_normal, result._ray_direction, hit._distance);
+                    return result;
+                }
+                const float select_u = SampleUnit(random_state);
+                const float sample_u = SampleUnit(random_state);
+                const float sample_v = SampleUnit(random_state);
+                const float auxiliary_u = SampleUnit(random_state);
+                sample = LtSampleBrdf(trace_context, hit._shading_normal, outgoing,
+                    material._transmission + (1.0f - material._transmission) * select_u, sample_u, sample_v, auxiliary_u);
+            }
+            else
+            {
+                const float select_u = SampleUnit(random_state);
+                const float sample_u = SampleUnit(random_state);
+                const float sample_v = SampleUnit(random_state);
+                const float auxiliary_u = SampleUnit(random_state);
+                sample = LtSampleBrdf(trace_context, hit._shading_normal, outgoing, select_u, sample_u, sample_v, auxiliary_u);
+            }
+            if (sample._wi == float3::kZero)
+                return result;
+            result._ray_direction = sample._wi;
+            result._ray_origin = LtOffsetRayOrigin(hit._position, hit._geometric_normal, sample._wi, hit._distance);
+            if (sample._is_delta)
+            {
+                result._valid = sample._delta_pdf > 0.0f && LT_Dot(hit._shading_normal, sample._wi) > 0.0f;
+                result._is_delta = true;
+                result._bsdf_pdf = sample._delta_pdf;
+                result._throughput_weight = sample._delta_weight;
+                return result;
+            }
+            trace_context._lobe = sample._lobe;
+            trace_context._sampled_h = sample._h;
+            float pdf = 0.0f;
+            const float3 bsdf = LtEvaluateBsdf(trace_context, hit._shading_normal, outgoing, sample._wi, pdf);
+            const float cosine = LT_Abs(LT_Dot(hit._shading_normal, sample._wi));
+            if (pdf <= 1e-6f || cosine <= 1e-6f || bsdf == float3::kZero)
+                return result;
+            result._valid = true;
+            result._carry_mis = true;
+            result._is_transmission = sample._is_transmission;
+            result._bsdf_pdf = pdf;
+            result._throughput_weight = bsdf * (cosine / pdf);
+            if (!IsFinite(result._throughput_weight) || !IsFinite(result._ray_direction) || !std::isfinite(pdf))
+            {
+                context._error = "Standard surface produced a non-finite BSDF sample";
+                result._valid = false;
+            }
+            return result;
+        }
+
+        float3 EvaluateDirectLighting(CpuPathContext &context, const LtPathHit &path_hit, float3 outgoing,
+                                    const Material &material, bool synthetic_receiver,
                                     RandomState &random_state)
         {
-            const Vec3 normal = OrientedNormal(path_hit._geometric_normal, path_hit._shading_normal, outgoing);
-            Vec3 direct_lighting(0.0f, 0.0f, 0.0f);
+            const bool standard_surface = context._profile == ECpuIrradianceProfile::kStandardSurface && !synthetic_receiver;
+            const float3 normal = standard_surface ? path_hit._shading_normal :
+                OrientedNormal(path_hit._geometric_normal, path_hit._shading_normal, outgoing);
+            float3 direct_lighting(0.0f, 0.0f, 0.0f);
+            const bool gpu_profile = context._scene_access->_light_profile != CpuTransportLightProfile::kReferenceUniform;
+            if (standard_surface ? !LtHasContinuousBsdf(material) :
+                gpu_profile && !synthetic_receiver && material._roughness <= 1e-3f && material._metallic >= 1.0f)
+                return direct_lighting;
             if (!context._scene_access->Emitters().empty())
             {
                 const float light_select_u = SampleUnit(random_state);
                 const float light_shape_u = SampleUnit(random_state);
                 const float light_shape_v = SampleUnit(random_state);
                 const CpuTransportLightSample light_sample = SampleLight(
-                    *context._scene_access, path_hit._position, light_select_u, Vec2(light_shape_u, light_shape_v));
-                if (light_sample._valid && light_sample._pdf > 0.0f && LT_Dot(normal, light_sample._wi) > 0.0f)
+                    *context._scene_access, path_hit._position, light_select_u, float2(light_shape_u, light_shape_v));
+                const float cosine = standard_surface ? LtDirectLightCosTheta(material, normal, light_sample._wi) :
+                    LT_Max(LT_Dot(normal, light_sample._wi), 0.0f);
+                if (light_sample._valid && light_sample._pdf > 0.0f && cosine > 0.0f)
                 {
                     float bsdf_pdf = 0.0f;
-                    const Vec3 bsdf = EvaluateBsdf(context, material, normal, outgoing, light_sample._wi,
-                                                   bsdf_pdf, synthetic_receiver);
-                    const Vec3 shadow_origin = OffsetPathOrigin(context, path_hit, light_sample._wi);
+                    const float3 bsdf = EvaluateBsdf(context, material, normal, outgoing, light_sample._wi,
+                                                   bsdf_pdf, synthetic_receiver, path_hit._front_face != 0u);
+                    const float3 shadow_origin = OffsetPathOrigin(context, path_hit, light_sample._wi);
                     if (bsdf_pdf >= 0.0f && !IsBlocked(context, shadow_origin, light_sample))
                     {
-                        const float mis_weight = light_sample._is_delta
-                            ? 1.0f : PowerHeuristic(light_sample._pdf, bsdf_pdf);
+                        const bool sun = gpu_profile && context._scene_access->_emitters[light_sample._light_index]._light._type == 0u;
+                        const float mis_weight = light_sample._is_delta ? 1.0f : sun ?
+                            PowerHeuristicThree(light_sample._pdf, bsdf_pdf, light_sample._conditional_pdf) : PowerHeuristic(light_sample._pdf, bsdf_pdf);
                         direct_lighting += TransportNeeContribution(light_sample._radiance, bsdf,
-                            LT_Max(LT_Dot(normal, light_sample._wi), 0.0f), light_sample._pdf, mis_weight);
+                            cosine, light_sample._pdf, mis_weight);
                     }
+                }
+            }
+
+            if (gpu_profile)
+            {
+                for (uint index : context._scene_access->_directional_emitters)
+                {
+                    const float u = SampleUnit(random_state);
+                    const float v = SampleUnit(random_state);
+                    const auto sample = SampleLightByIndex(*context._scene_access, index, path_hit._position, float2(u, v), true);
+                    const float cosine = standard_surface ? LtDirectLightCosTheta(material, normal, sample._wi) : LT_Dot(normal, sample._wi);
+                    if (!sample._valid || cosine <= 1e-6f)
+                        continue;
+                    const float3 origin = OffsetPathOrigin(context, path_hit, sample._wi);
+                    if (IsOccluded(*context._scene_access, origin, sample._wi, context._max_distance))
+                        continue;
+                    float bsdf_pdf = 0.0f;
+                    const auto bsdf = EvaluateBsdf(context, material, normal, outgoing, sample._wi, bsdf_pdf, synthetic_receiver,
+                                                    path_hit._front_face != 0u);
+                    const float unified_pdf = sample._conditional_pdf * LightSelectionPmf(*context._scene_access, index);
+                    const float weight = PowerHeuristicThree(sample._conditional_pdf, unified_pdf, bsdf_pdf);
+                    direct_lighting += TransportNeeContribution(sample._radiance, bsdf, cosine, sample._conditional_pdf, weight);
                 }
             }
 
             if (context._environment_nee)
             {
-                const float environment_u = SampleUnit(random_state);
-                const float environment_v = SampleUnit(random_state);
                 const CpuTransportEnvironmentSample environment_sample = SampleEnvironment(
-                    *context._scene_access, Vec2(environment_u, environment_v));
-                if (environment_sample._valid && environment_sample._pdf > 0.0f &&
-                    LT_Dot(normal, environment_sample._direction) > 0.0f)
+                    *context._scene_access, random_state);
+                const float cosine = standard_surface ? LtDirectLightCosTheta(material, normal, environment_sample._direction) :
+                    LT_Max(LT_Dot(normal, environment_sample._direction), 0.0f);
+                if (environment_sample._valid && environment_sample._pdf > 0.0f && cosine > 0.0f)
                 {
                     float bsdf_pdf = 0.0f;
-                    const Vec3 bsdf = EvaluateBsdf(context, material, normal, outgoing,
-                                                   environment_sample._direction, bsdf_pdf, synthetic_receiver);
-                    const Vec3 shadow_origin = OffsetPathOrigin(context, path_hit, environment_sample._direction);
+                    const float3 bsdf = EvaluateBsdf(context, material, normal, outgoing,
+                                                   environment_sample._direction, bsdf_pdf, synthetic_receiver, path_hit._front_face != 0u);
+                    const float3 shadow_origin = OffsetPathOrigin(context, path_hit, environment_sample._direction);
                     if (bsdf_pdf >= 0.0f && !IsOccluded(*context._scene_access, shadow_origin,
                                                        environment_sample._direction, context._max_distance))
                     {
                         const float mis_weight = PowerHeuristic(environment_sample._pdf, bsdf_pdf);
                         direct_lighting += TransportNeeContribution(environment_sample._radiance, bsdf,
-                            LT_Max(LT_Dot(normal, environment_sample._direction), 0.0f),
+                            cosine,
                             environment_sample._pdf, mis_weight);
                     }
                 }
@@ -238,7 +317,7 @@ namespace Ailu::Render::LightTransport
 
         bool ValidateSettings(const CpuPathIntegratorSettings &settings, String &error)
         {
-            if (settings._sample_count == 0u || settings._sample_begin > std::numeric_limits<UInt>::max() - settings._sample_count)
+            if (settings._sample_count == 0u || settings._sample_begin > std::numeric_limits<uint>::max() - settings._sample_count)
             {
                 error = "Path sample count must be positive and its range must not overflow uint32";
                 return false;
@@ -250,7 +329,8 @@ namespace Ailu::Render::LightTransport
                 return false;
             }
             if (settings._profile != ECpuIrradianceProfile::kLambertReference &&
-                settings._profile != ECpuIrradianceProfile::kOpaqueGgxSingleSurfaceScatter)
+                settings._profile != ECpuIrradianceProfile::kOpaqueGgxSingleSurfaceScatter &&
+                settings._profile != ECpuIrradianceProfile::kStandardSurface)
             {
                 error = "CPU path material profile is unsupported";
                 return false;
@@ -263,12 +343,18 @@ namespace Ailu::Render::LightTransport
             return true;
         }
 
-        bool ValidateScene(const CpuTransportSceneAccess &scene_access, String &error)
+        bool ValidateScene(const CpuTransportSceneAccess &scene_access, ECpuIrradianceProfile profile, String &error)
         {
             if (scene_access._scene == nullptr || !scene_access._scene->IsBuilt() ||
                 scene_access._scene->SnapshotRevision() != scene_access._snapshot_revision)
             {
                 error = "Path integration requires a current built immutable CPU transport snapshot";
+                return false;
+            }
+            if ((scene_access._scene->Profile() == CpuTraceSceneProfile::kStandardSurface) !=
+                (profile == ECpuIrradianceProfile::kStandardSurface))
+            {
+                error = "Standard-surface snapshots require the explicit StandardSurface integrator profile";
                 return false;
             }
             return true;
@@ -287,17 +373,17 @@ namespace Ailu::Render::LightTransport
             return true;
         }
 
-        void Accumulate(CpuPathIntegratorResult &result, Vec3 value)
+        void Accumulate(CpuPathIntegratorResult &result, float3 value)
         {
             result._sum[0] += static_cast<double>(value.x);
             result._sum[1] += static_cast<double>(value.y);
             result._sum[2] += static_cast<double>(value.z);
         }
 
-        Vec3 Average(const double sum[3], UInt sample_count)
+        float3 Average(const double sum[3], uint sample_count)
         {
             const double inverse_count = 1.0 / static_cast<double>(sample_count);
-            return Vec3(static_cast<float>(sum[0] * inverse_count), static_cast<float>(sum[1] * inverse_count),
+            return float3(static_cast<float>(sum[0] * inverse_count), static_cast<float>(sum[1] * inverse_count),
                         static_cast<float>(sum[2] * inverse_count));
         }
 
@@ -314,7 +400,7 @@ namespace Ailu::Render::LightTransport
         }
     }
 
-    LtPathHit TracePathClosest(CpuPathContext &context, Vec3 origin, Vec3 direction)
+    LtPathHit TracePathClosest(CpuPathContext &context, float3 origin, float3 direction)
     {
         LtPathHit result{};
         result._kind = kLtPathMiss;
@@ -323,12 +409,12 @@ namespace Ailu::Render::LightTransport
         result._distance = context._max_distance;
         result._light_pdf = 0.0f;
         result._opacity = 1.0f;
-        result._position = Vec3(0.0f, 0.0f, 0.0f);
-        result._geometric_normal = Vec3(0.0f, 0.0f, 1.0f);
-        result._shading_normal = Vec3(0.0f, 0.0f, 1.0f);
-        result._albedo = Vec3(1.0f, 1.0f, 1.0f);
-        result._radiance = Vec3(0.0f, 0.0f, 0.0f);
-        result._emission = Vec3(0.0f, 0.0f, 0.0f);
+        result._position = float3(0.0f, 0.0f, 0.0f);
+        result._geometric_normal = float3(0.0f, 0.0f, 1.0f);
+        result._shading_normal = float3(0.0f, 0.0f, 1.0f);
+        result._albedo = float3(1.0f, 1.0f, 1.0f);
+        result._radiance = float3(0.0f, 0.0f, 0.0f);
+        result._emission = float3(0.0f, 0.0f, 0.0f);
         result._is_glass = false;
         result._is_emissive_light = false;
         result._front_face = 0u;
@@ -348,7 +434,8 @@ namespace Ailu::Render::LightTransport
         ray._origin = origin;
         ray._direction = direction;
         ray._mask = context._ray_mask;
-        ray._t_min = context._first_ray_pending ? context._initial_t_min : 1e-5f;
+        ray._t_min = context._first_ray_pending ? context._initial_t_min :
+            context._profile == ECpuIrradianceProfile::kStandardSurface ? 0.001f : 1e-5f;
         ray._t_max = context._first_ray_pending ? context._initial_t_max : context._max_distance;
         context._first_ray_pending = false;
         const CpuTransportPathHit cpu_hit = TraceClosest(*context._scene_access, ray);
@@ -359,6 +446,8 @@ namespace Ailu::Render::LightTransport
         result._geometric_normal = cpu_hit._surface._geometric_normal;
         result._shading_normal = cpu_hit._surface._shading_normal;
         result._front_face = cpu_hit._trace_hit._front_face ? 1u : 0u;
+        if (context._profile == ECpuIrradianceProfile::kStandardSurface && result._front_face == 0u)
+            result._geometric_normal = -result._geometric_normal;
         result._light_index = cpu_hit._light_index;
         if (cpu_hit._type == CpuTransportHitType::kAnalyticLight)
         {
@@ -368,7 +457,7 @@ namespace Ailu::Render::LightTransport
             return result;
         }
 
-        const UInt token = static_cast<UInt>(context._hits.size());
+        const uint token = static_cast<uint>(context._hits.size());
         context._hits.push_back(cpu_hit);
         result._kind = kLtPathSurface;
         result._surface_token = token;
@@ -381,30 +470,30 @@ namespace Ailu::Render::LightTransport
         const auto materials = context._scene_access->_scene->Materials();
         if (cpu_hit._surface._material_index < materials.size())
         {
-            const CpuTraceMaterial &material = materials[cpu_hit._surface._material_index];
+            const Material &material = cpu_hit._material;
             result._albedo = material._albedo;
             result._emission = material._emission;
-            result._opacity = 1.0f;
+            result._opacity = context._profile == ECpuIrradianceProfile::kStandardSurface ? material._opacity : 1.0f;
+            result._is_glass = material._is_glass;
         }
         return result;
     }
 
-    LtPathScatterStep EvaluatePathScatter(CpuPathContext &context, const LtPathHit &hit, Vec3 outgoing, UInt,
+    LtPathScatterStep EvaluatePathScatter(CpuPathContext &context, const LtPathHit &hit, float3 outgoing, uint,
                                           RandomState &random_state)
     {
         LtPathScatterStep result{};
-        result._direct_lighting = Vec3(0.0f, 0.0f, 0.0f);
+        result._direct_lighting = float3(0.0f, 0.0f, 0.0f);
         result._ray_origin = hit._position;
-        result._ray_direction = Vec3(0.0f, 0.0f, 1.0f);
-        result._throughput_weight = Vec3(0.0f, 0.0f, 0.0f);
-        result._next_medium_sigma_a = Vec3(0.0f, 0.0f, 0.0f);
+        result._ray_direction = float3(0.0f, 0.0f, 1.0f);
+        result._throughput_weight = float3(0.0f, 0.0f, 0.0f);
+        result._next_medium_sigma_a = float3(0.0f, 0.0f, 0.0f);
         result._bsdf_pdf = 0.0f;
         result._valid = false;
         result._carry_mis = false;
         result._is_transmission = false;
         const bool synthetic_receiver = hit._surface_token == kSyntheticReceiverToken;
         const CpuTransportPathHit *cpu_hit = nullptr;
-        UInt material_index = kNoCpuTraceMaterial;
         CpuTraceSurface surface;
         if (synthetic_receiver)
         {
@@ -417,7 +506,6 @@ namespace Ailu::Render::LightTransport
         {
             cpu_hit = &context._hits[hit._surface_token];
             surface = cpu_hit->_surface;
-            material_index = surface._material_index;
         }
         else
         {
@@ -425,12 +513,19 @@ namespace Ailu::Render::LightTransport
             return result;
         }
 
-        const IrradianceMaterial material = LoadMaterial(context, material_index, synthetic_receiver);
-        if (!material._supported)
-            return result;
-        const Vec3 normal = OrientedNormal(surface._geometric_normal, surface._shading_normal, outgoing);
+        Material material{};
+        if (synthetic_receiver)
+        {
+            material._albedo = float3(kTransportPi, kTransportPi, kTransportPi);
+            material._roughness = 1.0f;
+        }
+        else
+            material = cpu_hit->_material;
+        const bool standard_surface = context._profile == ECpuIrradianceProfile::kStandardSurface && !synthetic_receiver;
+        const float3 normal = standard_surface ? LtPathShadingNormal(hit._geometric_normal, hit._shading_normal, outgoing) :
+            OrientedNormal(surface._geometric_normal, surface._shading_normal, outgoing);
         LtPathHit shading_hit = hit;
-        shading_hit._geometric_normal = surface._geometric_normal;
+        shading_hit._geometric_normal = standard_surface ? hit._geometric_normal : surface._geometric_normal;
         shading_hit._shading_normal = normal;
         result._direct_lighting = EvaluateDirectLighting(context, shading_hit, outgoing, material,
                                                         synthetic_receiver, random_state);
@@ -438,6 +533,15 @@ namespace Ailu::Render::LightTransport
         if (!synthetic_receiver)
         {
             context._scattered_at_real_surface = true;
+        }
+
+        if (standard_surface)
+        {
+            auto scatter = SampleStandardScatter(context, shading_hit, material, outgoing, random_state);
+            scatter._direct_lighting = result._direct_lighting;
+            if (scatter._is_transmission)
+                scatter._next_medium_sigma_a = hit._front_face != 0u ? material._sigma_a : float3::kZero;
+            return scatter;
         }
 
         const OpaqueBsdfSample sample = SampleBsdf(context, material, normal, outgoing, random_state,
@@ -454,23 +558,26 @@ namespace Ailu::Render::LightTransport
         return result;
     }
 
-    Vec3 EvaluatePathMiss(CpuPathContext &context, Vec3 throughput, Vec3 direction, float previous_pdf,
+    float3 EvaluatePathMiss(CpuPathContext &context, float3 throughput, float3 direction, float previous_pdf,
                           bool has_previous_sample)
     {
-        const Vec3 environment = EvaluateEnvironment(*context._scene_access, direction);
+        const float3 environment = EvaluateEnvironment(*context._scene_access, direction);
+        const float3 directional = EvaluateDirectionalMiss(*context._scene_access, direction, previous_pdf, has_previous_sample);
         if (!context._environment_nee || !has_previous_sample)
-            return throughput * environment;
+            return throughput * environment + throughput * directional;
         const float environment_pdf = PdfEnvironment(*context._scene_access, direction);
-        return throughput * environment * PowerHeuristic(previous_pdf, environment_pdf);
+        return throughput * environment * PowerHeuristic(previous_pdf, environment_pdf) + throughput * directional;
     }
 
-    Vec3 OffsetPathOrigin(CpuPathContext &context, const LtPathHit &hit, Vec3 direction)
+    float3 OffsetPathOrigin(CpuPathContext &context, const LtPathHit &hit, float3 direction)
     {
+        if (context._profile == ECpuIrradianceProfile::kStandardSurface)
+            return LtOffsetRayOrigin(hit._position, hit._geometric_normal, direction, hit._distance);
         const float sign = LT_Dot(hit._geometric_normal, direction) >= 0.0f ? 1.0f : -1.0f;
         return hit._position + hit._geometric_normal * (sign * context._ray_offset);
     }
 
-    bool ClassifyPathDirect(CpuPathContext &context, const LtPathIntegratorState &state, UInt)
+    bool ClassifyPathDirect(CpuPathContext &context, const LtPathIntegratorState &state, uint)
     {
         if (!context._surface_irradiance)
             return state._depth == 0u;
@@ -510,10 +617,10 @@ namespace Ailu::Render::LightTransport
     }
 
     CpuPathIntegratorResult IntegratePathRadiance(const CpuTransportSceneAccess &scene_access, const CpuTraceRay &ray,
-                                                   UInt stable_id, const CpuPathIntegratorSettings &settings)
+                                                   uint stable_id, const CpuPathIntegratorSettings &settings)
     {
         CpuPathIntegratorResult result;
-        if (!ValidateSettings(settings, result._error) || !ValidateScene(scene_access, result._error) ||
+        if (!ValidateSettings(settings, result._error) || !ValidateScene(scene_access, settings._profile, result._error) ||
             !ValidatePathRadianceRay(ray, result._error))
             return result;
         if (settings._mode != ECpuPathIntegratorMode::kPathRadiance)
@@ -521,12 +628,14 @@ namespace Ailu::Render::LightTransport
             result._error = "IntegratePathRadiance requires the PathRadiance mode";
             return result;
         }
-        for (UInt offset = 0u; offset < settings._sample_count; ++offset)
+        double direct_sum[3]{};
+        double indirect_sum[3]{};
+        for (uint offset = 0u; offset < settings._sample_count; ++offset)
         {
             CpuPathContext context = MakeContext(scene_access, settings);
             context._first_ray_pending = true;
             context._ray_mask = ray._mask;
-            context._initial_t_min = ray._t_min;
+            context._initial_t_min = settings._profile == ECpuIrradianceProfile::kStandardSurface ? std::max(ray._t_min, 0.001f) : ray._t_min;
             context._initial_t_max = std::min(ray._t_max, settings._max_distance);
             if (context._initial_t_max <= context._initial_t_min)
             {
@@ -543,26 +652,28 @@ namespace Ailu::Render::LightTransport
                 return result;
             }
             Accumulate(result, sample._radiance);
-            result._direct_radiance += sample._direct_radiance;
-            result._indirect_radiance += sample._indirect_radiance;
+            for (uint channel = 0u; channel < 3u; ++channel)
+            {
+                direct_sum[channel] += sample._direct_radiance[channel];
+                indirect_sum[channel] += sample._indirect_radiance[channel];
+            }
             result._scatter_count = sample._scatter_count;
             result._final_rng_state = random_state._seed;
         }
         result._sample_count = settings._sample_count;
         if (!Finish(result))
             return result;
-        const float inverse_count = 1.0f / static_cast<float>(settings._sample_count);
-        result._direct_radiance = result._direct_radiance * inverse_count;
-        result._indirect_radiance = result._indirect_radiance * inverse_count;
+        result._direct_radiance = Average(direct_sum, result._sample_count);
+        result._indirect_radiance = Average(indirect_sum, result._sample_count);
         return result;
     }
 
     CpuPathIntegratorResult IntegrateSurfaceIrradiance(const CpuTransportSceneAccess &scene_access,
-                                                        const CpuIrradianceReceiver &receiver, UInt stable_id,
+                                                        const CpuIrradianceReceiver &receiver, uint stable_id,
                                                         const CpuPathIntegratorSettings &settings)
     {
         CpuPathIntegratorResult result;
-        if (!ValidateSettings(settings, result._error) || !ValidateScene(scene_access, result._error) ||
+        if (!ValidateSettings(settings, result._error) || !ValidateScene(scene_access, settings._profile, result._error) ||
             !ValidateReceiver(receiver, result._error))
             return result;
         if (settings._mode == ECpuPathIntegratorMode::kPathRadiance)
@@ -570,7 +681,7 @@ namespace Ailu::Render::LightTransport
             result._error = "IntegrateSurfaceIrradiance requires an irradiance mode";
             return result;
         }
-        if (settings._mode == ECpuPathIntegratorMode::kSingleBounceIndirect)
+        if (settings._mode == ECpuPathIntegratorMode::kSingleBounceIndirect && settings._profile != ECpuIrradianceProfile::kStandardSurface)
         {
             CpuIrradianceSettings single_bounce_settings;
             single_bounce_settings._profile = settings._profile;
@@ -593,10 +704,12 @@ namespace Ailu::Render::LightTransport
             result._error = single_bounce._error;
             return result;
         }
-        UInt max_depth = 1u;
+        uint max_depth = 1u;
+        if (settings._mode == ECpuPathIntegratorMode::kSingleBounceIndirect)
+            max_depth = 2u; // Synthetic receiver plus exactly one real surface scatter; null events keep the same depth.
         if (settings._mode == ECpuPathIntegratorMode::kFullIrradiance)
         {
-            if (settings._max_scatter_depth > std::numeric_limits<UInt>::max() - 1u)
+            if (settings._max_scatter_depth > std::numeric_limits<uint>::max() - 1u)
             {
                 result._error = "Irradiance scatter depth overflows uint32";
                 return result;
@@ -607,14 +720,14 @@ namespace Ailu::Render::LightTransport
         double direct_sum[3]{};
         double indirect_sum[3]{};
         double total_sum[3]{};
-        for (UInt offset = 0u; offset < settings._sample_count; ++offset)
+        for (uint offset = 0u; offset < settings._sample_count; ++offset)
         {
             CpuPathContext context = MakeContext(scene_access, settings);
             context._receiver = receiver;
             context._receiver_pending = true;
             context._surface_irradiance = true;
             RandomState random_state = InitSampleSeed(stable_id, settings._sample_begin + offset, settings._seed);
-            Vec3 oriented_receiver_normal = LT_Normalize(receiver._shading_normal);
+            float3 oriented_receiver_normal = LT_Normalize(receiver._shading_normal);
             if (LT_Dot(oriented_receiver_normal, receiver._geometric_normal) < 0.0f)
                 oriented_receiver_normal = -oriented_receiver_normal;
             const LtPathIntegratorResult sample = IntegratePath(
@@ -625,17 +738,17 @@ namespace Ailu::Render::LightTransport
                 result._error = context._error.empty() ? "Shared irradiance path produced a non-finite sample" : context._error;
                 return result;
             }
-            const Vec3 direct = settings._mode == ECpuPathIntegratorMode::kSingleBounceIndirect
-                ? Vec3(0.0f, 0.0f, 0.0f) : sample._direct_radiance;
-            const Vec3 indirect = settings._mode == ECpuPathIntegratorMode::kDirectIrradiance
-                ? Vec3(0.0f, 0.0f, 0.0f) : sample._indirect_radiance;
+            const float3 direct = settings._mode == ECpuPathIntegratorMode::kSingleBounceIndirect
+                ? float3(0.0f, 0.0f, 0.0f) : sample._direct_radiance;
+            const float3 indirect = settings._mode == ECpuPathIntegratorMode::kDirectIrradiance
+                ? float3(0.0f, 0.0f, 0.0f) : sample._indirect_radiance;
             direct_sum[0] += direct.x;
             direct_sum[1] += direct.y;
             direct_sum[2] += direct.z;
             indirect_sum[0] += indirect.x;
             indirect_sum[1] += indirect.y;
             indirect_sum[2] += indirect.z;
-            const Vec3 total = direct + indirect;
+            const float3 total = direct + indirect;
             total_sum[0] += total.x;
             total_sum[1] += total.y;
             total_sum[2] += total.z;

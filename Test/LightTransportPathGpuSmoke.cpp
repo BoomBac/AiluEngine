@@ -250,10 +250,10 @@ namespace
         {
             const auto &packed = packed_triangles[triangle_index];
             auto &triangle = triangles[triangle_index];
-            triangle._positions[0] = Vec3(packed[0], packed[1], packed[2]);
-            triangle._positions[1] = Vec3(packed[3], packed[4], packed[5]);
-            triangle._positions[2] = Vec3(packed[6], packed[7], packed[8]);
-            const Vec3 normal = LT_Normalize(LT_Cross(triangle._positions[1] - triangle._positions[0],
+            triangle._positions[0] = float3(packed[0], packed[1], packed[2]);
+            triangle._positions[1] = float3(packed[3], packed[4], packed[5]);
+            triangle._positions[2] = float3(packed[6], packed[7], packed[8]);
+            const float3 normal = LT_Normalize(LT_Cross(triangle._positions[1] - triangle._positions[0],
                                                        triangle._positions[2] - triangle._positions[0]));
             triangle._normals[0] = normal;
             triangle._normals[1] = normal;
@@ -263,7 +263,7 @@ namespace
         }
 
         CpuTraceMaterial material;
-        material._albedo = Vec3(0.7f, 0.15f, 0.05f);
+        material._albedo = float3(0.7f, 0.15f, 0.05f);
         material._roughness = 0.5f;
         material._metallic = 0.0f;
         const std::array<CpuTraceMaterial, 1u> materials = {material};
@@ -274,7 +274,7 @@ namespace
         input._snapshot_revision = 0x4c545f4d355f5052ull;
         String error;
         Require(scene.Build(input, error), "CPU parity fixture builds its immutable triangle scene");
-        Require(BuildCpuTransportSceneAccess(scene, Vec3(0.25f, 0.5f, 1.0f), true, access, error),
+        Require(BuildCpuTransportSceneAccess(scene, float3(0.25f, 0.5f, 1.0f), true, access, error),
                 "CPU parity fixture creates transport access with the constant environment");
     }
 
@@ -440,14 +440,14 @@ namespace
         return std::sqrt(sample_variance / count);
     }
 
-    Vec3 ReceiverPosition(uint32_t receiver_index)
+    float3 ReceiverPosition(uint32_t receiver_index)
     {
         switch (receiver_index)
         {
-        case 0u: return Vec3(0.0f, 0.0f, 0.0f);
-        case 1u: return Vec3(0.95f, 0.0f, 0.0f);
-        case 2u: return Vec3(0.0f, 0.0f, -0.25f);
-        default: return Vec3(1.1f, 0.0f, 0.0f);
+        case 0u: return float3(0.0f, 0.0f, 0.0f);
+        case 1u: return float3(0.95f, 0.0f, 0.0f);
+        case 2u: return float3(0.0f, 0.0f, -0.25f);
+        default: return float3(1.1f, 0.0f, 0.0f);
         }
     }
 
@@ -462,8 +462,8 @@ namespace
                 "fixed primary ray barycentrics match the interior CPU oracle");
 
         CpuTraceRay primary_ray;
-        primary_ray._origin = Vec3(0.05f, 0.1f, 0.5f);
-        primary_ray._direction = Vec3(0.0f, 0.0f, 1.0f);
+        primary_ray._origin = float3(0.05f, 0.1f, 0.5f);
+        primary_ray._direction = float3(0.0f, 0.0f, 1.0f);
         primary_ray._t_min = 1e-5f;
         primary_ray._t_max = 10000.0f;
         const CpuTransportPathHit cpu_hit = TraceClosest(cpu_access, primary_ray);
@@ -604,7 +604,7 @@ namespace
                 double max_abs_error = 0.0;
                 uint32_t nonzero_samples = 0u;
                 const CpuIrradianceReceiver receiver{ReceiverPosition(receiver_index),
-                    Vec3(0.0f, 0.0f, 1.0f), Vec3(0.0f, 0.0f, 1.0f), 0u};
+                    float3(0.0f, 0.0f, 1.0f), float3(0.0f, 0.0f, 1.0f), 0u};
                 report << "      \"" << receiver_point_names[receiver_index] << "\": {\"samples\": [\n";
                 for (uint32_t sample = 0u; sample < kSampleCount; ++sample)
                 {

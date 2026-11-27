@@ -75,7 +75,7 @@ bool UnifiedLightCastsShadow(uint light_index)
 
 float GetUnifiedLightSelectionPMF(uint light_count)
 {
-    return light_count > 0u ? rcp((float)light_count) : 0.0;
+    return LtUniformLightSelectionPmf(light_count);
 }
 
 float GetPathUnifiedLightSelectionPMF(uint light_index, uint light_count)
@@ -103,22 +103,16 @@ uint SamplePathUnifiedLightIndex(float random_value, uint light_count, out float
     selection_pmf = 0.0f;
     if (light_count == 0u)
         return 0u;
-
 #if defined(PATH_TRACER_POWER_LIGHT_SAMPLING)
-    const float safe_random = min(random_value, 0.99999994f);
-    const float scaled_random = safe_random * float(light_count);
-    const uint bucket_index = min((uint)scaled_random, light_count - 1u);
-    const float alias_random = frac(scaled_random);
+    const uint bucket_index = LtAliasBucketIndex(random_value, light_count);
+    const float alias_random = LtAliasResidual(random_value, light_count);
     const UnifiedLightSamplingData bucket = _UnifiedLightSamplingTable[bucket_index];
-    const uint light_index = alias_random < bucket._alias_probability ? bucket_index : bucket._alias_index;
-    selection_pmf = GetPathUnifiedLightSelectionPMF(light_index, light_count);
-    return light_index;
+    const uint light_index = LtResolveAliasLightIndex(bucket_index, alias_random, bucket._alias_probability, bucket._alias_index);
 #else
-    const float safe_random = min(max(random_value, 0.0f), 0.99999994f);
-    const uint light_index = min((uint)(safe_random * float(light_count)), light_count - 1u);
+    const uint light_index = LtUniformLightIndex(random_value, light_count);
+#endif
     selection_pmf = GetPathUnifiedLightSelectionPMF(light_index, light_count);
     return light_index;
-#endif
 }
 
 float GetLightShadowRayTMax(LightSample light_sample)
@@ -172,15 +166,26 @@ TriangleData LoadTriangleAreaLightData(SampleLightData light)
     return tri;
 }
 
+LtLightTriangle MakeTransportLightTriangle(TriangleData tri)
+{
+    LtLightTriangle result;
+    result._v0 = tri.v0;
+    result._v1 = tri.v1;
+    result._v2 = tri.v2;
+    result._uv0 = tri.uv0;
+    result._uv1 = tri.uv1;
+    result._uv2 = tri.uv2;
+    return result;
+}
+
 float3 GetTriangleAreaLightNormal(TriangleData tri)
 {
-    return normalize(cross(tri.v1 - tri.v0, tri.v2 - tri.v0));
+    return LtTriangleLightNormal(MakeTransportLightTriangle(tri));
 }
 
 float2 GetTriangleLightUV(TriangleData tri, float2 bary)
 {
-    float bary0 = 1.0 - bary.x - bary.y;
-    return tri.uv0 * bary0 + tri.uv1 * bary.x + tri.uv2 * bary.y;
+    return LtTriangleLightUV(MakeTransportLightTriangle(tri), bary);
 }
 
 float3 EvaluateTriangleLightRadiance(SampleLightData light, float2 uv)
@@ -198,149 +203,45 @@ float3 EvaluateTriangleLightRadiance(SampleLightData light, float2 uv)
 
 LightSample SampleTriangleAreaLight(SampleLightData light, float3 x, inout RandomCtx ctx)
 {
-    LightSample result = (LightSample)0;
     TriangleData tri = LoadTriangleAreaLightData(light);
     float2 random_uv = rand2(ctx);
-    float sqrt_r0 = sqrt(random_uv.x);
-    float bary0 = 1.0 - sqrt_r0;
-    float bary1 = sqrt_r0 * (1.0 - random_uv.y);
-    float bary2 = sqrt_r0 * random_uv.y;
-
-    float3 y = tri.v0 * bary0 + tri.v1 * bary1 + tri.v2 * bary2;
-    float3 wi = y - x;
-    float r2 = dot(wi, wi);
-    if (r2 <= FLOAT_EPSILON)
-        return result;
-
-    float r = sqrt(r2);
-    wi /= r;
-
-    float3 light_normal = GetTriangleAreaLightNormal(tri);
-    float cos_theta_l = dot(light_normal, -wi);
-    if (light._is_double_sided)
-        cos_theta_l = abs(cos_theta_l);
-
-    float area = 0.5 * length(cross(tri.v1 - tri.v0, tri.v2 - tri.v0));
-    result._pdf_area = rcp(max(area, 1e-6));
-    result._pdf = cos_theta_l > FLOAT_EPSILON ? PdfSolidAngleFromArea(result._pdf_area, r2, cos_theta_l) : 0.0f;
-    result._wi = wi;
-    result._t = r;
-    result._normal = light_normal;
-    result._position = y;
-    result._uv = tri.uv0 * bary0 + tri.uv1 * bary1 + tri.uv2 * bary2;
-    result._radiance = EvaluateTriangleLightRadiance(light, tri.uv0 * bary0 + tri.uv1 * bary1 + tri.uv2 * bary2);
+    LightSample result = LtSampleTriangleLight(light, MakeTransportLightTriangle(tri), x, random_uv);
+    if (result._t > 0.0f)
+        result._radiance = EvaluateTriangleLightRadiance(light, result._uv);
     return result;
 }
 
 LightSample SampleTriangleAreaLight(SampleLightData light, float3 x, float2 random_uv)
 {
-    LightSample result = (LightSample)0;
     TriangleData tri = LoadTriangleAreaLightData(light);
-    float sqrt_r0 = sqrt(random_uv.x);
-    float bary0 = 1.0 - sqrt_r0;
-    float bary1 = sqrt_r0 * (1.0 - random_uv.y);
-    float bary2 = sqrt_r0 * random_uv.y;
-
-    float3 y = tri.v0 * bary0 + tri.v1 * bary1 + tri.v2 * bary2;
-    float3 wi = y - x;
-    float r2 = dot(wi, wi);
-    if (r2 <= FLOAT_EPSILON)
-        return result;
-
-    float r = sqrt(r2);
-    wi /= r;
-
-    float3 light_normal = GetTriangleAreaLightNormal(tri);
-    float cos_theta_l = dot(light_normal, -wi);
-    if (light._is_double_sided)
-        cos_theta_l = abs(cos_theta_l);
-
-    float area = 0.5 * length(cross(tri.v1 - tri.v0, tri.v2 - tri.v0));
-    result._pdf_area = rcp(max(area, 1e-6));
-    result._pdf = cos_theta_l > FLOAT_EPSILON ? PdfSolidAngleFromArea(result._pdf_area, r2, cos_theta_l) : 0.0f;
-    result._wi = wi;
-    result._t = r;
-    result._normal = light_normal;
-    result._position = y;
-    result._uv = tri.uv0 * bary0 + tri.uv1 * bary1 + tri.uv2 * bary2;
-    result._radiance = EvaluateTriangleLightRadiance(light, tri.uv0 * bary0 + tri.uv1 * bary1 + tri.uv2 * bary2);
+    LightSample result = LtSampleTriangleLight(light, MakeTransportLightTriangle(tri), x, random_uv);
+    if (result._t > 0.0f)
+        result._radiance = EvaluateTriangleLightRadiance(light, result._uv);
     return result;
 }
 
 bool HitAreaLight(SampleLightData light, float3 ray_origin, float3 ray_dir, inout float t)
 {
-    float3 p0 = light._position - 0.5 * light._light_u - 0.5 * light._light_v;
-    float3 e1 = light._light_u;
-    float3 e2 = light._light_v;
-    float3 n = -normalize(cross(e1, e2));
-    float denom = dot(ray_dir, n);
-
-    if (!IsSampleLightDoubleSided(light) && denom >= -FLOAT_EPSILON)
-        return false;
-
-    if (abs(denom) < FLOAT_EPSILON)
-        return false;
-
-    float light_t = dot(p0 - ray_origin, n) / denom;
-    if (light_t <= FLOAT_EPSILON)
-        return false;
-
-    float3 hit = ray_origin + light_t * ray_dir;
-    float3 rel = hit - p0;
-    float uu = dot(e1, e1);
-    float vv = dot(e2, e2);
-    float uv = dot(e1, e2);
-    float ru = dot(rel, e1);
-    float rv = dot(rel, e2);
-    float det = uu * vv - uv * uv;
-    if (abs(det) < FLOAT_EPSILON)
-        return false;
-
-    float inv_det = 1.0 / det;
-    float a = (ru * vv - rv * uv) * inv_det;
-    float b = (rv * uu - ru * uv) * inv_det;
-
-    if (a < 0.0 || a > 1.0 || b < 0.0 || b > 1.0)
-        return false;
-
-    t = light_t;
-    return true;
+    return LtHitRectangleLight(light, ray_origin, ray_dir, t);
 }
 
 bool HitPointLight(SampleLightData light, float3 ray_origin, float3 ray_dir, inout float t)
 {
-    float3 center = light._position;
-    float radius = light._radius_or_sun_angle;
-    Ray ray = (Ray)0;
-    ray.o = ray_origin;
-    ray.d = ray_dir;
-    Sphere sphere = (Sphere)0;
-    sphere.c = center;
-    sphere.r = radius;
-    float3 hit;
-    bool is_hit = RaySphereIntersection(ray, sphere, hit);
-    t = is_hit ? length(hit - ray_origin) : 0;
-    return is_hit;
+    return LtHitPointLight(light, ray_origin, ray_dir, t);
 }
 
-bool HitTriangleAreaLight(SampleLightData light, float3 ray_origin, float3 ray_dir, out float t,out float2 uv)
+bool HitTriangleAreaLight(SampleLightData light, float3 ray_origin, float3 ray_dir, out float t, out float2 uv)
 {
     TriangleData tri = LoadTriangleAreaLightData(light);
-    Ray ray = (Ray)0;
-    ray.o = ray_origin;
-    ray.d = ray_dir;
-    uint cull_mode = light._is_double_sided ? CULL_NONE : CULL_BACK_FACE;
-    bool is_hit = RayTriangleIntersection(ray, tri.v0, tri.v1, tri.v2, t, uv.x, uv.y, cull_mode);
+    const bool is_hit = LtHitTriangleLight(light, MakeTransportLightTriangle(tri), ray_origin, ray_dir, t, uv);
     if (is_hit)
-        uv = GetTriangleLightUV(tri,uv);
+        uv = GetTriangleLightUV(tri, uv);
     return is_hit;
 }
 
 float3 PointLightRadiance(SampleLightData light, float3 x)
 {
-    float irradiance = PointLightDistanceAttenuation(light._position, light._range, x, light._radius_or_sun_angle);
-    float solid_angle = PointLightSolidAngle(light._position, light._radius_or_sun_angle, x);
-    return light._color * irradiance / max(solid_angle, 1e-6);
+    return LtPointLightRadiance(light, x);
 }
 
 float SpotLightAngleAttenuationAtPoint(SampleLightData light, float3 x)
@@ -350,101 +251,25 @@ float SpotLightAngleAttenuationAtPoint(SampleLightData light, float3 x)
 
 float3 EvaluateFiniteLightRadiance(SampleLightData light, float3 x, float2 uv)
 {
-    if (light._type == LIGHT_TYPE_RECT_AREA)
-        return light._color * LightRangeAttenuation(distance(light._position, x), light._range);
     if (light._type == LIGHT_TYPE_TRIANGLE_AREA)
         return EvaluateTriangleLightRadiance(light, uv);
-    if (light._type == LIGHT_TYPE_SPOT)
-        return PointLightRadiance(light, x) * SpotLightAngleAttenuationAtPoint(light, x);
-    if (light._type == LIGHT_TYPE_POINT)
-        return PointLightRadiance(light, x);
-    return 0.0.xxx;
+    return LtEvaluateAnalyticLightRadiance(light, x);
 }
 
 float PdfAreaLight(SampleLightData light, float3 x, float3 wi)
 {
-    float3 p0 = light._position - 0.5 * light._light_u - 0.5 * light._light_v;
-    float3 light_u = light._light_u;
-    float3 light_v = light._light_v;
-    float3 light_normal = -normalize(cross(light_u, light_v));
-
-    float denom = dot(wi, light_normal);
-    if (!IsSampleLightDoubleSided(light) && denom >= -FLOAT_EPSILON)
-        return 0;
-    if (abs(denom) < FLOAT_EPSILON)
-        return 0;
-
-    float t = dot(p0 - x, light_normal) / denom;
-    if (t <= FLOAT_EPSILON)
-        return 0;
-
-    float3 y = x + wi * t;
-    float3 rel = y - p0;
-    float uu = dot(light_u, light_u);
-    float vv = dot(light_v, light_v);
-    float uv = dot(light_u, light_v);
-    float ru = dot(rel, light_u);
-    float rv = dot(rel, light_v);
-    float det = uu * vv - uv * uv;
-    if (abs(det) < FLOAT_EPSILON)
-        return 0;
-
-    float inv_det = 1.0 / det;
-    float a = (ru * vv - rv * uv) * inv_det;
-    float b = (rv * uu - ru * uv) * inv_det;
-    if (a < 0.0 || a > 1.0 || b < 0.0 || b > 1.0)
-        return 0;
-
-    float cos_theta_l = dot(light_normal, -wi);
-    if (IsSampleLightDoubleSided(light))
-        cos_theta_l = abs(cos_theta_l);
-    if (cos_theta_l <= 0)
-        return 0;
-
-    float area = length(cross(light_u, light_v));
-    return PdfSolidAngleFromArea(1.0 / max(area, 1e-6), t * t, cos_theta_l);
+    return LtPdfRectangleLight(light, x, wi);
 }
 
 float PdfPointLight(SampleLightData light, float3 x, float3 wi)
 {
-    float radius = max(light._radius_or_sun_angle, 1e-6);
-    float3 to_center = light._position - x;
-    float dist2_center = dot(to_center, to_center);
-    if (dist2_center <= radius * radius)
-        return 1.0 / (4.0 * PI);
-
-    float light_t;
-    if (!HitPointLight(light, x, wi, light_t))
-        return 0.0;
-
-    float3 y = x + light_t * wi;
-    float3 light_normal = normalize(y - light._position);
-    float cos_theta_l = dot(light_normal, -wi);
-    if (cos_theta_l <= 0.0)
-        return 0.0;
-
-    float sin_theta_max2 = saturate(radius * radius / dist2_center);
-    float cos_theta_max = sqrt(max(0.0, 1.0 - sin_theta_max2));
-    return 1.0 / max(2.0 * PI * (1.0 - cos_theta_max), 1e-6);
+    return LtPdfPointLight(light, x, wi);
 }
 
 float PdfMeshLight(SampleLightData light, float3 x, float3 wi)
 {
     TriangleData tri = LoadTriangleAreaLightData(light);
-    float light_t = 0.0;
-    float2 bary = 0.0.xx;
-    if (!HitTriangleAreaLight(light, x, wi, light_t, bary))
-        return 0.0;
-
-    float3 light_normal = GetTriangleAreaLightNormal(tri);
-    float cos_theta_l = dot(light_normal, -wi);
-    if (light._is_double_sided)
-        cos_theta_l = abs(cos_theta_l);
-    if (cos_theta_l <= FLOAT_EPSILON)
-        return 0.0;
-
-    float area = 0.5 * length(cross(tri.v1 - tri.v0, tri.v2 - tri.v0));
-    return PdfSolidAngleFromArea(rcp(max(area, 1e-6)), light_t * light_t, cos_theta_l);
+    return LtPdfTriangleLight(light, MakeTransportLightTriangle(tri), x, wi);
 }
 
 void ResolvePathSurfaceEmission(inout PathHit hit, float3 ray_direction, float2 uv, uint light_count)
@@ -456,20 +281,14 @@ void ResolvePathSurfaceEmission(inout PathHit hit, float3 ray_direction, float2 
     const TriangleData triangle_data = LoadTriangleAreaLightData(light);
     const float3 normal = GetTriangleAreaLightNormal(triangle_data);
     const float light_cos = light._is_double_sided ? abs(dot(normal, -ray_direction)) : dot(normal, -ray_direction);
-    const float area = 0.5f * length(cross(triangle_data.v1 - triangle_data.v0, triangle_data.v2 - triangle_data.v0));
-    hit._light_pdf = light_cos > FLOAT_EPSILON && area > FLOAT_EPSILON ?
-        GetPathUnifiedLightSelectionPMF(hit._light_index, light_count) * hit._hit_t * hit._hit_t / (area * light_cos) : 0.0f;
+    hit._light_pdf = LtTriangleSurfaceLightPdf(light, MakeTransportLightTriangle(triangle_data), ray_direction, hit._hit_t,
+                                               GetPathUnifiedLightSelectionPMF(hit._light_index, light_count));
     hit._light_radiance = light_cos > 0.0f ? EvaluateTriangleLightRadiance(light, uv) : 0.0.xxx;
 }
 
 float PdfDirectionalLight(SampleLightData light, float3 wi)
 {
-    float3 light_direction = normalize(light._direction);
-    float3 tangent_direction = cross(light_direction, wi);
-    float sine_radius = sin(DirectionalLightAngularRadius(light));
-    if (dot(light_direction, wi) <= 0.0f || dot(tangent_direction, tangent_direction) > sine_radius * sine_radius)
-        return 0.0f;
-    return 1.0f / DirectionalLightSolidAngle(light);
+    return LtPdfDirectionalLight(light, wi);
 }
 
 // Directional lights live at infinity, so BSDF rays evaluate them only after a scene miss.
@@ -487,8 +306,7 @@ float3 EvaluateDirectionalLightMiss(uint light_count, float3 wi, float bsdf_pdf,
             continue;
         const float selection_pmf = GetPathUnifiedLightSelectionPMF(light_index, light_count);
         // The sun has its own NEE sample in addition to unified-light selection and BSDF sampling.
-        float mis_weight = carry_mis ? PowerHeuristicThree(bsdf_pdf, light_pdf * selection_pmf, light_pdf) : 1.0f;
-        radiance += light._color * light_pdf * mis_weight;
+        radiance += LtDirectionalMissRadiance(light, light_pdf, bsdf_pdf, selection_pmf, carry_mis);
     }
     return radiance;
 }
@@ -496,24 +314,9 @@ float3 EvaluateDirectionalLightMiss(uint light_count, float3 wi, float bsdf_pdf,
 float PdfUnifiedLight(uint light_index, float3 x, float3 wi)
 {
     SampleLightData light = DecodeUnifiedLightEntry(LoadUnifiedLight(light_index));
-    if (light._type == LIGHT_TYPE_DIRECTIONAL)
-        return PdfDirectionalLight(light, wi);
-    if (light._type == LIGHT_TYPE_RECT_AREA)
-        return PdfAreaLight(light, x, wi);
     if (light._type == LIGHT_TYPE_TRIANGLE_AREA)
         return PdfMeshLight(light, x, wi);
-    if (light._type == LIGHT_TYPE_POINT)
-        return PdfPointLight(light, x, wi);
-    if (light._type == LIGHT_TYPE_SPOT)
-    {
-        float light_t = 0.0;
-        if (!HitPointLight(light, x, wi, light_t))
-            return 0.0;
-        float3 hit_pos = x + light_t * wi;
-        float angle_atten = SpotLightAngleAttenuationAtPoint(light, hit_pos);
-        return angle_atten > 0.0 ? PdfPointLight(light, x, wi) : 0.0;
-    }
-    return 0.0;
+    return LtPdfAnalyticLight(light, x, wi);
 }
 
 LightSample SampleUnifiedLight(uint light_index, float3 x, float3 n, inout RandomCtx ctx)
@@ -643,8 +446,7 @@ bool FindClosestPathAnalyticLightHit(uint light_count, float3 ray_origin, float3
 
 float DirectLightCosTheta(Material mat, float3 n, float3 wi)
 {
-    float ndotl = dot(n, wi);
-    return mat._is_glass ? abs(ndotl) : saturate(ndotl);
+    return LtDirectLightCosTheta(mat, n, wi);
 }
 
 #endif

@@ -8,6 +8,8 @@
 #include "Render/Material.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Texture.h"
+#include "Render/LightTransport/LightSelection.h"
+#include "Render/LightTransport/EmissiveTriangleSelection.h"
 #include "pch.h"
 
 #include <cmath>
@@ -48,7 +50,6 @@ namespace Ailu::Render
         }
 
         constexpr float kDefaultSpotSourceRadius = 0.05f;
-        constexpr float kEmissiveTriangleSampleThreshold = 1.0e-4f;
 
         struct EmissiveTriangleCacheKey
         {
@@ -89,15 +90,6 @@ namespace Ailu::Render
         HashMap<EmissiveTriangleCacheKey, Vector<u32>, EmissiveTriangleCacheKeyHasher> s_emissive_triangle_cache;
         const Vector<u32> kEmptyEmissiveTriangleIndices;
 
-        bool HasEmissiveContribution(const Vector3f &emission_radiance, const Vector3f &texture_sample)
-        {
-            const Vector3f emitted_radiance(
-                emission_radiance.x * texture_sample.x,
-                emission_radiance.y * texture_sample.y,
-                emission_radiance.z * texture_sample.z);
-            return std::max(emitted_radiance.x, std::max(emitted_radiance.y, emitted_radiance.z)) > kEmissiveTriangleSampleThreshold;
-        }
-
         Vector<u32> BuildAllTriangleIndices(u32 triangle_count)
         {
             Vector<u32> triangle_indices;
@@ -107,30 +99,10 @@ namespace Ailu::Render
             return triangle_indices;
         }
 
-        bool TriangleHasEmissiveContribution(const Texture2D &texture, const Vector3f &emission_radiance, const Vector2f &uv0, const Vector2f &uv1, const Vector2f &uv2)
+        bool TriangleHasEmissiveContribution(const Texture2D &texture, const Vector3f &emission, const Vector2f &uv0, const Vector2f &uv1, const Vector2f &uv2)
         {
-            const Vector2f sample_uvs[] = {
-                uv0,
-                uv1,
-                uv2,
-                (uv0 + uv1) * 0.5f,
-                (uv1 + uv2) * 0.5f,
-                (uv2 + uv0) * 0.5f,
-                (uv0 + uv1 + uv2) * (1.0f / 3.0f),
-            };
-
-            for (const auto &sample_uv : sample_uvs)
-            {
-                Color texture_sample = Colors::kBlack;
-                if (!texture.TryGetPixelBilinear(sample_uv.x, sample_uv.y, texture_sample))
-                    return true;
-                if (HasEmissiveContribution(emission_radiance, texture_sample.xyz))
-                    return true;
-            }
-
-            return false;
+            return LightTransport::HasEmissiveTriangleContribution(texture, emission, uv0, uv1, uv2);
         }
-
         const Vector<u32> &GetEmissiveTriangleIndices(const Mesh &mesh, u16 submesh, Material &material)
         {
             if (!material.IsStandardLit())
@@ -1112,101 +1084,13 @@ namespace Ailu::Render
 
     float SceneRayTracingProxy::EstimateUnifiedLightSamplingWeight(const UnifiedLightData &light) const
     {
-        constexpr double kMinWeight = 1.0e-6;
-        const bool radiance_is_finite = std::isfinite(light._radiance.x) && std::isfinite(light._radiance.y) && std::isfinite(light._radiance.z);
-        const double luminance = radiance_is_finite ? std::max(0.0, static_cast<double>(light._radiance.x) * 0.2126 +
-                                                                    static_cast<double>(light._radiance.y) * 0.7152 +
-                                                                    static_cast<double>(light._radiance.z) * 0.0722) : 0.0;
-        if (!std::isfinite(luminance) || luminance <= 0.0)
-            return 0.0f;
-
-        double shape_factor = 1.0;
-        if (light._type == AL_UNIFIED_LIGHT_TYPE_RECT_AREA)
-        {
-            const double cx = static_cast<double>(light._shape_u.y) * light._shape_v.z - static_cast<double>(light._shape_u.z) * light._shape_v.y;
-            const double cy = static_cast<double>(light._shape_u.z) * light._shape_v.x - static_cast<double>(light._shape_u.x) * light._shape_v.z;
-            const double cz = static_cast<double>(light._shape_u.x) * light._shape_v.y - static_cast<double>(light._shape_u.y) * light._shape_v.x;
-            shape_factor = std::sqrt(cx * cx + cy * cy + cz * cz);
-            if (!std::isfinite(shape_factor))
-                shape_factor = 0.0;
-            shape_factor = std::max(kMinWeight, shape_factor);
-        }
-
-        const double weight = std::max(kMinWeight, luminance * shape_factor);
-        return static_cast<float>(std::min(weight, static_cast<double>(std::numeric_limits<float>::max())));
+        return LightTransport::EstimateLightSamplingWeight(light._radiance, light._type == AL_UNIFIED_LIGHT_TYPE_RECT_AREA, light._shape_u, light._shape_v);
     }
 
-    void SceneRayTracingProxy::BuildUnifiedLightAliasTable(const Vector<float> &weights,
-                                                           Vector<UnifiedLightSamplingData> &sampling_table) const
+    void SceneRayTracingProxy::BuildUnifiedLightAliasTable(const Vector<float> &weights, Vector<UnifiedLightSamplingData> &sampling_table) const
     {
-        const u32 light_count = static_cast<u32>(weights.size());
-        sampling_table.clear();
-        sampling_table.resize(light_count);
-        if (light_count == 0u)
-            return;
-
-        double total_weight = 0.0;
-        for (float weight : weights)
-        {
-            if (std::isfinite(weight) && weight > 0.0f)
-                total_weight += static_cast<double>(weight);
-        }
-
-        if (!std::isfinite(total_weight) || total_weight <= 1.0e-12)
-        {
-            const float pmf = 1.0f / static_cast<float>(light_count);
-            for (u32 index = 0u; index < light_count; ++index)
-                sampling_table[index] = {pmf, 1.0f, index, 0u};
-            return;
-        }
-
-        Vector<double> scaled(light_count);
-        Vector<u32> small_indices;
-        Vector<u32> large_indices;
-        small_indices.reserve(light_count);
-        large_indices.reserve(light_count);
-
-        for (u32 index = 0u; index < light_count; ++index)
-        {
-            const float input_weight = weights[index];
-            const double weight = std::isfinite(input_weight) && input_weight > 0.0f ? static_cast<double>(input_weight) : 0.0;
-            const double pmf = weight / total_weight;
-            sampling_table[index] = {static_cast<float>(pmf), 1.0f, index, 0u};
-            scaled[index] = pmf * static_cast<double>(light_count);
-            if (scaled[index] < 1.0)
-                small_indices.push_back(index);
-            else
-                large_indices.push_back(index);
-        }
-
-        while (!small_indices.empty() && !large_indices.empty())
-        {
-            const u32 small_index = small_indices.back();
-            small_indices.pop_back();
-            const u32 large_index = large_indices.back();
-            large_indices.pop_back();
-
-            sampling_table[small_index]._alias_probability = static_cast<float>(scaled[small_index]);
-            sampling_table[small_index]._alias_index = large_index;
-            scaled[large_index] += scaled[small_index] - 1.0;
-            if (scaled[large_index] < 1.0)
-                small_indices.push_back(large_index);
-            else
-                large_indices.push_back(large_index);
-        }
-
-        for (u32 index : large_indices)
-        {
-            sampling_table[index]._alias_probability = 1.0f;
-            sampling_table[index]._alias_index = index;
-        }
-        for (u32 index : small_indices)
-        {
-            sampling_table[index]._alias_probability = 1.0f;
-            sampling_table[index]._alias_index = index;
-        }
+        LightTransport::BuildLightAliasTable<UnifiedLightSamplingData>(weights, sampling_table);
     }
-
     void SceneRayTracingProxy::UpdateUnifiedLightSamplingTable()
     {
         Vector<float> weights;
