@@ -17,3 +17,5 @@ dotnet publish Tools/AiluBuildUI/AiluBuildUI.csproj -c Release -r win-x64 --self
 ```
 
 The UI can be launched independently of the Editor. It does not replace the Editor's Build Profiles window.
+
+The native **Report History** button opens summary/comparison JSON produced by [ReleaseTools](../ReleaseTools/README.md) in a read-only window. The report viewer preserves null/unavailable fields and keeps logical asset bytes separate from physical package bytes. History is stored only in the directory explicitly supplied to the ReleaseTools CLI.
