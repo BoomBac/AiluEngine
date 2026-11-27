@@ -116,6 +116,29 @@ try
         real_files.Sum(path => new FileInfo(path).Length), "real PackageBuilderSmoke package matches independent directory scan");
     BuildReports.WriteNew(Path.Combine(root, "real-summary.json"), real.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     BuildReports.WriteNew(Path.Combine(root, "real-summary.html"), BuildReports.Html(real));
+    var package_hashes = real_files.ToDictionary(path => path, path => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path))));
+    var run_copy = RunCopies.Prepare(args[2], Path.Combine(root, "runs"));
+    Require(BuildReports.ReadObject(Path.Combine(run_copy, "player.json"))["userDataRoot"]!.GetValue<string>() == Path.Combine(run_copy, "UserData"),
+        "run copy uses private user data root");
+    Require(package_hashes.All(pair => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(pair.Key))) == pair.Value),
+        "run copy leaves all published package bytes unchanged");
+    Require(File.Exists(Path.Combine(run_copy, "Player.exe")) && File.Exists(Path.Combine(run_copy, "Data", "manifest.json")), "run copy contains executable and manifest");
+    var another_copy = RunCopies.Prepare(args[2], Path.Combine(root, "runs"));
+    Require(run_copy != another_copy, "each Player run copy has independent state");
+    Refuses(() => RunCopies.Prepare(args[2], Path.Combine(args[2], "inside")), "run copy inside source package refused");
+    var run_canceled = false;
+    try { RunCopies.Prepare(args[2], Path.Combine(root, "canceled-runs"), new CancellationToken(true)); }
+    catch (OperationCanceledException) { run_canceled = true; }
+    Require(run_canceled && !Directory.Exists(Path.Combine(root, "canceled-runs")), "pre-canceled run copy creates no state");
+    var bad_run_source = Path.Combine(root, "bad-run-source");
+    Write(Path.Combine(bad_run_source, "player.json"), "{\"version\":1}");
+    Write(Path.Combine(bad_run_source, "player.json.run.tmp"), "fixture collision");
+    var failed_run_root = Path.Combine(root, "failed-runs");
+    Refuses(() => RunCopies.Prepare(bad_run_source, failed_run_root), "private launch-config write failure is explicit");
+    Require(Directory.GetDirectories(failed_run_root).Length == 0 && File.Exists(Path.Combine(bad_run_source, "player.json.run.tmp")),
+        "failed copy removes only its owned GUID directory and retains source");
+    File.Delete(Path.Combine(bad_run_source, "player.json.run.tmp")); // Only this fixture's file.
+    Require(Directory.Exists(RunCopies.Prepare(bad_run_source, failed_run_root)), "failed copy can retry after correcting source");
     result = "PASS";
 }
 catch (Exception error) { Console.Error.WriteLine(error); }

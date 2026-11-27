@@ -20,15 +20,15 @@
 
 ## Current Milestone
 
-M2 — M4 GUI 行为与取消验证 · NOT_STARTED
+M3 — M5 可移动包与干净环境验证 · IN_PROGRESS
 
 ## Milestones / Progress
 
 | M | Gate | Commit | Evidence |
 |---|---|---|---|
 | M0 | PASS | `7a6b0433` | `s6/m0-cpu-02/baseline-result.json`；`s6/m0-desktop-01` |
-| M1 | PASS | 本阶段独立提交（见 git log） | `m1-tests-05` 29 CPU checks；`m1-cli-03` 7 executions；`m1-desktop-01` 原生三项 PASS |
-| M2 | NOT_STARTED | — | — |
+| M1 | PASS | `f325f829` | `m1-tests-05` 29 CPU checks；`m1-cli-03` 7 executions；`m1-desktop-01` 原生三项 PASS |
+| M2 | PASS（用户调整为实现 Gate） | 本阶段提交 | 38 CPU checks；Editor Debug PASS；native-03 Build/dirty/parity；其余交互 USER_SKIPPED |
 | M3 | NOT_STARTED | — | — |
 | M4 | NOT_STARTED | — | — |
 
@@ -56,7 +56,7 @@ M2 — M4 GUI 行为与取消验证 · NOT_STARTED
 
 ## Blockers
 
-M0 无未关闭阻塞。当前已归还大型构建与 M0 Desktop 时段；M2 原生 Editor/Player 操作须另行协调。
+当前无实现阻塞。用户于 2026-11-27 明确“跳过交互验收，实现即可”；不再申请原生输入权限。
 
 ## Known Follow-ups
 
@@ -64,7 +64,7 @@ M0 无未关闭阻塞。当前已归还大型构建与 M0 Desktop 时段；M2 �
 
 ## Next Step
 
-M1 PASS。读取 m2-gui.md 和现有 UI/TaskService 消费代码，固定 CLI parity/cancel/orphan oracle；先申请准确的构建与桌面/Player时段。
+M2 按用户调整后的实现 Gate 通过，进入 M3；仅做非交互发布验证与官方可自动退出的 Player smoke。
 
 ## Outcomes
 
@@ -100,3 +100,25 @@ M0 交付 CPU baseline runner、持 Desktop 锁的 WinForms launcher、当前契
 - CUA 模态 element cache/focus 曾滞后，刷新截图后采用同一已观测 S6 窗口坐标和原生键盘输入，无自建 UI automation helper。
 - 证据：`m1-desktop-01/native-result.json`、`summary-native.jpg`、`desktop-start.json`、`desktop-exit.json`。
 - 最终源码：29 CPU checks + 7 CLI executions PASS，三 managed 项目离线 Debug 编译 0 errors/0 warnings。
+### M2 实施与当前边界（2026-11-27）
+
+- 修改只在允许的两前端：BuildWindow prebuilt Player路径经既有 `--no-build-player/--player`；Build/Build&Run先显示“Build saved version / Cancel”，不隐式保存或丢弃。
+- 用户仅build-debug；先通过wrapper构建真实Player，再复用该二进制。前端不会在本次验收触发核心RunPlayerBuild的其他preset。
+- WinForms去除机器绝对默认AiluBuild路径；collect只发一次report（显式advanced路径优先）；取消标识实际强杀退出码；关闭等待自有子进程与输出drain。
+- EditorTaskService现有CancelTask终止JobObject树并以130返回；WinForms Kill(tree)保留实际进程退出码。合作式5与强杀区别记录，不改共享service。
+- 私有运行副本为显式 opt-in，默认沿用原包启动；勾选后后台复制到 Saved/BuildRuns/GUID，只有副本 player.json 写 userDataRoot。取消/复制失败清理仅限本次未完成副本；已完成运行数据保留。
+- 首次 Editor/Player Build PASS；CheckBox前置声明调整保持GENERATED_BODY原行，通过正常AHT增量恢复，generated diff为空。
+- `m2-cli-01`真实CPU包PASS：10 assets、10 cold cooks、0 diagnostics；published scene SHA256与磁盘saved_scene相同，没有启动Player。
+- native Editor双主题、未保存真实编辑、Cancel不启动、CLI/GUI Manifest parity、真实取消/重跑、Build&Run/正常退出尚未运行；等待协调者资源预约，不提前标PASS。
+### M2 最终实现 Gate（2026-11-27）
+
+- 授权调整：用户明确“跳过交互验收，实现即可”。运行中取消/关闭、故障重跑、WinForms 新交互、最终修复后的双主题视觉及 Player 视觉均为 `USER_SKIPPED`，不宣称这些人工项 PASS。
+- 前端实现：prebuilt Player 原参数路径；显式 saved-files 确认/取消；路径输入原生水平滚动裁剪；WinForms 单 report 参数、等待进程退出与输出 drain；私有运行副本默认关闭，后台准备、取消、错误清理与弱 lifetime。
+- 已获真实证据：`m2-native-03` 原生 + 产生1个内存对象，磁盘场景仍为0实体且 SHA256 `B5856561...D366B`；Build→Cancel 无自有构建进程；选择保存版本后 Build exit0，10 assets/10 cache hits，包场景与磁盘哈希相同。
+- CLI parity：同 profile、同真实 Debug Player、同 `--no-build-player`，Manifest 除各自 buildId 外语义相同；所有资产/运行支持/PSO 文件 SHA256 相同，见 `parity-result.json`。collect/verify 运行ID语义仍按 M1。
+- Build&Run 原生勾选私有副本，确实启动 PID44752，exe/cwd 为 `Saved/BuildRuns/b2a7edc2-76d8-4ecc-af2f-c95ffeb9cac1`；player.json userDataRoot 在该副本。日志有 startup scene loaded 和 runtime shutdown。CUA 对新 Player 返回未获应用授权，未继续输入；Player 退出码未被句柄保留，记 unavailable，不能由进程消失推断0。
+- Editor PID44744、wrapper 正常退出0；统一锁已释放。旧 m2-native-02 Session 的 PID 被无关程序复用；仅归档私有陈旧 Session，未操作无关进程。
+- main_widget.json 测试前后原始字节均2209，SHA256 `b06147a63e7af2707b799e11c6c66c534ffe5262336e4ec82563f15333f678b1`；退出自动保存可能使 Git stat dirty，但内容无差异；未改写/提交该文件。
+- 已观察 Light 弹窗 backdrop 黑底/深文字，在 BuildWindow 本地将 Popup 语义视觉转为实色背景，文本使用当前主题 text_primary，保留按钮 hover/pressed/focused/disabled；不改共享 helper。修后 build-debug Editor PASS，修后视觉 USER_SKIPPED。
+- Managed `m2-managed-02` 38 checks PASS；复制取消、只清理自有 GUID、修正后重试、已发布源包逐文件哈希不变均覆盖。最终 C++ Debug 编译/链接 PASS，generated diff为空。
+- 运行日志保留核心缺失 terrain texture 诊断、一次 shader not ready 与 Type.cpp 反射静态分配 leak 记录；本任务不消除或关闭这些核心问题。不能据本次启动声称完整生产 release/M5通过，M3将分层报告。

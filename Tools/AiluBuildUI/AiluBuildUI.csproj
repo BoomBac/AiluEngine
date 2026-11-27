@@ -12,4 +12,5 @@
   </PropertyGroup>
 
   <ItemGroup><Compile Include="../ReleaseTools/BuildReports.cs" Link="BuildReports.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../ReleaseTools/RunCopies.cs" Link="RunCopies.cs" /></ItemGroup>
 </Project>

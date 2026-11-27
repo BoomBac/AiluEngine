@@ -19,6 +19,8 @@ internal sealed class BuildForm : Form
     private readonly CheckBox _rebuildAssets = new();
     private readonly CheckBox _runAfterBuild = new();
     private readonly CheckBox _clean = new();
+    private readonly CheckBox _private_run = new();
+    private CancellationTokenSource? _run_copy_cancel;
     private readonly Button _runButton = new();
     private readonly Button _cancelButton = new();
     private readonly ProgressBar _progress = new();
@@ -26,6 +28,8 @@ internal sealed class BuildForm : Form
     private readonly TextBox _log = new();
     private Process? _process;
     private bool _run_after_build;
+    private bool _cancel_requested;
+    private bool _close_after_cancel;
     private bool _output_path_explicit;
     private bool _setting_output_path;
     private string _published_package_path = "";
@@ -60,7 +64,20 @@ internal sealed class BuildForm : Form
                 _published_package_path = "";
             }
         };
-        FormClosing += (_, _) => CancelProcess();
+        FormClosing += (_, event_args) =>
+        {
+            if (_run_copy_cancel is not null)
+            {
+                event_args.Cancel = true;
+                _close_after_cancel = true;
+                _run_copy_cancel.Cancel();
+                return;
+            }
+            if (_process is not { HasExited: false }) return;
+            event_args.Cancel = true;
+            _close_after_cancel = true;
+            CancelProcess();
+        };
     }
 
     private void BuildLayout()
@@ -118,7 +135,9 @@ internal sealed class BuildForm : Form
         _buildPlayer.Checked = true;
         _rebuildAssets.Text = "Rebuild assets";
         _runAfterBuild.Text = "Run after build";
-        options.Controls.AddRange([_buildPlayer, _rebuildAssets, _runAfterBuild]);
+        _private_run.Text = "Private run copy";
+        _private_run.AutoSize = true;
+        options.Controls.AddRange([_buildPlayer, _rebuildAssets, _runAfterBuild, _private_run]);
         root.Controls.Add(options, 1, 6);
         root.SetColumnSpan(options, 2);
 
@@ -275,6 +294,7 @@ internal sealed class BuildForm : Form
         _buildPlayer.Enabled = _command.Text == "build";
         _rebuildAssets.Enabled = _command.Text == "build";
         _runAfterBuild.Enabled = _command.Text == "build";
+        _private_run.Enabled = _command.Text == "build";
         if (!verify)
         {
             if (_command.Text == "build")
@@ -323,15 +343,18 @@ internal sealed class BuildForm : Form
             if (_command.Text == "build")
                 AddOptionalArgument(start, "--player", _playerPath.Text);
             AddOptionalArgument(start, "--engine-config", _engineConfigPath.Text);
-            AddOptionalArgument(start, "--report", _reportPath.Text);
+            if (_command.Text != "collect")
+                if (_command.Text != "collect")
+                AddOptionalArgument(start, "--report", _reportPath.Text);
             AddOptionalArgument(start, "--build-id", _buildId.Text);
-            if (!string.IsNullOrWhiteSpace(_outputPath.Text))
+            if (_command.Text == "collect")
             {
-                start.ArgumentList.Add(_command.Text == "collect" ? "--report" : "--output");
-                start.ArgumentList.Add(_command.Text == "collect"
-                    ? Path.Combine(_outputPath.Text, "collect-report.json")
-                    : _outputPath.Text);
+                var report_path = !string.IsNullOrWhiteSpace(_reportPath.Text) ? _reportPath.Text :
+                    string.IsNullOrWhiteSpace(_outputPath.Text) ? "" : Path.Combine(_outputPath.Text, "collect-report.json");
+                AddOptionalArgument(start, "--report", report_path);
             }
+            else
+                AddOptionalArgument(start, "--output", _outputPath.Text);
             if (_command.Text == "build" && !_buildPlayer.Checked)
                 start.ArgumentList.Add("--no-build-player");
             if (_command.Text == "build" && _rebuildAssets.Checked)
@@ -339,6 +362,7 @@ internal sealed class BuildForm : Form
             if (_command.Text == "build" && _clean.Checked)
                 start.ArgumentList.Add("--clean");
         }
+        _cancel_requested = false;
         _run_after_build = _command.Text == "build" && _runAfterBuild.Checked;
         _log.Clear();
         _progress.Value = 0;
@@ -354,9 +378,10 @@ internal sealed class BuildForm : Form
             var stdout = ReadOutputAsync(process.StandardOutput);
             var stderr = ReadOutputAsync(process.StandardError);
             await Task.WhenAll(stdout, stderr, process.WaitForExitAsync());
-            _status.Text = process.ExitCode == 0 ? "Completed" : $"Failed (exit {process.ExitCode})";
-            if (process.ExitCode == 0 && _run_after_build)
-                LaunchPlayer();
+            _status.Text = _cancel_requested ? $"Canceled (process terminated, exit {process.ExitCode})" :
+                process.ExitCode == 0 ? "Completed" : $"Failed (exit {process.ExitCode})";
+            if (!_cancel_requested && process.ExitCode == 0 && _run_after_build)
+                await LaunchPlayerAsync();
         }
         catch (Exception error)
         {
@@ -368,6 +393,7 @@ internal sealed class BuildForm : Form
             _process = null;
             _runButton.Enabled = true;
             _cancelButton.Enabled = false;
+            if (_close_after_cancel) { _close_after_cancel = false; Close(); }
         }
     }
 
@@ -446,8 +472,9 @@ internal sealed class BuildForm : Form
         }
     }
 
-    private void LaunchPlayer()
+    private async Task LaunchPlayerAsync()
     {
+        var prepared_run = "";
         var package_path = string.IsNullOrWhiteSpace(_published_package_path) ? _outputPath.Text : _published_package_path;
         var player = Path.Combine(package_path, "Player.exe");
         if (!File.Exists(player))
@@ -457,20 +484,47 @@ internal sealed class BuildForm : Form
         }
         try
         {
-            Process.Start(new ProcessStartInfo(player) { UseShellExecute = true, WorkingDirectory = package_path });
+            if (!_private_run.Checked)
+            {
+                Process.Start(new ProcessStartInfo(player) { UseShellExecute = true, WorkingDirectory = package_path });
+                return;
+            }
+            var saved = GetProjectDirectory(_projectPath.Text, "_saved_directory", "Saved");
+            using var cancellation = new CancellationTokenSource();
+            _run_copy_cancel = cancellation;
+            _status.Text = "Preparing private run copy...";
+            var run = await Task.Run(() => Ailu.ReleaseTools.RunCopies.Prepare(package_path, Path.Combine(saved, "BuildRuns"), cancellation.Token));
+            prepared_run = run;
+            cancellation.Token.ThrowIfCancellationRequested();
+            var run_player = Path.Combine(run, Path.GetFileName(player));
+            AppendLog($"Player run copy: {run_player}; cwd={run}; userDataRoot={Path.Combine(run, "UserData")}");
+            Process.Start(new ProcessStartInfo(run_player) { UseShellExecute = false, WorkingDirectory = run });
+            _status.Text = "Player launched from private copy";
+        }
+        catch (OperationCanceledException)
+        {
+            _cancel_requested = true;
+            _status.Text = "Private run copy canceled";
+            if (prepared_run.Length > 0) AppendLog($"Completed run copy retained without launching: {prepared_run}");
         }
         catch (Exception error)
         {
             AppendLog($"Could not launch Player: {error.Message}");
         }
+        finally { _run_copy_cancel = null; }
     }
 
     private void CancelProcess()
     {
+        if (_run_copy_cancel is not null) { _run_copy_cancel.Cancel(); _run_after_build = false; return; }
         try
         {
             if (_process is { HasExited: false })
+            {
+                _run_after_build = false;
                 _process.Kill(entireProcessTree: true);
+                _cancel_requested = true;
+            }
         }
         catch (InvalidOperationException)
         {
@@ -587,11 +641,11 @@ internal sealed class BuildForm : Form
     {
         var candidates = new[]
         {
-            @"F:\AiluEngine\artifacts\out\test\bin\x64\debug\AiluBuild.exe",
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "out", "test", "bin", "x64", "debug", "AiluBuild.exe")),
             Path.Combine(AppContext.BaseDirectory, "AiluBuild.exe"),
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".artifacts", "out", "test", "bin", "x64", "debug", "AiluBuild.exe")),
             Path.Combine(Environment.CurrentDirectory, ".artifacts", "out", "test", "bin", "x64", "debug", "AiluBuild.exe")
         };
-        return candidates.FirstOrDefault(File.Exists) ?? candidates[0];
+        return candidates.FirstOrDefault(File.Exists) ?? "";
     }
 }

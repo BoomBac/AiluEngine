@@ -79,3 +79,18 @@ HTML 无脚本/外链并编码输入；损坏 JSON、未知版本、负值、uns
 损坏 JSON、历史同名包被替换、verify 独立 ID、长文件名使 HTML 第二输出失败后的清理均覆盖。
 三 managed 项目 Debug 离线编译 0 warning/error；本阶段无 C++ 修改，Engine build N/A。原生 viewer 检查另见 progress。
 M1 原生 Report History：摘要/比较/损坏 JSON 三项 PASS；m1-desktop-01/native-result.json、summary-native.jpg，正常退出0。用户Esc暂停和后续明确恢复授权保留在progress，不视为失败被豁免。
+
+## M2 前端与运行隔离
+
+Editor Build Profiles 勾选 Use prebuilt Player 并选 wrapper build-debug 编出的 Player.exe，前端使用既有 `--no-build-player --player`。
+Build/Build&Run 入口明确选择 Build saved version 或 Cancel；仅消费磁盘已保存版本，不调用 SaveAll/Discard。
+全局 Save/Discard API 不在本任务公开契约内；既有磁盘快照语义完整保留。
+
+Private run copy 默认关闭；普通发布包启动行为保持。勾选后 filesystem copy 在后台，UI 线程只轮询/启动进程；
+副本仅使用现有 player.json.userDataRoot，完成后可保留日志/cache。未完成副本失败/取消时仅清理本次新建 GUID；清理失败明确 PARTIAL_RUN_COPY。
+WinForms 关闭等待本任务正在运行的子进程和输出 drain，取消不再触发 RunAfter。
+
+实际构建：wrapper `-action Build -targets @('Editor','Player')`，最终 UI 修正后 `-targets @('Editor')`；都仅 build-debug。
+Managed 离线构建命令复用 M1 BuildManaged.ps1；38 checks 结果 `m2-managed-02/test-result.json`。
+真实 native-03 的 saved snapshot/parity/build-run 证据见 progress；交互剩余项按用户决定 USER_SKIPPED，不再作为实现提交阻塞。
+回滚本阶段提交移除新增前端选项和 RunCopies；原核心/manifest/player/runtime service 无变更。

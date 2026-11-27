@@ -1,10 +1,17 @@
 #include "Widgets/BuildWindow.h"
 
 #include "EditorApp.h"
+#include "Common/EditorPopup.h"
+#include "Widgets/StyleThemeEditor.h"
+#include "UI/Style/UITheme.h"
+#include "UI/UIFramework.h"
+#include "UI/Widget.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/Input.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Project/ProjectManager.h"
 #include "Assets/WidgetAsset.h"
 #include "UI/Basic.h"
@@ -23,6 +30,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <fstream>
+#include <stdexcept>
 
 #pragma comment(lib, "Ole32.lib")
 #pragma comment(lib, "Shell32.lib")
@@ -32,6 +40,40 @@ namespace Ailu::Editor
     namespace
     {
         namespace fs = std::filesystem;
+
+        // The shared dialog's backdrop brush can resolve to black in a popup render target. Keep this dialog's
+        // native controls and state colors, using the active theme's solid surface instead of that backdrop.
+        void ApplyBuildDialogTheme(UI::UIElement *element)
+        {
+            auto solid = [](UI::UIControlVisual visual)
+            {
+                visual._background._type = UI::EUIBrushType::kColor;
+                return visual;
+            };
+            if (auto *button = element->As<UI::Button>())
+            {
+                const auto *style = g_editor_ui_theme.FindButtonStyle("Popup");
+                if (style != nullptr)
+                {
+                    auto &override = button->GetStyleOverride();
+                    override.SetNormal(solid(style->_normal));
+                    override.SetHovered(solid(style->_hovered));
+                    override.SetPressed(solid(style->_pressed));
+                    override.SetFocused(solid(style->_focused));
+                    override.SetDisabled(solid(style->_disabled));
+                }
+            }
+            else if (auto *border = element->As<UI::Border>())
+            {
+                if (const auto *style = g_editor_ui_theme.FindBorderStyle("Popup"))
+                    border->GetStyleOverride().SetBackground(solid(style->_visual)._background);
+            }
+            else if (auto *text = element->As<UI::Text>())
+                text->GetStyleOverride().SetContentColor(g_editor_ui_theme._colors._text_primary);
+            element->InvalidateStyle();
+            for (const auto &child: element->GetChildren())
+                ApplyBuildDialogTheme(child.get());
+        }
 
         bool IsRunning(EEditorTaskState state)
         {
@@ -192,6 +234,77 @@ namespace Ailu::Editor
             return (fs::path(project.BuildDirectory()) / L"Windows-x64" / ToWChar(profile_name)).wstring();
         }
 
+        fs::path PreparePlayerRunCopy(const fs::path &package_path, const fs::path &run_root, const std::atomic_bool &cancel)
+        {
+            const auto check_cancel = [&cancel]() { if (cancel.load()) throw std::runtime_error("Run copy canceled"); };
+            check_cancel();
+            const fs::path relative = fs::absolute(run_root).lexically_normal().lexically_relative(fs::absolute(package_path).lexically_normal());
+            if (!relative.empty() && *relative.begin() != L"..")
+                throw std::runtime_error("Run copy must be outside the published package");
+            for (auto parent : {fs::absolute(run_root), fs::absolute(package_path)})
+            {
+                while (!parent.empty())
+                {
+                    const DWORD attributes = ::GetFileAttributesW(parent.c_str());
+                    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u)
+                        throw std::runtime_error("Linked package/run root is unsupported");
+                    const auto next = parent.parent_path();
+                    if (next == parent) break;
+                    parent = next;
+                }
+            }
+            std::ifstream input(package_path / L"player.json", std::ios::binary);
+            rapidjson::Document config;
+            rapidjson::IStreamWrapper stream(input);
+            config.ParseStream(stream);
+            if (!config.IsObject() || !config.HasMember("version") || !config["version"].IsInt() || config["version"].GetInt() != 1)
+                throw std::runtime_error("Invalid Player launch config");
+            const fs::path run_path = run_root / ToWChar(Guid::Generate().ToString());
+            fs::create_directories(run_path);
+            try
+            {
+                for (const auto &entry : fs::recursive_directory_iterator(package_path))
+                {
+                    check_cancel();
+                    if ((::GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) != 0u)
+                        throw std::runtime_error("Linked package entry is unsupported");
+                    const fs::path destination = run_path / entry.path().lexically_relative(package_path);
+                    if (entry.is_directory()) fs::create_directories(destination);
+                    else fs::copy_file(entry.path(), destination);
+                }
+                check_cancel();
+                const String user_data_root = ToChar((run_path / L"UserData").wstring());
+                rapidjson::Value value;
+                value.SetString(user_data_root.data(), static_cast<rapidjson::SizeType>(user_data_root.size()), config.GetAllocator());
+                if (config.HasMember("userDataRoot")) config["userDataRoot"].Swap(value);
+                else config.AddMember("userDataRoot", value, config.GetAllocator());
+                rapidjson::StringBuffer buffer;
+                rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
+                config.Accept(writer);
+                const fs::path temporary = run_path / L"player.json.run.tmp";
+                std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+                output.write(buffer.GetString(), static_cast<std::streamsize>(buffer.GetSize()));
+                output.close();
+                if (!output || !::MoveFileExW(temporary.c_str(), (run_path / L"player.json").c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                    throw std::runtime_error("Could not write private Player launch config");
+                check_cancel();
+                return run_path;
+            }
+            catch (const std::exception &error)
+            {
+                std::error_code cleanup_error;
+                const fs::path cleanup_path = fs::weakly_canonical(run_path, cleanup_error);
+                const fs::path cleanup_root = fs::weakly_canonical(run_root, cleanup_error);
+                if (!cleanup_error && cleanup_path.parent_path() == cleanup_root)
+                    fs::remove_all(cleanup_path, cleanup_error); // Only this operation's fresh GUID child, verified against the explicit run root.
+                else
+                    throw std::runtime_error("PARTIAL_RUN_COPY: " + ToChar(run_path.wstring()) + "; unsafe cleanup target");
+                if (cleanup_error)
+                    throw std::runtime_error("PARTIAL_RUN_COPY: " + ToChar(run_path.wstring()) + "; " + error.what());
+                throw;
+            }
+        }
+
         String TruncateForBuildWindow(const String &text, size_t max_characters)
         {
             if (text.size() <= max_characters)
@@ -202,7 +315,7 @@ namespace Ailu::Editor
         }
     }
 
-    BuildWindow::BuildWindow() : DockWindow("Build Profiles", {720.0f, 420.0f})
+    BuildWindow::BuildWindow() : DockWindow("Build Profiles", {720.0f, 510.0f})
     {
         BuildUI();
         RefreshProfiles();
@@ -211,12 +324,20 @@ namespace Ailu::Editor
     BuildWindow::~BuildWindow()
     {
         _lifetime.reset();
+        if (_run_copy_cancel) _run_copy_cancel->store(true);
     }
 
     void BuildWindow::Update(f32 dt)
     {
         DockWindow::Update(dt);
         PollTask();
+        PollRunCopy();
+        if (_output_input != nullptr && _output_path_view != nullptr)
+            _output_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                .Size({std::max(_output_path_view->GetViewportSize().x, _output_input->TextRectSize().x + 8.0f), 24.0f});
+        if (_player_input != nullptr && _player_path_view != nullptr)
+            _player_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
+                .Size({std::max(_player_path_view->GetViewportSize().x, _player_input->TextRectSize().x + 8.0f), 24.0f});
     }
 
     void BuildWindow::BuildUI()
@@ -300,10 +421,13 @@ namespace Ailu::Editor
             .Size({0.0f, 30.0f});
         output_row->AddChild<UI::Text>("Output")->GetSlotAs<UI::LinearSlot>()
             .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({80.0f, 0.0f});
-        _output_input = output_row->AddChild<UI::InputBlock>();
-        _output_input->SetCommitLogEnabled(false);
-        _output_input->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
+        output_row->GetSlot()->Size({0.0f, 36.0f});
+        _output_path_view = output_row->AddChild<UI::ScrollView>();
+        _output_path_view->GetStyleOverride().SetContentPadding(UI::Padding(0.0f));
+        _output_path_view->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin(UI::Padding(0.0f, 0.0f, 4.0f, 0.0f));
+        _output_input = _output_path_view->AddChild<UI::InputBlock>();
+        _output_input->SetCommitLogEnabled(false);
         _output_input->_on_content_changed += [this](const String &) { _output_path_explicit = true; };
         AddButton(output_row, "Browse...", _browse_output_button, 90.0f);
         _browse_output_button->OnMouseClick() += [this](UI::UIEvent &event)
@@ -311,6 +435,34 @@ namespace Ailu::Editor
             BrowseOutputDirectory();
             event._is_handled = true;
         };
+
+        _prebuilt_player_checkbox = EditorPopup::AddCheckBoxRow(root, "Use prebuilt Player", false);
+        auto *player_row = root->AddChild<UI::HorizontalBox>();
+        player_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 30.0f});
+        player_row->AddChild<UI::Text>("Player")->GetSlotAs<UI::LinearSlot>()
+            .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({80.0f, 0.0f});
+        player_row->GetSlot()->Size({0.0f, 36.0f});
+        _player_path_view = player_row->AddChild<UI::ScrollView>();
+        _player_path_view->GetStyleOverride().SetContentPadding(UI::Padding(0.0f));
+        _player_path_view->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
+            .Margin(UI::Padding(0.0f, 0.0f, 4.0f, 0.0f));
+        _player_input = _player_path_view->AddChild<UI::InputBlock>();
+        _player_input->SetCommitLogEnabled(false);
+        _player_input->SetInteractiveEnabled(false);
+        AddButton(player_row, "Browse...", _browse_player_button, 90.0f);
+        _browse_player_button->SetInteractiveEnabled(false);
+        _prebuilt_player_checkbox->_on_click += [this](bool checked)
+        {
+            _player_input->SetInteractiveEnabled(checked);
+            _browse_player_button->SetInteractiveEnabled(checked);
+        };
+        _browse_player_button->OnMouseClick() += [this](UI::UIEvent &event)
+        {
+            BrowsePlayerExecutable();
+            event._is_handled = true;
+        };
+
+        _private_run_checkbox = EditorPopup::AddCheckBoxRow(root, "Private run copy (Build && Run)", false);
 
         _target_text = root->AddChild<UI::Text>("Target: Windows x64 | Configuration: from profile");
         _target_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
@@ -326,8 +478,8 @@ namespace Ailu::Editor
         AddButton(button_row, "Build && Run", _build_run_button, 104.0f);
         AddButton(button_row, "Cancel", _cancel_button, 82.0f);
         AddButton(button_row, "Open Folder", _open_folder_button, 104.0f);
-        _build_button->OnMouseClick() += [this](UI::UIEvent &event) { StartBuild(false); event._is_handled = true; };
-        _build_run_button->OnMouseClick() += [this](UI::UIEvent &event) { StartBuild(true); event._is_handled = true; };
+        _build_button->OnMouseClick() += [this](UI::UIEvent &event) { ConfirmSavedBuild(false); event._is_handled = true; };
+        _build_run_button->OnMouseClick() += [this](UI::UIEvent &event) { ConfirmSavedBuild(true); event._is_handled = true; };
         _cancel_button->OnMouseClick() += [this](UI::UIEvent &event) { CancelBuild(); event._is_handled = true; };
         _open_folder_button->OnMouseClick() += [this](UI::UIEvent &event)
         {
@@ -515,8 +667,67 @@ namespace Ailu::Editor
         ::CoTaskMemFree(selected_path);
     }
 
+    void BuildWindow::BrowsePlayerExecutable()
+    {
+        Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+        if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+        {
+            SetStatus("Failed to create Player picker");
+            return;
+        }
+        const COMDLG_FILTERSPEC filters[] = {{L"Player executable", L"*.exe"}};
+        dialog->SetFileTypes(1u, filters);
+        dialog->SetTitle(L"Select prebuilt x64 Player.exe");
+        DWORD options = 0u;
+        if (FAILED(dialog->GetOptions(&options)) || FAILED(dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)))
+        {
+            SetStatus("Failed to configure Player picker");
+            return;
+        }
+        const HWND owner_window = static_cast<HWND>(Application::Get().GetWindow().GetNativeWindowPtr());
+        const HRESULT result = dialog->Show(owner_window);
+        if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+            return;
+        Microsoft::WRL::ComPtr<IShellItem> selected_item;
+        PWSTR selected_path = nullptr;
+        if (FAILED(result) || FAILED(dialog->GetResult(&selected_item)) ||
+            FAILED(selected_item->GetDisplayName(SIGDN_FILESYSPATH, &selected_path)))
+        {
+            SetStatus("Failed to select Player executable");
+            return;
+        }
+        _player_input->SetContent(ToChar(WString(selected_path)));
+        ::CoTaskMemFree(selected_path);
+    }
+
+    void BuildWindow::ConfirmSavedBuild(bool run_after_build)
+    {
+        const std::weak_ptr<int> lifetime = _lifetime;
+        const Vector2f popup_pos = Input::GetMousePos(Application::Get().GetWindowPtr());
+        EditorPopup::ShowDialogAt(popup_pos, "BuildSavedSnapshot", "Build saved version", {440.0f, 148.0f},
+            [](UI::VerticalBox *content, UI::Text *)
+            {
+                content->AddChild<UI::Text>("Build reads saved files from disk.");
+                content->AddChild<UI::Text>("Unsaved scene and asset changes are excluded.");
+                content->AddChild<UI::Text>("No files will be saved or discarded automatically.");
+            },
+            {{"Build saved version", [this, lifetime, run_after_build]() -> std::optional<String>
+                {
+                    if (!lifetime.expired())
+                        StartBuild(run_after_build);
+                    return {};
+                }},
+             {"Cancel", []() -> std::optional<String> { return {}; }}},
+            []()
+            {
+                if (auto *popup = UI::UIManager::Get()->GetPopupWidget())
+                    ApplyBuildDialogTheme(popup->Root());
+            });
+    }
+
     void BuildWindow::StartBuild(bool run_after_build)
     {
+        if (_run_copy_future.valid()) { SetStatus("A private run copy is still being prepared"); return; }
         auto *editor = EditorApp::GetEditor();
         auto *task_service = editor == nullptr ? nullptr : editor->GetTaskService();
         if (task_service == nullptr)
@@ -558,6 +769,16 @@ namespace Ailu::Editor
             request._arguments.push_back(L"--output");
             request._arguments.push_back(ToWChar(_output_input->GetContent()));
         }
+        if (_prebuilt_player_checkbox != nullptr && _prebuilt_player_checkbox->IsChecked())
+        {
+            const String player = _player_input == nullptr ? String{} : _player_input->GetContent();
+            if (player.empty() || !fs::is_regular_file(fs::path(ToWChar(player))))
+            {
+                SetStatus("Select an existing prebuilt x64 Player.exe");
+                return;
+            }
+            request._arguments.insert(request._arguments.end(), {L"--no-build-player", L"--player", ToWChar(player)});
+        }
         String error;
         _build_task_id = task_service->StartTask(request, error);
         if (_build_task_id == 0u)
@@ -574,13 +795,14 @@ namespace Ailu::Editor
         _run_after_build = run_after_build;
         _task_finalized = false;
         _progress = EditorApp::GetEditor()->GetProgressService().BeginTask(request._label, 0u, true);
-        LOG_INFO("AiluBuild started: profile={} output={}", profile_name,
+        LOG_INFO("AiluBuild started: snapshot=saved-files-on-disk profile={} output={}", profile_name,
                  _output_input == nullptr ? String{} : _output_input->GetContent());
         SetStatus("Build started");
     }
 
     void BuildWindow::CancelBuild()
     {
+        if (_run_copy_future.valid() && _run_copy_cancel) { _run_copy_cancel->store(true); SetStatus("Run copy cancel requested"); return; }
         auto *task_service = EditorApp::GetEditor()->GetTaskService();
         if (task_service == nullptr || _build_task_id == 0u)
             return;
@@ -757,10 +979,55 @@ namespace Ailu::Editor
             SetStatus("Build succeeded");
             return;
         }
+        if (_private_run_checkbox != nullptr && _private_run_checkbox->IsChecked())
+        {
+            const fs::path package(_package_path);
+            const fs::path run_root = fs::path(ProjectManager::Get().CurrentProject().SavedDirectory()) / L"BuildRuns";
+            _run_copy_cancel = MakeRef<std::atomic_bool>(false);
+            const auto cancel = _run_copy_cancel;
+            _run_copy_player_name = fs::path(_published_player_path).filename().wstring();
+            _run_copy_future = Core::ThreadPool::Get().Enqueue("Prepare Player run copy", [package, run_root, cancel]()
+            {
+                return PreparePlayerRunCopy(package, run_root, *cancel).wstring();
+            });
+            SetStatus("Preparing private Player run copy");
+            return;
+        }
+        LaunchPlayerAt(_published_player_path, _package_path);
+    }
+
+    void BuildWindow::PollRunCopy()
+    {
+        if (!_run_copy_future.valid() || _run_copy_future.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        try
+        {
+            const fs::path run(_run_copy_future.get());
+            if (_run_copy_cancel && _run_copy_cancel->load())
+            {
+                LOG_INFO(L"Completed run copy retained without launching after cancellation: {}", run.wstring());
+                SetStatus("Private Player run canceled");
+                _run_copy_cancel.reset();
+                return;
+            }
+            const WString executable = (run / _run_copy_player_name).wstring();
+            LOG_INFO(L"Player run copy: executable={} cwd={} userDataRoot={}", executable, run.wstring(), (run / L"UserData").wstring());
+            LaunchPlayerAt(executable, run.wstring());
+        }
+        catch (const std::exception &error)
+        {
+            LOG_ERROR("Private Player run copy did not launch: {}", error.what());
+            SetStatus(_run_copy_cancel && _run_copy_cancel->load() ? "Private Player run canceled" : "Private Player run copy failed");
+        }
+        _run_copy_cancel.reset();
+    }
+
+    void BuildWindow::LaunchPlayerAt(const WString &executable, const WString &working_directory)
+    {
         EditorTaskRequest request;
         request._mode = EEditorTaskLaunchMode::kDirect;
-        request._executable = _published_player_path;
-        request._working_directory = _package_path;
+        request._executable = executable;
+        request._working_directory = working_directory;
         request._label = "Build Player Run";
         String start_error;
         const u64 run_task_id = EditorApp::GetEditor()->GetTaskService()->StartTask(request, start_error);

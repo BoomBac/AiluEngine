@@ -4,4 +4,5 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup><Compile Include="ReportTests.cs"/><Compile Include="../../Tools/ReleaseTools/BuildReports.cs" Link="BuildReports.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../Tools/ReleaseTools/RunCopies.cs" Link="RunCopies.cs" /></ItemGroup>
 </Project>
