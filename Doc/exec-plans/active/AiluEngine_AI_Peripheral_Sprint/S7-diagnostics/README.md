@@ -37,11 +37,11 @@ S7 拥有已采集性能、帧 capture、GPU resource/PSO 运行时观测的离�
 
 ## Baseline
 
-仓库参考 SHA [`61d8083`](https://github.com/BoomBac/AiluEngine/commit/61d80838f855df2d6ed6da53bbc3cde12963ea79)，仅为编制文档时读取的版本，不代表已经本地构建/验收。
+编制文档参考 SHA [`61d8083`](https://github.com/BoomBac/AiluEngine/commit/61d80838f855df2d6ed6da53bbc3cde12963ea79)，仅为编制文档时读取的版本，不代表已经本地构建/验收。
 
 已有 Test/Benchmark 系列与测量契约、Tools/DiagSessionProfiler、FrameCaptureTypes/Writer、FrameDebuggerWindow、RenderGraphTextureWindow、ImageCapture encoders。FrameCapture 已区分 executed/recorded/skipped 等事件状态；Benchmark 有独立 GPU timing/geometry oracle。
 
-M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline 差异；不要覆盖维护者并行工作。
+本次执行冻结源码为 `b1fc386c34d97d5f3a5db327aa6b3ac4a8182526`；实际 worktree/测量 provenance、原失败和各 Gate 见 progress.md。不得用 dashboard checkout 代替被测版本。
 
 ## Target Outcome
 
@@ -62,17 +62,17 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Milestones / Milestone Overview
 
-| Milestone | Scope | 初始状态 |
+| Milestone | Scope | 独立 Gate |
 |---|---|---|
-| M0 | [数据契约与离线 Adapter](m0-adapters.md) | NOT_STARTED |
-| M1 | [Performance Dashboard 与 CPU Profile Analyzer](m1-benchmark.md) | NOT_STARTED |
-| M2 | [Frame Capture / RenderGraph Viewer](m2-capture.md) | NOT_STARTED |
-| M3 | [PSO、显存与历史浏览](m3-diagnostics.md) | NOT_STARTED |
-| M4 | [独立 UI、报告与集成](m4-delivery.md) | NOT_STARTED |
+| M0 | [数据契约与离线 Adapter](m0-adapters.md) | PASS |
+| M1 | [Performance Dashboard 与 CPU Profile Analyzer](m1-benchmark.md) | PASS |
+| M2 | [Frame Capture / RenderGraph Viewer](m2-capture.md) | PASS |
+| M3 | [PSO、显存与历史浏览](m3-diagnostics.md) | PASS |
+| M4 | [独立 UI、报告与集成](m4-delivery.md) | PASS |
 
 ## Current Milestone / Progress / Decision Log / Surprises & Discoveries
 
-唯一进度入口：[progress.md](progress.md)。初始 M0，所有阶段尚未执行。
+唯一进度入口：[progress.md](progress.md)。M0–M4 独立交付全部 PASS；38 项完整 CPU 回归、真实 RHI 三轮、双主题浏览器截图与可读性通过。共享/Editor 集成仍单独记录。
 
 ## Validation
 
@@ -84,7 +84,7 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Outcomes
 
-尚未执行。结束时填写可用功能、未完成项、测试范围、回滚说明和维护者指南。
+已实现 Tools/DiagnosticsDashboard 独立 Python CLI/HTML、immutable capture consumer 和 CPU native fixture。实际验收见 delivery-report.md；API/ownership/lifecycle/threading/data flow/失败/移除见 maintainer-guide.md；共享/缺口见 integration-request.md 与 feature-requests.md。
 
 ## Resume Protocol
 
