@@ -94,3 +94,26 @@ WinForms 关闭等待本任务正在运行的子进程和输出 drain，取消�
 Managed 离线构建命令复用 M1 BuildManaged.ps1；38 checks 结果 `m2-managed-02/test-result.json`。
 真实 native-03 的 saved snapshot/parity/build-run 证据见 progress；交互剩余项按用户决定 USER_SKIPPED，不再作为实现提交阻塞。
 回滚本阶段提交移除新增前端选项和 RunCopies；原核心/manifest/player/runtime service 无变更。
+
+## M3 发布检查与非交互运行
+
+```text
+ReleaseTools verify <published-package> <AiluBuild.exe> <fresh-result.json>
+ReleaseTools prepare-run <published-package> <explicit-run-root> <fresh-run.json>
+```
+
+verify 输出 JSON/HTML、`.producer.json`、stdout/stderr；0=外围静态及原CLI hash通过，4=原CLI拒绝，2=输入/预检错误。
+任何已有输出均拒绝；输入包只读；子进程仅 AiluBuild verify，120秒失败终止自身进程树。报告不把静态PASS当作干净机器/视觉PASS。
+prepare-run 显式创建GUID副本并返回exe/cwd/userDataRoot，未启动Player。副本失败清理继承M2边界。
+
+```powershell
+& $tool -action Invoke -suite_root $suite -task s6 -resource Cpu -command_path "$wt/Test/ReleaseTools/InvokeReleaseValidation.ps1" `
+    -command_args @('-tool_dll',"$suite/artifacts/s6/release-tool/ReleaseTools.dll",'-build_tool',"$suite/artifacts/s6/out/test/bin/x64/debug/AiluBuild.exe",
+    '-package',$pkg,'-evidence_root',"$ev/m3-static-03")
+& $tool -action Invoke -suite_root $suite -task s6 -resource Gpu -command_path "$wt/Test/ReleaseTools/InvokeMovedPlayer.ps1" `
+    -command_args @('-tool_dll',"$suite/artifacts/s6/release-tool/ReleaseTools.dll",'-package',$pkg,'-evidence_root',"$ev/m3-runtime-01")
+```
+
+每次使用fresh证据目录。Gpu runner使用原Player官方e2e-capture自动退出，没有CUA；若自然前台握手不可得，失败记录保留，不能伪造foreground。
+600秒上限只终止本runner持有的子进程树；exact exe/cwd/args/PID/exit/环境及源文件不变oracle保存于runtime-result.json。
+需Windows x64/DX12 GPU与驱动；Debug包实际导入开发CRT/OpenMP，不作为普通用户Release安装包认证。

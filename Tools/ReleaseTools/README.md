@@ -30,7 +30,7 @@ History is content-addressed by the complete summary (SHA256 filename). Differen
 Writes use a fresh temporary file plus a non-overwriting move; failed writes clean up only their own temporary file. JSON/HTML pairs preflight conflicts; if HTML fails after JSON is written, only that newly created JSON is rolled back. A cleanup failure reports `PARTIAL_OUTPUT` with the remaining JSON path. No automatic retention/deletion.
 
 Malformed JSON, unknown versions, negative numeric counts, missing payloads, unsafe Manifest paths and reparse package entries fail explicitly.
-This tool measures bytes; use **AiluBuild verify** for authoritative Manifest integrity/hash validation. It does not duplicate the engine's verifier or S4 asset health scanner.
+Report summaries measure bytes. The `verify` command delegates authoritative Manifest integrity/hash validation to **AiluBuild verify**; it does not duplicate the engine verifier or S4 asset health scanner.
 
 ## Build and tests
 
@@ -38,3 +38,12 @@ Use `Test/ReleaseTools/BuildManaged.ps1` through the coordinator `Invoke -resour
 No shared CMake change is required. The project links `BuildReports.cs` into the UI and standalone tests; the implementation has one owner.
 `ReleaseToolsTests.dll <fresh-evidence-root> <real-producer-report> <real-package>` runs strict fixtures plus an independent scan of the actual CPU smoke package.
 All test state belongs under `F:/AiluEngine/TestArtifacts/`; no synthetic Player file is executed.
+## Portable package verification
+
+`ReleaseTools verify <package> <AiluBuild.exe> <fresh-output.json>` checks safe Manifest/config paths, development source exclusion, declared file presence/size,
+x64 root PE import dependencies, then invokes the original CLI hash verifier. JSON/HTML separates static, authoritative hash, runtime and visual evidence.
+Output names (including logs) must be fresh. External Windows/CRT/Debug OpenMP imports are listed; this does not prove a clean OS has them installed.
+The producer stage-plan contains absolute source paths; it is diagnostic metadata and should be excluded from distribution.
+
+`ReleaseTools prepare-run <package> <run-root> <fresh-run.json>` explicitly prepares a private run copy without starting it.
+The original published bytes stay unchanged; only the copy gets player.json.userDataRoot. See the task maintainer guide for the bounded official Player runner.

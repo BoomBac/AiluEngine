@@ -20,7 +20,7 @@
 
 ## Current Milestone
 
-M3 — M5 可移动包与干净环境验证 · IN_PROGRESS
+M4 — 安装、归档与 Crash Reporter · IN_PROGRESS
 
 ## Milestones / Progress
 
@@ -28,8 +28,8 @@ M3 — M5 可移动包与干净环境验证 · IN_PROGRESS
 |---|---|---|---|
 | M0 | PASS | `7a6b0433` | `s6/m0-cpu-02/baseline-result.json`；`s6/m0-desktop-01` |
 | M1 | PASS | `f325f829` | `m1-tests-05` 29 CPU checks；`m1-cli-03` 7 executions；`m1-desktop-01` 原生三项 PASS |
-| M2 | PASS（用户调整为实现 Gate） | 本阶段提交 | 38 CPU checks；Editor Debug PASS；native-03 Build/dirty/parity；其余交互 USER_SKIPPED |
-| M3 | NOT_STARTED | — | — |
+| M2 | PASS（用户调整为实现 Gate） | `8d2485f7` | 38 CPU checks；Editor Debug PASS；native-03 Build/dirty/parity；其余交互 USER_SKIPPED |
+| M3 | PASS（静态/本机运行；视觉跳过） | 本阶段提交 | m3-static-03 12执行；m3-runtime-01 官方自动退出0 |
 | M4 | NOT_STARTED | — | — |
 
 ## Decision Log
@@ -64,7 +64,7 @@ M3 — M5 可移动包与干净环境验证 · IN_PROGRESS
 
 ## Next Step
 
-M2 按用户调整后的实现 Gate 通过，进入 M3；仅做非交互发布验证与官方可自动退出的 Player smoke。
+M3 完成，进入 M4；实现 owner-marked 安装/升级/卸载、portable zip、项目导出清单和离线脱敏 crash bundle。
 
 ## Outcomes
 
@@ -122,3 +122,16 @@ M0 交付 CPU baseline runner、持 Desktop 锁的 WinForms launcher、当前契
 - 已观察 Light 弹窗 backdrop 黑底/深文字，在 BuildWindow 本地将 Popup 语义视觉转为实色背景，文本使用当前主题 text_primary，保留按钮 hover/pressed/focused/disabled；不改共享 helper。修后 build-debug Editor PASS，修后视觉 USER_SKIPPED。
 - Managed `m2-managed-02` 38 checks PASS；复制取消、只清理自有 GUID、修正后重试、已发布源包逐文件哈希不变均覆盖。最终 C++ Debug 编译/链接 PASS，generated diff为空。
 - 运行日志保留核心缺失 terrain texture 诊断、一次 shader not ready 与 Type.cpp 反射静态分配 leak 记录；本任务不消除或关闭这些核心问题。不能据本次启动声称完整生产 release/M5通过，M3将分层报告。
+
+### M3 最终 Gate（2026-11-27）
+
+- `PackageChecks.cs` 为独立只读预检：Manifest v1/windows_x64、Player config 相对目录/启动资产、声明文件大小、reparse/遍历、开发源码排除、根 PE x64 导入与缺包依赖。核心 hash/完整 Manifest 由原 `AiluBuild verify` 执行，不复制生产 verifier。
+- 包根统一 TrimEndingDirectorySeparator、ordinal-ignore-case。原包与尾分隔符的6个根 PE及imports一致；输出 JSON/HTML/producer/stdout/stderr 预检避免已有日志被覆盖或启动子进程。
+- `m3-static-01` FAIL：真实导入 dbghelp/VCOMP140D 最初未分类；修正 Windows系统/明确外部 Debug OpenMP 分类，未把丢失dxcompiler改成可忽略。`m3-static-02`10执行PASS；最终`m3-static-03`12执行PASS，包括stdout/stderr冲突无副作用拒绝。
+- 矩阵：正常、尾分隔符、Unicode/空格移动、同尺寸坏hash(原CLI exit4)、缺payload、缺support、遍历、源码夹带、缺runtime DLL均按预期；纠正后重跑0。JSON/HTML保留实际producer report、命令、exit与依赖清单。
+- `m3-runtime-01` 经统一 Gpu wrapper，移动包再复制私有GUID；仅副本EngineConfig关闭多线程/graphics_job以满足原官方 `--e2e-capture 1 2 <frames.csv>` 契约，副本userDataRoot隔离。PATH仅Windows/System32及Windows，无SDK回退，未注入原生输入。
+- 实际PID36664，11.08秒自然完成，3行frames、scene loaded、runtime shutdown、进程exit0、源包全部文件哈希未变；wrapper0。官方模式生成capture，视觉未分析，明确USER_SKIPPED。
+- 只证明本机已安装系统/CRT与当前GPU环境。PE报告明确MSVCP/VCRUNTIME Debug、VCOMP140D、ucrtbased等外部依赖；不宣称可分发Release或全新未装CRT机器通过。Driver/SDK/核心Render错误不由此工具隐式修正。
+- 原producer stage-plan.json包含本机source绝对路径，仅报告隐私提示；M4分发默认排除该非runtime文件。Data内HLSL与Inc头文件为声明的runtime support，不被误判开发源码。
+- 原Player日志中的terrain缺项、反射静态分配leak仍保留；本次scene/有界帧/自然退出通过，不等于关闭核心原M4/M5或LT-001。
+- 三managed项目离线Debug编译0warning/error；M3无C++修改，无需重复Engine编译。首次FileInfo条件表达式CS0173编译失败已修为显式FileSystemInfo类型，最终真实编译通过。
