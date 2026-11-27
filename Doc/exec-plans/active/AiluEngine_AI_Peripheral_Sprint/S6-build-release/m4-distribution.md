@@ -54,3 +54,11 @@ M3 已 PASS，证据已写入 progress.md。
 ## Resume Protocol
 
 读取本文件、任务 README、progress 和全局协议；从最近一个未通过检查恢复，不重复已验收工作。
+
+## Final Implementation / Evidence
+
+- 独立ReleaseTools命令与owner生命周期：Distribution.cs；权威验证复用PackageChecks/AiluBuild verify。
+- 安装/卸载共用Local路径Mutex；fresh stage与SHA256 owner清单；冲突保留用户修改，未修改管理文件可卸载；previous树显式留存。
+- zip、项目清单、offline crash输入/脱敏边界详见maintainer-guide。默认不包含原dump，显式opt-in不声称已清洗二进制。
+- 最终m4-distribution-04：35项真实执行/独立oracle PASS；序列化回归38项+7CLI PASS，delivery两ZIP与staged help0。
+- 历史m4-distribution-01失败保留；交互USER_SKIPPED。以progress与delivery-report为最终状态；本阶段提交不改变原核心执行计划。

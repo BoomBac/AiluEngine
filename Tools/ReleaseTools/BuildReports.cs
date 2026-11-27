@@ -183,7 +183,7 @@ public static class BuildReports
         return "<!doctype html><html lang=\"zh\"><meta charset=\"utf-8\"><title>AiluBuild Report</title>" +
             "<style>body{font:14px system-ui;max-width:1200px;margin:32px auto;padding:0 20px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>" +
             "<h1>AiluBuild Report</h1><p>null = unavailable; logical asset bytes and physical package bytes are separate.</p><pre>" +
-            WebUtility.HtmlEncode(value.ToJsonString(new JsonSerializerOptions { WriteIndented = true })) + "</pre></html>";
+            WebUtility.HtmlEncode(value.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true })) + "</pre></html>";
     }
     public static void WriteNew(string path, string contents)
     {
@@ -201,7 +201,7 @@ public static class BuildReports
     public static void WritePair(string output, JsonObject value)
     {
         if (Path.Exists(output) || Path.Exists(output + ".html")) throw new IOException("Output exists; choose a fresh path");
-        WriteNew(output, value.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        WriteNew(output, value.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true }));
         try { WriteNew(output + ".html", Html(value)); }
         catch (Exception error)
         {
@@ -220,7 +220,7 @@ public static class BuildReports
         var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(summary.ToJsonString()))).ToLowerInvariant();
         Directory.CreateDirectory(history_root);
         var path = Path.Combine(history_root, identity + ".json");
-        var contents = summary.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var contents = summary.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true });
         try { WriteNew(path, contents); }
         catch (IOException) when (File.Exists(path)) {
             if (File.ReadAllText(path) != contents) throw new InvalidDataException("History identity conflict");

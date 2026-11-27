@@ -85,7 +85,8 @@ M0 必须以实际 checkout SHA 和当前实现重新核实，并记录 baseline
 
 ## Outcomes
 
-尚未执行。结束时填写可用功能、未完成项、测试范围、回滚说明和维护者指南。
+M0–M4 已按用户调整后的实现 Gate 完成。交付：[delivery-report.md](delivery-report.md)，重跑/运维：[maintainer-guide.md](maintainer-guide.md)。
+未完成的原生交互/视觉项保留 USER_SKIPPED；不关闭核心原M4/M5或LT-001。
 
 ## Resume Protocol
 

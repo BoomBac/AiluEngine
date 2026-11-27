@@ -117,3 +117,52 @@ prepare-run 显式创建GUID副本并返回exe/cwd/userDataRoot，未启动Playe
 每次使用fresh证据目录。Gpu runner使用原Player官方e2e-capture自动退出，没有CUA；若自然前台握手不可得，失败记录保留，不能伪造foreground。
 600秒上限只终止本runner持有的子进程树；exact exe/cwd/args/PID/exit/环境及源文件不变oracle保存于runtime-result.json。
 需Windows x64/DX12 GPU与驱动；Debug包实际导入开发CRT/OpenMP，不作为普通用户Release安装包认证。
+
+## M4 安装、归档与离线诊断
+
+```text
+ReleaseTools archive <package> <AiluBuild.exe> <fresh-portable.zip>
+ReleaseTools install <package> <AiluBuild.exe> <target-directory> <fresh-receipt.json>
+ReleaseTools uninstall <owner-marked-directory> <fresh-receipt.json>
+ReleaseTools project-export <project.ailuproject> <fresh-inventory.json>
+ReleaseTools crash-bundle <explicit-request.json> <fresh-bundle.zip>
+```
+
+archive/install先写相邻`.verification.json`及原CLI日志；已存在任一验证输出时选新输出路径重试。0=完成，2=输入/外围失败，原权威验证结果在验证报告中。
+结果与HTML写入失败若动作已完成，明确PARTIAL_OPERATION；先检查实际target/receipt位置，不把错误码当成“没有发生变更”。
+所有目标/输出需与source分树；不接受reparse或文件系统根。安装目录必须全新或带有效`.ailu-install-owner.json`。
+先关闭使用安装目录的应用；工具不停止外部进程。同目标跨进程install/uninstall返回INSTALL_BUSY时稍后重试。
+升级先staging，核对旧树未变化，再原子目录切换；成功的`<target>.previous-GUID`保留完整旧树。回滚需维护者在关闭应用后显式处理旧/新目录；
+可用uninstall清理owner备份内未修改的管理文件，用户文件仍保留。工具不自动清理旧备份或用户数据。
+用户修改与incoming文件冲突时升级失败保留原件；先自行备份/协调修改再重试。卸载只删原SHA256仍匹配的文件；未列出/修改过文件全部保留。
+PARTIAL_UNINSTALL且owner仍在时，排除IO错误后使用新receipt重试；已删除项会被跳过。PARTIAL_INSTALL含stage/previous路径，保留现场后处理，不递归删除未知目录。
+
+portable zip内`.ailu-release-inventory.json`逐文件SHA256/bytes，默认排除stage-plan与本地日志；保留声明的HLSL/头文件。
+project-export只输出descriptor+Assets+Config的清单，不复制Library/Intermediate/Saved/Build/.ailu；输出必须在项目外。
+
+crash request示例（仅显式列出的本地输入；路径由调用者选择）：
+
+```json
+{
+  "schema": 1,
+  "files": [{"path": "F:/task/logs/engine.log"}, {"path": "F:/task/crash.dmp"}],
+  "redact_roots": ["F:/task/private-project"],
+  "environment": {"engine_version": "version", "build_id": "build", "os_version": "Windows", "gpu_name": "adapter", "driver_version": "driver"},
+  "include_unredacted_dumps": false
+}
+```
+
+只读取log/txt/json/dmp，最多64文件、文本每份32MiB、dump每份128MiB、总输入256MiB。环境仅五个显式版本字段，不自动枚举用户系统。
+文本处理用户目录、指定roots（含转义路径）、常见secret赋值与邮件；这是best effort，任何bundle分享前必须自行检查。
+原始dump包含任意进程内存，无法可靠脱敏，默认只列省略原因；true显式选择后归入unredacted-dumps并明确标记。工具永不上传、发消息或安装handler。
+
+```powershell
+& $tool -action Invoke -suite_root $suite -task s6 -resource Cpu -command_path "$wt/Test/ReleaseTools/InvokeDistributionValidation.ps1" `
+    -command_args @('-tool_dll',"$suite/artifacts/s6/release-tool/ReleaseTools.dll",'-build_tool',"$suite/artifacts/s6/out/test/bin/x64/debug/AiluBuild.exe",
+    '-package',$pkg,'-evidence_root',"$ev/m4-distribution-04")
+& $tool -action Invoke -suite_root $suite -task s6 -resource Cpu -command_path "$wt/Test/ReleaseTools/PrepareDelivery.ps1" `
+    -command_args @('-binary_root',"$suite/artifacts/s6",'-evidence_root',"$ev/delivery")
+```
+
+重跑均换fresh目录；本次已存在目录是证据。工具ZIP要求.NET8（UI需WindowsDesktop runtime）；不包含系统/全局runtime安装。
+ReleaseTools/AiluBuildUI为独立工具，删除本阶段文件/回滚M4提交不会修改Player加载器或发布Manifest。

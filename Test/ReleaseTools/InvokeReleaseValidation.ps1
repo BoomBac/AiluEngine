@@ -57,6 +57,10 @@ try {
         if([IO.File]::ReadAllText($guard) -cne 'owned conflict fixture' -or
             (Test-Path (Join-Path $evidence_root ($label+'.json.producer.json')))){throw 'Existing log preflight had side effects'}
     }
+    $bad_pe=Join-Path $moved 'malformed-fixture.dll'
+    [IO.File]::WriteAllText($bad_pe,'not a PE image')
+    Verify 'malformed-pe' $moved 2
+    Remove-Item -LiteralPath $bad_pe
     Verify 'corrected-retry' $moved 0
     $result='PASS'
 }

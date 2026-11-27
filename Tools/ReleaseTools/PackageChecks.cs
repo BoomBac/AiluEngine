@@ -19,7 +19,8 @@ public static class PackageChecks
 
     public static void RejectLinks(string path)
     {
-        for (var item = (File.Exists(path) ? (FileSystemInfo)new FileInfo(Path.GetFullPath(path)) : new DirectoryInfo(Path.GetFullPath(path))) as FileSystemInfo; item is not null; item = item.Parent())
+        for (var item = (File.Exists(path) ? (FileSystemInfo)new FileInfo(Path.GetFullPath(path)) : new DirectoryInfo(Path.GetFullPath(path))) as
+            FileSystemInfo; item is not null; item = item.Parent())
             if (item.Exists && (item.Attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException($"Linked path: {path}");
     }
 
@@ -85,7 +86,8 @@ public static class PackageChecks
         var manifest_path = SafePath(package, config["manifest"]!.GetValue<string>());
         var data_root = Path.GetDirectoryName(manifest_path)!;
         var manifest = BuildReports.ReadObject(manifest_path);
-        if (manifest["version"]?.GetValue<int>() != 1 || manifest["platform"]?.GetValue<string>() != "windows_x64" || manifest["assets"] is not JsonArray assets)
+        if (manifest["version"]?.GetValue<int>() != 1 || manifest["platform"]?.GetValue<string>() != "windows_x64" || manifest["assets"] is not JsonArray
+            assets)
             throw new InvalidDataException("Unsupported Manifest version/platform/assets");
         var guids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var asset in assets.OfType<JsonObject>())
@@ -102,7 +104,8 @@ public static class PackageChecks
                 {
                     var relative = value.GetValue<string>();
                     var file = SafePath(data_root, relative);
-                    if (!File.Exists(file) || new FileInfo(file).Length != item["size"]!.GetValue<long>()) throw new InvalidDataException($"Missing/size mismatch: {relative}");
+                    if (!File.Exists(file) || new FileInfo(file).Length != item["size"]!.GetValue<long>()) throw new
+                        InvalidDataException($"Missing/size mismatch: {relative}");
                     declared.Add(relative);
                 }
                 foreach (var pair in item) InspectNode(pair.Value);
@@ -115,18 +118,25 @@ public static class PackageChecks
         var missing = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var system_names = new HashSet<string>(new[] { "KERNEL32.dll", "USER32.dll", "GDI32.dll", "ADVAPI32.dll", "SHELL32.dll", "ole32.dll", "OLEAUT32.dll",
             "COMDLG32.dll", "COMCTL32.dll", "WS2_32.dll", "WINMM.dll", "VERSION.dll", "IMM32.dll", "DWMAPI.dll", "SHLWAPI.dll", "PSAPI.dll", "bcrypt.dll",
-            "CRYPT32.dll", "SETUPAPI.dll", "dbghelp.dll", "d3d12.dll", "dxgi.dll", "dxguid.dll", "d3dcompiler_47.dll", "ntdll.dll", "UCRTBASE.dll", "ucrtbased.dll" }, StringComparer.OrdinalIgnoreCase);
-        foreach (var binary in files.Where(path => string.Equals(Path.GetDirectoryName(path), package, StringComparison.OrdinalIgnoreCase) && Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".dll"))
+            "CRYPT32.dll", "SETUPAPI.dll", "dbghelp.dll", "d3d12.dll", "dxgi.dll", "dxguid.dll", "d3dcompiler_47.dll", "ntdll.dll", "UCRTBASE.dll",
+                "ucrtbased.dll" }, StringComparer.OrdinalIgnoreCase);
+        foreach (var binary in files.Where(path => string.Equals(Path.GetDirectoryName(path), package, StringComparison.OrdinalIgnoreCase) &&
+            Path.GetExtension(path).ToLowerInvariant() is ".exe" or ".dll"))
         {
             var imports = Imports(binary);
             foreach (var name in imports)
-                if (!files.Any(file => string.Equals(Path.GetDirectoryName(file), package, StringComparison.OrdinalIgnoreCase) && Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase)))
+                if (!files.Any(file => string.Equals(Path.GetDirectoryName(file), package, StringComparison.OrdinalIgnoreCase) &&
+                    Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (system_names.Contains(name) || name.StartsWith("api-ms-", StringComparison.OrdinalIgnoreCase) || name.StartsWith("ext-ms-", StringComparison.OrdinalIgnoreCase) ||
-                        name.StartsWith("MSVCP", StringComparison.OrdinalIgnoreCase) || name.StartsWith("VCRUNTIME", StringComparison.OrdinalIgnoreCase) || name.StartsWith("MSVCR", StringComparison.OrdinalIgnoreCase) || name.StartsWith("VCOMP", StringComparison.OrdinalIgnoreCase)) external.Add(name);
+                    if (system_names.Contains(name) || name.StartsWith("api-ms-", StringComparison.OrdinalIgnoreCase) || name.StartsWith("ext-ms-",
+                        StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("MSVCP", StringComparison.OrdinalIgnoreCase) || name.StartsWith("VCRUNTIME", StringComparison.OrdinalIgnoreCase)
+                            || name.StartsWith("MSVCR", StringComparison.OrdinalIgnoreCase) || name.StartsWith("VCOMP",
+                            StringComparison.OrdinalIgnoreCase)) external.Add(name);
                     else missing.Add(name);
                 }
-            binaries.Add(new JsonObject { ["path"] = Path.GetFileName(binary), ["imports"] = new JsonArray(imports.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray()) });
+            binaries.Add(new JsonObject { ["path"] = Path.GetFileName(binary), ["imports"] = new JsonArray(imports.Select(name =>
+                (JsonNode?)JsonValue.Create(name)).ToArray()) });
         }
         if (!File.Exists(Path.Combine(package, "Player.exe"))) throw new InvalidDataException("Missing Player.exe");
         if (missing.Count > 0) throw new InvalidDataException("Missing packaged dependencies: " + string.Join(", ", missing));
@@ -134,12 +144,15 @@ public static class PackageChecks
             ["build_id"] = manifest["buildId"]?.DeepClone(), ["declared_files"] = declared.Count, ["physical_files"] = files.Count,
             ["source_exclusion"] = "PASS; runtime HLSL/header dependencies are retained", ["binaries"] = binaries,
             ["external_dependencies"] = new JsonArray(external.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray()),
-            ["requirements"] = "Windows x64, D3D12-compatible GPU/driver; Debug CRT imports require the matching developer runtime. Static checks do not certify a clean machine.",
-            ["source_path_metadata"] = File.Exists(Path.Combine(package, "stage-plan.json")) ? "stage-plan.json contains producer source paths; exclude from distribution" : null,
+            ["requirements"] = "Windows x64, D3D12-compatible GPU/driver; Debug CRT imports require the matching developer runtime. " +
+                "Static checks do not certify a clean machine.",
+            ["source_path_metadata"] = File.Exists(Path.Combine(package, "stage-plan.json")) ?
+                "stage-plan.json contains producer source paths; exclude from distribution" : null,
             ["authoritative_hash_verification"] = "NOT_RUN", ["runtime"] = "NOT_RUN", ["visual"] = "USER_SKIPPED" };
     }
 
-    private static FileSystemInfo? Parent(this FileSystemInfo item) => item is DirectoryInfo directory ? directory.Parent : new FileInfo(item.FullName).Directory;
+    private static FileSystemInfo? Parent(this FileSystemInfo item) => item is DirectoryInfo directory ? directory.Parent : new
+        FileInfo(item.FullName).Directory;
 
     public static int Verify(string package, string build_tool, string output)
     {
@@ -151,10 +164,12 @@ public static class PackageChecks
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
         var start = new ProcessStartInfo(Path.GetFullPath(build_tool)) { UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(output)!, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var argument in new[] { "verify", "--package", Path.GetFullPath(package), "--report", output + ".producer.json", "--events=jsonl" }) start.ArgumentList.Add(argument);
+        foreach (var argument in new[] { "verify", "--package", Path.GetFullPath(package), "--report", output + ".producer.json", "--events=jsonl" })
+            start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Could not start AiluBuild verify");
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(120000)) { process.Kill(entireProcessTree: true); process.WaitForExit(); throw new IOException("Owned verifier timed out after 120s"); }
+        if (!process.WaitForExit(120000)) { process.Kill(entireProcessTree: true); process.WaitForExit(); throw new
+            IOException("Owned verifier timed out after 120s"); }
         BuildReports.WriteNew(output + ".stdout.log", stdout.GetAwaiter().GetResult());
         BuildReports.WriteNew(output + ".stderr.log", stderr.GetAwaiter().GetResult());
         var report = BuildReports.ReadObject(output + ".producer.json");

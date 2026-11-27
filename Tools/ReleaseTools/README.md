@@ -47,3 +47,23 @@ The producer stage-plan contains absolute source paths; it is diagnostic metadat
 
 `ReleaseTools prepare-run <package> <run-root> <fresh-run.json>` explicitly prepares a private run copy without starting it.
 The original published bytes stay unchanged; only the copy gets player.json.userDataRoot. See the task maintainer guide for the bounded official Player runner.
+
+## Distribution and offline diagnostics
+
+```text
+ReleaseTools archive <package> <AiluBuild.exe> <fresh-portable.zip>
+ReleaseTools install <package> <AiluBuild.exe> <target> <fresh-receipt.json>
+ReleaseTools uninstall <owner-marked-target> <fresh-receipt.json>
+ReleaseTools project-export <project.ailuproject> <fresh-inventory.json>
+ReleaseTools crash-bundle <explicit-request.json> <fresh-output.zip>
+```
+
+Install/archive require authoritative CLI verification. Installation uses a target-path Local Mutex, SHA256 owner inventory and sibling staging;
+upgrades retain the previous tree. Conflicting user modifications reject upgrade. Uninstall removes only unchanged owned files and retains user files;
+partial IO failure reports owner/retry state. No system registry, PATH, global install or process termination is involved.
+Archives include a SHA256 inventory and exclude producer source-path staging metadata/local logs. Project export lists only descriptor/Assets/Config.
+
+Crash requests use schema 1, explicit `files:[{path:...}]`, optional `redact_roots`, explicit version fields in `environment`, and
+`include_unredacted_dumps:false` by default. Text redaction is best effort. Raw dumps are omitted unless explicitly opted in;
+then they are clearly named `unredacted-dumps`, never described as sanitized. Every bundle requires manual review before sharing.
+No network, telemetry, automatic user-data scan or crash handler is added. Limits and failure/recovery commands are in the S6 maintainer guide.

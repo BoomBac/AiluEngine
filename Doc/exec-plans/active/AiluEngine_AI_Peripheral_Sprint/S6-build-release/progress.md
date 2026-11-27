@@ -20,7 +20,7 @@
 
 ## Current Milestone
 
-M4 — 安装、归档与 Crash Reporter · IN_PROGRESS
+COMPLETE — M0–M4 实现 Gate 完成；剩余交互 USER_SKIPPED
 
 ## Milestones / Progress
 
@@ -29,8 +29,8 @@ M4 — 安装、归档与 Crash Reporter · IN_PROGRESS
 | M0 | PASS | `7a6b0433` | `s6/m0-cpu-02/baseline-result.json`；`s6/m0-desktop-01` |
 | M1 | PASS | `f325f829` | `m1-tests-05` 29 CPU checks；`m1-cli-03` 7 executions；`m1-desktop-01` 原生三项 PASS |
 | M2 | PASS（用户调整为实现 Gate） | `8d2485f7` | 38 CPU checks；Editor Debug PASS；native-03 Build/dirty/parity；其余交互 USER_SKIPPED |
-| M3 | PASS（静态/本机运行；视觉跳过） | 本阶段提交 | m3-static-03 12执行；m3-runtime-01 官方自动退出0 |
-| M4 | NOT_STARTED | — | — |
+| M3 | PASS（静态/本机运行；视觉跳过） | `a44ddb16` | m3-static-04 13执行；m3-runtime-01 官方自动退出0 |
+| M4 | PASS（实现/非交互） | 与本记录同一提交 | m4-distribution-04 35项；38报告回归+7CLI；delivery两ZIP |
 
 ## Decision Log
 
@@ -39,6 +39,8 @@ M4 — 安装、归档与 Crash Reporter · IN_PROGRESS
 | D000 | — | 初始计划 | 无实现决策 |
 | D001 | 2026-11-26 | 冻结 b1fc386c 为实际基线；只提交 S6 allowlist | 用户授权独立实现与 milestone commits；preset bridge 排除 |
 | D002 | 2026-11-26 | M0 先建立 CPU 验收 runner；大型构建由协调者确认时段 | 协调者已确认 M6 让出当前 Debug 构建时段；原生 GUI/Player 另预约 |
+| D003 | 2026-11-27 | 用户明确“跳过交互验收，实现即可” | 停止CUA；未获证据USER_SKIPPED；保留既有真实证据；后续以非交互实现Gate交付 |
+| D004 | 2026-11-27 | 原CLI为权威hash，安装目标共享Local Mutex，dump默认不收原文 | 不复制核心verifier；防止本工具跨进程互删；任意dump内存不可声称已脱敏 |
 
 ## Surprises & Discoveries
 
@@ -64,11 +66,11 @@ M4 — 安装、归档与 Crash Reporter · IN_PROGRESS
 
 ## Next Step
 
-M3 完成，进入 M4；实现 owner-marked 安装/升级/卸载、portable zip、项目导出清单和离线脱敏 crash bundle。
+交付已完成；由维护者按 integration-request.md 串行集成，不自动合并/push。需恢复用户跳过的交互时，另建新证据，不覆盖现有记录。
 
 ## Outcomes
 
-M0 交付 CPU baseline runner、持 Desktop 锁的 WinForms launcher、当前契约审计与可复查证据。只覆盖当前基线 CPU/WinForms collect，不代表 Editor、Build & Run、Player、GPU 或完整 M5 发布验收。
+M0–M4 交付报表/历史/比较、构建前端快照/取消、可选运行隔离、发布 verifier、portable zip、owner 安装/升级/卸载、项目导出清单与离线脱敏 crash bundle。实际交付包与所有验证层级见 delivery-report.md；不代表核心原M4/M5或普通Release分发验收。
 
 ## Resume Protocol
 
@@ -135,3 +137,17 @@ M0 交付 CPU baseline runner、持 Desktop 锁的 WinForms launcher、当前契
 - 原producer stage-plan.json包含本机source绝对路径，仅报告隐私提示；M4分发默认排除该非runtime文件。Data内HLSL与Inc头文件为声明的runtime support，不被误判开发源码。
 - 原Player日志中的terrain缺项、反射静态分配leak仍保留；本次scene/有界帧/自然退出通过，不等于关闭核心原M4/M5或LT-001。
 - 三managed项目离线Debug编译0warning/error；M3无C++修改，无需重复Engine编译。首次FileInfo条件表达式CS0173编译失败已修为显式FileSystemInfo类型，最终真实编译通过。
+
+### M4 最终 Gate（2026-11-27）
+
+- `Distribution.cs` 提供独立 archive/install/uninstall/project-export/crash-bundle。archive/install 必须先原 AiluBuild verify 成功；无注册表、系统环境、全局安装、崩溃handler或网络修改。
+- 安装目标规范化后以路径SHA256命名Local Mutex，Install/Uninstall共用、从读取owner覆盖整次变更；忙时INSTALL_BUSY可重试。真实外持锁子进程两项均拒绝且owner未变。
+- Fresh sibling stage复制并校验SHA256，提交前再次核对旧树无写入；成功升级保留previous-GUID owner树，失败只清理本次fresh stage；目录切换失败尝试还原旧树，异常明确PARTIAL_INSTALL/路径。目录切换第二步恢复分支未额外注入故障，不扩大测试声称。
+- owner清单限定relative path/SHA256。用户新增文件保留；修改过的已安装文件与新版本同名时升级拒绝并保留；卸载仅删除hash仍匹配的owned文件，修改项保留。部分卸载IO失败保留owner并明确PARTIAL_UNINSTALL，实际锁文件失败后纠正重试已通过。
+- `m4-distribution-01` FAIL：卸载动作完成后JsonArray自定义值收据序列化错误；原失败证据与用户文件保持。显式JsonSerializerOptions.Default和JsonValue.Create修复，收据输出失败明确PARTIAL_OPERATION。
+- `m4-distribution-02`27项PASS；`-03`33项PASS；最终`-04`35项PASS（真实CLI执行与独立断言）。包括实际中途stage复制失败清理/原树不变、mutex、配置冲突、锁文件、升级/卸载保留用户数据、owner遍历拒绝、zip逐条hash/不可覆盖、项目导出不写源树、crash默认脱敏/原dump明确opt-in。
+- 原始dump默认省略，原因列入bundle.json；仅include_unredacted_dumps=true收进unredacted-dumps，contains_unredacted_dump=true。文本脱敏为best effort，所有bundle均manual_review_required=true，未上传/未收集实际用户dump。
+- 最终三managed项目离线Debug编译0warning/error；序列化变更回归`m4-report-regression`38项、`m4-report-cli-regression`7次CLI均PASS。坏PE输入明确exit2，`m3-static-04`13次CLI最终PASS。
+- `delivery` 两个实际managed ZIP，排除PDB/runtimeconfig.dev.json，逐文件SHA256；staged ReleaseTools --help exit0。WinForms最终包启动按用户决定USER_SKIPPED。
+- main_widget.json原始2209字节与SHA256始终基线，未改写/提交；preset桥不提交，核心/共享/生成文件无内容变更。自有进程与wrapper全部结束，锁释放。
+- 原核心M4/M5、LT-001和Debug外部CRT/GPU环境限制保留，S6完成不关闭其他执行计划。完整交付与重跑见delivery-report.md/maintainer-guide.md。
