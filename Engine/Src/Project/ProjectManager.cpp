@@ -1,5 +1,6 @@
 #include "Project/ProjectManager.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/BuildIdentity.h"
 
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
@@ -106,6 +107,7 @@ namespace Ailu
         project->_root_directory = project_root;
         project->_descriptor._project_name = project_name;
         project->_descriptor._project_guid = Guid::Generate();
+        project->_descriptor._created_engine_version = GetEngineBuildIdentity()._product_version;
 
         if (!ValidateProject(*project))
             return false;

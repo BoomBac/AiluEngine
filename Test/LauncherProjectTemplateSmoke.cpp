@@ -1,7 +1,9 @@
 #include "Launcher/ProjectBrowser.h"
 #include "Project/ProjectTemplate.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Log.h"
+#include "Project/Project.h"
 
 #include <filesystem>
 #include <fstream>
@@ -151,6 +153,13 @@ int main(int argc, char **argv)
         std::cerr << "second creation error: " << second._error_code << " / " << second._message << '\n';
     Require(first._succeeded && second._succeeded, "create two independent projects");
     Require(fs::is_regular_file(first._project_file) && fs::is_regular_file(second._project_file), "project descriptors committed");
+    {
+        Project project;
+        Require(project.Load(first._project_file), "new template project loads");
+        Require(project.Descriptor()._engine_version == GetEngineBuildIdentity()._product_version &&
+            project.Descriptor()._created_engine_version == GetEngineBuildIdentity()._product_version,
+            "template creation and save sources use loaded Engine version");
+    }
     Require(fs::is_regular_file(artifact_root / L"空白 Project" / L"Assets" / L"Scenes" / L"Main.almap"), "startup scene copied");
     {
         std::ifstream scene_input(artifact_root / L"空白 Project" / L"Assets" / L"Scenes" / L"Main.almap", std::ios::binary);

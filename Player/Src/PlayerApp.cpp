@@ -3,6 +3,7 @@
 #include "BuildPipeline/PackageManifest.h"
 
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/Utils.h"
@@ -93,6 +94,8 @@ namespace Ailu
     int PlayerApp::Initialize()
     {
         LogMgr::Init();
+        LOG_INFO("[BuildIdentity] {}", DescribeBuildIdentity(GetPlayerBuildIdentity(), true));
+        LOG_INFO("[LoadedEngine] {}", DescribeBuildIdentity(GetEngineBuildIdentity(), true));
         const auto startup_begin = std::chrono::steady_clock::now();
         auto stage_begin = startup_begin;
         auto log_stage = [&](const char *stage)

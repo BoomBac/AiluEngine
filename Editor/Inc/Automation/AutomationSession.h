@@ -18,6 +18,8 @@ namespace Ailu
             String _pipe_name;
             String _project_path;
             String _editor_version;
+            String _component_identity;
+            String _engine_identity;
         };
 
         // Writes / reads <project>/.ailu/editor_session.json so external MCP

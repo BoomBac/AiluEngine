@@ -241,6 +241,23 @@ endfunction()
 add_executable(RenderPathContractSmoke RenderPathContractSmoke.cpp)
 ailu_configure_test_target(RenderPathContractSmoke)
 add_test(NAME RenderPathContractSmoke COMMAND RenderPathContractSmoke)
+add_executable(AutomationSessionSmoke EXCLUDE_FROM_ALL AutomationSessionSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationTypes.cpp"
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationJson.cpp"
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationSession.cpp")
+ailu_configure_test_target(AutomationSessionSmoke)
+set_target_properties(AutomationSessionSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET AutomationSessionSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AutomationSessionSmoke>"
+    VERBATIM)
+add_executable(ProjectVersionSmoke EXCLUDE_FROM_ALL ProjectVersionSmoke.cpp)
+ailu_configure_test_target(ProjectVersionSmoke)
+set_target_properties(ProjectVersionSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET ProjectVersionSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ProjectVersionSmoke>"
+    VERBATIM)
 add_executable(LauncherProjectBrowserSmoke EXCLUDE_FROM_ALL LauncherProjectBrowserSmoke.cpp
     "${EDITOR_ROOT_PATH}/Src/Launcher/ProjectBrowser.cpp")
 ailu_configure_test_target(LauncherProjectBrowserSmoke)

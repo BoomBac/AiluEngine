@@ -1,5 +1,6 @@
 #include "BuildPipeline/BuildPipeline.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
@@ -49,7 +50,8 @@ namespace
                      "  --engine-root <Engine/Res> --player <Player.exe>\n"
                      "  --engine-config <EngineConfig.json> --output <directory>\n"
                      "  --report <build-report.json> --build-id <id>\n"
-                     "  --no-build-player --rebuild-assets --clean --events=jsonl\n";
+                     "  --no-build-player --rebuild-assets --clean --events=jsonl\n"
+                     "AiluBuild --version | --version-json\n";
     }
 
     bool ReadValue(int &index, int argc, wchar_t **argv, WString &value, String &error)
@@ -305,6 +307,16 @@ namespace
 
 int wmain(int argc, wchar_t **argv)
 {
+    if (argc == 2 && (std::wstring(argv[1]) == L"--version" || std::wstring(argv[1]) == L"--version-json"))
+    {
+        const auto &component = Ailu::GetAiluBuildBuildIdentity();
+        const auto &engine = Ailu::GetEngineBuildIdentity();
+        if (std::wstring(argv[1]) == L"--version-json")
+            std::cout << "{\"componentIdentity\":" << component._identity_json << ",\"engineIdentity\":" << engine._identity_json << "}\n";
+        else
+            std::cout << Ailu::DescribeBuildIdentity(component, false) << "\nLoaded " << Ailu::DescribeBuildIdentity(engine, false) << '\n';
+        return std::cout.good() ? 0 : 1;
+    }
     SetConsoleCtrlHandler(ConsoleControlHandler, TRUE);
     ParsedArguments parsed = ParseArguments(argc, argv);
     if (parsed._help)
@@ -338,6 +350,8 @@ int wmain(int argc, wchar_t **argv)
     ConsoleReporter reporter(parsed._events_jsonl);
     Ailu::LogMgr::Init();
     Ailu::LogMgr::Get().Initialize();
+    LOG_INFO("[BuildIdentity] {}", Ailu::DescribeBuildIdentity(Ailu::GetAiluBuildBuildIdentity(), true));
+    LOG_INFO("[LoadedEngine] {}", Ailu::DescribeBuildIdentity(Ailu::GetEngineBuildIdentity(), true));
     Ailu::TimeMgr::Init();
     Ailu::TimeMgr::Get().Initialize();
     Ailu::Build::BuildResult result;

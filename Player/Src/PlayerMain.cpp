@@ -1,4 +1,5 @@
 #include "PlayerApp.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "../../Test/E2eFrameCapture.h"
 #include "../../Test/Physics3DDeliveryRun.h"
 #include <shellapi.h>
@@ -7,12 +8,29 @@
 
 int WINAPI WinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE hInstPrev, _In_ PSTR cmdline, _In_ int cmdshow)
 {
-    Ailu::PlayerApp app;
     std::optional<std::filesystem::path> capture_path;
     std::optional<std::filesystem::path> physics_validation;
     Ailu::u32 warmup = 0, samples = 0;
     int argument_count = 0;
     auto *arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+    if (arguments == nullptr)
+        return 1;
+    if (argument_count == 2 && (std::wstring(arguments[1]) == L"--version" || std::wstring(arguments[1]) == L"--version-json"))
+    {
+        const bool json = std::wstring(arguments[1]) == L"--version-json";
+        LocalFree(arguments);
+        const auto &component = Ailu::GetPlayerBuildIdentity();
+        const auto &engine = Ailu::GetEngineBuildIdentity();
+        const std::string text = json
+            ? std::string("{\"componentIdentity\":") + component._identity_json + ",\"engineIdentity\":" + engine._identity_json + "}\n"
+            : Ailu::DescribeBuildIdentity(component, false) + "\nLoaded " + Ailu::DescribeBuildIdentity(engine, false) + "\n";
+        HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+        if ((output == nullptr || output == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS))
+            output = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD written = 0u;
+        return WriteFile(output, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size() ? 0 : 1;
+    }
+    Ailu::PlayerApp app;
     try
     {
         if (argument_count != 1)

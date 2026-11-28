@@ -10,7 +10,7 @@ namespace Ailu
     {
     public:
         bool Load(const WString& project_file_path);
-        bool Save() const;
+        bool Save();
 
         const ProjectDescriptor& Descriptor() const
         {

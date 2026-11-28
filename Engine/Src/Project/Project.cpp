@@ -1,5 +1,6 @@
 #include "Project/Project.h"
 
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
@@ -58,10 +59,14 @@ namespace Ailu
                 property.Deserialize(&_settings, settings_archive);
         }
         _settings.EnsureValid();
+        const String engine_version = GetEngineBuildIdentity()._product_version;
+        if (!_descriptor._engine_version.empty() && _descriptor._engine_version != engine_version)
+            LOG_WARNING("Project::Load: project save source {} differs from loaded Engine {}; format compatibility is checked independently",
+                        _descriptor._engine_version, engine_version);
         return true;
     }
 
-    bool Project::Save() const
+    bool Project::Save()
     {
         if (_read_only)
         {
@@ -74,17 +79,23 @@ namespace Ailu
             return false;
         }
 
-        JsonArchive ar;
-        const Type *type = ProjectDescriptor::StaticType();
-        for (auto &property: type->GetProperties())
-            property.Serialize(const_cast<ProjectDescriptor *>(&_descriptor), ar);
-        ar.Save(_project_file_path);
-
         JsonArchive settings_archive;
         const Type *settings_type = ProjectSettings::StaticType();
         for (auto &property: settings_type->GetProperties())
-            property.Serialize(const_cast<ProjectSettings *>(&_settings), settings_archive);
-        settings_archive.Save(GetProjectSettingsPath(*this));
+            property.Serialize(&_settings, settings_archive);
+        if (!settings_archive.Save(GetProjectSettingsPath(*this)))
+            return false;
+
+        // Do not claim a new save source in memory or on disk when settings could not be saved.
+        ProjectDescriptor saved_descriptor = _descriptor;
+        saved_descriptor._engine_version = GetEngineBuildIdentity()._product_version;
+        JsonArchive ar;
+        const Type *type = ProjectDescriptor::StaticType();
+        for (auto &property: type->GetProperties())
+            property.Serialize(&saved_descriptor, ar);
+        if (!ar.Save(_project_file_path))
+            return false;
+        _descriptor._engine_version = std::move(saved_descriptor._engine_version);
         return true;
     }
 

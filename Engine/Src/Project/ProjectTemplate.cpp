@@ -2,6 +2,7 @@
 
 #include "Project/ProjectDescriptor.h"
 #include "Project/ProjectSettings.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Common/Path.h"
 #include "Objects/JsonArchive.h"
@@ -340,7 +341,8 @@ namespace Ailu
             descriptor._project_name = project_name;
             descriptor._project_guid = Guid::Generate();
             descriptor._startup_scene = found->_startup_scene;
-            descriptor._engine_version = "0.1.0";
+            descriptor._engine_version = GetEngineBuildIdentity()._product_version;
+            descriptor._created_engine_version = descriptor._engine_version;
             const auto final_descriptor = staging_root / std::filesystem::path(ToWChar(project_name + ".ailuproject"));
             succeeded = SaveProjectDescriptor(final_descriptor, descriptor);
             std::filesystem::remove(staged_descriptor, error);

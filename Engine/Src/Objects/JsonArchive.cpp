@@ -269,12 +269,14 @@ namespace Ailu
             if (!fp) return false;
 
             char *buffer = AL_ALLOC_TAG(EMemoryTag::kTemporary, char, 65536);
-            rapidjson::FileWriteStream os(fp, buffer, sizeof(buffer));
+            rapidjson::FileWriteStream os(fp, buffer, 65536u);
             rapidjson::PrettyWriter<rapidjson::FileWriteStream> writer(os);
-            doc.Accept(writer);
-            fclose(fp);
+            const bool serialized = doc.Accept(writer);
+            os.Flush();
+            const bool written = std::ferror(fp) == 0;
+            const bool closed = std::fclose(fp) == 0;
             AL_FREE(buffer);
-            return true;
+            return serialized && written && closed;
         }
 
         bool Save(const WString &path, const JsonArchive::JsonObject& root)
@@ -290,14 +292,16 @@ namespace Ailu
             doc.SetObject();
             ToRapidJsonValue(root, doc, doc.GetAllocator());
             char *buffer = AL_ALLOC_TAG(EMemoryTag::kTemporary, char, 65536);
-            rapidjson::FileWriteStream os(fp, buffer, sizeof(buffer));
+            rapidjson::FileWriteStream os(fp, buffer, 65536u);
             rapidjson::PrettyWriter<rapidjson::FileWriteStream> writer(os);
             // Keep RapidJSON's round-trip precision; truncating decimals changes persisted configuration.
             writer.SetFormatOptions(rapidjson::kFormatSingleLineArray);
-            doc.Accept(writer);
-            fclose(fp);
+            const bool serialized = doc.Accept(writer);
+            os.Flush();
+            const bool written = std::ferror(fp) == 0;
+            const bool closed = std::fclose(fp) == 0;
             AL_FREE(buffer);
-            return true;
+            return serialized && written && closed;
         }
 
         String SaveToString(const JsonArchive::JsonObject &root)

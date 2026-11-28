@@ -1,0 +1,9 @@
+# The single product-version source. These numbers do not imply C++ ABI or file-format compatibility.
+set(AILU_VERSION_MAJOR 0)
+set(AILU_VERSION_MINOR 1)
+set(AILU_VERSION_PATCH 0)
+set(AILU_VERSION_PRERELEASE "dev")
+set(AILU_PRODUCT_VERSION "${AILU_VERSION_MAJOR}.${AILU_VERSION_MINOR}.${AILU_VERSION_PATCH}")
+if(NOT AILU_VERSION_PRERELEASE STREQUAL "")
+    string(APPEND AILU_PRODUCT_VERSION "-${AILU_VERSION_PRERELEASE}")
+endif()
