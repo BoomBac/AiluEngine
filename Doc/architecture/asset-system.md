@@ -376,6 +376,12 @@ this prevents an incomplete CPU closure from being reported as complete.
 
 ## Packaged shader metadata and artifacts
 
+Formal package production also consumes the explicit paired runtime suite described in [build-identity](build-identity.md).
+Its eight-file byte/identity check runs before Cook and again after Stage, before committing a new package. The optional manifest v1
+`runtimeSuiteId` identifies that suite independently from the package job `buildId`; old manifests remain readable with unknown provenance.
+Runtime binary selection does not infer configuration from neighboring DLL existence. Asset closure, Cook keys and local file-format versions
+remain separate from runtime-suite pairing.
+
 Build Profiles accept `shaderPolicy`: Release defaults to `strict`, Development to `compatibility`; an explicit override
 must be either value. Compatibility retains runtime HLSL compilation and is not a fully cooked release.
 

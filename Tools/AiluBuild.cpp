@@ -47,11 +47,12 @@ namespace
         std::cout << "AiluBuild <validate|collect|build|verify> [options]\n"
                      "  --project <file.ailuproject> --profile <name>\n"
                      "  --package <directory>\n"
-                     "  --engine-root <Engine/Res> --player <Player.exe>\n"
+                     "  --engine-root <Engine/Res> --player <official-suite/Player.exe>\n"
                      "  --engine-config <EngineConfig.json> --output <directory>\n"
                      "  --report <build-report.json> --build-id <id>\n"
                      "  --no-build-player --rebuild-assets --clean --events=jsonl\n"
-                     "AiluBuild --version | --version-json\n";
+                     "AiluBuild --version | --version-json\n"
+                     "Delivery requires sibling RuntimeSuite.json from package_player; legacy inputs report provenance unknown.\n";
     }
 
     bool ReadValue(int &index, int argc, wchar_t **argv, WString &value, String &error)

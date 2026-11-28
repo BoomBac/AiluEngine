@@ -74,6 +74,7 @@ namespace Ailu::Build
         bool _success = false;
         EBuildExitCode _exit_code = EBuildExitCode::kInternalError;
         String _build_id;
+        String _runtime_suite_id;
         WString _package_path;
         WString _report_path;
         WString _graph_path;

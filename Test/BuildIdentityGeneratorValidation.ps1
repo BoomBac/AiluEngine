@@ -46,6 +46,11 @@ set(architecture [==[AMD64/x64/8]==])
 set(compiler [==[MSVC/19.52.37025.0/v145]==])
 set(build_options [==[$build_options]==])
 "@
+    if ($component -eq 'Player') {
+        $engine_fixture = Join-Path $output_directory 'required-engine.bin'
+        if (-not (Test-Path -LiteralPath $engine_fixture)) { [IO.File]::WriteAllText($engine_fixture, 'Controlled link-input bytes') }
+        $input_text += "`nset(required_engine_path [==[$($engine_fixture.Replace('\', '/'))]==])`n"
+    }
     $input_path = Join-Path $directory 'input.cmake'
     [IO.File]::WriteAllText($input_path, $input_text, [Text.UTF8Encoding]::new($false))
     $log = & cmake.exe "-Didentity_input=$input_path" "-Doutput_directory=$directory" -P $generator 2>&1
@@ -176,6 +181,8 @@ try {
     $clean = Generate 'git-clean' $git_root
     Check ($clean.sourceRevision -eq $revision -and $clean.sourceDirty -eq 'false') 'clean Git source reports actual revision and state'
     $player = Generate 'player-old' $git_root 'Player'
+    Check ($player.requiredEngine.binarySha256 -eq (Get-FileHash -LiteralPath (Join-Path $output_directory 'required-engine.bin')).Hash.ToLowerInvariant()) `
+        'Player identity binds the completed Engine input bytes'
     $old_player = Snapshot 'player-old'
     [IO.File]::AppendAllText((Join-Path $git_root 'source.txt'), "edited`n")
     $dirty = Generate 'git-dirty' $git_root

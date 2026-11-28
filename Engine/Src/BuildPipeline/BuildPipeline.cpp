@@ -1,4 +1,5 @@
 #include "BuildPipeline/BuildPipeline.h"
+#include "BuildPipeline/RuntimeSuite.h"
 
 #include "Framework/Common/Path.h"
 #include "Framework/Common/Utils.h"
@@ -111,7 +112,7 @@ namespace Ailu::Build
                 configuration = profile._profile._configuration == "release" ? "release" : "debug";
             }
 
-            const String preset = "build-player-" + configuration;
+            const String preset = configuration == "debug" ? "build-debug" : "build-player-release";
             BuildProgressEvent event{build_id, "Build", 0u, 1u, {}, "Building Player"};
             if (reporter != nullptr)
                 reporter->OnProgress(event);
@@ -124,7 +125,9 @@ namespace Ailu::Build
             return false;
 #endif
 
-            WString command = std::format(L"cmake --build --preset {} -- /m:1", ToWChar(preset));
+            // The build tool can keep its own Engine DLL loaded while producing a new suite from explicit link targets.
+            WString command = std::format(L"cmake -E env AILU_SKIP_TEST_ENGINE_DEPLOYMENT=1 cmake --build --preset {} --target package_player -- /m:1",
+                                          ToWChar(preset));
             Vector<wchar_t> command_line(command.begin(), command.end());
             command_line.push_back(L'\0');
             STARTUPINFOW startup_info{};
@@ -173,13 +176,13 @@ namespace Ailu::Build
                               {}, "Player build requires a runtime artifact root"};
                 return false;
             }
-            player_path = fs::path(request._artifact_root) / L"player/out/player/bin/x64" /
+            player_path = fs::path(request._artifact_root) / L"player/out/player/package/x64" /
                           ToWChar(configuration) / L"Player.exe";
             std::error_code error;
             if (!fs::is_regular_file(player_path, error) || !IsX64Executable(player_path))
             {
                 diagnostic = {"PLAYER_BINARY_MISSING", EBuildDiagnosticSeverity::kError, Guid::EmptyGuid(), player_path,
-                              {}, "Player build completed without an x64 Player.exe"};
+                              {}, "Official runtime suite build completed without an x64 Player.exe"};
                 return false;
             }
             if (reporter != nullptr)
@@ -232,17 +235,25 @@ namespace Ailu::Build
                 }
                 ++file_count;
             }
-            std::error_code error_code;
-            bool has_player = false;
-            for (const auto &entry : fs::directory_iterator(package_path, error_code))
-                has_player = has_player || entry.path().extension() == L".exe";
-            if (error_code || !has_player)
+            RuntimeSuite suite;
+            const fs::path suite_record = package_path / L"RuntimeSuite.json";
+            if (!RuntimeSuiteReader::Load(suite_record.wstring(), suite, error))
             {
-                AddDiagnostic(result, "PLAYER_BINARY_MISSING", EBuildDiagnosticSeverity::kError, package_path.wstring(),
-                              "Package does not contain a Player executable");
+                const auto separator = error.find(':');
+                const String code = error.starts_with("RUNTIME_") && separator != String::npos
+                    ? error.substr(0u, separator) : "RUNTIME_SUITE_INVALID";
+                AddDiagnostic(result, code.c_str(), EBuildDiagnosticSeverity::kError, suite_record.wstring(), error);
                 ReportDiagnostic(reporter, result._diagnostics.back());
                 return false;
             }
+            if (manifest._runtime_suite_id.empty() || manifest._runtime_suite_id != suite._suite_id)
+            {
+                AddDiagnostic(result, "RUNTIME_SUITE_PROVENANCE_UNKNOWN", EBuildDiagnosticSeverity::kError, manifest_path.wstring(),
+                              "Manifest runtimeSuiteId is missing or differs from RuntimeSuite.json; rebuild using the official package_player target");
+                ReportDiagnostic(reporter, result._diagnostics.back());
+                return false;
+            }
+            result._runtime_suite_id = suite._suite_id;
             if (reporter != nullptr)
                 reporter->OnProgress(BuildProgressEvent{result._build_id, "Verify", file_count, file_count,
                                                         {}, "Package verified"});
@@ -284,6 +295,7 @@ namespace Ailu::Build
             writer.Key("schema"); writer.Uint(1u);
             writer.Key("command"); writer.String(CommandName(request._command).c_str());
             writer.Key("buildId"); writer.String(result._build_id.c_str());
+            writer.Key("runtimeSuiteId"); writer.String(result._runtime_suite_id.c_str());
             writer.Key("success"); writer.Bool(result._success);
             writer.Key("exitCode"); writer.Int(static_cast<i32>(result._exit_code));
             writer.Key("profile"); writer.String(request._profile_name.c_str());

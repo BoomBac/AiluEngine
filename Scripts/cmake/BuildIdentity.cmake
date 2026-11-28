@@ -20,6 +20,10 @@ function(ailu_add_build_identity target)
     string(APPEND identity_input "set(build_options [==[${build_options}CXX=${CMAKE_CXX_STANDARD},CRT=$<GENEX_EVAL:${runtime_library}>,"
         "flags=${CMAKE_CXX_FLAGS} $<$<CONFIG:Debug>:${CMAKE_CXX_FLAGS_DEBUG}>$<$<CONFIG:Release>:${CMAKE_CXX_FLAGS_RELEASE}>"
         "$<$<CONFIG:RelWithDebInfo>:${CMAKE_CXX_FLAGS_RELWITHDEBINFO}>$<$<CONFIG:MinSizeRel>:${CMAKE_CXX_FLAGS_MINSIZEREL}>]==])\n")
+    if(target STREQUAL "Player")
+        # Bind the Player that will be linked to the completed Engine bytes, not a neighbor selected during packaging.
+        string(APPEND identity_input "set(required_engine_path [==[$<TARGET_FILE:Engine>]==])\n")
+    endif()
     file(GENERATE OUTPUT "${identity_root}/input.cmake" CONTENT "${identity_input}")
     add_custom_target(${target}BuildIdentity
         COMMAND "${CMAKE_COMMAND}" "-Didentity_input=${identity_root}/input.cmake" "-Doutput_directory=${identity_root}"
@@ -27,6 +31,9 @@ function(ailu_add_build_identity target)
         BYPRODUCTS "${identity_root}/BuildIdentity.cpp" "${identity_root}/BuildIdentity.rc" "${identity_root}/identity.json"
         VERBATIM)
     set_target_properties(${target}BuildIdentity PROPERTIES FOLDER "Build identity")
+    if(target STREQUAL "Player")
+        add_dependencies(${target}BuildIdentity Engine)
+    endif()
     add_dependencies(${target} ${target}BuildIdentity)
     target_sources(${target} PRIVATE "${identity_root}/BuildIdentity.cpp")
     set_source_files_properties("${identity_root}/BuildIdentity.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON SKIP_UNITY_BUILD_INCLUSION ON)

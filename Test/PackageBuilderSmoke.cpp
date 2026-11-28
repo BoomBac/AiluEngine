@@ -1,6 +1,7 @@
 #include "BuildPipeline/PackageManifest.h"
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
+#include "BuildPipeline/RuntimeSuite.h"
 
 #include "Assets/AssetDocument.h"
 #include "Framework/Common/Log.h"
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <map>
 
 namespace
 {
@@ -32,6 +34,14 @@ namespace
             _output << "reporter: " << event._stage << " " << event._completed << "/" << event._total << " "
                     << event._message << '\n';
             _output.flush();
+            if (!_stage_tamper_path.empty() && event._stage == "Stage" && event._message == "Package files staged")
+            {
+                std::ofstream target(_stage_tamper_path, std::ios::binary | std::ios::app);
+                target.put('!');
+                target.flush();
+                _stage_tampered = target.good();
+                _stage_tamper_path.clear();
+            }
         }
 
         void OnDiagnostic(const Build::BuildDiagnostic &diagnostic) override
@@ -41,9 +51,13 @@ namespace
         }
 
         bool IsCancellationRequested() const override { return false; }
+        void ArmStageTamper(const fs::path &path) { _stage_tamper_path = path; _stage_tampered = false; }
+        bool StageTampered() const { return _stage_tampered; }
 
     private:
         std::ofstream &_output;
+        fs::path _stage_tamper_path;
+        bool _stage_tampered = false;
     };
 
     void Require(bool condition, const char *message)
@@ -60,6 +74,49 @@ namespace
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         output << text;
         Require(output.good(), "write fixture text");
+    }
+
+    std::map<String, String> SnapshotTree(const fs::path &root)
+    {
+        std::map<String, String> snapshot;
+        for (const auto &entry : fs::recursive_directory_iterator(root))
+        {
+            if (!entry.is_regular_file())
+                continue;
+            const String digest = Build::RuntimeSuiteReader::Sha256File(entry.path().wstring());
+            Require(!digest.empty(), "hash published package file");
+            snapshot.emplace(entry.path().lexically_relative(root).generic_string(), digest);
+        }
+        return snapshot;
+    }
+
+    Build::RuntimeSuite CopyRuntimeSuite(const fs::path &source, const fs::path &destination)
+    {
+        Build::RuntimeSuite suite;
+        String error;
+        if (!Build::RuntimeSuiteReader::Load((source / "RuntimeSuite.json").wstring(), suite, error))
+        {
+            std::cerr << error << '\n';
+            Require(false, "load official runtime suite");
+        }
+        fs::create_directories(destination);
+        for (const auto &file : suite._files)
+        {
+            const auto relative = fs::u8path(file._path);
+            fs::create_directories((destination / relative).parent_path());
+            fs::copy_file(source / relative, destination / relative);
+        }
+        fs::copy_file(source / "RuntimeSuite.json", destination / "RuntimeSuite.json");
+        fs::copy_file(source / "EngineConfig.json", destination / "EngineConfig.json");
+        return suite;
+    }
+
+    bool HasDiagnostic(const Build::PackageBuildResult &result, const char *text)
+    {
+        return std::any_of(result._diagnostics.begin(), result._diagnostics.end(), [text](const auto &diagnostic)
+        {
+            return diagnostic._code.find(text) != String::npos || diagnostic._message.find(text) != String::npos;
+        });
     }
 
     void WriteTextureFixture(const fs::path &path)
@@ -164,10 +221,6 @@ namespace
             fs::create_directories(support_path.parent_path());
             WriteText(support_path, "runtime support fixture");
         }
-        WriteText(root / "Player/Player.exe", "player");
-        WriteText(root / "Player/Engine.dll", "engine");
-        WriteText(root / "Player/EngineConfig.json", "{}\n");
-
         SceneAssetDocument scene;
         scene._header._guid = kSceneGuid;
         scene._header._asset_type = "Ailu::Scene";
@@ -195,17 +248,24 @@ namespace
 
 int main(int argc, char **argv)
 {
-    const bool preserve_artifacts = argc >= 2;
-    const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
-    const fs::path root = artifact_parent /
-        ("PackageBuilderSmoke_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (argc != 3)
+    {
+        std::cerr << "usage: PackageBuilderSmoke <new-artifact-directory> <official-runtime-suite-directory>\n";
+        return 2;
+    }
+    const fs::path root = fs::absolute(fs::u8path(argv[1])).lexically_normal();
+    const fs::path evidence_root = fs::path("F:/AiluEngine/TestArtifacts").lexically_normal();
+    const auto evidence_relative = root.lexically_relative(evidence_root);
+    Require(!evidence_relative.empty() && !evidence_relative.is_absolute() && *evidence_relative.begin() != "..",
+            "artifacts stay below F:/AiluEngine/TestArtifacts");
+    Require(!fs::exists(root), "artifact directory must be new");
+    const fs::path official_suite = fs::absolute(fs::u8path(argv[2])).lexically_normal();
     const fs::path initial_directory = fs::current_path();
-    if (!preserve_artifacts)
-        fs::remove_all(root);
     fs::create_directories(root);
     fs::current_path(root);
     LogMgr::Init();
     CreateFixture(root);
+    const auto suite = CopyRuntimeSuite(official_suite, root / "Player");
     std::ofstream progress_file(root / "smoke-progress.log", std::ios::binary | std::ios::trunc);
     const auto mark_progress = [&progress_file](const char *stage)
     {
@@ -218,7 +278,7 @@ int main(int argc, char **argv)
     request._project_file_path = (root / "BuildSmoke.ailuproject").wstring();
     request._profile_name = "windows_development";
     request._engine_asset_root = (root / "EngineRes").wstring();
-    request._player_path = (root / "Player/Player.exe").wstring();
+    request._player_path = (root / "Player" / fs::u8path(suite._player_path)).wstring();
     request._engine_config_path = (root / "Player/EngineConfig.json").wstring();
     request._output_directory = (root / "Build/Windows-x64/windows_development").wstring();
     request._build_id = "first";
@@ -248,6 +308,11 @@ int main(int argc, char **argv)
             "validated PSO Recipe is staged");
     Require(!fs::exists(fs::path(first._package_path) / "Data/Project/AssetDatabase.json"),
             "development AssetDatabase is not staged");
+    Build::RuntimeSuite staged_suite;
+    String suite_error;
+    Require(Build::RuntimeSuiteReader::Load((fs::path(first._package_path) / "RuntimeSuite.json").wstring(), staged_suite, suite_error) &&
+                staged_suite._suite_id == suite._suite_id,
+            "package preserves and statically verifies the official runtime suite");
 
     Ailu::Build::PackageManifest manifest;
     Ailu::String error;
@@ -314,6 +379,56 @@ int main(int argc, char **argv)
                         [](const auto &diagnostic) { return diagnostic._code == "PSO_RECIPE_SKIPPED"; }),
             "corrupt optional recipe is diagnosed");
 
+    const fs::path published_package(corrupt_recipe._package_path);
+    auto before_runtime_failures = SnapshotTree(published_package);
+    const auto source_record = root / "Player/RuntimeSuite.json";
+    const String source_record_hash = Build::RuntimeSuiteReader::Sha256File(source_record.wstring());
+    for (const auto &[relative_path, build_id, expected_diagnostic] :
+         {std::array<const char *, 3>{"RuntimeSuite.json", "missing-suite-record", "PROVENANCE_UNKNOWN"},
+          std::array<const char *, 3>{"dxil.dll", "missing-runtime-dll", "dxil.dll"},
+          std::array<const char *, 3>{"Data/Inc/Render/ShaderInterop.h", "missing-interop-header", "ShaderInterop.h"}})
+    {
+        const auto source = root / "Player" / fs::u8path(relative_path);
+        const auto retained = root / (String(build_id) + ".backup");
+        fs::rename(source, retained);
+        request._build_id = build_id;
+        const auto rejected = Build::PackageBuilder::Execute(request);
+        Require(!rejected._success && HasDiagnostic(rejected, expected_diagnostic), "runtime omission is accurately diagnosed");
+        Require(SnapshotTree(published_package) == before_runtime_failures, "runtime omission preserves every published byte");
+        fs::rename(retained, source);
+        const auto repaired = Build::PackageBuilder::Execute(request);
+        Require(repaired._success, "restoring required runtime input makes the same request succeed");
+        Require(Build::RuntimeSuiteReader::Sha256File(source_record.wstring()) == source_record_hash,
+                "consumer does not regenerate or rewrite the source suite record");
+        // BuildInfo and the package build ID legitimately change on the successful retry.
+        before_runtime_failures = SnapshotTree(published_package);
+        Require(!before_runtime_failures.empty(), "repaired package remains readable");
+    }
+
+    const auto before_engine_replacement = SnapshotTree(published_package);
+    const auto engine_source = root / "Player" / fs::u8path(suite._engine_path);
+    {
+        std::ofstream changed_engine(engine_source, std::ios::binary | std::ios::app);
+        changed_engine.put('!');
+        Require(changed_engine.good(), "create changed Engine bytes with unchanged embedded product identity");
+    }
+    request._build_id = "replaced-engine";
+    const auto replaced_engine = Build::PackageBuilder::Execute(request);
+    Require(!replaced_engine._success && HasDiagnostic(replaced_engine, "RUNTIME_"), "runtime Engine replacement is rejected");
+    Require(SnapshotTree(published_package) == before_engine_replacement, "Engine replacement preserves every published byte");
+    fs::copy_file(official_suite / fs::u8path(suite._engine_path), engine_source, fs::copy_options::overwrite_existing);
+    Require(Build::PackageBuilder::Execute(request)._success, "restoring Engine bytes makes the same request succeed");
+
+    const auto before_stage_tamper = SnapshotTree(published_package);
+    request._build_id = "staged-runtime-tamper";
+    reporter.ArmStageTamper(root / "Build/Windows-x64/.stage-staged-runtime-tamper/dxil.dll");
+    const auto staged_tamper = Build::PackageBuilder::Execute(request);
+    Require(reporter.StageTampered(), "existing Stage completion callback changes the copied candidate dependency");
+    Require(!staged_tamper._success && HasDiagnostic(staged_tamper, "RUNTIME_"), "post-copy runtime validation rejects changed staged bytes");
+    Require(SnapshotTree(published_package) == before_stage_tamper, "post-copy failure preserves every published byte");
+    request._build_id = "after-staged-runtime-tamper";
+    Require(Build::PackageBuilder::Execute(request)._success, "uncorrupted candidate succeeds after the rejected staged attempt");
+
     fs::remove(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png");
     request._build_id = "missing-font";
     mark_progress("before missing font package");
@@ -336,8 +451,7 @@ int main(int argc, char **argv)
 
     LogMgr::Shutdown();
     fs::current_path(initial_directory);
-    if (!preserve_artifacts)
-        fs::remove_all(root);
+    WriteText(root / "result.json", "{\"passed\":true,\"scope\":\"PackageBuilder runtime suite, Cook, manifest and rollback\"}\n");
     std::cout << "PASS: PackageBuilder loose stage, manifest validation and rollback\n";
     return 0;
 }

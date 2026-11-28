@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-rem [PostEngineBuild]: EngineLib has compiled successfully, will copy it to editor exe directory...
+rem Development-bin deployment only. A packaged runtime suite is replaced exclusively by package_player after static validation.
 set "CONFIG=%~1"
 set "ENGINE_DLL=%~2"
 set "AILU_BUILD_ROOT=%~3"
@@ -28,4 +28,5 @@ if not exist "%AILU_BUILD_ROOT%\out\test\bin\x64\%CONFIG_DIR%\" mkdir "%AILU_BUI
 
 copy /y "%ENGINE_DLL%" "%AILU_BUILD_ROOT%\out\editor\bin\x64\%CONFIG_DIR%\%ENGINE_DLL_NAME%" >nul
 if not "%PLAYER_BUILD_ROOT%"=="" copy /y "%ENGINE_DLL%" "%PLAYER_BUILD_ROOT%\out\player\bin\x64\%CONFIG_DIR%\%ENGINE_DLL_NAME%" >nul
-copy /y "%ENGINE_DLL%" "%AILU_BUILD_ROOT%\out\test\bin\x64\%CONFIG_DIR%\%ENGINE_DLL_NAME%" >nul
+rem AiluBuild may initiate package_player while its private test-bin Engine DLL is loaded. Only that child build skips this deployment.
+if not "%AILU_SKIP_TEST_ENGINE_DEPLOYMENT%"=="1" copy /y "%ENGINE_DLL%" "%AILU_BUILD_ROOT%\out\test\bin\x64\%CONFIG_DIR%\%ENGINE_DLL_NAME%" >nul

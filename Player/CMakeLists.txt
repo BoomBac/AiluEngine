@@ -105,28 +105,22 @@ add_custom_command(TARGET Player POST_BUILD
     COMMENT "Preparing Player runtime config"
     VERBATIM)
 
+# Only this target publishes a RuntimeSuite.json-bound directory. Developer bin deployment remains a separate, mutable convenience.
+set(PLAYER_SUITE_INPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/player.suite.$<LOWER_CASE:$<CONFIG>>.cmake")
+set(player_suite_input "set(package_parent [==[${AILU_PLAYER_ARTIFACT_ROOT}/out/player/package/x64]==])\n")
+string(APPEND player_suite_input "set(package_directory [==[${PLAYER_PACKAGE_DIR}]==])\nset(configuration [==[$<CONFIG>]==])\n")
+string(APPEND player_suite_input "set(player_file [==[$<TARGET_FILE:Player>]==])\nset(player_name [==[$<TARGET_FILE_NAME:Player>]==])\n")
+string(APPEND player_suite_input "set(engine_file [==[$<TARGET_FILE:Engine>]==])\nset(engine_name [==[$<TARGET_FILE_NAME:Engine>]==])\n")
+string(APPEND player_suite_input "set(dxc_directory [==[${PLAYER_DXC_DLL_DIR}]==])\nset(pix_file [==[${PLAYER_PIX_DLL}]==])\n")
+string(APPEND player_suite_input "set(fbx_file [==[${PLAYER_FBX_DLL}]==])\nset(player_config [==[${PLAYER_ROOT_PATH}/player.package.json]==])\n")
+string(APPEND player_suite_input "set(engine_config [==[${CMAKE_SOURCE_DIR}/Editor/EngineConfig.json]==])\n")
+string(APPEND player_suite_input "set(project_database [==[${PLAYER_RUNTIME_PROJECT_DATABASE_FILE}]==])\n")
+string(APPEND player_suite_input "set(scene_file [==[${PLAYER_RUNTIME_SCENE_FILE}]==])\n")
+string(APPEND player_suite_input "set(interop_directory [==[${ENGINE_ROOT_PATH}/Inc/Render]==])\n")
+string(APPEND player_suite_input "set(engine_resources [==[${ENGINE_ROOT_PATH}/Res]==])\nset(suite_tool [==[$<TARGET_FILE:AiluRuntimeSuite>]==])\n")
+file(GENERATE OUTPUT "${PLAYER_SUITE_INPUT}" CONTENT "${player_suite_input}")
 add_custom_target(package_player
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${PLAYER_PACKAGE_DIR}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${PLAYER_PACKAGE_DIR}/Data/Engine"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${PLAYER_PACKAGE_DIR}/Data/Project"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Player>" "${PLAYER_PACKAGE_DIR}/$<TARGET_FILE_NAME:Player>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "${PLAYER_PACKAGE_DIR}/$<TARGET_FILE_NAME:Engine>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_DXC_DLL_DIR}/dxcompiler.dll" "${PLAYER_PACKAGE_DIR}/dxcompiler.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_DXC_DLL_DIR}/dxil.dll" "${PLAYER_PACKAGE_DIR}/dxil.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_PIX_DLL}" "${PLAYER_PACKAGE_DIR}/WinPixEventRuntime.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_FBX_DLL}" "${PLAYER_PACKAGE_DIR}/libfbxsdk.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_ROOT_PATH}/player.package.json" "${PLAYER_PACKAGE_DIR}/player.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/Editor/EngineConfig.json" "${PLAYER_PACKAGE_DIR}/EngineConfig.json"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Engine/Res" "${PLAYER_PACKAGE_DIR}/Data/Engine"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_RUNTIME_PROJECT_DATABASE_FILE}" "${PLAYER_PACKAGE_DIR}/Data/Project/AssetDatabase.json"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${PLAYER_PACKAGE_DIR}/Data/Project/Scenes"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PLAYER_RUNTIME_SCENE_FILE}" "${PLAYER_PACKAGE_DIR}/Data/Project/Scenes/minimal_scene.almap"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${PLAYER_PACKAGE_DIR}/Data/Inc/Render"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Inc/Render/ShaderInterop.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderFeatureInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Inc/Render/ShaderFeatureInterop.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Engine/Shaders/ShaderInterop.h"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ENGINE_ROOT_PATH}/Inc/Render/ShaderFeatureInterop.h" "${PLAYER_PACKAGE_DIR}/Data/Engine/Shaders/ShaderFeatureInterop.h"
-    DEPENDS Player
-    COMMENT "Staging minimal Player package"
+    COMMAND ${CMAKE_COMMAND} "-Dsuite_input=${PLAYER_SUITE_INPUT}" -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/StagePlayerSuite.cmake"
+    DEPENDS Player Engine AiluRuntimeSuite
+    COMMENT "Producing and statically validating the paired Player runtime suite"
     VERBATIM)
-add_dependencies(package_player Player Engine)

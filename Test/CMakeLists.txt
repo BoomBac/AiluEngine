@@ -1378,6 +1378,11 @@ set_target_properties(LightTransportOidnGpuAcceptance PROPERTIES
 add_executable(PackageBuilderSmoke PackageBuilderSmoke.cpp)
 ailu_configure_test_target(PackageBuilderSmoke)
 target_link_libraries(PackageBuilderSmoke PRIVATE Engine)
+add_executable(RuntimeSuiteSmoke EXCLUDE_FROM_ALL RuntimeSuiteSmoke.cpp)
+ailu_configure_test_target(RuntimeSuiteSmoke)
+add_custom_command(TARGET RuntimeSuiteSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RuntimeSuiteSmoke>"
+    VERBATIM)
 add_custom_command(TARGET PackageBuilderSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PackageBuilderSmoke>")
 add_custom_command(TARGET BuildAssetGraphSmoke POST_BUILD

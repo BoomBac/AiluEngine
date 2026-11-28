@@ -67,6 +67,8 @@ namespace Ailu::Build
     {
         u32 _version = 1u;
         String _build_id;
+        // Optional for legacy manifest v1. Empty means runtime-suite provenance is unknown.
+        String _runtime_suite_id;
         String _platform = "windows_x64";
         Guid _startup_scene_guid = Guid::EmptyGuid();
         bool _strict_shaders = false;

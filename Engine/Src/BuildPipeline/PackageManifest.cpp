@@ -6,6 +6,7 @@
 #include "Render/PsoRecipeArtifact.h"
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
+#include "BuildPipeline/RuntimeSuite.h"
 #include "Assets/AssetDocument.h"
 
 #include "Framework/Common/Path.h"
@@ -94,6 +95,13 @@ namespace Ailu::Build
         {
             result._diagnostics.push_back(BuildDiagnostic{code, EBuildDiagnosticSeverity::kWarning,
                                                           Guid::EmptyGuid(), source, {}, message});
+        }
+
+        void AddSuiteDiagnostic(PackageBuildResult &result, const fs::path &path, const String &error)
+        {
+            const auto separator = error.find(':');
+            const String code = error.starts_with("RUNTIME_") && separator != String::npos ? error.substr(0u, separator) : "RUNTIME_SUITE_INVALID";
+            AddDiagnostic(result, code.c_str(), path.wstring(), error);
         }
 
         bool ReadBinary(const fs::path &path, Vector<std::uint8_t> &bytes)
@@ -291,6 +299,10 @@ namespace Ailu::Build
             writer.StartObject();
             writer.Key("version"); writer.Uint(manifest._version);
             writer.Key("buildId"); WriteString(writer, manifest._build_id);
+            if (!manifest._runtime_suite_id.empty())
+            {
+                writer.Key("runtimeSuiteId"); WriteString(writer, manifest._runtime_suite_id);
+            }
             writer.Key("platform"); WriteString(writer, manifest._platform);
             writer.Key("startupSceneGuid"); WriteGuid(writer, manifest._startup_scene_guid);
             writer.Key("shaderAbiVersion"); writer.Uint(Render::kShaderAbiVersion);
@@ -461,7 +473,7 @@ namespace Ailu::Build
         {
             for (const auto &item : items)
             {
-                const bool package_root_file = item._role == "runtime_binary" || item._role == "runtime_config";
+                const bool package_root_file = item._role == "runtime_binary" || item._role == "runtime_config" || item._role == "runtime_suite";
                 const fs::path destination = stage_root /
                     (package_root_file ? fs::path{} : fs::path(L"Data")) / fs::path(ToWChar(item._path));
                 std::error_code error;
@@ -524,16 +536,7 @@ namespace Ailu::Build
                         return false;
                 }
             }
-            const fs::path shader_interop = fs::path(engine_root).parent_path() / L"Inc/Render/ShaderInterop.h";
-            if (fs::is_regular_file(shader_interop, error) &&
-                !AddCopy(result, items, destinations, shader_interop.wstring(), "Inc/Render/ShaderInterop.h",
-                         "runtime_support", Guid::EmptyGuid(), "shader compiler include"))
-                return false;
-            const fs::path shader_feature_interop = fs::path(engine_root).parent_path() / L"Inc/Render/ShaderFeatureInterop.h";
-            if (fs::is_regular_file(shader_feature_interop, error) &&
-                !AddCopy(result, items, destinations, shader_feature_interop.wstring(), "Inc/Render/ShaderFeatureInterop.h",
-                         "runtime_support", Guid::EmptyGuid(), "shader compiler include"))
-                return false;
+            // Shader interop headers come from the validated runtime suite, including in strict packages.
             return true;
         }
 
@@ -725,6 +728,15 @@ namespace Ailu::Build
 
         manifest = {};
         manifest._build_id = String(document["buildId"].GetString(), document["buildId"].GetStringLength());
+        if (document.HasMember("runtimeSuiteId"))
+        {
+            if (!document["runtimeSuiteId"].IsString())
+            {
+                error = "invalid runtimeSuiteId";
+                return false;
+            }
+            manifest._runtime_suite_id = String(document["runtimeSuiteId"].GetString(), document["runtimeSuiteId"].GetStringLength());
+        }
         manifest._platform = String(document["platform"].GetString(), document["platform"].GetStringLength());
         manifest._startup_scene_guid = Guid(String(document["startupSceneGuid"].GetString(),
                                                     document["startupSceneGuid"].GetStringLength()));
@@ -1065,6 +1077,29 @@ namespace Ailu::Build
             return result;
         }
 
+        const fs::path player_source = fs::absolute(fs::path(request._player_path)).lexically_normal();
+        const fs::path player_directory = player_source.parent_path();
+        const fs::path suite_record = player_directory / L"RuntimeSuite.json";
+        RuntimeSuite runtime_suite;
+        String suite_error;
+        if (!RuntimeSuiteReader::Load(suite_record.wstring(), runtime_suite, suite_error))
+        {
+            AddSuiteDiagnostic(result, suite_record, suite_error);
+            return result;
+        }
+        if (Lower(player_source.filename().generic_string()) != Lower(runtime_suite._player_path))
+        {
+            AddDiagnostic(result, "RUNTIME_SUITE_PLAYER_MISMATCH", player_source.wstring(), "--player does not name the Player in RuntimeSuite.json");
+            return result;
+        }
+        const bool debug_suite = runtime_suite._configuration == "Debug";
+        const bool debug_profile = graph._profile._configuration != "release";
+        if (debug_suite != debug_profile)
+        {
+            AddDiagnostic(result, "RUNTIME_SUITE_CONFIGURATION_MISMATCH", suite_record.wstring(), "Build profile and runtime suite configuration differ");
+            return result;
+        }
+
         CookRequest cook_request;
         cook_request._project_asset_root = project.AssetDirectory();
         cook_request._engine_asset_root = request._engine_asset_root;
@@ -1128,6 +1163,7 @@ namespace Ailu::Build
         PackageManifest manifest;
         manifest._strict_shaders = graph._profile._shader_policy == "strict";
         manifest._build_id = build_id;
+        manifest._runtime_suite_id = runtime_suite._suite_id;
         manifest._platform = graph._profile._platform;
         const WString startup_uri = graph._profile._startup_scene_override.empty()
             ? NormalizeStartupSceneUri(project.Descriptor()._startup_scene, project.Descriptor()._asset_directory)
@@ -1313,23 +1349,13 @@ namespace Ailu::Build
                      "pso_recipe", Guid::EmptyGuid(), "Validated PSO Recipe artifact"))
             return result;
 
-        const fs::path player_source(request._player_path);
-        if (!AddCopy(result, items, destinations, player_source.wstring(), player_source.filename().generic_string(),
-                     "runtime_binary", Guid::EmptyGuid(), "Player executable"))
+        if (!AddCopy(result, items, destinations, suite_record.wstring(), "RuntimeSuite.json", "runtime_suite", Guid::EmptyGuid(),
+                     "Official runtime suite record"))
             return result;
-        const fs::path player_directory = player_source.parent_path();
-        const String engine_name = fs::is_regular_file(player_directory / L"Engine_d.dll", error)
-            ? "Engine_d.dll" : "Engine.dll";
-        if (!AddCopy(result, items, destinations, (player_directory / ToWChar(engine_name)).wstring(), engine_name,
-                     "runtime_binary", Guid::EmptyGuid(), "Engine runtime"))
-            return result;
-        const String runtime_names[] = {"dxcompiler.dll", "dxil.dll", "WinPixEventRuntime.dll", "libfbxsdk.dll"};
-        for (const String &name : runtime_names)
+        for (const auto &file : runtime_suite._files)
         {
-            const fs::path source = player_directory / ToWChar(name);
-            if (fs::is_regular_file(source, error) &&
-                !AddCopy(result, items, destinations, source.wstring(), name, "runtime_binary", Guid::EmptyGuid(),
-                         "runtime dependency"))
+            if (!AddCopy(result, items, destinations, (player_directory / ToWChar(file._path)).wstring(), file._path,
+                         "runtime_suite", Guid::EmptyGuid(), "Verified runtime suite " + file._role))
                 return result;
         }
         const fs::path engine_config = request._engine_config_path.empty()
@@ -1354,8 +1380,8 @@ namespace Ailu::Build
             !WriteText((stage_path / L"Data/manifest.json").wstring(), ManifestJson(manifest)) ||
             !WriteText((stage_path / L"stage-plan.json").wstring(), StagePlanJson(items, !manifest._strict_shaders)) ||
             !WriteText((stage_path / L"BuildInfo.json").wstring(),
-                       std::format("{{\"version\":1,\"buildId\":\"{}\",\"profile\":\"{}\",\"assetCount\":{},\"fileCount\":{}}}\n",
-                                   build_id, request._profile_name, manifest._assets.size(), items.size())))
+                       std::format("{{\"version\":1,\"buildId\":\"{}\",\"runtimeSuiteId\":\"{}\",\"profile\":\"{}\",\"assetCount\":{},\"fileCount\":{}}}\n",
+                                   build_id, runtime_suite._suite_id, request._profile_name, manifest._assets.size(), items.size())))
         {
             AddDiagnostic(result, "STAGE_METADATA_FAILED", stage_path.wstring(), "Failed to write package metadata");
             return result;
@@ -1393,6 +1419,17 @@ namespace Ailu::Build
                 AddDiagnostic(result, "PAYLOAD_VERIFY_FAILED", path, "Runtime support hash or size does not match manifest");
                 return result;
             }
+        }
+        RuntimeSuite staged_suite;
+        if (!RuntimeSuiteReader::Load((stage_path / L"RuntimeSuite.json").wstring(), staged_suite, suite_error))
+        {
+            AddSuiteDiagnostic(result, stage_path / L"RuntimeSuite.json", suite_error);
+            return result;
+        }
+        if (staged_suite._suite_id != runtime_suite._suite_id || verified_manifest._runtime_suite_id != runtime_suite._suite_id)
+        {
+            AddDiagnostic(result, "RUNTIME_SUITE_STAGE_MISMATCH", stage_path.wstring(), "Staged runtime suite differs from the validated source suite");
+            return result;
         }
         fs::path previous;
         bool has_previous = false;
