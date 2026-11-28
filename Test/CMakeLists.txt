@@ -1390,9 +1390,11 @@ add_executable(WidgetAssetValidationSmoke EXCLUDE_FROM_ALL WidgetAssetValidation
 ailu_configure_test_target(WidgetAssetValidationSmoke)
 add_executable(WidgetAuthoringSmoke EXCLUDE_FROM_ALL WidgetAuthoringSmoke.cpp "${EDITOR_ROOT_PATH}/Src/Assets/WidgetAuthoring.cpp")
 ailu_configure_test_target(WidgetAuthoringSmoke)
-foreach(widget_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke)
-    add_custom_command(TARGET ${widget_smoke} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${widget_smoke}>"
+add_executable(AssetPersistenceSmoke EXCLUDE_FROM_ALL AssetPersistenceSmoke.cpp)
+ailu_configure_test_target(AssetPersistenceSmoke)
+foreach(asset_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke AssetPersistenceSmoke)
+    add_custom_command(TARGET ${asset_smoke} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${asset_smoke}>"
         VERBATIM)
 endforeach()
 add_custom_command(TARGET RuntimeSuiteSmoke POST_BUILD

@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-M3 · Widget 创作与登记，状态 **Accepted**。2026-11-28 从 M2 提交 `7e066f6b` 继续，已完成共享创作/登记、slot 定位校验及真实 Editor 双主题/Play/重开验收；本轮仅提交 M3，不合并主分支。
+M3a · 通用资产持久化收敛，状态 **Accepted**（核心 API/持久化与调用迁移）。从 M3 提交 `d29eef3d` 完成通用修正，独立提交后继续已授权 M4；额外真实 Editor 集成仍等待共享桌面锁，不合并主分支。
 
 - Branch: `codex/ai-peripheral/ai-peripheral-wave3-edab2647/player-delivery`。
 - Worktree: `F:/AiluEngine/Parallel/ai-peripheral-wave3-edab2647/worktrees/player-delivery`。
@@ -18,7 +18,8 @@ M3 · Widget 创作与登记，状态 **Accepted**。2026-11-28 从 M2 提交 `7
 | M1 配套交付 | Accepted | 干净 Debug、34 项套件、16 项真实增量、PackageBuilder 回滚、冻结缺5项和5条CLI门槛 PASS |
 | M2 静态 Verify | Accepted | Debug 构建、76 项统一静态、51 项 CLI 只读、34 项 M1 回归及 PackageBuilder PASS |
 | M3 Widget 创作注册 | Accepted | Debug、41 项控件树、76 项创作、76 项 M2 回归、双主题原生创建、Play 6 项和重开 7 资产身份 PASS |
-| M4 正常资产依赖与动态补充 | NotStarted | 等待 M3 |
+| M3a 通用资产持久化收敛 | Accepted | Debug、通用 67 项、Widget 76/41、Graph/Builder/Verifier76 PASS；额外 Editor 集成等待资源 |
+| M4 正常资产依赖与动态补充 | NotStarted | 等待 M3a 通过并提交 |
 | M5 独立启动与正式包 E2E | NotStarted | 等待 M4 |
 
 ## Decision Log
@@ -42,6 +43,7 @@ M3 · Widget 创作与登记，状态 **Accepted**。2026-11-28 从 M2 提交 `7
 - D17（2026-11-28）GUI 与 `asset.create kind=widget` 共用 Editor `WidgetAuthoring`；候选由既有 handler / SaveAssetDB(project,pending) 保存成功后才登记发布。避开 CreateAsset 待保存裸指针队列的失败回滚；无新数据库或 additionalAssets 副作用。
 - D18（2026-11-28）现有合法文档显式原地登记，GUID 冲突拒绝，不复制或重分配身份。控件树/slot 在 Deserialize 和写盘前按真实 parent factory 校验，定位诊断覆盖 URI/文件、树位置与 actual/expected 类型；不改变资产格式版本。
 - D19（2026-11-28）真实图像审查发现 Light 模态表单暗底，模态面板与 Light/Dark Popup 表单控件改用既有主题实色，状态颜色和几何保持，窗口遮罩/菜单模糊保留。M3 仅认证 Widget 工作流，不认证完整 B1、多 DPI 或 M5 Player/E2E。
+- D20（2026-11-28）按用户修正插入 M3a：通用创建/保存/登记回到 ResourceMgr，WidgetAuthoring 只保留构造/校验/内容复用。原子单文件保存保留 handler 原路径上下文；普通 GUI/自动化及单输出导入共用提交，legacy 多输出/sidecar 不宣称全事务。M3a 核心定向门槛通过后独立提交再进入 M4；额外 Editor 集成因共享桌面锁未运行，随 M4 待资源释放补验。
 
 ## Surprises & Discoveries
 
@@ -121,18 +123,26 @@ M3 · Widget 创作与登记，状态 **Accepted**。2026-11-28 从 M2 提交 `7
 两套主题新建对话框已截图审查；仅认证本次工作流/可读性，不认证完整 B1、多 DPI、未捕获控件状态、Player 或普通输入游戏 E2E。
 原主题/鼠标/窗口、测试配置/源码布局均已恢复，Main 场景与模板 SHA 一致，未保存临时场景内容。完整细节见 [M3](m3-widget-authoring.md#validation-evidence) 与 [总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m3/run-20261128-01/acceptance-summary.json)。
 
+### M3a · 2026-11-28 implementation acceptance
+
+来源 `d29eef3d` 加本次 dirty 实现；Debug 编译通过，通用 API/持久化 67/67、Widget 76/76、控件树 41/41、Graph、PackageBuilder 和静态 Verify 76/76 PASS。
+类型覆盖 Widget/Input/Script/Sprite 与单输出 Audio 元数据导入；真实文件锁阻断替换验证旧字节、无半登记与重试，重开 URI/GUID/依赖保持。Widget 无特殊提交代码。
+本次未改变 UI 几何或公开请求 schema；额外真实 Editor 集成三次启动前等待其它任务持有的共享锁，状态 NotRun，不声称 GUI/播放通过。
+完整保证边界和证据见 [M3a](m3a-asset-persistence.md#验收结果--2026-11-28)、[总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/asset-persistence/run-20261128-01/acceptance-summary.json)。
+
 ## Blockers
 
-M0–M3 定向门槛无阻塞。M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
+M0–M3a 核心定向门槛无阻塞。额外 Editor 集成及 M4 后续 GUI 操作等待机器 GPU/Desktop 共享锁，不绕过其它任务占用。
+M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
 项目 settings 与 descriptor 保存仍非原子事务。M5 需要可用图形/输入环境；不能以 M2 静态成功替代。
 
 ## Next Step
 
-本轮仅完成并提交 M3。下一次经明确指示从 [M4](m4-dynamic-dependencies.md) 开始正常依赖与动态补充；使用 M3 已登记 Widget，不为常规页面自动追加 profile 根。本轮不进入 M4。
+先独立提交通用修正 [M3a](m3a-asset-persistence.md)，随后继续用户已授权的 [M4](m4-dynamic-dependencies.md)；使用 M3 已登记 Widget，不为常规页面自动追加 profile 根。桌面锁释放后补做通用流程 Editor 集成及 M4 自身 GUI 验收。
 
 ## Outcomes
 
-M0–M3 已实现并独立签收，长期契约见 [build-identity](../../../architecture/build-identity.md)、[content-authoring](../../../architecture/content-authoring.md) 和 [game-ui](../../../architecture/game-ui.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
+M0–M3 已实现并独立签收，M3a 核心通用流程修正已验收，长期契约见 [asset-system](../../../architecture/asset-system.md)、[build-identity](../../../architecture/build-identity.md)、[content-authoring](../../../architecture/content-authoring.md) 和 [game-ui](../../../architecture/game-ui.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
 本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M4–M5 仍未实施，历史游戏运行成绩不因创作与实例化验收更新。
 
 ## Resume Protocol

@@ -39,8 +39,8 @@ Texture2D `.alasset`；Art 文件先作为初始 fixture 内容复制到 project
 ### Widget assets
 
 `asset.create kind=widget` 与 Asset Browser 的 Widget 创建入口共用 `WidgetAuthoring`，沿用 ResourceMgr/WidgetAsset handler。
-服务先保持候选 Asset 的独立 ownership，经 `SaveAsset` / `SaveAssetDB(project, pending)` 持久化成功后才 `RegisterAsset`
-并发布资源，避免未提交候选的裸指针进入 pending 列表。省略 `widget` 时创建含空 Canvas 的默认资产：
+WidgetAuthoring 仅构造、验证 Widget body 并判断内容是否可复用，持久化与原地登记分别调用所有普通资产共用的
+`ResourceMgr::CreateAndSaveAsset` / `RegisterAssetDocument`；它不直接操作索引或发布资源。省略 `widget` 时创建含空 Canvas 的默认资产：
 
 ```json
 {"kind":"widget","asset_path":"project://UI/HUD.alasset"}
@@ -64,18 +64,18 @@ Texture2D `.alasset`；Art 文件先作为初始 fixture 内容复制到 project
 
 ## Asset creation and persistence
 
-`asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。Widget 使用上面的候选流程；其他类型创建流程：
+`asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。普通资产共用以下流程：
 
 ```text
 validate path / kind
   ↓
 write Lua source (script) 或解析 texture/shader/entity reference
   ↓
-ResourceMgr::CreateAsset(path, object, overwrite=false)
+ResourceMgr::CreateAndSaveAsset(path, object)
   ↓
-ResourceMgr::SaveAsset(asset)      写 .alasset 文档
+handler 保存候选文档，提交项目索引
   ↓
-ResourceMgr::SaveAllUnsavedAssets() 更新 project asset database
+成功后登记并发布资源；失败返回结构化错误
 ```
 
 Asset 创建不是 Undo 操作。Recipe 在批量创建前先完成完整 planning；执行阶段若任一资产失败，已创建的 asset 会通过

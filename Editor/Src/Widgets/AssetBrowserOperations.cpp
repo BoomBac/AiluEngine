@@ -344,9 +344,7 @@ namespace Ailu
             if (!scene)
                 return false;
 
-            ResourceMgr::Get().CreateAsset(asset_path, scene);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, scene)._success;
         }
 
         bool CreateSpriteAsset(const fs::path &directory, const String &name)
@@ -362,10 +360,7 @@ namespace Ailu
                 return false;
 
             auto sprite = MakeRef<Render::Sprite>(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, sprite, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, sprite)._success;
         }
 
         bool CreateSpriteAtlasAsset(const fs::path &directory, const String &name)
@@ -381,10 +376,7 @@ namespace Ailu
                 return false;
 
             auto atlas = MakeRef<Render::SpriteAtlas>(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, atlas, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, atlas)._success;
         }
 
         bool CreateMaterialAsset(const fs::path &directory, const String &name, Render::Shader *shader)
@@ -407,10 +399,7 @@ namespace Ailu
                 material = Render::Material::CreateStandard(trimmed_name);
             else
                 material = MakeRef<Render::Material>(shader, trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, material) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, material)._success;
         }
 
         bool CreatePrefabAsset(ECS::Entity entity, const fs::path &target_directory)
@@ -438,10 +427,7 @@ namespace Ailu
                 return false;
 
             prefab->Name(prefab_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, prefab, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, prefab)._success;
         }
 
         bool CreateInputActionAsset(const fs::path &directory, const String &name)
@@ -457,9 +443,7 @@ namespace Ailu
                 return false;
 
             auto input_asset = MakeRef<InputActionAsset>(trimmed_name);
-            ResourceMgr::Get().CreateAsset(asset_path, input_asset);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, input_asset)._success;
         }
 
         bool CreateAnimationClipAsset(const fs::path &directory, const String &name)
@@ -476,10 +460,7 @@ namespace Ailu
 
             auto clip = MakeRef<AnimationClip>();
             clip->Name(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, clip, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, clip)._success;
         }
 
         bool CreateAnimationControllerAsset(const fs::path &directory, const String &name)
@@ -495,10 +476,7 @@ namespace Ailu
                 return false;
 
             auto controller = MakeRef<AnimationControllerAsset>(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, controller, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, controller)._success;
         }
 
         bool CreateBlendSpaceAsset(const fs::path &directory, const String &name)
@@ -514,10 +492,7 @@ namespace Ailu
                 return false;
 
             auto blend_space = MakeRef<BlendSpaceAsset>(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, blend_space, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, blend_space)._success;
         }
 
         bool CreateWidgetAsset(const fs::path &directory, const String &name)
@@ -565,9 +540,7 @@ namespace Ailu
                 return false;
             document.AddNode("Flow.Entry", {80.0f, 120.0f});
             document.Apply();
-            ResourceMgr::Get().CreateAsset(asset_path, graph);
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            return ResourceMgr::Get().CreateAndSaveAsset(asset_path, graph)._success;
         }
 
         bool CreateScriptAsset(const fs::path &directory, const String &name)
@@ -581,6 +554,14 @@ namespace Ailu
             const String asset_file_name = trimmed_name + String(".alasset");
             const String lua_asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), lua_file_name);
             const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), asset_file_name);
+            String normalized_uri;
+            Path document_path;
+            String path_error;
+            if (!ResourceMgr::Get().ResolveWritableAssetPath(asset_path, normalized_uri, document_path, path_error))
+            {
+                LOG_ERROR("AssetBrowser: script target is invalid: {}: {}", asset_path, path_error);
+                return false;
+            }
             const Path lua_sys_path = ResourceMgr::GetResSysPath(lua_asset_path);
             if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)) || fs::exists(lua_sys_path))
                 return false;
@@ -615,13 +596,23 @@ end
 return script
 )", trimmed_name);
             if (!FileManager::WriteFile(lua_sys_path, false, script_template))
+            {
+                std::error_code error;
+                fs::remove(lua_sys_path, error);
+                if (error)
+                    LOG_ERROR("AssetBrowser: could not remove failed script source {}: {}", PathUtils::ToUtf8(lua_sys_path), error.message());
                 return false;
+            }
             auto script_asset = MakeRef<ScriptAsset>(PathUtils::ToUtf8(lua_sys_path));
             script_asset->Name(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, script_asset) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+            const auto result = ResourceMgr::Get().CreateAndSaveAsset(asset_path, script_asset);
+            if (!result._success)
+            {
+                std::error_code error;
+                fs::remove(lua_sys_path, error);
+                LOG_ERROR("AssetBrowser: script creation failed: {} [{}]: {}", asset_path, result._code, result._message);
+            }
+            return result._success;
         }
 
         bool AssetBrowserOperations::RenameAsset(Asset *asset, const String &new_name)

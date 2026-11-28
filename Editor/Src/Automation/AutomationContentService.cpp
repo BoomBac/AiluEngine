@@ -184,17 +184,10 @@ namespace Ailu
 
             Asset *CreateAndSaveAsset(const String &asset_path, const Ref<Object> &object)
             {
-                Asset *asset = ResourceMgr::Get().CreateAsset(asset_path, object, false);
-                if (asset == nullptr || !ResourceMgr::Get().SaveAsset(asset))
-                {
-                    if (asset != nullptr)
-                        ResourceMgr::Get().UnRegisterAsset(asset);
-                    return nullptr;
-                }
-                // New assets must enter the project database so a restarted Editor
-                // can resolve their GUIDs without the in-memory registration.
-                ResourceMgr::Get().SaveAllUnsavedAssets();
-                return asset;
+                const auto result = ResourceMgr::Get().CreateAndSaveAsset(asset_path, object);
+                if (!result._success)
+                    LOG_ERROR("Asset creation failed: {} [{}]: {}", asset_path, result._code, result._message);
+                return result._success ? result._asset : nullptr;
             }
 
             String UriStem(StringView uri)
@@ -1537,8 +1530,8 @@ return script
                     }
                 }
                 rollback_token._updated_scripts.clear();
-                if (had_created_assets)
-                    ResourceMgr::Get().SaveAllUnsavedAssets();
+                if (had_created_assets && !ResourceMgr::Get().SaveAllUnsavedAssets())
+                    rollback_failures.emplace_back(MakeConflict("rollback_failed", "project://", "failed to persist the rolled-back asset index"));
             }
 
             bool ExecuteRecipeAssets(RecipePlan &plan, String &error, RecipeAssetRollback &rollback_token,
@@ -1581,6 +1574,13 @@ return script
 
                     if (spec._kind == "script")
                     {
+                        String normalized_uri;
+                        Path document_path;
+                        if (!ResourceMgr::Get().ResolveWritableAssetPath(spec._asset_path, normalized_uri, document_path, error))
+                        {
+                            rollback();
+                            return false;
+                        }
                         const Path source_path = ProjectSysPath(spec._source_path);
                         const Path asset_path = ProjectSysPath(spec._asset_path);
                         if (!WriteTextAtomically(source_path, spec._source))
@@ -2151,6 +2151,10 @@ return script
                 String asset_path;
                 String source_path;
                 if (!ResolveScriptPaths(path_it->second.AsString(), asset_path, source_path, error))
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
+                String normalized_uri;
+                Path document_path;
+                if (!ResourceMgr::Get().ResolveWritableAssetPath(asset_path, normalized_uri, document_path, error))
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || std::filesystem::exists(ProjectSysPath(asset_path)) ||
                     std::filesystem::exists(ProjectSysPath(source_path)))

@@ -6,6 +6,7 @@
 #include "Animation/SkeletonAsset.h"
 #include "Animation/TransformTrack.h"
 #include "Assets/AssetDocument.h"
+#include "Assets/AssetPersistence.h"
 #include "Assets/AssetArtifact.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/MeshArtifact.h"
@@ -186,7 +187,7 @@ bool SaveAssetDocument(const Path &sys_path, TDocument &document)
             prop.Serialize(&document, ar);
         }
     }
-    return ar.Save(sys_path);
+    return SaveAssetArchiveAtomically(ar, sys_path);
 }
 
 template<typename TDocument>

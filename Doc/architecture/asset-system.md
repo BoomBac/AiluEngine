@@ -270,12 +270,18 @@ ResourceMgr 支持 sub-asset register/unregister。
 
 ## Authoring-created assets
 
-Widget 创作通过 Editor 的 `WidgetAuthoring` 共用服务实现：Asset Browser 与公开自动化使用既有 handler 校验/保存文档，
-候选 Asset 经 `SaveAssetDB(project, pending)` 持久化成功后才登记并发布，不进入 `CreateAsset` 的待保存裸指针队列。
-现有文档原地登记保留 header GUID，路径/类型/GUID 冲突在发布前拒绝；不自动添加 profile 根。项目数据库的中途写入失败仍不构成跨文件原子事务。
+普通 Editor GUI/自动化资产创建统一使用 `ResourceMgr::CreateAndSaveAsset`，项目路径/可写/设备名/别名与冲突检查、候选保存、索引提交和发布由资产层组织。
+`RegisterAssetDocument` 原地登记既有文档并保留 header GUID，路径/类型/GUID 冲突在发布前拒绝；不会通过冲突自动生成另一份身份。
+WidgetAuthoring 仅保留 Widget body 构造、控件树验证与内容幂等策略，调用相同通用入口；没有自己的持久化或发布路径，也不自动添加 profile 根。
+低层 `CreateAsset` 保留内存注册/延迟保存兼容语义；普通创作入口不再依赖它来模拟持久化成功。
 
-`AutomationContentService` 通过 `ResourceMgr::CreateAsset` + `SaveAsset` 创建 ScriptAsset、Sprite、Material 和
-Prefab 文档，并在成功后调用 `SaveAllUnsavedAssets` 更新 project asset database。Batch mode 的 `ResourceMgr::Finalize`
+handler 共用的 `SaveAssetDocument` 和项目索引 `SaveAssetDB` 经 `SaveAssetArchiveAtomically` 完整写入同目录临时文件，成功后替换目标。
+handler context 仍指向真实文档路径，避免改变 Mesh identity 或相对 sidecar 的解析。单文件失败保留旧字节，revision/依赖仅在成功保存后更新。
+`SaveAllUnsavedAssets` 返回 bool，失败保留队列供重试；`UnRegisterAsset` 同时移除 pending 指针和资源/子资产索引。
+单输出图片/音频导入在 metadata 就绪后复用候选提交；多输出 Mesh 等仍按原批次补齐交叉引用，再走共同保存接口并传播失败。
+这些保证不等于文档、索引、来源 sidecar、派生 artifact 或既有多输出覆盖之间的全事务。
+
+`AutomationContentService` 创建 ScriptAsset、Sprite、Material 和 Prefab 文档时同样调用通用创建保存入口。Batch mode 的 `ResourceMgr::Finalize`
 不会保存 asset DB，因此 authoring 路径必须显式持久化；否则新资产在重启 Editor 后只能靠路径重新发现，GUID 引用
 （scene 中的 script/sprite/material）会失效。
 

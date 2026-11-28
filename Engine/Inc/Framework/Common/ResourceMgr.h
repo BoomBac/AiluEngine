@@ -95,6 +95,15 @@ namespace Ailu
     class FileWatchService;
     using SystemPath = Path;
 
+    struct AILU_API AssetOperationResult
+    {
+        bool _success = false;
+        bool _reused = false;
+        Asset *_asset = nullptr;
+        String _code;
+        String _message;
+    };
+
     class AILU_API ResourceMgr : public NonCopyable
     {
     public:
@@ -201,6 +210,10 @@ namespace Ailu
         bool HasMountedDomain(EAssetDomain domain) const;
         //在目标位置创建资产对象并将其注册
         Asset *CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite = true);
+        // Main-thread project authoring: persist a candidate before registration/publication, without overwriting another asset.
+        AssetOperationResult CreateAndSaveAsset(const String &asset_path, Ref<Object> obj);
+        AssetOperationResult RegisterAssetDocument(const String &asset_path, const Type *expected_type = nullptr);
+        bool ResolveWritableAssetPath(StringView input, String &asset_uri, Path &system_path, String &error) const;
         void DeleteAsset(Asset *asset);
         bool RenameAsset(Asset *p_asset, const String &new_name);
         bool MoveAsset(Asset *p_asset, const String &new_asset_path);
@@ -213,7 +226,7 @@ namespace Ailu
         void MarkAssetForReload(Asset *asset);
         void MarkAssetForReload(Asset *asset, EAssetUpdateReason reason);
         void SaveAllDirtyAssets();
-        void SaveAllUnsavedAssets();
+        bool SaveAllUnsavedAssets();
         //由 Editor 编辑操作标记 Asset 为 Dirty（revision 递增）。
         void MarkAssetDirty(Asset *asset);
         void MarkAssetDirty(Object *obj);
@@ -345,6 +358,8 @@ namespace Ailu
         Ref<Font> _default_font;
 
     private:
+        Scope<Asset> BuildAssetCandidate(const String &asset_path, const Ref<Object> &object);
+        AssetOperationResult CommitAssetCandidate(Scope<Asset> candidate, bool save_document);
         struct PendingAssetReload
         {
             EAssetUpdateReason _reason = EAssetUpdateReason::kSourceChanged;

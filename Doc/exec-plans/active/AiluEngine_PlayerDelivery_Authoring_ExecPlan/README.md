@@ -61,6 +61,7 @@ Windows x64 官方 Engine、Editor、Player、AiluBuild 的版本输出、Window
 | [M1 · 配套运行时](m1-paired-runtime.md) | P0 | 正确套件可交付；混配、缺件、替换和污染目录在静态检查中被拒，旧包完整。 |
 | [M2 · 静态 Verify](m2-launch-verification.md) | P0 | build 内校验、独立 verify、Editor 共用静态后端；不执行包内 EXE，报告静态成功和运行未验。 |
 | [M3 · Widget 创作与注册](m3-widget-authoring.md) | P1 | GUI/自动化复用创建保存逻辑，五个 Widget 重开后可解析，非法 slot 有定位诊断。 |
+| [M3a · 通用资产持久化收敛](m3a-asset-persistence.md) | 修正 | 创建/保存/登记走通用资产入口，移除 Widget 特殊持久化；独立验收提交后才进入 M4。 |
 | [M4 · 正常资产依赖与动态补充](m4-dynamic-dependencies.md) | P1 | Scene/ScriptAsset 等正常引用形成闭包，依赖保存重载不丢失；additionalAssets 仅补充，脚本诊断按声明状态处理。 |
 | [M5 · 独立启动与正式包 E2E](m5-packaged-e2e.md) | P1 | 干净目录复演公开路线，独立 smoke 验证正常启动/首帧，普通输入完成胜败和重开。 |
 

@@ -117,6 +117,8 @@ class NativeInput:
         self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self.user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         self.user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self.user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+        self.user32.GetDpiForWindow.restype = wintypes.UINT
         self.user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         self.user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
         self.user32.IsIconic.argtypes = [wintypes.HWND]
@@ -149,7 +151,7 @@ class NativeInput:
         assert self.user32.GetWindowRect(self.handle, ctypes.byref(self.original_rect))
         self.was_iconic = bool(self.user32.IsIconic(self.handle))
         self.was_visible = bool(self.user32.IsWindowVisible(self.handle))
-        self.report['native_input'] = dict(api='SendInput', pid=pid, handle=int(self.handle), trace=[])
+        self.report['native_input'] = dict(api='SendInput', pid=pid, handle=int(self.handle), dpi=self.user32.GetDpiForWindow(self.handle), trace=[])
 
     def Foreground(self):
         self.user32.ShowWindow(self.handle, 9)
