@@ -6,6 +6,7 @@
 #include "Framework/Math/Guid.h"
 #include "Animation/AnimationEvent.h"
 #include "Framework/Script/ScriptCamera.h"
+#include "Framework/Script/ScriptDeclarations.h"
 #include "Framework/Script/ScriptEngine.h"
 #include "Framework/Script/ScriptEntity.h"
 #include "Framework/Script/ScriptInput.h"
@@ -74,6 +75,7 @@ namespace Ailu
         void LateUpdateComponent(SceneManagement::Scene *scene, ECS::Entity entity, ECS::ScriptComponent &component, f32 delta_time,
                                  f32 render_alpha);
         void DestroyComponent(SceneManagement::Scene *scene, ECS::Entity entity, ECS::ScriptComponent &component);
+        // Inspector synchronization reads explicit declarations and safe literal defaults without executing Lua.
         bool SynchronizeComponentProperties(ECS::ScriptComponent &component);
         bool IsEnabled() const;
         f32 GetDeltaTime() const { return _last_delta_time; }
@@ -172,13 +174,6 @@ namespace Ailu
         {
             ScriptAnimator::AnimationEventRouter _on_event;
         };
-        struct ScriptPropertyDeclaration
-        {
-            String _name;
-            String _type_hint;
-            String _asset_type;
-        };
-
         struct ScriptPrototype
         {
             String _resolved_path;

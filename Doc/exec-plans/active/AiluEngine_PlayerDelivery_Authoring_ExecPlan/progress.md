@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-M3a · 通用资产持久化收敛，状态 **Accepted**（核心 API/持久化与调用迁移）。从 M3 提交 `d29eef3d` 完成通用修正，独立提交后继续已授权 M4；额外真实 Editor 集成仍等待共享桌面锁，不合并主分支。
+M4 · 从脚本变量声明收集普通资产依赖，状态 **Accepted**。集中 Debug、CPU 交付/回归、双主题原生创作与源 IO、真实重开、图像审查及 GameUI 全部通过，提交当前独立分支；M5 未开始，不合并主分支。
 
 - Branch: `codex/ai-peripheral/ai-peripheral-wave3-edab2647/player-delivery`。
 - Worktree: `F:/AiluEngine/Parallel/ai-peripheral-wave3-edab2647/worktrees/player-delivery`。
@@ -18,9 +18,9 @@ M3a · 通用资产持久化收敛，状态 **Accepted**（核心 API/持久化�
 | M1 配套交付 | Accepted | 干净 Debug、34 项套件、16 项真实增量、PackageBuilder 回滚、冻结缺5项和5条CLI门槛 PASS |
 | M2 静态 Verify | Accepted | Debug 构建、76 项统一静态、51 项 CLI 只读、34 项 M1 回归及 PackageBuilder PASS |
 | M3 Widget 创作注册 | Accepted | Debug、41 项控件树、76 项创作、76 项 M2 回归、双主题原生创建、Play 6 项和重开 7 资产身份 PASS |
-| M3a 通用资产持久化收敛 | Accepted | Debug、通用 67 项、Widget 76/41、Graph/Builder/Verifier76 PASS；额外 Editor 集成等待资源 |
-| M4 正常资产依赖与动态补充 | NotStarted | 等待 M3a 通过并提交 |
-| M5 独立启动与正式包 E2E | NotStarted | 等待 M4 |
+| M3a 通用资产持久化收敛 | Accepted | `768662d4`；Debug、通用67、Widget76/41、Graph/Builder/Verifier76 PASS；M4期间真实GUI/Play/重开补验PASS |
+| M4 源声明依赖与现有 Inspector | Accepted | Debug；解析71/typed32/依赖43/Graph62/交付47；通用67/Widget76/41/Verify82/脚本13；双主题原生/IO/重开/图像/GameUI PASS |
+| M5 独立启动与正式包 E2E | NotStarted | M4已通过，等待后续指令 |
 
 ## Decision Log
 
@@ -44,6 +44,14 @@ M3a · 通用资产持久化收敛，状态 **Accepted**（核心 API/持久化�
 - D18（2026-11-28）现有合法文档显式原地登记，GUID 冲突拒绝，不复制或重分配身份。控件树/slot 在 Deserialize 和写盘前按真实 parent factory 校验，定位诊断覆盖 URI/文件、树位置与 actual/expected 类型；不改变资产格式版本。
 - D19（2026-11-28）真实图像审查发现 Light 模态表单暗底，模态面板与 Light/Dark Popup 表单控件改用既有主题实色，状态颜色和几何保持，窗口遮罩/菜单模糊保留。M3 仅认证 Widget 工作流，不认证完整 B1、多 DPI 或 M5 Player/E2E。
 - D20（2026-11-28）按用户修正插入 M3a：通用创建/保存/登记回到 ResourceMgr，WidgetAuthoring 只保留构造/校验/内容复用。原子单文件保存保留 handler 原路径上下文；普通 GUI/自动化及单输出导入共用提交，legacy 多输出/sidecar 不宣称全事务。M3a 核心定向门槛通过后独立提交再进入 M4；额外 Editor 集成因共享桌面锁未运行，随 M4 待资源释放补验。
+- D21（2026-11-28，已撤回的未提交候选）独立窗口/GUI/API 编辑依赖及 unknown/closed/dynamic/scope 清单方案被 D23 替代；不属于当前接口或验收。
+- D22（2026-11-28）保留 profile 原子文本 writer、package-required 策略与 derived owner 真实性检查；JsonArchive 读树不可直接作为输出。旧 bounded scope 清单随 D23 撤回。
+- D23（2026-11-28，用户修订，优先于 D21 的创作入口）脚本资源引用应来自变量声明分析与现有资产属性 Inspector，不能新增独立资源窗口让用户重复维护。Header.Dependencies 为派生结果；当前 M4 未提交，旧候选验证不作为调整后方案的签收。现有 runtime 默认值求值会执行 Lua，需要独立无副作用分析入口。
+
+- D24（2026-11-28）实例默认缓存新增 optional _is_override，缺字段 true 保留旧数据；新默认 false，实际 Inspector 修改 true，Graph 排除 false/orphan。构建/Inspector 不执行 Lua；LuaLS 正常生成 typed 引用参数。
+- D25（2026-11-28）直接 module.field 才暴露 Inspector 属性；嵌套声明仍收资源边。工厂/保存/Graph/Verify 统一反射继承链匹配类型。
+- D26（2026-11-28）真实锁与CRLF反例要求公开源读取无断言、二进制字节保持；源写入/回滚共用通用原子文本 writer，支持空源并同步清除旧边。
+- D27（2026-11-28）Windows包目录提交仅对原生access/sharing/lock错误作每操作一秒有界重试；受控短暂锁成功、持续锁明确失败回滚。原始偶发占用者未捕获，不归因具体进程。
 
 ## Surprises & Discoveries
 
@@ -130,20 +138,29 @@ M3a · 通用资产持久化收敛，状态 **Accepted**（核心 API/持久化�
 本次未改变 UI 几何或公开请求 schema；额外真实 Editor 集成三次启动前等待其它任务持有的共享锁，状态 NotRun，不声称 GUI/播放通过。
 完整保证边界和证据见 [M3a](m3a-asset-persistence.md#验收结果--2026-11-28)、[总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/asset-persistence/run-20261128-01/acceptance-summary.json)。
 
+### M4 · 2026-11-28 implementation acceptance
+
+来源 `768662d4` 加 M4 dirty 实现；完整 Debug x64/codegen/package_player 通过，本地隔离 presets 不提交。共享源声明解析不执行 Lua，复用原生 Inspector；默认与实例 override 的 owner 分离，源编辑后重算依赖。
+解析71、typed引用32、源持久化43、Graph62、完整交付47；通用67、Widget创作76、控件树41、原Graph、PackageBuilder、静态Verify82、脚本13/13和ScriptSmoke均通过。
+真实双主题原生picker、源码刷新、顶层error不执行、空源清边/CRLF恢复、真实源读取锁/文档替换锁下字节与revision保持通过；正常退出后实际重开身份/值/flags保持，两次Editor均exit0。
+六张Inspector状态图直接审查通过；真实GameUI typed Widget/Input创建、加载与销毁清理通过。正式Player首帧/游戏E2E仍为M5，不混作本轮运行证据。
+目录提交真实150ms短暂锁恢复、持续锁1129ms后失败且旧包完整保持；原始间歇占用者未捕获，临时诊断已撤回。源码/AST/160列/62相对链接/diff/隔离Check通过，配置和测试触及的UI布局/材质字节已恢复。
+逐层证据和范围见 [M4](m4-dynamic-dependencies.md#validation) 与 [总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m4/source-declarations-20261128-01/acceptance-summary.json)。
+
 ## Blockers
 
-M0–M3a 核心定向门槛无阻塞。额外 Editor 集成及 M4 后续 GUI 操作等待机器 GPU/Desktop 共享锁，不绕过其它任务占用。
+M4 定向门槛无阻塞，真实重开/GameUI 已在共享锁空档完成；没有绕过其它任务占用。
 M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
 项目 settings 与 descriptor 保存仍非原子事务。M5 需要可用图形/输入环境；不能以 M2 静态成功替代。
 
 ## Next Step
 
-先独立提交通用修正 [M3a](m3a-asset-persistence.md)，随后继续用户已授权的 [M4](m4-dynamic-dependencies.md)；使用 M3 已登记 Widget，不为常规页面自动追加 profile 根。桌面锁释放后补做通用流程 Editor 集成及 M4 自身 GUI 验收。
+保持当前独立分支，M4 按本次全部通过的证据独立提交；M5 等待后续指令，不自动开始，也不合并主分支。
 
 ## Outcomes
 
 M0–M3 已实现并独立签收，M3a 核心通用流程修正已验收，长期契约见 [asset-system](../../../architecture/asset-system.md)、[build-identity](../../../architecture/build-identity.md)、[content-authoring](../../../architecture/content-authoring.md) 和 [game-ui](../../../architecture/game-ui.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
-本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M4–M5 仍未实施，历史游戏运行成绩不因创作与实例化验收更新。
+本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M4 已签收、M5 未开始，历史游戏运行成绩不因创作与实例化验收更新。
 
 ## Resume Protocol
 

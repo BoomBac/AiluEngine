@@ -74,6 +74,10 @@ The default Debug AiluBuild build invokes `build-debug --target package_player` 
 receives `AILU_SKIP_TEST_ENGINE_DEPLOYMENT=1`, preventing an attempted overwrite of the Engine DLL already loaded by AiluBuild; no process-global
 environment is changed. The explicit Release path retains `build-player-release`; Debug verification does not certify Release output.
 
+Package directory backup, candidate commit and rollback rename operations retry Windows access/sharing/lock errors for at most one second per operation.
+Other errors return immediately; persistent failure retains the existing diagnostic and rollback behavior. This does not change candidate validation or
+turn a static verification result into successful publication.
+
 Use `AiluRuntimeSuite inspect <Player.exe> <Engine.dll>` to diagnose old imports without metadata, or `validate <RuntimeSuite.json>` to validate a
 new suite. Unknown legacy files remain inspectable, but import presence alone is insufficient to promote them into a verified suite. None of these
 checks executes the inspected Player or Engine, verifies a first frame, or certifies gameplay.

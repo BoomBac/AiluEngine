@@ -1362,7 +1362,9 @@ namespace Ailu
         {
             AssetDocumentHeader header;
             if (LoadAssetDocumentHeader(ctx._system_path.wstring(), header))
-                _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()), header._dependencies);
+                _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()),
+                    asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                        ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
         }
 
 		//通知 FileWatcher 此修改来自引擎自身，接受为新 baseline，避免触发自身 Reload。
@@ -1436,7 +1438,8 @@ namespace Ailu
                         RebuildResourceLookups();
                 }
 		if (has_header)
-			_asset_registry.SetDependencies(handle, header._dependencies);
+			_asset_registry.SetDependencies(handle, asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
 		asset->RestoreRevision(asset->GetRevision());
 		asset->MarkSaved(asset->GetRevision());
 		UnregisterSubAssets(asset->GetGuid());
@@ -1998,7 +2001,8 @@ namespace Ailu
 				RegisterResource(normalized_asset_path, out_asset->_p_obj);
 				Asset *registered_asset = RegisterAsset(std::move(out_asset));
 				auto handle = _asset_registry.GetOrCreateHandle<Object>(registered_asset->GetGuid());
-				_asset_registry.SetDependencies(handle, header._dependencies);
+				_asset_registry.SetDependencies(handle, registered_asset->_asset_type == ScriptAsset::StaticType()
+                    ? registered_asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
 				RegisterEmbeddedMaterialSubAssets(registered_asset);
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "Load asset {} succeed after {} ms", normalized_asset_path,
                                  timer.GetElapsedSinceLastMark());
@@ -2176,7 +2180,9 @@ namespace Ailu
         RegisterResource(uri, asset->_p_obj);
         AssetDocumentHeader header;
         if (LoadAssetDocumentHeader(path.wstring(), header))
-            _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()), header._dependencies);
+            _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()),
+                    asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                        ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
         IndexSubAssets(asset, path);
         RegisterEmbeddedMaterialSubAssets(asset);
         AssetOperationResult result;

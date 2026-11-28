@@ -1392,7 +1392,18 @@ add_executable(WidgetAuthoringSmoke EXCLUDE_FROM_ALL WidgetAuthoringSmoke.cpp "$
 ailu_configure_test_target(WidgetAuthoringSmoke)
 add_executable(AssetPersistenceSmoke EXCLUDE_FROM_ALL AssetPersistenceSmoke.cpp)
 ailu_configure_test_target(AssetPersistenceSmoke)
-foreach(asset_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke AssetPersistenceSmoke)
+add_executable(ScriptDependencySmoke EXCLUDE_FROM_ALL ScriptDependencySmoke.cpp)
+ailu_configure_test_target(ScriptDependencySmoke)
+add_executable(ScriptDeclarationSmoke EXCLUDE_FROM_ALL ScriptDeclarationSmoke.cpp)
+ailu_configure_test_target(ScriptDeclarationSmoke)
+add_executable(ScriptAssetReferenceSmoke EXCLUDE_FROM_ALL ScriptAssetReferenceSmoke.cpp)
+ailu_configure_test_target(ScriptAssetReferenceSmoke)
+add_executable(ScriptResourceGraphSmoke EXCLUDE_FROM_ALL ScriptResourceGraphSmoke.cpp)
+ailu_configure_test_target(ScriptResourceGraphSmoke)
+add_executable(ScriptResourceDeliverySmoke EXCLUDE_FROM_ALL ScriptResourceDeliverySmoke.cpp)
+ailu_configure_test_target(ScriptResourceDeliverySmoke)
+foreach(asset_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke AssetPersistenceSmoke
+                            ScriptDependencySmoke ScriptDeclarationSmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke)
     add_custom_command(TARGET ${asset_smoke} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${asset_smoke}>"
         VERBATIM)

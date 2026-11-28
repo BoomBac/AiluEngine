@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTASSET_GEN_H__
 //Class ScriptAsset begin...........................
-#define SCRIPTASSET_GEN_H_13_GENERATED_BODY \
+#define SCRIPTASSET_GEN_H_14_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptAsset_Type();\
                                 static const Type* GetPrivateStaticClass();\

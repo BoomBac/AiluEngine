@@ -141,6 +141,7 @@ namespace Ailu
 
             AutomationObject result;
             result.emplace("asset_guid", AutomationValue(asset->GetGuid().ToString()));
+            result.emplace("revision", AutomationValue(static_cast<u64>(asset->GetRevision())));
             result.emplace("name", AutomationValue(AssetName(asset)));
             result.emplace("type", AutomationValue(AssetTypeName(asset)));
             result.emplace("path", AutomationValue(asset->_asset_path));

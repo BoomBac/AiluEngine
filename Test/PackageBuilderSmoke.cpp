@@ -10,13 +10,16 @@
 #include "Objects/JsonArchive.h"
 #include "Render/PsoRecipeArtifact.h"
 
+#include <Windows.h>
 #include <filesystem>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <thread>
 
 namespace
 {
@@ -29,6 +32,7 @@ namespace
     {
     public:
         explicit SmokeBuildReporter(std::ofstream &output) : _output(output) {}
+        ~SmokeBuildReporter() override { ReleaseCommitLock(); }
 
         void OnProgress(const Build::BuildProgressEvent &event) override
         {
@@ -43,6 +47,32 @@ namespace
                 _stage_tampered = target.good();
                 _stage_tamper_path.clear();
             }
+            if (!_commit_lock_path.empty() && event._stage == "Verify" &&
+                event._message.find("Static package checks passed; runtime not run") != String::npos)
+            {
+                const HANDLE handle = CreateFileW(_commit_lock_path.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                   nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+                _commit_lock_error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+                _commit_lock_created = handle != INVALID_HANDLE_VALUE;
+                _commit_lock_started = std::chrono::steady_clock::now();
+                _output << "commit lock: " << _commit_lock_path.string() << " created=" << _commit_lock_created.load()
+                        << " error=" << _commit_lock_error << " release_delay_ms=" << _commit_release_delay_ms << '\n';
+                _output.flush();
+                _commit_lock_path.clear();
+                if (handle != INVALID_HANDLE_VALUE)
+                {
+                    if (_commit_release_delay_ms != 0u)
+                    {
+                        _commit_release_thread = std::thread([this, handle, delay = _commit_release_delay_ms]()
+                        {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                            _commit_lock_released = CloseHandle(handle) != FALSE;
+                        });
+                    }
+                    else
+                        _commit_lock_handle = handle;
+                }
+            }
         }
 
         void OnDiagnostic(const Build::BuildDiagnostic &diagnostic) override
@@ -54,11 +84,43 @@ namespace
         bool IsCancellationRequested() const override { return false; }
         void ArmStageTamper(const fs::path &path) { _stage_tamper_path = path; _stage_tampered = false; }
         bool StageTampered() const { return _stage_tampered; }
+        void ArmCommitLock(const fs::path &path, u32 release_delay_ms)
+        {
+            ReleaseCommitLock();
+            _commit_lock_path = path;
+            _commit_release_delay_ms = release_delay_ms;
+            _commit_lock_created = false;
+            _commit_lock_released = false;
+            _commit_lock_error = ERROR_SUCCESS;
+        }
+        void ReleaseCommitLock()
+        {
+            if (_commit_release_thread.joinable()) _commit_release_thread.join();
+            if (_commit_lock_handle != INVALID_HANDLE_VALUE)
+            {
+                _commit_lock_released = CloseHandle(_commit_lock_handle) != FALSE;
+                _commit_lock_handle = INVALID_HANDLE_VALUE;
+            }
+        }
+        bool CommitLockCreated() const { return _commit_lock_created.load(); }
+        bool CommitLockReleased() const { return _commit_lock_released.load(); }
+        i64 CommitLockElapsedMilliseconds() const
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - _commit_lock_started).count();
+        }
 
     private:
         std::ofstream &_output;
         fs::path _stage_tamper_path;
         bool _stage_tampered = false;
+        fs::path _commit_lock_path;
+        HANDLE _commit_lock_handle = INVALID_HANDLE_VALUE;
+        std::thread _commit_release_thread;
+        std::atomic<bool> _commit_lock_created = false;
+        std::atomic<bool> _commit_lock_released = false;
+        DWORD _commit_lock_error = ERROR_SUCCESS;
+        u32 _commit_release_delay_ms = 0u;
+        std::chrono::steady_clock::time_point _commit_lock_started;
     };
 
     void Require(bool condition, const char *message)
@@ -68,6 +130,13 @@ namespace
             std::cerr << "FAIL: " << message << '\n';
             std::exit(1);
         }
+    }
+
+    void PrintBuildFailure(const Build::PackageBuildResult &result)
+    {
+        if (!result._success)
+            for (const auto &diagnostic : result._diagnostics)
+                std::cerr << diagnostic._code << ": " << diagnostic._message << '\n';
     }
 
     void WriteText(const fs::path &path, const std::string &text)
@@ -287,6 +356,7 @@ int main(int argc, char **argv)
 
     mark_progress("before first package execution");
     const auto first = Ailu::Build::PackageBuilder::Execute(request);
+    PrintBuildFailure(first);
     mark_progress("after first package execution");
     Require(first._success, "first package stage");
     Require(first._verification._success && first._verification._structure == "passed" && first._verification._runtime_suite == "passed" &&
@@ -356,6 +426,7 @@ int main(int argc, char **argv)
     request._build_id = "second";
     mark_progress("before second package execution");
     const auto second = Ailu::Build::PackageBuilder::Execute(request);
+    PrintBuildFailure(second);
     mark_progress("after second package execution");
     Require(second._success, "second package stage");
     Require(second._cook_cache_hit_count == 4u && second._cook_rebuilt_count == 0u,
@@ -367,6 +438,7 @@ int main(int argc, char **argv)
     request._build_id = "no-recipe";
     mark_progress("before package without recipe");
     const auto no_recipe = Ailu::Build::PackageBuilder::Execute(request);
+    PrintBuildFailure(no_recipe);
     mark_progress("after package without recipe");
     Require(no_recipe._success, "package without optional recipe succeeds");
     Ailu::Build::PackageManifest no_recipe_manifest;
@@ -382,6 +454,7 @@ int main(int argc, char **argv)
     mark_progress("before package with corrupt optional recipe");
     const auto corrupt_recipe = Ailu::Build::PackageBuilder::Execute(request);
     mark_progress("after package with corrupt optional recipe");
+    PrintBuildFailure(corrupt_recipe);
     Require(corrupt_recipe._success, "corrupt optional recipe does not fail package");
     Require(std::any_of(corrupt_recipe._diagnostics.begin(), corrupt_recipe._diagnostics.end(),
                         [](const auto &diagnostic) { return diagnostic._code == "PSO_RECIPE_SKIPPED"; }),
@@ -405,6 +478,7 @@ int main(int argc, char **argv)
         Require(SnapshotTree(published_package) == before_runtime_failures, "runtime omission preserves every published byte");
         fs::rename(retained, source);
         const auto repaired = Build::PackageBuilder::Execute(request);
+        PrintBuildFailure(repaired);
         Require(repaired._success, "restoring required runtime input makes the same request succeed");
         Require(Build::RuntimeSuiteReader::Sha256File(source_record.wstring()) == source_record_hash,
                 "consumer does not regenerate or rewrite the source suite record");
@@ -438,6 +512,39 @@ int main(int argc, char **argv)
     Require(SnapshotTree(published_package) == before_stage_tamper, "post-copy failure preserves every published byte");
     request._build_id = "after-staged-runtime-tamper";
     Require(Build::PackageBuilder::Execute(request)._success, "uncorrupted candidate succeeds after the rejected staged attempt");
+
+    request._build_id = "transient-commit-lock";
+    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-transient-commit-lock", 150u);
+    mark_progress("before transient commit directory lock");
+    const auto transient_lock = Build::PackageBuilder::Execute(request);
+    const bool transient_released_on_return = reporter.CommitLockReleased();
+    reporter.ReleaseCommitLock();
+    mark_progress("after transient commit directory lock; release thread joined");
+    PrintBuildFailure(transient_lock);
+    Require(reporter.CommitLockCreated() && reporter.CommitLockReleased() && transient_released_on_return,
+            "transient candidate directory lock was created and released before successful publication returned");
+    Require(transient_lock._success && transient_lock._verification._success,
+            "bounded commit retry publishes the statically verified candidate after a 150ms directory sharing denial");
+    Require(Build::PackageVerifier::Verify(transient_lock._package_path)._success, "transient-lock published package independently verifies");
+
+    const auto before_persistent_lock = SnapshotTree(published_package);
+    request._build_id = "persistent-commit-lock";
+    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-persistent-commit-lock", 0u);
+    mark_progress("before persistent commit directory lock");
+    const auto persistent_lock = Build::PackageBuilder::Execute(request);
+    const i64 persistent_lock_ms = reporter.CommitLockElapsedMilliseconds();
+    const bool persistent_held_on_return = !reporter.CommitLockReleased();
+    reporter.ReleaseCommitLock();
+    mark_progress("after persistent commit directory lock; handle explicitly released");
+    progress_file << "persistent commit lock duration_ms=" << persistent_lock_ms << '\n';
+    progress_file.flush();
+    Require(reporter.CommitLockCreated() && persistent_held_on_return && reporter.CommitLockReleased(),
+            "persistent directory sharing denial lasts through Execute and is released afterward");
+    Require(!persistent_lock._success && persistent_lock._verification._success && HasDiagnostic(persistent_lock, "COMMIT_FAILED"),
+            "persistent candidate directory lock fails specifically at commit after successful static verification");
+    // The retry budget is one second; allow normal scheduling/rollback overhead without accepting an unbounded wait.
+    Require(persistent_lock_ms >= 900 && persistent_lock_ms < 2500, "persistent commit sharing denial exhausts a bounded one-second retry budget");
+    Require(SnapshotTree(published_package) == before_persistent_lock, "exhausted commit retry restores every published path and byte");
 
     fs::remove(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png");
     request._build_id = "missing-font";

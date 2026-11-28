@@ -13,6 +13,8 @@
 #include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
+#include "Framework/Script/ScriptDeclarations.h"
+#include "Framework/Script/ScriptAssetValue.h"
 #include "Assets/TextureArtifact.h"
 #include "Assets/TextureImporter.h"
 #include "Assets/WidgetAsset.h"
@@ -134,6 +136,76 @@ const Type *ScriptAssetHandler::AssetType() const
     return ScriptAsset::StaticType();
 }
 
+namespace
+{
+    bool DeriveScriptDependencies(ResourceMgr &resources, const String &owner_uri, const String &source_file,
+                                  const Vector<AssetDependency> &previous, Vector<AssetDependency> &dependencies, bool &has_dynamic_resources)
+    {
+        const String resolved_source = ResolveExternalAssetPath(owner_uri, source_file);
+        const Path source_path = PathUtils::IsSystemPath(resolved_source) ? PathUtils::FromUtf8(resolved_source)
+                                                                       : resources.GetResSysPath(resolved_source);
+        std::ifstream input(source_path, std::ios::binary | std::ios::ate);
+        const auto length = input ? input.tellg() : std::streampos(-1);
+        if (length < 0 || static_cast<u64>(length) > 4u * 1024u * 1024u)
+        {
+            LOG_ERROR("Script source is missing or oversized: {} ({})", owner_uri, PathUtils::ToUtf8(source_path));
+            return false;
+        }
+        String source(static_cast<size_t>(length), '\0');
+        input.seekg(0);
+        if (!input.read(source.data(), static_cast<std::streamsize>(source.size())) || source.find('\0') != String::npos)
+            return false;
+        const auto analysis = AnalyzeScriptDeclarations(source);
+        has_dynamic_resources = analysis._has_dynamic_resources;
+        for (const auto &diagnostic : analysis._diagnostics)
+            LOG_WARNING("Script declaration {}:{} [{}]: {}", owner_uri, diagnostic._line, diagnostic._code, diagnostic._message);
+        std::map<Guid, EAssetDependencyType> merged;
+        for (const auto &edge : previous)
+            if (edge._type == EAssetDependencyType::kBuild || edge._type == EAssetDependencyType::kBuildAndRuntime)
+                merged[edge._guid] = EAssetDependencyType::kBuild;
+        const auto sub_assets = resources.GetSubAssets();
+        for (const auto &reference : analysis._resources)
+        {
+            String uri;
+            Asset *target = nullptr;
+            Guid guid;
+            if (reference._reference.find("://") != String::npos && ResourceMgr::TryNormalizeAssetUri(reference._reference, uri))
+            {
+                target = resources.GetAsset(uri);
+                if (target != nullptr) guid = target->GetGuid();
+            }
+            else
+            {
+                guid = Guid(reference._reference);
+                uri = resources.GuidToAssetPath(guid);
+                target = uri.empty() ? nullptr : resources.GetAsset(uri);
+            }
+            const Type *target_type = target != nullptr ? target->_asset_type : nullptr;
+            if (target != nullptr && guid != target->GetGuid())
+            {
+                const auto sub = std::find_if(sub_assets.begin(), sub_assets.end(), [&guid](const auto &entry) { return entry._guid == guid; });
+                target_type = sub == sub_assets.end() ? nullptr : sub->_type;
+            }
+            AssetDocumentHeader target_header;
+            if (target == nullptr || target_type == nullptr || target->_domain == EAssetDomain::kEditor ||
+                !ScriptAssetValue::IsTypeCompatible(reference._asset_type, target_type) ||
+                !LoadAssetDocumentHeader(resources.GetResSysPath(uri).wstring(), target_header) ||
+                Guid(target_header._guid) != target->GetGuid() || target_header._asset_type != target->_asset_type->FullName())
+            {
+                LOG_ERROR("Script {}:{} property {} requires registered {} resource {} with matching document identity",
+                          owner_uri, reference._line, reference._name, reference._asset_type, reference._reference);
+                return false;
+            }
+            const auto existing = merged.find(guid);
+            const bool build = existing != merged.end() && existing->second != EAssetDependencyType::kRuntime;
+            merged[guid] = build ? EAssetDependencyType::kBuildAndRuntime : EAssetDependencyType::kRuntime;
+        }
+        dependencies.clear();
+        for (const auto &[guid, kind] : merged) dependencies.emplace_back(guid, kind);
+        return true;
+    }
+}
+
 Scope<Asset> ScriptAssetHandler::Load(const AssetLoadContext &context)
 {
     ScriptAssetDocument document;
@@ -142,6 +214,9 @@ Scope<Asset> ScriptAssetHandler::Load(const AssetLoadContext &context)
 
     const String source_file = ResolveExternalAssetPath(context._asset_path, document._file);
     auto script_asset = MakeRef<ScriptAsset>(source_file);
+    if (!DeriveScriptDependencies(*context._resource_mgr, context._asset_path, source_file, document._header._dependencies,
+                                 script_asset->_resource_dependencies, script_asset->_has_dynamic_resources))
+        return nullptr;
     script_asset->Name(document._header._asset_name);
     auto asset = MakeScope<Asset>(Guid(document._header._guid), ScriptAsset::StaticType(), context._asset_path);
     asset->_p_obj = script_asset;
@@ -151,14 +226,26 @@ Scope<Asset> ScriptAssetHandler::Load(const AssetLoadContext &context)
 
 bool ScriptAssetHandler::Save(const AssetSaveContext &context)
 {
-    const ScriptAsset *script_asset = context._asset->As<ScriptAsset>();
+    ScriptAsset *script_asset = context._asset->As<ScriptAsset>();
     if (script_asset == nullptr)
         return false;
 
     ScriptAssetDocument document;
     document._header = MakeAssetDocumentHeader(context._asset);
+    AssetDocumentHeader previous;
+    const auto &previous_dependencies = std::filesystem::is_regular_file(context._system_path) &&
+        LoadAssetDocumentHeader(context._system_path.wstring(), previous)
+        ? previous._dependencies : script_asset->ResourceDependencies();
+    bool has_dynamic_resources = false;
+    if (!DeriveScriptDependencies(*context._resource_mgr, context._asset_path, script_asset->SourceFile(), previous_dependencies,
+                                 document._header._dependencies, has_dynamic_resources))
+        return false;
     document._file = PathUtils::GetFileName(script_asset->SourceFile(), true);
-    return SaveAssetDocument(context._system_path, document);
+    const auto dependencies = document._header._dependencies;
+    if (!SaveAssetDocument(context._system_path, document)) return false;
+    script_asset->_resource_dependencies = dependencies;
+    script_asset->_has_dynamic_resources = has_dynamic_resources;
+    return true;
 }
 
 // ============================================================

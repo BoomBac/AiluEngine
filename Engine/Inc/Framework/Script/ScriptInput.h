@@ -4,6 +4,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Math/ALMath.hpp"
+#include "Framework/Script/ScriptAssetValue.h"
 
 #include "generated/ScriptInput.gen.h"
 
@@ -35,6 +36,8 @@ namespace Ailu
         Vector2f GetVector2(const String &action_name) const;
         AFUNCTION(Script)
         bool LoadActionAsset(const String &asset_path) const;
+        AFUNCTION(Script)
+        bool LoadActionAsset(const ScriptAssetValue &asset) const;
         AFUNCTION(Script)
         bool PushContext(const String &context_name) const;
         AFUNCTION(Script)

@@ -20,6 +20,11 @@
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include "pch.h"
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <stdexcept>
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/utility/is_integer.hpp>
 #endif
@@ -82,57 +87,6 @@ namespace Ailu
             return text;
         }
 
-        bool IsLuaIdentifier(const String &text)
-        {
-            if (text.empty() || (!std::isalpha(static_cast<unsigned char>(text.front())) && text.front() != '_'))
-                return false;
-            return std::all_of(text.begin() + 1, text.end(), [](char character)
-            {
-                return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_';
-            });
-        }
-
-        void ParseScriptPropertyDeclarations(const String &source, Vector<std::pair<String, String>> &declarations)
-        {
-            std::istringstream stream(source);
-            String line;
-            bool property_marker = false;
-            while (std::getline(stream, line))
-            {
-                const String trimmed_line = TrimScriptPropertyText(line);
-                if (trimmed_line.find("-- @property") != String::npos)
-                {
-                    property_marker = true;
-                    continue;
-                }
-                if (!property_marker || trimmed_line.empty() || trimmed_line.starts_with("--"))
-                    continue;
-
-                const size_t comment_begin = line.find("--");
-                const String assignment = TrimScriptPropertyText(line.substr(0, comment_begin));
-                const String type_hint = comment_begin == String::npos
-                    ? String{}
-                    : TrimScriptPropertyText(line.substr(comment_begin + 2));
-                const size_t equals = assignment.find('=');
-                const size_t dot = assignment.rfind('.', equals == String::npos ? String::npos : equals);
-                if (equals == String::npos || dot == String::npos)
-                {
-                    property_marker = false;
-                    continue;
-                }
-
-                const String name = TrimScriptPropertyText(assignment.substr(dot + 1, equals - dot - 1));
-                if (!IsLuaIdentifier(name))
-                {
-                    property_marker = false;
-                    continue;
-                }
-
-                declarations.emplace_back(name, type_hint);
-                property_marker = false;
-            }
-        }
-
         String NormalizeScriptPropertyType(String type_name)
         {
             std::transform(type_name.begin(), type_name.end(), type_name.begin(), [](char character)
@@ -142,8 +96,7 @@ namespace Ailu
             return type_name;
         }
 
-#if AILU_ENABLE_LUA_SCRIPTING
-        std::optional<ECS::EScriptPropertyType> ResolveScriptPropertyType(const sol::object &value, const String &type_hint)
+        std::optional<ECS::EScriptPropertyType> ResolveScriptPropertyHint(const String &type_hint)
         {
             const String normalized_hint = NormalizeScriptPropertyType(type_hint);
             if (normalized_hint == "bool" || normalized_hint == "boolean") return ECS::EScriptPropertyType::kBool;
@@ -156,12 +109,95 @@ namespace Ailu
             if (normalized_hint == "color") return ECS::EScriptPropertyType::kColor;
             if (normalized_hint == "entity") return ECS::EScriptPropertyType::kEntity;
             if (normalized_hint == "asset") return ECS::EScriptPropertyType::kAsset;
+            return std::nullopt;
+        }
+
+        bool ParseLiteralNumber(const String &source, f64 &value)
+        {
+            const String text = TrimScriptPropertyText(source);
+            if (text.empty() || text.find('\0') != String::npos) return false;
+            char *end = nullptr;
+            errno = 0;
+            value = std::strtod(text.c_str(), &end);
+            return end == text.c_str() + text.size() && errno != ERANGE && std::isfinite(value);
+        }
+
+        bool MakeStaticProperty(const ScriptPropertyDeclaration &declaration, ECS::ScriptPropertyData &property)
+        {
+            property._name = declaration._name;
+            property._is_override = false;
+            if (declaration._is_asset)
+            {
+                property._type = ECS::EScriptPropertyType::kAsset;
+                property._asset_type = declaration._asset_type;
+                const auto value = ScriptAssetValue::FromReference(declaration._asset_type, declaration._reference);
+                property._asset_type = value._asset_type;
+                property._guid_value = value._guid;
+                return true;
+            }
+            const auto type = ResolveScriptPropertyHint(declaration._type_hint);
+            if (!type.has_value()) return false;
+            property._type = *type;
+            const String literal = TrimScriptPropertyText(declaration._default_value);
+            if (literal.empty()) return false;
+            if (*type == ECS::EScriptPropertyType::kBool)
+            {
+                if (literal != "true" && literal != "false") return false;
+                property._bool_value = literal == "true";
+                return true;
+            }
+            if (*type == ECS::EScriptPropertyType::kString)
+            {
+                if (!declaration._has_string_default) return false;
+                property._string_value = declaration._string_default;
+                return true;
+            }
+            if (*type == ECS::EScriptPropertyType::kInt || *type == ECS::EScriptPropertyType::kFloat)
+            {
+                f64 value = 0.0;
+                if (!ParseLiteralNumber(literal, value)) return false;
+                if (*type == ECS::EScriptPropertyType::kInt)
+                {
+                    if (value < std::numeric_limits<i32>::min() || value > std::numeric_limits<i32>::max()) return false;
+                    property._int_value = static_cast<i32>(value);
+                }
+                else
+                {
+                    if (std::abs(value) > std::numeric_limits<f32>::max()) return false;
+                    property._float_value = static_cast<f32>(value);
+                }
+                return true;
+            }
+            if (*type == ECS::EScriptPropertyType::kEntity) return true;
+            const size_t open = literal.find('(');
+            if (open == String::npos || !literal.ends_with(')')) return false;
+            const String arguments = TrimScriptPropertyText(literal.substr(open + 1u, literal.size() - open - 2u));
+            if (arguments.empty()) return true;
+            const u32 dimension = *type == ECS::EScriptPropertyType::kVector2 ? 2u : *type == ECS::EScriptPropertyType::kVector3 ? 3u : 4u;
+            size_t begin = 0u;
+            for (u32 index = 0u; index < dimension; ++index)
+            {
+                const size_t end = arguments.find(',', begin);
+                f64 value = 0.0;
+                if (!ParseLiteralNumber(arguments.substr(begin, end == String::npos ? String::npos : end - begin), value) ||
+                    std::abs(value) > std::numeric_limits<f32>::max() || (end == String::npos) != (index + 1u == dimension)) return false;
+                property._vector_value[index] = static_cast<f32>(value);
+                begin = end + 1u;
+            }
+            return true;
+        }
+
+#if AILU_ENABLE_LUA_SCRIPTING
+        std::optional<ECS::EScriptPropertyType> ResolveScriptPropertyType(const sol::object &value, const String &type_hint)
+        {
+            if (const auto type = ResolveScriptPropertyHint(type_hint); type.has_value()) return type;
             if (value.is<ScriptAssetValue>()) return ECS::EScriptPropertyType::kAsset;
             if (value.is<bool>()) return ECS::EScriptPropertyType::kBool;
             if (value.is<String>()) return ECS::EScriptPropertyType::kString;
             if (value.is<Vector2f>()) return ECS::EScriptPropertyType::kVector2;
             if (value.is<Vector3f>()) return ECS::EScriptPropertyType::kVector3;
             if (value.is<Vector4f>()) return ECS::EScriptPropertyType::kVector4;
+            if (value.is<Math::Color>()) return ECS::EScriptPropertyType::kColor;
             if (value.get_type() == sol::type::number)
                 return sol::utility::is_integer(value) ? ECS::EScriptPropertyType::kInt : ECS::EScriptPropertyType::kFloat;
             return std::nullopt;
@@ -552,39 +588,78 @@ namespace Ailu
 #endif
     }
 
-#if AILU_ENABLE_LUA_SCRIPTING
     bool ScriptSystem::SynchronizeComponentProperties(ECS::ScriptComponent &component)
     {
         if (component._script_asset == Guid::EmptyGuid())
             return false;
-        if (!_is_initialized)
-            Initialize();
-
         const auto resolved_path = ResolveScriptAssetPath(component._script_asset);
         if (!resolved_path.has_value())
             return false;
-
-        const String prototype_key = component._script_asset.ToString();
-        auto prototype_iter = _prototypes.find(prototype_key);
-        if (prototype_iter == _prototypes.end())
+        String source;
+        if (!ReadScriptSource(*resolved_path, source)) return false;
+        const auto analysis = AnalyzeScriptDeclarations(source);
+        for (auto &property : component._properties) property._is_orphan = true;
+        for (const auto &declaration : analysis._properties)
         {
-            ScriptPrototype prototype;
-            if (!LoadPrototype(component._script_asset, *resolved_path, prototype))
-                return false;
-            prototype_iter = _prototypes.find(prototype_key);
+            ECS::ScriptPropertyData defaults;
+            bool has_default = false;
+            try { has_default = MakeStaticProperty(declaration, defaults); }
+            catch (const std::invalid_argument &error) { LOG_WARNING("Script property {}: {}", declaration._name, error.what()); }
+            if (!has_default)
+            {
+                // Complex expressions remain runtime defaults. Existing authored values stay visible without evaluating that expression.
+                for (auto &property : component._properties)
+                    if (property._name == declaration._name)
+                    {
+                        property._is_orphan = false;
+                        if (property._type == ECS::EScriptPropertyType::kAsset && declaration._is_asset)
+                            property._asset_type = declaration._asset_type;
+                    }
+                LOG_WARNING("Script property {} has no safe static default; existing Inspector values are retained", declaration._name);
+                continue;
+            }
+            const auto existing = std::find_if(component._properties.begin(), component._properties.end(), [&defaults](const auto &property)
+            {
+                return property._name == defaults._name && property._type == defaults._type;
+            });
+            if (existing == component._properties.end()) component._properties.emplace_back(std::move(defaults));
+            else if (!existing->_is_override) *existing = std::move(defaults);
+            else
+            {
+                existing->_is_orphan = false;
+                if (existing->_type == ECS::EScriptPropertyType::kAsset) existing->_asset_type = defaults._asset_type;
+            }
         }
-
-        SynchronizeScriptProperties(component, prototype_iter->second);
         return true;
     }
 
-        void ScriptSystem::RegisterCoreBindings()
+#if AILU_ENABLE_LUA_SCRIPTING
+    void ScriptSystem::RegisterCoreBindings()
     {
         ScriptLuaBindingRegister::RegisterAll(_lua);
+        sol::table asset_value = _lua["ScriptAssetValue"];
+        const Vector<std::pair<String, String>> asset_factories = {
+            {"Sprite", "sprite"}, {"Texture2D", "texture2d"}, {"Material", "material"}, {"Mesh", "mesh"},
+            {"SkeletonMesh", "skeleton_mesh"}, {"AnimationClip", "animation_clip"}, {"AudioClip", "audio_clip"},
+            {"Script", "script"}, {"Prefab", "prefab"}, {"Widget", "widget"}, {"InputAction", "input_action"}};
+        for (const auto &[global_name, factory_name] : asset_factories)
+        {
+            auto factory = [asset_type = global_name](sol::optional<String> reference)
+            {
+                return ScriptAssetValue::FromReference(asset_type, reference.value_or(String{}));
+            };
+            _lua.set_function(global_name, factory);
+            asset_value.set_function(factory_name, factory);
+        }
         _lua.new_usertype<Vector2f>("Vector2f", "x", &Vector2f::x, "y", &Vector2f::y);
         _lua.set_function("Vec2", sol::overload([]() { return Vector2f{}; }, [](f32 x, f32 y) { return Vector2f{x, y}; }));
         _lua.new_usertype<Vector3f>("Vector3f", "x", &Vector3f::x, "y", &Vector3f::y, "z", &Vector3f::z);
         _lua.set_function("Vec3", sol::overload([]() { return Vector3f{}; }, [](f32 x, f32 y, f32 z) { return Vector3f{x, y, z}; }));
+        _lua.new_usertype<Vector4f>("Vector4f", "x", &Vector4f::x, "y", &Vector4f::y, "z", &Vector4f::z, "w", &Vector4f::w);
+        _lua.set_function("Vec4", sol::overload([]() { return Vector4f{}; }, [](f32 x, f32 y, f32 z, f32 w) { return Vector4f{x, y, z, w}; }));
+        _lua["Vector2"] = _lua["Vec2"];
+        _lua["Vector3"] = _lua["Vec3"];
+        _lua["Vector4"] = _lua["Vec4"];
         _lua.new_usertype<Math::Quaternion>("Quaternion", "x", &Math::Quaternion::x, "y", &Math::Quaternion::y,
                                              "z", &Math::Quaternion::z, "w", &Math::Quaternion::w);
         _lua.set_function("Quaternion", sol::overload([]() { return Math::Quaternion{}; },
@@ -749,19 +824,10 @@ namespace Ailu
             if (!type.has_value())
                 continue;
 
-            const auto property_iter = std::find_if(component._properties.begin(), component._properties.end(), [&name, type](
-                const ECS::ScriptPropertyData &property) { return property._name == name && property._type == type.value(); });
-            if (property_iter != component._properties.end())
-            {
-                property_iter->_is_orphan = false;
-                if (property_iter->_type == ECS::EScriptPropertyType::kAsset)
-                    property_iter->_asset_type = default_value.as<ScriptAssetValue>()._asset_type;
-                continue;
-            }
-
             ECS::ScriptPropertyData property;
             property._name = name;
             property._type = type.value();
+            property._is_override = false;
             if (property._type == ECS::EScriptPropertyType::kBool) property._bool_value = default_value.as<bool>();
             else if (property._type == ECS::EScriptPropertyType::kInt) property._int_value = default_value.as<i32>();
             else if (property._type == ECS::EScriptPropertyType::kFloat) property._float_value = default_value.as<f32>();
@@ -769,14 +835,27 @@ namespace Ailu
             else if (property._type == ECS::EScriptPropertyType::kVector2) property._vector_value = default_value.as<Vector2f>();
             else if (property._type == ECS::EScriptPropertyType::kVector3) property._vector_value = default_value.as<Vector3f>();
             else if (property._type == ECS::EScriptPropertyType::kVector4 || property._type == ECS::EScriptPropertyType::kColor)
-                property._vector_value = default_value.is<Vector4f>() ? default_value.as<Vector4f>() : Vector4f::kZero;
+            {
+                if (default_value.is<Math::Color>()) property._vector_value = default_value.as<Math::Color>();
+                else property._vector_value = default_value.is<Vector4f>() ? default_value.as<Vector4f>() : Vector4f::kZero;
+            }
             else if (property._type == ECS::EScriptPropertyType::kAsset)
             {
                 const auto asset = default_value.as<ScriptAssetValue>();
                 property._guid_value = asset._guid;
                 property._asset_type = asset._asset_type;
             }
-            component._properties.emplace_back(std::move(property));
+            const auto existing = std::find_if(component._properties.begin(), component._properties.end(), [&property](const auto &saved)
+            {
+                return saved._name == property._name && saved._type == property._type;
+            });
+            if (existing == component._properties.end()) component._properties.emplace_back(std::move(property));
+            else if (!existing->_is_override) *existing = std::move(property);
+            else
+            {
+                existing->_is_orphan = false;
+                if (existing->_type == ECS::EScriptPropertyType::kAsset) existing->_asset_type = property._asset_type;
+            }
         }
     }
 
@@ -942,10 +1021,7 @@ namespace Ailu
         prototype._prototype = object.as<sol::table>();
         if (!source.empty())
         {
-            Vector<std::pair<String, String>> declarations;
-            ParseScriptPropertyDeclarations(source, declarations);
-            for (auto &[name, type_hint] : declarations)
-                prototype._property_declarations.push_back({std::move(name), std::move(type_hint)});
+            prototype._property_declarations = AnalyzeScriptDeclarations(source)._properties;
         }
         _loaded_script_files[prototype._resolved_path] = resolved_path;
         _prototypes.insert_or_assign(prototype._resolved_path, std::move(prototype));
@@ -1119,12 +1195,6 @@ namespace Ailu
     }
 
 #if !AILU_ENABLE_LUA_SCRIPTING
-    bool ScriptSystem::SynchronizeComponentProperties(ECS::ScriptComponent &component)
-    {
-        (void) component;
-        return false;
-    }
-
     void ScriptSystem::DispatchPhysicsContact(SceneManagement::Scene *, const PhysicsContact2D &)
     {
     }

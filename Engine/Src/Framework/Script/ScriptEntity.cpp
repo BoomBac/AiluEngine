@@ -5,15 +5,25 @@
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
 #include "Assets/Asset.h"
+#include "Assets/PrefabAsset.h"
+#include "Assets/ScriptAsset.h"
+#include "Assets/WidgetAsset.h"
+#include "Animation/Clip.h"
+#include "Audio/AudioClip.h"
+#include "Input/InputActionAsset.h"
+#include "Render/2D/Sprite.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
+#include "Render/Texture.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Physics/2D/Physics2DComponents.h"
+
+#include <stdexcept>
 
 namespace Ailu
 {
     namespace
     {
-        Asset *ResolveScriptAsset(const Guid &guid);
-
         template<typename T>
         T MakeScriptHandle(SceneManagement::Scene *scene, ECS::Entity entity)
         {
@@ -441,17 +451,6 @@ namespace Ailu
         return IsValid() && HasComponent(type_name) && RemoveComponentByName(*_scene, _entity, type_name);
     }
 
-    namespace
-    {
-        Asset *ResolveScriptAsset(const Guid &guid)
-        {
-            if (guid == Guid::EmptyGuid())
-                return nullptr;
-            const String &path = ResourceMgr::Get().GuidToAssetPath(guid);
-            return path.empty() ? nullptr : ResourceMgr::Get().GetAsset(path);
-        }
-    }
-
     ScriptAssetValue ScriptAssetValue::Sprite() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Sprite"); }
     ScriptAssetValue ScriptAssetValue::Texture2D() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Texture2D"); }
     ScriptAssetValue ScriptAssetValue::Material() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Material"); }
@@ -461,9 +460,70 @@ namespace Ailu
     ScriptAssetValue ScriptAssetValue::AudioClip() { return MakeScriptAssetValue(Guid::EmptyGuid(), "AudioClip"); }
     ScriptAssetValue ScriptAssetValue::Script() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Script"); }
     ScriptAssetValue ScriptAssetValue::Prefab() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Prefab"); }
+    ScriptAssetValue ScriptAssetValue::Widget() { return MakeScriptAssetValue(Guid::EmptyGuid(), "Widget"); }
+    ScriptAssetValue ScriptAssetValue::InputAction() { return MakeScriptAssetValue(Guid::EmptyGuid(), "InputAction"); }
+
+    const Type *ScriptAssetValue::ResolveType(const String &asset_type)
+    {
+        if (asset_type == "Sprite") return Render::Sprite::StaticType();
+        if (asset_type == "Texture2D") return Render::Texture2D::StaticType();
+        if (asset_type == "Material") return Render::Material::StaticType();
+        if (asset_type == "Mesh") return Render::Mesh::StaticType();
+        if (asset_type == "SkeletonMesh") return Render::SkeletonMesh::StaticType();
+        if (asset_type == "AnimationClip") return AnimationClip::StaticType();
+        if (asset_type == "AudioClip") return AudioClip::StaticType();
+        if (asset_type == "Script" || asset_type == "ScriptAsset") return ScriptAsset::StaticType();
+        if (asset_type == "Prefab" || asset_type == "PrefabAssetDocument") return PrefabAssetDocument::StaticType();
+        if (asset_type == "Widget" || asset_type == "WidgetAsset") return WidgetAsset::StaticType();
+        if (asset_type == "InputAction" || asset_type == "InputActionAsset") return InputActionAsset::StaticType();
+        return Type::Find(asset_type);
+    }
+
+    bool ScriptAssetValue::IsTypeCompatible(const String &asset_type, const Type *actual_type)
+    {
+        const Type *expected_type = ResolveType(asset_type);
+        if (expected_type == nullptr) return false;
+        for (; actual_type != nullptr; actual_type = actual_type->BaseType())
+            if (actual_type == expected_type) return true;
+        return false;
+    }
+
+    ScriptAssetValue ScriptAssetValue::FromReference(const String &asset_type, const String &reference)
+    {
+        ScriptAssetValue value = MakeScriptAssetValue(Guid::EmptyGuid(), asset_type);
+        const Type *expected_type = ResolveType(asset_type);
+        if (expected_type == nullptr) throw std::invalid_argument("Unsupported script asset type: " + asset_type);
+        if (reference.empty()) return value;
+        auto *resources = ResourceMgr::TryGet();
+        if (resources == nullptr || reference.find('\0') != String::npos)
+            throw std::invalid_argument("Script asset reference cannot be resolved: " + reference);
+
+        const Asset *asset = nullptr;
+        if (reference.find("://") != String::npos)
+        {
+            String uri;
+            if (ResourceMgr::TryNormalizeAssetUri(reference, uri)) asset = resources->GetAsset(uri);
+            if (asset != nullptr && IsTypeCompatible(asset_type, asset->_asset_type)) value._guid = asset->GetGuid();
+        }
+        else
+        {
+            const Guid guid(reference);
+            const String &uri = resources->GuidToAssetPath(guid);
+            asset = uri.empty() ? nullptr : resources->GetAsset(uri);
+            if (asset != nullptr && asset->GetGuid() == guid && IsTypeCompatible(asset_type, asset->_asset_type))
+                value._guid = guid;
+            else if (asset != nullptr)
+                for (const auto &sub_asset : resources->GetSubAssets(expected_type))
+                    if (sub_asset._guid == guid) { value._guid = guid; break; }
+        }
+        if (value._guid.IsEmpty()) throw std::invalid_argument("Missing or incompatible " + asset_type + " reference: " + reference);
+        return value;
+    }
 
     bool ScriptAssetValue::IsValid() const
     {
-        return ResolveScriptAsset(_guid) != nullptr;
+        if (_guid.IsEmpty() || ResourceMgr::TryGet() == nullptr) return false;
+        try { return !FromReference(_asset_type, _guid.ToString())._guid.IsEmpty(); }
+        catch (const std::invalid_argument &) { return false; }
     }
 }

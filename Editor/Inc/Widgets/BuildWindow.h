@@ -49,7 +49,7 @@ namespace Ailu
             void SetStatus(const String &status);
 
             UI::Dropdown *_profile_dropdown = nullptr;
-            UI::ObjectAssetDropdown *_widget_asset_dropdown = nullptr;
+            UI::ObjectAssetDropdown *_additional_asset_dropdown = nullptr;
             UI::VerticalBox *_additional_assets_list = nullptr;
             UI::InputBlock *_output_input = nullptr;
             UI::ScrollView *_output_path_view = nullptr;

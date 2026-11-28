@@ -5,6 +5,7 @@
 #include "BuildPipeline/RuntimeSuite.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
 #include "Framework/Common/Utils.h"
+#include "Framework/Script/ScriptAssetValue.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <Windows.h>
@@ -28,6 +29,18 @@ namespace Ailu::Build
         {
             std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
             return value;
+        }
+
+        WString NormalizeResourceUri(const String &value)
+        {
+            const size_t separator = value.find("://");
+            if (separator == String::npos) return {};
+            const String domain = Lower(value.substr(0u, separator));
+            const String relative = value.substr(separator + 3u);
+            const fs::path path(ToWChar(relative));
+            if ((domain != "engine" && domain != "project") || relative.empty() || relative.find('\0') != String::npos || path.is_absolute() ||
+                path.has_root_name() || std::any_of(path.begin(), path.end(), [](const fs::path &part) { return part == L".."; })) return {};
+            return ToWChar(domain + "://") + path.lexically_normal().generic_wstring();
         }
 
         bool IsWithin(const fs::path &root, const fs::path &path)
@@ -231,17 +244,22 @@ namespace Ailu::Build
                                   IBuildReporter *reporter)
         {
             std::map<Guid, const PackageAssetRecord *> assets;
+            std::map<WString, Guid> logical_assets;
+            std::map<Guid, String> available_types;
             std::set<Guid> available;
             std::set<String> declared_files;
             for (const auto &asset : manifest._assets)
             {
                 assets.emplace(asset._guid, &asset);
+                logical_assets.emplace(asset._logical_path, asset._guid);
+                available_types.emplace(asset._guid, asset._type);
                 available.emplace(asset._guid);
                 for (const auto &file : asset._files) declared_files.emplace(Lower(file._path));
             }
             for (const auto &file : manifest._runtime_support_files) declared_files.emplace(Lower(file._path));
             for (const auto &sub_asset : manifest._sub_assets)
             {
+                available_types.emplace(sub_asset._guid, sub_asset._type);
                 if (!assets.contains(sub_asset._owner_guid))
                     return Error(result, "PACKAGE_SUBASSET_OWNER_MISSING", manifest_path,
                                  "Sub-asset owner is absent from the package: " + sub_asset._owner_guid.ToString(), sub_asset._guid);
@@ -284,6 +302,33 @@ namespace Ailu::Build
                 node._logical_path = asset._logical_path;
                 if (!BuildAssetGraphCollector::CollectDocumentReferences(path.wstring(), node, result._diagnostics))
                     return false;
+                for (const auto &sub_asset : manifest._sub_assets)
+                    if (sub_asset._owner_guid == asset._guid &&
+                        std::find(node._sub_asset_guids.begin(), node._sub_asset_guids.end(), sub_asset._guid) == node._sub_asset_guids.end())
+                        return Error(result, "PACKAGE_SUBASSET_IDENTITY_INVALID", path,
+                                     "Manifest sub-asset " + sub_asset._guid.ToString() + " is absent from its declared owner document " +
+                                     asset._guid.ToString(), sub_asset._guid,
+                                     {ToChar(asset._logical_path), "Manifest.SubAssets", sub_asset._guid.ToString()});
+                for (const auto &resource : node._script_resources)
+                {
+                    if (resource._reference.empty()) continue;
+                    Guid target_guid(resource._reference);
+                    if (resource._reference.find("://") != String::npos)
+                    {
+                        const auto target = logical_assets.find(NormalizeResourceUri(resource._reference));
+                        target_guid = target == logical_assets.end() ? Guid::EmptyGuid() : target->second;
+                    }
+                    const String origin = std::format("Script.Properties[{}] (line {})", resource._name, resource._line);
+                    const Vector<String> chain = {ToChar(asset._logical_path), origin, resource._reference};
+                    if (!available.contains(target_guid))
+                        return Error(result, "PACKAGE_SCRIPT_RESOURCE_MISSING", path,
+                                     "Typed Lua default " + resource._reference + " from " + origin + " is absent from the package", asset._guid, chain);
+                    const String &actual = available_types.at(target_guid);
+                    if (!ScriptAssetValue::IsTypeCompatible(resource._asset_type, ScriptAssetValue::ResolveType(actual)))
+                        return Error(result, "PACKAGE_SCRIPT_RESOURCE_TYPE_MISMATCH", path,
+                                     "Typed Lua default requires " + resource._asset_type + ", actual=" + actual, asset._guid, chain);
+                    node._references.push_back({target_guid, Guid::EmptyGuid(), EBuildReferenceKind::kRuntimeRequired, origin});
+                }
                 for (const auto &reference : node._references)
                 {
                     if (reference._kind == EBuildReferenceKind::kRuntimeRequired && !available.contains(reference._guid))

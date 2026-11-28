@@ -507,6 +507,10 @@ bool TestGeneratedLuaDeclarations()
                                      read_declaration(lua_directory / "scriptaudiosource.lua") +
                                      read_declaration(lua_directory / "scriptaudio.lua");
     bool all_ok = true;
+    all_ok &= Check(declaration.find("function Widget(reference) end") != std::string::npos &&
+                        declaration.find("function InputAction(reference) end") != std::string::npos &&
+                        declaration.find("---@overload fun(reference: string): ScriptAssetValue") != std::string::npos,
+                    "LuaLS asset declarations should expose Widget/Input defaults and optional reference parameters");
     all_ok &= Check(declaration.find("---@class ScriptTime") != std::string::npos,
                     "LuaLS declarations should contain ScriptTime");
     all_ok &= Check(declaration.find("---@type ScriptTime\ntime = {}") != std::string::npos,

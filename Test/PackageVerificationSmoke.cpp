@@ -257,9 +257,9 @@ int main(int argc, char **argv)
             Record(root / (String(name) + ".json"), result);
             Require(!result._success && result._runtime == "not_run", name);
             if (diagnostic != nullptr) Require(HasDiagnostic(result, diagnostic), "failure identifies its missing or incompatible input");
-            if (diagnostic != nullptr && String(diagnostic) == kMissingGuid)
+            if (diagnostic != nullptr && (String(diagnostic) == kMissingGuid || String(diagnostic) == "PACKAGE_SUBASSET_IDENTITY_INVALID"))
                 Require(result._structure == "passed" && result._runtime_suite == "passed" && result._dependencies == "failed",
-                        "self-consistent payload hashes reach the static dependency failure phase");
+                        "self-consistent package bytes reach the static dependency failure phase");
             Require(Snapshot(package) == changed_bytes, "failed verification is read-only");
             edits.Restore();
             Require(PackageVerifier::Verify(package.wstring())._success, "restoring fixture makes the same static request succeed");
@@ -366,6 +366,22 @@ int main(int argc, char **argv)
             document["subAssets"].PushBack(sub_asset, document.GetAllocator());
             WriteJson(manifest_path, document);
         }, kMissingGuid);
+        negative("subasset-not-in-existing-owner", [&](Edits &edits)
+        {
+            edits.Track(manifest_path);
+            auto document = ReadJson(manifest_path);
+            rapidjson::Value sub_asset(rapidjson::kObjectType);
+            sub_asset.AddMember("guid", "29999999-0000-0000-0000-000000000098", document.GetAllocator());
+            sub_asset.AddMember("ownerGuid", rapidjson::Value(document["startupSceneGuid"], document.GetAllocator()), document.GetAllocator());
+            sub_asset.AddMember("type", "SubAsset", document.GetAllocator());
+            sub_asset.AddMember("selector", "fixture", document.GetAllocator());
+            document["subAssets"].PushBack(sub_asset, document.GetAllocator());
+            WriteJson(manifest_path, document);
+            PackageManifest manifest;
+            String manifest_error;
+            Require(PackageManifestReader::Load(manifest_path.wstring(), (package / "Data").wstring(), manifest, manifest_error),
+                    "strict manifest load accepts a unique sub-asset GUID with an existing owner before membership verification");
+        }, "PACKAGE_SUBASSET_IDENTITY_INVALID");
         negative("build-info-schema-unsupported", [&](Edits &edits)
         {
             const auto path = package / "BuildInfo.json";

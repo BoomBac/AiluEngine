@@ -4,8 +4,10 @@
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationTransaction.h"
+#include "Automation/AutomationBuildProfileService.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
+#include "Assets/AssetPersistence.h"
 #include "Assets/WidgetAuthoring.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/ResourceMgr.h"
@@ -26,6 +28,8 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <fstream>
+#include <iterator>
 
 namespace Ailu
 {
@@ -157,29 +161,16 @@ namespace Ailu
 
             bool WriteTextAtomically(const Path &path, StringView text)
             {
-                std::error_code ec;
-                if (!path.parent_path().empty())
-                    std::filesystem::create_directories(path.parent_path(), ec);
-                if (ec)
-                    return false;
-                Path temporary = path;
-                temporary += ".tmp";
-                if (!FileManager::WriteFile(temporary, false, String(text)))
-                    return false;
-                std::filesystem::rename(temporary, path, ec);
-                if (ec)
-                {
-                    std::error_code ignored;
-                    std::filesystem::remove(temporary, ignored);
-                    return false;
-                }
-                return true;
+                return EnsureParentDirectory(path) && SaveAssetTextAtomically(text, path);
             }
 
             bool ReadTextFile(const Path &path, String &out)
             {
                 out.clear();
-                return FileManager::Exist(path) && FileManager::ReadFile(path, out);
+                std::ifstream input(path, std::ios::binary);
+                if (!input) return false;
+                out.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+                return !input.bad();
             }
 
             Asset *CreateAndSaveAsset(const String &asset_path, const Ref<Object> &object)
@@ -2008,6 +1999,7 @@ return script
 
         void AutomationContentService::Register(EditorAutomationRegistry &registry)
         {
+            RegisterBuildProfileMethods(registry);
             {
                 AutomationMethodDesc desc;
                 desc._name = "asset.create";
@@ -2548,6 +2540,11 @@ return script
                                          : ProjectSysPath(script->SourceFile());
             String previous;
             const bool had_previous = ReadTextFile(source_path, previous);
+            std::error_code source_error;
+            const bool source_exists = std::filesystem::exists(source_path, source_error);
+            if (source_error || (source_exists && !had_previous))
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
+                                              "Existing script source could not be read; no changes were made");
             const String previous_hash = had_previous ? HashHex(previous) : String{};
             if (const auto expected_it = arguments.find("expected_hash"); expected_it != arguments.end())
             {
@@ -2568,6 +2565,18 @@ return script
             if (!WriteTextAtomically(source_path, source_it->second.AsString()))
                 return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
                                               std::format("failed to write '{}'", PathUtils::ToUtf8(source_path)));
+            const auto previous_revision = asset->GetRevision();
+            asset->MarkModified();
+            if (!ResourceMgr::Get().SaveAsset(asset))
+            {
+                asset->RestoreRevision(previous_revision);
+                std::error_code restore_error;
+                const bool restored = had_previous ? WriteTextAtomically(source_path, previous)
+                                                  : std::filesystem::remove(source_path, restore_error);
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
+                    restored && !restore_error ? "Script declarations could not be saved; the previous source and asset were retained"
+                                               : "Script declaration save failed and its source could not be restored");
+            }
             ScriptSystem::Get().OnScriptFileChanged(source_path);
             const String &source = source_it->second.AsString();
             const u32 line_count = static_cast<u32>(1u + std::count(source.begin(), source.end(), '\n'));

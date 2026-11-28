@@ -20,9 +20,15 @@
 #include <Ext/rapidjson/inc/writer.h>
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <set>
+#include <thread>
+
+#if defined(_WIN32)
+#include <Windows.h>
+#endif
 
 namespace Ailu::Build
 {
@@ -41,6 +47,26 @@ namespace Ailu::Build
             String _reason;
             String _status = "copied";
         };
+
+        void RenamePackageDirectory(const fs::path &source, const fs::path &destination, std::error_code &error)
+        {
+#if defined(_WIN32)
+            constexpr u32 kRetryCount = 20u;
+            for (u32 attempt = 0u; attempt <= kRetryCount; ++attempt)
+            {
+                fs::rename(source, destination, error);
+                // MSVC filesystem preserves native Win32 error values in system_category().
+                if (!error || error.category() != std::system_category()) return;
+                const int native_error = error.value();
+                if (native_error != ERROR_ACCESS_DENIED && native_error != ERROR_SHARING_VIOLATION && native_error != ERROR_LOCK_VIOLATION)
+                    return;
+                if (attempt == kRetryCount) return;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+#else
+            fs::rename(source, destination, error);
+#endif
+        }
 
         String Lower(String value)
         {
@@ -1403,7 +1429,7 @@ namespace Ailu::Build
         if (fs::exists(package_path, error))
         {
             previous = output_parent / fs::path(ToWChar(".previous-" + build_id));
-            fs::rename(package_path, previous, error);
+            RenamePackageDirectory(package_path, previous, error);
             if (error)
             {
                 AddDiagnostic(result, "COMMIT_BACKUP_FAILED", package_path.wstring(), error.message());
@@ -1411,13 +1437,13 @@ namespace Ailu::Build
             }
             has_previous = true;
         }
-        fs::rename(stage_path, package_path, error);
+        RenamePackageDirectory(stage_path, package_path, error);
         if (error)
         {
             if (has_previous)
             {
                 std::error_code restore_error;
-                fs::rename(previous, package_path, restore_error);
+                RenamePackageDirectory(previous, package_path, restore_error);
             }
             AddDiagnostic(result, "COMMIT_FAILED", package_path.wstring(), error.message());
             return result;

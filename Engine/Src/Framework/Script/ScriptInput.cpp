@@ -83,6 +83,15 @@ namespace Ailu
         input_system.LoadAsset(*input_asset);
         return true;
     }
+    bool ScriptInput::LoadActionAsset(const ScriptAssetValue &asset) const
+    {
+        if (ScriptAssetValue::ResolveType(asset._asset_type) != InputActionAsset::StaticType() || !asset.IsValid())
+        {
+            LOG_ERROR("Lua input: expected a registered InputAction reference");
+            return false;
+        }
+        return LoadActionAsset(ResourceMgr::Get().GuidToAssetPath(asset._guid));
+    }
     bool ScriptInput::PushContext(const String &context_name) const
     {
         auto *application = Application::Instance();

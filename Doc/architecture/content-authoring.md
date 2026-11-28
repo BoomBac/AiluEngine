@@ -15,13 +15,14 @@
 
 ## Automation surface
 
-`AutomationContentService` 注册四个方法：
+`AutomationContentService` 注册以下内容方法，并注册 Build Profile 补充根查询/编辑方法：
 
 ```text
 asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset / WidgetAsset 创建
 asset.write_script  替换已有 ScriptAsset 的 Lua 源文件（destructive）
 game.recipe.preview 解析 GameRecipe 并返回 dry-run diff / conflicts
 game.recipe.apply   创建 recipe assets，然后把实体/组件修改作为单个事务应用
+build.profile_roots.get/.set 查询/编辑指定 profile 的补充资产根
 ```
 
 `asset.create` 和 `game.recipe.apply` 属于 safe-write；`asset.write_script` 属于 destructive-write，因为它会无 Undo 地
@@ -62,6 +63,46 @@ WidgetAuthoring 仅构造、验证 Widget body 并判断内容是否可复用，
 的 `additionalAssets`；资源是否进入包取决于消费者的持久引用和独立的依赖收集。
 
 
+## Script resource declarations
+
+脚本资源引用来自 Lua 变量声明，复用 `-- @property` 和现有 ScriptComponent Inspector。没有独立资源引用窗口或手工依赖编辑 API。
+
+```lua
+local Controller = {}
+-- @property
+Controller.pause_menu = Widget("project://Widgets/Pause.alasset")
+-- @property
+Controller.actions = InputAction("project://Input/Actions.alasset")
+function Controller:on_create()
+    ui.create_widget(self.pause_menu)
+    input:load_action_asset(self.actions)
+end
+return Controller
+```
+
+Widget/InputAction 与既有 Sprite、Texture2D、Material、Mesh、SkeletonMesh、AnimationClip、AudioClip、Script、Prefab 工厂接受可选的固定 URI/GUID。
+无参工厂保留空 typed reference，供 Inspector 配置；运行时保持 opaque Asset Handle，不暴露 GUID/path；UI/Input 直接接受 typed 引用，原字符串入口兼容。工厂只解析登记元数据与类型，不强制加载 GPU 目标。
+LuaLS 的工厂参数和 typed loader 重载随正常 AiluHeadTool 生成。
+类型兼容在工厂、保存、Collect 和 Verify 中统一沿反射继承链判断，例如 Mesh 引用可接受 SkeletonMesh，反向不成立。
+
+`AnalyzeScriptDeclarations` 是 Engine 层无副作用解析入口。它识别支持的明确资源构造声明、属性默认值和已知 UI/Input 加载入口，跳过注释及字符串中的伪声明；
+导入/加载/保存、Inspector 与 Build/静态 Verify 共用它，不在构建或 Inspector 中执行 Lua chunk。运行时实例仍按原生命周期执行 Lua prototype。
+支持范围不等于通用 Lua 求值：拼接、无法识别的表达式、资源变量/工厂遮蔽等保守报告 dynamic，含 owner、字段和源行号。
+
+固定默认引用属于 ScriptAsset；handler 自动派生 `Header.Dependencies`，其运行时缓存只读，保存时保留旧 Build 职责并重算 Runtime 边。
+源码直接修改后，Collect/Verify 从当前 Lua 重新提取，不依赖陈旧 Header。公开 `asset.write_script` 同步通用 SaveAsset，派生保存失败恢复旧源码和 revision。
+
+实例覆盖属于 Scene/Prefab。ScriptPropertyData 的可选 `_is_override` 缺字段默认 true，保留旧资产值；新建默认缓存显式 false。
+Inspector 实际修改后标 true；源默认修改刷新未覆盖值，覆盖值保留；orphan 和非 override 默认缓存不再额外形成 Scene/Prefab 依赖边。
+Inspector 仍使用原生 ObjectAssetDropdown，支持已登记但未加载的 Widget/Input 等类型。
+可展示属性限定直接 `module.field` 声明；嵌套字段保留资源边并给出属性不支持诊断，不伪装成顶层属性。
+`asset.write_script` 在已有源文件不可读取时拒绝覆盖；派生文档保存失败时恢复旧源码和资产 revision。`asset.inspect` 返回只读 revision。
+公开文本读取使用可失败的二进制流，脚本写入和回滚共用 `SaveAssetTextAtomically`，保留原始换行和空文件；不调用遇到读取失败会断言的旧 FileManager 文本入口。
+
+无资源脚本和完整固定声明在支持范围内为 closed，不再因 Script 类型一律报警。不可静态闭合内容遵循 warn/strict（Release 强制 strict）；
+非空 additionalAssets 不能把 dynamic 变成 closed。它仍可在 warn 策略下补充动态内容根，不能据此宣称运行时引用已全部证明。
+`build.profile_roots.get/.set` 和 BuildWindow 的 Extra Assets 使用相同 BuildProfileStore，保留其它 profile/未知字段并在写入失败时保留原文件。
+
 ## Asset creation and persistence
 
 `asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。普通资产共用以下流程：
@@ -83,7 +124,7 @@ Asset 创建不是 Undo 操作。Recipe 在批量创建前先完成完整 planni
 `rollback_failures` 结构化返回。
 
 `asset.write_script` 支持 `expected_hash` 防止盲覆盖，并在写入前调用 `ScriptSystem::ValidateScriptSource` 做
-compile-only 检查；写入使用临时文件 + rename，并通知 `ScriptSystem::OnScriptFileChanged` 触发热重载。
+compile-only 检查；写入使用临时文件 + rename，成功保存派生资产依赖后通知 `ScriptSystem::OnScriptFileChanged` 触发热重载。
 
 ## GameRecipe
 

@@ -327,6 +327,9 @@ public:                                                                 \
             APROPERTY()
             Guid _guid_value = Guid::EmptyGuid();
             String _asset_type;
+            // Legacy documents omitted this flag and therefore retain their authored values as overrides.
+            APROPERTY()
+            bool _is_override = true;
             APROPERTY()
             bool _is_orphan = false;
         };

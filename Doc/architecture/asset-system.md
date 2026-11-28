@@ -289,6 +289,30 @@ handler context 仍指向真实文档路径，避免改变 Mesh identity 或相�
 文件；脚本更新由 destructive `asset.write_script` 单独负责。详见
 [content-authoring.md](content-authoring.md)。
 
+## Script resource declarations and package closure
+
+Script defaults are declared in Lua typed variables (`Widget("project://...")`, `InputAction("GUID")` and the existing typed asset constructors).
+`AnalyzeScriptDeclarations` is shared by source import/load/save, the existing ScriptComponent Inspector, collection and static package verification.
+It does not execute Lua. Inspector synchronization also uses static defaults; normal runtime prototype execution retains its lifecycle.
+
+The Script handler derives Runtime edges from source and projects them into `Header.Dependencies`. Previous Build responsibilities remain intact;
+a source-removed runtime use of BuildAndRuntime becomes Build. The runtime dependency cache has no authoring setter. Save failure retains the previous cache,
+registry publication and document. Load/reload publish freshly derived edges rather than overwriting them with stale Header data.
+Collect and Verify resolve current source URI/GUID/type against their own asset/manifest indexes, including actual subasset owner membership.
+Type compatibility follows the reflected base-type chain consistently in factories, persistence, collection and verification (for example Mesh accepts SkeletonMesh).
+
+Scene HUD and Widget texture references retain their owners. ScriptComponent property values additionally distinguish instance overrides from cached defaults:
+optional `_is_override` defaults to true for old serialized values, preserving user configuration. New default caches are false; Inspector edits become true.
+Only non-orphan overrides contribute Scene/Prefab edges; default references belong to ScriptAsset, so changing a source default can remove the old dependency.
+This additive optional field preserves the existing Scene/Asset format numbers.
+
+Closed is derived relative to supported declarations, not a persisted author toggle. Unsupported dynamic expressions or shadowing warn in development/warn
+profiles and fail strict or release collection. There is no hand-maintained Script dependency/scope list or independent resource window.
+Profile additionalAssets remain explicit supplemental roots; they cannot certify an unresolved script as closed.
+Inspector properties use direct `module.field` declarations; nested resource declarations still contribute dependencies without becoming misleading top-level properties.
+`BuildProfileStore` shares atomic profile editing between BuildWindow and automation, preserving other profiles and unknown fields. Serialized JSON uses
+`SaveAssetTextAtomically`; JsonArchive's read tree is separate from its serialization output tree. Pure build input scripts do not require runtime closure policy.
+
 ## Shutdown
 
 Resource/asset subsystem shutdown 时要处理：

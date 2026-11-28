@@ -2,6 +2,7 @@
 
 #include "EditorApp.h"
 #include "BuildPipeline/BuildVerification.h"
+#include "BuildPipeline/BuildProfileStore.h"
 #include "Common/EditorPopup.h"
 #include "Widgets/StyleThemeEditor.h"
 #include "UI/Style/UITheme.h"
@@ -14,7 +15,7 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Project/ProjectManager.h"
-#include "Assets/WidgetAsset.h"
+#include "Scene/Scene.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/ObjectAssetDropdown.h"
@@ -108,118 +109,6 @@ namespace Ailu::Editor
                 return false;
             for (auto it = document["profiles"].MemberBegin(); it != document["profiles"].MemberEnd(); ++it)
                 names.emplace_back(it->name.GetString(), it->name.GetStringLength());
-            return true;
-        }
-
-        rapidjson::Value *FindProfile(rapidjson::Document &document, const String &profile_name)
-        {
-            if (!document.IsObject() || !document.HasMember("profiles") || !document["profiles"].IsObject())
-                return nullptr;
-            auto &profiles = document["profiles"];
-            for (auto it = profiles.MemberBegin(); it != profiles.MemberEnd(); ++it)
-            {
-                if (profile_name == String(it->name.GetString(), it->name.GetStringLength()))
-                    return &it->value;
-            }
-            return nullptr;
-        }
-
-        bool ReadProfileAdditionalAssets(const WString &path, const String &profile_name, Vector<String> &assets)
-        {
-            std::ifstream input(fs::path(path), std::ios::binary);
-            if (!input)
-                return false;
-            rapidjson::Document document;
-            rapidjson::IStreamWrapper stream(input);
-            document.ParseStream(stream);
-            rapidjson::Value *profile = FindProfile(document, profile_name);
-            if (profile == nullptr || !profile->IsObject())
-                return false;
-            assets.clear();
-            if (!profile->HasMember("additionalAssets"))
-                return true;
-            const auto &asset_array = (*profile)["additionalAssets"];
-            if (!asset_array.IsArray())
-                return false;
-            for (const auto &entry : asset_array.GetArray())
-            {
-                if (!entry.IsString())
-                    return false;
-                assets.emplace_back(entry.GetString(), entry.GetStringLength());
-            }
-            return true;
-        }
-
-        bool WriteProfileAdditionalAssets(const WString &path, const String &profile_name,
-                                          const Vector<String> &assets, String &error)
-        {
-            std::ifstream input(fs::path(path), std::ios::binary);
-            if (!input)
-            {
-                error = "BuildProfiles.json could not be opened";
-                return false;
-            }
-            rapidjson::Document document;
-            rapidjson::IStreamWrapper stream(input);
-            document.ParseStream(stream);
-            if (document.HasParseError())
-            {
-                error = "BuildProfiles.json contains invalid JSON";
-                return false;
-            }
-            rapidjson::Value *profile = FindProfile(document, profile_name);
-            if (profile == nullptr || !profile->IsObject())
-            {
-                error = "Selected profile is missing or invalid";
-                return false;
-            }
-
-            rapidjson::Value asset_array(rapidjson::kArrayType);
-            for (const String &asset : assets)
-            {
-                rapidjson::Value value;
-                value.SetString(asset.data(), static_cast<rapidjson::SizeType>(asset.size()), document.GetAllocator());
-                asset_array.PushBack(value, document.GetAllocator());
-            }
-            if (profile->HasMember("additionalAssets"))
-                (*profile)["additionalAssets"].Swap(asset_array);
-            else
-            {
-                rapidjson::Value key("additionalAssets", document.GetAllocator());
-                profile->AddMember(key, asset_array, document.GetAllocator());
-            }
-
-            rapidjson::StringBuffer buffer;
-            rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
-            document.Accept(writer);
-            const fs::path profile_path(path);
-            fs::path temporary_path = profile_path;
-            temporary_path += L".tmp";
-            {
-                std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
-                if (!output)
-                {
-                    error = "Temporary BuildProfiles.json could not be created";
-                    return false;
-                }
-                output.write(buffer.GetString(), static_cast<std::streamsize>(buffer.GetSize()));
-                if (!output)
-                {
-                    error = "Temporary BuildProfiles.json could not be written";
-                    output.close();
-                    std::error_code remove_error;
-                    fs::remove(temporary_path, remove_error);
-                    return false;
-                }
-            }
-            if (!::MoveFileExW(temporary_path.c_str(), profile_path.c_str(),
-                               MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            {
-                error = std::format("BuildProfiles.json replace failed ({})", ::GetLastError());
-                std::error_code remove_error;
-                fs::remove(temporary_path, remove_error);
-                return false;
-            }
             return true;
         }
 
@@ -352,6 +241,7 @@ namespace Ailu::Editor
         profile_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
             .Size({80.0f, 0.0f});
         _profile_dropdown = profile_row->AddChild<UI::Dropdown>();
+        _profile_dropdown->Name("BuildProfile");
         _profile_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
         _profile_dropdown->_on_selected_changed += [this](i32)
         {
@@ -371,28 +261,30 @@ namespace Ailu::Editor
         auto *additional_assets_row = root->AddChild<UI::HorizontalBox>();
         additional_assets_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed)
             .Size({0.0f, 30.0f});
-        additional_assets_row->AddChild<UI::Text>("Runtime Widgets")->GetSlotAs<UI::LinearSlot>()
+        additional_assets_row->AddChild<UI::Text>("Extra Assets")->GetSlotAs<UI::LinearSlot>()
             .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({120.0f, 0.0f});
-        _widget_asset_dropdown = additional_assets_row->AddChild<UI::ObjectAssetDropdown>(WidgetAsset::StaticType());
-        _widget_asset_dropdown->SetAllowNone(true);
-        _widget_asset_dropdown->SetStyleId("Editor.PropertyDropdown");
-        _widget_asset_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
+        _additional_asset_dropdown = additional_assets_row->AddChild<UI::ObjectAssetDropdown>(nullptr);
+        _additional_asset_dropdown->Name("BuildAdditionalAsset");
+        _additional_asset_dropdown->SetAllowNone(true);
+        _additional_asset_dropdown->SetStyleId("Editor.PropertyDropdown");
+        _additional_asset_dropdown->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill)
             .Margin(UI::Padding(2.0f, 1.0f, 4.0f, 1.0f));
-        UI::Button *add_widget_asset = nullptr;
-        AddButton(additional_assets_row, "Add", add_widget_asset, 60.0f);
-        add_widget_asset->OnMouseClick() += [this](UI::UIEvent &event)
+        UI::Button *add_asset = nullptr;
+        AddButton(additional_assets_row, "Add", add_asset, 60.0f);
+        add_asset->Name("BuildAdditionalAdd");
+        add_asset->OnMouseClick() += [this](UI::UIEvent &event)
         {
-            if (_widget_asset_dropdown == nullptr || _profile_dropdown == nullptr ||
-                _widget_asset_dropdown->GetSelectedGuid().IsEmpty())
+            if (_additional_asset_dropdown == nullptr || _profile_dropdown == nullptr ||
+                _additional_asset_dropdown->GetSelectedGuid().IsEmpty())
             {
-                SetStatus("Select a WidgetAsset to add");
+                SetStatus("Select a registered asset to add");
                 event._is_handled = true;
                 return;
             }
-            const String asset_guid = _widget_asset_dropdown->GetSelectedGuid().ToString();
+            const String asset_guid = _additional_asset_dropdown->GetSelectedGuid().ToString();
             if (std::find(_additional_assets.begin(), _additional_assets.end(), asset_guid) != _additional_assets.end())
             {
-                SetStatus("WidgetAsset is already in additionalAssets");
+                SetStatus("Asset is already in additionalAssets");
                 event._is_handled = true;
                 return;
             }
@@ -406,7 +298,7 @@ namespace Ailu::Editor
             else
             {
                 RefreshAdditionalAssets();
-                SetStatus("WidgetAsset added to additionalAssets");
+                SetStatus("Asset added to additionalAssets");
             }
             event._is_handled = true;
         };
@@ -526,8 +418,8 @@ namespace Ailu::Editor
         _additional_assets.clear();
         if (_additional_assets_list != nullptr)
             _additional_assets_list->ClearChildren();
-        if (_widget_asset_dropdown != nullptr)
-            _widget_asset_dropdown->SetInteractiveEnabled(ProjectManager::Get().HasOpenedProject() &&
+        if (_additional_asset_dropdown != nullptr)
+            _additional_asset_dropdown->SetInteractiveEnabled(ProjectManager::Get().HasOpenedProject() &&
                                                            _profile_dropdown != nullptr &&
                                                            _profile_dropdown->GetSelectedIndex() >= 0);
         if (!ProjectManager::Get().HasOpenedProject() || _profile_dropdown == nullptr ||
@@ -537,7 +429,8 @@ namespace Ailu::Editor
         const Project &project = ProjectManager::Get().CurrentProject();
         const WString profile_path = (fs::path(project.ConfigDirectory()) / L"BuildProfiles.json").wstring();
         const String profile_name = _profile_dropdown->GetSelectedText();
-        if (!ReadProfileAdditionalAssets(profile_path, profile_name, _additional_assets))
+        String profile_error;
+        if (!Build::BuildProfileStore::ReadAdditionalAssets(profile_path, profile_name, _additional_assets, profile_error))
         {
             SetStatus("Failed to read additionalAssets for profile " + profile_name);
             return;
@@ -563,6 +456,7 @@ namespace Ailu::Editor
             asset_label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             UI::Button *remove_button = nullptr;
             AddButton(row, "Remove", remove_button, 68.0f);
+            remove_button->Name("BuildAdditionalRemove_" + std::to_string(index));
             remove_button->OnMouseClick() += [this, index, profile_name](UI::UIEvent &event)
             {
                 if (_profile_dropdown == nullptr || _profile_dropdown->GetSelectedText() != profile_name ||
@@ -582,7 +476,7 @@ namespace Ailu::Editor
                 else
                 {
                     RefreshAdditionalAssets();
-                    SetStatus("WidgetAsset removed from additionalAssets");
+                    SetStatus("Asset removed from additionalAssets");
                 }
                 event._is_handled = true;
             };
@@ -591,6 +485,12 @@ namespace Ailu::Editor
 
     bool BuildWindow::SaveAdditionalAssets(String &error)
     {
+        const auto &scene_manager = SceneManagement::SceneMgr::Get();
+        if (scene_manager.IsPlaying() || scene_manager.IsSimulating())
+        {
+            error = "Build profile roots cannot change during Play or Simulate mode";
+            return false;
+        }
         if (_build_task_id != 0u)
         {
             auto *editor = EditorApp::GetEditor();
@@ -609,7 +509,8 @@ namespace Ailu::Editor
         }
         const Project &project = ProjectManager::Get().CurrentProject();
         const WString profile_path = (fs::path(project.ConfigDirectory()) / L"BuildProfiles.json").wstring();
-        return WriteProfileAdditionalAssets(profile_path, _profile_dropdown->GetSelectedText(), _additional_assets, error);
+        if (project.IsReadOnly()) { error = "Build profiles cannot change in a read-only project"; return false; }
+        return Build::BuildProfileStore::WriteAdditionalAssets(profile_path, _profile_dropdown->GetSelectedText(), _additional_assets, error);
     }
 
     void BuildWindow::BrowseOutputDirectory()

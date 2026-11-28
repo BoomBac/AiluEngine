@@ -74,14 +74,25 @@ M3 的 WidgetAuthoring 包含通用路径/GUID/持久化/发布，而其他创�
 | 源码/隔离 | 差异、Python AST、新增 C++ 行宽、链接与 suite Check 通过；本地 presets 不提交。 |
 | 补充真实 Editor 集成 | NotRun：三次经 wrapper 尝试均在启动 Editor 前被其它任务持有的 GPU/Desktop 共享锁拒绝；未绕过锁，未启动/终止其它任务进程。已准备 editor-runner.ps1 / editor-extra-types.py，M4 待资源释放后补验，不能写成已运行或双主题通过。 |
 
+## M4 期间补充 · 2026-11-28
+
+M3a 提交 `768662d4` 后，在同一独立分支的 M4 dirty 实现上补做真实 Editor：
+[首次会话](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m4/run-20261128-01/editor-m3a-01/result.json)
+通过七个 Widget 创建/两主题原生表单与 Play 六项断言；[Input/Script](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m4/run-20261128-01/editor-extra/report.json)
+公开创建、重复 Input 不改 DB、NUL 脚本拒绝、URI/GUID 解析通过。
+[第二次会话](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m4/run-20261128-01/editor-m3a-reopen-02/result.json)
+与 [Input/Script 重开](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m4/run-20261128-01/editor-extra-reopen-02/report.json)
+身份均保持；两个 Editor 会话均正常 exit 0，测试配置/源码布局已恢复。Light/Dark 模态表单图像审查通过，仅认证该创作流程；不是 M5 Player/普通输入验收。
+该补验不回写或掩盖 M3a 提交时 NotRun 的冻结报告；M4 自身新窗口/profile 工作流另行验收。
+
 ## Known Follow-ups
 
 保留总计划已有 M0 通用测试退出崩溃等未解决项，不以定向测试替代。真实磁盘满/关闭失败与跨多文件事务证据分别记录，不扩张保证。
-额外真实 Editor 集成等待共享资源；M4 含 GUI 声明/依赖操作，必须保留其自身运行验收门槛。
+M3a 额外真实 Editor 集成已在 M4 补验；M4 含 GUI 声明/依赖操作，必须保留其自身运行验收门槛。
 
 ## Outcomes
 
-核心与调用迁移验收通过，Widget 已移除特殊持久化；通用修正独立提交后继续 M4。补充 Editor 集成仍未运行，不改变 M3 原有历史证据。
+核心与调用迁移验收通过，Widget 已移除特殊持久化；通用修正已独立提交 `768662d4`，继续 M4。补充 Editor 集成已完成，不改变 M3 原有历史证据。
 
 ## Resume Protocol
 

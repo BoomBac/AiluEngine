@@ -10,6 +10,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
+#include "Input/InputActionAsset.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
@@ -596,6 +597,71 @@ return Probe
         Require(script->GetGlobalBool("reg_probe_stale_valid") == false, "stale Lua UI handle reports invalid");
     }
 
+    void CheckTypedAssetRuntime(UI::GameUIService &service, Render::Camera *camera, const fs::path &project_dir)
+    {
+        auto *script = ScriptSystem::TryGet();
+        Require(script != nullptr && script->IsEnabled(), "typed resource check has a real ScriptSystem");
+        auto &input_system = Application::Get().GetInputSystem();
+        auto controls = MakeRef<InputActionAsset>("M4TypedControls");
+        InputActionMap map("M4TypedMap");
+        InputAction action("M4TypedSubmit");
+        action.SetId(0x4d340001u);
+        map.AddAction(std::move(action));
+        controls->AddActionMap(std::move(map));
+        const auto created = ResourceMgr::Get().CreateAndSaveAsset("project://Input/M4TypedControls.alasset", controls);
+        Require(created._success && created._asset != nullptr, "typed runtime Input asset uses common creation/save/registration");
+
+        auto scene = MakeRef<SceneManagement::Scene>("GameUI_TypedAssets");
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene);
+        Render::Camera::sCurrent = camera;
+        Application::Get()._is_playing_mode = true;
+        service.Tick();
+        Require(service.WidgetCount() == 0u, "typed runtime check starts with an empty scene-owned UI set");
+        const ScriptProbeAsset probe = RegisterProbeScript(project_dir, "TypedAssetsProbe.lua");
+        const String source = "local probe = {}\n-- @property\nprobe.page = Widget('" + String(kHudAssetPath) +
+                              "')\n-- @property\nprobe.actions = InputAction('" + created._asset->GetGuid().ToString() + R"LUA(')
+function probe:on_create()
+    self.created_widget = ui.create_widget(self.page)
+    reg_typed_widget_valid = self.created_widget:is_valid()
+    reg_typed_input_loaded = input:load_action_asset(self.actions)
+    reg_typed_action_available = input:has_action("M4TypedSubmit")
+    reg_typed_widget_stale = self.created_widget
+end
+function probe:on_destroy()
+    self.created_widget:destroy()
+    reg_typed_destroyed = true
+end
+return probe
+)LUA";
+        WriteProbeScript(probe, source.c_str());
+        const ECS::Entity entity = scene->AddObject("TypedAssetsProbe");
+        auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, probe._guid);
+        Require(script->SynchronizeComponentProperties(component), "typed property defaults synchronize without executing Lua");
+        Require(component._properties.size() == 2u && !component._properties[0]._is_override && !component._properties[1]._is_override,
+                "real ScriptComponent holds two source-owned typed defaults");
+        script->UpdateComponent(scene.get(), entity, component, 1.0f / 60.0f);
+        Require(script->GetGlobalBool("reg_typed_widget_valid") && service.WidgetCount() == 1u,
+                "component self.page opaque reference creates a real native GameUI instance");
+        Require(script->GetGlobalBool("reg_typed_input_loaded") && script->GetGlobalBool("reg_typed_action_available") &&
+                    input_system.FindAction("M4TypedSubmit") != nullptr,
+                "component self.actions opaque reference loads the real InputSystem action map");
+        script->DestroyComponent(scene.get(), entity, component);
+        Require(script->GetGlobalBool("reg_typed_destroyed") && service.WidgetCount() == 0u,
+                "component destruction releases its created native widget");
+        Require(script->RunString("reg_typed_widget_stale_valid = reg_typed_widget_stale:is_valid()", "typed_asset_stale_handle") &&
+                    !script->GetGlobalBool("reg_typed_widget_stale_valid"), "released typed-created widget leaves a safely invalid Lua handle");
+        Require(input_system.RemoveRuntimeActionMap("M4TypedMap") && input_system.FindAction("M4TypedSubmit") == nullptr,
+                "typed Input runtime map and action lookup are unregistered after the check");
+        input_system.RemoveAllContexts();
+        input_system.LoadAsset(InputActionAsset("TypedProbeCleanup"));
+        auto empty_scene = MakeRef<SceneManagement::Scene>("GameUI_TypedAssetsEmpty");
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(empty_scene);
+        Render::Camera::sCurrent = camera;
+        service.Tick();
+        Require(service.WidgetCount() == 0u, "typed runtime check leaves no scene-owned widgets");
+        std::cout << "PASS: typed ScriptComponent Widget/Input references instantiate and clean up in the native Application\n";
+    }
+
     void CheckAssetCloneIsolation(const HudAsset &hud)
     {
         auto first = hud._asset->CreateInstance();
@@ -1178,6 +1244,7 @@ int wmain(int argc, wchar_t **argv)
         CheckDiagnosticsAndSelfDestroy(*service, hud);
         CheckWidgetAssetReload(*service, hud, &camera);
         WriteEditorFixture(hud, project_dir);
+        CheckTypedAssetRuntime(*service, &camera, project_dir);
 
         service->ReleaseAll();
         service->ReleaseAll();

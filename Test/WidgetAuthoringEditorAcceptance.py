@@ -26,10 +26,12 @@ def Fingerprint(path):
 
 
 class RpcClient:
-    def __init__(self, session, output):
+    def __init__(self, session, output, allow_destructive=False, caller='M3WidgetAuthoringAcceptance'):
         self.session = session
         self.output = output
         self.records = []
+        self.allow_destructive = allow_destructive
+        self.caller = caller
         self.kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
         self.kernel32.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
                                                ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
@@ -37,7 +39,7 @@ class RpcClient:
 
     def Call(self, method, arguments=None, expect_success=True):
         request = dict(request_id=len(self.records) + 1, method=method, arguments=arguments or {},
-                       context=dict(allow_write=True, allow_destructive=False, caller='M3WidgetAuthoringAcceptance'))
+                       context=dict(allow_write=True, allow_destructive=self.allow_destructive, caller=self.caller))
         record = dict(request=request)
         self.records.append(record)
         SaveJson(self.output / 'rpc.json', self.records)
@@ -114,6 +116,11 @@ class NativeInput:
         self.user32 = ctypes.WinDLL('user32', use_last_error=True)
         self.user32.GetForegroundWindow.restype = wintypes.HWND
         self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        self.user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        self.user32.AttachThreadInput.restype = wintypes.BOOL
+        self.user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        self.user32.SetFocus.argtypes = [wintypes.HWND]
+        self.user32.SetFocus.restype = wintypes.HWND
         self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self.user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
         self.user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -160,8 +167,28 @@ class NativeInput:
         width, height = min(1600, work.right - work.left), min(1000, work.bottom - work.top)
         assert width >= 800 and height >= 600, 'Native desktop is unavailable or too small'
         self.user32.SetWindowPos(self.handle, None, work.left, work.top, width, height, 0x0040)
-        self.user32.SetForegroundWindow(self.handle)
-        time.sleep(0.5)
+        for _ in range(6):
+            self.user32.SetForegroundWindow(self.handle)
+            time.sleep(0.25)
+            if self.user32.GetForegroundWindow() == self.handle:
+                break
+        if self.user32.GetForegroundWindow() != self.handle:
+            current_thread = ctypes.WinDLL('kernel32', use_last_error=True).GetCurrentThreadId()
+            foreground_thread = self.user32.GetWindowThreadProcessId(self.user32.GetForegroundWindow(), None)
+            target_thread = self.user32.GetWindowThreadProcessId(self.handle, None)
+            attached_threads = []
+            try:
+                for thread in dict.fromkeys((foreground_thread, target_thread)):
+                    if thread and thread != current_thread and self.user32.AttachThreadInput(current_thread, thread, True):
+                        attached_threads.append(thread)
+                self.report['native_input']['foreground_queue_attached'] = attached_threads
+                self.user32.BringWindowToTop(self.handle)
+                self.user32.SetForegroundWindow(self.handle)
+                self.user32.SetFocus(self.handle)
+                time.sleep(0.25)
+            finally:
+                for thread in reversed(attached_threads):
+                    assert self.user32.AttachThreadInput(current_thread, thread, False), 'Failed to detach foreground input queue'
         self.RequireForeground()
 
     def RequireForeground(self):

@@ -212,6 +212,8 @@ namespace
         WriteText(root / "Assets/Scripts/main.alasset", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000000a","_asset_type":"Ailu::ScriptAsset","_asset_name":"main","_dependencies":[]},
             "_file":"main.lua"})");
+        WriteText(root / "Assets/Scripts/main.lua",
+                  "local M = {}\nfunction M:on_create() ui.create_widget(self.runtime_path) end\nreturn M\n");
 
         WriteText(root / "Assets/Sprites/main.alasset", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000010","_asset_type":"Ailu::Render::Sprite","_asset_name":"main","_dependencies":[]},
