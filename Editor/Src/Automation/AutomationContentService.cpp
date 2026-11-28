@@ -6,6 +6,7 @@
 #include "Automation/AutomationTransaction.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
+#include "Assets/WidgetAuthoring.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Interface/IParser.h"
@@ -2012,14 +2013,18 @@ return script
                 desc._name = "asset.create";
                 desc._description =
                     "Create a project asset document from structured data: script (with optional Lua source), "
-                    "sprite (texture reference), material, prefab, imported texture or input action asset. "
-                    "Never overwrites existing assets.";
+                    "sprite (texture reference), material, prefab, imported texture, input action or WidgetAsset. "
+                    "Never overwrites existing assets; identical Widget requests reuse their stable GUID.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("asset_path", "Target project:// asset path (.alasset; scripts may use .lua).",
                                             EAutomationValueType::kString, true);
                 AutomationParamDesc &kind_param = desc._input_schema.AddParam(
-                    "kind", "script, sprite, material, prefab, texture or input_action.", EAutomationValueType::kEnum, true);
-                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action"};
+                    "kind", "script, sprite, material, prefab, texture, input_action or widget.", EAutomationValueType::kEnum, true);
+                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget"};
+                desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
+                                            EAutomationValueType::kObject);
+                desc._input_schema.AddParam("register_existing", "For kind=widget: register a valid existing .alasset at asset_path, preserving its GUID.",
+                                            EAutomationValueType::kBool);
                 desc._input_schema.AddParam("source", "Lua source for kind=script.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("source_path", "Project path to read Lua source or texture image from.",
                                             EAutomationValueType::kString);
@@ -2096,6 +2101,50 @@ return script
             const String kind = kind_it->second.AsString();
             const String name = UriStem(path_it->second.AsString());
             String error;
+
+            if (kind == "widget")
+            {
+                String asset_path;
+                if (!NormalizeProjectUri(path_it->second.AsString(), asset_path, error))
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
+                if (!RequireAssetExtension(asset_path, ".alasset", error))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+                const auto widget_it = arguments.find("widget");
+                const auto register_it = arguments.find("register_existing");
+                const bool register_existing = register_it != arguments.end() && register_it->second.AsBool();
+                if ((register_existing && widget_it != arguments.end()) || arguments.contains("source_path"))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "Widget registration uses register_existing=true at asset_path without widget or source_path");
+                const String widget_json = widget_it == arguments.end() ? String{} : AutomationJson::Write(widget_it->second);
+                const auto authored = register_existing ? WidgetAuthoring::RegisterExisting(asset_path) : WidgetAuthoring::Create(asset_path, widget_json);
+                if (!authored._success || authored._asset == nullptr)
+                {
+                    AutomationError failure = AutomationError::Make(authored._code.empty() ? AutomationErrors::kContentWriteFailed : authored._code,
+                                                                    authored._message);
+                    failure._details.emplace("asset_path", AutomationValue(asset_path));
+                    AutomationArray diagnostics;
+                    for (const auto &diagnostic : authored._diagnostics)
+                    {
+                        diagnostics.emplace_back(AutomationValue(AutomationObject{
+                            {"code", AutomationValue(diagnostic._code)},
+                            {"asset_path", AutomationValue(PathUtils::ToUtf8(Path(diagnostic._asset_path)))},
+                            {"control_path", AutomationValue(diagnostic._element_path)},
+                            {"actual_type", AutomationValue(diagnostic._actual_type)},
+                            {"expected_type", AutomationValue(diagnostic._expected_type)},
+                            {"message", AutomationValue(diagnostic._message)}}));
+                    }
+                    failure._details.emplace("diagnostics", AutomationValue(std::move(diagnostics)));
+                    return AutomationResult::Fail(std::move(failure));
+                }
+                return AutomationResult::Ok(AutomationValue(AutomationObject{
+                    {"asset_path", AutomationValue(asset_path)},
+                    {"asset_guid", AutomationValue(authored._asset->GetGuid().ToString())},
+                    {"type", AutomationValue(AssetTypeName(authored._asset))},
+                    {"kind", AutomationValue(kind)},
+                    {"created", AutomationValue(!authored._reused && !register_existing)},
+                    {"reused", AutomationValue(authored._reused)},
+                    {"action", AutomationValue(authored._reused ? "reused" : register_existing ? "registered" : "created")}}));
+            }
 
             if (kind == "script")
             {
@@ -2455,7 +2504,7 @@ return script
             }
 
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                          "kind must be script, sprite, material, prefab, texture or input_action");
+                                          "kind must be script, sprite, material, prefab, texture, input_action or widget");
         }
 
         AutomationResult AutomationContentService::HandleWriteScript(EditorAutomationContext &,

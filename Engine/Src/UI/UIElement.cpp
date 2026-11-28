@@ -1295,6 +1295,11 @@ namespace Ailu
         {
             return MakeRef<UISlot>();
         }
+        const Type *UIElement::ChildSlotType()
+        {
+            const auto slot = CreateSlotForChild();
+            return slot != nullptr ? slot->GetType() : nullptr;
+        }
         Matrix4x4f UIElement::CalculateWorldMatrix(bool is_exclude_self_offset) const
         {
             Math::Transform2D tmp = _transform;

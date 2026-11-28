@@ -47,6 +47,9 @@ namespace Ailu
         // 材质创建需要选择 Shader，使用自定义对话框，供 AssetTypeRegistry 注册为特殊 Creator。
         void ShowCreateMaterialDialog(Vector2f popup_pos, const fs::path &target_directory,
                                       std::function<void()> on_created);
+        // Widget creation and in-place registration share the existing text-input popup and structured authoring diagnostics.
+        void ShowWidgetAssetDialog(Vector2f popup_pos, const fs::path &target_directory, bool register_existing,
+                                   std::function<void()> on_created);
 
         class AssetBrowserOperations
         {

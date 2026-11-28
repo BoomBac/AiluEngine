@@ -15,6 +15,7 @@
 #include "Assets/TextureArtifact.h"
 #include "Assets/TextureImporter.h"
 #include "Assets/WidgetAsset.h"
+#include "Assets/WidgetAssetValidation.h"
 #include "Audio/AudioClip.h"
 #include "Audio/AudioClipDocument.h"
 #include "Framework/Common/FileManager.h"
@@ -2991,6 +2992,14 @@ const Type *WidgetAssetHandler::AssetType() const
 
 Scope<Asset> WidgetAssetHandler::Load(const AssetLoadContext &context)
 {
+    Vector<WidgetValidationDiagnostic> diagnostics;
+    if (!ValidateWidgetDocumentFile(context._system_path.wstring(), diagnostics))
+    {
+        for (const auto &diagnostic : diagnostics)
+            LOG_ERROR("{}: {} at {} [{}], actual={}, expected={}", diagnostic._code, diagnostic._message,
+                      PathUtils::ToUtf8(context._system_path), diagnostic._element_path, diagnostic._actual_type, diagnostic._expected_type);
+        return nullptr;
+    }
     WidgetAssetDocument doc;
     if (!LoadAssetDocument(context._system_path, doc))
         return nullptr;
@@ -3010,6 +3019,15 @@ bool WidgetAssetHandler::Save(const AssetSaveContext &context)
     const WidgetAsset *widget_asset = context._asset->As<WidgetAsset>();
     if (widget_asset == nullptr)
         return false;
+
+    Vector<WidgetValidationDiagnostic> diagnostics;
+    if (!ValidateWidgetAsset(*widget_asset, context._system_path.wstring(), diagnostics))
+    {
+        for (const auto &diagnostic : diagnostics)
+            LOG_ERROR("{}: {} at {} [{}], actual={}, expected={}", diagnostic._code, diagnostic._message,
+                      PathUtils::ToUtf8(context._system_path), diagnostic._element_path, diagnostic._actual_type, diagnostic._expected_type);
+        return false;
+    }
 
     WidgetAssetDocument doc;
     doc._header = MakeAssetDocumentHeader(context._asset);

@@ -60,6 +60,9 @@ do not count as Widget update wakes. UIRenderStats mirrors these counters; sampl
 `ShowPopupAt` accepts runtime-only `UIPopupTransition` as its last optional argument. Enter/exit durations default to zero;
 existing calls retain synchronous stack removal/unregister/on_close, followed by deferred root destruction in Manager Update.
 Modal popups ignore transition configuration and retain their immediate lifecycle and input blocking.
+Modal Border content uses an opaque surface from the current theme's `Popup` background tint. The separate window backdrop can still blur;
+the dialog no longer samples the whole back buffer as its own panel image, which made Light text unreadable over dark scene pixels.
+The shipped Light/Dark `Popup` Button/Input/Border styles use their existing state colors as color brushes; popup ListView menus retain backdrop blur.
 
 Opt-in non-modal popups animate the manager-created Canvas's Y translation offset and opacity multiplier. Initial enter values
 are written before first Prepare; widget position, size and serialized content remain base values. Opening can be interrupted

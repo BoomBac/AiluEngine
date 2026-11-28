@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-M2 · 静态 Verify，状态 **Accepted**。2026-11-28 从 M1 提交 `f0eba35c` 继续，已完成统一候选/CLI/Editor 静态检查与只读报告验收；本轮仅提交 M2，不合并主分支，M3 尚未开始。
+M3 · Widget 创作与登记，状态 **Accepted**。2026-11-28 从 M2 提交 `7e066f6b` 继续，已完成共享创作/登记、slot 定位校验及真实 Editor 双主题/Play/重开验收；本轮仅提交 M3，不合并主分支。
 
 - Branch: `codex/ai-peripheral/ai-peripheral-wave3-edab2647/player-delivery`。
 - Worktree: `F:/AiluEngine/Parallel/ai-peripheral-wave3-edab2647/worktrees/player-delivery`。
@@ -17,7 +17,7 @@ M2 · 静态 Verify，状态 **Accepted**。2026-11-28 从 M1 提交 `f0eba35c` 
 | M0 统一版本与构建身份 | Accepted | 26 项生成器/归档模块检查、9 项真实增量检查、四组件静态/CLI、项目/模板/独立会话 smoke PASS |
 | M1 配套交付 | Accepted | 干净 Debug、34 项套件、16 项真实增量、PackageBuilder 回滚、冻结缺5项和5条CLI门槛 PASS |
 | M2 静态 Verify | Accepted | Debug 构建、76 项统一静态、51 项 CLI 只读、34 项 M1 回归及 PackageBuilder PASS |
-| M3 Widget 创作注册 | NotStarted | 等待 M2 |
+| M3 Widget 创作注册 | Accepted | Debug、41 项控件树、76 项创作、76 项 M2 回归、双主题原生创建、Play 6 项和重开 7 资产身份 PASS |
 | M4 正常资产依赖与动态补充 | NotStarted | 等待 M3 |
 | M5 独立启动与正式包 E2E | NotStarted | 等待 M4 |
 
@@ -39,6 +39,9 @@ M2 · 静态 Verify，状态 **Accepted**。2026-11-28 从 M1 提交 `f0eba35c` 
 - D14（2026-11-28）`RuntimeSuite.json` schema 1 声明八项最终文件及身份/配置，`suiteId` 与打包 `buildId` 分开。PackageBuilder 在 Cook 前和复制后复核；旧 manifest 的 `runtimeSuiteId` 可缺省读取为 unknown，正式交付拒绝 unknown。
 - D15（2026-11-28）`PackageVerifier::Verify` 是候选提交前、CLI 和 Editor adapter 共用的只读静态后端；structure/runtimeSuite/staticDependencies 分项报告，runtime 固定 not_run。Editor 消费新报告中确切 Player 路径，不再扫描任意 EXE；旧报告不升级为静态验收证据。
 - D16（2026-11-28）Verify 默认报告放包外 sibling，报告与派生日志都在日志初始化前检查路径、目录别名和硬链接；CLI 自身 cwd 移到包外。报告 IO 失败返回失败；候选验证失败保持旧成品，静态成功不替代 M5 运行验收。
+- D17（2026-11-28）GUI 与 `asset.create kind=widget` 共用 Editor `WidgetAuthoring`；候选由既有 handler / SaveAssetDB(project,pending) 保存成功后才登记发布。避开 CreateAsset 待保存裸指针队列的失败回滚；无新数据库或 additionalAssets 副作用。
+- D18（2026-11-28）现有合法文档显式原地登记，GUID 冲突拒绝，不复制或重分配身份。控件树/slot 在 Deserialize 和写盘前按真实 parent factory 校验，定位诊断覆盖 URI/文件、树位置与 actual/expected 类型；不改变资产格式版本。
+- D19（2026-11-28）真实图像审查发现 Light 模态表单暗底，模态面板与 Light/Dark Popup 表单控件改用既有主题实色，状态颜色和几何保持，窗口遮罩/菜单模糊保留。M3 仅认证 Widget 工作流，不认证完整 B1、多 DPI 或 M5 Player/E2E。
 
 ## Surprises & Discoveries
 
@@ -58,6 +61,9 @@ M2 · 静态 Verify，状态 **Accepted**。2026-11-28 从 M1 提交 `f0eba35c` 
 - 首轮配置负例在 Win32 UpdateResource/EndUpdateResource 夹具写入处失败；已改为原资源长度内覆盖真实 RCDATA，再通过静态 API 读回确认 Debug/Release 变化，生产拒绝条件未放宽。
 - M2 review 发现仅保护报告路径仍可能经包外日志硬链接改写包；已在日志初始化前检查派生日志路径，专门反例通过且包内字节不变。
 - 新增 Editor adapter 若置于 `Build/` 会被仓库全局 build 忽略规则隐藏；已放到 `Editor/Inc|Src/BuildPipeline/`，同步目标与 include，重编译并重跑 76 项检查通过。
+- M3 的 Guid::IsValid 仅判断非空，元素 GUID 格式需显式检查；Win32 NUL/CON 等设备名也必须在写入前拒绝，避免出现没有真实文件的资产。
+- CPU-only 测试宿主必须初始化 TimeMgr 和 Enum 元数据；缺失时分别触发断点及生成 `{}` 枚举夹具，不能冒充真实 Editor 文档。已修复并在真实 RPC 复核。
+- chrome 包含被祖先裁切的菜单文字几何；原生 driver 必须滚动后核对可见矩形，Ctrl+A 保持人类按键时序。最终截图审查发现的问题已修复，未以交互断言 PASS 代替视觉通过。
 
 ## Validation
 
@@ -107,22 +113,30 @@ M2 · 静态 Verify，状态 **Accepted**。2026-11-28 从 M1 提交 `f0eba35c` 
 源文件/路径 review、PowerShell Parser、`git diff --check` 和隔离 Check PASS；无 Player/Editor GUI/首帧运行认证。
 完整接口、正负例及逐项证据见 [M2 验收记录](m2-launch-verification.md#validation-evidence) 和 [总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m2/run-20261128-01/acceptance-summary.json)。
 
+### M3 · 2026-11-28 implementation acceptance
+
+来源 `7e066f6b` 加 M3 dirty 实现；沿用独立 Debug x64 环境。Editor 与两项新 smoke、M2 verifier regression 编译链接 PASS。
+控件树/handler 41/41、共享创作持久化 76/76、M2 静态回归 76/76 PASS；错误 Button slot 提前定位、旧文件保持、修复重试和稳定 GUID 均有定向证据。
+真实 Editor registry/RPC 创建五个 Widget，Light/Dark 原生创建各一个，Play 经实际 GameUIService 创建五个并通过 6/6 断言；正常 exit 0 后重开按 URI/GUID 验证七资产，第二次也 exit 0。
+两套主题新建对话框已截图审查；仅认证本次工作流/可读性，不认证完整 B1、多 DPI、未捕获控件状态、Player 或普通输入游戏 E2E。
+原主题/鼠标/窗口、测试配置/源码布局均已恢复，Main 场景与模板 SHA 一致，未保存临时场景内容。完整细节见 [M3](m3-widget-authoring.md#validation-evidence) 与 [总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m3/run-20261128-01/acceptance-summary.json)。
+
 ## Blockers
 
-M0–M2 定向门槛无阻塞。M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
+M0–M3 定向门槛无阻塞。M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
 项目 settings 与 descriptor 保存仍非原子事务。M5 需要可用图形/输入环境；不能以 M2 静态成功替代。
 
 ## Next Step
 
-本轮仅完成并提交 M2。下一次经明确指示从 [M3](m3-widget-authoring.md) 开始 Widget 创作/注册；本轮不进入 M3，也不把启动/首帧隐式加入静态校验。
+本轮仅完成并提交 M3。下一次经明确指示从 [M4](m4-dynamic-dependencies.md) 开始正常依赖与动态补充；使用 M3 已登记 Widget，不为常规页面自动追加 profile 根。本轮不进入 M4。
 
 ## Outcomes
 
-M0–M2 已实现并独立签收，长期契约见 [build-identity](../../../architecture/build-identity.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
-本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M3–M5 仍未实施，历史游戏运行成绩不因静态套件验收更新。
+M0–M3 已实现并独立签收，长期契约见 [build-identity](../../../architecture/build-identity.md)、[content-authoring](../../../architecture/content-authoring.md) 和 [game-ui](../../../architecture/game-ui.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
+本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M4–M5 仍未实施，历史游戏运行成绩不因创作与实例化验收更新。
 
 ## Resume Protocol
 
-从 [README](README.md)、本页和 [M3](m3-widget-authoring.md) 恢复；需要接口细节时读取 [build-identity](../../../architecture/build-identity.md)。
+从 [README](README.md)、本页和 [M4](m4-dynamic-dependencies.md) 恢复；需要接口细节时读取对应 architecture。M3 资产/GUI/Play 夹具在上述 m3 run 下，交接路径见 M3 验收记录。
 使用上述 worktree 和 suite/task，避免误回主 checkout。CMakePresets.json 的 bridge 改动与 CMakeUserPresets.json 是本地隔离环境，不提交。
 每次交接更新 Current Milestone、验证结论和唯一 Next Step，不覆盖并行任务 dirty changes。

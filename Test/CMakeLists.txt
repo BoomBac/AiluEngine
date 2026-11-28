@@ -1386,6 +1386,15 @@ ailu_configure_test_target(PackageVerificationSmoke)
 add_custom_command(TARGET PackageVerificationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PackageVerificationSmoke>"
     VERBATIM)
+add_executable(WidgetAssetValidationSmoke EXCLUDE_FROM_ALL WidgetAssetValidationSmoke.cpp)
+ailu_configure_test_target(WidgetAssetValidationSmoke)
+add_executable(WidgetAuthoringSmoke EXCLUDE_FROM_ALL WidgetAuthoringSmoke.cpp "${EDITOR_ROOT_PATH}/Src/Assets/WidgetAuthoring.cpp")
+ailu_configure_test_target(WidgetAuthoringSmoke)
+foreach(widget_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke)
+    add_custom_command(TARGET ${widget_smoke} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${widget_smoke}>"
+        VERBATIM)
+endforeach()
 add_custom_command(TARGET RuntimeSuiteSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RuntimeSuiteSmoke>"
     VERBATIM)

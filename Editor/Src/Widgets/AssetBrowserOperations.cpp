@@ -5,7 +5,7 @@
 
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
-#include "Assets/WidgetAsset.h"
+#include "Assets/WidgetAuthoring.h"
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Clip.h"
@@ -175,6 +175,46 @@ namespace Ailu
                     Render::Shader::s_p_defered_standart_lit = shader;
                 }
                 return shader;
+            }
+
+            WidgetAuthoring::Result AuthorWidgetAsset(const fs::path &directory, const String &input, bool register_existing)
+            {
+                const String name = TrimNameCopy(input);
+                WidgetAuthoring::Result result;
+                if (const auto error = ValidateEntryName(name); error.has_value())
+                {
+                    result._code = "widget_name_invalid";
+                    result._message = *error;
+                    return result;
+                }
+                AssetBrowserContent content;
+                const String file_name = register_existing ? name : name + ".alasset";
+                const String asset_path = AppendChildAssetPath(content.GetAssetDirectory(directory), file_name);
+                if (!register_existing && (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path))))
+                {
+                    result._code = "widget_path_conflict";
+                    result._message = "Widget Asset already exists: " + asset_path;
+                    return result;
+                }
+                return register_existing ? WidgetAuthoring::RegisterExisting(asset_path) : WidgetAuthoring::Create(asset_path);
+            }
+
+            String WidgetAuthoringError(const WidgetAuthoring::Result &result)
+            {
+                String message = result._message;
+                LOG_ERROR("Widget authoring failed [{}]: {}", result._code, message);
+                for (const auto &diagnostic : result._diagnostics)
+                {
+                    LOG_ERROR("Widget [{}] {} {}: actual={} expected={}; {}", diagnostic._code, ToChar(diagnostic._asset_path),
+                              diagnostic._element_path, diagnostic._actual_type, diagnostic._expected_type, diagnostic._message);
+                }
+                if (!result._diagnostics.empty())
+                {
+                    const auto &diagnostic = result._diagnostics.front();
+                    message += std::format(" [{} {}: actual={} expected={}]", ToChar(diagnostic._asset_path), diagnostic._element_path,
+                                           diagnostic._actual_type, diagnostic._expected_type);
+                }
+                return message;
             }
         }// namespace
 
@@ -482,21 +522,28 @@ namespace Ailu
 
         bool CreateWidgetAsset(const fs::path &directory, const String &name)
         {
-            const String trimmed_name = TrimNameCopy(name);
-            if (trimmed_name.empty())
-                return false;
+            const auto result = AuthorWidgetAsset(directory, name, false);
+            if (!result._success)
+                WidgetAuthoringError(result);
+            return result._success;
+        }
 
-            AssetBrowserContent content;
-            const String asset_path =
-                    AppendChildAssetPath(content.GetAssetDirectory(directory), trimmed_name + String(".alasset"));
-            if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || fs::exists(ResourceMgr::GetResSysPath(asset_path)))
-                return false;
-
-            auto widget_asset = MakeRef<WidgetAsset>(trimmed_name);
-            if (ResourceMgr::Get().CreateAsset(asset_path, widget_asset, false) == nullptr)
-                return false;
-            ResourceMgr::Get().SaveAllUnsavedAssets();
-            return true;
+        void ShowWidgetAssetDialog(Vector2f popup_pos, const fs::path &target_directory, bool register_existing,
+                                   std::function<void()> on_created)
+        {
+            AssetBrowserOperations operations;
+            const String initial_value = register_existing ? "Existing.alasset" :
+                operations.MakeUniqueEntryName(target_directory, "NewWidget", ".alasset", false);
+            EditorPopup::ShowTextInputAt(popup_pos, register_existing ? "Register Existing Widget (.alasset)" : "Create Widget Asset", initial_value,
+                                        [target_directory, register_existing, on_created](const String &input) -> std::optional<String>
+                                        {
+                                            const auto result = AuthorWidgetAsset(target_directory, input, register_existing);
+                                            if (!result._success)
+                                                return WidgetAuthoringError(result);
+                                            if (on_created)
+                                                on_created();
+                                            return std::nullopt;
+                                        });
         }
 
         bool CreateFlowGraphAsset(const fs::path &directory, const String &name)

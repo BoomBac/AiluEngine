@@ -18,7 +18,7 @@
 `AutomationContentService` 注册四个方法：
 
 ```text
-asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset 创建
+asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset / WidgetAsset 创建
 asset.write_script  替换已有 ScriptAsset 的 Lua 源文件（destructive）
 game.recipe.preview 解析 GameRecipe 并返回 dry-run diff / conflicts
 game.recipe.apply   创建 recipe assets，然后把实体/组件修改作为单个事务应用
@@ -36,10 +36,35 @@ Texture2D `.alasset`；Art 文件先作为初始 fixture 内容复制到 project
 `input:push_context` 使用的 InputActionAsset。M6 fixture 的 `project_assets.json` 使用这两类资产提供真实 CC0
 纹理和普通 Play mode 输入。
 
+### Widget assets
+
+`asset.create kind=widget` 与 Asset Browser 的 Widget 创建入口共用 `WidgetAuthoring`，沿用 ResourceMgr/WidgetAsset handler。
+服务先保持候选 Asset 的独立 ownership，经 `SaveAsset` / `SaveAssetDB(project, pending)` 持久化成功后才 `RegisterAsset`
+并发布资源，避免未提交候选的裸指针进入 pending 列表。省略 `widget` 时创建含空 Canvas 的默认资产：
+
+```json
+{"kind":"widget","asset_path":"project://UI/HUD.alasset"}
+```
+
+可选 `widget` 对象使用现有 WidgetAsset 文档 body 的 `_design_size` / `_root` 序列化结构；它不能携带 `_header` 身份字段。
+控件与 child slot 按现有类型/布局契约在反序列化和保存前验证。失败的 `error.details.diagnostics` 包含 `asset_path`、
+`control_path`、`actual_type`、`expected_type`、`code` 和 `message`，不会把错误树留到 Play 才断言。
+
+若项目目录已经有合法但未登记的 Widget 文档，显式在其原 URI 登记，保留文档 GUID：
+
+```json
+{"kind":"widget","asset_path":"project://UI/Existing.alasset","register_existing":true}
+```
+
+`register_existing` 与 `widget` / `source_path` 互斥；此入口不复制源文件到另一路径。相同路径/类型的默认重复创建或相同
+控件树请求复用已有 GUID，不覆盖不同内容或其他资产类型。跨路径重复 GUID 被拒绝。响应沿用 `asset_path`、`asset_guid`、
+`type`、`kind`、`created`，新增 `reused` 和 `action`（`created` / `registered` / `reused`）。创建/登记不修改 Build Profile
+的 `additionalAssets`；资源是否进入包取决于消费者的持久引用和独立的依赖收集。
+
 
 ## Asset creation and persistence
 
-`asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。创建流程：
+`asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。Widget 使用上面的候选流程；其他类型创建流程：
 
 ```text
 validate path / kind

@@ -270,6 +270,10 @@ ResourceMgr 支持 sub-asset register/unregister。
 
 ## Authoring-created assets
 
+Widget 创作通过 Editor 的 `WidgetAuthoring` 共用服务实现：Asset Browser 与公开自动化使用既有 handler 校验/保存文档，
+候选 Asset 经 `SaveAssetDB(project, pending)` 持久化成功后才登记并发布，不进入 `CreateAsset` 的待保存裸指针队列。
+现有文档原地登记保留 header GUID，路径/类型/GUID 冲突在发布前拒绝；不自动添加 profile 根。项目数据库的中途写入失败仍不构成跨文件原子事务。
+
 `AutomationContentService` 通过 `ResourceMgr::CreateAsset` + `SaveAsset` 创建 ScriptAsset、Sprite、Material 和
 Prefab 文档，并在成功后调用 `SaveAllUnsavedAssets` 更新 project asset database。Batch mode 的 `ResourceMgr::Finalize`
 不会保存 asset DB，因此 authoring 路径必须显式持久化；否则新资产在重启 Editor 后只能靠路径重新发现，GUID 引用

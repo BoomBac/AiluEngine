@@ -4,6 +4,17 @@ Game HUD/menu widgets are the same retained `Widget`/`UIElement` objects used by
 renderer or a world-space UI. This document describes how runtime game UI is owned, presented, driven by scripts and
 fed by input.
 
+## Widget authoring validation
+
+`WidgetAssetValidation` checks the existing WidgetAssetDocument JSON before reflected UI deserialization, and checks memory trees before the
+Widget handler writes them. Diagnostics identify the asset path, control path and actual/expected types. Child slots are validated against
+`UIElement::ChildSlotType()`, which queries the same parent factory as AddChild; there is no separate authoring slot mapping. An invalid Button
+Text child slot is rejected before Button::PostDeserialize can assert. Unknown/non-UI types, invalid tree structure, invalid/duplicate element
+GUIDs and invalid design size are rejected. Legacy missing element GUIDs retain constructor defaults and become persistent on the next save.
+
+Editor Asset Browser and `asset.create kind=widget` share the project-domain `WidgetAuthoring` workflow. Registration of an existing document is
+explicit and preserves its GUID; it does not copy a GUID to a different asset path or add Build Profile roots. See [content authoring](content-authoring.md).
+
 ## Ownership
 
 `GameUIService` (`Engine/Inc/UI/GameUI.h`) owns every runtime game widget instance:

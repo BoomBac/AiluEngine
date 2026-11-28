@@ -1422,7 +1422,7 @@
             "value": {
                 "_normal": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -1435,7 +1435,7 @@
                 },
                 "_hovered": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -1448,7 +1448,7 @@
                 },
                 "_pressed": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -1461,7 +1461,7 @@
                 },
                 "_focused": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -1474,7 +1474,7 @@
                 },
                 "_disabled": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.9372549, 0.92941176, 0.90588235, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3578,7 +3578,7 @@
             "value": {
                 "_normal": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3591,7 +3591,7 @@
                 },
                 "_hovered": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3604,7 +3604,7 @@
                 },
                 "_focused": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3617,7 +3617,7 @@
                 },
                 "_read_only": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3630,7 +3630,7 @@
                 },
                 "_disabled": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3643,7 +3643,7 @@
                 },
                 "_invalid": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
@@ -3854,7 +3854,7 @@
             "value": {
                 "_visual": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [0.96862745, 0.96470588, 0.94901961, 0.96],
                         "_texture_guid": "",
                         "_uv_rect": [0, 0, 1, 1],
