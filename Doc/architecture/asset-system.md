@@ -382,6 +382,11 @@ Its eight-file byte/identity check runs before Cook and again after Stage, befor
 Runtime binary selection does not infer configuration from neighboring DLL existence. Asset closure, Cook keys and local file-format versions
 remain separate from runtime-suite pairing.
 
+`PackageVerifier` additionally validates the packaged static dependency closure. It reuses the typed document/Header reference extraction exposed
+by `BuildAssetGraphCollector::CollectDocumentReferences`, without opening a source project/database or executing scripts. Runtime references must
+resolve to packaged assets/sub-assets with real owners; build-only dependencies and source sidecars omitted by cooked artifacts remain distinct.
+The candidate, CLI and Editor adapter use the same checks. This does not declare unknown Lua dynamic paths closed or change dependency serialization.
+
 Build Profiles accept `shaderPolicy`: Release defaults to `strict`, Development to `compatibility`; an explicit override
 must be either value. Compatibility retains runtime HLSL compilation and is not a fully cooked release.
 

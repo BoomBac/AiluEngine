@@ -2,6 +2,7 @@
 
 #include "Assets/AssetArtifact.h"
 #include "BuildPipeline/BuildAssetGraph.h"
+#include "BuildPipeline/PackageVerification.h"
 #include "Framework/Core/Containers/Vector.h"
 
 namespace Ailu::Build
@@ -118,6 +119,7 @@ namespace Ailu::Build
     struct AILU_API PackageBuildResult
     {
         bool _success = false;
+        PackageVerificationResult _verification;
         WString _package_path;
         WString _manifest_path;
         WString _stage_plan_path;

@@ -1133,9 +1133,9 @@ namespace Ailu::Build
                           "Profile name contains characters unsafe for a package directory");
             return result;
         }
-        const fs::path package_path = request._output_directory.empty()
+        const fs::path package_path = fs::absolute(request._output_directory.empty()
             ? fs::path(project.BuildDirectory()) / L"Windows-x64" / fs::path(ToWChar(profile_segment))
-            : fs::path(request._output_directory);
+            : fs::path(request._output_directory)).lexically_normal();
         const fs::path output_parent = package_path.parent_path();
         const fs::path stage_path = output_parent / fs::path(ToWChar(".stage-" + build_id));
         std::error_code error;
@@ -1387,48 +1387,15 @@ namespace Ailu::Build
             return result;
         }
 
-        PackageManifest verified_manifest;
-        String manifest_error;
-        if (!PackageManifestReader::Load((stage_path / L"Data/manifest.json").wstring(), stage_data.wstring(),
-                                         verified_manifest, manifest_error))
-        {
-            AddDiagnostic(result, "MANIFEST_VERIFY_FAILED", stage_path.wstring(), manifest_error);
+        result._verification = PackageVerifier::Verify(stage_path.wstring(), request._reporter, build_id);
+        result._diagnostics.insert(result._diagnostics.end(), result._verification._diagnostics.begin(), result._verification._diagnostics.end());
+        if (!result._verification._success)
             return result;
-        }
-        ReportProgress(request, "Verify", 0u, verified_manifest._assets.size() + verified_manifest._runtime_support_files.size(),
-                       "Verifying package manifest");
-        for (const auto &asset : verified_manifest._assets)
-        {
-            for (const auto &file : asset._files)
-            {
-                u64 size = 0u;
-                const WString path = PackageManifestReader::ResolveDataPath(stage_data.wstring(), file._path);
-                if (path.empty() || PackageManifestReader::HashFile(path, &size) != file._hash || size != file._size)
-                {
-                    AddDiagnostic(result, "PAYLOAD_VERIFY_FAILED", path, "Staged payload hash or size does not match manifest");
-                    return result;
-                }
-            }
-        }
-        for (const auto &file : verified_manifest._runtime_support_files)
-        {
-            u64 size = 0u;
-            const WString path = PackageManifestReader::ResolveDataPath(stage_data.wstring(), file._path);
-            if (path.empty() || PackageManifestReader::HashFile(path, &size) != file._hash || size != file._size)
-            {
-                AddDiagnostic(result, "PAYLOAD_VERIFY_FAILED", path, "Runtime support hash or size does not match manifest");
-                return result;
-            }
-        }
-        RuntimeSuite staged_suite;
-        if (!RuntimeSuiteReader::Load((stage_path / L"RuntimeSuite.json").wstring(), staged_suite, suite_error))
-        {
-            AddSuiteDiagnostic(result, stage_path / L"RuntimeSuite.json", suite_error);
-            return result;
-        }
-        if (staged_suite._suite_id != runtime_suite._suite_id || verified_manifest._runtime_suite_id != runtime_suite._suite_id)
+        if (result._verification._runtime_suite_id != runtime_suite._suite_id)
         {
             AddDiagnostic(result, "RUNTIME_SUITE_STAGE_MISMATCH", stage_path.wstring(), "Staged runtime suite differs from the validated source suite");
+            result._verification._success = false;
+            result._verification._runtime_suite = "failed";
             return result;
         }
         fs::path previous;
@@ -1456,14 +1423,14 @@ namespace Ailu::Build
             return result;
         }
         result._success = true;
+        result._verification._player_path = (package_path / ToWChar(runtime_suite._player_path)).wstring();
         result._package_path = package_path.wstring();
         result._manifest_path = (package_path / L"Data/manifest.json").wstring();
         result._stage_plan_path = (package_path / L"stage-plan.json").wstring();
         result._build_info_path = (package_path / L"BuildInfo.json").wstring();
         result._staged_file_count = static_cast<u32>(items.size());
-        ReportProgress(request, "Verify", verified_manifest._assets.size() + verified_manifest._runtime_support_files.size(),
-                       verified_manifest._assets.size() + verified_manifest._runtime_support_files.size(),
-                       "Package committed");
+        ReportProgress(request, "Verify", result._verification._file_count, result._verification._file_count,
+                       "Static checks passed and package committed; runtime not verified");
         return result;
     }
 }

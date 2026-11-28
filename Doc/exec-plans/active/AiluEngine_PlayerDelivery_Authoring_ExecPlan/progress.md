@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-M1 · 配套交付，状态 **Accepted**。2026-11-28 从 M0 提交 `bc1a1be8` 继续，已完成实现、干净 Debug 重建及下列全部 M1 定向验收；不进入 M2，不合并主分支。
+M2 · 静态 Verify，状态 **Accepted**。2026-11-28 从 M1 提交 `f0eba35c` 继续，已完成统一候选/CLI/Editor 静态检查与只读报告验收；本轮仅提交 M2，不合并主分支，M3 尚未开始。
 
 - Branch: `codex/ai-peripheral/ai-peripheral-wave3-edab2647/player-delivery`。
 - Worktree: `F:/AiluEngine/Parallel/ai-peripheral-wave3-edab2647/worktrees/player-delivery`。
@@ -16,7 +16,7 @@ M1 · 配套交付，状态 **Accepted**。2026-11-28 从 M0 提交 `bc1a1be8` �
 |---|---|---|
 | M0 统一版本与构建身份 | Accepted | 26 项生成器/归档模块检查、9 项真实增量检查、四组件静态/CLI、项目/模板/独立会话 smoke PASS |
 | M1 配套交付 | Accepted | 干净 Debug、34 项套件、16 项真实增量、PackageBuilder 回滚、冻结缺5项和5条CLI门槛 PASS |
-| M2 静态 Verify | NotStarted | 等待 M1 |
+| M2 静态 Verify | Accepted | Debug 构建、76 项统一静态、51 项 CLI 只读、34 项 M1 回归及 PackageBuilder PASS |
 | M3 Widget 创作注册 | NotStarted | 等待 M2 |
 | M4 正常资产依赖与动态补充 | NotStarted | 等待 M3 |
 | M5 独立启动与正式包 E2E | NotStarted | 等待 M4 |
@@ -37,6 +37,8 @@ M1 · 配套交付，状态 **Accepted**。2026-11-28 从 M0 提交 `bc1a1be8` �
 - D12（2026-11-28）Player 私有身份生成显式等待 Engine 链接，并将该目标 DLL 的最终 SHA256 嵌入 `requiredEngine.binarySha256`；套件记录不能给旧 Player 重算出新的配套关系。
 - D13（2026-11-28）官方 `package_player` 是发布套件唯一写入者，候选 sibling 经 Seal/Load 后才备份/提交；开发 bin 仍可更新，但不视为已封装套件。
 - D14（2026-11-28）`RuntimeSuite.json` schema 1 声明八项最终文件及身份/配置，`suiteId` 与打包 `buildId` 分开。PackageBuilder 在 Cook 前和复制后复核；旧 manifest 的 `runtimeSuiteId` 可缺省读取为 unknown，正式交付拒绝 unknown。
+- D15（2026-11-28）`PackageVerifier::Verify` 是候选提交前、CLI 和 Editor adapter 共用的只读静态后端；structure/runtimeSuite/staticDependencies 分项报告，runtime 固定 not_run。Editor 消费新报告中确切 Player 路径，不再扫描任意 EXE；旧报告不升级为静态验收证据。
+- D16（2026-11-28）Verify 默认报告放包外 sibling，报告与派生日志都在日志初始化前检查路径、目录别名和硬链接；CLI 自身 cwd 移到包外。报告 IO 失败返回失败；候选验证失败保持旧成品，静态成功不替代 M5 运行验收。
 
 ## Surprises & Discoveries
 
@@ -54,6 +56,8 @@ M1 · 配套交付，状态 **Accepted**。2026-11-28 从 M0 提交 `bc1a1be8` �
 - 历史坏包和 rebuilt 好包的旧打包报告均 success=true；M1 独立静态复核分别为缺 5 项和缺 0 项。二者都缺新配套来源记录，当前正式 Verify 均报告 unknown，而非把旧成功升级为配套证明。
 - AiluBuild 发起子构建时自身已加载 Test/bin 的 Engine DLL。子进程专用 `AILU_SKIP_TEST_ENGINE_DEPLOYMENT=1` 跳过该目录部署，避免覆盖运行中 DLL；不修改父进程/系统环境。
 - 首轮配置负例在 Win32 UpdateResource/EndUpdateResource 夹具写入处失败；已改为原资源长度内覆盖真实 RCDATA，再通过静态 API 读回确认 Debug/Release 变化，生产拒绝条件未放宽。
+- M2 review 发现仅保护报告路径仍可能经包外日志硬链接改写包；已在日志初始化前检查派生日志路径，专门反例通过且包内字节不变。
+- 新增 Editor adapter 若置于 `Build/` 会被仓库全局 build 忽略规则隐藏；已放到 `Editor/Inc|Src/BuildPipeline/`，同步目标与 include，重编译并重跑 76 项检查通过。
 
 ## Validation
 
@@ -94,22 +98,31 @@ M1 · 配套交付，状态 **Accepted**。2026-11-28 从 M0 提交 `bc1a1be8` �
 | 生成器回归 | 27/27 PASS，含 Player 绑定摘要、无 Git 模块真实 CPP/RC 编译；[report](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m1/run-20261128-01/generator/report.json)。 |
 | 源码/运行边界 | `git diff --check`、隔离 Check 和接口只读 review PASS；未启动完整 Editor/Player、未捕获首帧或做图像/输入验收。仅签收 Debug 静态套件；没有实际 Release 构建认证或跨构建 C++ ABI 承诺。 |
 
+### M2 · 2026-11-28 implementation acceptance
+
+受测来源为 `f0eba35c` 加 M2 dirty 实现，沿用隔离 Debug x64 环境；本地 presets 仍只作环境配置。
+`package_player`、AiluBuild、PackageBuilderSmoke、PackageVerificationSmoke、RuntimeSuiteSmoke、Editor 编译链接通过。
+统一静态 76/76、CLI 只读/输出边界 51/51（11 次 CLI）、M1 套件回归 34/34 和 PackageBuilder 候选/回滚均 PASS。
+正例在本任务私有源工程/Assets/Config/Library/EngineRes 临时不可用时仍通过，五项路径已恢复；合法 M1 包在宿主 DLL 不同情况下通过，冻结历史来源 unknown 与实际损坏分别报告。
+源文件/路径 review、PowerShell Parser、`git diff --check` 和隔离 Check PASS；无 Player/Editor GUI/首帧运行认证。
+完整接口、正负例及逐项证据见 [M2 验收记录](m2-launch-verification.md#validation-evidence) 和 [总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m2/run-20261128-01/acceptance-summary.json)。
+
 ## Blockers
 
-M0/M1 定向门槛无阻塞。M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
+M0–M2 定向门槛无阻塞。M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
 项目 settings 与 descriptor 保存仍非原子事务。M5 需要可用图形/输入环境；不能以 M2 静态成功替代。
 
 ## Next Step
 
-本轮仅完成并提交 M1。下一次从 [M2](m2-launch-verification.md) 开始，复用同一 RuntimeSuiteReader 检查，完善静态 Verify 的公开报告及 Editor 消费；不把启动/首帧隐式加入静态校验。
+本轮仅完成并提交 M2。下一次经明确指示从 [M3](m3-widget-authoring.md) 开始 Widget 创作/注册；本轮不进入 M3，也不把启动/首帧隐式加入静态校验。
 
 ## Outcomes
 
-M0/M1 已实现并独立签收，长期契约见 [build-identity](../../../architecture/build-identity.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
-本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M2–M5 仍未实施，历史游戏运行成绩不因静态套件验收更新。
+M0–M2 已实现并独立签收，长期契约见 [build-identity](../../../architecture/build-identity.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
+本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M3–M5 仍未实施，历史游戏运行成绩不因静态套件验收更新。
 
 ## Resume Protocol
 
-从 [README](README.md)、本页和 [M2](m2-launch-verification.md) 恢复；需要接口细节时读取 [build-identity](../../../architecture/build-identity.md)。
+从 [README](README.md)、本页和 [M3](m3-widget-authoring.md) 恢复；需要接口细节时读取 [build-identity](../../../architecture/build-identity.md)。
 使用上述 worktree 和 suite/task，避免误回主 checkout。CMakePresets.json 的 bridge 改动与 CMakeUserPresets.json 是本地隔离环境，不提交。
 每次交接更新 Current Milestone、验证结论和唯一 Next Step，不覆盖并行任务 dirty changes。

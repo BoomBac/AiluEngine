@@ -1,6 +1,7 @@
 #include "Widgets/BuildWindow.h"
 
 #include "EditorApp.h"
+#include "BuildPipeline/BuildVerification.h"
 #include "Common/EditorPopup.h"
 #include "Widgets/StyleThemeEditor.h"
 #include "UI/Style/UITheme.h"
@@ -835,19 +836,22 @@ namespace Ailu::Editor
             _task_finalized = true;
             if (status._state == EEditorTaskState::kSucceeded)
             {
-                _progress.Complete();
-                LOG_INFO("AiluBuild finished: succeeded");
                 if (ResolvePublishedPackage())
                 {
+                    _progress.SetMessage("Static checks passed; runtime not verified");
+                    _progress.Complete();
+                    LOG_INFO("AiluBuild finished: static checks passed; runtime not verified");
                     LOG_INFO("AiluBuild output executable: {}", ToChar(_published_player_path));
+                    SetStatus("Static checks passed; runtime not verified");
+                    if (_run_after_build)
+                        LaunchPublishedPlayer();
                 }
                 else
                 {
-                    LOG_ERROR("AiluBuild succeeded but the output executable could not be resolved");
+                    _progress.Fail("Static verification report unavailable");
+                    LOG_ERROR("AiluBuild exited successfully but its static verification report could not be resolved");
+                    SetStatus("Static verification report unavailable");
                 }
-                SetStatus("Build succeeded");
-                if (_run_after_build && !_published_player_path.empty())
-                    LaunchPublishedPlayer();
             }
             else if (status._state == EEditorTaskState::kCanceled)
             {
@@ -939,34 +943,17 @@ namespace Ailu::Editor
 
     bool BuildWindow::ResolvePublishedPackage()
     {
+        _package_path.clear();
+        _published_player_path.clear();
         if (_report_path.empty())
         {
             LOG_ERROR("AiluBuild succeeded but the build report path is missing");
             return false;
         }
-        std::ifstream input(fs::path(ToWChar(_report_path)), std::ios::binary);
-        rapidjson::Document report;
-        rapidjson::IStreamWrapper stream(input);
-        report.ParseStream(stream);
-        if (!report.IsObject() || !report.HasMember("package") || !report["package"].IsString())
+        String error;
+        if (!BuildVerification::ReadPublishedPackageReport(ToWChar(_report_path), _package_path, _published_player_path, error))
         {
-            LOG_ERROR("AiluBuild report does not contain a valid package path: {}", _report_path);
-            return false;
-        }
-        _package_path = ToWChar(String(report["package"].GetString(), report["package"].GetStringLength()));
-        std::error_code error;
-        _published_player_path.clear();
-        for (const auto &entry : fs::directory_iterator(fs::path(_package_path), error))
-        {
-            if (entry.path().extension() == L".exe")
-            {
-                _published_player_path = entry.path().wstring();
-                break;
-            }
-        }
-        if (_published_player_path.empty() || error)
-        {
-            LOG_ERROR(L"AiluBuild package does not contain an executable: {}", _package_path);
+            LOG_ERROR("AiluBuild static verification report is unavailable: {} [{}]", error, _report_path);
             return false;
         }
         return true;
@@ -976,7 +963,7 @@ namespace Ailu::Editor
     {
         if (_published_player_path.empty() && !ResolvePublishedPackage())
         {
-            SetStatus("Build succeeded");
+            SetStatus("Static verification report unavailable");
             return;
         }
         if (_private_run_checkbox != nullptr && _private_run_checkbox->IsChecked())

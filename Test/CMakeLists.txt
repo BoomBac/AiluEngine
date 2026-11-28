@@ -1380,6 +1380,12 @@ ailu_configure_test_target(PackageBuilderSmoke)
 target_link_libraries(PackageBuilderSmoke PRIVATE Engine)
 add_executable(RuntimeSuiteSmoke EXCLUDE_FROM_ALL RuntimeSuiteSmoke.cpp)
 ailu_configure_test_target(RuntimeSuiteSmoke)
+add_executable(PackageVerificationSmoke EXCLUDE_FROM_ALL PackageVerificationSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/BuildPipeline/BuildVerification.cpp")
+ailu_configure_test_target(PackageVerificationSmoke)
+add_custom_command(TARGET PackageVerificationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PackageVerificationSmoke>"
+    VERBATIM)
 add_custom_command(TARGET RuntimeSuiteSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RuntimeSuiteSmoke>"
     VERBATIM)

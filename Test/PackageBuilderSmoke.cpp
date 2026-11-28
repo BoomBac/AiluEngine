@@ -2,6 +2,7 @@
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
 #include "BuildPipeline/RuntimeSuite.h"
+#include "BuildPipeline/PackageVerification.h"
 
 #include "Assets/AssetDocument.h"
 #include "Framework/Common/Log.h"
@@ -288,6 +289,13 @@ int main(int argc, char **argv)
     const auto first = Ailu::Build::PackageBuilder::Execute(request);
     mark_progress("after first package execution");
     Require(first._success, "first package stage");
+    Require(first._verification._success && first._verification._structure == "passed" && first._verification._runtime_suite == "passed" &&
+                first._verification._dependencies == "passed" && first._verification._runtime == "not_run",
+            "candidate uses shared static verification and leaves runtime unverified");
+    const auto independently_verified = Build::PackageVerifier::Verify(first._package_path);
+    Require(independently_verified._success && independently_verified._runtime_suite_id == first._verification._runtime_suite_id &&
+                independently_verified._player_path == first._verification._player_path,
+            "published package and candidate report identify the same verified Player and suite");
     Require(first._cook_rebuilt_count == 4u && first._cook_cache_hit_count == 0u &&
                 first._cook_compatibility_count == 1u,
             "first package cold-cooks typed assets and keeps scene compatibility");
@@ -425,6 +433,8 @@ int main(int argc, char **argv)
     const auto staged_tamper = Build::PackageBuilder::Execute(request);
     Require(reporter.StageTampered(), "existing Stage completion callback changes the copied candidate dependency");
     Require(!staged_tamper._success && HasDiagnostic(staged_tamper, "RUNTIME_"), "post-copy runtime validation rejects changed staged bytes");
+    Require(!staged_tamper._verification._success && staged_tamper._verification._runtime == "not_run",
+            "failed candidate retains the shared static-only verification outcome");
     Require(SnapshotTree(published_package) == before_stage_tamper, "post-copy failure preserves every published byte");
     request._build_id = "after-staged-runtime-tamper";
     Require(Build::PackageBuilder::Execute(request)._success, "uncorrupted candidate succeeds after the rejected staged attempt");

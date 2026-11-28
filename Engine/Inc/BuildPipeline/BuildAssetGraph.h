@@ -108,6 +108,8 @@ namespace Ailu::Build
     {
     public:
         static BuildGraphResult Collect(const BuildGraphRequest &request);
+        // Extract only persisted references from an already selected document. No project/database lookup or script execution.
+        static bool CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics);
         static bool WriteReports(const BuildGraphRequest &request, BuildGraphResult &result);
     };
 }

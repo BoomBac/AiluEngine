@@ -1006,6 +1006,25 @@ namespace Ailu::Build
         return NormalizeStartupSceneValues(startup_scene, asset_directory);
     }
 
+    bool BuildAssetGraphCollector::CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics)
+    {
+        BuildGraphResult result;
+        AssetDocumentHeader header;
+        node._references.clear();
+        if (!LoadAssetDocumentHeader(document_path, header) || !CollectDocument(node, result, document_path))
+        {
+            diagnostics.push_back({"PACKAGE_DOCUMENT_INVALID", EBuildDiagnosticSeverity::kError, node._guid, document_path, {},
+                                   "Packaged typed asset document could not be read"});
+            return false;
+        }
+        for (const auto &dependency : header._dependencies)
+            AddReference(node, dependency._guid, "Header.Dependencies",
+                         dependency._type == EAssetDependencyType::kBuild ? EBuildReferenceKind::kBuildInput : EBuildReferenceKind::kRuntimeRequired);
+        const bool success = std::none_of(result._diagnostics.begin(), result._diagnostics.end(), IsError);
+        diagnostics.insert(diagnostics.end(), result._diagnostics.begin(), result._diagnostics.end());
+        return success;
+    }
+
     BuildGraphResult BuildAssetGraphCollector::Collect(const BuildGraphRequest &request)
     {
         BuildGraphResult result;

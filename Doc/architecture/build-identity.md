@@ -78,6 +78,37 @@ Use `AiluRuntimeSuite inspect <Player.exe> <Engine.dll>` to diagnose old imports
 new suite. Unknown legacy files remain inspectable, but import presence alone is insufficient to promote them into a verified suite. None of these
 checks executes the inspected Player or Engine, verifies a first frame, or certifies gameplay.
 
+## Unified static package verification
+
+`PackageVerifier::Verify` is the shared synchronous, read-only backend for PackageBuilder's candidate, independent AiluBuild verify, and the
+Editor `BuildVerification::VerifyPackage` adapter. It takes a package directory and optional progress/cancellation reporter; it does not take a
+source project, AssetDatabase, Editor session or graphics device. Candidate verification happens before the previous package is renamed.
+BuildPipeline reuses that result after commit and maps the exact declared Player path to its published location instead of hashing the package
+again after replacing the previous output.
+
+The result and the additive schema-1 report/finished-event `verification` object distinguish `structure`, `runtimeSuite` and `staticDependencies`.
+Each can be passed, failed, not_run or canceled; unknown runtime-suite provenance is explicitly unknown and cannot produce overall success.
+`runtime` is always `not_run`. The shared JSON serializer also carries success/canceled, exact absolute Player path, suite ID and file/asset counts.
+Static success does not mean initialization, first-frame or gameplay success. Existing report fields and CLI options remain available.
+
+Structure checks validate player.json version/manifest mode and Data-relative manifest path, manifest schema, declared paths before file reads,
+payload hashes, startup GUID/type/logical URI, EngineConfig JSON and BuildInfo version/build ID/asset count. The suite phase reuses M1 checks and
+requires manifest/BuildInfo/suite identities to agree. Dependency checks reuse `BuildAssetGraphCollector::CollectDocumentReferences` for persisted
+typed and Header references, require runtime GUID closure and sub-asset owners, and check eager runtime support files and uncooked sidecars.
+Build-only source inputs may be absent for cooked artifacts. This does not infer Lua string-path references or change the M4 declaration policy.
+
+Verify reports default to a sibling `<package-name>.verify-reports/verify-<pid>-<tick>.json`, rather than writing BuildReports inside the package.
+Explicit report paths inside the package, canonical/junction aliases, hardlinks to package files and alternate data streams are rejected.
+The CLI resolves input/report paths before initializing logging and moves only its own process cwd to the outside report directory. It checks the
+derived FileAppender log path too, so an outside log hardlink cannot truncate package metadata. WriteReport independently enforces the boundary.
+Unsafe report input returns usage error 2; static failure/unknown returns 4; cancellation returns 5; report IO failure returns 10 and never emits
+a successful finished event. Failure and cancellation do not repair, rewrite or execute the inspected package.
+
+Editor Build reads the same report and requires all static phases passed with runtime not_run. Its lightweight report adapter resolves only the
+suite-declared Player.exe and rejects old reports lacking verification fields; it does not scan arbitrary EXEs or repeat full hashing on the UI
+thread. The existing status/progress text states that runtime remains unverified. Only the separate explicit Build and Run/Run action launches
+Player. No theme geometry or control contract is changed by this adapter.
+
 ## Independent compatibility contracts
 
 Plugin API (`PluginApi.h`), Shader ABI/bindings, Project `_file_version`, Scene format (`SceneAssetDocument`), serialized asset document version,
