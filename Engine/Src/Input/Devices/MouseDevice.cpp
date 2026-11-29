@@ -134,7 +134,7 @@ namespace Ailu
 
         // Read position and delta from the global Input system
         _current_position = Input::GetMousePos(_window);
-        _delta = Input::GetMousePosDelta();
+        _delta = Input::GetMouseDeviceDelta();
         _wheel = 0.0f; // Wheel is typically event-driven; TBD with event integration
     }
 

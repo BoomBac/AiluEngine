@@ -407,8 +407,8 @@ namespace Ailu::Build
         result._cooked_count = package._cook_rebuilt_count;
         result._cache_hit_count = package._cook_cache_hit_count;
         result._diagnostics.insert(result._diagnostics.end(), package._diagnostics.begin(), package._diagnostics.end());
-        result._stages.push_back({"Cook", package._success, package._cook_rebuilt_count + package._cook_cache_hit_count,
-                                  package._asset_count, package._success ? "Cook completed" : "Cook failed"});
+        result._stages.push_back({"Cook", package._cook_success, package._cook_rebuilt_count + package._cook_cache_hit_count,
+                                  package._asset_count, package._cook_success ? "Cook completed" : "Cook failed"});
         result._stages.push_back({"Stage", package._success, package._success ? 1u : 0u, 1u,
                                   package._success ? "Package staged and committed" : "Package stage failed"});
         if (!package._success)

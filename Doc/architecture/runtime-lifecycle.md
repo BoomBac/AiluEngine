@@ -136,7 +136,54 @@ feature does not synthesize Win32 keyboard/mouse events or depend on `AiluAgentP
 start is rejected rather than taken over. The Editor adapter also accepts `gameplay.start input_actions: [{name,type}]`
 so generated Lua content can declare its own action names; omitting the argument keeps `HarnessMove/Jump/Attack`.
 
-### Input action contexts
+### Relative mouse input
+
+`Application` owns the main `Window`; `WinWindow` owns optional foreground raw-mouse registration, native capture,
+client-area cursor clipping, cursor restoration and the pending device-delta accumulator. These operations and Lua
+requests run on the window owner/main thread. No raw device registration is acquired during ordinary startup.
+An existing process raw-mouse registration is treated as an ownership conflict and the request fails instead of
+replacing it. Release removes only a registration still targeting this window with the flags it registered.
+
+Lua exposes `input:set_relative_mouse_mode(enabled)`, `input:is_relative_mouse_mode()` and
+`input:is_relative_mouse_mode_requested()`. A successful enable returns true when the request is accepted; actual
+capture additionally requires this HWND to have both foreground activation and keyboard focus and to be restored.
+Focus loss, minimize and native move/resize suspend capture and restore cursor visibility while retaining the request;
+focus regain or move/resize completion can activate it again. Native cancellation/deactivation suspends before capture
+cleanup: cross-process focus transfers can send `WM_CANCELMODE` and `WM_CAPTURECHANGED` before `WM_KILLFOCUS`.
+Capture stolen while this game HWND still retains both foreground activation and focus cancels the request; capture
+loss during a foreground/focus transfer preserves it.
+Explicit disable, window close/destruction, Play/Simulate stop, scene shutdown and Application finalization clear it.
+Menus should explicitly disable relative mode and gameplay should explicitly enable it on resume/start.
+Cursor visibility uses an exact number of balanced `ShowCursor` calls. Release restores the previous clip only if the
+current rectangle still matches this window's last clip; it does not remove a newly installed third-party clip.
+Cursor position is restored only on explicit release while this HWND still has focus and foreground activation, so
+focus transitions do not warp the pointer over another application. In relative mode WinWindow processes legacy
+mouse messages without invoking ImGui's native capture handler, preventing its button-up release from breaking the
+game's persistent capture. Normal absolute-mode UI/Editor message routing is unchanged.
+
+Actual capture/request transitions emit `MouseModeChangedEvent` through the existing Window/Application event route.
+`InputSystem::InvalidateMouseDelta` synchronously clears the gameplay delta snapshot and the native MouseDevice delta
+cache, then refreshes only the current values of active actions that reference those delta controls, including composite
+children. This applies to native C++ callers as well as Lua: enabling mode during `on_update` immediately makes a
+delta-only action read zero even if that frame's normal input update already cached menu cursor motion. Refresh uses
+the existing binding merge and consumption state, preserving keyboard/gamepad contributions and explicit action value
+overrides. It leaves previous values, button edges and interaction state intact and emits no additional events.
+The active-context traversal stops at the first context that blocks lower contexts, so neutral blocked actions cannot
+be reactivated by this refresh. Repeating the same mode request does not invalidate valid current-frame raw movement.
+
+`WM_INPUT` relative mouse packets accumulate raw device counts without screen-position differencing, acceleration,
+normalization or delta-time scaling. Absolute raw-input packets (for example some tablets/remote devices) are ignored.
+At `Input::BeginFrame`, the accumulator is consumed exactly once into the gameplay mouse device snapshot. Existing
+`<Mouse>/delta`, `<Mouse>/delta_x` and `<Mouse>/delta_y` bindings therefore deliver unlimited relative movement while
+active: X is positive rightward, Y positive downward. While a request is suspended, these controls are zero. Outside
+relative mode they retain their existing absolute-position-difference behavior. Absolute position and legacy UI mouse
+delta remain separate. A capture-generation change resets absolute delta so cursor restoration cannot become a large
+first-frame camera movement after Stop/restart or focus transitions.
+
+The API adds functions only; it changes no serialized input assets or reflected fields. Generated Lua bindings are
+produced from `ScriptInput.h` by the normal build/codegen pipeline.
+
+### Input action context activation
 
 `InputSystem::PushContext(name)` 从模板创建实例；同名 context 已处于 active 时只重新激活已有实例，不再叠加新实例。
 context 是逻辑层而不是计数：重复 push 会让同一批 action map 每帧被更新两次，而 `InputAction::ResetFrameState()` 会在

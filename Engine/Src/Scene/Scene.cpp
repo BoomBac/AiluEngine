@@ -1402,6 +1402,7 @@ namespace Ailu::SceneManagement
 
     void SceneMgr::ShutdownScenes(SceneShutdownContext &context)
     {
+        if (Application::Instance() && Application::Get().GetWindowPtr()) Application::Get().GetWindow().SetRelativeMouseMode(false);
         std::unordered_set<Scene *> shutdown_scenes;
         auto shutdown_scene = [&](Scene *scene)
         {
@@ -1618,6 +1619,7 @@ namespace Ailu::SceneManagement
         // The runtime scene may be retired for render-thread safety, so stop its script callbacks
         // before deferring destruction.
         if (Application::Instance() && !Application::Get().IsCpuOnly()) ScriptSystem::Get().OnSceneDestroyed(_runtime_scene);
+        if (Application::Instance() && Application::Get().GetWindowPtr()) Application::Get().GetWindow().SetRelativeMouseMode(false);
         if (auto *physics = _runtime_scene->GetRegister().GetSystem<ECS::Physics3DSystem>())
             physics->Stop(_runtime_scene->GetRegister());
         _p_current = _runtime_scene_src;
@@ -1679,6 +1681,7 @@ namespace Ailu::SceneManagement
     {
         if (_fixed_updating) { _deferred_mode_commands.push_back([this] { ExitSimulateMode(); }); return; }
         if (!_is_simulating || !_simulated_scene) return;
+        if (Application::Instance() && Application::Get().GetWindowPtr()) Application::Get().GetWindow().SetRelativeMouseMode(false);
         auto &r = _simulated_scene->GetRegister();
         for (const auto &[entity, initial] : _transform_cache)
         {

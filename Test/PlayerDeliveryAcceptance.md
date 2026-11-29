@@ -104,7 +104,9 @@ if($LASTEXITCODE -ne 0) { throw 'Independent static Verify failed' }
 ```
 
 Verify 必须读取已提交的包并返回成功，静态报告中的 runtime 保持 `not_run`。
-曾出现 Windows 暂时性 `COMMIT_FAILED / Access denied`，占用者仍未知，不能断言已经修复。
+历史 M5 的 Windows 暂时性 `COMMIT_FAILED / Access denied` 没有记录占用者。后续 IRON ROOM 复现中，
+Restart Manager 定位到实时扫描服务暂时占用 Stage 内的 `Engine_d.dll`，约 2.51 秒后释放。当前发布使用有界退避；
+持续占用仍可导致真实发布失败。发布锁、诊断和回滚契约见[构建身份与套件](../Doc/architecture/build-identity.md)。
 失败时不发布候选，保留失败报告，使用新 build ID 重新走公开 Build；禁止手动 rename 失败 stage 冒充成功包。
 
 ## 通用 Smoke 与三个超时负例

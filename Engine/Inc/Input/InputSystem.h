@@ -141,6 +141,8 @@ namespace Ailu
         //  Per-frame update
         // ====================================================================
         void Update(f32 delta_time);
+        // Synchronous native mouse-mode transition: remove only stale delta contributions from this frame.
+        void InvalidateMouseDelta();
 
         // ====================================================================
         //  Utilities

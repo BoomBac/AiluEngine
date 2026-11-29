@@ -28,6 +28,8 @@
 
 #if defined(_WIN32)
 #include <Windows.h>
+#include <RestartManager.h>
+#pragma comment(lib, "Rstrtmgr.lib")
 #endif
 
 namespace Ailu::Build
@@ -48,24 +50,91 @@ namespace Ailu::Build
             String _status = "copied";
         };
 
+#if defined(_WIN32)
+        class PackagePublicationLock final
+        {
+        public:
+            explicit PackagePublicationLock(const fs::path &path)
+            {
+                // Keep the inode after release: deleting a lock file allows contenders to lock different file objects.
+                _handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0u, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (_handle == INVALID_HANDLE_VALUE) _error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+            }
+            ~PackagePublicationLock() { if (_handle != INVALID_HANDLE_VALUE) CloseHandle(_handle); }
+            PackagePublicationLock(const PackagePublicationLock &) = delete;
+            PackagePublicationLock &operator=(const PackagePublicationLock &) = delete;
+            const std::error_code &Error() const { return _error; }
+
+        private:
+            HANDLE _handle = INVALID_HANDLE_VALUE;
+            std::error_code _error;
+        };
+#endif
+
         void RenamePackageDirectory(const fs::path &source, const fs::path &destination, std::error_code &error)
         {
 #if defined(_WIN32)
-            constexpr u32 kRetryCount = 20u;
-            for (u32 attempt = 0u; attempt <= kRetryCount; ++attempt)
+            // Real-time protection can retain a copied Engine image for about 2.5 seconds after static Verify.
+            // Use one wall-clock budget, including attempts, rather than requiring the producing process to exit.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            auto delay = std::chrono::milliseconds(50);
+            for (;;)
             {
-                fs::rename(source, destination, error);
-                // MSVC filesystem preserves native Win32 error values in system_category().
-                if (!error || error.category() != std::system_category()) return;
+                // No replacement: a concurrently created destination must survive, including an empty directory or file.
+                if (MoveFileExW(source.c_str(), destination.c_str(), 0u)) { error.clear(); return; }
+                error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
                 const int native_error = error.value();
                 if (native_error != ERROR_ACCESS_DENIED && native_error != ERROR_SHARING_VIOLATION && native_error != ERROR_LOCK_VIOLATION)
                     return;
-                if (attempt == kRetryCount) return;
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                const auto remaining = deadline - std::chrono::steady_clock::now();
+                if (remaining <= std::chrono::steady_clock::duration::zero()) return;
+                std::this_thread::sleep_for(std::min(std::chrono::duration_cast<std::chrono::milliseconds>(remaining), delay));
+                delay = std::min(delay * 2, std::chrono::milliseconds(200));
             }
 #else
             fs::rename(source, destination, error);
 #endif
+        }
+
+        String DescribeRenameFailure(const fs::path &source, const fs::path &destination, const std::error_code &error)
+        {
+            String message = std::format("{} ({}:{}); source={}; destination={}", error.message(), error.category().name(), error.value(),
+                                         ToChar(source.wstring()), ToChar(destination.wstring()));
+#if defined(_WIN32)
+            DWORD session = 0u;
+            WCHAR key[CCH_RM_SESSION_KEY + 1u]{};
+            const DWORD started = RmStartSession(&session, 0u, key);
+            if (started != ERROR_SUCCESS) return message + "; lock owner query failed=" + std::to_string(started);
+            Vector<WString> files;
+            std::error_code scan_error;
+            for (fs::recursive_directory_iterator iterator(source, scan_error), end; !scan_error && iterator != end; iterator.increment(scan_error))
+            {
+                if (iterator->is_regular_file(scan_error)) files.push_back(iterator->path().wstring());
+                if (files.size() == 4096u) break;
+            }
+            Vector<LPCWSTR> names;
+            for (const auto &file : files) names.push_back(file.c_str());
+            DWORD status = names.empty() ? ERROR_FILE_NOT_FOUND :
+                RmRegisterResources(session, static_cast<UINT>(names.size()), names.data(), 0u, nullptr, 0u, nullptr);
+            UINT needed = 0u;
+            UINT count = 0u;
+            DWORD reasons = 0u;
+            if (status == ERROR_SUCCESS) status = RmGetList(session, &needed, &count, nullptr, &reasons);
+            if (status == ERROR_MORE_DATA && needed <= 1024u)
+            {
+                Vector<RM_PROCESS_INFO> processes(needed);
+                count = needed;
+                status = RmGetList(session, &needed, &count, processes.data(), &reasons);
+                if (status == ERROR_SUCCESS)
+                    for (UINT index = 0u; index < count; ++index)
+                        message += std::format("; lock owner pid={} app={} service={}", processes[index].Process.dwProcessId,
+                                               ToChar(processes[index].strAppName), ToChar(processes[index].strServiceShortName));
+            }
+            RmEndSession(session);
+            if (status != ERROR_SUCCESS) message += "; lock owner query status=" + std::to_string(status);
+            if (scan_error) message += "; lock owner scan incomplete=" + scan_error.message();
+#endif
+            return message;
         }
 
         String Lower(String value)
@@ -1374,6 +1443,7 @@ namespace Ailu::Build
             !AddCopy(result, items, destinations, recipe_output.wstring(), manifest._pso_recipe._file._path,
                      "pso_recipe", Guid::EmptyGuid(), "Validated PSO Recipe artifact"))
             return result;
+        result._cook_success = true;
 
         if (!AddCopy(result, items, destinations, suite_record.wstring(), "RuntimeSuite.json", "runtime_suite", Guid::EmptyGuid(),
                      "Official runtime suite record"))
@@ -1424,15 +1494,33 @@ namespace Ailu::Build
             result._verification._runtime_suite = "failed";
             return result;
         }
+#if defined(_WIN32)
+        const fs::path publication_lock_path = output_parent / (L"." + package_path.filename().wstring() + L".publish.lock");
+        PackagePublicationLock publication_lock(publication_lock_path);
+        if (publication_lock.Error())
+        {
+            AddDiagnostic(result, "COMMIT_BUSY", publication_lock_path.wstring(),
+                          std::format("Cannot acquire package publication lock ({}:{}): {}; candidate={}; destination={}",
+                                      publication_lock.Error().category().name(), publication_lock.Error().value(), publication_lock.Error().message(),
+                                      ToChar(stage_path.wstring()), ToChar(package_path.wstring())));
+            return result;
+        }
+#endif
         fs::path previous;
         bool has_previous = false;
-        if (fs::exists(package_path, error))
+        const bool destination_exists = fs::exists(package_path, error);
+        if (error)
+        {
+            AddDiagnostic(result, "COMMIT_INSPECT_FAILED", package_path.wstring(), error.message());
+            return result;
+        }
+        if (destination_exists)
         {
             previous = output_parent / fs::path(ToWChar(".previous-" + build_id));
             RenamePackageDirectory(package_path, previous, error);
             if (error)
             {
-                AddDiagnostic(result, "COMMIT_BACKUP_FAILED", package_path.wstring(), error.message());
+                AddDiagnostic(result, "COMMIT_BACKUP_FAILED", package_path.wstring(), DescribeRenameFailure(package_path, previous, error));
                 return result;
             }
             has_previous = true;
@@ -1444,8 +1532,10 @@ namespace Ailu::Build
             {
                 std::error_code restore_error;
                 RenamePackageDirectory(previous, package_path, restore_error);
+                if (restore_error)
+                    AddDiagnostic(result, "COMMIT_ROLLBACK_FAILED", previous.wstring(), DescribeRenameFailure(previous, package_path, restore_error));
             }
-            AddDiagnostic(result, "COMMIT_FAILED", package_path.wstring(), error.message());
+            AddDiagnostic(result, "COMMIT_FAILED", package_path.wstring(), DescribeRenameFailure(stage_path, package_path, error));
             return result;
         }
         result._success = true;

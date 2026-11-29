@@ -56,6 +56,16 @@ function ScriptInput:load_action_asset(asset_path) end
 ---@return boolean
 function ScriptInput:push_context(context_name) end
 
+---@param enabled boolean
+---@return boolean
+function ScriptInput:set_relative_mouse_mode(enabled) end
+
+---@return boolean
+function ScriptInput:is_relative_mouse_mode() end
+
+---@return boolean
+function ScriptInput:is_relative_mouse_mode_requested() end
+
 ---@param subscription_id number
 ---@return boolean
 function ScriptInput:off(subscription_id) end

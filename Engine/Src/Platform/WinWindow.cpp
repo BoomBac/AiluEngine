@@ -575,6 +575,7 @@ namespace Ailu
 
     void WinWindow::Shutdown()
     {
+        SetRelativeMouseMode(false);
         if (_hwnd != nullptr)
         {
             HWND hwnd = _hwnd;
@@ -602,14 +603,202 @@ namespace Ailu
 #define HIGH_BIT(x, n) ((x) >> (n))
 #define LOW_BIT(x, n) ((x) & ((1 << (n)) - 1))
 
+    bool WinWindow::OwnsRawMouseRegistration() const
+    {
+        UINT count = 0u;
+        if (GetRegisteredRawInputDevices(nullptr, &count, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return false;
+        std::vector<RAWINPUTDEVICE> devices(count);
+        if (count == 0u || GetRegisteredRawInputDevices(devices.data(), &count, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return false;
+        for (const auto &device : devices)
+            if (device.usUsagePage == 0x01 && device.usUsage == 0x02)
+                return device.hwndTarget == _hwnd && device.dwFlags == 0u;
+        return false;
+    }
+
+    void WinWindow::NotifyMouseModeChanged()
+    {
+        MouseModeChangedEvent event;
+        event._window = this;
+        _data.Handler(event);
+    }
+
+    void WinWindow::UpdateMouseClip()
+    {
+        if (!_relative_mouse_active) return;
+        if (GetFocus() != _hwnd || GetForegroundWindow() != _hwnd || IsIconic(_hwnd))
+        {
+            DeactivateRelativeMouse(false);
+            return;
+        }
+        RECT client_rect{};
+        GetClientRect(_hwnd, &client_rect);
+        MapWindowPoints(_hwnd, nullptr, reinterpret_cast<POINT *>(&client_rect), 2u);
+        if (ClipCursor(&client_rect))
+        {
+            _mouse_clip_rect = client_rect;
+            _owns_mouse_clip = true;
+        }
+    }
+
+    bool WinWindow::ActivateRelativeMouse()
+    {
+        if (_relative_mouse_active) return true;
+        if (_hwnd == nullptr || GetFocus() != _hwnd || GetForegroundWindow() != _hwnd || IsIconic(_hwnd)) return true;
+        if (GetCapture() != nullptr && GetCapture() != _hwnd) return false;
+        // Raw mouse registration is process-wide. Do not steal another native component's device registration.
+        UINT count = 0u;
+        if (GetRegisteredRawInputDevices(nullptr, &count, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return false;
+        std::vector<RAWINPUTDEVICE> devices(count);
+        if (count != 0u && GetRegisteredRawInputDevices(devices.data(), &count, sizeof(RAWINPUTDEVICE)) == UINT(-1)) return false;
+        for (const auto &device : devices)
+        {
+            if (device.usUsagePage == 0x01 && device.usUsage == 0x02)
+            {
+                LOG_ERROR("Relative mouse: another component already owns the process raw mouse registration");
+                return false;
+            }
+        }
+        RAWINPUTDEVICE device{0x01, 0x02, 0u, _hwnd}; // Foreground only; keep legacy button/UI messages.
+        if (!RegisterRawInputDevices(&device, 1u, sizeof(device)))
+        {
+            LOG_ERROR("Relative mouse: raw input registration failed: {}", GetLastError());
+            return false;
+        }
+        GetCursorPos(&_restore_mouse_position);
+        GetClipCursor(&_restore_mouse_clip);
+        _relative_mouse_delta = Vector2f::kZero;
+        _relative_mouse_active = true;
+        ++_mouse_input_generation;
+        SetCapture(_hwnd);
+        if (GetCapture() != _hwnd)
+        {
+            DeactivateRelativeMouse();
+            return false;
+        }
+        UpdateMouseClip();
+        if (!_relative_mouse_active || !_owns_mouse_clip)
+        {
+            DeactivateRelativeMouse();
+            return false;
+        }
+        do { ++_cursor_hide_calls; } while (::ShowCursor(FALSE) >= 0);
+        ::SetCursor(nullptr);
+        NotifyMouseModeChanged();
+        return true;
+    }
+
+    void WinWindow::DeactivateRelativeMouse(bool restore_position)
+    {
+        _relative_mouse_delta = Vector2f::kZero;
+        if (!_relative_mouse_active) return;
+        _relative_mouse_active = false; // ReleaseCapture may synchronously send WM_CAPTURECHANGED.
+        ++_mouse_input_generation;
+        if (OwnsRawMouseRegistration())
+        {
+            RAWINPUTDEVICE device{0x01, 0x02, RIDEV_REMOVE, nullptr};
+            RegisterRawInputDevices(&device, 1u, sizeof(device));
+        }
+        RECT current_clip{};
+        if (_owns_mouse_clip && GetClipCursor(&current_clip) && EqualRect(&current_clip, &_mouse_clip_rect))
+            ClipCursor(&_restore_mouse_clip);
+        _owns_mouse_clip = false;
+        if (GetCapture() == _hwnd) ReleaseCapture();
+        while (_cursor_hide_calls != 0u)
+        {
+            ::ShowCursor(TRUE);
+            --_cursor_hide_calls;
+        }
+        if (restore_position && GetForegroundWindow() == _hwnd && GetFocus() == _hwnd)
+            SetCursorPos(_restore_mouse_position.x, _restore_mouse_position.y);
+        if (GetForegroundWindow() == _hwnd) ::SetCursor(LoadCursor(nullptr, IDC_ARROW));
+        NotifyMouseModeChanged();
+    }
+
+    bool WinWindow::SetRelativeMouseMode(bool enabled)
+    {
+        if (_hwnd != nullptr && GetCurrentThreadId() != GetWindowThreadProcessId(_hwnd, nullptr)) return false;
+        const bool was_requested = _relative_mouse_requested;
+        const u64 previous_generation = _mouse_input_generation;
+        _relative_mouse_requested = enabled;
+        if (!enabled)
+        {
+            DeactivateRelativeMouse();
+            if (was_requested && previous_generation == _mouse_input_generation)
+            {
+                ++_mouse_input_generation;
+                NotifyMouseModeChanged();
+            }
+            return true;
+        }
+        if (_hwnd == nullptr || !ActivateRelativeMouse())
+        {
+            _relative_mouse_requested = false;
+            return false;
+        }
+        if (!was_requested && previous_generation == _mouse_input_generation)
+        {
+            ++_mouse_input_generation;
+            NotifyMouseModeChanged();
+        }
+        return true;
+    }
+
+    Vector2f WinWindow::ConsumeRelativeMouseDelta()
+    {
+        const auto delta = _relative_mouse_delta;
+        _relative_mouse_delta = Vector2f::kZero;
+        return delta;
+    }
+
     LRESULT WinWindow::WindowProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
+        auto *window = reinterpret_cast<WinWindow *>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
+        // These messages maintain native ownership and must run even when an ImGui handler consumes UI input.
+        if (window != nullptr)
+        {
+            if (message == WM_INPUT && window->_relative_mouse_active)
+            {
+                RAWINPUT input{};
+                UINT size = sizeof(input);
+                if (window->_relative_mouse_active && GetFocus() == hWnd && GetForegroundWindow() == hWnd &&
+                    GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+                    input.header.dwType == RIM_TYPEMOUSE && (input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0u)
+                {
+                    window->_relative_mouse_delta.x += static_cast<f32>(input.data.mouse.lLastX);
+                    window->_relative_mouse_delta.y += static_cast<f32>(input.data.mouse.lLastY);
+                }
+                return DefWindowProc(hWnd, message, wParam, lParam); // Required foreground raw-input cleanup.
+            }
+            // Cross-process deactivation sends CANCELMODE/CAPTURECHANGED before KILLFOCUS; suspend before native capture cleanup.
+            if (message == WM_CANCELMODE || message == WM_KILLFOCUS || (message == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE) ||
+                (message == WM_ACTIVATEAPP && !wParam) || message == WM_ENTERSIZEMOVE ||
+                (message == WM_SIZE && wParam == SIZE_MINIMIZED))
+                window->DeactivateRelativeMouse(false);
+            if (message == WM_CLOSE || message == WM_DESTROY)
+                window->SetRelativeMouseMode(false);
+            if (message == WM_CAPTURECHANGED && window->_relative_mouse_active && reinterpret_cast<HWND>(lParam) != hWnd)
+            {
+                if (GetForegroundWindow() == hWnd && GetFocus() == hWnd)
+                    window->_relative_mouse_requested = false;
+                window->DeactivateRelativeMouse(false);
+            }
+            if ((message == WM_SETFOCUS || (message == WM_ACTIVATEAPP && wParam) || message == WM_EXITSIZEMOVE) &&
+                window->_relative_mouse_requested && !window->ActivateRelativeMouse())
+                window->_relative_mouse_requested = false;
+            if (message == WM_MOVE || message == WM_SIZE)
+                window->UpdateMouseClip();
+            if (message == WM_SETCURSOR && window->_relative_mouse_active)
+            {
+                ::SetCursor(nullptr);
+                return TRUE;
+            }
+        }
 #ifdef DEAR_IMGUI
         //ImGui_ImplWin32_WndProcHandler(hWnd, message, wParam, lParam);
-        if (ImGui_ImplWin32_WndProcHandler(hWnd, message, wParam, lParam))
+        const bool relative_mouse_message = window != nullptr && window->_relative_mouse_active && message >= WM_MOUSEFIRST && message <= WM_MOUSELAST;
+        if (!relative_mouse_message && ImGui_ImplWin32_WndProcHandler(hWnd, message, wParam, lParam))
             return true;
 #endif// DEAR_IMGUI
-        auto *window = reinterpret_cast<WinWindow *>(GetWindowLongPtr(hWnd, GWLP_USERDATA));
         if (message == WM_NCCREATE)
         {
             auto *create_struct = reinterpret_cast<CREATESTRUCT *>(lParam);

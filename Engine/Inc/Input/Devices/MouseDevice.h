@@ -42,6 +42,7 @@ namespace Ailu
 
         /// @brief Set the window used for client-area mouse coordinates
         void SetWindow(Window *window) { _window = window; }
+        void InvalidateDelta() { _delta = Vector2f::kZero; }
 
         void Poll() override;
         InputValue ReadControl(u16 control_index) const override;

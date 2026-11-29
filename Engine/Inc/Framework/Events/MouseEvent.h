@@ -9,6 +9,13 @@
 
 namespace Ailu
 {
+    class AILU_API MouseModeChangedEvent : public Event
+    {
+    public:
+        EVENT_CLASS_TYPE(kMouseModeChanged)
+        EVENT_CLASS_CATEGORY(kEventCategoryMouse | kEventCategoryInput)
+    };
+
     class AILU_API MouseMovedEvent : public Event
     {
     public:

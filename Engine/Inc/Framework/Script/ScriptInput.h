@@ -41,6 +41,12 @@ namespace Ailu
         AFUNCTION(Script)
         bool PushContext(const String &context_name) const;
         AFUNCTION(Script)
+        bool SetRelativeMouseMode(bool enabled) const;
+        AFUNCTION(Script)
+        bool IsRelativeMouseMode() const;
+        AFUNCTION(Script)
+        bool IsRelativeMouseModeRequested() const;
+        AFUNCTION(Script)
         bool Off(u64 subscription_id) const;
         DECLARE_EVENT_ROUTER(on_performed, String);
         DECLARE_EVENT_ROUTER(on_value_changed, String, f32);

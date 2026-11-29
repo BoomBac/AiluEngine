@@ -514,7 +514,7 @@ int main(int argc, char **argv)
     Require(Build::PackageBuilder::Execute(request)._success, "uncorrupted candidate succeeds after the rejected staged attempt");
 
     request._build_id = "transient-commit-lock";
-    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-transient-commit-lock", 150u);
+    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-transient-commit-lock", 2500u);
     mark_progress("before transient commit directory lock");
     const auto transient_lock = Build::PackageBuilder::Execute(request);
     const bool transient_released_on_return = reporter.CommitLockReleased();
@@ -524,7 +524,7 @@ int main(int argc, char **argv)
     Require(reporter.CommitLockCreated() && reporter.CommitLockReleased() && transient_released_on_return,
             "transient candidate directory lock was created and released before successful publication returned");
     Require(transient_lock._success && transient_lock._verification._success,
-            "bounded commit retry publishes the statically verified candidate after a 150ms directory sharing denial");
+            "bounded commit retry publishes the statically verified candidate after a measured scanner-length 2500ms directory sharing denial");
     Require(Build::PackageVerifier::Verify(transient_lock._package_path)._success, "transient-lock published package independently verifies");
 
     const auto before_persistent_lock = SnapshotTree(published_package);
@@ -542,9 +542,70 @@ int main(int argc, char **argv)
             "persistent directory sharing denial lasts through Execute and is released afterward");
     Require(!persistent_lock._success && persistent_lock._verification._success && HasDiagnostic(persistent_lock, "COMMIT_FAILED"),
             "persistent candidate directory lock fails specifically at commit after successful static verification");
-    // The retry budget is one second; allow normal scheduling/rollback overhead without accepting an unbounded wait.
-    Require(persistent_lock_ms >= 900 && persistent_lock_ms < 2500, "persistent commit sharing denial exhausts a bounded one-second retry budget");
+    // The four-second wall-clock budget covers the measured 2.51-second real-time scanner hold without an unbounded wait.
+    Require(persistent_lock_ms >= 3900 && persistent_lock_ms < 6500, "persistent commit sharing denial exhausts a bounded four-second retry budget");
     Require(SnapshotTree(published_package) == before_persistent_lock, "exhausted commit retry restores every published path and byte");
+    const auto commit_diagnostic = std::find_if(persistent_lock._diagnostics.begin(), persistent_lock._diagnostics.end(),
+                                               [](const auto &diagnostic) { return diagnostic._code == "COMMIT_FAILED"; });
+    Require(commit_diagnostic != persistent_lock._diagnostics.end() && commit_diagnostic->_message.find("system:") != String::npos &&
+                commit_diagnostic->_message.find("source=") != String::npos && commit_diagnostic->_message.find("destination=") != String::npos,
+            "commit diagnostic preserves native code and exact source/destination paths");
+    Require(persistent_lock._cook_success && fs::is_directory(root / "Build/Windows-x64/.stage-persistent-commit-lock"),
+            "commit failure preserves successful Cook and the verified candidate");
+
+    request._build_id = "locked-published-target";
+    reporter.ArmCommitLock(published_package, 0u);
+    const auto locked_target = Build::PackageBuilder::Execute(request);
+    reporter.ReleaseCommitLock();
+    Require(!locked_target._success && locked_target._verification._success && HasDiagnostic(locked_target, "COMMIT_BACKUP_FAILED"),
+            "locked existing package fails before backup with an explicit backup diagnostic");
+    Require(SnapshotTree(published_package) == before_persistent_lock, "locked target retains all previous package bytes");
+
+    const auto publication_lock_path = published_package.parent_path() / (L"." + published_package.filename().wstring() + L".publish.lock");
+    const HANDLE publication_lock = CreateFileW(publication_lock_path.c_str(), GENERIC_READ | GENERIC_WRITE, 0u, nullptr, OPEN_ALWAYS,
+                                               FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(publication_lock != INVALID_HANDLE_VALUE, "hold the same destination publication lock as another publisher");
+    request._build_id = "concurrent-publisher";
+    const auto concurrent_publisher = Build::PackageBuilder::Execute(request);
+    CloseHandle(publication_lock);
+    Require(!concurrent_publisher._success && concurrent_publisher._verification._success && HasDiagnostic(concurrent_publisher, "COMMIT_BUSY"),
+            "concurrent publisher fails explicitly before moving the previous package");
+    Require(SnapshotTree(published_package) == before_persistent_lock &&
+                fs::is_directory(root / "Build/Windows-x64/.stage-concurrent-publisher"),
+            "concurrent publisher preserves the existing package and its own verified candidate");
+
+    request._build_id = "rollback-target-race";
+    const auto previous_package = published_package.parent_path() / ".previous-rollback-target-race";
+    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-rollback-target-race", 0u);
+    std::atomic_bool stop_intruder = false;
+    std::atomic_bool target_created = false;
+    std::thread intruder([&]()
+    {
+        while (!stop_intruder.load())
+        {
+            std::error_code race_error;
+            if (fs::exists(previous_package, race_error) && fs::create_directory(published_package, race_error))
+            {
+                WriteText(published_package / "external-owner.txt", "external publication must survive");
+                target_created = true;
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    });
+    const auto rollback_race = Build::PackageBuilder::Execute(request);
+    stop_intruder = true;
+    intruder.join();
+    reporter.ReleaseCommitLock();
+    Require(target_created && !rollback_race._success && HasDiagnostic(rollback_race, "COMMIT_FAILED") &&
+                HasDiagnostic(rollback_race, "COMMIT_ROLLBACK_FAILED"), "failed rollback explicitly reports the original failure and retained previous path");
+    Require(fs::is_regular_file(published_package / "external-owner.txt") && SnapshotTree(previous_package) == before_persistent_lock,
+            "rollback never overwrites another owner and retains every previous package byte for recovery");
+    fs::remove(published_package / "external-owner.txt");
+    fs::remove(published_package);
+    fs::rename(previous_package, published_package);
+    request._build_id = "after-publication-failures";
+    Require(Build::PackageBuilder::Execute(request)._success, "normal publication recovers after real locks and the competing target are released");
 
     fs::remove(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png");
     request._build_id = "missing-font";

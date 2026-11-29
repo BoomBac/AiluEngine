@@ -4,6 +4,7 @@
  */
 
 #include "Input/InputSystem.h"
+#include "Input/Devices/MouseDevice.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
 #include <algorithm>
@@ -448,6 +449,38 @@ namespace Ailu
                 // A more sophisticated implementation would check each control.
                 _last_active_device = device.get();
             }
+        }
+    }
+
+    void InputSystem::InvalidateMouseDelta()
+    {
+        Input::InvalidateMouseDeviceDelta();
+        for (auto &device : _devices)
+            if (auto *mouse = dynamic_cast<MouseDevice *>(device.get())) mouse->InvalidateDelta();
+
+        const auto uses_mouse_delta = [](const InputBinding &binding)
+        {
+            const auto &control = binding._resolved_control;
+            return control.IsValid() && dynamic_cast<MouseDevice *>(control._device) != nullptr &&
+                   control._control_index >= static_cast<u16>(EMouseControl::kDeltaX) &&
+                   control._control_index <= static_cast<u16>(EMouseControl::kDelta2D);
+        };
+        for (auto &context : _active_contexts)
+        {
+            if (!context->IsActive()) continue;
+            for (auto &map : context->GetActionMaps())
+            {
+                if (!map || !map->IsEnabled()) continue;
+                for (auto &action : map->GetActions())
+                {
+                    bool affected = std::any_of(action.GetBindings().begin(), action.GetBindings().end(), uses_mouse_delta);
+                    if (const auto &composite = action.GetComposite())
+                        for (const auto *child : composite->GetChildBindings())
+                            if (child != nullptr && uses_mouse_delta(*child)) affected = true;
+                    if (affected) action.RefreshCurrentValue();
+                }
+            }
+            if (context->BlocksLowerContexts()) break;
         }
     }
 

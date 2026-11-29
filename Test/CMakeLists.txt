@@ -1465,6 +1465,8 @@ add_executable(PlayerDeliveryFixture EXCLUDE_FROM_ALL PlayerDeliveryFixture.cpp)
 ailu_configure_test_target(PlayerDeliveryFixture)
 add_executable(InputButtonEdgeSmoke EXCLUDE_FROM_ALL InputButtonEdgeSmoke.cpp)
 ailu_configure_test_target(InputButtonEdgeSmoke)
+add_executable(MouseModeTransitionSmoke EXCLUDE_FROM_ALL MouseModeTransitionSmoke.cpp)
+ailu_configure_test_target(MouseModeTransitionSmoke)
 foreach(asset_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke AssetPersistenceSmoke
                             ScriptDependencySmoke ScriptDeclarationSmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke
                             PlayerDeliveryFixture InputButtonEdgeSmoke)

@@ -34,12 +34,22 @@ namespace Ailu
         std::tuple<f32, f32, f32, f32> ReserveArea() const final;
         void ReserveArea(f32 x, f32 y, f32 w, f32 h) final;
         void ReserveAreas(const std::vector<std::tuple<f32, f32, f32, f32>> &areas) final;
+        bool SetRelativeMouseMode(bool enabled) final;
+        bool IsRelativeMouseMode() const final { return _relative_mouse_active; }
+        bool IsRelativeMouseModeRequested() const final { return _relative_mouse_requested; }
+        Math::Vector2f ConsumeRelativeMouseDelta() final;
+        u64 GetMouseInputGeneration() const final { return _mouse_input_generation; }
 	protected:
 		f32 QueryContentScale() const final;
 	private:
 		void Init(const WindowProps& prop);
 		void Shutdown();
 		void EmitTextInput(const WString &text);
+        bool ActivateRelativeMouse();
+        void DeactivateRelativeMouse(bool restore_position = true);
+        bool OwnsRawMouseRegistration() const;
+        void UpdateMouseClip();
+        void NotifyMouseModeChanged();
 		static LRESULT WindowProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 		LRESULT WindowProcImpl(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 	private:
@@ -59,6 +69,15 @@ namespace Ailu
         wchar_t _pending_high_surrogate = 0;
         bool _ole_initialized = false;
         UINT_PTR _modal_timer = 0;
+        bool _relative_mouse_requested = false;
+        bool _relative_mouse_active = false;
+        u64 _mouse_input_generation = 0u;
+        Math::Vector2f _relative_mouse_delta = Math::Vector2f::kZero;
+        POINT _restore_mouse_position{};
+        RECT _mouse_clip_rect{};
+        RECT _restore_mouse_clip{};
+        bool _owns_mouse_clip = false;
+        u32 _cursor_hide_calls = 0u;
         std::vector<std::tuple<f32, f32, f32, f32>> _reserver_areas;
 	};
 }

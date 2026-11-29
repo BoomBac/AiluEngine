@@ -270,6 +270,12 @@ namespace Ailu
         }
     }
 
+    void InputAction::RefreshCurrentValue()
+    {
+        if (_enabled && !_has_value_override)
+            _current_value = EvaluateBindings();
+    }
+
     // ========================================================================
     //  Binding evaluation
     // ========================================================================

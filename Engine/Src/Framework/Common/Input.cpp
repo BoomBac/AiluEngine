@@ -152,16 +152,29 @@ namespace Ailu
 
         {
             std::lock_guard lock(s_mouse_state_mutex);
+            auto *application = Application::Instance();
+            auto *window = application != nullptr ? application->GetWindowPtr() : nullptr;
             if (!s_has_pending_mouse_state && sp_instance != nullptr)
             {
                 s_pending_global_mouse_pos = sp_instance->GetGlobalMousePos();
-                s_pending_window_mouse_pos_map[nullptr] = sp_instance->GetMousePos(&Application::Get().GetWindow());
+                s_pending_window_mouse_pos_map[nullptr] = sp_instance->GetMousePos(window);
                 s_has_pending_mouse_state = true;
             }
 
             const Vector2f pre_mouse_pos = s_cur_global_mouse_pos;
             s_cur_global_mouse_pos = s_pending_global_mouse_pos;
             s_mouse_pos_delta = s_cur_global_mouse_pos - pre_mouse_pos;
+            s_mouse_device_delta = s_mouse_pos_delta;
+            if (window != nullptr)
+            {
+                const u64 mouse_generation = window->GetMouseInputGeneration();
+                if (mouse_generation != s_mouse_input_generation)
+                    s_mouse_pos_delta = s_mouse_device_delta = Vector2f::kZero;
+                s_mouse_input_generation = mouse_generation;
+                const Vector2f relative_delta = window->ConsumeRelativeMouseDelta();
+                if (window->IsRelativeMouseModeRequested())
+                    s_mouse_device_delta = window->IsRelativeMouseMode() ? relative_delta : Vector2f::kZero;
+            }
             s_window_mouse_pos_map = s_pending_window_mouse_pos_map;
         }
     }

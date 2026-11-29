@@ -127,6 +127,7 @@ namespace Ailu::Build
         u32 _staged_file_count = 0u;
         u32 _asset_count = 0u;
         u32 _cook_cache_hit_count = 0u;
+        bool _cook_success = false;
         u32 _cook_rebuilt_count = 0u;
         u32 _cook_compatibility_count = 0u;
         WString _cook_report_path;

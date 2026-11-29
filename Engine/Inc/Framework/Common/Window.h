@@ -10,6 +10,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Events/Event.h"
+#include "Framework/Math/Vector.hpp"
 
 namespace Ailu
 {
@@ -71,6 +72,12 @@ namespace Ailu
             return _content_scale_override > 0.0f ? _content_scale_override : QueryContentScale();
         }
         void SetContentScaleOverride(f32 scale) { _content_scale_override = scale; }
+        // Owner-thread APIs. A request is suspended while this window is inactive.
+        virtual bool SetRelativeMouseMode(bool enabled) { return !enabled; }
+        virtual bool IsRelativeMouseMode() const { return false; }
+        virtual bool IsRelativeMouseModeRequested() const { return false; }
+        virtual Math::Vector2f ConsumeRelativeMouseDelta() { return Math::Vector2f::kZero; }
+        virtual u64 GetMouseInputGeneration() const { return 0u; }
 	protected:
 		virtual f32 QueryContentScale() const { return 1.0f; }
 	private:

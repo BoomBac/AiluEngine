@@ -74,9 +74,18 @@ The default Debug AiluBuild build invokes `build-debug --target package_player` 
 receives `AILU_SKIP_TEST_ENGINE_DEPLOYMENT=1`, preventing an attempted overwrite of the Engine DLL already loaded by AiluBuild; no process-global
 environment is changed. The explicit Release path retains `build-player-release`; Debug verification does not certify Release output.
 
-Package directory backup, candidate commit and rollback rename operations retry Windows access/sharing/lock errors for at most one second per operation.
-Other errors return immediately; persistent failure retains the existing diagnostic and rollback behavior. This does not change candidate validation or
-turn a static verification result into successful publication.
+Package directory backup, candidate commit and rollback rename operations use a four-second wall-clock budget per operation for Windows
+access/sharing/lock errors, with 50/100/200ms capped backoff; other errors return immediately. This covers an observed real-time protection hold
+on a copied Engine DLL that released after 2.51 seconds while the producing AiluBuild process was still alive. No protection service is stopped,
+excluded or bypassed, and no candidate bytes change after verification. The budget is not a claim that every external scanner will release in time.
+
+Only the short backup/commit/rollback transaction takes an exclusive per-destination sibling `.name.publish.lock`; Cook, staging and static Verify
+do not hold it. The lock file remains after release to prevent different file objects from defeating mutual exclusion. A competing publisher fails
+explicitly with `COMMIT_BUSY` and retains its verified candidate. Windows moves never replace an existing destination: a non-cooperating process's
+new target survives even when it prevents rollback. Previous packages and failed candidates remain recoverable. Persistent rename errors report the
+native error category/code and exact source/destination paths; best-effort, read-only Restart Manager queries identify file users when available.
+Rollback failure has its own `COMMIT_ROLLBACK_FAILED` diagnostic naming the retained previous package. Successful Cook and static Verify remain
+successful facts when publication fails; overall build still fails. Static verification does not establish successful publication or runtime behavior.
 
 Use `AiluRuntimeSuite inspect <Player.exe> <Engine.dll>` to diagnose old imports without metadata, or `validate <RuntimeSuite.json>` to validate a
 new suite. Unknown legacy files remain inspectable, but import presence alone is insufficient to promote them into a verified suite. None of these

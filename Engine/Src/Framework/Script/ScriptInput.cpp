@@ -110,4 +110,20 @@ namespace Ailu
         return false;
 #endif
     }
+    bool ScriptInput::SetRelativeMouseMode(bool enabled) const
+    {
+        auto *application = Application::Instance();
+        if (application == nullptr || application->GetWindowPtr() == nullptr || !Application::IsMainThread()) return false;
+        return application->GetWindow().SetRelativeMouseMode(enabled);
+    }
+    bool ScriptInput::IsRelativeMouseMode() const
+    {
+        auto *application = Application::Instance();
+        return application != nullptr && application->GetWindowPtr() != nullptr && application->GetWindow().IsRelativeMouseMode();
+    }
+    bool ScriptInput::IsRelativeMouseModeRequested() const
+    {
+        auto *application = Application::Instance();
+        return application != nullptr && application->GetWindowPtr() != nullptr && application->GetWindow().IsRelativeMouseModeRequested();
+    }
 }

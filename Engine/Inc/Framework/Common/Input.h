@@ -73,6 +73,7 @@ namespace Ailu
     class AILU_API Input
     {
         friend class Application;
+        friend class InputSystem;
     public:
         inline const static u32 kMaxKeyNum = 512u;
         /// <summary>
@@ -159,6 +160,8 @@ namespace Ailu
         {
             return s_mouse_pos_delta;
         }
+        // Gameplay device delta: raw device counts in relative mode; legacy position delta otherwise.
+        inline static Vector2f GetMouseDeviceDelta() { return s_mouse_device_delta; }
         inline static WString GetCharFromKeyCode(EKey key)
         {
             return sp_instance->GetCharFromKeyCode(key);
@@ -168,6 +171,7 @@ namespace Ailu
             sp_instance = std::move(input);
         }
     protected:
+        static void InvalidateMouseDeviceDelta() { s_mouse_device_delta = Vector2f::kZero; }
         static void NotifyKeyPressed(EKey keycode);
         static void NotifyKeyReleased(EKey keycode);
         static void NotifyMouseMove(Window *w, const Vector2f &local_pos);
@@ -177,6 +181,8 @@ namespace Ailu
         inline static std::mutex s_input_state_mutex;
         inline static std::mutex s_mouse_state_mutex;
         inline static Vector2f s_mouse_pos_delta = Vector2f::kZero;
+        inline static Vector2f s_mouse_device_delta = Vector2f::kZero;
+        inline static u64 s_mouse_input_generation = 0u;
         inline static Vector2f s_cur_global_mouse_pos = Vector2f::kZero;
         inline static Vector2f s_pending_global_mouse_pos = Vector2f::kZero;
         inline static bool s_has_pending_mouse_state = false;

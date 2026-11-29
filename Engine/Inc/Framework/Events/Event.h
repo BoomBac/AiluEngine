@@ -33,7 +33,8 @@ namespace Ailu
         kMouseExitWindow,
         kMouseSetCursor,
         kDragFile,
-        kWindowModalTick
+        kWindowModalTick,
+        kMouseModeChanged
     };
 
     enum EEventCategory

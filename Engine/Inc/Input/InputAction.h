@@ -73,6 +73,8 @@ namespace Ailu
         void Enable();
         void Disable();
         void ResetToNeutral();
+        // Refresh a changed device contribution without stepping interactions, edges or event delivery again.
+        void RefreshCurrentValue();
         void Update(const InputActionUpdateContext &context);
 
         // --- Queries ---

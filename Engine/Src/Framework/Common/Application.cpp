@@ -460,6 +460,7 @@ namespace Ailu
             ar.Save(s_engine_config_path);
         }
         _state.store(EApplicationState::kShuttingDown);
+        if (_p_window != nullptr) _p_window->SetRelativeMouseMode(false);
         _is_handling_event.store(false);
         if (_is_multi_thread_rendering.load() && g_pGfxContext != nullptr)
         {
@@ -480,6 +481,7 @@ namespace Ailu
         if (_input_system != nullptr)
             _win_input_backend.Shutdown(*_input_system);
         _input_system.reset();
+        Input::SetupPlatformInput(nullptr);
         _p_window.reset();
         _raw_event_queue.reset();
         TimeMgr::Get().Finalize();
@@ -726,6 +728,9 @@ namespace Ailu
         case EEventType::kWindowLostFocus:
             Input::NotifyFocusLost();
             break;
+        case EEventType::kMouseModeChanged:
+            if (e._window == _p_window.get() && _input_system != nullptr) _input_system->InvalidateMouseDelta();
+            break;
         case EEventType::kKeyPressed:
             Input::NotifyKeyPressed(static_cast<EKey>(static_cast<KeyPressedEvent &>(e).GetKeyCode()));
             break;
@@ -778,7 +783,7 @@ namespace Ailu
             return;
         }
         UpdatePlatformEventState(e);
-        if (e.GetEventType() == EEventType::kWindowModalTick)
+        if (e.GetEventType() == EEventType::kWindowModalTick || e.GetEventType() == EEventType::kMouseModeChanged)
             return;
 #if defined(SEPARATE_LOGIC_THREAD)
         EventDispather dispather(e);
@@ -1162,6 +1167,11 @@ namespace Ailu
     void Application::SetCursorInternal(ECursorType type)
     {
 #if AL_PLATFORM_WINDOWS
+        if (_p_window != nullptr && _p_window->IsRelativeMouseMode())
+        {
+            ::SetCursor(nullptr);
+            return;
+        }
         static bool s_init = false;
         static HashMap<ECursorType,HCURSOR> s_cursor_map{};
         if (!s_init)
