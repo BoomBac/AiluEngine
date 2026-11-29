@@ -23,6 +23,7 @@ namespace Ailu
         class UIRenderer;
         class UIElement;
         class UITheme;
+        class Tooltip;
         class FontAtlasCache;
         enum class EUIFontRole : u32;
         // Runtime opt-in. Modal popups retain their immediate lifecycle.
@@ -133,6 +134,7 @@ namespace Ailu
             UITheme *_theme = nullptr;
             Scope<Render::FontRasterCache> _font_raster_cache;
             Scope<FontAtlasCache> _font_atlas_cache;
+            Scope<Tooltip> _tooltip;
             Ref<Render::Font> _default_font;
             Ref<Render::Font> _emphasis_font;
             Ref<Render::Font> _monospace_font;

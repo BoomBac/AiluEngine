@@ -373,6 +373,7 @@ namespace Ailu
                         if (!widget || !widget->Root() || widget->_visibility != UI::EVisibility::kVisible) continue;
                         AutomationObject entry;
                         entry.emplace("name", AutomationValue(widget->Name()));
+                        entry.emplace("sort_order", AutomationValue(widget->_sort_order));
                         if (const auto *host = widget->Parent())
                             entry.emplace("native_handle", AutomationValue(std::to_string(
                                 reinterpret_cast<u64>(host->GetNativeWindowPtr()))));
@@ -411,6 +412,7 @@ namespace Ailu
                                 }
                             }
                             if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
+                            if (!element->GetTooltip().empty()) item.emplace("tooltip", AutomationValue(element->GetTooltip()));
                             if (auto *input = dynamic_cast<UI::InputBlock *>(element))
                                 item.emplace("input_text", AutomationValue(input->GetContent()));
                             if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));

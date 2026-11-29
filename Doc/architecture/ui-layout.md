@@ -128,11 +128,34 @@ tested. `kCollapsed` is excluded from parent layout and is also hidden. `SetVisi
 hidden-and-occupying-space behavior; use `SetVisibility(kCollapsed)` for no layout space. `SetVisible(true)` restores
 visible participation. The existing serialized `kVisible` and `kHide` values retain their numeric values.
 
+## Native hover tooltips
+
+Any native `UIElement` can opt into hover help with `SetTooltip(text)` and read it with `GetTooltip()`. The text is runtime-only;
+it does not add reflection or asset serialization fields. Empty text disables that element's hint. A nonempty tooltip also makes
+an otherwise decorative leaf eligible for hover hit testing, while preserving its mouse-event flags and explicit hit-test visibility.
+
+`UIManager` owns one `Tooltip` presentation. After its normal update/destruction traversals, it finds the nearest tooltip-bearing
+ancestor of the current hover target and waits 0.35s. It creates an input-transparent Widget using the native `Popup` border style
+and wrapped text in the source's actual window. Its background is the theme's opaque semantic surface; the Popup style supplies its
+border and corner shape. It does not sample a potentially contrasting preview backdrop. Showing it does not open a menu, capture input or change keyboard/preview focus.
+Text spacing uses the child's slot margin; Border padding remains its resolved border inset so its background covers the entire hint interior.
+The passive widget uses the existing popup rendering flag so it draws after window decorations such as floating Dock shadows;
+it is registered as an ordinary widget, without a popup-stack entry or menu lifecycle.
+The controller preserves explicit newlines and literal text, measures soft wrapping with the active font/scale, and positions the
+hint inside the source window. The normal popup/modal layer remains authoritative; hints are suppressed during modal or drag capture.
+
+Changing source/host, leaving its hover path, hiding any ancestor, clearing its text, destroying its element/widget or losing window
+focus hides the presentation. Destruction hooks clear borrowed source pointers immediately; widget unregister happens at the safe
+end-of-update phase. UIManager destroys the Tooltip owner before its widget collection. No application-dispatcher callbacks or
+new global tooltip service outlive the manager. On-demand source widgets do not need to tick for the hover delay.
+
+Example: `capture_button->SetTooltip("Capture the next frame using the selected mode.");` Text and other native controls use the same API.
+
 ## Hit testing
 
-`UIElement::HitTest` walks children first and returns the deepest element under the point. A leaf is only returned when
-it participates in input: `_is_hit_test_visible` must be true and runtime `_state_flags` must keep
-`EUIElementState::kMouseEvents`. `_state_flags` holds transient interaction state and is not serialized, so authored
+`UIElement::HitTest` walks children first and returns the deepest element under the point. A leaf is returned when
+`_is_hit_test_visible` is true and either runtime `_state_flags` keeps `EUIElementState::kMouseEvents` or runtime tooltip text is nonempty.
+Tooltip eligibility does not enable action handling. `_state_flags` holds transient interaction state and is not serialized, so authored
 click-through chrome uses the serialized `_is_hit_test_visible` flag (`SetHitTestVisible(false)`); it also excludes the
 whole subtree. A click-through background panel therefore cannot swallow clicks intended for sibling controls loaded
 from a WidgetAsset, and `ProgressBar` is non-hit-testable because it is a read-only display control.

@@ -788,7 +788,7 @@ namespace Ailu
                     return hit;
 
             // Non-interactive backgrounds must not swallow clicks intended for later siblings.
-            return WantsMouseEvents() ? this : nullptr;
+            return WantsMouseEvents() || !_tooltip.empty() ? this : nullptr;
         }
         void UIElement::RequestFocus()
         {

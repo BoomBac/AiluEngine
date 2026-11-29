@@ -12,6 +12,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Render/FontRasterCache.h"
 #include "UI/FontAtlasCache.h"
+#include "UI/Tooltip.h"
 #include <cmath>
 
 namespace Ailu::UI
@@ -46,10 +47,12 @@ namespace Ailu::UI
         _renderer = UIRenderer::Get();
         _capture_target = nullptr;
         _debug_highlight_target = nullptr;
+        _tooltip = MakeScope<Tooltip>(*this);
     }
     UIManager::~UIManager()
     {
         _is_shutting_down = true;
+        _tooltip.reset();
         ClosePopups();
         _animations.Shutdown();
         Vector<Ref<Widget>> widgets;
@@ -102,6 +105,8 @@ namespace Ailu::UI
         {
             e.reset();
         }
+        // Registry changes happen after every traversal above and before UIRenderer::Prepare takes its Widget snapshot.
+        if (_tooltip) _tooltip->Update(_hover_target, dt);
     }
 
     void UIManager::RegisterWidget(Ref<Widget> w)
@@ -174,11 +179,15 @@ namespace Ailu::UI
     {
         auto it = std::find_if(_widgets.begin(), _widgets.end(), [&](const Ref<Widget> &e) -> bool
                                { return e.get() == w; });
-        if (it == _widgets.end() || it == _widgets.end() - 1)
+        if (it == _widgets.end())
             return;
-        Ref<Widget> current = *it;
-        _widgets.erase(it);
-        _widgets.push_back(current);
+        if (it != _widgets.end() - 1)
+        {
+            Ref<Widget> current = *it;
+            _widgets.erase(it);
+            _widgets.push_back(current);
+        }
+        // RegisterWidget appends new Widgets before they have a stacking index, including an already-frontmost tooltip.
         for (u64 i = 0; i < _widgets.size(); i++)
             _widgets[i]->_sort_order = (u32) i;
     }
@@ -578,7 +587,8 @@ namespace Ailu::UI
             if (it->_widget.get() == widget)
                 return it->_render_backdrop;
         }
-        return true;
+        // Render-only passive overlays are absent from the input popup stack and have no backdrop.
+        return false;
     }
     void UIManager::SetTheme(UITheme *theme) { _theme = theme; }
     void UIManager::SetDefaultFont(Ref<Render::Font> font)
@@ -615,6 +625,7 @@ namespace Ailu::UI
     }
     void UIManager::OnElementDestroying(UIElement *element)
     {
+        if (_tooltip) _tooltip->OnElementDestroying(element);
         _animations.CancelAll(element);
         if (_capture_target == element)
             _capture_target = nullptr;
@@ -677,6 +688,7 @@ namespace Ailu::UI
     }
     void UIManager::OnWindowLostFocus(Window *window)
     {
+        if (_tooltip) _tooltip->OnWindowLostFocus(window);
         if (_capture_target != nullptr)
         {
             Widget *owner = _capture_target->GetOwningWidget();
@@ -738,6 +750,7 @@ namespace Ailu::UI
     {
         if (widget == nullptr)
             return;
+        if (_tooltip) _tooltip->OnWidgetUnregistering(widget);
 
         if (_pre_hover_widget == widget)
             _pre_hover_widget = nullptr;

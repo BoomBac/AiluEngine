@@ -306,6 +306,9 @@ namespace Ailu
             virtual Vector2f MeasureDesiredSize();
             //容器类实际进行布局的地方
             virtual void MeasureAndArrange(f32 dt) {};
+            // Runtime-only hover help. Deliberately absent from reflection metadata and serialized assets.
+            void SetTooltip(const String &text) { _tooltip = text; }
+            const String &GetTooltip() const { return _tooltip; }
             void SetVisible(bool visible);
             void SetVisibility(EVisibility visibility);
             [[nodiscard]] bool IsVisible() const;
@@ -521,6 +524,7 @@ namespace Ailu
             EUIInvalidationReason _dirty_reasons = EUIInvalidationReason::kPaint;
             bool _debug_paint_dirty = false;
             EUIInvalidationReason _debug_dirty_reasons = EUIInvalidationReason::kNone;
+            String _tooltip;
             std::optional<DropHandler> _drop_handler;
             Vector<PropertyObserverHandle> _property_observers;
         };
