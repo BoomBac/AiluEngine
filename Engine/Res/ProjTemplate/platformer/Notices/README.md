@@ -1,15 +1,17 @@
-# Original 2D Platformer (M1)
+# Lanternfall
 
-M1 sample behavior, fresh reload, normal Editor input and readable HUD PASS in the scoped fixture. See S5 progress for exact evidence; package/Player remain later gates. Original compact ground/platform/hazard layout; no Mario layout or external game code. A/D move, Space jumps, R restarts. Real Physics2D overlap/contact drives ground/jump/landing/death. Retained GameUI is updated through public Lua handles.
+An original 2D platform adventure through moonlit aqueduct ruins. The 49-metre route teaches movement, jumping, a second air jump, safe lanterns and optional high paths before the final beacon.
 
-Generate with Tools/SampleProjects/sample_projects.py --sample platformer. Reserved Desktop Run-GameSample.ps1 -sample platformer authors real assets and Main.almap, exits, then starts a new normal Editor to replay the persisted project without recipe apply. Opening that generated project and pressing Play uses the same script/input.
+A / D move. SPACE jumps; release and press again for one air jump. R returns to the last lantern with collected shards intact. After victory, R starts a fresh journey. Jump buffering and a short coyote window help ordinary keyboard input.
 
-The M0 replay/acceptance files at the package root remain archived semantic input. Executable fixture/replay.json preserves those move/jump/landing/restart expectations and adds a real hazard death/restart route. fixture/acceptance.json is the independent strict oracle; no thresholds are relaxed.
+Collect at least 6 of 13 golden light shards and reach the final beacon. Two checkpoints stand at the entrances to Sky Gardens and the Last Beacon. Falling into the red thorns loses the current attempt. High balconies hold optional shards; the lower route can complete the game. All progress is session-only.
 
-The template contains a real original WidgetAsset and empty starter; generation alone is not gameplay PASS. License/dependencies: existing engine and six original 32x32 procedural textures from art_source.py; full provenance in fixture/ASSET_LICENSE.md. No new dependency or download.
+Main.almap owns the camera, player, scene controller, physical island colliders, shard entities, checkpoint artwork and goal. The Lua controller owns gameplay progress and follows the player with the scene camera. Static terrain illustration and physical island geometry are authored together; changing a terrain route requires updating both. Physics2D collider dimensions are world metres, independent of sprite scale.
 
-Visual repair: camera size is full world width (Camera.cpp halves it for left/right), now 18.0 so spawn/ground/platform/hazard/goal all fit. Artwork uses original square patterns rather than stretched shooter icons. HUD is explicitly non-blocking and uses the authored 1280x720 reference. Behavior thresholds are unchanged.
+Authoring: Assets/Scripts/Platformer.lua, Assets/Scenes/Main.almap, Assets/UI/SampleHUD.alasset. Imported PNGs, sprites, InputAction, original WAV cues and typed AudioClip documents remain standard Assets resources. Config/TemplateAssetDatabase.json registers every document; Config/BuildProfiles.json declares strict dynamic-reference and shader policies. No runtime generation or downloaded content is required.
 
-M4 input: template/Config/BuildProfiles.json declares the existing sample_windows_development loose manifest profile, including all dynamic Lua/UI/Input/Sprite assets. The generator derives an initial typed-document registry before first open; existing Engine materials remain external GUID references. Author once before invoking AiluBuild. Development packaging/Player gates remain per-sample and are not inferred from this profile file.
+Observable events: hud_ready, jumped (1/2), double_jump, landed, collectible (count), checkpoint (1/2), died, restart, goal_reached, won (shard count), adventure_audio (cue:played/unavailable). Test/TemplateAdventureAcceptance.py in the engine repository drives the entire route with ordinary keyboard input and read-only snapshots.
 
-M4 representative development package PASS: actual clean Author, Cook/Verify, relocation, native standalone Player input/output/natural exit and post-runtime Verify. See player-acceptance.json and S5 m4-validation.md for the frozen bounded checks; this is not strict shipping or full packaged gameplay replay certification.
+The illustrated Background uses uniform 16 scale; its 3.5:1 image aspect produces the intended 56 x 16 world rectangle. Sprite::GetRenderSize supplies that aspect; do not apply it twice in Transform. PixelSprite shader/material use the existing point-clamp sampler for crisp pixels; walk poses alternate during locomotion. The compact HUD leaves the ground and thorns visible, and timed help disappears after teaching its action.
+
+The camera keeps y=2 on the low route for clear thorn visibility, follows physical jump height above it, and clamps y to 4.8 within the illustrated sky. A 0.04-metre dead zone ignores tiny resting motion; ascent and descent are smoothed separately. Visual character squash/stretch never drives this camera.

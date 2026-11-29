@@ -4,7 +4,12 @@
     "_guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
     "_asset_type": "Ailu::WidgetAsset",
     "_asset_name": "SampleHUD",
-    "_dependencies": []
+    "_dependencies": [
+      {
+        "_guid": "b2f10258-f0fb-5808-ae80-0ad66c8c0cb7",
+        "_type": "kSoft"
+      }
+    ]
   },
   "_design_size": [
     1280.0,
@@ -71,74 +76,399 @@
         "_type_name": "Ailu::UI::Border",
         "_visibility": "kVisible",
         "_is_hit_test_visible": false,
-        "_guid": "d2461ed1-74f4-5619-a393-4fcf3e13ca25",
+        "_guid": "6810b213-11c9-543c-840d-fbb6502570a4",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "QuestPanelSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            790,
+            76
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            20.0,
-            20.0
+            20,
+            18
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            1240.0,
-            180.0
-          ],
-          "_name": "RpgHudBackgroundSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
-        "_name": "RpgHudBackground",
+        "_opacity": 1,
+        "_name": "QuestPanel",
         "_id": 0,
         "_hash": 0,
         "_children": [],
         "_bg_color": [
-          0.035,
-          0.045,
-          0.065,
-          0.98
+          0.055,
+          0.1,
+          0.125,
+          0.95
         ],
         "_border_color": [
-          0.15,
-          0.22,
-          0.28,
-          1.0
+          0.42,
+          0.57,
+          0.52,
+          1
         ],
         "_thickness": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
+          1,
+          1,
+          1,
+          1
+        ],
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.055,
+              0.1,
+              0.125,
+              0.95
+            ]
+          },
+          "_border_color": [
+            0.42,
+            0.57,
+            0.52,
+            1
+          ],
+          "_border_width": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "_corner_radius": [
+            8,
+            8,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "6eef3570-c83f-5ae3-b677-0d1837bc0073",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "AreaTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            750,
+            28
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            25
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "AreaText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "WILLOWMERE / VILLAGE PLAZA",
+        "_font_size": 22,
+        "_color": [
+          0.93,
+          0.85,
+          0.64,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 22,
+          "_content_color": [
+            0.93,
+            0.85,
+            0.64,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "ab5d2d48-dfb4-5813-8fc3-a4e0fb2cdb5c",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "StatusTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            750,
+            23
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            61
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "StatusText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Speak to Elias by the village fountain.",
+        "_font_size": 18,
+        "_color": [
+          0.93,
+          0.91,
+          0.8,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 18,
+          "_content_color": [
+            0.93,
+            0.91,
+            0.8,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "268992e1-6d74-5c36-bfcd-b027748e845e",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "AreaTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            148,
+            26
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            1100,
+            30
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "SatchelHint",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "I  SATCHEL",
+        "_font_size": 17,
+        "_color": [
+          0.93,
+          0.85,
+          0.64,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 17,
+          "_content_color": [
+            0.93,
+            0.85,
+            0.64,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Image",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "ee8d9542-36d5-5ec3-83ec-98d68422ac37",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "ContextPanelSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            600,
+            43
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            380,
+            653
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ContextPanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_texture_guid": "b2f10258-f0fb-5808-ae80-0ad66c8c0cb7",
+        "_tint_color": [
+          1,
+          1,
+          1,
+          1
         ]
       },
       {
@@ -146,201 +476,295 @@
         "_type_name": "Ailu::UI::Text",
         "_visibility": "kVisible",
         "_is_hit_test_visible": false,
-        "_guid": "a41fb772-1ae0-59d7-b92b-5cd1446e52e8",
+        "_guid": "2ae625ac-da9e-5173-b81b-a7808b28c691",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "ContextTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            560,
+            31
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            44.0,
-            30.0
+            400,
+            659
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            1100.0,
-            44.0
-          ],
-          "_name": "TitleSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
-        "_name": "Title",
+        "_opacity": 1,
+        "_name": "ContextText",
         "_id": 0,
         "_hash": 0,
         "_children": [],
-        "_text": "The Keeper and the Sun Token",
-        "_font_size": 32.0,
+        "_text": "E interact",
+        "_font_size": 18,
         "_color": [
-          0.95,
-          0.96,
-          0.98,
-          1.0
+          0.86,
+          0.88,
+          0.7,
+          1
         ],
-        "_horizontal_align": "kLeft",
-        "_vertical_align": "kCenter"
+        "_horizontal_align": "kCenter",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 18,
+          "_content_color": [
+            0.86,
+            0.88,
+            0.7,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Image",
+        "_visibility": "kHide",
+        "_is_hit_test_visible": false,
+        "_guid": "2415c89f-5fba-5575-89e9-4d026ca59379",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "InventoryPanelSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            960,
+            160
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            160,
+            484
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "InventoryPanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_texture_guid": "b2f10258-f0fb-5808-ae80-0ad66c8c0cb7",
+        "_tint_color": [
+          1,
+          1,
+          1,
+          1
+        ]
       },
       {
         "_has_value": true,
         "_type_name": "Ailu::UI::Text",
-        "_visibility": "kVisible",
+        "_visibility": "kHide",
         "_is_hit_test_visible": false,
-        "_guid": "8b44bc48-a88c-5546-9fe6-0fb47873e08e",
+        "_guid": "4ec090b1-7e23-50f4-8cce-defe60187835",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "SideQuestTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            912,
+            38
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            44.0,
-            82.0
+            184,
+            498
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            1100.0,
-            44.0
-          ],
-          "_name": "StatusTextSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
-        "_name": "StatusText",
+        "_opacity": 1,
+        "_name": "SideQuestText",
         "_id": 0,
         "_hash": 0,
         "_children": [],
-        "_text": "WASD move / E talk / I inventory / Enter choose / Esc decline",
-        "_font_size": 24.0,
+        "_text": "NIGHT WATCH TEA",
+        "_font_size": 18,
         "_color": [
-          0.95,
-          0.96,
-          0.98,
-          1.0
+          0.93,
+          0.91,
+          0.8,
+          1
         ],
         "_horizontal_align": "kLeft",
-        "_vertical_align": "kCenter"
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 18,
+          "_content_color": [
+            0.68,
+            0.82,
+            0.74,
+            1
+          ]
+        }
       },
       {
         "_has_value": true,
         "_type_name": "Ailu::UI::Text",
-        "_visibility": "kVisible",
+        "_visibility": "kHide",
         "_is_hit_test_visible": false,
-        "_guid": "73408360-0512-5faa-a8d7-cab15bed46d3",
+        "_guid": "220ae186-7061-5a5d-bbe6-7047e8ea03f4",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
-          "_anchor": [
-            0.0,
-            0.0
-          ],
-          "_position": [
-            44.0,
-            132.0
-          ],
-          "_size_to_content": false,
-          "_alignment_h": "kLeft",
-          "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            1100.0,
-            44.0
-          ],
           "_name": "InventoryTextSlot",
           "_id": 0,
-          "_hash": 0
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            912,
+            76
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            184,
+            544
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
+        "_opacity": 1,
         "_name": "InventoryText",
         "_id": 0,
         "_hash": 0,
         "_children": [],
-        "_text": "Inventory closed",
-        "_font_size": 24.0,
+        "_text": "I satchel / WASD move",
+        "_font_size": 20,
         "_color": [
-          0.95,
-          0.96,
-          0.98,
-          1.0
+          0.7,
+          0.82,
+          0.77,
+          1
         ],
         "_horizontal_align": "kLeft",
-        "_vertical_align": "kCenter"
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 20,
+          "_content_color": [
+            0.7,
+            0.82,
+            0.77,
+            1
+          ]
+        }
       }
     ]
   },

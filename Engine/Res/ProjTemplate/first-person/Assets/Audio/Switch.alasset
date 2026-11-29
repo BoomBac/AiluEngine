@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "6e862c99-b85f-5d7c-a776-90b6c2c3999d",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Switch",
+    "_dependencies": []
+  },
+  "_source_file": "Switch.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

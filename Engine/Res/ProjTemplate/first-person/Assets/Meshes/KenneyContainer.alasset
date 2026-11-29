@@ -1,0 +1,18 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "63a061ad-efc4-53ae-abc1-ef4c31e33bd9",
+    "_asset_type": "Ailu::Render::Mesh",
+    "_asset_name": "KenneyContainer",
+    "_dependencies": []
+  },
+  "_file": "KenneyContainer.gltf",
+  "_inner_file_name": "",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 1,
+    "_is_combine_mesh": true,
+    "_mesh_name": "",
+    "_animation_stack_index": 0
+  }
+}

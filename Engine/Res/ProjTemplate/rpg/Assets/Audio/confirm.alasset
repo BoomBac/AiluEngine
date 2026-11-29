@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "a0ab4ee8-bd17-5b0d-91af-e412e2cb3870",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "confirm",
+    "_dependencies": []
+  },
+  "_source_file": "confirm.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

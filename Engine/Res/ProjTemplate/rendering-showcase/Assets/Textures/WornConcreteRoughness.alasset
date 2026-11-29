@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "676802d7-ed93-553b-afd0-f1f19ebd796c",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "WornConcreteRoughness",
+    "_dependencies": []
+  },
+  "_file": "WornConcreteRoughness.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

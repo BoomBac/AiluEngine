@@ -36,10 +36,10 @@ namespace Ailu
             component->_sprite_guid = Guid::EmptyGuid();
             return;
         }
-        const Asset *asset = ResourceMgr::Get().GetAsset(ResourceMgr::Get().GuidToAssetPath(sprite._guid));
-        if (asset != nullptr)
+        // A script can be the first user of a packaged sprite. Its registry entry alone has no renderable payload.
+        if (auto loaded = ResourceMgr::Get().Load<Render::Sprite>(sprite._guid))
         {
-            component->_sprite = asset->As<Render::Sprite>();
+            component->_sprite = loaded.get();
             component->_sprite_guid = sprite._guid;
         }
     }

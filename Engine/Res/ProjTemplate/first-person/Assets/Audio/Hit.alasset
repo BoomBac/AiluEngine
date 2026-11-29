@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "a97d17e9-9e74-56e4-a57f-a9cf7f406b53",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Hit",
+    "_dependencies": []
+  },
+  "_source_file": "Hit.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

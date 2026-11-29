@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "13e22d29-c4d3-5849-a189-f1e7bebffa5a",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "WornConcreteDiffuse",
+    "_dependencies": []
+  },
+  "_file": "WornConcreteDiffuse.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": true,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

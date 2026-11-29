@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "36e30bcb-418f-505c-89ac-f432ad6b36dc",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Acquire",
+    "_dependencies": []
+  },
+  "_source_file": "Acquire.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

@@ -1,69 +1,224 @@
 {
-    "assets": [
-        {
-            "guid": "71a29796-b8d0-4a98-a3ff-1bafefdbf8cc",
-            "path": "project://Input/SampleInput.alasset",
-            "type": "Ailu::InputActionAsset"
-        },
-        {
-            "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
-            "path": "project://Scenes/Main.almap",
-            "type": "Ailu::SceneManagement::Scene"
-        },
-        {
-            "guid": "cd669ee3-aacd-4934-bd35-bb2439f3d2c1",
-            "path": "project://Scripts/Controller.alasset",
-            "type": "Ailu::ScriptAsset"
-        },
-        {
-            "guid": "08e2a60b-1b90-47a2-b262-abc73148bbdf",
-            "path": "project://Sprites/floor.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "e87d25a6-2c4e-4c6e-b580-fb75b8da5a49",
-            "path": "project://Sprites/npc.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "609458ae-c456-44ce-a72d-30657f935b37",
-            "path": "project://Sprites/player.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "39487f5c-f570-4ec4-bf79-3e0f02d5fab8",
-            "path": "project://Sprites/token.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "254fd675-f28d-483f-96e0-495b9e2e8411",
-            "path": "project://Textures/Rpg/floor.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "08a1ee50-61e4-4966-b48e-4f15dcf94217",
-            "path": "project://Textures/Rpg/npc.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "5a40954e-ac5c-4f70-aae3-c7e79c905f8e",
-            "path": "project://Textures/Rpg/player.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "9b52b2c6-9130-4bc4-b10e-354c2717844d",
-            "path": "project://Textures/Rpg/token.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "8be85938-d2f6-5f81-a81d-0c27f935797f",
-            "path": "project://UI/Dialogue.alasset",
-            "type": "Ailu::WidgetAsset"
-        },
-        {
-            "guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
-            "path": "project://UI/SampleHUD.alasset",
-            "type": "Ailu::WidgetAsset"
-        }
-    ]
+  "assets": [
+    {
+      "guid": "df7a0b1a-1a8a-5ee1-8674-f4d44d19bd54",
+      "path": "project://Audio/collect.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "a0ab4ee8-bd17-5b0d-91af-e412e2cb3870",
+      "path": "project://Audio/confirm.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "3669ab85-9800-5f80-b41b-bfc6d4e2695b",
+      "path": "project://Audio/dialogue.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "e43c4be7-b9f8-5be4-adf0-e00e81258010",
+      "path": "project://Audio/reward.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "e83e9d41-1444-5861-bfe3-3c6e6ee2c085",
+      "path": "project://Audio/step.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "d0d89538-37be-5b04-9c56-80c96a06494c",
+      "path": "project://Audio/victory.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "71a29796-b8d0-4a98-a3ff-1bafefdbf8cc",
+      "path": "project://Input/SampleInput.alasset",
+      "type": "Ailu::InputActionAsset"
+    },
+    {
+      "guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+      "path": "project://Materials/PixelSprite.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+      "path": "project://Scenes/Main.almap",
+      "type": "Ailu::SceneManagement::Scene"
+    },
+    {
+      "guid": "cd669ee3-aacd-4934-bd35-bb2439f3d2c1",
+      "path": "project://Scripts/Controller.alasset",
+      "type": "Ailu::ScriptAsset"
+    },
+    {
+      "guid": "14068138-64b4-565f-9313-b575130d5588",
+      "path": "project://Shaders/PixelSprite.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
+      "guid": "0d6656e8-834d-5a10-8290-07c60f727c60",
+      "path": "project://Sprites/dawn.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "08e2a60b-1b90-47a2-b262-abc73148bbdf",
+      "path": "project://Sprites/floor.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "af3c9ed8-f22f-5ce0-b706-4cbc521a135b",
+      "path": "project://Sprites/guardian.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "8f4d9eaa-e358-5155-83b4-ca644c65541b",
+      "path": "project://Sprites/herb.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "0886f7d8-e979-56c9-adf0-690aa7cc2ff0",
+      "path": "project://Sprites/herbalist.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "6e030e76-266e-5841-91b9-f17655d588d0",
+      "path": "project://Sprites/hero_ring.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+      "path": "project://Sprites/leaf.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "e87d25a6-2c4e-4c6e-b580-fb75b8da5a49",
+      "path": "project://Sprites/npc.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "609458ae-c456-44ce-a72d-30657f935b37",
+      "path": "project://Sprites/player.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "0a5d1277-da0f-5bc2-a601-abfabfe74933",
+      "path": "project://Sprites/player_walk1.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "d1d25343-1ac9-55e3-9c72-7b6941f8570f",
+      "path": "project://Sprites/player_walk2.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+      "path": "project://Sprites/ripple.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "39487f5c-f570-4ec4-bf79-3e0f02d5fab8",
+      "path": "project://Sprites/token.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+      "path": "project://Sprites/tree_a.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+      "path": "project://Sprites/tree_b.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "3692bbd3-44cf-5821-9289-0ce074b15c1c",
+      "path": "project://Textures/Rpg/dawn.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "254fd675-f28d-483f-96e0-495b9e2e8411",
+      "path": "project://Textures/Rpg/floor.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "2ac2576e-1fc0-51de-a4ab-cfe2c09fd02e",
+      "path": "project://Textures/Rpg/guardian.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "a5e52786-a49e-558f-add3-723a9b63f273",
+      "path": "project://Textures/Rpg/herb.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "243bdf1a-9fb3-54f5-bfe8-1d00e70c6808",
+      "path": "project://Textures/Rpg/herbalist.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "8e3196ed-1442-57fd-8519-2377aaf20d0f",
+      "path": "project://Textures/Rpg/hero_ring.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "1432b706-3d93-5ab1-8ea0-0f65061d00e6",
+      "path": "project://Textures/Rpg/leaf.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "08a1ee50-61e4-4966-b48e-4f15dcf94217",
+      "path": "project://Textures/Rpg/npc.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "5a40954e-ac5c-4f70-aae3-c7e79c905f8e",
+      "path": "project://Textures/Rpg/player.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "652c316d-f356-57e7-8c41-382e570e3044",
+      "path": "project://Textures/Rpg/player_walk1.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "705b1db0-4d47-5bab-b897-a6751f444063",
+      "path": "project://Textures/Rpg/player_walk2.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "35541666-8d6e-52ef-90f9-d6f4be6e2f17",
+      "path": "project://Textures/Rpg/ripple.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "9b52b2c6-9130-4bc4-b10e-354c2717844d",
+      "path": "project://Textures/Rpg/token.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "37da516f-b151-55dd-9124-cbe592e6d077",
+      "path": "project://Textures/Rpg/tree_a.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "d1cde5e3-c4e9-5418-9f43-5bcba1c894ee",
+      "path": "project://Textures/Rpg/tree_b.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "8be85938-d2f6-5f81-a81d-0c27f935797f",
+      "path": "project://UI/Dialogue.alasset",
+      "type": "Ailu::WidgetAsset"
+    },
+    {
+      "guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
+      "path": "project://UI/SampleHUD.alasset",
+      "type": "Ailu::WidgetAsset"
+    },
+    {
+      "guid": "b2f10258-f0fb-5808-ae80-0ad66c8c0cb7",
+      "path": "project://Textures/WayfarerPanel.alasset",
+      "type": "Ailu::Render::Texture2D"
+    }
+  ]
 }

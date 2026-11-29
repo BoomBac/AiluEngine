@@ -1,0 +1,12 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "14068138-64b4-565f-9313-b575130d5588",
+    "_asset_type": "Ailu::Render::Shader",
+    "_asset_name": "PixelSprite",
+    "_dependencies": []
+  },
+  "_file": "PixelSprite.hlsl",
+  "_vs_entry": "VSMain",
+  "_ps_entry": "PSMain"
+}

@@ -1,17 +1,35 @@
 {
-    "_header": {
-        "_format_version": 1,
-        "_guid": "8005c4bc-e052-4ef4-84ad-831614014f8f",
-        "_asset_type": "Ailu::Render::Sprite",
-        "_asset_name": "M6Player",
-        "_dependencies": [{
-                "_guid": "eedad9ec-9718-4260-887e-f4590546e93f",
-                "_type": "kSoft"
-            }]
-    },
-    "_texture": "eedad9ec-9718-4260-887e-f4590546e93f",
-    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
-    "_pivot": [0.5, 0.5],
-    "_size": [2.9040002822875977, 2.200000047683716],
-    "_border": [0.0, 0.0, 0.0, 0.0]
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8005c4bc-e052-4ef4-84ad-831614014f8f",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Player",
+    "_dependencies": [
+      {
+        "_guid": "eedad9ec-9718-4260-887e-f4590546e93f",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "eedad9ec-9718-4260-887e-f4590546e93f",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1.32,
+    1.32
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
 }

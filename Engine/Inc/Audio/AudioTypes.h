@@ -3,20 +3,24 @@
 #define __AUDIO_TYPES_H__
 
 #include "Audio/AudioHandle.h"
+#include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Math/Vector.hpp"
 #include "Scene/Entity.h"
+#include "generated/AudioTypes.gen.h"
 
 namespace Ailu
 {
+    AENUM()
     enum class EAudioLoadMode
     {
         kMemory,
         kStreaming
     };
 
+    AENUM()
     enum class EAudioChannelMode
     {
         kAuto,

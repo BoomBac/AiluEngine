@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "6e030e76-266e-5841-91b9-f17655d588d0",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "hero_ring",
+    "_dependencies": [
+      {
+        "_guid": "8e3196ed-1442-57fd-8519-2377aaf20d0f",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "8e3196ed-1442-57fd-8519-2377aaf20d0f",
+  "_uv_rect": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1,
+    1
+  ],
+  "_border": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

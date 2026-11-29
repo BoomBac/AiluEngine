@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "523abcdc-77fe-59bf-b563-447c6f4a4110",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "restart",
+    "_dependencies": []
+  },
+  "_source_file": "restart.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

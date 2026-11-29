@@ -10,6 +10,7 @@
 #include "UI/Basic.h"
 #include "UI/ColorPicker.h"
 #include "UI/UIFramework.h"
+#include "UI/TextRenderer.h"
 
 using namespace Ailu;
 using namespace Ailu::UI;
@@ -21,6 +22,21 @@ namespace Ailu
     {
         namespace
         {
+            class MaterialColorButton final : public Button
+            {
+            public:
+                void Update(f32 dt) override
+                {
+                    Button::Update(dt);
+                    auto *text = ChildAt(0)->As<Text>();
+                    const String &full_text = GetTooltip();
+                    const f32 text_width = TextRenderer::CalculateTextSize(full_text, text->FontSize(), TextRenderer::GetFont(text->FontRole())).x;
+                    const String display_text = text_width <= GetContentRect().z ? full_text : String{};
+                    if (GetText() != display_text)
+                        SetText(display_text, false);
+                }
+            };
+
             Render::Material *GetSelectedMaterial(const ComponentEditorContext &context)
             {
                 if (context._scene == nullptr || context._component_info == nullptr)
@@ -40,6 +56,7 @@ namespace Ailu
             {
                 if (button == nullptr)
                     return;
+                button->SetTooltip(FormatColorButtonText(color, true));
                 const Color srgb = Color(color).ToSrgb();
                 UIControlVisual visual;
                 visual._background._type = EUIBrushType::kColor;
@@ -133,7 +150,7 @@ namespace Ailu
                     slider->SetValue(prop.GetValue<f32>());
                     auto input = value_box->AddChild<InputBlock>();
                     input->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
-                            .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
+                            .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kAuto).Size({kPropNumberWidth, 0.0f});
                     input->SetContent(std::format("{:.2f}", prop.GetValue<f32>()));
                     input->_on_content_changed += [property_id, obj, slider](String content)
                     {
@@ -169,7 +186,7 @@ namespace Ailu
                 }
                 else if (prop._type == Render::EShaderPropertyType::kColor)
                 {
-                    auto btn = value_box->AddChild<Button>();
+                    auto btn = value_box->AddChild<MaterialColorButton>();
                     btn->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
                             .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
                     UpdateColorButton(btn, prop.GetValue<Vector4f>());
@@ -239,7 +256,7 @@ namespace Ailu
                         surface_dropdown->SetSelectedIndex(surface_index, false);
                 });
 
-                auto cull_dropdown = Editor::AddDropdownRow(root, "CullMode", Vector<String>{"Off", "Front", "Back"});
+                auto cull_dropdown = Editor::AddDropdownRow(root, "Cull Mode", Vector<String>{"Off", "Front", "Back"});
                 cull_dropdown->SetSelectedIndex(static_cast<i32>(material->GetCullMode()));
                 cull_dropdown->_on_selected_changed += [material](i32 idx)
                 {

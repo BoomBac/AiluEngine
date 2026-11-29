@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "57fb7608-1d73-550d-aea2-12993a6c7c67",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6SpawnRing",
+    "_dependencies": [
+      {
+        "_guid": "270eb075-b2b6-5433-af7b-71e2ab1048e0",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "270eb075-b2b6-5433-af7b-71e2ab1048e0",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    3,
+    3
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "99edfbaa-8efb-5a36-a49d-bac51a2b0e1f",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Cover",
+    "_dependencies": [
+      {
+        "_guid": "cede1b37-b25b-5cbf-af65-005a39346615",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "cede1b37-b25b-5cbf-af65-005a39346615",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    2.4,
+    2.04
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

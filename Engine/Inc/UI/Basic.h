@@ -54,6 +54,7 @@ namespace Ailu
             Image *_icon;
 
             UIStyleId _style_id;
+            APROPERTY()
             UIButtonStyleOverride _style_override;
             UIButtonStyle _resolved_style;
         };
@@ -260,6 +261,14 @@ namespace Ailu
             void Update(f32 dt) final;
             void SetContent(const String& content, bool trigger_event = true);
             const String &GetContent() const { return _content; }
+            // Runtime presentation; text, selection, caret and mouse hit testing share the same origin.
+            void SetTextRightAligned(bool enabled)
+            {
+                if (_text_right_aligned == enabled) return;
+                _text_right_aligned = enabled;
+                InvalidatePaint();
+            }
+            bool IsTextRightAligned() const { return _text_right_aligned; }
             void SetPlaceholder(const String &text)
             {
                 if (_placeholder == text) return;
@@ -303,6 +312,7 @@ namespace Ailu
             void InsertText(const String &text);
             void ClearSelection(){_select_start = _select_end = _cursor_pos;}
             void KeepCursorVisible();
+            f32 TextOffsetX(f32 text_width) const;
             void CommitEdit(bool is_finish_edit = true);
         private:
             inline static f32 kCursorXOffset = 4.0f;
@@ -323,6 +333,7 @@ namespace Ailu
             f32 _drag_step = 0.01f;
             bool _is_integer_mode = false;
             bool _is_numeric = false;        // 当前文本是否为纯数值
+            bool _text_right_aligned = false;
             bool _log_committed_edits = true;
             f32 _cursor_timer = 0.0f;   // 闪烁计时
             f32 _cursor_hold_timer = 0.0f;

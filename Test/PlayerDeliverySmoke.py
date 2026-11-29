@@ -106,6 +106,9 @@ class PlayerDeliveryRun:
         self.cwd = self.output / 'logs'
         self.process = None
         self._streams = []
+        self._events = []
+        self._event_offset = 0
+        self._event_file = None
         self._prepared = False
         self._owns_output = False
         self._cleaned = False
@@ -536,16 +539,23 @@ class PlayerDeliveryRun:
         if not path.is_file():
             return []
         RejectLinks(path)
-        events = []
-        # The final line can still be in flight while the live Player appends it.
-        for line in path.read_bytes().splitlines(keepends=True):
-            if not line.endswith(b'\n'):
-                break
-            data = json.loads(line.decode('utf-8-sig'))
-            if data.get('schema_version') != 1 or data.get('run_id') != self.run_id or data.get('pid') != self.pid:
-                raise ValueError('Gameplay event belongs to an unrelated run')
-            events.append(data)
-        return events
+        # Long playable sessions append many samples. Reparse only complete new records, retaining each record's identity checks.
+        with path.open('rb') as stream:
+            stat = os.fstat(stream.fileno())
+            identity = (stat.st_dev, stat.st_ino)
+            if self._event_file not in (None, identity) or stat.st_size < self._event_offset:
+                raise ValueError('Gameplay event file changed identity or was truncated during the run')
+            self._event_file = identity
+            stream.seek(self._event_offset)
+            for line in stream:
+                if not line.endswith(b'\n'):
+                    break
+                data = json.loads(line.decode('utf-8-sig'))
+                if data.get('schema_version') != 1 or data.get('run_id') != self.run_id or data.get('pid') != self.pid:
+                    raise ValueError('Gameplay event belongs to an unrelated run')
+                self._events.append(data)
+                self._event_offset += len(line)
+        return self._events.copy()
 
     def VerifyOriginal(self):
         unchanged = Inventory(self.package) == self.original_inventory

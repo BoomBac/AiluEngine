@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "4be960ad-5b31-5cae-b523-fe40601714b6",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "Io",
+    "_dependencies": []
+  },
+  "_file": "Io.jpg",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": true,
+    "_generate_mipmap": false,
+    "_is_readable": false,
+    "_max_size": "k2048x2048",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal",
+    "_sampler_desc": {
+      "_filter": "kTrilinear",
+      "_address_u": "kRepeat",
+      "_address_v": "kRepeat",
+      "_address_w": "kRepeat",
+      "_max_anisotropy": 16,
+      "_mip_bias": 0.0,
+      "_min_lod": 0.0,
+      "_max_lod": 3.4028234663852886e+38,
+      "_border_color": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    }
+  }
+}

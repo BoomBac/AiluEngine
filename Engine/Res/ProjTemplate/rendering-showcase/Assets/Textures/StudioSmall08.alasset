@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "da9c0505-6ab0-5936-ac26-cccab2f8cc51",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "StudioSmall08",
+    "_dependencies": []
+  },
+  "_file": "StudioSmall08.hdr",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k2048x2048",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

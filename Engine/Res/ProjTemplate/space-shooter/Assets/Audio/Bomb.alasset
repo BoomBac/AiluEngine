@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "e469bb40-618f-59b4-a29f-9063a83fe67d",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Bomb",
+    "_dependencies": []
+  },
+  "_source_file": "Bomb.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

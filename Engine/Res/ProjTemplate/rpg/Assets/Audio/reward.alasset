@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "e43c4be7-b9f8-5be4-adf0-e00e81258010",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "reward",
+    "_dependencies": []
+  },
+  "_source_file": "reward.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

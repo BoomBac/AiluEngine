@@ -1,0 +1,136 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8ad720d2-f716-5e01-a9c1-201076008e62",
+    "_asset_type": "Ailu::Render::Material",
+    "_asset_name": "Terracotta",
+    "_dependencies": [
+      {
+        "_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
+        "_type": "kSoft"
+      },
+      {
+        "_guid": "13e22d29-c4d3-5849-a189-f1e7bebffa5a",
+        "_type": "kSoft"
+      },
+      {
+        "_guid": "0713a5cb-2a52-5b79-a367-4a73bec85089",
+        "_type": "kSoft"
+      },
+      {
+        "_guid": "676802d7-ed93-553b-afd0-f1f19ebd796c",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_shader_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
+  "_keywords": [],
+  "_uint_properties": [
+    {
+      "_name": "_MaterialID",
+      "_value": 0
+    },
+    {
+      "_name": "_SamplerMask",
+      "_value": 11
+    },
+    {
+      "_name": "_cull",
+      "_value": 0
+    },
+    {
+      "_name": "_surface",
+      "_value": 0
+    }
+  ],
+  "_float_properties": [
+    {
+      "_name": "_AlphaCulloff",
+      "_value": 0
+    },
+    {
+      "_name": "_Anisotropy",
+      "_value": 0
+    },
+    {
+      "_name": "_IOR",
+      "_value": 1.45
+    },
+    {
+      "_name": "_MaterialID",
+      "_value": 0
+    },
+    {
+      "_name": "_MetallicValue",
+      "_value": 0
+    },
+    {
+      "_name": "_RoughnessValue",
+      "_value": 0.72
+    },
+    {
+      "_name": "_SamplerMask",
+      "_value": 11
+    },
+    {
+      "_name": "_Transmission",
+      "_value": 0
+    }
+  ],
+  "_vector_properties": [
+    {
+      "_name": "_AlbedoValue",
+      "_value": [
+        2.25,
+        0.81,
+        0.38,
+        1
+      ]
+    },
+    {
+      "_name": "_EmissionValue",
+      "_value": [
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "_name": "_SpecularValue",
+      "_value": [
+        0.04,
+        0.04,
+        0.04,
+        0
+      ]
+    }
+  ],
+  "_int_vector_properties": [],
+  "_texture_properties": [
+    {
+      "_name": "_AlbedoTex",
+      "_texture_guid": "13e22d29-c4d3-5849-a189-f1e7bebffa5a"
+    },
+    {
+      "_name": "_EmissionTex",
+      "_texture_guid": ""
+    },
+    {
+      "_name": "_NormalTex",
+      "_texture_guid": "0713a5cb-2a52-5b79-a367-4a73bec85089"
+    },
+    {
+      "_name": "_RoughnessTex",
+      "_texture_guid": "676802d7-ed93-553b-afd0-f1f19ebd796c"
+    },
+    {
+      "_name": "_MetallicTex",
+      "_texture_guid": ""
+    },
+    {
+      "_name": "_SpecularTex",
+      "_texture_guid": ""
+    }
+  ]
+}

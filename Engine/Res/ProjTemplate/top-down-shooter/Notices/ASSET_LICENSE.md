@@ -1,24 +1,9 @@
-# M6 Art Asset Provenance
+# Art and audio provenance
 
-The M6 space-shooter fixture uses CC0 art from Kenney's **Space Shooter Redux / Remastered** pack.
+All current PNGs in `Assets/Textures/M6/` and WAVs in `Assets/Audio/` were created for this sample on 2026-11-29 by deterministic drawing/synthesis code in `Tools/RebuildArt.cjs`. No image generation service, external download, third-party image, model, font or audio recording is used. The industrial arena, armor silhouettes, particles and sound waveforms are original mathematical constructions.
 
-- Pack page: <https://kenney.nl/assets/space-shooter-redux>
-- License: Creative Commons CC0 1.0 Universal
-  (<https://creativecommons.org/publicdomain/zero/1.0/>)
-- Downloaded from the public mirror:
-  <https://github.com/sairam4123/space-shooter> (`spaceshooter/` directory)
-- Downloaded on: 2026-11-15
+The sample author dedicates these original PNG and WAV assets to the public domain under **CC0 1.0 Universal**: https://creativecommons.org/publicdomain/zero/1.0/ . Copying, modification and redistribution within AiluEngine projects and packaged games is permitted. This dedication concerns art/audio assets only; engine and source-code terms retain their existing repository-owner terms.
 
-| Fixture file | Original path |
-| --- | --- |
-| `textures/player.png` | `spaceshooter/PNG/playerShip1_blue.png` |
-| `textures/enemy_a.png` | `spaceshooter/PNG/Enemies/enemyRed1.png` |
-| `textures/enemy_b.png` | `spaceshooter/PNG/Enemies/enemyGreen1.png` |
-| `textures/projectile.png` | `spaceshooter/PNG/Lasers/laserBlue01.png` |
-| `textures/bar.png` | `spaceshooter/PNG/Power-ups/pill_yellow.png` |
-| `textures/background.png` | `spaceshooter/Backgrounds/darkPurple.png` |
-| `textures/score_icon.png` | `spaceshooter/PNG/UI/playerLife1_blue.png` |
+The previous seven PNGs came from Kenney's CC0 Space Shooter Redux pack: https://kenney.nl/assets/space-shooter-redux and public mirror https://github.com/sairam4123/space-shooter . All seven have now been replaced by original reactor-themed content; the historical credit remains for traceability.
 
-CC0 does not require attribution, but this file records the source and pack so the fixture remains
-auditable. These textures are used only by the M6 test fixture; replacing them is a fixture change and
-requires updating the M6 fixture lock hashes.
+Runtime text uses the engine's bundled font and its existing font license. No new font is introduced. The control concept is inspired by the twin-stick genre; no Epic project, code, art, trademark artwork or restricted marketplace content is redistributed.

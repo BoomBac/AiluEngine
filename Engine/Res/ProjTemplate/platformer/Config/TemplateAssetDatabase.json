@@ -1,84 +1,174 @@
 {
-    "assets": [
-        {
-            "guid": "5468144a-e760-450e-acfe-36605d66fbfd",
-            "path": "project://Input/SampleInput.alasset",
-            "type": "Ailu::InputActionAsset"
-        },
-        {
-            "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
-            "path": "project://Scenes/Main.almap",
-            "type": "Ailu::SceneManagement::Scene"
-        },
-        {
-            "guid": "3df709fa-17c2-4dcb-b91e-8a2682a4a8c6",
-            "path": "project://Scripts/Platformer.alasset",
-            "type": "Ailu::ScriptAsset"
-        },
-        {
-            "guid": "e8e9c97a-b380-426a-9c1e-be0b2a737520",
-            "path": "project://Sprites/Background.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "4a273917-594c-4a83-b22c-339ddac6159c",
-            "path": "project://Sprites/Goal.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "3a9995b3-2694-4554-8665-8545e65dee5c",
-            "path": "project://Sprites/Ground.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "22f7c08a-5994-48aa-9bc7-cf318cbfba35",
-            "path": "project://Sprites/Hazard.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "75f2d78e-9fb2-4f7a-b227-efaa31655112",
-            "path": "project://Sprites/Player.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "faaac9ca-38dd-44f6-8dcf-aa34a45c5bd1",
-            "path": "project://Sprites/RaisedPlatform.alasset",
-            "type": "Ailu::Render::Sprite"
-        },
-        {
-            "guid": "01bfd299-3f9d-4481-9fc4-a8bdef95d42e",
-            "path": "project://Textures/Platformer/background.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "3076afcb-412f-4a7d-981b-50de968d7ce7",
-            "path": "project://Textures/Platformer/goal.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "f4da76e2-af42-4464-9b58-fce1aac1b568",
-            "path": "project://Textures/Platformer/ground.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "b3224274-4a13-476b-91fc-593fde5fe958",
-            "path": "project://Textures/Platformer/hazard.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "312bb06b-5729-4307-bc5b-5b2ba684ee7f",
-            "path": "project://Textures/Platformer/platform.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "74ed812d-324c-4a50-a483-8cd33aa9b45f",
-            "path": "project://Textures/Platformer/player.alasset",
-            "type": "Ailu::Render::Texture2D"
-        },
-        {
-            "guid": "5da9a47a-0bc7-526b-b7e7-4633ef3933e3",
-            "path": "project://UI/SampleHUD.alasset",
-            "type": "Ailu::WidgetAsset"
-        }
-    ]
+  "assets": [
+    {
+      "guid": "32171e00-db99-5766-b7c8-4b397816e603",
+      "path": "project://Audio/air_jump.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "1d5f2efc-12df-58e4-af02-94fc0eaa254c",
+      "path": "project://Audio/checkpoint.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "b5656b04-63fc-5929-912e-f1360adf1e73",
+      "path": "project://Audio/collect.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "661cb2f1-78ba-565f-aba6-a1b012b41bb6",
+      "path": "project://Audio/hurt.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "61fb82ca-1046-5123-a86e-7ce54b585389",
+      "path": "project://Audio/jump.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "523abcdc-77fe-59bf-b563-447c6f4a4110",
+      "path": "project://Audio/restart.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "26f6a7c6-9437-5bbe-bf2f-5abcc853e724",
+      "path": "project://Audio/victory.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "5468144a-e760-450e-acfe-36605d66fbfd",
+      "path": "project://Input/SampleInput.alasset",
+      "type": "Ailu::InputActionAsset"
+    },
+    {
+      "guid": "d5db9e9a-6b62-525b-879c-c34fd631b894",
+      "path": "project://Materials/PixelSprite.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+      "path": "project://Scenes/Main.almap",
+      "type": "Ailu::SceneManagement::Scene"
+    },
+    {
+      "guid": "3df709fa-17c2-4dcb-b91e-8a2682a4a8c6",
+      "path": "project://Scripts/Platformer.alasset",
+      "type": "Ailu::ScriptAsset"
+    },
+    {
+      "guid": "1afbea5f-c034-5a47-a68f-2294c1ba048d",
+      "path": "project://Shaders/PixelSprite.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
+      "guid": "e8e9c97a-b380-426a-9c1e-be0b2a737520",
+      "path": "project://Sprites/Background.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "bddda6ad-66f1-5ae5-9c30-67875d61ffeb",
+      "path": "project://Sprites/checkpoint.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "4a273917-594c-4a83-b22c-339ddac6159c",
+      "path": "project://Sprites/Goal.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "3a9995b3-2694-4554-8665-8545e65dee5c",
+      "path": "project://Sprites/Ground.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "22f7c08a-5994-48aa-9bc7-cf318cbfba35",
+      "path": "project://Sprites/Hazard.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "75f2d78e-9fb2-4f7a-b227-efaa31655112",
+      "path": "project://Sprites/Player.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "3a698969-c233-5257-b7ec-880804b7d087",
+      "path": "project://Sprites/player_walk1.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "a4797b70-a13b-52d9-9473-d40f7b274458",
+      "path": "project://Sprites/player_walk2.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "faaac9ca-38dd-44f6-8dcf-aa34a45c5bd1",
+      "path": "project://Sprites/RaisedPlatform.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "dcb7420a-22e5-5ad2-973a-9d03183a2818",
+      "path": "project://Sprites/shard.alasset",
+      "type": "Ailu::Render::Sprite"
+    },
+    {
+      "guid": "01bfd299-3f9d-4481-9fc4-a8bdef95d42e",
+      "path": "project://Textures/Platformer/background.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "2a7fe163-5faa-5197-b60a-b5d4d0edcbe2",
+      "path": "project://Textures/Platformer/checkpoint.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "3076afcb-412f-4a7d-981b-50de968d7ce7",
+      "path": "project://Textures/Platformer/goal.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "f4da76e2-af42-4464-9b58-fce1aac1b568",
+      "path": "project://Textures/Platformer/ground.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "b3224274-4a13-476b-91fc-593fde5fe958",
+      "path": "project://Textures/Platformer/hazard.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "312bb06b-5729-4307-bc5b-5b2ba684ee7f",
+      "path": "project://Textures/Platformer/platform.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "74ed812d-324c-4a50-a483-8cd33aa9b45f",
+      "path": "project://Textures/Platformer/player.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "08cf3db9-1b49-5cb9-a853-291dd670aa29",
+      "path": "project://Textures/Platformer/player_walk1.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "8f4877e1-f190-593e-be47-f4eb41964748",
+      "path": "project://Textures/Platformer/player_walk2.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "ac2e6384-10b4-5c15-99d5-5daef9b56a27",
+      "path": "project://Textures/Platformer/shard.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "5da9a47a-0bc7-526b-b7e7-4633ef3933e3",
+      "path": "project://UI/SampleHUD.alasset",
+      "type": "Ailu::WidgetAsset"
+    },
+    {
+      "guid": "6bef64d4-bba9-5c8a-8d2a-ea3ee080cffb",
+      "path": "project://Textures/Platformer/hint_panel.alasset",
+      "type": "Ailu::Render::Texture2D"
+    }
+  ]
 }

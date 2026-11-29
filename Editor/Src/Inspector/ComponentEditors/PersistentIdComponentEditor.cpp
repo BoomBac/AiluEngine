@@ -19,11 +19,7 @@ namespace Ailu
                 return;
 
             // 只读展示 GUID，不提供编辑入口。
-            auto *header = context._content->AddChild<UI::HorizontalBox>();
-            auto *label = header->AddChild<UI::Text>("GUID");
-            ApplyEditorTextColor(label, true);
-            label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
-            auto *copy_btn = header->AddChild<UI::Button>("Copy");
+            auto *copy_btn = AddButtonRow(context._content, "GUID", "Copy");
             copy_btn->Name("CopyPersistentId");
             copy_btn->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed)
                 .Size({44.0f, 22.0f});

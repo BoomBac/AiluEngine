@@ -1,31 +1,62 @@
 {
-    "version": 1,
-    "profiles": {
-        "windows_development": {
-            "platform": "windows_x64",
-            "configuration": "development",
-            "scenes": [
-                "project://Scenes/Main.almap"
-            ],
-            "additionalAssets": [
-                "project://Input/SampleInput.alasset",
-                "project://Scripts/Controller.alasset",
-                "project://Sprites/floor.alasset",
-                "project://Sprites/npc.alasset",
-                "project://Sprites/player.alasset",
-                "project://Sprites/token.alasset",
-                "project://Textures/Rpg/floor.alasset",
-                "project://Textures/Rpg/npc.alasset",
-                "project://Textures/Rpg/player.alasset",
-                "project://Textures/Rpg/token.alasset",
-                "project://UI/Dialogue.alasset",
-                "project://UI/SampleHUD.alasset",
-                "engine://Textures/terrain_color.alasset",
-                "engine://Textures/terrain_height.alasset"
-            ],
-            "dynamicReferencePolicy": "strict",
-            "shaderPolicy": "strict",
-            "packageFormat": "loose"
-        }
+  "version": 1,
+  "profiles": {
+    "windows_development": {
+      "platform": "windows_x64",
+      "configuration": "development",
+      "scenes": [
+        "project://Scenes/Main.almap"
+      ],
+      "additionalAssets": [
+        "project://Audio/collect.alasset",
+        "project://Audio/confirm.alasset",
+        "project://Audio/dialogue.alasset",
+        "project://Audio/reward.alasset",
+        "project://Audio/step.alasset",
+        "project://Audio/victory.alasset",
+        "project://Input/SampleInput.alasset",
+        "project://Materials/PixelSprite.alasset",
+        "project://Scripts/Controller.alasset",
+        "project://Shaders/PixelSprite.alasset",
+        "project://Sprites/dawn.alasset",
+        "project://Sprites/floor.alasset",
+        "project://Sprites/guardian.alasset",
+        "project://Sprites/herb.alasset",
+        "project://Sprites/herbalist.alasset",
+        "project://Sprites/hero_ring.alasset",
+        "project://Sprites/leaf.alasset",
+        "project://Sprites/npc.alasset",
+        "project://Sprites/player.alasset",
+        "project://Sprites/player_walk1.alasset",
+        "project://Sprites/player_walk2.alasset",
+        "project://Sprites/ripple.alasset",
+        "project://Sprites/token.alasset",
+        "project://Sprites/tree_a.alasset",
+        "project://Sprites/tree_b.alasset",
+        "project://Textures/Rpg/dawn.alasset",
+        "project://Textures/Rpg/floor.alasset",
+        "project://Textures/Rpg/guardian.alasset",
+        "project://Textures/Rpg/herb.alasset",
+        "project://Textures/Rpg/herbalist.alasset",
+        "project://Textures/Rpg/hero_ring.alasset",
+        "project://Textures/Rpg/leaf.alasset",
+        "project://Textures/Rpg/npc.alasset",
+        "project://Textures/Rpg/player.alasset",
+        "project://Textures/Rpg/player_walk1.alasset",
+        "project://Textures/Rpg/player_walk2.alasset",
+        "project://Textures/Rpg/ripple.alasset",
+        "project://Textures/Rpg/token.alasset",
+        "project://Textures/Rpg/tree_a.alasset",
+        "project://Textures/Rpg/tree_b.alasset",
+        "project://UI/Dialogue.alasset",
+        "project://UI/SampleHUD.alasset",
+        "engine://Textures/terrain_color.alasset",
+        "engine://Textures/terrain_height.alasset",
+        "project://Textures/WayfarerPanel.alasset"
+      ],
+      "dynamicReferencePolicy": "strict",
+      "shaderPolicy": "strict",
+      "packageFormat": "loose"
     }
+  }
 }

@@ -1,11 +1,15 @@
-# ui-showcase (M3)
+# Periapsis flight desk
 
-Scoped M3 Author/fresh Replay/ordinary native input and two-resolution actual visual gates PASS; see S5 m3-validation.md. Package/Player remain separate M4 gates.
+Select Europa, Io or Ganymede with the target buttons or keys 1–3. M opens flight controls. Acquire starts an instrument pass. Esc returns to the atlas while acquisition continues. Switching targets cancels an unfinished pass. File all three returns to finish the atlas. Clear removes the selected record. The survey is a fictional interaction built around actual Galileo photographs.
 
-Original real Text/Image/ProgressBar/Button HUD and blocking menu. M opens; Tab navigates; Enter applies/resets; Esc closes. Apply updates the retained bar, Reset restores it. A lower-priority P action demonstrates actual gameplay context blocking/release.
+The HUD belongs to the scene. Its buttons, progress bar, text, image, and blocking flight controls are retained widgets editable under Assets/UI. Controller.lua defines the three targets, instrument durations and return state. The three short PCM cues were composed for this template.
 
-Root replay/acceptance remain archived M0 semantic plans. fixture/ is the strict executable adapter preserving every original step, with real native Enter/Esc at fixed boundaries and extra lifecycle/branch controls. A button event is recorded only by an actual retained Button callback.
+## Image credits
 
-Generate through Tools/SampleProjects/sample_projects.py into private tests, then reserved Run-GameSample.ps1 -sample ui-showcase -action All. Author public input/recipe/scripts once and persist Main; a fresh Editor replays without authoring, a third Editor ordinary Play has no harness override. Never run source templates. Actual two-resolution images, keyboard paths and available-gamepad checks remain independent acceptance layers. Package/Player belong to M4.
+| Target | Credit | Original |
+| --- | --- | --- |
+| Europa | NASA/JPL-Caltech/SETI Institute | [PIA19048](https://science.nasa.gov/photojournal/europas-stunning-surface-2/) |
+| Io | NASA/JPL/University of Arizona | [PIA02308](https://science.nasa.gov/photojournal/global-image-of-io-true-color/) |
+| Ganymede | NASA/JPL | [PIA00716](https://science.nasa.gov/resource/ganymede-galileo/) |
 
-M4 input: template/Config/BuildProfiles.json declares the existing sample_windows_development loose manifest profile, including all dynamic Lua/UI/Input/Sprite assets. The generator derives an initial typed-document registry before first open; existing Engine materials remain external GUID references. Author once before invoking AiluBuild. Development packaging/Player gates remain per-sample and are not inferred from this profile file.
+The photographs are resized and framed for the atlas. Credit is also displayed beside the active photograph. Use and attribution follow the [JPL image use policy](https://www.jpl.nasa.gov/jpl-image-use-policy/). The mission interface is an independent game sample.

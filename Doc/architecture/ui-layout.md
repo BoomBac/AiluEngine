@@ -22,6 +22,14 @@ Layout invalidation propagates towards ancestors; an allocation change also inva
 invalidation propagates downwards. Use `SetPadding` to change padding so the content rectangle and layout are
 invalidated; `SlotPadding` is read-only. Slot setters and reflected property changes invalidate their owning element.
 
+Inspector's Editor-local ComponentEditorHelpers owns the component property column policy: 120-unit labels, elastic value columns,
+right-anchored intrinsic-width switches and 56-unit slider numeric fields. Long labels use measured UTF-8-safe ellipsis and full-label tooltips.
+EditorPropertyValueBox clips value paint to its allocation. Theme traversal styles native controls as leaves rather than rewriting
+their internal Text/HorizontalBox layout; explicit vector axis slots and compact Tag/Layer slots retain their geometry.
+Reflected fallback rows are wrapped at the Editor boundary while keeping CompositeBuilder's original row and child indices alive for observers.
+Engine CompositeBuilder retains its generic layout policy. InputBlock's opt-in runtime SetTextRightAligned uses one horizontal offset for
+text, selection, caret and mouse hit testing; the default remains left-aligned and serialized content is unchanged. Inspector enables it for property inputs.
+
 ## Runtime transform animation
 
 `UIManager` owns `UIAnimationSystem`; it references elements without owning them. `UIRenderer::Prepare` calls

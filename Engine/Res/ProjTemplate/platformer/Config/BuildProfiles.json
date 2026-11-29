@@ -1,34 +1,52 @@
 {
-    "version": 1,
-    "profiles": {
-        "windows_development": {
-            "platform": "windows_x64",
-            "configuration": "development",
-            "scenes": [
-                "project://Scenes/Main.almap"
-            ],
-            "additionalAssets": [
-                "project://Input/SampleInput.alasset",
-                "project://Scripts/Platformer.alasset",
-                "project://Sprites/Background.alasset",
-                "project://Sprites/Goal.alasset",
-                "project://Sprites/Ground.alasset",
-                "project://Sprites/Hazard.alasset",
-                "project://Sprites/Player.alasset",
-                "project://Sprites/RaisedPlatform.alasset",
-                "project://Textures/Platformer/background.alasset",
-                "project://Textures/Platformer/goal.alasset",
-                "project://Textures/Platformer/ground.alasset",
-                "project://Textures/Platformer/hazard.alasset",
-                "project://Textures/Platformer/platform.alasset",
-                "project://Textures/Platformer/player.alasset",
-                "project://UI/SampleHUD.alasset",
-                "engine://Textures/terrain_color.alasset",
-                "engine://Textures/terrain_height.alasset"
-            ],
-            "dynamicReferencePolicy": "strict",
-            "shaderPolicy": "strict",
-            "packageFormat": "loose"
-        }
+  "version": 1,
+  "profiles": {
+    "windows_development": {
+      "platform": "windows_x64",
+      "configuration": "development",
+      "scenes": [
+        "project://Scenes/Main.almap"
+      ],
+      "additionalAssets": [
+        "project://Audio/air_jump.alasset",
+        "project://Audio/checkpoint.alasset",
+        "project://Audio/collect.alasset",
+        "project://Audio/hurt.alasset",
+        "project://Audio/jump.alasset",
+        "project://Audio/restart.alasset",
+        "project://Audio/victory.alasset",
+        "project://Input/SampleInput.alasset",
+        "project://Materials/PixelSprite.alasset",
+        "project://Scripts/Platformer.alasset",
+        "project://Shaders/PixelSprite.alasset",
+        "project://Sprites/Background.alasset",
+        "project://Sprites/checkpoint.alasset",
+        "project://Sprites/Goal.alasset",
+        "project://Sprites/Ground.alasset",
+        "project://Sprites/Hazard.alasset",
+        "project://Sprites/Player.alasset",
+        "project://Sprites/player_walk1.alasset",
+        "project://Sprites/player_walk2.alasset",
+        "project://Sprites/RaisedPlatform.alasset",
+        "project://Sprites/shard.alasset",
+        "project://Textures/Platformer/background.alasset",
+        "project://Textures/Platformer/checkpoint.alasset",
+        "project://Textures/Platformer/goal.alasset",
+        "project://Textures/Platformer/ground.alasset",
+        "project://Textures/Platformer/hazard.alasset",
+        "project://Textures/Platformer/platform.alasset",
+        "project://Textures/Platformer/player.alasset",
+        "project://Textures/Platformer/player_walk1.alasset",
+        "project://Textures/Platformer/player_walk2.alasset",
+        "project://Textures/Platformer/shard.alasset",
+        "project://UI/SampleHUD.alasset",
+        "engine://Textures/terrain_color.alasset",
+        "engine://Textures/terrain_height.alasset",
+        "project://Textures/Platformer/hint_panel.alasset"
+      ],
+      "dynamicReferencePolicy": "strict",
+      "shaderPolicy": "strict",
+      "packageFormat": "loose"
     }
+  }
 }

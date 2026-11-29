@@ -1,5 +1,5 @@
-# Dependencies / provenance
+# Dependencies and provenance
 
-Existing matching Windows Editor/Engine and bundled runtime dependencies; Python standard library and PowerShell. No new package or download. Original independent M1 controller/retained HUD extension preserves the separate immutable M0 baseline. Seven existing Kenney CC0 sprite images and their provenance remain in fixture/ASSET_LICENSE.md; no external game code or level layout is imported. Existing repository-owner code terms apply; no new blanket license.
+This template uses the normal AiluEngine Windows Player, Lua, Physics2D, retained GameUI, Sprite and AudioClip paths. No new runtime library, third-party art pack or downloaded dependency is introduced. Node standard libraries are used only by optional asset-rebuild utilities in `Tools/`.
 
-Generated development packages preserve sample provenance notices. Existing Engine OpenSans OFL and DXC license texts are copied into Notices; existing Engine FreeType/Jolt texts remain under Data/Engine/Licenses. Runtime FBX/PIX and code use existing repository/SDK-owner terms; no new blanket license or external publication is implied by local validation. No new resource or dependency is downloaded.
+The current original art and synthesized WAV files are CC0; see `ASSET_LICENSE.md` for the precise scope and historical attribution of replaced assets. Engine, source-code, bundled font, DXC, FreeType and other runtime dependencies retain their existing repository/SDK license terms and notices. Local template validation does not grant additional rights to those dependencies.

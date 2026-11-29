@@ -16,6 +16,9 @@ import traceback
 from PlayerDeliverySmoke import CleanEnvironment, Fingerprint, Inventory, PlayerRun, ReadJson, RejectLinks, SaveJson
 from PlayerDeliveryE2E import HiddenSources
 from PlayerRelativeMouseAcceptance import MouseRun
+from TemplateAdventureAcceptance import RunPlatformer, RunRpg
+from TemplateArenaCombatAcceptance import RunArenaCombat
+from TemplateArcadeAcceptance import RunArcade
 from WidgetAuthoringEditorAcceptance import NativeInput
 
 
@@ -54,7 +57,7 @@ def Prepare(args):
             print("PREPARE", sample, flush=True)
             evidence = root / sample
             name = sample.replace("-", "_")
-            if sample == "first-person" and args.selector_project:
+            if sample == args.selector_template and args.selector_project:
                 selected = args.selector_project.resolve(strict=True)
                 assert selected.is_relative_to(Path("F:/AiluEngine/TestArtifacts").resolve())
                 RejectLinks(selected)
@@ -210,6 +213,10 @@ class TemplateInput(MouseRun):
         self.Tap(ord("E"))
         self.Event("interaction")
         indicator = self.Entity("Indicator")
+        deadline = time.monotonic() + 3
+        while indicator["position"][1] <= 1.9 and time.monotonic() < deadline:
+            self.Rest(.05)
+            indicator = self.Entity("Indicator")
         self.Check("real_raycast_switch", indicator["position"][1] > 1.9, indicator)
         self.Capture("switch-on")
         self.Hold(ord("W"), 1.5)
@@ -219,34 +226,37 @@ class TemplateInput(MouseRun):
         stable = self.Latest(after=wall["frame"])
         self.Check("real_wall_collision", stable["z"] < -.2, stable)
         self.Capture("wall-contact")
+        RunArenaCombat(self)
 
     def Actions(self, sample):
         self.Rest(.5)
         self.Capture("initial")
         if sample == "first-person":
             return self.FirstPerson()
-        if sample in {"space-shooter", "top-down-shooter", "platformer"}:
-            if sample == "top-down-shooter":
-                # The ordinary game keeps running during startup/capture; restart through its public key before the movement checkpoint.
-                count = len(self.run.Events())
-                self.Tap(ord("R"))
-                self.Event("restart", count)
-            before = self.Entity("Player")
-            self.Hold(ord("D"), .25)
-            after = self.Entity("Player")
-            self.Check("ordinary_player_movement", after["position"][0] > before["position"][0] + .2, dict(before=before, after=after))
-            self.Tap(0x20)
-            self.Event("jumped" if sample == "platformer" else "shot")
-            self.Capture("ordinary-action")
-            if sample != "space-shooter":
-                self.Tap(ord("R"))
-                self.Event("restart")
+        if sample == "platformer":
+            return RunPlatformer(self)
+        if sample in {"space-shooter", "top-down-shooter"}:
+            return RunArcade(self, sample)
         elif sample == "rendering-showcase":
             for index in range(2):
                 count = len(self.run.Events())
                 self.Tap(0x20)
                 self.Event("view_changed", count)
                 self.Capture("view-" + str(index + 2))
+            for mode in ("roughness", "metalness"):
+                count = len(self.run.Events())
+                self.Tap(ord("C"))
+                event = self.Event("material_comparison", count)
+                self.Check(mode + "_comparison", mode in event["payload"], event["payload"])
+                self.Capture(mode + "-study")
+            count = len(self.run.Events())
+            self.Tap(0x20)
+            self.Check("sixth_view", self.Event("view_changed", count)["payload"] == "6")
+            self.Capture("reflection-detail")
+            self.Tap(ord("O"))
+            self.Event("orbit_changed")
+            self.Rest(.7)
+            self.Capture("orbit")
         elif sample == "ui-showcase":
             self.Tap(ord("M"))
             self.Event("menu_opened")
@@ -258,26 +268,43 @@ class TemplateInput(MouseRun):
             self.Event("reset_clicked")
             self.Tap(0x1B)
             self.Event("menu_closed")
-            self.Capture("menu-closed")
+            for index, target in enumerate(("Europa", "Io", "Ganymede"), 1):
+                count = len(self.run.Events())
+                self.Tap(ord(str(index)))
+                self.Check("atlas_select_" + target, self.Event("survey_target", count)["payload"] == target)
+                self.Tap(ord("M"))
+                self.Tap(0x0D)
+                self.Event("scan_started", count)
+                self.Tap(0x1B)
+                self.Rest(.65)
+                self.Capture("survey-" + target)
+                self.Check("atlas_filed_" + target, self.Event("survey_filed", count, 12)["payload"] == target)
+            self.Event("atlas_complete")
+            self.Check("atlas_audio", any(e["type"] == "console_audio" and e["payload"] == "telemetry:played" for e in self.run.Events()))
+            self.Capture("atlas-complete")
+            client = wintypes.RECT()
+            assert self.native.user32.GetClientRect(self.native.handle, ctypes.byref(client))
+            def click_atlas(x, y):
+                self.Guard()
+                self.native.Click([x * client.right / 1280, y * client.bottom / 720, 1, 1])
+            count = len(self.run.Events())
+            click_atlas(295, 657)
+            self.Check("atlas_mouse_select", self.Event("survey_target", count)["payload"] == "Io")
+            click_atlas(181, 541)
+            self.Event("menu_opened", count)
+            click_atlas(639, 482)
+            self.Event("reset_clicked", count)
+            click_atlas(906, 482)
+            self.Event("menu_closed", count)
+            self.Capture("atlas-record-cleared")
         elif sample == "rpg":
-            self.Tap(ord("E"))
-            self.Event("dialogue_opened")
-            self.Capture("dialogue")
-            self.Tap(0x0D)
-            self.Event("item_received")
-            self.Tap(ord("I"))
-            self.Event("inventory_opened")
-            self.Tap(ord("E"))
-            self.Tap(0x0D)
-            self.Event("quest_complete")
-            self.Check("quest_consumes_world_token", not any(entity["name"] == "QuestToken" for entity in self.run.Snapshot()["entities"]))
-            self.Capture("quest-complete")
+            return RunRpg(self)
 
 
 def CheckLogs(run, report):
-    prefixes = ("Lua Error [", "RunFile failed", "LoadComponentInstance failed", "hot reload failed", "Lua script must return a table")
+    prefixes = ("[ERROR]", "Lua Error [", "RunFile failed", "LoadComponentInstance failed", "hot reload failed", "Lua script must return a table")
     errors, logs = [], []
-    for path in run.cwd.rglob("*"):
+    for path in [*run.cwd.rglob("*"), run.probe_directory / "FileAppender_log.txt"]:
         if path.is_file() and (path.suffix.lower() == ".log" or path.name == "FileAppender_log.txt"):
             logs.append(dict(path=str(path), sha256=Fingerprint(path)))
             for number, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1):
@@ -326,7 +353,8 @@ def CursorSurface(report):
 def Play(args):
     root = FreshOutput(args.output)
     prepared = ReadJson(args.prepared / "matrix-preparation.json")
-    assert prepared["status"] == "PASS"
+    for sample in args.samples:
+        assert prepared["templates"].get(sample, {}).get("static") == "PASS", (sample, "Requires successful package publication and verification")
     matrix = dict(status="FAIL", templates={}, physical_input_tested=False, visual_review="PENDING")
     try:
         for sample in args.samples:
@@ -412,7 +440,8 @@ def Main():
     parser.add_argument("--suite", type=Path)
     parser.add_argument("--prepared", type=Path)
     parser.add_argument("--shader-cache", type=Path, help="Optional production ShaderCache root from a prior verified strict build")
-    parser.add_argument("--selector-project", type=Path, help="Actual Launcher-created First Person project; copy only its persistent inputs into isolation")
+    parser.add_argument("--selector-project", type=Path, help="Materialized project to test, copying only persistent project inputs into isolation")
+    parser.add_argument("--selector-template", choices=kSamples, default="first-person", help="Template represented by --selector-project")
     parser.add_argument("--samples", choices=kSamples, nargs="+", default=list(kSamples))
     parser.add_argument("--desktop-module", type=Path, action="append", default=[])
     args = parser.parse_args()

@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "b7d9954d-3179-5145-ae46-a4c5ddf4fe11",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Scatter",
+    "_dependencies": []
+  },
+  "_source_file": "Scatter.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

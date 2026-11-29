@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "cd90c350-745a-54c7-a34b-e10fd72898ec",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Ring",
+    "_dependencies": [
+      {
+        "_guid": "82dccdaa-e123-540a-a071-229ab6117436",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "82dccdaa-e123-540a-a071-229ab6117436",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    3,
+    3
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

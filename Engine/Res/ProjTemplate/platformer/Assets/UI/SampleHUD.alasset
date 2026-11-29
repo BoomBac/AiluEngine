@@ -4,7 +4,12 @@
     "_guid": "5da9a47a-0bc7-526b-b7e7-4633ef3933e3",
     "_asset_type": "Ailu::WidgetAsset",
     "_asset_name": "SampleHUD",
-    "_dependencies": []
+    "_dependencies": [
+      {
+        "_guid": "6bef64d4-bba9-5c8a-8d2a-ea3ee080cffb",
+        "_type": "kSoft"
+      }
+    ]
   },
   "_design_size": [
     1280.0,
@@ -68,70 +73,403 @@
     "_children": [
       {
         "_has_value": true,
-        "_type_name": "Ailu::UI::Text",
+        "_type_name": "Ailu::UI::Border",
         "_visibility": "kVisible",
         "_is_hit_test_visible": false,
-        "_guid": "5359914e-da8c-5d1f-abcc-6c7ae635e1f1",
+        "_guid": "63d2dc19-40d8-5a42-86b1-0f1c180aa51c",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "HeaderPanelSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            600,
+            76
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            24.0,
-            24.0
+            20,
+            18
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            1100.0,
-            54.0
-          ],
-          "_name": "StatusTextSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
+        "_opacity": 1,
+        "_name": "HeaderPanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_bg_color": [
+          0.055,
+          0.1,
+          0.125,
+          0.95
+        ],
+        "_border_color": [
+          0.42,
+          0.57,
+          0.52,
+          1
+        ],
+        "_thickness": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.055,
+              0.1,
+              0.125,
+              0.95
+            ]
+          },
+          "_border_color": [
+            0.42,
+            0.57,
+            0.52,
+            1
+          ],
+          "_border_width": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "_corner_radius": [
+            8,
+            8,
+            8,
+            8
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "bbe7c521-a6f6-5b7f-8945-31bebbd36bd8",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "TitleTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            560,
+            28
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            25
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "TitleText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "LANTERNFALL / THE DEPARTURE",
+        "_font_size": 22,
+        "_color": [
+          0.93,
+          0.85,
+          0.64,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 22,
+          "_content_color": [
+            0.93,
+            0.85,
+            0.64,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "16401eea-4b51-5dd9-8195-d7be5ab6b530",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "ProgressTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            560,
+            22
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            61
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ProgressText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "LIGHT SHARDS 0 / 13",
+        "_font_size": 16,
+        "_color": [
+          0.68,
+          0.84,
+          0.77,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 16,
+          "_content_color": [
+            0.68,
+            0.84,
+            0.77,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Image",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "2300e78e-47d3-59ef-861d-10d0a8f05825",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "HintPanelSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            780,
+            44
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            250,
+            652
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HintPanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_texture_guid": "6bef64d4-bba9-5c8a-8d2a-ea3ee080cffb",
+        "_tint_color": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "ab5d2d48-dfb4-5813-8fc3-a4e0fb2cdb5c",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "StatusTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            748,
+            36
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            266,
+            656
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
         "_name": "StatusText",
         "_id": 0,
         "_hash": 0,
         "_children": [],
-        "_text": "Ready",
-        "_font_size": 28.0,
+        "_text": "Follow the golden shards.",
+        "_font_size": 17,
         "_color": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
+          0.93,
+          0.91,
+          0.8,
+          1
         ],
         "_horizontal_align": "kLeft",
-        "_vertical_align": "kCenter"
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 17,
+          "_content_color": [
+            0.97,
+            0.95,
+            0.84,
+            1
+          ]
+        }
       }
     ]
   },

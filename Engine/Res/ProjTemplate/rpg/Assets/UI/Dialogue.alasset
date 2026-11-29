@@ -71,142 +71,259 @@
         "_type_name": "Ailu::UI::Border",
         "_visibility": "kVisible",
         "_is_hit_test_visible": false,
-        "_guid": "4c144c72-bfb4-5e84-9f02-54334669afba",
+        "_guid": "d7057f43-d6c9-5633-8e7c-72e876abd63d",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "DialogueBackgroundSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            1040,
+            225
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            140.0,
-            420.0
+            120,
+            408
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            1000.0,
-            270.0
-          ],
-          "_name": "DialogueBackgroundSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
+        "_opacity": 1,
         "_name": "DialogueBackground",
         "_id": 0,
         "_hash": 0,
         "_children": [],
         "_bg_color": [
-          0.035,
-          0.045,
-          0.065,
-          0.98
+          0.055,
+          0.1,
+          0.125,
+          0.95
         ],
         "_border_color": [
-          0.15,
-          0.22,
-          0.28,
-          1.0
+          0.42,
+          0.57,
+          0.52,
+          1
         ],
         "_thickness": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
-        ]
+          1,
+          1,
+          1,
+          1
+        ],
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.055,
+              0.1,
+              0.125,
+              0.95
+            ]
+          },
+          "_border_color": [
+            0.42,
+            0.57,
+            0.52,
+            1
+          ],
+          "_border_width": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "_corner_radius": [
+            8,
+            8,
+            8,
+            8
+          ]
+        }
       },
       {
         "_has_value": true,
         "_type_name": "Ailu::UI::Text",
         "_visibility": "kVisible",
         "_is_hit_test_visible": false,
-        "_guid": "966a9f9a-ed19-5aca-b81d-00acfded9b7d",
+        "_guid": "3396f554-60f8-50bf-b024-d78f0243f20e",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "SpeakerTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            968,
+            32
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            180.0,
-            438.0
+            156,
+            423
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            920.0,
-            65.0
-          ],
-          "_name": "DialogueTextSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
+        "_opacity": 1,
+        "_name": "SpeakerText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "ELIAS / VILLAGE KEEPER",
+        "_font_size": 24,
+        "_color": [
+          0.96,
+          0.83,
+          0.57,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 24,
+          "_content_color": [
+            0.96,
+            0.83,
+            0.57,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "4c30e41d-5cfb-5201-a275-6e4627f86090",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "DialogueTextSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            968,
+            80
+          ],
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            156,
+            467
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
         "_name": "DialogueText",
         "_id": 0,
         "_hash": 0,
         "_children": [],
-        "_text": "Keeper: Take the sun token, then bring it back.",
-        "_font_size": 26.0,
+        "_text": "The village is waiting for a new dawn.",
+        "_font_size": 22,
         "_color": [
-          0.95,
-          0.96,
-          0.98,
-          1.0
+          0.93,
+          0.91,
+          0.8,
+          1
         ],
         "_horizontal_align": "kLeft",
-        "_vertical_align": "kCenter"
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 22,
+          "_content_color": [
+            0.93,
+            0.91,
+            0.8,
+            1
+          ]
+        }
       },
       {
         "_has_value": true,
@@ -218,31 +335,31 @@
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "AcceptButtonSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            472,
+            52
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            180.0,
-            530.0
+            156,
+            559
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            360.0,
-            56.0
-          ],
-          "_name": "AcceptButtonSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
           0.0,
@@ -274,21 +391,21 @@
             "_slot_obj": {
               "_has_value": true,
               "_type_name": "Ailu::UI::LinearSlot",
-              "_margin": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "_size": [
-                360.0,
-                56.0
-              ],
-              "_size_policy_h": "kFill",
-              "_size_policy_v": "kFill",
               "_name": "AcceptButtonLabelSlot",
               "_id": 0,
-              "_hash": 0
+              "_hash": 0,
+              "_margin": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_size": [
+                472,
+                52
+              ],
+              "_size_policy_h": "kFill",
+              "_size_policy_v": "kFill"
             },
             "_padding": [
               0.0,
@@ -311,17 +428,175 @@
             "_hash": 0,
             "_children": [],
             "_text": "Take token",
-            "_font_size": 24.0,
+            "_font_size": 21,
             "_color": [
               0.95,
               0.96,
               0.98,
               1.0
             ],
-            "_horizontal_align": "kLeft",
-            "_vertical_align": "kCenter"
+            "_horizontal_align": "kCenter",
+            "_vertical_align": "kCenter",
+            "_style_override": {
+              "_override_mask": 260,
+              "_font_size": 21,
+              "_content_color": [
+                0.94,
+                0.89,
+                0.72,
+                1
+              ]
+            }
           }
-        ]
+        ],
+        "_style_override": {
+          "_override_mask": 143,
+          "_normal": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.2,
+                0.34,
+                0.28,
+                1
+              ]
+            },
+            "_content_color": [
+              0.97,
+              0.9,
+              0.71,
+              1
+            ],
+            "_border_color": [
+              0.55,
+              0.57,
+              0.35,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_hovered": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.33,
+                0.48,
+                0.35,
+                1
+              ]
+            },
+            "_content_color": [
+              1,
+              0.96,
+              0.8,
+              1
+            ],
+            "_border_color": [
+              0.9,
+              0.78,
+              0.46,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_pressed": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.2,
+                0.34,
+                0.28,
+                1
+              ]
+            },
+            "_content_color": [
+              0.97,
+              0.9,
+              0.71,
+              1
+            ],
+            "_border_color": [
+              0.55,
+              0.57,
+              0.35,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_focused": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.3,
+                0.43,
+                0.31,
+                1
+              ]
+            },
+            "_content_color": [
+              1,
+              0.95,
+              0.78,
+              1
+            ],
+            "_border_color": [
+              1,
+              0.85,
+              0.51,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_font_size": 21
+        }
       },
       {
         "_has_value": true,
@@ -333,31 +608,31 @@
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
+          "_name": "DeclineButtonSlot",
+          "_id": 0,
+          "_hash": 0,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            472,
+            52
+          ],
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            580.0,
-            530.0
+            650,
+            559
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
-          "_use_anchor_layout": false,
-          "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
-          ],
-          "_size": [
-            360.0,
-            56.0
-          ],
-          "_name": "DeclineButtonSlot",
-          "_id": 0,
-          "_hash": 0
+          "_use_anchor_layout": false
         },
         "_padding": [
           0.0,
@@ -389,21 +664,21 @@
             "_slot_obj": {
               "_has_value": true,
               "_type_name": "Ailu::UI::LinearSlot",
-              "_margin": [
-                0.0,
-                0.0,
-                0.0,
-                0.0
-              ],
-              "_size": [
-                360.0,
-                56.0
-              ],
-              "_size_policy_h": "kFill",
-              "_size_policy_v": "kFill",
               "_name": "DeclineButtonLabelSlot",
               "_id": 0,
-              "_hash": 0
+              "_hash": 0,
+              "_margin": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "_size": [
+                472,
+                52
+              ],
+              "_size_policy_h": "kFill",
+              "_size_policy_v": "kFill"
             },
             "_padding": [
               0.0,
@@ -426,17 +701,175 @@
             "_hash": 0,
             "_children": [],
             "_text": "Not now",
-            "_font_size": 24.0,
+            "_font_size": 21,
             "_color": [
               0.95,
               0.96,
               0.98,
               1.0
             ],
-            "_horizontal_align": "kLeft",
-            "_vertical_align": "kCenter"
+            "_horizontal_align": "kCenter",
+            "_vertical_align": "kCenter",
+            "_style_override": {
+              "_override_mask": 260,
+              "_font_size": 21,
+              "_content_color": [
+                0.94,
+                0.89,
+                0.72,
+                1
+              ]
+            }
           }
-        ]
+        ],
+        "_style_override": {
+          "_override_mask": 143,
+          "_normal": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.1,
+                0.18,
+                0.16,
+                1
+              ]
+            },
+            "_content_color": [
+              0.97,
+              0.9,
+              0.71,
+              1
+            ],
+            "_border_color": [
+              0.55,
+              0.57,
+              0.35,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_hovered": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.33,
+                0.48,
+                0.35,
+                1
+              ]
+            },
+            "_content_color": [
+              1,
+              0.96,
+              0.8,
+              1
+            ],
+            "_border_color": [
+              0.9,
+              0.78,
+              0.46,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_pressed": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.1,
+                0.18,
+                0.16,
+                1
+              ]
+            },
+            "_content_color": [
+              0.97,
+              0.9,
+              0.71,
+              1
+            ],
+            "_border_color": [
+              0.55,
+              0.57,
+              0.35,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_focused": {
+            "_background": {
+              "_type": "kColor",
+              "_tint": [
+                0.3,
+                0.43,
+                0.31,
+                1
+              ]
+            },
+            "_content_color": [
+              1,
+              0.95,
+              0.78,
+              1
+            ],
+            "_border_color": [
+              1,
+              0.85,
+              0.51,
+              1
+            ],
+            "_border_width": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "_corner_radius": [
+              6,
+              6,
+              6,
+              6
+            ],
+            "_opacity": 1
+          },
+          "_font_size": 21
+        }
       }
     ]
   },

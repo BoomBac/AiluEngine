@@ -182,7 +182,8 @@ panel->InvalidateStyle();
 
 This does not infer overrides from raw default-valued fields. Reflected-property edits continue to restore their persisted
 `_property_visual_override_flags`; older documents without `_style_override` keep constructor defaults. Other controls' specialized style overrides
-retain their existing runtime-only persistence contract.
+retain their existing runtime-only persistence contract, except Button: it persists its per-state `UIButtonStyleOverride`. A WidgetAsset can supply
+its own normal, hover, pressed and keyboard-focus visuals. Unspecified states continue to inherit the current theme.
 
 ## Validation
 

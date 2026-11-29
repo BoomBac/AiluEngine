@@ -1,30 +1,35 @@
 {
-    "_header": {
-        "_format_version": 1,
-        "_guid": "b3224274-4a13-476b-91fc-593fde5fe958",
-        "_asset_type": "Ailu::Render::Texture2D",
-        "_asset_name": "hazard",
-        "_dependencies": []
-    },
-    "_file": "hazard.png",
-    "_import_setting": {
-        "_content": "kColor",
-        "_is_srgb": true,
-        "_generate_mipmap": true,
-        "_is_readable": false,
-        "_max_size": "k2048x2048",
-        "_compression": "kAuto",
-        "_compression_quality": "kNormal",
-        "_sampler_desc": {
-            "_filter": "kTrilinear",
-            "_address_u": "kRepeat",
-            "_address_v": "kRepeat",
-            "_address_w": "kRepeat",
-            "_max_anisotropy": 16,
-            "_mip_bias": 0.0,
-            "_min_lod": 0.0,
-            "_max_lod": 3.4028234663852886e38,
-            "_border_color": [0.0, 0.0, 0.0, 0.0]
-        }
+  "_header": {
+    "_format_version": 1,
+    "_guid": "b3224274-4a13-476b-91fc-593fde5fe958",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "hazard",
+    "_dependencies": []
+  },
+  "_file": "hazard.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": true,
+    "_generate_mipmap": false,
+    "_is_readable": false,
+    "_max_size": "k2048x2048",
+    "_compression": "kNone",
+    "_compression_quality": "kNormal",
+    "_sampler_desc": {
+      "_filter": "kPoint",
+      "_address_u": "kClamp",
+      "_address_v": "kClamp",
+      "_address_w": "kClamp",
+      "_max_anisotropy": 16,
+      "_mip_bias": 0.0,
+      "_min_lod": 0.0,
+      "_max_lod": 3.4028234663852886e+38,
+      "_border_color": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
     }
+  }
 }

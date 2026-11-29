@@ -1,29 +1,59 @@
 {
-    "assets": [
-        {
-            "guid": "0f7b7106-4708-446e-918b-3828bcfeab24",
-            "path": "project://Input/SampleInput.alasset",
-            "type": "Ailu::InputActionAsset"
-        },
-        {
-            "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
-            "path": "project://Scenes/Main.almap",
-            "type": "Ailu::SceneManagement::Scene"
-        },
-        {
-            "guid": "714e2d8b-5f6b-4ef0-bc5d-9e9ec2e4b695",
-            "path": "project://Scripts/Controller.alasset",
-            "type": "Ailu::ScriptAsset"
-        },
-        {
-            "guid": "42307664-52d3-5b89-a59f-3ede16de2b87",
-            "path": "project://UI/Menu.alasset",
-            "type": "Ailu::WidgetAsset"
-        },
-        {
-            "guid": "58129787-2034-5cdf-949a-072c459f1026",
-            "path": "project://UI/SampleHUD.alasset",
-            "type": "Ailu::WidgetAsset"
-        }
-    ]
+  "assets": [
+    {
+      "guid": "36e30bcb-418f-505c-89ac-f432ad6b36dc",
+      "type": "Ailu::AudioClip",
+      "path": "project://Audio/Acquire.alasset"
+    },
+    {
+      "guid": "f78b47e8-da63-5630-ac98-c767bfc7697a",
+      "type": "Ailu::AudioClip",
+      "path": "project://Audio/Cancel.alasset"
+    },
+    {
+      "guid": "8b205ada-131d-59f1-bad1-22249441a85f",
+      "type": "Ailu::AudioClip",
+      "path": "project://Audio/Telemetry.alasset"
+    },
+    {
+      "guid": "142b8957-dfcf-5aae-8d7d-6616fad3a418",
+      "type": "Ailu::Render::Texture2D",
+      "path": "project://Images/Europa.alasset"
+    },
+    {
+      "guid": "304a6c3a-1e28-5d21-a026-1d89098518cb",
+      "type": "Ailu::Render::Texture2D",
+      "path": "project://Images/Ganymede.alasset"
+    },
+    {
+      "guid": "4be960ad-5b31-5cae-b523-fe40601714b6",
+      "type": "Ailu::Render::Texture2D",
+      "path": "project://Images/Io.alasset"
+    },
+    {
+      "guid": "0f7b7106-4708-446e-918b-3828bcfeab24",
+      "type": "Ailu::InputActionAsset",
+      "path": "project://Input/SampleInput.alasset"
+    },
+    {
+      "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+      "type": "Ailu::SceneManagement::Scene",
+      "path": "project://Scenes/Main.almap"
+    },
+    {
+      "guid": "714e2d8b-5f6b-4ef0-bc5d-9e9ec2e4b695",
+      "type": "Ailu::ScriptAsset",
+      "path": "project://Scripts/Controller.alasset"
+    },
+    {
+      "guid": "42307664-52d3-5b89-a59f-3ede16de2b87",
+      "type": "Ailu::WidgetAsset",
+      "path": "project://UI/Menu.alasset"
+    },
+    {
+      "guid": "58129787-2034-5cdf-949a-072c459f1026",
+      "type": "Ailu::WidgetAsset",
+      "path": "project://UI/SampleHUD.alasset"
+    }
+  ]
 }

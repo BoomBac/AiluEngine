@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "df7a0b1a-1a8a-5ee1-8674-f4d44d19bd54",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "collect",
+    "_dependencies": []
+  },
+  "_source_file": "collect.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

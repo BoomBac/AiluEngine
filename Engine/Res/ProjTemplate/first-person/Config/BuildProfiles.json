@@ -1,22 +1,51 @@
 {
-    "version": 1,
-    "profiles": {
-        "windows_development": {
-            "platform": "windows_x64",
-            "configuration": "development",
-            "scenes": [
-                "project://Scenes/Main.almap"
-            ],
-            "additionalAssets": [
-                "project://Input/SampleInput.alasset",
-                "project://Scripts/Controller.alasset",
-                "project://UI/SampleHUD.alasset",
-                "engine://Textures/terrain_color.alasset",
-                "engine://Textures/terrain_height.alasset"
-            ],
-            "dynamicReferencePolicy": "strict",
-            "shaderPolicy": "strict",
-            "packageFormat": "loose"
-        }
+  "version": 1,
+  "profiles": {
+    "windows_development": {
+      "platform": "windows_x64",
+      "configuration": "development",
+      "scenes": [
+        "project://Scenes/Main.almap"
+      ],
+      "additionalAssets": [
+        "engine://Textures/terrain_color.alasset",
+        "engine://Textures/terrain_height.alasset",
+        "project://Audio/Damage.alasset",
+        "project://Audio/Hit.alasset",
+        "project://Audio/Pulse.alasset",
+        "project://Audio/Scatter.alasset",
+        "project://Audio/Switch.alasset",
+        "project://Audio/Victory.alasset",
+        "project://Input/SampleInput.alasset",
+        "project://Materials/Concrete.alasset",
+        "project://Materials/DroneCore.alasset",
+        "project://Materials/DroneRed.alasset",
+        "project://Materials/Gunmetal.alasset",
+        "project://Materials/Ivory.alasset",
+        "project://Materials/KenneyBlaster.alasset",
+        "project://Materials/KenneyStation.alasset",
+        "project://Materials/ReactorCyan.alasset",
+        "project://Materials/SafetyOrange.alasset",
+        "project://Materials/StripLight.alasset",
+        "project://Materials/UpperRoute.alasset",
+        "project://Materials/WeaponAlloy.alasset",
+        "project://Meshes/ArenaSurface.alasset",
+        "project://Meshes/KenneyCarbine.alasset",
+        "project://Meshes/KenneyContainer.alasset",
+        "project://Meshes/KenneyScatter.alasset",
+        "project://Meshes/KenneySentry.alasset",
+        "project://Meshes/KenneyTerminal.alasset",
+        "project://Scripts/Controller.alasset",
+        "project://Textures/KenneyBlasterPalette.alasset",
+        "project://Textures/KenneyStationPalette.alasset",
+        "project://Textures/PaintedConcreteDiffuse.alasset",
+        "project://Textures/PaintedConcreteNormal.alasset",
+        "project://Textures/PaintedConcreteRoughness.alasset",
+        "project://UI/SampleHUD.alasset"
+      ],
+      "dynamicReferencePolicy": "strict",
+      "shaderPolicy": "strict",
+      "packageFormat": "loose"
     }
+  }
 }

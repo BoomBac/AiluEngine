@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "32171e00-db99-5766-b7c8-4b397816e603",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "air_jump",
+    "_dependencies": []
+  },
+  "_source_file": "air_jump.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

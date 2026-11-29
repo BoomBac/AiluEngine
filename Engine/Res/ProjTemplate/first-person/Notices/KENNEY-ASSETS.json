@@ -1,0 +1,49 @@
+{
+  "provider": "Kenney",
+  "sources": [
+    "https://kenney.nl/assets/blaster-kit",
+    "https://kenney.nl/assets/space-station-kit"
+  ],
+  "models": [
+    {
+      "pack": "blaster-kit",
+      "source_model": "blaster-a.glb",
+      "source_sha256": "d6d6fe0ec5baf21d7717449220799d45b95d2d663ace7b22612b255dc1a8b308",
+      "distributed_gltf": "KenneyCarbine.gltf",
+      "license": "CC0",
+      "geometry_and_uvs": "preserved"
+    },
+    {
+      "pack": "blaster-kit",
+      "source_model": "blaster-n.glb",
+      "source_sha256": "e3faa048f8a90fe57fe838a7f86609bd91815358a1ac3a8dd26432f8010590f6",
+      "distributed_gltf": "KenneyScatter.gltf",
+      "license": "CC0",
+      "geometry_and_uvs": "preserved"
+    },
+    {
+      "pack": "space-station-kit",
+      "source_model": "computer-system.glb",
+      "source_sha256": "87666d5211fdce8830d1abf55fab16bc21d67714d78f9525f1399c33c4cb54bb",
+      "distributed_gltf": "KenneySentry.gltf",
+      "license": "CC0",
+      "geometry_and_uvs": "preserved"
+    },
+    {
+      "pack": "space-station-kit",
+      "source_model": "computer-wide.glb",
+      "source_sha256": "62420ce928f288f91ce85e2245e80e6c9efbee9b6e91b7ea9b83d0289fa647c4",
+      "distributed_gltf": "KenneyTerminal.gltf",
+      "license": "CC0",
+      "geometry_and_uvs": "preserved"
+    },
+    {
+      "pack": "space-station-kit",
+      "source_model": "container-wide.glb",
+      "source_sha256": "3bed318d187ce26b816b7f84b706ecb57cffef94ab1bb8266ca91aa35073e6f0",
+      "distributed_gltf": "KenneyContainer.gltf",
+      "license": "CC0",
+      "geometry_and_uvs": "preserved"
+    }
+  ]
+}

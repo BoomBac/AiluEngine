@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "61fb82ca-1046-5123-a86e-7ce54b585389",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "jump",
+    "_dependencies": []
+  },
+  "_source_file": "jump.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

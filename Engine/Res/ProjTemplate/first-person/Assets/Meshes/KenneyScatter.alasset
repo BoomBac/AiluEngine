@@ -1,0 +1,18 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "f39cc9c4-6a05-567d-a4ee-36f493ff8db7",
+    "_asset_type": "Ailu::Render::Mesh",
+    "_asset_name": "KenneyScatter",
+    "_dependencies": []
+  },
+  "_file": "KenneyScatter.gltf",
+  "_inner_file_name": "",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 1,
+    "_is_combine_mesh": true,
+    "_mesh_name": "",
+    "_animation_stack_index": 0
+  }
+}

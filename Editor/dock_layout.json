@@ -8,7 +8,7 @@
             "_split_ratio": 0.5,
             "_title": "null",
             "_window_id": 0,
-            "_tab_id": "1",
+            "_tab_id": "0",
             "_window_position": [-8.0, -8.0],
             "_window_size": [2560.0, 1392.0],
             "_position": [44.0, 40.0],
@@ -81,7 +81,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::WorldOutline",
-            "_id": 2157,
+            "_id": 2163,
             "_parent_id": 101,
             "_type": 2,
             "_is_vertical_split": true,
@@ -97,7 +97,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::PlaceActor",
-            "_id": 2158,
+            "_id": 2164,
             "_parent_id": 101,
             "_type": 2,
             "_is_vertical_split": true,
@@ -129,7 +129,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::SceneView",
-            "_id": 2159,
+            "_id": 2165,
             "_parent_id": 5,
             "_type": 2,
             "_is_vertical_split": true,
@@ -145,7 +145,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::GameView",
-            "_id": 2160,
+            "_id": 2166,
             "_parent_id": 5,
             "_type": 2,
             "_is_vertical_split": true,
@@ -193,7 +193,7 @@
             "_window_state": ""
         }, {
             "_type_id": "Ailu::Editor::GraphicsAnalyzerWindow",
-            "_id": 2161,
+            "_id": 2167,
             "_parent_id": 116,
             "_type": 2,
             "_is_vertical_split": true,
@@ -219,8 +219,8 @@
             "_dock_id": "Ailu::Editor::DockWindow",
             "_position": [174.0, 182.0],
             "_size": [1447.0, 733.0],
-            "_native_window_position": [360.0, 234.0],
-            "_native_window_size": [1779.0, 1068.0],
+            "_native_window_position": [-8.0, -8.0],
+            "_native_window_size": [2560.0, 1392.0],
             "_is_external_window": false
         }, {
             "_dock_id": "Ailu::Editor::SceneView",

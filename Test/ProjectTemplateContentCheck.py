@@ -45,7 +45,7 @@ def Main():
             header = document["_header"]
             uri = "project://" + path.relative_to(assets_root).as_posix()
             assert by_uri[uri] == dict(guid=header["_guid"], path=uri, type=header["_asset_type"]), uri
-            source = document.get("_file")
+            source = document.get("_file") or document.get("_source_file")
             if source:
                 assert not Path(source).is_absolute() and ":" not in source and ".." not in Path(source).parts, (uri, source)
                 assert (path.parent / source).is_file(), (uri, source)

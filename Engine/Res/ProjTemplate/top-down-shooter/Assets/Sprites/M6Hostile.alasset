@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "eb1ded52-4748-54aa-aa45-023a690f8620",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Hostile",
+    "_dependencies": [
+      {
+        "_guid": "d6aaf422-ce41-5ae5-a847-2990537c13b6",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "d6aaf422-ce41-5ae5-a847-2990537c13b6",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    0.65,
+    0.65
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

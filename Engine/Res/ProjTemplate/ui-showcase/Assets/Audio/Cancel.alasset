@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "f78b47e8-da63-5630-ac98-c767bfc7697a",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Cancel",
+    "_dependencies": []
+  },
+  "_source_file": "Cancel.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

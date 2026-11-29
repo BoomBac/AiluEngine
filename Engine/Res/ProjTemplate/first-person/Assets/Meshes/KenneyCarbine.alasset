@@ -1,0 +1,18 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "c9918761-962f-51d8-ae57-181dba1daa84",
+    "_asset_type": "Ailu::Render::Mesh",
+    "_asset_name": "KenneyCarbine",
+    "_dependencies": []
+  },
+  "_file": "KenneyCarbine.gltf",
+  "_inner_file_name": "",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 1,
+    "_is_combine_mesh": true,
+    "_mesh_name": "",
+    "_animation_stack_index": 0
+  }
+}

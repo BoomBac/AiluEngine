@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "3669ab85-9800-5f80-b41b-bfc6d4e2695b",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "dialogue",
+    "_dependencies": []
+  },
+  "_source_file": "dialogue.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

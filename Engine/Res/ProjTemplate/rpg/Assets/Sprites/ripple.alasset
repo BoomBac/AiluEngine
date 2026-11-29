@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "ripple",
+    "_dependencies": [
+      {
+        "_guid": "35541666-8d6e-52ef-90f9-d6f4be6e2f17",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "35541666-8d6e-52ef-90f9-d6f4be6e2f17",
+  "_uv_rect": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1,
+    1
+  ],
+  "_border": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

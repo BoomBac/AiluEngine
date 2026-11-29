@@ -1,4 +1,5 @@
 #include "Inspector/ReflectedPropertyPanel.h"
+#include "Inspector/ComponentEditorHelpers.h"
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
@@ -155,7 +156,33 @@ namespace Ailu
                 Ref<UI::UIElement> element = UI::CompositeBuilder::BuildPropertyElement(display_name, const_cast<PropertyInfo *>(property), args._instance, params.get());
                 if (element != nullptr)
                 {
-                    current_content->AddChild(element);
+                    auto *original_row = element->As<UI::HorizontalBox>();
+                    auto *original_label = original_row != nullptr && !original_row->GetChildren().empty() ?
+                        original_row->ChildAt(0)->As<UI::Text>() : nullptr;
+                    if (original_label != nullptr)
+                    {
+                        // Keep the original row and child indices alive for CompositeBuilder's property observers.
+                        original_label->SetText({}, false);
+                        const bool switch_row = original_row->GetChildren().size() == 2u && original_row->ChildAt(1)->As<UI::CheckBox>() != nullptr;
+                        original_label->GetSlotAs<UI::LinearSlot>().Margin(UI::Padding{})
+                            .SizePolicy(switch_row ? UI::ESizePolicy::kFill : UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto).Size({0.0f, 0.0f});
+                        const bool range_row = std::any_of(original_row->GetChildren().begin(), original_row->GetChildren().end(),
+                            [](const auto &child) { return dynamic_cast<UI::Slider *>(child.get()) != nullptr; });
+                        for (u32 index = 1u; index < original_row->GetChildren().size(); ++index)
+                        {
+                            auto *child = original_row->ChildAt(index);
+                            child->GetSlotAs<UI::LinearSlot>().Margin(kPropInnerMargin);
+                            if (auto *text = child->As<UI::Text>())
+                                text->_horizontal_align = UI::EAlignment::kRight;
+                            if (range_row && child->As<UI::InputBlock>() != nullptr)
+                                child->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kAuto).Size({kPropNumberWidth, 0.0f});
+                        }
+                        UI::HorizontalBox *value_box = nullptr;
+                        AddPropertyRow(current_content, display_name, &value_box);
+                        value_box->AddChild(element);
+                    }
+                    else
+                        current_content->AddChild(element);
                     if (params != nullptr)
                         _params.push_back(std::move(params));
                 }

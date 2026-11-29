@@ -1,78 +1,393 @@
 {
-    "_header": {
-        "_format_version": 1,
-        "_guid": "3aed236c-a3f1-4dd7-b953-88d5de36ea38",
-        "_asset_type": "Ailu::InputActionAsset",
-        "_asset_name": "M6InputActions",
-        "_dependencies": []
-    },
-    "_action_maps": [{
-            "_name": "M6Gameplay",
-            "_id": 0,
-            "_actions": [{
-                    "_name": "MoveX",
-                    "_id": 1,
-                    "_action_type": 1,
-                    "_value_type": 1,
-                    "_merge_strategy": 0,
-                    "_bindings": [],
-                    "_composite_type": "Axis1D",
-                    "_composite_params": [0.0, 0.0, 0.0, 0.0],
-                    "_composite_bindings": [{
-                            "_name": "",
-                            "_control_path": "<Keyboard>/d",
-                            "_groups": "",
-                            "_processors": [],
-                            "_interactions": [],
-                            "_is_composite": false,
-                            "_is_part_of_composite": false,
-                            "_composite_part_name": ""
-                        }, {
-                            "_name": "",
-                            "_control_path": "<Keyboard>/a",
-                            "_groups": "",
-                            "_processors": [],
-                            "_interactions": [],
-                            "_is_composite": false,
-                            "_is_part_of_composite": false,
-                            "_composite_part_name": ""
-                        }]
-                }, {
-                    "_name": "Fire",
-                    "_id": 2,
-                    "_action_type": 0,
-                    "_value_type": 0,
-                    "_merge_strategy": 0,
-                    "_bindings": [{
-                            "_name": "Binding",
-                            "_control_path": "<Keyboard>/space",
-                            "_groups": "",
-                            "_processors": [],
-                            "_interactions": [],
-                            "_is_composite": false,
-                            "_is_part_of_composite": false,
-                            "_composite_part_name": ""
-                        }, {
-                            "_name": "Binding",
-                            "_control_path": "<Mouse>/left_button",
-                            "_groups": "",
-                            "_processors": [],
-                            "_interactions": [],
-                            "_is_composite": false,
-                            "_is_part_of_composite": false,
-                            "_composite_part_name": ""
-                        }],
-                    "_composite_type": "",
-                    "_composite_params": [0.0, 0.0, 0.0, 0.0],
-                    "_composite_bindings": []
-                }]
-        }],
-    "_contexts": [{
-            "_name": "Gameplay",
-            "_priority": 0,
-            "_consume_input": false,
-            "_block_lower_contexts": false,
-            "_active": false,
-            "_action_map_names": ["M6Gameplay"]
-        }]
+  "_header": {
+    "_format_version": 1,
+    "_guid": "3aed236c-a3f1-4dd7-b953-88d5de36ea38",
+    "_asset_type": "Ailu::InputActionAsset",
+    "_asset_name": "M6InputActions",
+    "_dependencies": []
+  },
+  "_action_maps": [
+    {
+      "_name": "M6Gameplay",
+      "_id": 0,
+      "_actions": [
+        {
+          "_name": "MoveX",
+          "_id": 1,
+          "_action_type": 1,
+          "_value_type": 1,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Gamepad>/left_stick_x",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "Axis1D",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": [
+            {
+              "_name": "",
+              "_control_path": "<Keyboard>/d",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            },
+            {
+              "_name": "",
+              "_control_path": "<Keyboard>/a",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ]
+        },
+        {
+          "_name": "Fire",
+          "_id": 2,
+          "_action_type": 0,
+          "_value_type": 0,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/space",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            },
+            {
+              "_name": "Binding",
+              "_control_path": "<Mouse>/left_button",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": []
+        },
+        {
+          "_name": "MoveY",
+          "_id": 3,
+          "_action_type": 1,
+          "_value_type": 1,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Gamepad>/left_stick_y",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "Axis1D",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/w",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            },
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/s",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ]
+        },
+        {
+          "_name": "AimX",
+          "_id": 4,
+          "_action_type": 1,
+          "_value_type": 1,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Gamepad>/right_stick_x",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "Axis1D",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/right",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            },
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/left",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ]
+        },
+        {
+          "_name": "AimY",
+          "_id": 5,
+          "_action_type": 1,
+          "_value_type": 1,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Gamepad>/right_stick_y",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "Axis1D",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/up",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            },
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/down",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ]
+        },
+        {
+          "_name": "Bomb",
+          "_id": 6,
+          "_action_type": 0,
+          "_value_type": 0,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/x",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": []
+        },
+        {
+          "_name": "Focus",
+          "_id": 7,
+          "_action_type": 0,
+          "_value_type": 0,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/left_shift",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": []
+        },
+        {
+          "_name": "Restart",
+          "_id": 8,
+          "_action_type": 0,
+          "_value_type": 0,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Keyboard>/r",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": []
+        },
+        {
+          "_name": "MousePosition",
+          "_id": 9,
+          "_action_type": 1,
+          "_value_type": 2,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Mouse>/position",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": []
+        },
+        {
+          "_name": "MouseAim",
+          "_id": 10,
+          "_action_type": 0,
+          "_value_type": 0,
+          "_merge_strategy": 0,
+          "_bindings": [
+            {
+              "_name": "Binding",
+              "_control_path": "<Mouse>/left_button",
+              "_groups": "",
+              "_processors": [],
+              "_interactions": [],
+              "_is_composite": false,
+              "_is_part_of_composite": false,
+              "_composite_part_name": ""
+            }
+          ],
+          "_composite_type": "",
+          "_composite_params": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_composite_bindings": []
+        }
+      ]
+    }
+  ],
+  "_contexts": [
+    {
+      "_name": "Gameplay",
+      "_priority": 0,
+      "_consume_input": false,
+      "_block_lower_contexts": false,
+      "_active": false,
+      "_action_map_names": [
+        "M6Gameplay"
+      ]
+    }
+  ]
 }

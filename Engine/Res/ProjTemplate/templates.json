@@ -12,7 +12,7 @@
         {
             "id": "space-shooter",
             "name": "Space Shooter",
-            "description": "Complete Space Shooter sample, ready to open and play.",
+            "description": "Ion Drift — break a three-wave fleet and fight its dreadnought with pulse fire and nova charges.",
             "content_directory": "space-shooter",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"
@@ -20,7 +20,7 @@
         {
             "id": "top-down-shooter",
             "name": "Top Down Shooter",
-            "description": "Complete Top Down Shooter sample, ready to open and play.",
+            "description": "Reactor Lockdown — move and aim independently, use cover and clear the reactor floor.",
             "content_directory": "top-down-shooter",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"
@@ -28,7 +28,7 @@
         {
             "id": "platformer",
             "name": "Platformer",
-            "description": "Complete Platformer sample, ready to open and play.",
+            "description": "Lanternfall — double-jump between sky gardens, bank your light shards and rekindle the beacon.",
             "content_directory": "platformer",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"
@@ -36,7 +36,7 @@
         {
             "id": "first-person",
             "name": "First Person",
-            "description": "Complete First Person sample, ready to open and play.",
+            "description": "Reactor 07 — arm the control console and defend the arena with two energy weapons.",
             "content_directory": "first-person",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"
@@ -44,7 +44,7 @@
         {
             "id": "rendering-showcase",
             "name": "Rendering Showcase",
-            "description": "Complete Rendering Showcase sample, ready to open and play.",
+            "description": "Aurel Material Pavilion — visit six viewpoints and compare roughness, metalness and lighting.",
             "content_directory": "rendering-showcase",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"
@@ -52,7 +52,7 @@
         {
             "id": "rpg",
             "name": "RPG",
-            "description": "Complete RPG sample, ready to open and play.",
+            "description": "Willowmere — explore a riverside village, meet its keepers and return a lost sun relic.",
             "content_directory": "rpg",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"
@@ -60,7 +60,7 @@
         {
             "id": "ui-showcase",
             "name": "UI Showcase",
-            "description": "Complete UI Showcase sample, ready to open and play.",
+            "description": "Periapsis — operate a flight desk and build a three-moon survey atlas using Galileo imagery.",
             "content_directory": "ui-showcase",
             "project_descriptor": "Sample.ailuproject",
             "startup_scene": "project://Scenes/Main.almap"

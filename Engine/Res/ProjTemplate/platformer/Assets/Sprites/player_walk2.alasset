@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "a4797b70-a13b-52d9-9473-d40f7b274458",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "player_walk2",
+    "_dependencies": [
+      {
+        "_guid": "8f4877e1-f190-593e-be47-f4eb41964748",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "8f4877e1-f190-593e-be47-f4eb41964748",
+  "_uv_rect": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1.1,
+    1.1
+  ],
+  "_border": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

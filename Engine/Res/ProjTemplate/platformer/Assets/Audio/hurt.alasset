@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "661cb2f1-78ba-565f-aba6-a1b012b41bb6",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "hurt",
+    "_dependencies": []
+  },
+  "_source_file": "hurt.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

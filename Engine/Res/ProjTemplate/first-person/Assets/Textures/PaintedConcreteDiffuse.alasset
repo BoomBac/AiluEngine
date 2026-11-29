@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "541e49c8-4708-51c8-a32e-494b70f58607",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "PaintedConcreteDiffuse",
+    "_dependencies": []
+  },
+  "_file": "PaintedConcreteDiffuse.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": true,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

@@ -47,6 +47,7 @@ class MouseRun:
         self.native.Foreground(resize=False)
         self.taken_over = False
         self.receiver = None
+        self._sample_cache = {}
         self.held_keys = set()
         self.held_buttons = set()
         self.checks = report['checks'] = {}
@@ -108,15 +109,17 @@ class MouseRun:
         return dict(showing=bool(info.flags & 1), screen=[info.pt.x, info.pt.y], clip=self.Clip())
 
     def EventSamples(self, event_type):
-        samples = []
-        for event in self.run.Events():
+        events = self.run.Events()
+        previous, samples = self._sample_cache.get(event_type, (0, []))
+        for event in events[previous:]:
             if event.get('type') != event_type:
                 continue
             fields = dict(part.split('=', 1) for part in event['payload'].split() if '=' in part)
             sample = {key: (value == 'true' if key in ('active', 'requested', 'ok') else value if key in ('state', 'from') else float(value))
                       for key, value in fields.items()}
             samples.append(sample)
-        return samples
+        self._sample_cache[event_type] = (len(events), samples)
+        return samples.copy()
 
     def Samples(self):
         return self.EventSamples('room_qa')

@@ -1,152 +1,264 @@
--- M6 fixture: deterministic 2D space shooter controller.
--- The player moves on MoveX, fires with Fire, and owns the projectiles and HUD.
+-- ION DRIFT: normal Scene / Sprite / Physics2D / Lua / GameUI sample.
 local script = {}
-
-local k_move_speed = 6.0
-local k_projectile_speed = 16.0
-local k_move_action = "MoveX"
-local k_fire_action = "Fire"
-local k_enemy_names = { "Enemy A", "Enemy B" }
-local k_bar_per_kill = 2.7
-local k_min_bar_scale = 0.01
-
-local function clamp(value, low, high)
-    if value < low then return low end
-    if value > high then return high end
-    return value
+local enemy_a = Sprite("project://Sprites/M6EnemyA.alasset")
+local enemy_b = Sprite("project://Sprites/M6EnemyB.alasset")
+local boss_sprite = Sprite("project://Sprites/M6Boss.alasset")
+local bullet_sprite = Sprite("project://Sprites/M6Projectile.alasset")
+local hostile_sprite = Sprite("project://Sprites/M6Hostile.alasset")
+local explosion_sprite = Sprite("project://Sprites/M6Explosion.alasset")
+local ring_sprite = Sprite("project://Sprites/M6Ring.alasset")
+local star_sprite = Sprite("project://Sprites/M6Star.alasset")
+local pulse_audio = AudioClip("project://Audio/Pulse.alasset")
+local impact_audio = AudioClip("project://Audio/Impact.alasset")
+local bomb_audio = AudioClip("project://Audio/Bomb.alasset")
+local wave_audio = AudioClip("project://Audio/Wave.alasset")
+local function Clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
+local function Position(e) return e:get_transform():get_local_position() end
+local function Sound(clip) audio.play_one_shot(clip, Vec3(0, 0, 0)) end
+local function Rotate(e, angle) e:get_transform():set_local_rotation(Quaternion(0, 0, math.sin(angle * .5), math.cos(angle * .5))) end
+local function SpriteEntity(self, name, sprite, x, y, size, order)
+    local e = self.scene:create_entity(name)
+    e:get_transform():set_local_position(Vec3(x, y, 0))
+    e:get_transform():set_local_scale(Vec3(size, size, 1))
+    ScriptComponent.add(e, "Ailu.ECS.SpriteRendererComponent")
+    e:get_sprite():set_sprite(sprite)
+    e:get_sprite():set_order(order or 10)
+    return e
 end
-
-local function update_score_bar(scene, score)
-    local fill = scene:find_entity_by_name("ScoreBarFill")
-    if not fill:is_valid() then return end
-    local transform = fill:get_transform()
-    transform:set_local_scale(Vec3(math.max(k_min_bar_scale, score * k_bar_per_kill), 0.6, 1.0))
+local function Body(e, vx, vy, radius)
+    ScriptComponent.add(e, "Ailu.ECS.RigidBody2DComponent")
+    ScriptComponent.set_entity_float(e, "Ailu.ECS.RigidBody2DComponent", "_gravity_scale", 0)
+    e:get_rigid_body2d():set_fixed_rotation(true)
+    e:get_rigid_body2d():set_velocity(Vec2(vx, vy))
+    ScriptComponent.add(e, "Ailu.ECS.Collider2DComponent")
+    ScriptComponent.add_entity_box_shape(e, "Ailu.ECS.Collider2DComponent", Vec2(radius * 2, radius * 2), true)
 end
-
-local function spawn_projectile(player)
-    local origin = player.entity:get_transform():get_local_position()
-    local projectile = player.scene:create_entity("Projectile")
-    if not projectile:is_valid() then return nil end
-
-    local transform = projectile:get_transform()
-    transform:set_local_position(Vec3(origin.x, origin.y + 1.2, 0.0))
-    transform:set_local_scale(Vec3(1.0, 1.0, 1.0))
-
-    ScriptComponent.add(projectile, "Ailu.ECS.SpriteRendererComponent")
-    local sprite = projectile:get_sprite()
-    if sprite == nil then return nil end
-    sprite:set_sprite(player.projectile_sprite)
-    sprite:set_color(Color(0.75, 1.0, 1.0, 1.0))
-    sprite:set_order(20)
-
-    ScriptComponent.add(projectile, "Ailu.ECS.RigidBody2DComponent")
-    ScriptComponent.set_entity_float(projectile, "Ailu.ECS.RigidBody2DComponent", "_gravity_scale", 0.0)
-    local body = projectile:get_rigid_body2d()
-    if body == nil then return nil end
-    body:set_fixed_rotation(true)
-    body:set_velocity(Vec2(0.0, k_projectile_speed))
-
-    ScriptComponent.add(projectile, "Ailu.ECS.Collider2DComponent")
-    ScriptComponent.add_entity_box_shape(projectile, "Ailu.ECS.Collider2DComponent",
-        Vec2(0.18, 0.5), false)
-
-    gameplay.emit_event("shot", "1")
-    return projectile
+local function Effect(self, x, y, size, ring)
+    local e = SpriteEntity(self, "ImpactFX", ring and ring_sprite or explosion_sprite, x, y, size, 40)
+    table.insert(self._fx, {entity = e, age = 0, size = size})
 end
-
+local function Hud(self)
+    self._text:set_text(string.format("%06d", self._score))
+    self._health_text:set_text(string.format("%02d / 05", self._health))
+    self._health_bar:set_value(self._health / 5)
+    self._resource_text:set_text(string.format("%02d", self._bombs))
+    self._chain_text:set_text("CHAIN  x" .. tostring(self._multiplier))
+    self._wave_text:set_text(string.format("%s  %02d / 03", (self._wave == 3 and "DREADNOUGHT" or "FORMATION"), self._wave))
+    self._target_text:set_text("HOSTILES  " .. tostring(#self._enemies))
+    self._boss_bar:set_visible(self._wave == 3 and not self._finished)
+    self._boss_bar:set_value(self._boss_health / 48)
+end
+local function Hurt(self)
+    if self._invulnerable > 0 or self._finished then return end
+    self._health, self._invulnerable, self._multiplier, self._chain = self._health - 1, 1.25, 1, 0
+    local p = Position(self._player); Effect(self, p.x, p.y, 1.1, true); Sound(impact_audio)
+    gameplay.emit_event("hurt", tostring(self._health))
+    if self._health <= 0 then
+        self._finished = true; self._center:set_text("SIGNAL LOST\nR / RETRY SECTOR")
+        Effect(self, p.x, p.y, 1.8, false); self._player:get_sprite():set_visible(false)
+        gameplay.emit_event("died", "enemy_projectile"); gameplay.emit_event("game_over", tostring(self._score))
+    end
+    Hud(self)
+end
+local function Kill(self, enemy)
+    if not enemy.entity:is_valid() or enemy.dead then return end
+    enemy.dead = true
+    local p = Position(enemy.entity)
+    Effect(self, p.x, p.y, enemy.boss and 3 or .9, false); Effect(self, p.x, p.y, enemy.boss and 2.5 or .7, true)
+    enemy.entity:destroy()
+    self._kills, self._chain = self._kills + 1, self._chain + 1
+    self._multiplier, self._chain_time = math.min(8, 1 + math.floor(self._chain / 3)), 4
+    self._score = self._score + (enemy.boss and 2000 or enemy.kind == 2 and 180 or 100) * self._multiplier
+    if self._kills % 10 == 0 then self._bombs = math.min(4, self._bombs + 1); gameplay.emit_event("nova_recharged", tostring(self._bombs)) end
+    Sound(impact_audio); gameplay.emit_event("enemy_destroyed", enemy.name); gameplay.emit_event("score", tostring(self._kills))
+    if enemy.boss then self._boss_health = 0; gameplay.emit_event("boss_destroyed", tostring(self._score)) end
+end
+local function Enemy(self, index, wave)
+    local boss, kind = wave == 3, index % 3 == 0 and 2 or 1
+    local slot = Position(self.scene:find_entity_by_name(boss and "Dreadnought Route" or "Formation Slot " .. index))
+    local x, y = slot.x, slot.y
+    local name = index == 1 and "Enemy A" or index == 2 and "Enemy B" or "Raider " .. wave .. ":" .. index
+    if boss then name = "Dreadnought" end
+    local e = SpriteEntity(self, name, boss and boss_sprite or kind == 2 and enemy_b or enemy_a, x, y, 1, 12)
+    Body(e, 0, 0, boss and 1.9 or .45)
+    local hp = boss and 48 or 2
+    table.insert(self._enemies, {entity = e, name = name, kind = kind, health = hp, boss = boss, phase = index * 1.3,
+        anchor_x = x, anchor_y = y, fire = .8 + index * .22, dead = false})
+    Effect(self, x, y, .8, true)
+end
+local function Wave(self)
+    self._wave, self._wave_time, self._intermission = self._wave + 1, 0, 0
+    if self._wave > 3 then
+        self._wave, self._finished = 3, true
+        self._center:set_text("SECTOR CLEARED\nR / FLY AGAIN")
+        Sound(wave_audio); gameplay.emit_event("victory", tostring(self._score)); gameplay.emit_event("game_over", tostring(self._score)); return
+    end
+    local count = self._wave == 3 and 1 or 5 + self._wave * 2
+    for index = 1, count do Enemy(self, index, self._wave) end
+    self._sector_text:set_text(self._wave == 3 and "WARNING / DREADNOUGHT APPROACHING" or "FORMATION " .. self._wave .. " / INCOMING")
+    self._banner = .85; Sound(wave_audio); gameplay.emit_event("wave_started", tostring(self._wave))
+    if self._wave == 3 then gameplay.emit_event("boss_started", "dreadnought") end
+    Hud(self)
+end
+local function Shot(self, x, y, dx, dy, hostile)
+    local e = SpriteEntity(self, hostile and "EnemyProjectile" or "Projectile", hostile and hostile_sprite or bullet_sprite, x, y, 1, 25)
+    Rotate(e, math.atan(dy, dx) - math.pi * .5)
+    local speed = hostile and 3.5 or 19
+    Body(e, dx * speed, dy * speed, .12)
+    table.insert(self._projectiles, {entity = e, hostile = hostile, last_x = x, last_y = y, vx = dx * speed, vy = dy * speed, life = 0})
+end
+local function DistanceToSegment(x, y, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local t = Clamp(((x - ax) * dx + (y - ay) * dy) / math.max(.00001, dx * dx + dy * dy), 0, 1)
+    return math.sqrt((x - ax - t * dx)^2 + (y - ay - t * dy)^2)
+end
+local function Reset(self, report)
+    for _, list in ipairs({self._enemies or {}, self._projectiles or {}, self._fx or {}}) do
+        for _, item in ipairs(list) do if item.entity:is_valid() then item.entity:destroy() end end
+    end
+    self._enemies, self._projectiles, self._fx = {}, {}, {}
+    self._health, self._bombs, self._score, self._kills = 5, 3, 0, 0
+    self._multiplier, self._chain, self._chain_time = 1, 0, 0
+    self._wave, self._wave_time, self._intermission, self._boss_health = 0, 0, 0, 48
+    self._finished, self._invulnerable, self._fire, self._banner = false, 1.5, 0, 0
+    self._aim_x, self._aim_y = 0, 1
+    self._center:set_text("")
+    self._player:get_transform():set_local_position(Vec3(0, -4.6, 0))
+    self._player:get_rigid_body2d():set_velocity(Vec2(0, 0)); self._player:get_sprite():set_visible(true); Rotate(self._player, 0)
+    Wave(self)
+    if report then gameplay.emit_event("restart", "health=5,score=0") end
+end
 function script:on_create()
     if not input:has_action("MoveX") then
-        input:load_action_asset("project://Input/M6InputActions.alasset")
-        input:push_context("Gameplay")
+        input:load_action_asset("project://Input/M6InputActions.alasset"); input:push_context("Gameplay")
     end
-
-    self.projectiles = {}
-    self.dead = {}
-    self.score = 0
-
-    local projectile_template = self.scene:find_entity_by_name("ProjectileTemplate")
-    if projectile_template:is_valid() then
-        local template_sprite = projectile_template:get_sprite()
-        if template_sprite ~= nil then
-            self.projectile_sprite = template_sprite:get_sprite()
+    self._player = self.scene:find_entity_by_name("Player")
+    self._hud = ui.get_scene_hud(); self._hud:set_blocking(false)
+    ui.set_reference_resolution(1280, 720); ui.set_scale_mode("scale_with_screen_size", .5)
+    self._text, self._wave_text, self._center = self._hud:find_text("StatusText"), self._hud:find_text("WaveText"), self._hud:find_text("CenterText")
+    self._health_text, self._resource_text = self._hud:find_text("HealthText"), self._hud:find_text("ResourceText")
+    self._chain_text, self._target_text = self._hud:find_text("ChainText"), self._hud:find_text("TargetText")
+    self._health_bar = self._hud:find_progress_bar("HealthBar")
+    self._sector_text = self._hud:find_text("SectorLabel")
+    self._boss_bar = self._hud:find_progress_bar("BossBar")
+    self._stars = {}
+    do
+        for index = 1, 48 do
+            local x, y = ((index * 7.91) % 23) - 11.5, ((index * 2.13) % 13) - 6.5
+            local e = SpriteEntity(self, "Foreground starlight", star_sprite, x, y, .45 + (index % 3) * .35, -2)
+            table.insert(self._stars, {entity = e, speed = .35 + (index % 3) * .5})
         end
     end
-    if self.projectile_sprite == nil or not self.projectile_sprite:is_valid() then
-        self.projectile_sprite = self.entity:get_sprite():get_sprite()
-    end
-
-    update_score_bar(self.scene, self.score)
-
-    for _, enemy_name in ipairs(k_enemy_names) do
-        local enemy = self.scene:find_entity_by_name(enemy_name)
-        if enemy:is_valid() then
-            local sprite = enemy:get_sprite()
-            if sprite ~= nil then
-                sprite:set_color(Color(1.0, 0.35, 0.35, 1.0))
-            end
-            local collider = enemy:get_collider2d()
-            if collider ~= nil then
-                collider:on_collision_enter(CollisionChannel2D.WorldDynamic,
-                    function(projectile, contact)
-                        self:on_enemy_hit(enemy_name, projectile)
-                    end)
-            end
-        end
-    end
+    Reset(self, false); gameplay.emit_event("hud_ready", self._text:get_text())
 end
-
-function script:on_enemy_hit(enemy_name, projectile)
-    if self.dead[enemy_name] then return end
-    self.dead[enemy_name] = true
-
-    if projectile:is_valid() then
-        projectile:destroy()
-    end
-    local enemy = self.scene:find_entity_by_name(enemy_name)
-    if enemy:is_valid() then
-        local sprite = enemy:get_sprite()
-        if sprite ~= nil then sprite:set_visible(false) end
-    end
-
-    self.score = self.score + 1
-    update_score_bar(self.scene, self.score)
-    gameplay.emit_event("enemy_destroyed", enemy_name)
-    gameplay.emit_event("score", tostring(self.score))
-    if self.score >= #k_enemy_names then
-        gameplay.emit_event("game_over", tostring(self.score))
-    end
-end
-
 function script:on_update(delta_time)
-    local axis = input:get_float(k_move_action)
-    local transform = self.entity:get_transform()
-    local position = transform:get_local_position()
-    position.x = clamp(position.x + axis * k_move_speed * delta_time, -12.0, 12.0)
-    transform:set_local_position(position)
-
-    if input:is_pressed(k_fire_action) then
-        local projectile = spawn_projectile(self)
-        if projectile ~= nil then
-            table.insert(self.projectiles, projectile)
-        end
+    local dt = math.min(delta_time, .1)
+    if input:is_pressed("Restart") then Reset(self, true); return end
+    for _, star in ipairs(self._stars) do
+        local p = Position(star.entity); p.y = p.y - star.speed * dt
+        if p.y < -7 then p.y = 7 end
+        star.entity:get_transform():set_local_position(p)
     end
-
-    for index = #self.projectiles, 1, -1 do
-        local projectile = self.projectiles[index]
-        if not projectile:is_valid() then
-            table.remove(self.projectiles, index)
+    for index = #self._fx, 1, -1 do
+        local f = self._fx[index]; f.age = f.age + dt
+        if f.age > .55 then f.entity:destroy(); table.remove(self._fx, index)
         else
-            local body = projectile:get_rigid_body2d()
-            if body ~= nil then
-                body:set_gravity_scale(0.0)
-                body:set_velocity(Vec2(0.0, k_projectile_speed))
-            end
-            if projectile:get_transform():get_local_position().y > 9.0 then
-                projectile:destroy()
-                table.remove(self.projectiles, index)
-            end
+            local size = f.size * (.45 + f.age * 2.5)
+            f.entity:get_transform():set_local_scale(Vec3(size, size, 1)); f.entity:get_sprite():set_color(Color(1, 1, 1, 1 - f.age / .55))
         end
     end
+    if self._finished then
+        self._player:get_rigid_body2d():set_velocity(Vec2(0, 0))
+        for _, enemy in ipairs(self._enemies) do
+            if enemy.entity:is_valid() then enemy.entity:get_rigid_body2d():set_velocity(Vec2(0, 0)) end
+        end
+        for _, bullet in ipairs(self._projectiles) do if bullet.entity:is_valid() then bullet.entity:destroy() end end
+        self._projectiles = {}
+        return
+    end
+    self._wave_time, self._invulnerable = self._wave_time + dt, math.max(0, self._invulnerable - dt)
+    self._player:get_sprite():set_color(Color(1, 1, 1, self._invulnerable > 0 and (.45 + .55 * math.abs(math.sin(self._invulnerable * 18))) or 1))
+    self._chain_time = self._chain_time - dt
+    if self._chain_time < 0 then self._chain, self._multiplier = 0, 1 end
+    self._banner = math.max(0, self._banner - dt)
+    if self._banner == 0 then self._sector_text:set_text("DEEP SPACE / SECTOR 07") end
+    local p = Position(self._player)
+    local mx, my = input:get_float("MoveX"), input:get_float("MoveY")
+    local length, speed = math.max(1, math.sqrt(mx * mx + my * my)), input:is_down("Focus") and 3 or 6.5
+    self._player:get_rigid_body2d():set_velocity(Vec2(mx / length * speed, my / length * speed))
+    p.x, p.y = Clamp(p.x, -10.6, 10.6), Clamp(p.y, -5.5, 2)
+    self._player:get_transform():set_local_position(p)
+    self._fire = self._fire - dt
+    if input:is_down("Fire") and self._fire <= 0 then
+        self._fire = .16
+        local dx, dy = 0, 1
+        Shot(self, p.x + dx * .75, p.y + dy * .75, dx, dy, false)
+        if self._wave >= 2 then Shot(self, p.x - .25, p.y + .65, -.075, 1, false); Shot(self, p.x + .25, p.y + .65, .075, 1, false) end
+        Sound(pulse_audio); gameplay.emit_event("shot", "1")
+    end
+    if input:is_pressed("Bomb") and self._bombs > 0 then
+        self._bombs, self._invulnerable = self._bombs - 1, 1
+        Effect(self, p.x, p.y, 4, true); Sound(bomb_audio)
+        for _, b in ipairs(self._projectiles) do if b.hostile and b.entity:is_valid() then b.entity:destroy() end end
+        for _, enemy in ipairs(self._enemies) do
+            if not enemy.dead then enemy.health = enemy.health - (enemy.boss and 8 or 2); if enemy.health <= 0 then Kill(self, enemy) end end
+        end
+        gameplay.emit_event("bomb", tostring(self._bombs))
+    end
+    for index = #self._enemies, 1, -1 do
+        local enemy = self._enemies[index]
+        if enemy.dead or not enemy.entity:is_valid() then table.remove(self._enemies, index)
+        else
+            local ep = Position(enemy.entity)
+            local vx, vy
+            local route = self.scene:find_entity_by_name("Dreadnought Route"):get_transform()
+            local tx = enemy.boss and enemy.anchor_x + math.sin(self._wave_time * .65) * route:get_local_scale().x or
+                enemy.anchor_x + math.sin(self._wave_time * 1.2 + enemy.phase) * 1.4
+            local ty = enemy.boss and enemy.anchor_y or enemy.anchor_y + math.sin(self._wave_time + enemy.phase) * .6
+            vx, vy = (tx - ep.x) * 2, (ty - ep.y) * 2
+            enemy.entity:get_rigid_body2d():set_velocity(Vec2(vx, vy))
+            enemy.fire = enemy.fire - dt
+            if enemy.fire < 0 then
+                enemy.fire = enemy.boss and .65 or 2.6 - self._wave * .25
+                local dx, dy = p.x - ep.x, p.y - ep.y
+                local angle, count = math.atan(dy, dx), enemy.boss and 7 or (enemy.kind == 2 and 3 or 1)
+                for n = 1, count do local a = angle + (n - (count + 1) * .5) * .2; Shot(self, ep.x, ep.y - .4, math.cos(a), math.sin(a), true) end
+                if enemy.boss then gameplay.emit_event("boss_volley", tostring(count)) end
+            end
+            if math.abs(ep.x - p.x) < (enemy.boss and 2 or .65) and math.abs(ep.y - p.y) < .65 then Hurt(self) end
+            if enemy.boss then self._boss_health = enemy.health end
+        end
+    end
+    for index = #self._projectiles, 1, -1 do
+        local b = self._projectiles[index]
+        if not b.entity:is_valid() then table.remove(self._projectiles, index)
+        else
+            -- Collider creation can rebuild a native body after the spawn callback; keep the intended velocity authoritative.
+            b.entity:get_rigid_body2d():set_velocity(Vec2(b.vx, b.vy))
+            local bp = Position(b.entity); b.life = b.life + dt
+            local remove = math.abs(bp.x) > 12 or math.abs(bp.y) > 7 or b.life > 7
+            if not remove and b.hostile then
+                if DistanceToSegment(p.x, p.y, b.last_x, b.last_y, bp.x, bp.y) < .38 then Hurt(self); remove = true end
+            elseif not remove then
+                for _, enemy in ipairs(self._enemies) do
+                    if not enemy.dead then
+                        local ep = Position(enemy.entity)
+                        if DistanceToSegment(ep.x, ep.y, b.last_x, b.last_y, bp.x, bp.y) < (enemy.boss and 1.9 or .65) then
+                            enemy.health = enemy.health - 1; Effect(self, bp.x, bp.y, .35, false); remove = true
+                            if enemy.health <= 0 then Kill(self, enemy) end
+                            break
+                        end
+                    end
+                end
+            end
+            b.last_x, b.last_y = bp.x, bp.y
+            if remove then b.entity:destroy(); table.remove(self._projectiles, index) end
+        end
+    end
+    if #self._enemies == 0 then
+        self._intermission = self._intermission + dt
+        if self._intermission > 1.8 then self._health = math.min(5, self._health + 1); gameplay.emit_event("wave_cleared", tostring(self._wave)); Wave(self) end
+    end
+    Hud(self)
 end
-
 return script

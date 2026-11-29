@@ -1,44 +1,169 @@
 {
-    "assets": [
-        {
-            "guid": "90fec5eb-727a-41d9-be3d-baa71fddb266",
-            "path": "project://Input/SampleInput.alasset",
-            "type": "Ailu::InputActionAsset"
-        },
-        {
-            "guid": "5b05fc9a-fe90-5573-99e7-16abdd3c21c0",
-            "path": "project://Materials/Blue.alasset",
-            "type": "Ailu::Render::Material"
-        },
-        {
-            "guid": "abf0bb5e-80b0-5e5a-b981-eda6c88ec04d",
-            "path": "project://Materials/ClayRed.alasset",
-            "type": "Ailu::Render::Material"
-        },
-        {
-            "guid": "a4f28419-6a1e-51d1-8ffa-a57b1e354c7d",
-            "path": "project://Materials/Gold.alasset",
-            "type": "Ailu::Render::Material"
-        },
-        {
-            "guid": "41ba49aa-420c-5bf2-adf4-a4dc25cb839a",
-            "path": "project://Materials/NeutralFloor.alasset",
-            "type": "Ailu::Render::Material"
-        },
-        {
-            "guid": "c2ed7f7f-75e1-5519-b54f-c8c4617b9cf2",
-            "path": "project://Scenes/Main.almap",
-            "type": "Ailu::SceneManagement::Scene"
-        },
-        {
-            "guid": "7c80aedd-9dbd-499a-9058-0e8b85c3691c",
-            "path": "project://Scripts/Controller.alasset",
-            "type": "Ailu::ScriptAsset"
-        },
-        {
-            "guid": "941f7c77-71f8-5e33-89aa-69c86e08a009",
-            "path": "project://UI/SampleHUD.alasset",
-            "type": "Ailu::WidgetAsset"
-        }
-    ]
+  "assets": [
+    {
+      "guid": "90fec5eb-727a-41d9-be3d-baa71fddb266",
+      "path": "project://Input/SampleInput.alasset",
+      "type": "Ailu::InputActionAsset"
+    },
+    {
+      "guid": "2d2c72c7-3d78-51c8-ab07-623ae33983f2",
+      "path": "project://Materials/ArchitecturalLight.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "acfa630c-9cdc-5277-abe6-38ca35095099",
+      "path": "project://Materials/Basalt.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "5b05fc9a-fe90-5573-99e7-16abdd3c21c0",
+      "path": "project://Materials/Blue.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "22ff67a5-7a75-51fb-a473-12bf81769bc5",
+      "path": "project://Materials/Brass.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "abf0bb5e-80b0-5e5a-b981-eda6c88ec04d",
+      "path": "project://Materials/ClayRed.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "a4f28419-6a1e-51d1-8ffa-a57b1e354c7d",
+      "path": "project://Materials/Gold.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "8104e3cc-0cfe-5d9c-a9b8-1093cd85f900",
+      "path": "project://Materials/Metalness0.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "1b029554-bdd1-5b7e-ae15-14f31a90afd5",
+      "path": "project://Materials/Metalness1.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "6147d422-4b7b-5160-acdc-bd79defaaf6f",
+      "path": "project://Materials/Metalness2.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "6209fc2b-90cd-5a92-a94c-ac8a6996b6bf",
+      "path": "project://Materials/Metalness3.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "dbf1a435-ae8a-5010-abb4-b7c7ae0d1fee",
+      "path": "project://Materials/Metalness4.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "41ba49aa-420c-5bf2-adf4-a4dc25cb839a",
+      "path": "project://Materials/NeutralFloor.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "139912f6-9748-552c-a2a7-7e97fb593d77",
+      "path": "project://Materials/PetrolEnamel.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "958fd773-5f3e-51ef-ae3f-b3f3a73440f0",
+      "path": "project://Materials/Porcelain.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "abe3e26c-c353-5bd8-a9b7-1aa191ad8a11",
+      "path": "project://Materials/Roughness0.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "f453b787-721c-5ab6-a09e-20ad9cc74191",
+      "path": "project://Materials/Roughness1.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "1a2811ae-6fe7-5f4c-a447-6bce5065bbe1",
+      "path": "project://Materials/Roughness2.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "a1e4d3cd-a028-5200-acc8-7965490022b7",
+      "path": "project://Materials/Roughness3.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "ba1ca284-3a39-5a10-a89c-ae2fb0a3a484",
+      "path": "project://Materials/Roughness4.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "8ad720d2-f716-5e01-a9c1-201076008e62",
+      "path": "project://Materials/Terracotta.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "d28afe72-8fa3-5965-ac4e-ec363fdf11d1",
+      "path": "project://Materials/Travertine.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "14090fd3-2306-5413-a3b3-9e11ed971475",
+      "path": "project://Materials/WarmLimestone.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "c9f8c33a-ceda-553f-a46b-8f3e596dd73f",
+      "path": "project://Meshes/GalleryFloor.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "0877ff82-d2fe-5f4b-a0ac-859d911ce4a3",
+      "path": "project://Meshes/TurnedVessel0.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "e4f57075-60c1-5837-a07c-93dec48073ef",
+      "path": "project://Meshes/TurnedVessel1.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "c2ed7f7f-75e1-5519-b54f-c8c4617b9cf2",
+      "path": "project://Scenes/Main.almap",
+      "type": "Ailu::SceneManagement::Scene"
+    },
+    {
+      "guid": "7c80aedd-9dbd-499a-9058-0e8b85c3691c",
+      "path": "project://Scripts/Controller.alasset",
+      "type": "Ailu::ScriptAsset"
+    },
+    {
+      "guid": "da9c0505-6ab0-5936-ac26-cccab2f8cc51",
+      "path": "project://Textures/StudioSmall08.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "13e22d29-c4d3-5849-a189-f1e7bebffa5a",
+      "path": "project://Textures/WornConcreteDiffuse.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "0713a5cb-2a52-5b79-a367-4a73bec85089",
+      "path": "project://Textures/WornConcreteNormal.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "676802d7-ed93-553b-afd0-f1f19ebd796c",
+      "path": "project://Textures/WornConcreteRoughness.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "941f7c77-71f8-5e33-89aa-69c86e08a009",
+      "path": "project://UI/SampleHUD.alasset",
+      "type": "Ailu::WidgetAsset"
+    }
+  ]
 }

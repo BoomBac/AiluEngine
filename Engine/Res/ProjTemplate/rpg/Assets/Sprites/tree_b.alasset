@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "tree_b",
+    "_dependencies": [
+      {
+        "_guid": "d1cde5e3-c4e9-5418-9f43-5bcba1c894ee",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "d1cde5e3-c4e9-5418-9f43-5bcba1c894ee",
+  "_uv_rect": [
+    0.0,
+    0.0,
+    1.0,
+    1.0
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1,
+    1
+  ],
+  "_border": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

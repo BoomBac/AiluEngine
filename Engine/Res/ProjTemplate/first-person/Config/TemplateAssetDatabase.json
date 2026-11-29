@@ -1,24 +1,169 @@
 {
-    "assets": [
-        {
-            "guid": "c5bd84de-474f-4ecb-824e-005233c1c515",
-            "path": "project://Input/SampleInput.alasset",
-            "type": "Ailu::InputActionAsset"
-        },
-        {
-            "guid": "1b5fd8d8-7b00-5c63-88fc-1e7a6bb63ce3",
-            "path": "project://Scenes/Main.almap",
-            "type": "Ailu::SceneManagement::Scene"
-        },
-        {
-            "guid": "33c65bb7-c652-4129-9ea7-34c1e5075658",
-            "path": "project://Scripts/Controller.alasset",
-            "type": "Ailu::ScriptAsset"
-        },
-        {
-            "guid": "30e80341-2cfc-5105-b4a4-e95bbdf8adf9",
-            "path": "project://UI/SampleHUD.alasset",
-            "type": "Ailu::WidgetAsset"
-        }
-    ]
+  "assets": [
+    {
+      "guid": "2b3c59f9-c712-593d-a7e8-0b0503c3cb71",
+      "path": "project://Audio/Damage.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "a97d17e9-9e74-56e4-a57f-a9cf7f406b53",
+      "path": "project://Audio/Hit.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "340314b2-f851-55d6-ad16-99181b21e402",
+      "path": "project://Audio/Pulse.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "b7d9954d-3179-5145-ae46-a4c5ddf4fe11",
+      "path": "project://Audio/Scatter.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "6e862c99-b85f-5d7c-a776-90b6c2c3999d",
+      "path": "project://Audio/Switch.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "d84cedc5-85a7-5b3b-a229-c32f6345ffa3",
+      "path": "project://Audio/Victory.alasset",
+      "type": "Ailu::AudioClip"
+    },
+    {
+      "guid": "c5bd84de-474f-4ecb-824e-005233c1c515",
+      "path": "project://Input/SampleInput.alasset",
+      "type": "Ailu::InputActionAsset"
+    },
+    {
+      "guid": "712f9624-6f54-5c13-a2f0-43b6091048b5",
+      "path": "project://Materials/Concrete.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "11eed470-d7ed-5b62-ad23-26a1c74d08da",
+      "path": "project://Materials/DroneCore.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "81adeba6-5677-5006-aa1b-131d249c418a",
+      "path": "project://Materials/DroneRed.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "cdaa9a37-a5d8-59c3-a3dd-6862a00a7e18",
+      "path": "project://Materials/Gunmetal.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "36d186e1-56cc-5bd1-a484-69197c50ef88",
+      "path": "project://Materials/Ivory.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "6189f6e6-5e46-54e1-a533-b30b81232e95",
+      "path": "project://Materials/KenneyBlaster.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "34fe2db4-f71f-5e16-a449-13ca2256f03f",
+      "path": "project://Materials/KenneyStation.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "808365e3-2a70-5578-a693-0d467fba13df",
+      "path": "project://Materials/ReactorCyan.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "f332e1eb-1ef3-5561-ac83-5e05695152e0",
+      "path": "project://Materials/SafetyOrange.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "91dd3c5b-ddd4-5c43-a8fe-f86a85825282",
+      "path": "project://Materials/StripLight.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "177340ee-0db4-5ed7-a0f4-981be13c82f5",
+      "path": "project://Materials/UpperRoute.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "41ab0c99-64ae-5bf1-abea-15db4613cc80",
+      "path": "project://Materials/WeaponAlloy.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "877f1c5a-16eb-500e-abe0-6b97ca60bcfd",
+      "path": "project://Meshes/ArenaSurface.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "c9918761-962f-51d8-ae57-181dba1daa84",
+      "path": "project://Meshes/KenneyCarbine.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "63a061ad-efc4-53ae-abc1-ef4c31e33bd9",
+      "path": "project://Meshes/KenneyContainer.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "f39cc9c4-6a05-567d-a4ee-36f493ff8db7",
+      "path": "project://Meshes/KenneyScatter.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "4b564ab7-fbe1-5cc8-adbf-75a3f49b3ce7",
+      "path": "project://Meshes/KenneySentry.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "19e4689f-e4a5-55cc-a9b7-c6b224da3b9f",
+      "path": "project://Meshes/KenneyTerminal.alasset",
+      "type": "Ailu::Render::Mesh"
+    },
+    {
+      "guid": "1b5fd8d8-7b00-5c63-88fc-1e7a6bb63ce3",
+      "path": "project://Scenes/Main.almap",
+      "type": "Ailu::SceneManagement::Scene"
+    },
+    {
+      "guid": "33c65bb7-c652-4129-9ea7-34c1e5075658",
+      "path": "project://Scripts/Controller.alasset",
+      "type": "Ailu::ScriptAsset"
+    },
+    {
+      "guid": "b959b09c-48c8-50b7-a112-f4194da89118",
+      "path": "project://Textures/KenneyBlasterPalette.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "64cf0248-3dff-5fb2-aab8-852c14f3a7c1",
+      "path": "project://Textures/KenneyStationPalette.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "541e49c8-4708-51c8-a32e-494b70f58607",
+      "path": "project://Textures/PaintedConcreteDiffuse.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "c44762e5-4d8c-58d2-ad88-6fab1041711d",
+      "path": "project://Textures/PaintedConcreteNormal.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "d56611ab-ea60-5012-a657-205783edcf21",
+      "path": "project://Textures/PaintedConcreteRoughness.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "30e80341-2cfc-5105-b4a4-e95bbdf8adf9",
+      "path": "project://UI/SampleHUD.alasset",
+      "type": "Ailu::WidgetAsset"
+    }
+  ]
 }

@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "5f53f398-2499-51fb-aadc-614a136ae609",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Star",
+    "_dependencies": [
+      {
+        "_guid": "e8d58e1f-bff7-5660-a1b5-750f3bfac036",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "e8d58e1f-bff7-5660-a1b5-750f3bfac036",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    0.14,
+    0.3
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

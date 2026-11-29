@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "af3c9ed8-f22f-5ce0-b706-4cbc521a135b",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "guardian",
+    "_dependencies": [
+      {
+        "_guid": "2ac2576e-1fc0-51de-a4ab-cfe2c09fd02e",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "2ac2576e-1fc0-51de-a4ab-cfe2c09fd02e",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    0.9,
+    1.2
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

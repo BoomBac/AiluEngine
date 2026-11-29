@@ -1,17 +1,35 @@
 {
-    "_header": {
-        "_format_version": 1,
-        "_guid": "2e899d54-df9a-4a01-97f7-152c3ad38bbe",
-        "_asset_type": "Ailu::Render::Sprite",
-        "_asset_name": "M6EnemyA",
-        "_dependencies": [{
-                "_guid": "a7dc84aa-3df5-4a48-875c-42ec44d44633",
-                "_type": "kSoft"
-            }]
-    },
-    "_texture": "a7dc84aa-3df5-4a48-875c-42ec44d44633",
-    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
-    "_pivot": [0.5, 0.5],
-    "_size": [2.6571428775787354, 2.4000000953674316],
-    "_border": [0.0, 0.0, 0.0, 0.0]
+  "_header": {
+    "_format_version": 1,
+    "_guid": "2e899d54-df9a-4a01-97f7-152c3ad38bbe",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6EnemyA",
+    "_dependencies": [
+      {
+        "_guid": "a7dc84aa-3df5-4a48-875c-42ec44d44633",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "a7dc84aa-3df5-4a48-875c-42ec44d44633",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1.6,
+    1.6
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
 }

@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "f6d16bad-886c-56ea-a61d-51524cd43901",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Explosion",
+    "_dependencies": [
+      {
+        "_guid": "a3f62bde-86de-573b-ad76-c727a4e2a7d3",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "a3f62bde-86de-573b-ad76-c727a4e2a7d3",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    2.4,
+    2.4
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

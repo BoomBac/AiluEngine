@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "1d5f2efc-12df-58e4-af02-94fc0eaa254c",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "checkpoint",
+    "_dependencies": []
+  },
+  "_source_file": "checkpoint.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

@@ -1,26 +1,51 @@
 {
-    "version": 1,
-    "profiles": {
-        "windows_development": {
-            "platform": "windows_x64",
-            "configuration": "development",
-            "scenes": [
-                "project://Scenes/Main.almap"
-            ],
-            "additionalAssets": [
-                "project://Input/SampleInput.alasset",
-                "project://Materials/Blue.alasset",
-                "project://Materials/ClayRed.alasset",
-                "project://Materials/Gold.alasset",
-                "project://Materials/NeutralFloor.alasset",
-                "project://Scripts/Controller.alasset",
-                "project://UI/SampleHUD.alasset",
-                "engine://Textures/terrain_color.alasset",
-                "engine://Textures/terrain_height.alasset"
-            ],
-            "dynamicReferencePolicy": "strict",
-            "shaderPolicy": "strict",
-            "packageFormat": "loose"
-        }
+  "version": 1,
+  "profiles": {
+    "windows_development": {
+      "platform": "windows_x64",
+      "configuration": "development",
+      "scenes": [
+        "project://Scenes/Main.almap"
+      ],
+      "additionalAssets": [
+        "engine://Textures/terrain_color.alasset",
+        "engine://Textures/terrain_height.alasset",
+        "project://Input/SampleInput.alasset",
+        "project://Materials/ArchitecturalLight.alasset",
+        "project://Materials/Basalt.alasset",
+        "project://Materials/Blue.alasset",
+        "project://Materials/Brass.alasset",
+        "project://Materials/ClayRed.alasset",
+        "project://Materials/Gold.alasset",
+        "project://Materials/Metalness0.alasset",
+        "project://Materials/Metalness1.alasset",
+        "project://Materials/Metalness2.alasset",
+        "project://Materials/Metalness3.alasset",
+        "project://Materials/Metalness4.alasset",
+        "project://Materials/NeutralFloor.alasset",
+        "project://Materials/PetrolEnamel.alasset",
+        "project://Materials/Porcelain.alasset",
+        "project://Materials/Roughness0.alasset",
+        "project://Materials/Roughness1.alasset",
+        "project://Materials/Roughness2.alasset",
+        "project://Materials/Roughness3.alasset",
+        "project://Materials/Roughness4.alasset",
+        "project://Materials/Terracotta.alasset",
+        "project://Materials/Travertine.alasset",
+        "project://Materials/WarmLimestone.alasset",
+        "project://Meshes/GalleryFloor.alasset",
+        "project://Meshes/TurnedVessel0.alasset",
+        "project://Meshes/TurnedVessel1.alasset",
+        "project://Scripts/Controller.alasset",
+        "project://Textures/StudioSmall08.alasset",
+        "project://Textures/WornConcreteDiffuse.alasset",
+        "project://Textures/WornConcreteNormal.alasset",
+        "project://Textures/WornConcreteRoughness.alasset",
+        "project://UI/SampleHUD.alasset"
+      ],
+      "dynamicReferencePolicy": "strict",
+      "shaderPolicy": "strict",
+      "packageFormat": "loose"
     }
+  }
 }

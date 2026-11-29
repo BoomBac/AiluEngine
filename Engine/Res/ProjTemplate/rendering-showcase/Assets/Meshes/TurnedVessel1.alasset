@@ -1,0 +1,18 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "e4f57075-60c1-5837-a07c-93dec48073ef",
+    "_asset_type": "Ailu::Render::Mesh",
+    "_asset_name": "TurnedVessel1",
+    "_dependencies": []
+  },
+  "_file": "TurnedVessel1.gltf",
+  "_inner_file_name": "TurnedVessel1",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 1,
+    "_is_combine_mesh": false,
+    "_mesh_name": "",
+    "_animation_stack_index": 0
+  }
+}

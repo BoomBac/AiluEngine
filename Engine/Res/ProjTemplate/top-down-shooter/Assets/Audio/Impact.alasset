@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8a93fe2a-7223-5584-aa5d-e397af99b22b",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Impact",
+    "_dependencies": []
+  },
+  "_source_file": "Impact.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

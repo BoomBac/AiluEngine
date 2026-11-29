@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "e83e9d41-1444-5861-bfe3-3c6e6ee2c085",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "step",
+    "_dependencies": []
+  },
+  "_source_file": "step.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

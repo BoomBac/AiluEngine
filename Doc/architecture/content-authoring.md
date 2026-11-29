@@ -83,6 +83,7 @@ return Controller
 
 Widget/InputAction 与既有 Sprite、Texture2D、Material、Mesh、SkeletonMesh、AnimationClip、AudioClip、Script、Prefab 工厂接受可选的固定 URI/GUID。
 无参工厂保留空 typed reference，供 Inspector 配置；运行时保持 opaque Asset Handle，不暴露 GUID/path；UI/Input 直接接受 typed 引用，原字符串入口兼容。工厂只解析登记元数据与类型，不强制加载 GPU 目标。
+将引用交给 `entity:get_sprite():set_sprite(...)` 时，SpriteRenderer 会加载首次使用的 Sprite 及其纹理，并通过 AssetRegistry 发布渲染对象。Lua 可以据此在运行时生成有图像的实体，场景无需预先放置相同精灵。`AudioClip` 的加载与声道模式使用反射枚举，从项目文档和 Cooked Player 读取相同的值。
 LuaLS 的工厂参数和 typed loader 重载随正常 AiluHeadTool 生成。
 类型兼容在工厂、保存、Collect 和 Verify 中统一沿反射继承链判断，例如 Mesh 引用可接受 SkeletonMesh，反向不成立。
 

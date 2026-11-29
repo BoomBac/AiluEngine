@@ -1728,7 +1728,8 @@ namespace Ailu
             const f32 line_y = _content_rect.y + (_content_rect.w - visual_height) * 0.5f;
             const f32 caret_height = std::min(_content_rect.w, std::max(font_height, visual_height));
             const f32 caret_y = _content_rect.y + (_content_rect.w - caret_height) * 0.5f;
-            const Vector2f text_pos = {_content_rect.x, line_y - text_visual_bounds.y};
+            const f32 text_x = _content_rect.x + TextOffsetX(text_layout._size.x);
+            const Vector2f text_pos = {text_x, line_y - text_visual_bounds.y};
             if (IsFocused() && _select_start != _select_end && !_cursor_offsets.empty())
             {
                 const u32 max_offset_index = static_cast<u32>(_cursor_offsets.size() - 1u);
@@ -1738,7 +1739,7 @@ namespace Ailu
                 f32 end_offset = select_end == 0u ? 0.0f : _cursor_offsets[select_end];
                 UIBrush selection;
                 selection._tint = _resolved_style._selection_color;
-                r.DrawQuad({_content_rect.x + start_offset, caret_y, end_offset - start_offset, caret_height}, _matrix, selection);
+                r.DrawQuad({text_x + start_offset, caret_y, end_offset - start_offset, caret_height}, _matrix, selection);
             }
             const Color text_color = show_placeholder ? _resolved_style._disabled._content_color :
                                      (visual ? visual->_content_color : Colors::kWhite);
@@ -1751,7 +1752,7 @@ namespace Ailu
             {
                 const u32 cursor_pos = std::min(Utf8BoundaryIndex(_content, _cursor_pos),
                                                 static_cast<u32>(_cursor_offsets.size() - 1u));
-                r.DrawQuad({_content_rect.x + (cursor_pos == 0u ? 1.0f : _cursor_offsets[cursor_pos]), caret_y,
+                r.DrawQuad({text_x + (cursor_pos == 0u ? 1.0f : _cursor_offsets[cursor_pos]), caret_y,
                             _resolved_style._caret_width, caret_height}, _matrix, caret);
             }
         }
@@ -1797,10 +1798,15 @@ namespace Ailu
             _select_end = ClampUtf8Boundary(_content, _select_end);
             _is_need_recalc_offset_table = false;
         }
+        f32 InputBlock::TextOffsetX(f32 text_width) const
+        {
+            return _text_right_aligned ? std::max(0.0f, _content_rect.z - text_width - _resolved_style._caret_width) : 0.0f;
+        }
+
         u32 InputBlock::IndexFromMouseX(f32 x)
         {
             const f32 scale_x = std::max(std::abs(_scale.x), 0.0001f);
-            f32 local_x = (x - GetContentRect().x) / scale_x;
+            f32 local_x = (x - GetContentRect().x) / scale_x - TextOffsetX(_text_rect_size.x);
 
             if (_cursor_offsets.empty())
                 return 0u;

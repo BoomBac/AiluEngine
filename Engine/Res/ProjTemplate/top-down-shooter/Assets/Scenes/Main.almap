@@ -1,524 +1,682 @@
 {
-    "_header": {
-        "_format_version": 1,
-        "_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
-        "_asset_type": "Ailu::SceneManagement::Scene",
-        "_asset_name": "Main",
-        "_dependencies": []
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+    "_asset_type": "Ailu::SceneManagement::Scene",
+    "_asset_name": "Main",
+    "_dependencies": []
+  },
+  "_scene_format_version": 4,
+  "_entities": [
+    {
+      "_entity_guid": "09d7d4f9-f93e-426d-9587-41593601aa06",
+      "_tag_component": {
+        "_name": "GameController",
+        "_tag": "recipe:s5_top_down_shooter:controller",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_script_component": {
+        "_script_asset": "6d46f67c-b610-4cab-9f20-811b0bcb927f",
+        "_properties": []
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 5,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
     },
-    "_scene_format_version": 4,
-    "_entities": [
-        {
-            "_entity_guid": "09d7d4f9-f93e-426d-9587-41593601aa06",
-            "_tag_component": {
-                "_name": "GameController",
-                "_tag": "recipe:s5_top_down_shooter:controller",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_script_component": {
-                "_script_asset": "6d46f67c-b610-4cab-9f20-811b0bcb927f",
-                "_properties": []
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 5,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            }
+    {
+      "_entity_guid": "373270b6-bde5-416e-8712-89fa0407232d",
+      "_tag_component": {
+        "_name": "ProjectileTemplate",
+        "_tag": "recipe:s5_top_down_shooter:projectile_template",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          -20,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 4,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "26e2a33a-ca4c-46b6-957f-8c9d5ecf710f",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": 20,
+        "_order_in_layer": 0,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": false
+      }
+    },
+    {
+      "_entity_guid": "ae5c28d1-1fad-46c5-8975-9989f570b220",
+      "_tag_component": {
+        "_name": "Player",
+        "_tag": "recipe:s5_top_down_shooter:player",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          -4.6,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 1,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_rigidbody_2d_component": {
+        "_type": "kDynamic",
+        "_gravity_scale": 0,
+        "_linear_damping": 0,
+        "_angular_damping": 0,
+        "_fixed_rotation": true,
+        "_continuous": true,
+        "_allow_sleep": false
+      },
+      "_collider_2d_component": {
+        "_preset": "kPlayer",
+        "_collision_profile": {
+          "_object_type": "kPlayer",
+          "_responses": [
+            "kIgnore",
+            "kIgnore",
+            "kIgnore",
+            "kIgnore",
+            "kIgnore",
+            "kIgnore",
+            "kIgnore"
+          ]
         },
-        {
-            "_entity_guid": "105e94f2-9d45-4a47-a196-83ec6a38e166",
-            "_tag_component": {
-                "_name": "Enemy B",
-                "_tag": "recipe:s5_top_down_shooter:enemy_b",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    6.0,
-                    4.199999809265137,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 3,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_rigidbody_2d_component": {
-                "_type": "kStatic",
-                "_gravity_scale": 0.0,
-                "_linear_damping": 0.0,
-                "_angular_damping": 0.0,
-                "_fixed_rotation": false,
-                "_continuous": false,
-                "_allow_sleep": true
-            },
-            "_collider_2d_component": {
-                "_preset": "kEnemy",
-                "_collision_profile": {
-                    "_object_type": "kEnemy",
-                    "_responses": [
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kIgnore",
-                        "kIgnore"
-                    ]
-                },
-                "_shapes": [
-                    {
-                        "_type": "kBox",
-                        "_center": [
-                            0.0,
-                            0.0
-                        ],
-                        "_rotation": 0.0,
-                        "_size": [
-                            1.600000023841858,
-                            1.2000000476837158
-                        ],
-                        "_radius": 0.5,
-                        "_height": 1.0,
-                        "_is_trigger": false,
-                        "_density": 1.0,
-                        "_friction": 0.30000001192092896,
-                        "_restitution": 0.0,
-                        "_layer": 0
-                    }
-                ]
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "4739b665-5b1f-42ef-88c1-f6edb341350a",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 4,
-                "_order_in_layer": 0,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
+        "_shapes": [
+          {
+            "_type": "kBox",
+            "_center": [
+              0,
+              0
+            ],
+            "_rotation": 0,
+            "_size": [
+              0.7,
+              0.7
+            ],
+            "_radius": 0.5,
+            "_height": 1,
+            "_is_trigger": true,
+            "_density": 1,
+            "_friction": 0,
+            "_restitution": 0,
+            "_layer": 0
+          }
+        ]
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "8005c4bc-e052-4ef4-84ad-831614014f8f",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": 5,
+        "_order_in_layer": 0,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "bec826ae-6994-4635-bed0-2dd5694c9a18",
+      "_tag_component": {
+        "_name": "Containment Floor",
+        "_tag": "recipe:s5_top_down_shooter:backdrop",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          5
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 0,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "842c5979-a90c-4fb7-8e20-66bc79e41e7b",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": -10,
+        "_order_in_layer": 0,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "d561232e-a158-4a49-8ade-df510bfeacb9",
+      "_tag_component": {
+        "_name": "Main Camera",
+        "_tag": "MainCamera",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          -10
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 6,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_camera_component": {
+        "_type": "kOrthographic",
+        "_aspect": 1.7777777910232544,
+        "_far_clip": 100,
+        "_near_clip": 0.10000000149011612,
+        "_fov_h": 60,
+        "_physical_camera_settings": {
+          "_sensor_width_mm": 36,
+          "_sensor_height_mm": 24,
+          "_focal_length_mm": 50,
+          "_aperture_f_number": 4,
+          "_shutter_seconds": 0.01666666753590107,
+          "_iso": 100,
+          "_focus_distance_m": 10,
+          "_exposure_compensation_ev": 0,
+          "_lens_projection_mode": 0,
+          "_exposure_mode": 0
         },
-        {
-            "_entity_guid": "373270b6-bde5-416e-8712-89fa0407232d",
-            "_tag_component": {
-                "_name": "ProjectileTemplate",
-                "_tag": "recipe:s5_top_down_shooter:projectile_template",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    -20.0,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 4,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "26e2a33a-ca4c-46b6-957f-8c9d5ecf710f",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 20,
-                "_order_in_layer": 0,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": false
-            }
-        },
-        {
-            "_entity_guid": "ae5c28d1-1fad-46c5-8975-9989f570b220",
-            "_tag_component": {
-                "_name": "Player",
-                "_tag": "recipe:s5_top_down_shooter:player",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    -5.0,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 1,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_rigidbody_2d_component": {
-                "_type": "kDynamic",
-                "_gravity_scale": 0.0,
-                "_linear_damping": 0.0,
-                "_angular_damping": 0.0,
-                "_fixed_rotation": true,
-                "_continuous": false,
-                "_allow_sleep": true
-            },
-            "_collider_2d_component": {
-                "_preset": "kPlayer",
-                "_collision_profile": {
-                    "_object_type": "kPlayer",
-                    "_responses": [
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kIgnore",
-                        "kIgnore"
-                    ]
-                },
-                "_shapes": [
-                    {
-                        "_type": "kBox",
-                        "_center": [
-                            0.0,
-                            0.0
-                        ],
-                        "_rotation": 0.0,
-                        "_size": [
-                            1.0,
-                            1.0
-                        ],
-                        "_radius": 0.5,
-                        "_height": 1.0,
-                        "_is_trigger": false,
-                        "_density": 1.0,
-                        "_friction": 0.30000001192092896,
-                        "_restitution": 0.0,
-                        "_layer": 0
-                    }
-                ]
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "8005c4bc-e052-4ef4-84ad-831614014f8f",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 5,
-                "_order_in_layer": 0,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
-        },
-        {
-            "_entity_guid": "b37ebf47-1853-4ac2-8e44-7cdbb9be8b1f",
-            "_tag_component": {
-                "_name": "Enemy A",
-                "_tag": "recipe:s5_top_down_shooter:enemy_a",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    4.199999809265137,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 2,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_rigidbody_2d_component": {
-                "_type": "kStatic",
-                "_gravity_scale": 0.0,
-                "_linear_damping": 0.0,
-                "_angular_damping": 0.0,
-                "_fixed_rotation": false,
-                "_continuous": false,
-                "_allow_sleep": true
-            },
-            "_collider_2d_component": {
-                "_preset": "kEnemy",
-                "_collision_profile": {
-                    "_object_type": "kEnemy",
-                    "_responses": [
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kBlock",
-                        "kIgnore",
-                        "kIgnore"
-                    ]
-                },
-                "_shapes": [
-                    {
-                        "_type": "kBox",
-                        "_center": [
-                            0.0,
-                            0.0
-                        ],
-                        "_rotation": 0.0,
-                        "_size": [
-                            1.600000023841858,
-                            1.2000000476837158
-                        ],
-                        "_radius": 0.5,
-                        "_height": 1.0,
-                        "_is_trigger": false,
-                        "_density": 1.0,
-                        "_friction": 0.30000001192092896,
-                        "_restitution": 0.0,
-                        "_layer": 0
-                    }
-                ]
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "2e899d54-df9a-4a01-97f7-152c3ad38bbe",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 4,
-                "_order_in_layer": 0,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
-        },
-        {
-            "_entity_guid": "bec826ae-6994-4635-bed0-2dd5694c9a18",
-            "_tag_component": {
-                "_name": "Space Background",
-                "_tag": "recipe:s5_top_down_shooter:backdrop",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    0.0,
-                    5.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 0,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "842c5979-a90c-4fb7-8e20-66bc79e41e7b",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": -10,
-                "_order_in_layer": 0,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
-        },
-        {
-            "_entity_guid": "d561232e-a158-4a49-8ade-df510bfeacb9",
-            "_tag_component": {
-                "_name": "M6 Main Camera",
-                "_tag": "MainCamera",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    0.0,
-                    -10.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 6,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_camera_component": {
-                "_type": "kOrthographic",
-                "_aspect": 1.7777777910232544,
-                "_far_clip": 100.0,
-                "_near_clip": 0.10000000149011612,
-                "_fov_h": 60.0,
-                "_physical_camera_settings": {
-                    "_sensor_width_mm": 36.0,
-                    "_sensor_height_mm": 24.0,
-                    "_focal_length_mm": 50.0,
-                    "_aperture_f_number": 4.0,
-                    "_shutter_seconds": 0.01666666753590107,
-                    "_iso": 100.0,
-                    "_focus_distance_m": 10.0,
-                    "_exposure_compensation_ev": 0.0,
-                    "_lens_projection_mode": 0,
-                    "_exposure_mode": 0
-                },
-                "_size": 24.0,
-                "_local_forward": [
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_local_up": [
-                    0.0,
-                    1.0,
-                    0.0
-                ],
-                "_projection_offset": [
-                    0.0,
-                    0.0
-                ],
-                "_reverse_projection_x": false,
-                "_lock_aspect": false,
-                "_render_scale": 1.0,
-                "_upsampling_filter": 0,
-                "_auto_texture_mip_bias": true
-            }
-        }
-    ],
-    "_game_ui_asset_guid": "9963afa5-be65-58b7-af88-1e1b7c0c2b07",
-    "_prefab_instances": []
+        "_size": 24,
+        "_local_forward": [
+          0,
+          0,
+          1
+        ],
+        "_local_up": [
+          0,
+          1,
+          0
+        ],
+        "_projection_offset": [
+          0,
+          0
+        ],
+        "_reverse_projection_x": false,
+        "_lock_aspect": false,
+        "_render_scale": 1,
+        "_upsampling_filter": 0,
+        "_auto_texture_mip_bias": true
+      }
+    },
+    {
+      "_entity_guid": "78684fec-b4f8-5fa1-a7b9-1cbf02503a60",
+      "_tag_component": {
+        "_name": "Coolant Stack 1",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -4.425,
+          2.175,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 5,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "99edfbaa-8efb-5a36-a49d-bac51a2b0e1f",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": 2,
+        "_order_in_layer": 2,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "d8382cef-2f46-5c35-a747-e9ec4069b343",
+      "_tag_component": {
+        "_name": "Coolant Stack 2",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4.425,
+          2.175,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 6,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "99edfbaa-8efb-5a36-a49d-bac51a2b0e1f",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": 2,
+        "_order_in_layer": 2,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "0fc576f9-fefd-5644-ae2c-41fb04752caa",
+      "_tag_component": {
+        "_name": "Coolant Stack 3",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -4.425,
+          -2.4,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 7,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "99edfbaa-8efb-5a36-a49d-bac51a2b0e1f",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": 2,
+        "_order_in_layer": 2,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "7d9e586c-10f7-50d0-a21b-4edf86a64705",
+      "_tag_component": {
+        "_name": "Coolant Stack 4",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4.425,
+          -2.4,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 8,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "99edfbaa-8efb-5a36-a49d-bac51a2b0e1f",
+        "_material_guid": "",
+        "_color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "_sorting_layer": 2,
+        "_order_in_layer": 2,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "4aba327a-5d96-5bc7-ad55-2c954cc2d9ed",
+      "_tag_component": {
+        "_name": "Spawn Gate 1",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -10.3,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 9,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
+    },
+    {
+      "_entity_guid": "caec5085-3b4a-50cd-ac43-7e37064a3d77",
+      "_tag_component": {
+        "_name": "Spawn Gate 2",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          10.3,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 10,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
+    },
+    {
+      "_entity_guid": "550026ea-c3be-5649-a8eb-faaabbad5414",
+      "_tag_component": {
+        "_name": "Spawn Gate 3",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          4.7,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 11,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
+    },
+    {
+      "_entity_guid": "336cfe5e-39d1-5973-a889-b97823009c67",
+      "_tag_component": {
+        "_name": "Spawn Gate 4",
+        "_tag": "sample-authoring",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          -4.7,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 12,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
+    }
+  ],
+  "_game_ui_asset_guid": "9963afa5-be65-58b7-af88-1e1b7c0c2b07",
+  "_prefab_instances": []
 }

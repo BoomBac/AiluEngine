@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "d56611ab-ea60-5012-a657-205783edcf21",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "PaintedConcreteRoughness",
+    "_dependencies": []
+  },
+  "_file": "PaintedConcreteRoughness.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

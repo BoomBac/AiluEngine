@@ -1,337 +1,3129 @@
 {
-    "_header": {
-        "_format_version": 1,
-        "_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
-        "_asset_type": "Ailu::SceneManagement::Scene",
-        "_asset_name": "Main",
-        "_dependencies": []
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+    "_asset_type": "Ailu::SceneManagement::Scene",
+    "_asset_name": "Main",
+    "_dependencies": []
+  },
+  "_scene_format_version": 4,
+  "_entities": [
+    {
+      "_entity_guid": "7b9ce4fc-40a6-4fd0-ac21-e1d099afa504",
+      "_tag_component": {
+        "_name": "Room",
+        "_tag": "recipe:s5_rpg:room",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          1
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          13.5,
+          13.5,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 1,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "08e2a60b-1b90-47a2-b262-abc73148bbdf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -10,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
     },
-    "_scene_format_version": 4,
-    "_entities": [
-        {
-            "_entity_guid": "3d53fc4d-7575-46f2-8878-09ed528e519a",
-            "_tag_component": {
-                "_name": "Player",
-                "_tag": "recipe:s5_rpg:player",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    -1.0,
-                    0.0,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    0.699999988079071,
-                    0.699999988079071,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 2,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "609458ae-c456-44ce-a72d-30657f935b37",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 0,
-                "_order_in_layer": 3,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
+    {
+      "_entity_guid": "cddbfd0f-5f4d-4c68-bff5-1fac39ba3617",
+      "_tag_component": {
+        "_name": "Sample Camera",
+        "_tag": "MainCamera",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.0,
+          -10.0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 5,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_camera_component": {
+        "_type": "kOrthographic",
+        "_aspect": 1.7777777910232544,
+        "_far_clip": 100.0,
+        "_near_clip": 0.10000000149011612,
+        "_fov_h": 60.0,
+        "_physical_camera_settings": {
+          "_sensor_width_mm": 36.0,
+          "_sensor_height_mm": 24.0,
+          "_focal_length_mm": 50.0,
+          "_aperture_f_number": 4.0,
+          "_shutter_seconds": 0.01666666753590107,
+          "_iso": 100.0,
+          "_focus_distance_m": 10.0,
+          "_exposure_compensation_ev": 0.0,
+          "_lens_projection_mode": 0,
+          "_exposure_mode": 0
         },
-        {
-            "_entity_guid": "3e12fb36-0628-421e-b5fa-fac60d390461",
-            "_tag_component": {
-                "_name": "QuestToken",
-                "_tag": "recipe:s5_rpg:questtoken",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    1.7999999523162842,
-                    -0.800000011920929,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    0.4000000059604645,
-                    0.4000000059604645,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 4,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "39487f5c-f570-4ec4-bf79-3e0f02d5fab8",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 0,
-                "_order_in_layer": 4,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
-        },
-        {
-            "_entity_guid": "78cff846-992d-4142-8847-0e874c2f648a",
-            "_tag_component": {
-                "_name": "GameController",
-                "_tag": "recipe:s5_rpg:controller",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_script_component": {
-                "_script_asset": "cd669ee3-aacd-4934-bd35-bb2439f3d2c1",
-                "_properties": []
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 0,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            }
-        },
-        {
-            "_entity_guid": "7b9ce4fc-40a6-4fd0-ac21-e1d099afa504",
-            "_tag_component": {
-                "_name": "Room",
-                "_tag": "recipe:s5_rpg:room",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    11.0,
-                    6.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 1,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "08e2a60b-1b90-47a2-b262-abc73148bbdf",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 0,
-                "_order_in_layer": 0,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
-        },
-        {
-            "_entity_guid": "cddbfd0f-5f4d-4c68-bff5-1fac39ba3617",
-            "_tag_component": {
-                "_name": "Sample Camera",
-                "_tag": "MainCamera",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    0.0,
-                    0.0,
-                    -10.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 5,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_camera_component": {
-                "_type": "kOrthographic",
-                "_aspect": 1.7777777910232544,
-                "_far_clip": 100.0,
-                "_near_clip": 0.10000000149011612,
-                "_fov_h": 60.0,
-                "_physical_camera_settings": {
-                    "_sensor_width_mm": 36.0,
-                    "_sensor_height_mm": 24.0,
-                    "_focal_length_mm": 50.0,
-                    "_aperture_f_number": 4.0,
-                    "_shutter_seconds": 0.01666666753590107,
-                    "_iso": 100.0,
-                    "_focus_distance_m": 10.0,
-                    "_exposure_compensation_ev": 0.0,
-                    "_lens_projection_mode": 0,
-                    "_exposure_mode": 0
-                },
-                "_size": 12.0,
-                "_local_forward": [
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_local_up": [
-                    0.0,
-                    1.0,
-                    0.0
-                ],
-                "_projection_offset": [
-                    0.0,
-                    0.0
-                ],
-                "_reverse_projection_x": false,
-                "_lock_aspect": false,
-                "_render_scale": 1.0,
-                "_upsampling_filter": 0,
-                "_auto_texture_mip_bias": true
-            }
-        },
-        {
-            "_entity_guid": "e4baa8c3-8289-49c3-a15b-6101304b4aaf",
-            "_tag_component": {
-                "_name": "Keeper",
-                "_tag": "recipe:s5_rpg:keeper",
-                "_layer_mask": 1,
-                "_source_scene_guid": "",
-                "_source_object_guid": "",
-                "_prefab_entity": ""
-            },
-            "_disabled_components": [],
-            "_transform_component": {
-                "_position": [
-                    1.0,
-                    0.0,
-                    0.0
-                ],
-                "_rotation": [
-                    0.0,
-                    0.0,
-                    0.0,
-                    1.0
-                ],
-                "_scale": [
-                    0.800000011920929,
-                    0.800000011920929,
-                    1.0
-                ]
-            },
-            "_hierarchy_component": {
-                "_parent_guid": "",
-                "_sibling_index": 3,
-                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
-                "_enabled": true
-            },
-            "_sprite_renderer_component": {
-                "_sprite_guid": "e87d25a6-2c4e-4c6e-b580-fb75b8da5a49",
-                "_material_guid": "",
-                "_color": [
-                    1.0,
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "_sorting_layer": 0,
-                "_order_in_layer": 3,
-                "_blend_mode": 0,
-                "_flip_x": false,
-                "_flip_y": false,
-                "_visible": true
-            }
-        }
-    ],
-    "_game_ui_asset_guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
-    "_prefab_instances": []
+        "_size": 24,
+        "_local_forward": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_local_up": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "_projection_offset": [
+          0.0,
+          0.0
+        ],
+        "_reverse_projection_x": false,
+        "_lock_aspect": false,
+        "_render_scale": 1.0,
+        "_upsampling_filter": 0,
+        "_auto_texture_mip_bias": true
+      }
+    },
+    {
+      "_entity_guid": "78cff846-992d-4142-8847-0e874c2f648a",
+      "_tag_component": {
+        "_name": "GameController",
+        "_tag": "recipe:s5_rpg:controller",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "_script_component": {
+        "_script_asset": "cd669ee3-aacd-4934-bd35-bb2439f3d2c1",
+        "_properties": []
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 0,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
+    },
+    {
+      "_entity_guid": "3d53fc4d-7575-46f2-8878-09ed528e519a",
+      "_tag_component": {
+        "_name": "Player",
+        "_tag": "recipe:s5_rpg:player",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -5,
+          -1.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "609458ae-c456-44ce-a72d-30657f935b37",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 22,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "e4baa8c3-8289-49c3-a15b-6101304b4aaf",
+      "_tag_component": {
+        "_name": "Keeper",
+        "_tag": "recipe:s5_rpg:keeper",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -3,
+          -1.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 3,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e87d25a6-2c4e-4c6e-b580-fb75b8da5a49",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 22,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "3e12fb36-0628-421e-b5fa-fac60d390461",
+      "_tag_component": {
+        "_name": "QuestToken",
+        "_tag": "recipe:s5_rpg:questtoken",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          8,
+          3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 4,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "39487f5c-f570-4ec4-bf79-3e0f02d5fab8",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 14,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "6df2f852-cf54-5283-8232-295595e0475e",
+      "_tag_component": {
+        "_name": "Herbalist",
+        "_tag": "sample:Herbalist",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -8,
+          1.5,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "0886f7d8-e979-56c9-adf0-690aa7cc2ff0",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 17,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "04785072-ddc6-5e1c-a2af-6da07469ee39",
+      "_tag_component": {
+        "_name": "Guardian",
+        "_tag": "sample:Guardian",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          8,
+          2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "af3c9ed8-f22f-5ce0-b706-4cbc521a135b",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 16,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "e0436f05-65a1-5b4e-a71c-8b54199513db",
+      "_tag_component": {
+        "_name": "MoonHerb",
+        "_tag": "sample:MoonHerb",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -8,
+          -4.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "8f4d9eaa-e358-5155-83b4-ca644c65541b",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 28,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "fbf2c76e-a047-5bd2-9f59-961ccc3ea0cd",
+      "_tag_component": {
+        "_name": "DawnGlow",
+        "_tag": "sample:DawnGlow",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          24,
+          13.5,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "0d6656e8-834d-5a10-8290-07c60f727c60",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 100,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": false
+      }
+    },
+    {
+      "_entity_guid": "e9eb9f35-1adc-56a2-b61b-cd624e8922aa",
+      "_tag_component": {
+        "_name": "Dock",
+        "_tag": "sample:interaction",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          5,
+          -4,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 0,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      }
+    },
+    {
+      "_entity_guid": "9d0d42db-c765-50d8-a347-14bf31160a71",
+      "_tag_component": {
+        "_name": "WillowTree1",
+        "_tag": "sample:WillowTree1",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -10.7,
+          6.8,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 9,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "b20815d0-8b0a-5886-b18a-4c69d49f1e6c",
+      "_tag_component": {
+        "_name": "WillowTree2",
+        "_tag": "sample:WillowTree2",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -9.7,
+          7.4,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 8,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "86cd00b4-518c-5756-a003-aec7f2b361cc",
+      "_tag_component": {
+        "_name": "WillowTree3",
+        "_tag": "sample:WillowTree3",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -6.3,
+          6.7,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 9,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "8e4f8798-5017-55a7-b458-aa18a60cde11",
+      "_tag_component": {
+        "_name": "WillowTree4",
+        "_tag": "sample:WillowTree4",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -5.2,
+          7.3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 8,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "d15c80e3-8ce6-50ed-bb6b-02188abaac32",
+      "_tag_component": {
+        "_name": "WillowTree5",
+        "_tag": "sample:WillowTree5",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -0.7,
+          7.0,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 9,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "ee6c8587-031a-542a-a64d-952e39a98945",
+      "_tag_component": {
+        "_name": "WillowTree6",
+        "_tag": "sample:WillowTree6",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.4,
+          7.4,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 8,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "61301207-2282-5c3b-9639-e637d2b40743",
+      "_tag_component": {
+        "_name": "WillowTree7",
+        "_tag": "sample:WillowTree7",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4,
+          6.6000000000000005,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 10,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "ff817041-d194-5aeb-802f-7a1c07af1cee",
+      "_tag_component": {
+        "_name": "WillowTree8",
+        "_tag": "sample:WillowTree8",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          5,
+          7.3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 8,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "05d3279c-c88a-549b-8672-53abb650fc58",
+      "_tag_component": {
+        "_name": "WillowTree9",
+        "_tag": "sample:WillowTree9",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          10.8,
+          6.9,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 9,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "292ed5ec-e2e0-5e85-886d-af46034d4322",
+      "_tag_component": {
+        "_name": "WillowTree10",
+        "_tag": "sample:WillowTree10",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          11.4,
+          6.0,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 11,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "a8928681-49d2-59d6-9b76-0a3885f8425e",
+      "_tag_component": {
+        "_name": "WillowTree11",
+        "_tag": "sample:WillowTree11",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -10.5,
+          2.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 18,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "ada5a678-0112-597f-96f5-04f258e12d02",
+      "_tag_component": {
+        "_name": "WillowTree12",
+        "_tag": "sample:WillowTree12",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -10.3,
+          -1.8,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 26,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "1fd5e67f-b5d8-5b83-ad50-115af56f1360",
+      "_tag_component": {
+        "_name": "WillowTree13",
+        "_tag": "sample:WillowTree13",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -6,
+          2.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 18,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "6002fd3e-87c1-5b26-9813-d8fdc1fc4699",
+      "_tag_component": {
+        "_name": "WillowTree14",
+        "_tag": "sample:WillowTree14",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -0.5,
+          3.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 16,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "68ab96b0-0ebd-517e-9f90-e9fd7ff77129",
+      "_tag_component": {
+        "_name": "WillowTree15",
+        "_tag": "sample:WillowTree15",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4,
+          3.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 16,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "859c8a65-9625-5851-8397-a161e03fb5d5",
+      "_tag_component": {
+        "_name": "WillowTree16",
+        "_tag": "sample:WillowTree16",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          10,
+          2.2,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 18,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "c656081f-9b58-5fa8-8d47-2f8f6969a387",
+      "_tag_component": {
+        "_name": "WillowTree17",
+        "_tag": "sample:WillowTree17",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          10,
+          -1.8,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 26,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "245389c1-3832-568d-b380-8715cbb0ae52",
+      "_tag_component": {
+        "_name": "WillowTree18",
+        "_tag": "sample:WillowTree18",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -0.5,
+          -1.8,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 26,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "d351719c-50c2-5c3d-a47a-b15fa3a2df22",
+      "_tag_component": {
+        "_name": "WillowTree19",
+        "_tag": "sample:WillowTree19",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -10.6,
+          -4.1,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 31,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "510eb0dc-ac3f-59e3-b697-976b80dbd793",
+      "_tag_component": {
+        "_name": "WillowTree20",
+        "_tag": "sample:WillowTree20",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -6,
+          -4.3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 31,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "97dc7647-3ac1-5230-9560-e353b64b7228",
+      "_tag_component": {
+        "_name": "WillowTree21",
+        "_tag": "sample:WillowTree21",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -0.5,
+          -4.3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 31,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "df27c7bc-6de5-5a91-96a3-df0b8f2413b0",
+      "_tag_component": {
+        "_name": "WillowTree22",
+        "_tag": "sample:WillowTree22",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4.2,
+          -4.3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "b0370568-aac8-589c-b87c-0b1e04bf86a7",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 31,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "5d1b8f98-0abb-55d8-8ec3-998a60941f5e",
+      "_tag_component": {
+        "_name": "WillowTree23",
+        "_tag": "sample:WillowTree23",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          10.8,
+          -4.0,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          2.4,
+          2.4,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "ba9c0884-d81b-59db-a6d2-3a400acded90",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 31,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "f53291a3-ae1b-50e0-a8ea-cdcf5f38edc0",
+      "_tag_component": {
+        "_name": "RiverRipple1",
+        "_tag": "sample:RiverRipple1",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.3119570702581034,
+          -5.3999999999999995,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "718eb9fe-0242-5235-b667-280f1d59a613",
+      "_tag_component": {
+        "_name": "RiverRipple2",
+        "_tag": "sample:RiverRipple2",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.2289032179396275,
+          -4.699999999999999,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "c02c2732-a5cf-54db-b76d-785ce730ba9e",
+      "_tag_component": {
+        "_name": "RiverRipple3",
+        "_tag": "sample:RiverRipple3",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.1414645644281447,
+          -4.0,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "db2de26c-2457-58a8-8faa-01255b87fff0",
+      "_tag_component": {
+        "_name": "RiverRipple4",
+        "_tag": "sample:RiverRipple4",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.0629061071724824,
+          -3.3,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "4bc63336-e16b-5e88-84ed-e173f2b70ecc",
+      "_tag_component": {
+        "_name": "RiverRipple5",
+        "_tag": "sample:RiverRipple5",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.005145661615021,
+          -2.5999999999999996,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "eef161fa-7faa-5c80-86df-dae8d85523ee",
+      "_tag_component": {
+        "_name": "RiverRipple6",
+        "_tag": "sample:RiverRipple6",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          1.9769458531187216,
+          -1.9000000000000004,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "1046d970-6990-51d3-800b-5f4a6c7aa80c",
+      "_tag_component": {
+        "_name": "RiverRipple7",
+        "_tag": "sample:RiverRipple7",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          1.98258477120965,
+          -1.2000000000000002,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "59894de1-bd73-5bc7-8170-29dca9e4572b",
+      "_tag_component": {
+        "_name": "RiverRipple8",
+        "_tag": "sample:RiverRipple8",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.0212069563045856,
+          -0.5,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "3f379e8b-4349-5e93-850a-80cac8b0bcbd",
+      "_tag_component": {
+        "_name": "RiverRipple9",
+        "_tag": "sample:RiverRipple9",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.0869531783470507,
+          0.20000000000000018,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "2fa004f0-280c-5697-892b-bb36b343aa86",
+      "_tag_component": {
+        "_name": "RiverRipple10",
+        "_tag": "sample:RiverRipple10",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.169849319110845,
+          0.9000000000000004,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "23e950d9-d000-5b15-b076-5982e02d0418",
+      "_tag_component": {
+        "_name": "RiverRipple11",
+        "_tag": "sample:RiverRipple11",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.2573195090967317,
+          1.5999999999999996,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "09729662-4a84-52e5-9a84-721706e90641",
+      "_tag_component": {
+        "_name": "RiverRipple12",
+        "_tag": "sample:RiverRipple12",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.33609396657301,
+          2.299999999999999,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "b3edaa14-4f9b-5bb7-8d0f-275519ba07b3",
+      "_tag_component": {
+        "_name": "RiverRipple13",
+        "_tag": "sample:RiverRipple13",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.3942221074959966,
+          3.0,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "0a23658f-ac1b-5069-b745-20c5562ce289",
+      "_tag_component": {
+        "_name": "RiverRipple14",
+        "_tag": "sample:RiverRipple14",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.4228855247873247,
+          3.6999999999999993,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "c0b1abfc-65ac-5a39-9e52-4498b5684268",
+      "_tag_component": {
+        "_name": "RiverRipple15",
+        "_tag": "sample:RiverRipple15",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.417735796530888,
+          4.4,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "be56f1b6-0cf6-53df-be22-069de6a88bce",
+      "_tag_component": {
+        "_name": "RiverRipple16",
+        "_tag": "sample:RiverRipple16",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.3795541691141877,
+          5.1,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "f5d61ef1-8487-5d20-a6f4-15e588cf5168",
+      "_tag_component": {
+        "_name": "RiverRipple17",
+        "_tag": "sample:RiverRipple17",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          2.3141330372040527,
+          5.799999999999999,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.16,
+          0.16,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "e6a262ba-7a7c-536c-a4d1-ea4192c067bf",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": -7,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "e348648c-d308-59c1-aacb-0cf4f816abc4",
+      "_tag_component": {
+        "_name": "WindLeaf1",
+        "_tag": "sample:WindLeaf1",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -7.4,
+          4.645148446827638,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "b826950a-25e7-5458-ae63-ac8d9efb36b4",
+      "_tag_component": {
+        "_name": "WindLeaf2",
+        "_tag": "sample:WindLeaf2",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -4.8,
+          4.882540993889886,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "7bff69a7-cd2e-5a42-b036-24dae5390cf6",
+      "_tag_component": {
+        "_name": "WindLeaf3",
+        "_tag": "sample:WindLeaf3",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -2.1999999999999993,
+          2.193920028209535,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "3ffe7d32-ee2b-5eda-ba45-3b40db8e613d",
+      "_tag_component": {
+        "_name": "WindLeaf4",
+        "_tag": "sample:WindLeaf4",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.40000000000000036,
+          -0.9488087335777486,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "fb45d537-e0b6-5e49-865d-9b1d652ffd6e",
+      "_tag_component": {
+        "_name": "WindLeaf5",
+        "_tag": "sample:WindLeaf5",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          3.0,
+          -1.6562349613209848,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "d001ca9c-91e9-5fae-a3e7-4db8c77ab198",
+      "_tag_component": {
+        "_name": "WindLeaf6",
+        "_tag": "sample:WindLeaf6",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          5.600000000000001,
+          0.7220457563037594,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "c8ae6f0c-8f1b-5426-91cd-a0b85954ec56",
+      "_tag_component": {
+        "_name": "WindLeaf7",
+        "_tag": "sample:WindLeaf7",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          8.2,
+          3.9994530955157614,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "39e2ff4e-9891-5701-9af2-da43185f0d12",
+      "_tag_component": {
+        "_name": "WindLeaf8",
+        "_tag": "sample:WindLeaf8",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          10.8,
+          5.162753863181837,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.25,
+          0.25,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "9339e3db-ef4e-50bf-9e9f-214d157f8395",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 80,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    },
+    {
+      "_entity_guid": "5a50ce4f-06b7-577f-a620-7e8395741935",
+      "_tag_component": {
+        "_name": "HeroRing",
+        "_tag": "sample:HeroRing",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -5,
+          -1.68,
+          0
+        ],
+        "_rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "_scale": [
+          0.28,
+          0.28,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+        "_enabled": true
+      },
+      "_sprite_renderer_component": {
+        "_sprite_guid": "6e030e76-266e-5841-91b9-f17655d588d0",
+        "_material_guid": "1ff3003b-7de9-5f02-a6b6-71117426996d",
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_sorting_layer": 0,
+        "_order_in_layer": 0,
+        "_blend_mode": 0,
+        "_flip_x": false,
+        "_flip_y": false,
+        "_visible": true
+      }
+    }
+  ],
+  "_game_ui_asset_guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
+  "_prefab_instances": []
 }

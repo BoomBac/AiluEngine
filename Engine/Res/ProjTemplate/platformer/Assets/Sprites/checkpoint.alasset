@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "bddda6ad-66f1-5ae5-9c30-67875d61ffeb",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "checkpoint",
+    "_dependencies": [
+      {
+        "_guid": "2a7fe163-5faa-5197-b60a-b5d4d0edcbe2",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "2a7fe163-5faa-5197-b60a-b5d4d0edcbe2",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    1,
+    1
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

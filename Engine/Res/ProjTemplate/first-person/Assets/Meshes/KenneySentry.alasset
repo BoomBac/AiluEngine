@@ -1,0 +1,18 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "4b564ab7-fbe1-5cc8-adbf-75a3f49b3ce7",
+    "_asset_type": "Ailu::Render::Mesh",
+    "_asset_name": "KenneySentry",
+    "_dependencies": []
+  },
+  "_file": "KenneySentry.gltf",
+  "_inner_file_name": "",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 1,
+    "_is_combine_mesh": true,
+    "_mesh_name": "",
+    "_animation_stack_index": 0
+  }
+}

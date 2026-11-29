@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "26f6a7c6-9437-5bbe-bf2f-5abcc853e724",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "victory",
+    "_dependencies": []
+  },
+  "_source_file": "victory.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

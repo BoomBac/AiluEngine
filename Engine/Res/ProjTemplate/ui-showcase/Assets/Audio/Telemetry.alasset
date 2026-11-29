@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8b205ada-131d-59f1-bad1-22249441a85f",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Telemetry",
+    "_dependencies": []
+  },
+  "_source_file": "Telemetry.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "85967c82-faf8-55c9-a544-1ba3f5ff118f",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "M6Boss",
+    "_dependencies": [
+      {
+        "_guid": "8ce2ad70-46c4-536a-a04b-7fc3b802c672",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "8ce2ad70-46c4-536a-a04b-7fc3b802c672",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    5.8,
+    3.6
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

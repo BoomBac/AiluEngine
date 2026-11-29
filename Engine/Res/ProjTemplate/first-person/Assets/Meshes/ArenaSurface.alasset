@@ -1,0 +1,18 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "877f1c5a-16eb-500e-abe0-6b97ca60bcfd",
+    "_asset_type": "Ailu::Render::Mesh",
+    "_asset_name": "ArenaSurface",
+    "_dependencies": []
+  },
+  "_file": "ArenaSurface.gltf",
+  "_inner_file_name": "ArenaSurface",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 1,
+    "_is_combine_mesh": false,
+    "_mesh_name": "",
+    "_animation_stack_index": 0
+  }
+}

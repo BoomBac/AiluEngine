@@ -1,9 +1,5 @@
-# Dependencies and provenance
+# Dependencies and attribution
 
-Existing matching Windows Editor/Engine and bundled dependencies, Python standard library and PowerShell 7. No new dependency or download.
+Original Lanternfall artwork, level design, Lua and WidgetAssets were authored for AiluEngine. Original synthesized WAV cues use no third-party samples. Provenance is recorded in ASSET_LICENSE.md.
 
-Original compact level layout and Lua; six original deterministic 32x32 PNG patterns created by art_source.py, provenance in fixture/ASSET_LICENSE.md. No Mario level layout or outside game code. WidgetAsset is original serialized input using the existing public format.
-
-Starter descriptor/scene come from the repository empty template. Repository-owner distribution terms apply to project code; no blanket new license is granted.
-
-Generated development packages preserve sample provenance notices. Existing Engine OpenSans OFL and DXC license texts are copied into Notices; existing Engine FreeType/Jolt texts remain under Data/Engine/Licenses. Runtime FBX/PIX and code use existing repository/SDK-owner terms; no new blanket license or external publication is implied by local validation. No new resource or dependency is downloaded.
+Runtime uses existing AiluEngine, Physics2D, Lua, retained GameUI and audio support. No additional runtime library, downloaded pack, external game asset, network service or image-generation service is required. Existing engine and SDK license terms continue to apply. Offline art authoring used Python and Pillow; neither is shipped as a game dependency.

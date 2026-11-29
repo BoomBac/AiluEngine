@@ -414,7 +414,21 @@ namespace Ailu
                             if (auto *text = dynamic_cast<UI::Text *>(element)) item.emplace("text", AutomationValue(text->GetText()));
                             if (!element->GetTooltip().empty()) item.emplace("tooltip", AutomationValue(element->GetTooltip()));
                             if (auto *input = dynamic_cast<UI::InputBlock *>(element))
+                            {
                                 item.emplace("input_text", AutomationValue(input->GetContent()));
+                                item.emplace("input_right_aligned", AutomationValue(input->IsTextRightAligned()));
+                                item.emplace("input_cursor_pos", AutomationValue(input->CursorPosition()));
+                                item.emplace("input_selection_start", AutomationValue(input->SelectionStart()));
+                                item.emplace("input_selection_end", AutomationValue(input->SelectionEnd()));
+                                item.emplace("input_content_rect", rect_value(input->GetContentRect()));
+                                const auto text_size = input->TextRectSize();
+                                item.emplace("input_text_size", AutomationValue(AutomationArray{AutomationValue(text_size.x), AutomationValue(text_size.y)}));
+                            }
+                            if (auto *checkbox = dynamic_cast<UI::CheckBox *>(element))
+                            {
+                                item.emplace("checked", AutomationValue(checkbox->IsChecked()));
+                                item.emplace("mixed", AutomationValue(checkbox->IsMixed()));
+                            }
                             if (auto *button = dynamic_cast<UI::Button *>(element)) item.emplace("style_id", AutomationValue(button->GetStyleId()));
                             if (auto *split = dynamic_cast<UI::SplitView *>(element))
                             {

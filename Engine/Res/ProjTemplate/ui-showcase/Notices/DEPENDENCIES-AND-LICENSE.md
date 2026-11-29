@@ -1,7 +1,3 @@
-# Dependencies / provenance
+# Dependencies and image licensing
 
-Python standard library, PowerShell7, matching existing Editor/Engine and bundled runtime DLLs; no new package or dependency.
-
-Bundled Engine font/theme and engine://Icons/light_probe.alasset (existing Engine asset GUID012efc02-825c-42e9-b512-35c19e7eb1db) are referenced, not copied. Original WidgetAssets and Lua; existing repository-owner terms apply.
-
-Generated development packages preserve sample provenance notices. Existing Engine OpenSans OFL and DXC license texts are copied into Notices; existing Engine FreeType/Jolt texts remain under Data/Engine/Licenses. Runtime FBX/PIX and code use existing repository/SDK-owner terms; no new blanket license or external publication is implied by local validation. No new resource or dependency is downloaded.
+Periapsis uses the standard AiluEngine Editor and Player, retained GameUI controls, the scene HUD, existing font resources and Lua input/audio bindings. Three framed Galileo photographs are included as project textures. Their image IDs, individual source pages, original credit lines and image use terms are in [README.md](README.md). The interface and synthesized sound cues were authored for this template.

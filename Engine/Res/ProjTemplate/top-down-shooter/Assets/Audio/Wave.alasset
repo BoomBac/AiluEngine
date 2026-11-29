@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "2bd61540-3ab4-57f1-a16a-7ff5d572b38d",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Wave",
+    "_dependencies": []
+  },
+  "_source_file": "Wave.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": false
+}

@@ -1,0 +1,35 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "0886f7d8-e979-56c9-adf0-690aa7cc2ff0",
+    "_asset_type": "Ailu::Render::Sprite",
+    "_asset_name": "herbalist",
+    "_dependencies": [
+      {
+        "_guid": "243bdf1a-9fb3-54f5-bfe8-1d00e70c6808",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_texture": "243bdf1a-9fb3-54f5-bfe8-1d00e70c6808",
+  "_uv_rect": [
+    0,
+    0,
+    1,
+    1
+  ],
+  "_pivot": [
+    0.5,
+    0.5
+  ],
+  "_size": [
+    0.9,
+    1.2
+  ],
+  "_border": [
+    0,
+    0,
+    0,
+    0
+  ]
+}

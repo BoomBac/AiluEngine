@@ -1,0 +1,20 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "d5db9e9a-6b62-525b-879c-c34fd631b894",
+    "_asset_type": "Ailu::Render::Material",
+    "_asset_name": "PixelSprite",
+    "_dependencies": [
+      {
+        "_guid": "1afbea5f-c034-5a47-a68f-2294c1ba048d",
+        "_type": "kSoft"
+      }
+    ]
+  },
+  "_shader_guid": "1afbea5f-c034-5a47-a68f-2294c1ba048d",
+  "_keywords": [],
+  "_uint_properties": [],
+  "_float_properties": [],
+  "_vector_properties": [],
+  "_texture_properties": []
+}

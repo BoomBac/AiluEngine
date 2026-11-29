@@ -2,6 +2,7 @@
 // game output surface, are isolated from each other, and are released with their scene.
 
 #include "Assets/Asset.h"
+#include "Assets/AssetDocument.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
@@ -10,9 +11,11 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Script/ScriptSystem.h"
+#include "Framework/Script/ScriptSpriteRenderer.h"
 #include "Input/InputActionAsset.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Camera.h"
+#include "Render/2D/Sprite.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
@@ -778,10 +781,16 @@ return probe
         auto *canvas = asset->Root()->As<UI::Canvas>();
         auto *border = canvas->AddChild<UI::Border>();
         auto *text = border->AddChild<UI::Text>("Authored style");
+        auto *button = canvas->AddChild<UI::Button>("Acquire");
         const Color authored_color(0.91f, 0.24f, 0.12f, 1.0f);
         UI::UIBrush background;
         background._type = UI::EUIBrushType::kColor;
         background._tint = Color(0.02f, 0.09f, 0.17f, 0.85f);
+        UI::UIControlVisual button_face;
+        button_face._background = background;
+        button->GetStyleOverride().SetNormal(button_face);
+        button_face._background._tint = Colors::kGreen;
+        button->GetStyleOverride().SetFocused(button_face);
         canvas->GetStyleOverride().SetBackground(background);
         border->GetStyleOverride().SetBackground(background);
         border->GetStyleOverride().SetCornerRadius(9.0f);
@@ -805,6 +814,9 @@ return probe
             auto *first_text = FindText(first.get(), text_guid);
             auto *second_text = FindText(second.get(), text_guid);
             auto *first_border = first->Root()->FindChildByGuid(border_guid)->As<UI::Border>();
+            auto *first_button = first->Root()->FindChildByGuid(button->GuidValue())->As<UI::Button>();
+            Require(first_button && colors_match(first_button->GetPresentedVisual()->_background._tint, background._tint) &&
+                    colors_match(first_button->GetStyleOverride()._focused._background._tint, Colors::kGreen), "button normal and focus styles survive asset cloning");
             Require(first_text && second_text && first_border, "reopened clones preserve authored control identity");
             Require(colors_match(first_text->GetPresentedVisual()->_content_color, authored_color), "clone text color overrides both global themes");
             Require(NearbyEqual(first_text->FontSize(), 27.0f), "clone text size overrides both global themes");
@@ -817,6 +829,33 @@ return probe
                         colors_match(second_text->GetPresentedVisual()->_content_color, authored_color), "runtime instance style remains isolated");
         }
         manager->SetTheme(previous_theme);
+    }
+
+    void CheckColdScriptSprite(SceneManagement::Scene &scene)
+    {
+        const String uri = "project://Sprites/ScriptOnly.alasset";
+        const Guid guid = Guid::Generate();
+        SpriteAssetDocument document;
+        document._header._guid = guid.ToString();
+        document._header._asset_type = Render::Sprite::StaticType()->FullName();
+        document._header._asset_name = "ScriptOnly";
+        const fs::path path = ResourceMgr::GetResSysPath(uri);
+        fs::create_directories(path.parent_path());
+        JsonArchive archive;
+        for (const auto &property : document.GetType()->GetProperties())
+            property.Serialize(&document, archive);
+        Require(archive.Save(path.wstring()), "cold script sprite fixture saved");
+        auto &resources = ResourceMgr::Get();
+        auto *metadata = resources.RegisterAsset(MakeScope<Asset>(guid, Render::Sprite::StaticType(), uri), false);
+        Require(metadata && !metadata->_p_obj, "script sprite starts as registered metadata only");
+        const auto entity = scene.AddObject("ScriptSprite");
+        auto &component = scene.GetRegister().AddComponent<ECS::SpriteRendererComponent>(entity);
+        ScriptSpriteRenderer renderer{&scene, entity};
+        renderer.SetSprite(ScriptAssetValue::FromReference("Sprite", uri));
+        Require(component._sprite && component._sprite_guid == guid && resources.GetOrCreateAssetHandle<Render::Sprite>(guid).Resolve(),
+                "first script assignment loads and publishes a cold sprite for rendering");
+        renderer.SetSprite(ScriptAssetValue::Sprite());
+        Require(!component._sprite && component._sprite_guid.IsEmpty(), "clearing script sprite removes the render reference");
     }
 
     Ref<WidgetAsset> MakePauseMenuAsset()
@@ -1329,6 +1368,7 @@ int wmain(int argc, wchar_t **argv)
         const HudAsset hud = MakeHudAsset();
         CheckAssetCloneIsolation(hud);
         CheckAuthoredStylePersistence();
+        CheckColdScriptSprite(*scene);
 
         auto *service = UI::GameUIService::Get();
         Require(service != nullptr, "GameUIService is owned by the engine runtime");

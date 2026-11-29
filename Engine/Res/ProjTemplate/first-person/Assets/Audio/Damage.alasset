@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "2b3c59f9-c712-593d-a7e8-0b0503c3cb71",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Damage",
+    "_dependencies": []
+  },
+  "_source_file": "Damage.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

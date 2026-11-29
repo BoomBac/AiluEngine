@@ -1,0 +1,13 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "340314b2-f851-55d6-ad16-99181b21e402",
+    "_asset_type": "Ailu::AudioClip",
+    "_asset_name": "Pulse",
+    "_dependencies": []
+  },
+  "_source_file": "Pulse.wav",
+  "_load_mode": "kMemory",
+  "_channel_mode": "kAuto",
+  "_force_mono": true
+}

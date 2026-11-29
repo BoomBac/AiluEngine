@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "64cf0248-3dff-5fb2-aab8-852c14f3a7c1",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "KenneyStationPalette",
+    "_dependencies": []
+  },
+  "_file": "KenneyStationPalette.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": true,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

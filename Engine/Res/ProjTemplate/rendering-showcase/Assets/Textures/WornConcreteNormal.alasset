@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "0713a5cb-2a52-5b79-a367-4a73bec85089",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "WornConcreteNormal",
+    "_dependencies": []
+  },
+  "_file": "WornConcreteNormal.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

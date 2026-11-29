@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "c44762e5-4d8c-58d2-ad88-6fab1041711d",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "PaintedConcreteNormal",
+    "_dependencies": []
+  },
+  "_file": "PaintedConcreteNormal.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal"
+  }
+}

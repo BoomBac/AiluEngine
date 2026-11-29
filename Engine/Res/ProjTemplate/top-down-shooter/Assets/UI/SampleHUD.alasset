@@ -7,8 +7,8 @@
     "_dependencies": []
   },
   "_design_size": [
-    1280.0,
-    720.0
+    1280,
+    720
   ],
   "_root": {
     "_has_value": true,
@@ -21,117 +21,1521 @@
       "_has_value": true,
       "_type_name": "Ailu::UI::CanvasSlot",
       "_anchor": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "_position": [
-        0.0,
-        0.0
+        0,
+        0
       ],
       "_size_to_content": false,
       "_alignment_h": "kLeft",
       "_alignment_v": "kTop",
       "_use_anchor_layout": false,
       "_margin": [
-        0.0,
-        0.0,
-        0.0,
-        0.0
+        0,
+        0,
+        0,
+        0
       ],
       "_size": [
-        1280.0,
-        720.0
+        1280,
+        720
       ],
       "_name": "RootCanvasSlot",
       "_id": 0,
       "_hash": 0
     },
     "_padding": [
-      0.0,
-      0.0,
-      0.0,
-      0.0
+      0,
+      0,
+      0,
+      0
     ],
     "_transition": [
-      0.0,
-      0.0
+      0,
+      0
     ],
-    "_rotation": 0.0,
+    "_rotation": 0,
     "_scale": [
-      1.0,
-      1.0
+      1,
+      1
     ],
-    "_opacity": 1.0,
+    "_opacity": 1,
     "_name": "RootCanvas",
     "_id": 0,
     "_hash": 0,
     "_children": [
       {
         "_has_value": true,
-        "_type_name": "Ailu::UI::Text",
+        "_type_name": "Ailu::UI::Border",
         "_visibility": "kVisible",
         "_is_hit_test_visible": false,
-        "_guid": "c95c4927-1aad-5a70-a1f0-f4252bc60706",
+        "_guid": "78352bae-a7ae-595c-ab6c-c82300013fc2",
         "_property_visual_override_flags": 0,
         "_slot_obj": {
           "_has_value": true,
           "_type_name": "Ailu::UI::CanvasSlot",
           "_anchor": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "_position": [
-            24.0,
-            24.0
+            20,
+            14
           ],
           "_size_to_content": false,
           "_alignment_h": "kLeft",
           "_alignment_v": "kTop",
           "_use_anchor_layout": false,
           "_margin": [
-            0.0,
-            0.0,
-            0.0,
-            0.0
+            0,
+            0,
+            0,
+            0
           ],
           "_size": [
-            1100.0,
-            54.0
+            1240,
+            57
+          ],
+          "_name": "MastSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "Mast",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_font_size": 23,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.015,
+              0.035,
+              0.052,
+              0.92
+            ]
+          },
+          "_border_color": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ],
+          "_border_width": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "_corner_radius": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "5dc5c320-1b3c-5d20-ad63-a1cc094a290d",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            306,
+            661
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            718,
+            29
+          ],
+          "_name": "HintPanelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HintPanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_font_size": 23,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.015,
+              0.035,
+              0.052,
+              0.94
+            ]
+          },
+          "_border_color": [
+            0.12,
+            0.2,
+            0.25,
+            1
+          ],
+          "_border_width": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "_corner_radius": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "2ad8d4f5-dbd6-5b5d-acaa-888e5eae79c6",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            20,
+            632
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            250,
+            61
+          ],
+          "_name": "HullPanelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HullPanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_font_size": 23,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.015,
+              0.035,
+              0.052,
+              0.9
+            ]
+          },
+          "_border_color": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ],
+          "_border_width": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "_corner_radius": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "665e06a3-a862-5f96-a0d4-45eb8e4abe89",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            1040,
+            632
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            220,
+            61
+          ],
+          "_name": "ReservePanelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ReservePanel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_font_size": 23,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.015,
+              0.035,
+              0.052,
+              0.9
+            ]
+          },
+          "_border_color": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ],
+          "_border_width": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "_corner_radius": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "9ecb3309-a6f8-508e-af1e-d434f299ceb8",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            22
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            365,
+            28
+          ],
+          "_name": "TitleTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "TitleText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "REACTOR LOCKDOWN",
+        "_font_size": 23,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.88,
+            0.94,
+            0.96,
+            1
+          ],
+          "_font_size": 23
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "b5f7faff-6940-58ee-a456-cdd856e40cf4",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            37,
+            49
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            360,
+            14
+          ],
+          "_name": "SectorLabelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "SectorLabel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "CONTAINMENT / SECTOR C",
+        "_font_size": 10,
+        "_color": [
+          0.43,
+          0.57,
+          0.63,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.43,
+            0.57,
+            0.63,
+            1
+          ],
+          "_font_size": 10
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "aaf3a771-da82-5e10-a78b-23766edb9913",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            478,
+            22
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            100,
+            16
+          ],
+          "_name": "ScoreLabelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ScoreLabel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "SCORE",
+        "_font_size": 10,
+        "_color": [
+          0.43,
+          0.57,
+          0.63,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.43,
+            0.57,
+            0.63,
+            1
+          ],
+          "_font_size": 10
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "02baf43a-fb27-5ac2-a893-15603674aca5",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            478,
+            38
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            160,
+            28
           ],
           "_name": "StatusTextSlot",
           "_id": 0,
           "_hash": 0
         },
         "_padding": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
+          0,
+          0,
+          0,
+          0
         ],
         "_transition": [
-          0.0,
-          0.0
+          0,
+          0
         ],
-        "_rotation": 0.0,
+        "_rotation": 0,
         "_scale": [
-          1.0,
-          1.0
+          1,
+          1
         ],
-        "_opacity": 1.0,
+        "_opacity": 1,
         "_name": "StatusText",
         "_id": 0,
         "_hash": 0,
         "_children": [],
-        "_text": "Ready",
-        "_font_size": 28.0,
+        "_text": "000000",
+        "_font_size": 25,
         "_color": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
+          0.88,
+          0.94,
+          0.96,
+          1
         ],
         "_horizontal_align": "kLeft",
-        "_vertical_align": "kCenter"
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.88,
+            0.94,
+            0.96,
+            1
+          ],
+          "_font_size": 25
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "a29527cb-e937-5359-a8b2-cb5c9a7336d3",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            658,
+            39
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            155,
+            23
+          ],
+          "_name": "ChainTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ChainText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "CHAIN x1",
+        "_font_size": 15,
+        "_color": [
+          0.95,
+          0.67,
+          0.24,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ],
+          "_font_size": 15
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "e229a1a9-381b-53b4-a6e7-bed46e9e3f67",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            948,
+            23
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            300,
+            23
+          ],
+          "_name": "WaveTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "WaveText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "",
+        "_font_size": 17,
+        "_color": [
+          0.95,
+          0.67,
+          0.24,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ],
+          "_font_size": 17
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "c4b9f9b9-2290-55b7-a1c2-31ea9a923c8d",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            948,
+            48
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            300,
+            15
+          ],
+          "_name": "TargetTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "TargetText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "",
+        "_font_size": 11,
+        "_color": [
+          0.43,
+          0.57,
+          0.63,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.43,
+            0.57,
+            0.63,
+            1
+          ],
+          "_font_size": 11
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "d702195b-cf08-59a4-aadd-626766855443",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            641
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            210,
+            16
+          ],
+          "_name": "HullLabelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HullLabel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "SUIT INTEGRITY",
+        "_font_size": 10,
+        "_color": [
+          0.43,
+          0.57,
+          0.63,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.43,
+            0.57,
+            0.63,
+            1
+          ],
+          "_font_size": 10
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "e8576d2b-3f6c-56f0-a3fb-d37d685a9c51",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            36,
+            659
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            90,
+            25
+          ],
+          "_name": "HealthTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HealthText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "05 / 05",
+        "_font_size": 20,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.88,
+            0.94,
+            0.96,
+            1
+          ],
+          "_font_size": 20
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::ProgressBar",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "b9ae0290-3cb8-5ab5-adf6-8f104de566b4",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            136,
+            665
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            116,
+            7
+          ],
+          "_name": "HealthBarSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HealthBar",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_font_size": 23,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_value": 1,
+        "_direction": "kLeftToRight",
+        "_background": {
+          "_type": "kColor",
+          "_tint": [
+            0.12,
+            0.2,
+            0.24,
+            1
+          ]
+        },
+        "_fill": {
+          "_type": "kColor",
+          "_tint": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "a461c03b-36a2-53d2-a6ec-02a43e4d3438",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            1056,
+            641
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            185,
+            16
+          ],
+          "_name": "ReserveLabelSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ReserveLabel",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "BOMB RESERVE [X]",
+        "_font_size": 10,
+        "_color": [
+          0.43,
+          0.57,
+          0.63,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.43,
+            0.57,
+            0.63,
+            1
+          ],
+          "_font_size": 10
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "bfbe1ab9-d423-5ee2-a1ee-d56ebd84d6c4",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            1056,
+            658
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            70,
+            25
+          ],
+          "_name": "ResourceTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "ResourceText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "03",
+        "_font_size": 22,
+        "_color": [
+          0.95,
+          0.67,
+          0.24,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.95,
+            0.67,
+            0.24,
+            1
+          ],
+          "_font_size": 22
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "ea9ea8f0-18f0-5962-aaff-700f0535a4e0",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            326,
+            664
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            710,
+            24
+          ],
+          "_name": "HintTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "HintText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "WASD  MOVE    ARROWS / LMB  AIM + FIRE    R  RESTART",
+        "_font_size": 11,
+        "_color": [
+          0.43,
+          0.57,
+          0.63,
+          1
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.43,
+            0.57,
+            0.63,
+            1
+          ],
+          "_font_size": 11
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "24628adc-dd6e-51d8-a715-a01016f1483b",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            280,
+            300
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            720,
+            100
+          ],
+          "_name": "CenterTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "CenterText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "",
+        "_font_size": 30,
+        "_color": [
+          0.88,
+          0.94,
+          0.96,
+          1
+        ],
+        "_horizontal_align": "kCenter",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_content_color": [
+            0.88,
+            0.94,
+            0.96,
+            1
+          ],
+          "_font_size": 30
+        }
       }
     ]
   },
