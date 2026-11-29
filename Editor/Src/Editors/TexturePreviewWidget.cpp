@@ -27,6 +27,10 @@ namespace Ailu::Editor
         OnMouseUp() += [this](UI::UIEvent &event) { HandleMouseUp(event); };
         OnMouseMove() += [this](UI::UIEvent &event) { HandleMouseMove(event); };
         OnMouseScroll() += [this](UI::UIEvent &event) { HandleMouseScroll(event); };
+        OnMouseExit() += [this](UI::UIEvent &)
+        {
+            if (_pixel_pick_callback) _pixel_pick_callback({});
+        };
     }
 
     Vector2f TexturePreviewWidget::MeasureDesiredSize()
@@ -76,6 +80,7 @@ namespace Ailu::Editor
 
     void TexturePreviewWidget::SetNavigationEnabled(bool enabled)
     {
+        if (_navigation_enabled == enabled) return;
         _navigation_enabled = enabled;
         _is_dragging = false;
     }
@@ -158,6 +163,31 @@ namespace Ailu::Editor
         const f32 width = _texture != nullptr ? static_cast<f32>(_texture->Width()) : 256.0f;
         const f32 height = _texture != nullptr ? static_cast<f32>(_texture->Height()) : 256.0f;
         return PreviewToScreen(Vector2f(texture_pixel.x - width * 0.5f, texture_pixel.y - height * 0.5f));
+    }
+
+    bool TexturePreviewWidget::TryGetTexturePixel(const Vector2f &screen_pos, u32 &x, u32 &y) const
+    {
+        if (_texture == nullptr || _texture->Width() == 0u || _texture->Height() == 0u || !std::isfinite(screen_pos.x) || !std::isfinite(screen_pos.y))
+            return false;
+        const Vector4f clip = GetContentRect();
+        if (screen_pos.x < clip.x || screen_pos.y < clip.y || screen_pos.x >= clip.x + clip.z || screen_pos.y >= clip.y + clip.w)
+            return false;
+        const Vector2f pixel = ScreenToTexturePixel(screen_pos);
+        if (!std::isfinite(pixel.x) || !std::isfinite(pixel.y) || pixel.x < 0.0f || pixel.y < 0.0f ||
+            pixel.x >= static_cast<f32>(_texture->Width()) || pixel.y >= static_cast<f32>(_texture->Height()))
+            return false;
+        x = static_cast<u32>(std::floor(pixel.x));
+        y = static_cast<u32>(std::floor(pixel.y));
+        return true;
+    }
+
+    void TexturePreviewWidget::NotifyPixelPick(const Vector2f &screen_pos, bool clicked)
+    {
+        if (!_pixel_pick_callback) return;
+        TexturePreviewPixelEvent sample;
+        sample._is_click = clicked;
+        sample._is_valid = TryGetTexturePixel(screen_pos, sample._x, sample._y);
+        _pixel_pick_callback(sample);
     }
 
     void TexturePreviewWidget::RenderImpl(UI::UIRenderer &renderer)
@@ -245,28 +275,47 @@ namespace Ailu::Editor
 
     void TexturePreviewWidget::HandleMouseDown(UI::UIEvent &event)
     {
-        if (!_navigation_enabled || _texture == nullptr || event._key_code != EKey::kLBUTTON)
+        if ((!_navigation_enabled && !_pixel_pick_callback) || _texture == nullptr || event._key_code != EKey::kLBUTTON)
             return;
         _is_dragging = true;
+        _drag_moved = false;
+        _press_position = event._mouse_position;
         _last_mouse_position = event._mouse_position;
         event._is_handled = true;
     }
 
     void TexturePreviewWidget::HandleMouseUp(UI::UIEvent &event)
     {
-        if (!_navigation_enabled || !_is_dragging || event._key_code != EKey::kLBUTTON)
+        if (!_is_dragging || event._key_code != EKey::kLBUTTON)
             return;
         _is_dragging = false;
+        const Vector2f distance = event._mouse_position - _press_position;
+        if (!_drag_moved && distance.x * distance.x + distance.y * distance.y <= 9.0f)
+            NotifyPixelPick(event._mouse_position, true);
         event._is_handled = true;
     }
 
     void TexturePreviewWidget::HandleMouseMove(UI::UIEvent &event)
     {
-        if (!_navigation_enabled || !_is_dragging)
+        if (!_is_dragging)
+        {
+            NotifyPixelPick(event._mouse_position, false);
             return;
-        _pan += event._mouse_position - _last_mouse_position;
+        }
+        const Vector2f distance = event._mouse_position - _press_position;
+        const bool drag_started = !_drag_moved;
+        if (drag_started && distance.x * distance.x + distance.y * distance.y <= 9.0f)
+        {
+            event._is_handled = true;
+            return;
+        }
+        _drag_moved = true;
+        if (_navigation_enabled)
+        {
+            _pan += drag_started ? distance : event._mouse_position - _last_mouse_position;
+            InvalidatePaint();
+        }
         _last_mouse_position = event._mouse_position;
-        InvalidatePaint();
         event._is_handled = true;
     }
 

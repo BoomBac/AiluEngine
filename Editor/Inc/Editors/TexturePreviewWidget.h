@@ -21,10 +21,19 @@ namespace Ailu
 
     namespace Editor
     {
+        struct TexturePreviewPixelEvent
+        {
+            u32 _x = 0u;
+            u32 _y = 0u;
+            bool _is_valid = false;
+            bool _is_click = false;
+        };
+
         class TexturePreviewWidget : public UI::UIElement
         {
         public:
             using OverlayCallback = std::function<void(UI::UIRenderer &, const Vector4f &)>;
+            using PixelPickCallback = std::function<void(const TexturePreviewPixelEvent &)>;
 
             TexturePreviewWidget();
             Vector2f MeasureDesiredSize() override;
@@ -36,6 +45,7 @@ namespace Ailu
             void SetShowPixelGrid(bool show);
             void SetOverlayCallback(OverlayCallback callback);
             void SetNavigationEnabled(bool enabled);
+            void SetPixelPickCallback(PixelPickCallback callback) { _pixel_pick_callback = std::move(callback); }
 
             void Fit();
             void ResetZoom();
@@ -53,6 +63,7 @@ namespace Ailu
             Vector2f PreviewToScreen(const Vector2f &preview_pos) const;
             Vector2f ScreenToTexturePixel(const Vector2f &screen_pos) const;
             Vector2f TexturePixelToScreen(const Vector2f &texture_pixel) const;
+            bool TryGetTexturePixel(const Vector2f &screen_pos, u32 &x, u32 &y) const;
 
         protected:
             void RenderImpl(UI::UIRenderer &renderer) override;
@@ -66,6 +77,7 @@ namespace Ailu
             void HandleMouseUp(UI::UIEvent &event);
             void HandleMouseMove(UI::UIEvent &event);
             void HandleMouseScroll(UI::UIEvent &event);
+            void NotifyPixelPick(const Vector2f &screen_pos, bool clicked);
 
             static constexpr f32 kZoomMin = 0.1f;
             static constexpr f32 kZoomMax = 32.0f;
@@ -74,6 +86,7 @@ namespace Ailu
 
             Render::Texture *_texture = nullptr;
             OverlayCallback _overlay_callback;
+            PixelPickCallback _pixel_pick_callback;
             Vector4f _channel_mask = Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
             Vector2f _pan = Vector2f::kZero;
             f32 _zoom = 1.0f;
@@ -82,6 +95,8 @@ namespace Ailu
             bool _show_pixel_grid = true;
             bool _navigation_enabled = true;
             bool _is_dragging = false;
+            bool _drag_moved = false;
+            Vector2f _press_position = Vector2f::kZero;
             Vector2f _last_mouse_position = Vector2f::kZero;
         };
     }

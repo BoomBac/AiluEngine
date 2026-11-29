@@ -674,7 +674,7 @@ namespace Ailu::Render
             static const auto blit_mat = ResourceMgr::Get().Get<Material>("Runtime/Material/Blit");
             mat = mat ? mat : blit_mat;
             SetRenderTarget(dst, dst_view_index);
-            SetGlobalTexture("_BlitSourceTex", src);
+            SetGlobalTexture("_BlitSourceTex", src, src_view_index);
             DrawFullScreenQuad(mat, pass_index);
         }
         void Blit(RTHandle src, RenderTexture *dst, Material *mat, u16 pass_index)
@@ -732,10 +732,15 @@ namespace Ailu::Render
 
         void SetGlobalTexture(const String &name, Texture *tex)
         {
+            SetGlobalTexture(name, tex, Texture::kMainSRVIndex);
+        }
+        void SetGlobalTexture(const String &name, Texture *tex, u16 view_index)
+        {
             auto &binding = _command_resources[ShaderPropertyRegistry::Get().Intern(name)];
             binding._resource = tex;
             binding._resource_type = EBindResDescType::kTexture2D;
             binding._addi_info = {};
+            binding._addi_info._view_index = view_index;
             _command_resources_version.fetch_add(1u, std::memory_order_relaxed);
         }
         void SetGlobalTexture(const String &name, RTHandle handle)
@@ -1299,6 +1304,11 @@ namespace Ailu::Render
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetGlobalTexture(name, tex);
+    }
+    void CommandBuffer::SetGlobalTexture(const String &name, Texture *tex, u16 view_index)
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        _impl->SetGlobalTexture(name, tex, view_index);
     }
     void CommandBuffer::SetGlobalTexture(const String &name, RTHandle handle)
     {

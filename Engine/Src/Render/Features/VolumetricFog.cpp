@@ -128,11 +128,15 @@ namespace Ailu
                 if (point_shadow_handle.IsValid())
                     builder.Read(point_shadow_handle);
                 _history_light_handle = builder.Import(_history_light_texture);
+                graph.SetResourceDebugName(_history_light_handle, "VolumetricLightHistory");
+                graph.SetTextureDebugSemantic(_history_light_handle, EVolumeTextureAlphaInterpretation::kDensity);
                 builder.Read(_history_light_handle);
                 _medium_handle = builder.Import(_medium_texture);
                 _medium_handle = builder.Write(_medium_handle, EResourceUsage::kWriteUAV);
                 _inject_handle = builder.Import(_cur_light_texture);
+                graph.SetResourceDebugName(_inject_handle, "VolumetricLightCurrent");
                 _inject_handle = builder.Write(_inject_handle,EResourceUsage::kWriteUAV);
+                graph.SetTextureDebugSemantic(_inject_handle, EVolumeTextureAlphaInterpretation::kDensity);
             }, 
             [this, shadow_handle, spot_shadow_handle, point_shadow_handle, environment_sh_handle, volume_handle]
             (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
@@ -301,6 +305,7 @@ namespace Ailu
                 }
             });
             const auto fog_accum = graph.Import(_accum_texture);
+            graph.SetTextureDebugSemantic(fog_accum, EVolumeTextureAlphaInterpretation::kAccumulatedTransmittance);
             graph.AddPass("VolumetricFog_LightIntegration", RDG::PassDesc(RDG::EPassType::kCompute), [&, this, fog_accum](RDG::RenderGraphBuilder &builder)
             {
                 builder.Read(_inject_handle, EResourceUsage::kWriteUAV);

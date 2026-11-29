@@ -1,4 +1,4 @@
-﻿#include "Widgets/EditorLayer.h"
+#include "Widgets/EditorLayer.h"
 #include <cstdlib>
 #include "Widgets/EditorProgressPanel.h"
 #include "Framework/Common/Allocator.hpp"
@@ -48,6 +48,7 @@
 #include "UI/Menu.h"
 #include "UI/Widget.h"
 #include "Widgets/FrameDebuggerWindow.h"
+#include "Widgets/GraphicsAnalyzerWindow.h"
 #include "Widgets/RenderGraphTextureWindow.h"
 #include "Widgets/OutputWindow.h"
 #include "Widgets/TerminalWindow.h"
@@ -2004,12 +2005,23 @@ namespace Ailu
                 }});
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
                 window_entries.push_back({"Asset Doctor", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::AssetDoctorWindow"); }});
-                window_entries.push_back({"Render Graph Textures", []()
+                window_entries.push_back({"Graphics Analyzer", []()
+                {
+                    DockManager::Get().EnsureDockVisible("Ailu::Editor::GraphicsAnalyzerWindow");
+                }});
+                Vector<UI::MenuEntry> legacy_graphics_entries;
+                legacy_graphics_entries.push_back({"Frame Debugger", []()
+                {
+                    if (!DockManager::Get().ActivateDock("Ailu::Editor::FrameDebuggerWindow"))
+                        DockManager::Get().AddDock(MakeRef<FrameDebuggerWindow>());
+                }});
+                legacy_graphics_entries.push_back({"Render Graph Textures", []()
                 {
                     if (!DockManager::Get().ActivateDock("Ailu::Editor::RenderGraphTextureWindow") &&
                         !DockManager::Get().HasDock("Ailu.RenderGraphTextureWindow"))
                         DockManager::Get().AddDock(MakeRef<RenderGraphTextureWindow>());
                 }});
+                window_entries.push_back({"Legacy Graphics Tools", {}, false, std::move(legacy_graphics_entries)});
                 window_entries.push_back({"Common Debug", [this]()
                 {
                     _show_common_debug_window = !_show_common_debug_window;
@@ -3047,22 +3059,6 @@ namespace Ailu
                 }
                 if (ImGui::Button("ProfileWindow"))
                     s_prifile_wd->_is_show = !s_prifile_wd->_is_show;
-                if (ImGui::Button("Show3DTexture"))
-                {
-                    VolumetricFog *fog;
-                    auto renderer = Render::RenderPipeline::Get().GetRenderer();
-                    for (auto &feature: renderer->GetFeatures())
-                    {
-                        if (feature->GetType() == VolumetricFog::StaticType())
-                        {
-                            fog = dynamic_cast<VolumetricFog *>(feature);
-                            break;
-                        }
-                    }
-                    auto tex_view = MakeRef<Texture3DView>();
-                    tex_view->SetSource3D(fog->GetAccTexture());
-                    DockManager::Get().AddDock(tex_view);
-                }
                 if (ImGui::Button("Tracy Profiler"))
                 {
                     auto tarcy_path = Application::GetAiluRoot() + L"Tools/Tracy/tracy-profiler.exe";

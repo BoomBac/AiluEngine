@@ -192,6 +192,7 @@ namespace Ailu
         void SetGlobalBuffer(const String &name, GPUBuffer *buffer);
 
         void SetGlobalTexture(const String &name, Texture *tex);
+        void SetGlobalTexture(const String &name, Texture *tex, u16 view_index);
         void SetGlobalTexture(const String &name, RTHandle handle);
 
         void DrawMesh(Mesh *mesh, Material *material, const Matrix4x4f &world_matrix, u16 sub_mesh = 0u, u32 instance_count = 1u);

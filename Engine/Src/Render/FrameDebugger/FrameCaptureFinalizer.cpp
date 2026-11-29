@@ -10,6 +10,11 @@ namespace Ailu::Render::FrameDebugger
 void FrameCaptureFinalizer::Finalize(const FrameCaptureSession &session, FrameCapture &out_capture)
 {
     auto &mut_session = const_cast<FrameCaptureSession &>(session);
+    out_capture._frame_index = session._frame_index;
+    out_capture._graphs = session._graphs;
+    out_capture._options = session._options;
+    out_capture._captured_images = session._captured_images;
+    out_capture._image_statistics = session._image_statistics;
     auto &global_strings = out_capture.Strings();
     auto &global_objects = out_capture.Objects();
 

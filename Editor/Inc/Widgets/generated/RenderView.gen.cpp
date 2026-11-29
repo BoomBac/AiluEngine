@@ -114,39 +114,3 @@ return Ailu::Editor::GameView::StaticType();
 return Ailu::Editor::GameView::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_GameView(&Ailu::Editor::GameView::StaticType, "Ailu::Editor::GameView");
-const Ailu::Type* Ailu::Editor::Z_Construct_Texture3DView_Type()
-{
-Ailu::Editor::DockWindow::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
-if(cur_type == nullptr)
-{
-TypeInitializer initializer;
-initializer._name = "Texture3DView";
-initializer._size = sizeof(Ailu::Editor::Texture3DView);
-initializer._full_name = "Ailu::Editor::Texture3DView";
-initializer._is_class = true;
-initializer._is_abstract = false;
-initializer._namespace = "Ailu::Editor";
-initializer._base_name = "Ailu::Editor::DockWindow";
-initializer._constructor = []()->Ailu::Editor::Texture3DView* {return new Ailu::Editor::Texture3DView;};
-cur_type = std::make_unique<Ailu::Type>(initializer);
-Ailu::Type::RegisterType(cur_type.get());
-}
-return cur_type.get();
-}
-
-const Ailu::Type* Ailu::Editor::Texture3DView::GetPrivateStaticClass()
-{
-	static const Ailu::Type* type = Z_Construct_Texture3DView_Type();
-	return type;
-}
-
-template<> const Ailu::Type* Ailu::StaticClass<Ailu::Editor::Texture3DView>()
-{
-return Ailu::Editor::Texture3DView::StaticType();
-}
-    const Type *Ailu::Editor::Texture3DView::GetType()
-{
-return Ailu::Editor::Texture3DView::GetPrivateStaticClass();
-}
-ClassTypeRegister s_register_Texture3DView(&Ailu::Editor::Texture3DView::StaticType, "Ailu::Editor::Texture3DView");

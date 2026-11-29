@@ -34,6 +34,15 @@ struct SelectorMatchState
 
 std::unordered_map<ImageCaptureSessionId, SelectorMatchState> s_selector_match_states;
 
+bool MatchesPass(const RenderGraphCaptureSelector &selector, const RDG::RenderGraph &graph,
+                 const RDG::CompiledRenderPass &compiled_pass, u64 view_id, u32 name_ordinal)
+{
+    if ((selector._match_view && selector._view_id != view_id) || selector._pass_name != compiled_pass._pass->_name)
+        return false;
+    return selector._pass_record_index != ~0u ? selector._pass_record_index == graph.GetPassRecordIndex(compiled_pass)
+                                            : selector._pass_name_ordinal == name_ordinal;
+}
+
 bool TryCapturePassResource(ImageCaptureSessionId session_id, RDG::RenderGraph &graph,
                             const RDG::CompiledRenderPass &compiled_pass, u32 resource_index, bool is_input,
                             CommandBuffer &cmd)
@@ -128,7 +137,7 @@ void RenderGraphImageCaptureBridge::RemoveSelector(ImageCaptureSessionId session
 
 void RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(RDG::RenderGraph &graph,
                                                                const RDG::CompiledRenderPass &compiled_pass,
-                                                               CommandBuffer &cmd)
+                                                               CommandBuffer &cmd, u64 view_id)
 {
     if (compiled_pass._pass == nullptr)
         return;
@@ -145,8 +154,7 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(RDG::RenderGraph 
 
     for (const auto &[session_id, selector]: selectors)
     {
-        if (selector._capture_output || selector._pass_name != compiled_pass._pass->_name ||
-            selector._pass_name_ordinal != pass_ordinal)
+        if (selector._capture_output || !MatchesPass(selector, graph, compiled_pass, view_id, pass_ordinal))
             continue;
         const auto &inputs = compiled_pass._pass->_input_access_records;
         if (selector._input_access_index >= inputs.size())
@@ -172,7 +180,7 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(RDG::RenderGraph 
 
 void RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(RDG::RenderGraph &graph,
                                                                 const RDG::CompiledRenderPass &compiled_pass,
-                                                                CommandBuffer &cmd)
+                                                                CommandBuffer &cmd, u64 view_id)
 {
     if (compiled_pass._pass == nullptr)
         return;
@@ -205,11 +213,11 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(RDG::RenderGraph
 
     for (const auto &[session_id, selector]: selectors)
     {
-        if (!selector._capture_output || selector._pass_name != compiled_pass._pass->_name ||
-            selector._pass_name_ordinal != pass_ordinal)
+        if (!selector._capture_output || !MatchesPass(selector, graph, compiled_pass, view_id, pass_ordinal))
             continue;
 
         u32 camera_ordinal = 0u;
+        if (!selector._match_view)
         {
             std::lock_guard lock(s_selector_mutex);
             auto &match_state = s_selector_match_states[session_id];
@@ -221,7 +229,7 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(RDG::RenderGraph
             }
             camera_ordinal = match_state._camera_ordinal++;
         }
-        if (camera_ordinal != selector._camera_ordinal)
+        if (!selector._match_view && camera_ordinal != selector._camera_ordinal)
             continue;
 
         const auto &outputs = compiled_pass._pass->_output_access_records;

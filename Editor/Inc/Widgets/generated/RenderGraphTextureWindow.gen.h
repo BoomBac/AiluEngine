@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __RENDERGRAPHTEXTUREWINDOW_GEN_H__
 //Class RenderGraphTextureWindow begin...........................
-#define RENDERGRAPHTEXTUREWINDOW_GEN_H_36_GENERATED_BODY \
+#define RENDERGRAPHTEXTUREWINDOW_GEN_H_14_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_RenderGraphTextureWindow_Type();\
                                 static const Type* GetPrivateStaticClass();\

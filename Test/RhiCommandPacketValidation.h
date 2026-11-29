@@ -435,6 +435,7 @@ namespace Ailu::Tests
         g_engine_config.enable_graphics_job = true;
         auto capture_callbacks = MakeRef<std::atomic<u32>>(0u);
         FrameCaptureService::RequestCapture(FrameCaptureOptions{});
+        FrameCaptureService::BeginFrame(context.GetFrameCount());
         for (u32 index = 0u; index < 3u; ++index)
         {
             auto command = CommandBufferPool::Get(std::format("CMD frame group {}", index));
@@ -451,7 +452,7 @@ namespace Ailu::Tests
             context.ExecuteCommandBuffer(command);
             CommandBufferPool::Release(command);
         }
-        // Production EndFrame starts the metadata session and GpuCommandWorker::EndFrame finalizes after joining all recorders.
+        // The low-level fixture starts before enqueue, matching the safe RenderPipeline boundary; EndFrame finalizes joined recorders.
         context.EndFrame();
         context.WaitForGpu();
         auto capture = FrameCaptureService::LatestCapture();
@@ -477,6 +478,7 @@ namespace Ailu::Tests
         }
         RequirePool(capture_groups == 4u && capture_dispatches == 3u, "FrameDebugger captured unexpected command group/dispatch counts");
         FrameCaptureService::RequestCapture(FrameCaptureOptions{});
+        FrameCaptureService::BeginFrame(context.GetFrameCount());
         auto canceled_capture = CommandBufferPool::Get("CMD canceled capture writer");
         canceled_capture->RecordNativeCallback([](RHICommandBuffer *) { throw std::runtime_error("CMD canceled metadata recording"); });
         context.ExecuteCommandBuffer(canceled_capture);
@@ -489,6 +491,7 @@ namespace Ailu::Tests
             "Failed recording did not automatically discard its joined FrameDebugger session");
         auto recovered_capture_callbacks = MakeRef<std::atomic<u32>>(0u);
         FrameCaptureService::RequestCapture(FrameCaptureOptions{});
+        FrameCaptureService::BeginFrame(context.GetFrameCount());
         auto recovered_capture = CommandBufferPool::Get("CMD healthy capture after canceled writer");
         recovered_capture->RecordNativeCallback([recovered_capture_callbacks](RHICommandBuffer *recording)
         {

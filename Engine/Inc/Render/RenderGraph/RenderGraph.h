@@ -8,6 +8,7 @@
 #include "Render/LegacyTexture.h"
 #include "Render/RenderGraph/RelativeExtent.h"
 #include "RenderGraphFwd.h"
+#include "RenderGraphSnapshot.h"
 
 #include <algorithm>
 
@@ -84,6 +85,12 @@ namespace Ailu::Render::RDG
         }
     };
 
+    inline RenderGraphAccessSnapshot::RenderGraphAccessSnapshot(const ResourceAccess &access)
+        : _usage(access._usage), _load(access._load), _store(access._store), _mip_level(access._mip_level), _mip_count(access._mip_count),
+          _array_slice(access._array_slice), _array_slice_count(access._array_slice_count), _all_sub_resources(access._all_sub_resources)
+    {
+    }
+
     struct ResourceAccessRecord
     {
         RGHandle _handle;
@@ -128,59 +135,6 @@ namespace Ailu::Render::RDG
         u32 _usage_count = 0u;
     };
 
-    struct RenderGraphTextureSnapshot
-    {
-        RGHandle _handle{};
-        String _name;
-        bool _is_imported = false;
-        bool _is_transient = false;
-        bool _is_allocated = false;
-        bool _has_physical_desc = false;
-        RHI::TextureDesc _physical_desc{};
-    };
-
-    struct RenderGraphPassAccessSnapshot
-    {
-        RGHandle _handle{};
-        String _resource_name;
-        ResourceAccess _access;
-        u32 _access_index = 0u;
-        bool _is_output = false;
-        bool _is_imported = false;
-        bool _has_producer = false;
-        bool _is_allocated = false;
-    };
-
-    struct RenderGraphPassSnapshot
-    {
-        String _name;
-        EPassType _type = EPassType::kGraphics;
-        u32 _sorted_index = 0u;
-        u32 _record_index = 0u;
-        u32 _name_ordinal = 0u;
-        Vector<RenderGraphPassAccessSnapshot> _accesses;
-    };
-
-    struct RenderGraphDebugSnapshot
-    {
-        u64 _frame_index = 0u;
-        u64 _camera_runtime_id = 0u;
-        u64 _source_camera_id = 0u;
-        u64 _request_sequence = 0u;
-        u64 _scene_identity = 0u;
-        u32 _array_slice = 0u;
-        u64 _view_id = 0u;
-        String _camera_name;
-        String _execution_status = "Executed";
-        f32 _camera_near = 0.0f;
-        f32 _camera_far = 0.0f;
-        bool _camera_is_perspective = false;
-        bool _depth_linearization_available = false;
-        u64 _execution_id = 0u;
-        Vector<RenderGraphTextureSnapshot> _textures;
-        Vector<RenderGraphPassSnapshot> _passes;
-    };
-
     class AILU_API RenderPass
     {
     public:
@@ -195,6 +149,7 @@ namespace Ailu::Render::RDG
                 pass->_output_access_records.clear();
                 pass->_callback = nullptr;
                 pass->_name = "noname";
+                pass->_is_debugger_internal = false;
             }
         }
         RenderPass() : RenderPass("noname") {};
@@ -227,6 +182,7 @@ namespace Ailu::Render::RDG
         //private:
         String _name;
         EPassType _type;
+        bool _is_debugger_internal = false;
         Vector<RGHandle> _input_handles; // 输入资源句柄
         Vector<RGHandle> _output_handles;// 输出资源句柄
         Vector<ResourceAccessRecord> _input_access_records;
@@ -257,8 +213,12 @@ namespace Ailu::Render::RDG
         RGHandle GetTexture(const String &name);
         RGHandle GetBuffer(const String &name);
         String GetResourceName(RGHandle handle) const;
+        // Stable logical role label for this graph only; never renames the physical Texture or weakens access identity checks.
+        void SetResourceDebugName(RGHandle handle, StringView name);
         TextureDesc GetTextureDesc(RGHandle handle) const;
         bool GetPhysicalTextureDesc(RGHandle handle, RHI::TextureDesc &out_desc) const;
+        void SetTextureDebugSemantic(RGHandle handle, EVolumeTextureAlphaInterpretation meaning);
+        EVolumeTextureAlphaInterpretation GetTextureDebugSemantic(RGHandle handle) const;
         bool GetUniqueTextureHandle(StringView name, RGHandle &out_handle) const;
         bool GetPassAccessTextureHandle(u32 pass_record_index, StringView pass_name, u32 access_index,
                                         bool is_output, StringView resource_name, RGHandle &out_handle) const;
@@ -267,6 +227,10 @@ namespace Ailu::Render::RDG
                                     u16 source_view_index, u16 blit_pass_index, u32 mip_level, u32 array_slice,
                                     std::function<bool()> request_is_current);
         u32 GetPassNameOrdinal(const CompiledRenderPass &compiled_pass) const;
+        bool AddBoundaryTextureObserver(u32 pass_record_index, StringView pass_name, u32 access_index, bool is_output,
+            StringView resource_name, u32 mip_level, Ref<RenderTexture> color, Ref<RenderTexture> depth,
+            std::function<void(Texture *, CommandBuffer *)> draw, std::function<bool()> request_is_current);
+        u32 GetPassRecordIndex(const CompiledRenderPass &compiled_pass) const;
 
         // 添加一个渲染Pass
         void AddPass(const String &name, PassDesc desc, SetupFunction setup_func, ExecuteFunction executor);
@@ -311,6 +275,18 @@ namespace Ailu::Render::RDG
         bool _is_debug = false;
 
     private:
+        struct BoundaryTextureObserver
+        {
+            u32 _pass_record_index;
+            RGHandle _source;
+            u32 _mip_level;
+            bool _is_output;
+            Ref<RenderTexture> _color, _depth;
+            std::function<void(Texture *, CommandBuffer *)> _draw;
+            std::function<bool()> _request_is_current;
+        };
+        void RecordBoundaryTextureObservers(GraphicsContext &context, const CompiledRenderPass &pass, bool is_output);
+        Vector<BoundaryTextureObserver> _boundary_texture_observers;
         struct ResourceNode;
         RGHandle *FindHandlePtr(RGHandle handle);
         void ResetResourceNodeVersions(ResourceNode &node);
@@ -412,6 +388,7 @@ namespace Ailu::Render::RDG
             u32 _mip_count = 1u;
             u32 _array_slice_count = 1u;
             bool _is_depth_resource = false;
+            EVolumeTextureAlphaInterpretation _volume_alpha_interpretation = EVolumeTextureAlphaInterpretation::kUnspecified;
             static constexpr u32 kInvalidCompileIndex = ~0u;
             u32 _compile_index = kInvalidCompileIndex;
             Vector<ResourceVersion> _versions;
@@ -420,7 +397,6 @@ namespace Ailu::Render::RDG
         std::mutex _mutex;
         mutable std::mutex _debug_snapshot_mutex;
         Vector<RenderGraphDebugSnapshot> _debug_snapshots;
-        u64 _execution_id = 0u;
         Vector<RenderPass *> _passes;
         Vector<RenderPass *> _sorted_passes;
         Vector<CompiledRenderPass> _compiled_passes;

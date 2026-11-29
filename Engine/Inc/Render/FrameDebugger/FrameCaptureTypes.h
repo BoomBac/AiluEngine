@@ -1,11 +1,12 @@
 #pragma once
 
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Core/SmartPtr.h"
+#include "Render/FrameDebugger/CapturedTextureImage.h"
 
 namespace Ailu::Render::RDG
 {
-    class RenderGraph;
-    struct CompiledRenderPass;
+    struct RenderGraphDebugSnapshot;
 }
 
 namespace Ailu::Render::FrameDebugger
@@ -14,13 +15,13 @@ using CaptureStringId = u32;
 using CaptureObjectId = u64;
 constexpr u32 kInvalidFrameEventId = ~0u;
 
-// Transient metadata filled by RenderGraph::Execute() and forwarded to the command recording thread via
-// CommandBuffer/SubmitParams. Resolved into RenderGraphPassCapture / RenderGraphResourceAccessCapture /
-// ResourceBarrierCapture in RecordCommandGroup(). Must not be written into the final FrameCapture.
+// Owned immutable values survive graph EndFrame and pooled pass/resource reuse before native recording.
 struct CapturePassMetadata
 {
-    RDG::RenderGraph *_render_graph = nullptr;
-    const RDG::CompiledRenderPass *_compiled_pass = nullptr;
+    Ref<const RDG::RenderGraphDebugSnapshot> _graph_snapshot;
+    u32 _sorted_index = ~0u;
+    u32 _submission_index = 0u;
+    bool _allow_parallel_recording = true;
 };
 
 enum class ECaptureObjectType : u8
@@ -139,6 +140,11 @@ struct RenderGraphPassCapture
     u16 _pre_barrier_count = 0u;
     u32 _post_barrier_range_begin = 0u;
     u16 _post_barrier_count = 0u;
+    u64 _view_id = 0u;
+    u64 _graph_execution_id = 0u;
+    u32 _pass_record_index = ~0u;
+    u32 _sorted_index = ~0u;
+    bool _is_debugger_internal = false;
 };
 
 enum class EResourceUsage : u32;
@@ -259,7 +265,9 @@ enum class EFrameCaptureOutputMode : u8
 {
     kMetadataOnly,
     kOutputThumbnails,
-    kFullOutputHistory
+    kFullOutputHistory,
+    // Every declared application texture access boundary, without staged selections.
+    kFullFrame
 };
 
 struct FrameCaptureOptions
@@ -271,6 +279,23 @@ struct FrameCaptureOptions
     bool _capture_resource_names = true;
     bool _capture_binding_reasons = true;
     bool _capture_barriers = true;
+    Vector<CapturedTextureSelection> _texture_selections;
+    u64 _gpu_preview_budget = 64ull * 1024ull * 1024ull;
+    u64 _readback_budget = 128ull * 1024ull * 1024ull;
+    u64 _cpu_image_budget = 128ull * 1024ull * 1024ull;
+};
+
+constexpr u32 kMaxCapturedTextureSelections = 16u;
+constexpr u32 kMaxCapturedTextureImages = 64u;
+constexpr u32 kMaxFullFrameTextureImages = 4096u;
+
+struct CapturedImageStatistics
+{
+    u64 _gpu_preview_bytes = 0u;
+    u64 _readback_bytes = 0u;
+    u64 _cpu_image_bytes = 0u;
+    u32 _rejected_selection_count = 0u;
+    bool _is_partial = false;
 };
 
 enum class EFrameEventFilter : u32

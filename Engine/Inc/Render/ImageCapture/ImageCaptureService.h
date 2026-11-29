@@ -15,6 +15,8 @@ public:
     static bool TryCapture(ImageCaptureSessionId session_id, CommandBuffer &cmd, Texture *texture,
                            const ImageCaptureTextureDesc &texture_desc);
     static void Cancel(ImageCaptureSessionId session_id);
+    // Memory-only sessions remain queryable until explicitly released; cleanup waits for all readbacks and background jobs.
+    static void ReleaseMemorySession(ImageCaptureSessionId session_id);
     static ImageCaptureStatus GetStatus(ImageCaptureSessionId session_id);
     static void Tick();
     static void Shutdown();

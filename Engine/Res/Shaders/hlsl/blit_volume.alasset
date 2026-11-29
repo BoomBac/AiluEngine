@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "f97d7df4-6d9b-48d4-a44b-0981e8f0f376",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "blit_volume",
+        "_dependencies": []
+    },
+    "_file": "blit_volume.hlsl",
+    "_vs_entry": "FullscreenVSMain",
+    "_ps_entry": "PSMainDebugVolumeFloat"
+}

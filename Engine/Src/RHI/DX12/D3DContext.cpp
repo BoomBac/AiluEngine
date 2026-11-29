@@ -321,55 +321,55 @@ namespace Ailu::RHI::DX12
             return FrameDebugger::ECaptureObjectType::kBuffer;
         }
 
-        // 把 RenderGraph compiled pass 的元数据解析为不可变捕获数据。该函数运行在命令录制线程，
-        // 元数据（RenderGraph/CompiledRenderPass 指针）在整个 Capture 帧内保持有效，不写入最终 FrameCapture。
+        // Snapshot values are owned by the queued packet; graph pools may already have been recycled.
         u32 RecordRenderGraphPassCapture(FrameDebugger::FrameCaptureWriter &writer,
                                          const FrameDebugger::CapturePassMetadata &meta)
         {
-            if (meta._compiled_pass == nullptr)
+            if (!meta._graph_snapshot || meta._sorted_index >= meta._graph_snapshot->_passes.size())
                 return FrameDebugger::kInvalidFrameEventId;
-            const auto *compiled_pass = meta._compiled_pass;
-            auto *graph = meta._render_graph;
-            if (compiled_pass == nullptr || graph == nullptr || compiled_pass->_pass == nullptr)
-                return FrameDebugger::kInvalidFrameEventId;
-            const auto *pass = compiled_pass->_pass;
-
+            const auto &graph = *meta._graph_snapshot;
+            const auto &pass = graph._passes[meta._sorted_index];
             FrameDebugger::RenderGraphPassCapture pass_cap;
-            pass_cap._name = writer.InternString(pass->_name);
-            pass_cap._pass_type = (u8) pass->_type;
-            pass_cap._submission_index = compiled_pass->_submission_index;
-            pass_cap._allow_parallel_recording = compiled_pass->_allow_parallel_recording;
-
-            const auto record_access = [&](const RDG::ResourceAccessRecord &record)
+            pass_cap._name = writer.InternString(pass._name);
+            pass_cap._pass_type = static_cast<u8>(pass._type);
+            pass_cap._submission_index = meta._submission_index;
+            pass_cap._allow_parallel_recording = meta._allow_parallel_recording;
+            pass_cap._view_id = graph._view_id;
+            pass_cap._graph_execution_id = graph._execution_id;
+            pass_cap._pass_record_index = pass._record_index;
+            pass_cap._sorted_index = pass._sorted_index;
+            pass_cap._is_debugger_internal = pass._is_debugger_internal;
+            const auto record_accesses = [&](bool is_output)
             {
-                auto *res = graph->Resolve<GpuResource>(record._handle);
-                FrameDebugger::RenderGraphResourceAccessCapture access_cap;
-                access_cap._resource_id = writer.RegisterObject(res, CaptureObjectTypeForResource(res),
-                                                                writer.InternString(res != nullptr ? res->Name() : ""));
-                access_cap._resource_name = writer.InternString(res != nullptr ? res->Name() : "");
-                access_cap._handle_id = record._handle._id;
-                access_cap._handle_version = record._handle._version;
-                access_cap._usage = (u32) record._access._usage;
-                access_cap._load_action = (u8) record._access._load;
-                access_cap._store_action = (u8) record._access._store;
-                access_cap._mip_level = record._access._mip_level;
-                access_cap._mip_count = record._access._mip_count;
-                access_cap._array_slice = record._access._array_slice;
-                access_cap._array_slice_count = record._access._array_slice_count;
-                access_cap._all_sub_resources = record._access._all_sub_resources;
-                writer.RecordRenderGraphResourceAccess(access_cap);
+                const u32 begin = writer.RGResourceAccessDataIndex();
+                for (const auto &record : pass._accesses)
+                {
+                    if (record._is_output != is_output)
+                        continue;
+                    FrameDebugger::RenderGraphResourceAccessCapture access_cap;
+                    const auto name = writer.InternString(record._resource_name);
+                    access_cap._resource_id = writer.RegisterObject(reinterpret_cast<void *>(record._runtime_instance_id),
+                        record._is_texture ? FrameDebugger::ECaptureObjectType::kTexture : FrameDebugger::ECaptureObjectType::kBuffer, name);
+                    access_cap._resource_name = name;
+                    access_cap._handle_id = record._handle._id;
+                    access_cap._handle_version = record._handle._version;
+                    access_cap._usage = static_cast<u32>(record._access._usage);
+                    access_cap._load_action = static_cast<u8>(record._access._load);
+                    access_cap._store_action = static_cast<u8>(record._access._store);
+                    access_cap._mip_level = record._access._mip_level;
+                    access_cap._mip_count = record._access._mip_count;
+                    access_cap._array_slice = record._access._array_slice;
+                    access_cap._array_slice_count = record._access._array_slice_count;
+                    access_cap._all_sub_resources = record._access._all_sub_resources;
+                    writer.RecordRenderGraphResourceAccess(access_cap);
+                }
+                return static_cast<u16>(writer.RGResourceAccessDataIndex() - begin);
             };
             pass_cap._input_range_begin = writer.RGResourceAccessDataIndex();
-            for (const auto &record: pass->_input_access_records)
-                record_access(record);
-            pass_cap._input_count = (u16) (writer.RGResourceAccessDataIndex() - pass_cap._input_range_begin);
-
+            pass_cap._input_count = record_accesses(false);
             pass_cap._output_range_begin = writer.RGResourceAccessDataIndex();
-            for (const auto &record: pass->_output_access_records)
-                record_access(record);
-            pass_cap._output_count = (u16) (writer.RGResourceAccessDataIndex() - pass_cap._output_range_begin);
-
-            // Pre/post barriers 以事件形式由 D3DContext::ProcessGpuCommand 记录，这里不重复写入，
+            pass_cap._output_count = record_accesses(true);
+            // Surviving native transitions/UAV barriers are recorded by D3DCommandBuffer::FlushResourceBarriers.
             // 避免 barrier 数组和统计被双倍计数。
 
             return writer.RecordRenderGraphPassEvent(pass_cap);
@@ -542,9 +542,6 @@ namespace Ailu::RHI::DX12
                 // 帧边界取走本帧 Resolve 计数快照：与渲染无重叠，自动化读数稳定。
                 Render::GpuResourceRegistry::TakeResolveStats();
                 ImageCaptureService::Tick();
-#if AILU_ENABLE_FRAME_DEBUGGER
-                Render::FrameDebugger::FrameCaptureService::BeginFrame(_ctx->GetFrameCount());
-#endif
                 {
                     PROFILE_BLOCK_CPU("GpuCommandWorker_RunAsync")
                     Vector<Ref<RHICommandBuffer>> recorded_cmds;
@@ -1995,9 +1992,6 @@ namespace Ailu::RHI::DX12
         CollectRetiredResourceStates();
         GpuResourceRegistry::TakeResolveStats();
         ImageCaptureService::Tick();
-#if AILU_ENABLE_FRAME_DEBUGGER
-        Render::FrameDebugger::FrameCaptureService::BeginFrame(GetFrameCount());
-#endif
         Vector<GfxCommand *> cmds{CommandPool::Get().Alloc<CommandEndFrame>()};
         SubmitParams params{"EndFrame", true};
         params._descriptor_preparation = std::exchange(_descriptor_preparation, D3DDescriptorMgr::Get().GpuAllocator().BeginRecording());
@@ -3482,18 +3476,29 @@ namespace Ailu::RHI::DX12
                 TextureReadbackLayout &layout = layouts.emplace_back();
                 layout._subresource = subresource;
                 UINT64 required_size = 0u;
-                m_device->GetCopyableFootprints(&source_desc, subresource._subresource, 1u, total_bytes,
+                // Required size is relative to this query's placement base. Pack independent subresources explicitly.
+                m_device->GetCopyableFootprints(&source_desc, subresource._subresource, 1u, 0u,
                                                 &layout._footprint, &layout._row_count, &layout._row_size,
                                                 &required_size);
-                if (required_size <= total_bytes || layout._row_size == 0u ||
+                if (required_size == 0u || required_size == std::numeric_limits<u64>::max() || layout._row_size == 0u ||
                     layout._row_size > std::numeric_limits<u32>::max() ||
-                    layout._footprint.Footprint.RowPitch > std::numeric_limits<u32>::max())
+                    layout._footprint.Footprint.RowPitch > std::numeric_limits<u32>::max() ||
+                    total_bytes > std::numeric_limits<u64>::max() - (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u))
                 {
                     ImageCaptureService::FailReadback(texture_cmd->_session_id, texture_cmd->_readback_id,
                                                       "GetCopyableFootprints failed");
                     return;
                 }
-                total_bytes = required_size;
+                const u64 aligned_offset = (total_bytes + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u) &
+                    ~static_cast<u64>(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u);
+                if (required_size > std::numeric_limits<u64>::max() - aligned_offset)
+                {
+                    ImageCaptureService::FailReadback(texture_cmd->_session_id, texture_cmd->_readback_id,
+                                                      "texture readback size overflow");
+                    return;
+                }
+                layout._footprint.Offset = aligned_offset;
+                total_bytes = aligned_offset + required_size;
             }
             if (!ImageCaptureService::PrepareReadback(texture_cmd->_session_id, texture_cmd->_readback_id, total_bytes))
                 return;
@@ -3610,8 +3615,9 @@ namespace Ailu::RHI::DX12
                                         footprint.RowPitch,
                                         layout._row_count,
                                         footprint.RowPitch * layout._row_count,
-                                        footprint.Width,
-                                        footprint.Height,
+                                        // Copy footprints may round BC dimensions up to a whole block. Preserve the logical mip extent for consumers/picking.
+                                        std::max(1u, source_signature._width >> layout._subresource._mip_level),
+                                        std::max(1u, source_signature._height >> layout._subresource._mip_level),
                                         footprint.Depth,
                                         layout._subresource._mip_level,
                                         layout._subresource._array_slice});

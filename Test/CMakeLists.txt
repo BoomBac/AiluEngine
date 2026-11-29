@@ -1,4 +1,59 @@
 project (Test)
+add_executable(GraphicsAnalyzerLayoutSmoke EXCLUDE_FROM_ALL GraphicsAnalyzerLayoutSmoke.cpp)
+target_compile_features(GraphicsAnalyzerLayoutSmoke PRIVATE cxx_std_20)
+target_include_directories(GraphicsAnalyzerLayoutSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(GraphicsAnalyzerLayoutSmoke PRIVATE UNICODE _UNICODE)
+target_link_libraries(GraphicsAnalyzerLayoutSmoke PRIVATE Engine)
+if(MSVC)
+    target_compile_options(GraphicsAnalyzerLayoutSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(GraphicsAnalyzerLayoutSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME GraphicsAnalyzerLayoutSmoke COMMAND GraphicsAnalyzerLayoutSmoke)
+add_custom_command(TARGET GraphicsAnalyzerLayoutSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GraphicsAnalyzerLayoutSmoke>"
+    VERBATIM)
+
+add_executable(GraphicsAnalyzerModelSmoke EXCLUDE_FROM_ALL GraphicsAnalyzerModelSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/GraphicsAnalyzerModel.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/FrameCaptureSession.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/FrameCaptureWriter.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/FrameCaptureFinalizer.cpp")
+target_compile_features(GraphicsAnalyzerModelSmoke PRIVATE cxx_std_20)
+target_include_directories(GraphicsAnalyzerModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(GraphicsAnalyzerModelSmoke PRIVATE AILU_BUILD_DLL UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(GraphicsAnalyzerModelSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(GraphicsAnalyzerModelSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME GraphicsAnalyzerModelSmoke COMMAND GraphicsAnalyzerModelSmoke)
+
+add_executable(RenderGraphCanvasModelSmoke EXCLUDE_FROM_ALL RenderGraphCanvasModelSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/RenderGraphCanvasModel.cpp")
+target_compile_features(RenderGraphCanvasModelSmoke PRIVATE cxx_std_20)
+target_include_directories(RenderGraphCanvasModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(RenderGraphCanvasModelSmoke PRIVATE AILU_BUILD_DLL UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(RenderGraphCanvasModelSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(RenderGraphCanvasModelSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME RenderGraphCanvasModelSmoke COMMAND RenderGraphCanvasModelSmoke)
+
+add_executable(CapturedTextureImageSmoke EXCLUDE_FROM_ALL CapturedTextureImageSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Render/FrameDebugger/CapturedTextureImage.cpp")
+target_compile_features(CapturedTextureImageSmoke PRIVATE cxx_std_20)
+target_link_libraries(CapturedTextureImageSmoke PRIVATE DirectXTex)
+target_include_directories(CapturedTextureImageSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(CapturedTextureImageSmoke PRIVATE AILU_BUILD_DLL UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(CapturedTextureImageSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(CapturedTextureImageSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME CapturedTextureImageSmoke COMMAND CapturedTextureImageSmoke)
+
 # CPU placement algorithm is validated independently of the Engine DLL and GPU initialization.
 add_executable(SurfelPlacementSmoke SurfelPlacementSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Engine/Src/Render/Features/Surfel/SurfelPlacement.cpp")
@@ -1059,10 +1114,14 @@ foreach(format_test RhiLegacyFormatSmoke RhiFormatDx12Smoke RhiTextureDx12Smoke 
 endforeach()
 
 add_executable(RhiValidation RhiValidation.cpp
+    ${ENGINE_ROOT_PATH}/Src/Render/RenderGraph/RenderGraphTextureDebugger.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DResourceStateTracker.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
     ${ENGINE_ROOT_PATH}/Src/RHI/DX12/DescriptorManager.cpp)
 ailu_configure_test_target(RhiValidation)
+if(MSVC)
+    target_compile_options(RhiValidation PRIVATE /bigobj)
+endif()
 target_compile_definitions(RhiValidation PRIVATE AILU_RHI_VALIDATE_IMGUI=$<BOOL:${AILU_WITH_IMGUI}>)
 target_link_libraries(RhiValidation PRIVATE d3d12 d3dcompiler dxgi psapi)
 set_target_properties(RhiValidation PROPERTIES

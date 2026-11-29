@@ -50,6 +50,7 @@ struct CaptureSession
     std::unordered_map<ImageCaptureReadbackId, u64> _in_flight;
     Vector<ManifestFrame> _frames;
     Vector<std::future<void>> _encoding_jobs;
+    bool _release_requested = false;
 };
 
 struct ManifestSnapshot
@@ -323,17 +324,23 @@ ImageCaptureSessionId ImageCaptureService::BeginSequence(const ImageCaptureSeque
         session->_status._session_id = session_id;
         session->_status._state = EImageCaptureState::kPending;
         session->_status._requested_frame_count = session->_desc._frame_count;
-        session->_output_directory = std::filesystem::path(root) / std::format(L"session_{}", session_id);
-        session->_manifest_path = std::filesystem::path(session->_output_directory) / L"capture.json";
+        if (desc._memory_sink)
+            session->_desc._write_manifest = false;
+        else
+        {
+            session->_output_directory = std::filesystem::path(root) / std::format(L"session_{}", session_id);
+            session->_manifest_path = std::filesystem::path(session->_output_directory) / L"capture.json";
+        }
         output_directory = session->_output_directory;
-        unsupported_output_format = session->_desc._output_format != EImageCaptureOutputFormat::kDdsNative &&
+        unsupported_output_format = !desc._memory_sink && session->_desc._output_format != EImageCaptureOutputFormat::kDdsNative &&
                                     session->_desc._output_format != EImageCaptureOutputFormat::kPng;
         s_sessions.emplace(session_id, std::move(session));
     }
 
     try
     {
-        std::filesystem::create_directories(std::filesystem::path(output_directory));
+        if (!desc._memory_sink)
+            std::filesystem::create_directories(std::filesystem::path(output_directory));
     }
     catch (const std::exception &exception)
     {
@@ -491,8 +498,17 @@ ImageCaptureStatus ImageCaptureService::GetStatus(ImageCaptureSessionId session_
     return status;
 }
 
+void ImageCaptureService::ReleaseMemorySession(ImageCaptureSessionId session_id)
+{
+    std::lock_guard lock(s_mutex);
+    if (const auto iter = s_sessions.find(session_id); iter != s_sessions.end() && iter->second->_desc._memory_sink)
+        iter->second->_release_requested = true;
+}
+
 void ImageCaptureService::Tick()
 {
+    // Readback callback registration borrows a session under this lock while adding its future.
+    std::lock_guard encoding_lock(s_encoding_mutex);
     std::lock_guard lock(s_mutex);
     const u64 engine_frame_index = GraphicsContext::Get().GetFrameCount();
     for (auto &[session_id, session]: s_sessions)
@@ -523,6 +539,19 @@ void ImageCaptureService::Tick()
             LOG_INFO("[ImageCapture] Session {} completed", session_id);
         }
     }
+    std::erase_if(s_sessions, [](const auto &entry)
+    {
+        const auto &session = *entry.second;
+        const auto state = session._status._state;
+        const bool terminal = state == EImageCaptureState::kCompleted || state == EImageCaptureState::kCancelled ||
+            state == EImageCaptureState::kFailed;
+        if (!session._release_requested || !terminal || !session._in_flight.empty())
+            return false;
+        return std::all_of(session._encoding_jobs.begin(), session._encoding_jobs.end(), [](const auto &job)
+        {
+            return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        });
+    });
 }
 
 void ImageCaptureService::Shutdown()
@@ -658,15 +687,21 @@ void ImageCaptureService::CompleteReadback(ImageCaptureReadbackData &&data)
     const String extension = want_png ? ".png" : ".dds";
     const String file_name = std::format("{}_{:04}{}", desc._file_prefix, data._capture_index, extension);
     const WString file_path = std::filesystem::path(output_directory) / file_name;
-    DdsCaptureEncoder dds_encoder;
-    PngCaptureEncoder png_encoder(desc._tone_map_hdr);
-    ImageCaptureEncoder &encoder = want_png ? static_cast<ImageCaptureEncoder &>(png_encoder)
-                                             : static_cast<ImageCaptureEncoder &>(dds_encoder);
-    if (!encoder.Encode(image, file_path, error))
+    Ref<const ImageCaptureCpuImage> memory_image;
+    if (desc._memory_sink)
+        memory_image = MakeRef<const ImageCaptureCpuImage>(std::move(image));
+    else
     {
-        ReportError(data._session_id, std::format("{} encode failed: {}", want_png ? "PNG" : "DDS", error));
-        ReleaseReadback(data._session_id, data._readback_id);
-        return;
+        DdsCaptureEncoder dds_encoder;
+        PngCaptureEncoder png_encoder(desc._tone_map_hdr);
+        ImageCaptureEncoder &encoder = want_png ? static_cast<ImageCaptureEncoder &>(png_encoder)
+                                                 : static_cast<ImageCaptureEncoder &>(dds_encoder);
+        if (!encoder.Encode(image, file_path, error))
+        {
+            ReportError(data._session_id, std::format("{} encode failed: {}", want_png ? "PNG" : "DDS", error));
+            ReleaseReadback(data._session_id, data._readback_id);
+            return;
+        }
     }
 
     bool write_manifest = false;
@@ -683,7 +718,8 @@ void ImageCaptureService::CompleteReadback(ImageCaptureReadbackData &&data)
             return;
         }
         session._status._completed_frame_count++;
-        session._frames.push_back({data._capture_index, data._engine_frame_index, file_name});
+        if (!desc._memory_sink)
+            session._frames.push_back({data._capture_index, data._engine_frame_index, file_name});
         write_manifest = desc._write_manifest;
         ReleaseReadbackLocked(session, data._readback_id);
         if (session._status._state == EImageCaptureState::kCapturing &&
@@ -695,6 +731,11 @@ void ImageCaptureService::CompleteReadback(ImageCaptureReadbackData &&data)
             session._status._state = EImageCaptureState::kCompleted;
             LOG_INFO("[ImageCapture] Session {} completed", data._session_id);
         }
+    }
+    if (desc._memory_sink)
+    {
+        desc._memory_sink(std::move(memory_image), data._engine_frame_index);
+        return;
     }
     if (write_manifest && !WriteManifestForSession(data._session_id))
     {

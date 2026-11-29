@@ -11,6 +11,9 @@
 #include "Framework/Common/Profiler.h"
 #include "Render/CommandBuffer.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
+#if AILU_ENABLE_FRAME_DEBUGGER
+#include "Render/FrameDebugger/FrameCaptureService.h"
+#endif
 #include "UI/GameUI.h"
 #include "UI/UIRenderer.h"
 #include "Render/FrameAllocator.h"
@@ -147,6 +150,9 @@ namespace Ailu::Render
             SceneManagement::SceneMgr::Get().ReleaseRetiredRuntimeScene();
         // Cache metadata is main-thread owned; frame cleanup runs on the render worker.
         const u64 frame_index = GraphicsContext::Get().GetFrameCount();
+#if AILU_ENABLE_FRAME_DEBUGGER
+        FrameDebugger::FrameCaptureService::BeginFrame(frame_index);
+#endif
         std::erase_if(_game_view_output_cache, [frame_index, this](const auto &entry)
         {
             return entry._texture != _game_view_output && frame_index > entry._last_used_frame && frame_index - entry._last_used_frame > 120u;

@@ -17,7 +17,6 @@ namespace Ailu
         class Camera;
         class Texture;
         class RenderTexture;
-        class VolumeTexturePreviewPass;
     }// namespace Render
     namespace UI
     {
@@ -205,27 +204,6 @@ namespace Ailu
             UI::Text *_no_main_camera_text = nullptr;
         };
 
-        ACLASS()
-        class Texture3DView : public DockWindow
-        {
-            GENERATED_BODY()
-        public:
-            Texture3DView();
-            ~Texture3DView();
-            void Update(f32 dt) final;
-            void SetSource3D(Render::Texture* tex); // 3D 纹理源
-        private:
-            UI::SplitView* _split_view = nullptr;
-            UI::Image* _left_preview = nullptr;          // 2D 预览
-            UI::VerticalBox* _right_menu = nullptr;
-            Render::Texture* _source_3d = nullptr;
-            Render::Texture* _preview_2d = nullptr; // 2D 预览 RT
-            f32 _slice = 0.0f;                      // [0,1]
-            i32 _axis = 2;                          // 0=X,1=Y,2=Z
-            i32 _mip = 0;
-            Ref<Render::VolumeTexturePreviewPass> _pass;
-            OrbitCameraController _orbit_controller;
-        };
     }
 }
 #endif// !__RENDER_VIEW__

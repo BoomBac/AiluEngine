@@ -259,6 +259,109 @@ Editor uses `SetRenderGraphDebugEnabled`, value snapshots from `GetRenderGraphDe
 and bounded preview/thumbnail request methods. Renderer no longer exposes a mutable GetRenderGraph reference to Editor/automation.
 Selections and freeze requests use stable ViewId rather than borrowing a Camera or Graph from a previous View.
 
+`IsDebugTextureColorFormatSupported` in public `DebugTexturePreviewTypes.h` is the shared Live color-format admission helper used by Engine and Editor.
+Its 26 formats cover R/RG/RGBA 8-bit UNorm/SNorm, R/RG/RGBA 16-bit UNorm/SNorm/Float, R/RG/RGB/RGBA 32-bit Float, RGBA8/BGRA8/BGRX8
+sRGB variants, linear BGRA8/BGRX8, R11G11B10Float and RGB10A2Unorm. It also admits all 21 declared uint/sint colors and 14 BC1–BC7 variants.
+Multisampled previews remain unsupported. Single-sample uncompressed 3D color textures have a separate access-boundary preview contract below.
+Admission still requires a sampled source usage, backend typed-SRV shader-load capability and a renderable preview target; it is not a readiness guarantee.
+
+Live previews and thumbnails render into linear RGBA32Float targets and use typed Texture2D.Load instead of requiring filtered sampling support.
+Integer SRVs use uint4/int4 shaders, with uint divided by its component type maximum and sint mapped from its complete type range to 0–1.
+This is a display mapping; exact integer inspection uses separately retained raw component bits. BC SRVs use hardware float decoding.
+Scalar colors expand to RRR1, RG retains RG01, and signed/HDR values survive this intermediate target. Native sRGB typed views decode RGB during Load;
+the shader's format flag prevents a second manual decode, while alpha remains linear. Display channel, exposure and color-space interpretation are
+presentation parameters. The 64 MiB preview limit uses the actual target pixel payload, width × height × 4 × sizeof(float), with aggregate thumbnail
+targets counted at the same 16 bytes/pixel. It does not measure physical heap overhead or residency.
+
+Explicit mip/slice selection passes the flattened SRV view index through indexed CommandBuffer::Blit and the explicit-view SetGlobalTexture overload.
+Array textures and cube faces use separate float/uint/int array passes with a matching Texture2DArray SRV; the selected physical layer appears
+as layer zero in that view. Ordinary 2D textures use the Texture2D pass. The debugger checks the graph's legacy texture dimension as well as its
+physical descriptor, including imported Tex2DArray resources with only one physical layer. Existing per-mip/per-layer/face view contracts remain intact.
+These previews retain ordinary RenderGraph ReadRange/state/queue lifetime and introduce no replay or synchronous GPU-idle wait.
+
+Live 3D previews require an explicit application pass/access. `RenderGraphTextureDebugger` registers a generation-guarded boundary observer;
+`RenderGraph::Execute` submits its independent command buffer immediately before or after the original compiled command, in the same DIRECT FIFO.
+The observer temporarily reads only the selected mip and restores its compiled required/final state before the following application pass.
+It retains the preview color/depth owners through normal native command/fence ownership and never resolves transient pointers from Editor UI.
+The existing Texture3D full-volume SRV for one mip is bound explicitly, with shader LOD zero; W is a voxel coordinate, never an array layer.
+Typed float/uint/sint XYZ planes use Load and opaque presentation. Filterable float/normalized inputs additionally support orbit slices and a density volume.
+Their three programs live in a separate `blit_volume` shader asset, shared through ResourceMgr's existing asset cache. The original eight-pass Blit and
+packed shader/pass hash ABI remain unchanged; separate debugger instances reuse the same Shader identity and own private material instances.
+Volume integration requires the producer's explicit `EVolumeTextureAlphaInterpretation::kDensity` metadata; storage format and resource name do not
+establish that meaning. Unspecified data and accumulated radiance/transmittance can be inspected as raw slices but cannot be integrated as density.
+VolumetricFog tags its raw source-function/extinction light and accumulated radiance/transmittance separately. These value-only snapshot tags do not
+change the S7 offline JSON v1 schema. Freeze retains the last 2D projection, rather than a historical GPU volume.
+For the same 3D source/access/mip and target layout, camera, voxel-coordinate and density-gain edits retain the last recorded preview and its actual frame.
+They do not cancel already-recorded same-source poses or recreate the drawer/targets. Record snapshots the latest desired view each frame; callbacks own
+their view constants/material instance. Mode/extent and source/access/mip changes still invalidate the appropriate request generation before publication.
+Volume has an explicit positive debug density multiplier (API default1), applied only to extinction inside integration. It never rescales source RGB,
+slice values or captured voxel alpha. This visual transfer setting does not reconstruct fog in world space.
+`SetResourceDebugName` changes only the current graph node's diagnostic label. Fog assigns stable current/history role labels to its two raw-light
+buffers, so frame-to-frame ping-pong does not invalidate the expected-name guard. Physical texture names, handles, versions and Before/After capture
+identity remain intact; the history buffer carries the same explicit source-function/extinction semantics as the current buffer.
+
+The independent ImageCapture bridge accepts optional ViewId and pass declaration record filters for future live PNG exports.
+Defaults retain the existing pass-name/name-ordinal/camera-ordinal selection. An explicit View filter bypasses the legacy camera
+ordinal counter; matching still verifies the complete pass name and selected resource name/access index. This bridge does not
+retain historical pixels or identify a future repeated execution of the same View from a captured execution ID.
+
+Frame metadata capture starts in `RenderPipeline::Render` after joining the previous render frame and before recording any output/view graph.
+Low-level hosts that bypass the pipeline explicitly call `FrameCaptureService::BeginFrame` before enqueueing commands; the backend no longer
+arms a new capture at frame end. Worker finalization remains after all native recording jobs have joined.
+
+`RenderGraphSnapshot.h` holds shared value DTOs. During an active capture, the session retains every graph execution, including repeated ViewIds,
+and the finalized `FrameCapture` retains immutable snapshot references and its source frame index. Execution IDs come from a process-wide monotonic
+counter, so separate graph objects cannot collide. Pass identity uses execution ID and declaration record index; sorted index is presentation order.
+Queued capture metadata owns the graph snapshot and scalar pass index instead of borrowing Graph/CompiledPass/resource nodes after `EndFrame`.
+Resource instance addresses are opaque numeric diagnostic values, never dereferenced by capture consumers.
+
+`CapturedTextureCapture` prepares bounded image slots from the captured graph snapshot. Selections identify ViewId plus its execution ordinal in
+the requested frame, pass declaration/access index, input Before or output After, and explicit mip/slice ranges; expected names guard declaration
+drift. The recorded identity contains the actual graph execution ID and resource handle version. MetadataOnly allocates no image/readback/upload
+work; FullOutputHistory captures only staged ranges (16 selections / 64 results). FullFrame automatically enumerates every application texture
+Before/After access and its complete declared mip/layer range across all captured executions, excluding debugger-internal passes. It needs no selections
+and admits at most 4096 results. A whole-access rejection retains one terminal result at its base subresource; the Editor displays that reason across
+the unavailable access range. Unsupported descriptors/formats,
+discarded outputs, uninitialized inputs and missing selections carry explicit terminal reasons instead of fabricated pixels.
+
+FullFrame is a single captured frame's pass-boundary texture state, not per-draw or multi-frame history. Each output gets a new copy. Inputs share the
+most recent unchanged image for the same graph handle ID/mip/layer, or capture imported initial contents when first observed. Planning walks actual
+sorted pass execution order, processing all inputs before outputs. Every declared write invalidates affected cached contents, including internal-debugger
+and discarded writes. No image sharing crosses graph executions. Shared results keep independent qualified identities and retain the original copy slot
+until its terminal publication; cancelling a consumer does not cancel the source transport. Readback/CPU bytes are charged once per actual copy,
+while result-slot metadata and the 4096-result cap still account for every observed access.
+
+Historical copies are inserted into the selected compiled pass's command sequence immediately before/after its executor, before the pass's final
+state transitions. They use the compiled subresource state for restoration. They are not appended preview passes: a later WriteAfter of the same
+physical texture cannot substitute for the selected boundary. Source resources and native readback buffers remain retained through the actual GPU
+fence; the existing ImageCapture background pool then compacts rows and converts supported pixels into independently owned immutable RGBA32F.
+Integer images retain a second four-component uint32 payload for exact uint/sint picking and reserve its CPU bytes before recording.
+BC transport uses block-row footprints while reporting logical mip dimensions; DirectXTex decodes one 4×4 block at a time without a full-resolution
+intermediate image during thumbnail conversion. Float/normalized/BC picks report decoded linear values, and thumbnails identify the sampled source coordinate.
+FrameCapture metadata can finalize while image slots are pending. Editor uploads consume these CPU values independently of the transient texture
+pool or subsequent graph executions.
+
+For a supported uncompressed 3D color source, one captured mip retains the complete CPU volume (including a 1x1x1 tail), with array_slice zero.
+Readback conversion validates row and slice strides. Thumbnail bounds resample XY only, retaining all Z samples. CPU reservation includes the entire
+RGBA32F volume, its optional exact integer sidecar, one maximum-sized XYZ plane and its retained RGBA32F CPU upload backing;
+GPU payload reservation covers one maximum-sized plane.
+The Editor replaces that plane when its axis/index changes. Plane picks map back to original source XYZ, while projection/integral views do not claim
+a unique voxel. BC/depth 3D sources remain explicitly unsupported; supported 2D BC and integer capture paths are unchanged.
+
+Image preflight reserves separate GPU-preview payload, aligned source-readback and retained-CPU-image budgets before recording copies; defaults are
+64/128/128 MiB for staged modes. FullFrame reserves only source-readback and retained CPU budgets; GPU previews are uploaded on demand by Editor,
+with an independent bounded cache rather than a reservation for every historical image. Thumbnail conversion bounds the retained/output dimensions on CPU after reading the selected source mip, so a small thumbnail does
+not imply a small source readback. These accounting limits are not measurements of physical heap residency or peak transient CPU allocations.
+Reliable per-captured-pass GPU timestamps and physical allocation/aliasing history remain unavailable; compiled logical lifetimes and CPU recording
+times do not provide either measurement.
+
+Captured dependency snapshots come from the same resource-version producer/consumer relationships used by Compile. They preserve resource identity
+and access ranges even when scheduling deduplicates pass pairs; WriteAfter dependencies without a GPU read are marked ordering-only. Preview passes
+carry an explicit internal-debugger flag. Imported initial versions have no producer edge, and terminal outputs remain in the pass access list.
+Capture-only dependency growth and retained snapshot copying reserve the session budget before allocation; rejection marks capture truncation.
+With no active capture, no capture snapshot copy, dependency vector, or capture writer is created. The existing latest-per-view live snapshot path
+continues independently and is not a historical frame source. The S7 offline JSON v1 exporter retains its existing format and semantics.
+
 需要验证某个 pass/resource 输出时，使用 repository render capture skill。
 
 Capture 完成只证明数据被写出，不自动证明：

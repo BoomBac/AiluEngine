@@ -10,6 +10,7 @@ namespace Ailu::Render
 {
 using ImageCaptureSessionId = u64;
 using ImageCaptureReadbackId = u64;
+struct ImageCaptureCpuImage;
 
 enum class EImageCaptureOutputFormat : u8
 {
@@ -39,6 +40,9 @@ struct ImageCaptureSequenceDesc
     bool _write_manifest = true;
     // Scene captures retain HDR tone mapping; composed LDR UI must preserve its display colors.
     bool _tone_map_hdr = true;
+    // A nonempty sink requests owned CPU pixels without filesystem/encoding work. Runs on the existing background pool after fence completion.
+    // Completed frames are committed before delivery. Capture owners must guard their own cancellation/generation before publishing UI results.
+    std::function<void(Ref<const ImageCaptureCpuImage>, u64)> _memory_sink;
 };
 
 struct ImageCaptureTextureDesc
@@ -100,7 +104,7 @@ struct ImageCaptureCpuImage
     u32 _depth = 1u;
     u32 _mip_count = 1u;
     u32 _array_size = 1u;
-    // Owns the compacted rows referenced by _sub_resources until encoding completes.
+    // Owns the compacted rows referenced by _sub_resources for this image's lifetime; memory sinks retain the immutable image by Ref.
     Vector<Vector<u8>> _owned_data;
     Vector<ImageCaptureCpuSubresource> _sub_resources;
 };

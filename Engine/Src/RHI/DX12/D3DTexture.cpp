@@ -554,15 +554,20 @@ namespace Ailu::RHI::DX12
                                                         nullptr, IID_PPV_ARGS(pTextureUpload.GetAddressOf())));
         NameAndLogTextureResource(pTextureUpload.Get(), DebugTextureName("cubemap_upload", _name));
         Vector<D3D12_SUBRESOURCE_DATA> cubemap_datas;
+        cubemap_datas.reserve(subresourceCount);
         for (int j = 0; j < 6; ++j)
         {
             for (int i = 0; i < textureDesc.MipLevels; ++i)
             {
-                u16 cur_mip_width = _width >> i;
+                const auto [mip_width, mip_height] = CalculateMipSize(_width, _height, static_cast<u16>(i));
+                u64 row_pitch = 0u;
+                u64 slice_pitch = 0u;
+                if (!CalculateTextureDataLayout(_pixel_format, mip_width, mip_height, row_pitch, slice_pitch))
+                    throw std::invalid_argument("CubeMap upload mip byte footprint is invalid");
                 D3D12_SUBRESOURCE_DATA subdata;
                 subdata.pData = _pixel_data[j * textureDesc.MipLevels + i];
-                subdata.RowPitch = _pixel_size * cur_mip_width;// pixel size/byte  * width
-                subdata.SlicePitch = subdata.RowPitch * cur_mip_width;
+                subdata.RowPitch = static_cast<LONG_PTR>(row_pitch);
+                subdata.SlicePitch = static_cast<LONG_PTR>(slice_pitch);
                 cubemap_datas.emplace_back(subdata);
             }
         }
@@ -582,7 +587,9 @@ namespace Ailu::RHI::DX12
         for (u16 face = 1; face <= 6; face++)
         {
             if (_is_random_access) CreateView(ETextureViewType::kUAV, (ECubemapFace) face, 0);
-            else CreateView(ETextureViewType::kSRV, (ECubemapFace) face, 0);
+            // CubeMap inherits Texture's empty CreateView(); build every explicit face/mip SRV here while upload owns the view map.
+            for (u16 mip = 0u; mip < _mipmap_count; ++mip)
+                CreateView(ETextureViewType::kSRV, static_cast<ECubemapFace>(face), mip);
         }
         CubeMap::CreateView();
     }

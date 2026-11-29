@@ -15,6 +15,8 @@
 #include "Render/GraphicsContext.h"
 #include "Render/Gizmo.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
+#include "Render/FrameDebugger/FrameCaptureService.h"
+#include "Framework/Common/RenderDebugConfig.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
@@ -350,6 +352,10 @@ namespace Ailu
 
         BeginShutdown();
         Drain();
+#if AILU_ENABLE_FRAME_DEBUGGER
+        // CPU recording is joined. Detach pending capture transports before their shared readback service shuts down.
+        Render::FrameDebugger::FrameCaptureService::CancelCapture();
+#endif
         Render::ImageCaptureService::Shutdown();
 
         _ui_only_manager_owned = false;

@@ -285,6 +285,20 @@ stop accepting new work
 
 插件系统尤其必须遵守这一点：不能在仍有 callback/job/RenderFeature 指向 DLL 代码时卸载动态库。
 
+### Frame/image capture retirement
+
+`EngineRuntime::Shutdown` calls BeginShutdown and Drain before cancelling FrameCapture and shutting down ImageCaptureService. Drain joins
+recording/jobs, waits for GPU completion and joins jobs again because fence callbacks can enqueue work. FrameCapture cancellation detaches pending
+result transports while the shared image service still exists; ImageCaptureService then stops accepting requests, cancels unfinished sessions,
+joins its existing background encoding/conversion futures outside the session lock, and clears sessions before graphics resources and the
+background pool are destroyed.
+
+A historical image slot owns immutable CPU pixels when ready and uses weak-slot callbacks for pending readbacks. Cancellation/release suppresses
+later publication but retains submitted native resources and readback accounting until their actual fence retires. `ReleaseMemorySession` requests
+cleanup rather than immediately erasing a session: Tick removes only terminal memory sessions with no in-flight readbacks and no unfinished
+encoding futures. UI upload textures belong to the Editor main-thread panel cache and retire through the ordinary RHI resource lifetime;
+background image completion does not own Editor widgets.
+
 ## New subsystem checklist
 
 新增长期 runtime subsystem 前至少回答：

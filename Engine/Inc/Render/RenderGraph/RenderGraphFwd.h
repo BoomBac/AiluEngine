@@ -31,6 +31,7 @@ namespace Ailu::Render::RDG
     struct AILU_API PassDesc
     {
         EPassType _type = EPassType::kGraphics;
+        bool _is_debugger_internal = false;
     };
 
     class RenderGraph;

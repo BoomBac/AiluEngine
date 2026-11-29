@@ -246,8 +246,12 @@ LightingSystem::StaticSystemTypeId 由 Engine 唯一实现并导出，使 Editor
 ### Output passes and Game UI composition
 
 非 Scene 的纹理预览通过 `AddOutputPass(Ref<RenderPass>) / RemoveOutputPass` 注册到 Pipeline 实例，替代一次性静态裸指针队列。
-Pipeline 持有 owner，在相机正式执行前构建输出 Graph；VolumeTexturePreview 先更新目标并同步通知 UI 引用，再调用 `UIRenderer::Prepare`。
+Pipeline 持有 owner，在相机正式执行前构建输出 Graph，再调用 `UIRenderer::Prepare`。
 注销发生在 main thread，图形资源的在途 native 使用仍依赖既有 RHI fence 协议。
+Graphics Analyzer 的 3D 纹理预览使用所选相机 Graph 的 Before/After access observer；旧 Texture3DView / Show3DTexture 入口已移除，
+不再由旧窗口注册全局 output pass。通用 VolumeTexturePreviewPass 保留为 Engine 渲染 helper，复用实际网格 bounds、显式 mip、
+单次 exit-face 光线积分和浮点目标；它的 premultiplied color/alpha 使用 One/OneMinusSrcAlpha 混合。密度积分为 32 步调试近似，
+不能将累计 radiance/transmittance 再解释为密度。XYZ raw slice 与体积积分的含义分离。
 
 Game HUD widgets 由 GameUIService 持有，目标是 Pipeline 的 LDR sRGB `GameViewOutput`：
 
@@ -947,6 +951,20 @@ It supports Is Camera Ray branching; other linked Light Path outputs and World V
 The current representation is 512x256 latlong, reconstructed from six 128x128 faces, and is an environment approximation.
 World edits invalidate the cached export; exposure/Gamma changes only update display settings. No source blend or global
 preferences are saved. Existing EnvironmentSystem selection rules still choose the lowest enabled environment entity.
+
+## Historical texture capture transport
+
+FrameCapture's optional historical texture path reuses `ImageCaptureService` with a memory sink. It records explicit Before/After copies at the
+selected compiled pass boundary, waits for the native readback fence, and uses the existing background pool to publish owned CPU image values.
+Its immutable linear RGBA32F results outlive RenderGraph transient texture reuse; no mapped readback pointer, live Texture pointer or deferred Graph
+resolve is exposed to Editor consumers. MetadataOnly remains the default. Thumbnail and full-history capture operate on explicitly staged mip/slice
+ranges with separate readback, CPU-image and GPU-preview payload budgets. GPU-preview byte accounting is logical image payload rather than physical
+allocation/aliasing telemetry. GPU timestamps reliably associated with captured pass identities are currently unavailable.
+
+The Editor main/UI thread creates its own preview upload from completed CPU pixels and waits for Texture readiness through the normal RHI path.
+Display conversion uses private upload backing; it cannot mutate the retained historical image. Pending and rejected slots expose their actual
+state without sampling a live target. S7 JSON v1 continues to export metadata only. An empty memory sink preserves ImageCaptureService's default
+disk DDS/PNG encoding and manifest route; live sequence exports and composed-window screenshots remain separate capture sources.
 
 ## Main-window capture boundary
 

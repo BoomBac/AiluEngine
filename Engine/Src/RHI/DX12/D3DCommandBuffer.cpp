@@ -11,6 +11,9 @@
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/RenderQueue.h"
 #include "Render/RenderingData.h"
+#if AILU_ENABLE_FRAME_DEBUGGER
+#include "Render/FrameDebugger/FrameCaptureWriter.h"
+#endif
 #include "pch.h"
 
 namespace Ailu::RHI::DX12
@@ -381,6 +384,32 @@ namespace Ailu::RHI::DX12
                                             barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV ? 1u : 2u];
 #endif
         _p_cmd->ResourceBarrier(static_cast<UINT>(_barrier_cache.size()), _barrier_cache.data());
+#if AILU_ENABLE_FRAME_DEBUGGER
+        if (auto *writer = CaptureWriter(); writer != nullptr)
+            for (const auto &barrier : _barrier_cache)
+            {
+                if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING)
+                    continue;
+                Render::FrameDebugger::ResourceBarrierCapture capture;
+                ID3D12Resource *resource = nullptr;
+                capture._is_uav = barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                if (capture._is_uav)
+                    resource = barrier.UAV.pResource;
+                else
+                {
+                    resource = barrier.Transition.pResource;
+                    capture._before = static_cast<u32>(barrier.Transition.StateBefore);
+                    capture._after = static_cast<u32>(barrier.Transition.StateAfter);
+                    capture._sub_resource = barrier.Transition.Subresource;
+                }
+                // Native identity is diagnostic only; no live resource pointer is retained by the capture.
+                const auto type = resource != nullptr && resource->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
+                    ? Render::FrameDebugger::ECaptureObjectType::kBuffer : Render::FrameDebugger::ECaptureObjectType::kTexture;
+                capture._resource_id = resource != nullptr ? writer->RegisterObject(resource, type, 0u) : 0u;
+                const u32 event_id = writer->RecordBarrierEvent(capture);
+                writer->SetEventResult(event_id, Render::FrameDebugger::EFrameEventExecutionResult::kExecuted);
+            }
+#endif
         _barrier_cache.clear();
     }
 

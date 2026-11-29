@@ -664,13 +664,18 @@ namespace Ailu::Render
     CubeMap::CubeMap(u16 width, bool mipmap_chain, ETextureFormat format, bool linear, bool random_access)
         : Texture()
     {
-        if (width > 16384 || GetPixelByteSize(ConvertTextureFormatToPixelFormat(format)) == 0)
-            throw std::invalid_argument("Legacy CPU CubeMap requires a supported uncompressed format and valid extent");
+        const auto pixel_format = ConvertTextureFormatToPixelFormat(format);
+        RHI::EPixelFormat physical_format;
+        if (width > 16384 || RHI::ToPixelFormat(pixel_format, physical_format) != RHI::EFormatStatus::kSuccess ||
+            (GetPixelByteSize(pixel_format) == 0u && !RHI::GetFormatInfo(physical_format)._is_compressed))
+            throw std::invalid_argument("Legacy CPU CubeMap requires a supported pixel/block format and valid extent");
+        if (random_access && RHI::GetFormatInfo(physical_format)._is_compressed)
+            throw std::invalid_argument("Compressed CubeMap does not support random access");
         _width = std::max<u16>(width, 1u);
         _height = _width;
-        _pixel_format = ConvertTextureFormatToPixelFormat(format);
+        _pixel_format = pixel_format;
         _format = format;
-        _mipmap_count = mipmap_chain ? MaxMipmapCount(width, width) : 1;
+        _mipmap_count = mipmap_chain ? MaxMipmapCount(_width, _width) : 1;
         _is_readble = false;
         _is_srgb = linear;
         _pixel_size = GetPixelByteSize(_pixel_format);
@@ -683,7 +688,11 @@ namespace Ailu::Render
             for (u16 mipmap = 0; mipmap < _mipmap_count; ++mipmap)
             {
                 auto [w, h] = Texture::CalculateMipSize(_width, _width, mipmap);
-                u64 cur_mipmap_byte_size = std::max<u64>(w * h * _pixel_size, 4u);
+                RHI::FormatFootprint footprint;
+                if (RHI::CalculateFormatFootprint(physical_format, w, h, 1u, footprint) != RHI::EFormatStatus::kSuccess)
+                    throw std::invalid_argument("CubeMap mip byte footprint is invalid");
+                // Keep the legacy minimum allocation for small uncompressed mips; BC storage always occupies whole blocks.
+                const u64 cur_mipmap_byte_size = std::max<u64>(footprint._total_bytes, 4u);
                 _pixel_data[face * _mipmap_count + mipmap] =
                     AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
                 memset(_pixel_data[face * _mipmap_count + mipmap], 0, cur_mipmap_byte_size);
@@ -717,17 +726,23 @@ namespace Ailu::Render
     std::span<const u8> CubeMap::TryGetCpuMipData(ECubemapFace face, u16 mipmap) const
     {
         const auto face_index = static_cast<u32>(face);
-        if (face_index < 1u || face_index > 6u || mipmap >= _mipmap_count || _pixel_size == 0u)
+        if (face_index < 1u || face_index > 6u || mipmap >= _mipmap_count)
             return {};
         const size_t index = size_t(face_index - 1u) * _mipmap_count + mipmap;
         if (index >= _pixel_data.size() || index >= _is_data_filled.size() || !_is_data_filled[index] || _pixel_data[index] == nullptr)
             return {};
         const auto [width, height] = CalculateMipSize(_width, _width, mipmap);
-        return {_pixel_data[index], size_t(width) * height * _pixel_size};
+        RHI::EPixelFormat format;
+        RHI::FormatFootprint footprint;
+        if (RHI::ToPixelFormat(_pixel_format, format) != RHI::EFormatStatus::kSuccess ||
+            RHI::CalculateFormatFootprint(format, width, height, 1u, footprint) != RHI::EFormatStatus::kSuccess)
+            return {};
+        return {_pixel_data[index], static_cast<size_t>(footprint._total_bytes)};
     }
 
     void CubeMap::SetPixel(ECubemapFace face, u16 x, u16 y, Color color, u16 mipmap)
     {
+        if (_pixel_size == 0u) throw std::invalid_argument("Compressed CubeMap requires complete block data, not per-pixel writes");
         auto *pixel_data = static_cast<u8 *>(GetPixelData(face, mipmap));
         if (pixel_data == nullptr) throw std::out_of_range("CubeMap SetPixel face or mip is outside available CPU pixel data");
         auto [w, h] = Texture::CalculateMipSize(_width, _width, mipmap);
@@ -751,8 +766,13 @@ namespace Ailu::Render
     {
         auto *pixel_data = static_cast<u8 *>(GetPixelData(face, mipmap));
         if (pixel_data == nullptr || data == nullptr) throw std::invalid_argument("CubeMap SetPixelData requires a valid face, mip and source");
-        auto [w, h] = (Texture::CalculateMipSize(_width, _width, mipmap));
-        memcpy(pixel_data, data + offset, static_cast<u64>(w) * h * _pixel_size);
+        const auto [width, height] = Texture::CalculateMipSize(_width, _width, mipmap);
+        RHI::EPixelFormat format;
+        RHI::FormatFootprint footprint;
+        if (RHI::ToPixelFormat(_pixel_format, format) != RHI::EFormatStatus::kSuccess ||
+            RHI::CalculateFormatFootprint(format, width, height, 1u, footprint) != RHI::EFormatStatus::kSuccess)
+            throw std::invalid_argument("CubeMap SetPixelData mip byte footprint is invalid");
+        memcpy(pixel_data, data + offset, static_cast<size_t>(footprint._total_bytes));
         _is_data_filled[(static_cast<u32>(face) - 1u) * _mipmap_count + mipmap] = true;
     }
 #pragma endregion

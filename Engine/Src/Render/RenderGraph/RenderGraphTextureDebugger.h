@@ -5,11 +5,15 @@
 #include "Render/RenderGraph/DebugTexturePreviewTypes.h"
 #include "Render/RenderGraph/RenderGraphFwd.h"
 #include <mutex>
+#include "RHI/Types/Texture.h"
 
 namespace Ailu::Render
 {
     class Camera;
     class GraphicsContext;
+    class VolumeTexturePreviewPass;
+    class Shader;
+    class Material;
 
     class RenderGraphTextureDebugger
     {
@@ -20,6 +24,9 @@ namespace Ailu::Render
                                            u32 mip_level = 0u, u32 array_slice = 0u, u32 display_mode = 0u,
                                            u32 exposure_index = 2u, u32 color_space_mode = 0u);
         void SetDebugTexturePreviewFrozen(bool frozen);
+        void SetDebugTextureVolumeView(const DebugTextureVolumeView &view);
+        String GetDebugTexturePreviewStatus() const;
+        u64 GetDebugTexturePreviewSourceFrame() const;
         bool IsDebugTexturePreviewFrozen() const;
         void SetDebugTextureThumbnailRequests(u64 view_id,
                                               Vector<DebugTexturePreviewSelection> selections,
@@ -32,6 +39,8 @@ namespace Ailu::Render
     private:
         void AppendDebugTexturePreviewPass(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context);
         void AppendDebugTextureThumbnailPasses(const Camera &cam, u64 current_view_id, RDG::RenderGraph &graph, GraphicsContext &context);
+        void AppendVolumePreview(RDG::RenderGraph &graph, GraphicsContext &context, RDG::RGHandle source,
+            const RHI::TextureDesc &desc, u64 request_generation);
 
         mutable std::mutex _debug_texture_preview_mutex;
         bool _debug_texture_preview_frozen = false;
@@ -58,5 +67,11 @@ namespace Ailu::Render
         u32 _debug_texture_preview_color_space_mode = 0u;
         bool _debug_texture_preview_valid = false;
         Ref<RenderTexture> _debug_texture_preview_texture;
+        DebugTextureVolumeView _debug_texture_volume_view;
+        Ref<VolumeTexturePreviewPass> _debug_texture_volume_drawer;
+        Ref<Shader> _debug_texture_volume_plane_shader;
+        Ref<Material> _debug_texture_volume_plane_material;
+        String _debug_texture_preview_status;
+        u64 _debug_texture_preview_source_frame = 0u;
     };
 }

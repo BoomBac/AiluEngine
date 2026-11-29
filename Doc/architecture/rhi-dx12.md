@@ -151,8 +151,10 @@ Cancellation releases the CPU lease immediately but physical reuse may wait for 
 atomically because pool callers can observe it while the render thread advances. This conservative policy does not introduce a second owner.
 
 CPU color editing supports encoded 8-bit UNORM R/RG/RGBA/BGRA and 32-bit float R/RG/RGB/RGBA. Other formats reject explicitly;
-color setters validate mip/face/coordinates and do not perform an implicit sRGB transfer. Raw/imported pixel paths remain separate. BC data requires an explicit imported subresource layout; the old CPU CubeMap wrapper
-rejects compressed formats because it has no block-layout import path. This does not restrict BC cube support in the native factory.
+color setters validate mip/face/coordinates and do not perform an implicit sRGB transfer. Raw/imported pixel paths remain separate.
+The legacy CPU CubeMap wrapper stores complete BC face/mip blocks using CalculateFormatFootprint, including 1×1 tails. SetPixelData and TryGetCpuMipData
+use that same layout; compressed per-pixel writes and random access are rejected. DX12 uploads use logical block row/slice pitches and prebuild every
+face/mip SRV during upload ownership, so array-shaped face views require no frontend mutation while worker recording reads the view map.
 3D CPU data uses the actual width/height/depth with mip tails clamped to one. Upload uses device-provided placed offsets, row pitches
 and slice extents, including alignment between tail mips; a populated single mip is uploaded normally.
 

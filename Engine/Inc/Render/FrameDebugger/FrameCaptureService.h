@@ -15,6 +15,8 @@ public:
     static void RequestCapture(const FrameCaptureOptions &options);
     // When a frame is active, every recorder using its writers must be joined before cancellation.
     static void CancelCapture();
+    // UI-safe request: consumed at BeginFrame, after the pipeline joins prior recording work.
+    static void RequestCancelCapture();
     static void BeginFrame(u64 frame_index);
     static void FinalizeFrame();
     static FrameCaptureSession *ActiveSession();
@@ -26,6 +28,7 @@ private:
     inline static std::atomic<FrameCaptureSession *> s_active_session{nullptr};
     inline static std::atomic<EFrameCaptureState> s_state{EFrameCaptureState::kIdle};
     inline static std::atomic<bool> s_capture_requested{false};
+    inline static std::atomic<bool> s_cancel_requested{false};
     inline static Ref<FrameCapture> s_latest_capture;
     inline static FrameCaptureOptions s_options;
     inline static std::mutex s_mutex;

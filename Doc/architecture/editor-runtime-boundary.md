@@ -395,7 +395,99 @@ null results/exceptions count as failures while remaining files continue. Queue 
 it cannot interrupt synchronous ImportResource. Batch summaries report success/skipped/failed totals. The active ExecPlan tracks
 M2 runtime acceptance; yielding between files does not make single-file import asynchronous.
 
-## Shutdown
+## Graphics Analyzer ownership
+
+The native `GraphicsAnalyzerWindow` owns one `GraphicsAnalyzerModel` over immutable FrameCapture and RenderGraph snapshot values.
+Captured selection is qualified by capture revision, frame, ViewId, execution ID, pass record index and access/handle version;
+event IDs are looked up as identities rather than vector offsets. Live observation follows the selected declaration/access slot
+into the next execution, keeping the user's mip/slice within the new physical descriptor. It never rebinds captured metadata to live pixels.
+
+`FrameDebuggerPanel` and `RenderGraphTexturePanel` are composed by the workbench and by the retained legacy windows.
+The workbench requests a single frame capture, defaulting new windows to Full frame (per pass), with explicit metadata and staged alternatives.
+It retains pass-boundary texture states, not multi-frame or per-draw history. Outputs receive new snapshots; read-only consumers can share the preceding unchanged image.
+Full-frame readback and CPU limits are selectable at 512 MiB / 1 GiB / 2 GiB / 4 GiB each (default 2 GiB); its on-demand GPU preview cache is 256 MiB.
+Staging controls appear only in selected-thumbnail/full-history modes. The embedded event panel receives capture and selection values.
+`EditorApp` owns lightweight `GraphicsAnalyzerPreviewState` arbitration, without owning GPU targets. Only an explicitly focused
+or interacted live resource panel can claim the Renderer preview/thumbnail/freeze request slot. Automatic refresh and injected
+selection do not claim it; hidden/destroyed panels clear Engine requests only while they still own that slot.
+Renderer/RenderGraphTextureDebugger retain request generations, freeze state and GPU target lifetime.
+
+Within the workbench resource area, the left pane contains resource search/filtering and the resource table. The right preview pane groups the
+native status/logical-lifetime text, mip/slice and display controls, Freeze/Thumbnails/All Live/Capture All/Pin actions, and the actual image or thumbnails.
+Standalone mode also exposes its Source selector there; embedded mode follows the workbench's source selection. Controls use native widgets in
+scrollable rows so narrower panes preserve access to the same actions.
+
+The preview status and pixel-value rows are compact native `GraphicsAnalyzerSummaryText` controls, without ScrollViews. The visible status contains
+readiness, extent, format and mip/layer; the pixel row contains hover/lock, coordinates and values. Complete capture/access/handle identity and diagnostic
+details use the shared native `UIElement::SetTooltip` API. Engine UIManager owns the passive, themed hover presentation and its lifecycle; Editor's
+summary control only fits its caption and supplies the full text. Narrow rows use measured ellipsis; the tooltip retains all details.
+The Editor chrome observation exposes visible `text` separately from the complete `tooltip`, so diagnostic consumers need not move the pointer during
+pixel or drag sampling. After leaving an unlocked image, tooltip details explicitly label the last sampled pixel rather than claiming a current hit.
+The preview overlays a square outline at the actual picked texel center, following the same zoom/pan mapping and viewport scissor as the image.
+It follows hover, persists for a locked pick, and clears with the pick/source. Below 8x zoom it uses an 8-unit locator; above that it outlines the texel footprint.
+The theme accent line has a black contrast outline so it remains visible over arbitrary resource colors; volume projections without a unique voxel do not show it.
+
+Live color capability uses the shared public IsDebugTextureColorFormatSupported helper, covering 26 float/normalized, 21 uint/sint and 14 BC formats.
+Integer views use matching uint/int shader bindings; BC views use hardware decoding. The backend checks typed-SRV Load support and target renderability.
+Live preview targets are RGBA32Float;
+the 64 MiB limit accounts for their actual 16-byte/pixel color payload (projected 3D views additionally reserve their depth target). Scalar gray,
+single sRGB decoding and explicit mip/slice SRV selection are Engine
+presentation contracts. Array/cube-face views use the separate array shader, including single-layer imported arrays; Editor does not reinterpret
+or flatten their native view dimension.
+
+Single-sample uncompressed 3D color resources expose XYZ plane/voxel indices in the same right pane. Float/normalized Live sources can also use orbit
+slices, and explicitly producer-tagged density sources can use Volume. Accumulated transmittance and unspecified alpha stay raw-slice data. Orbit uses
+the existing camera controller; its default/reset frames the unit cube, while the ordinary 2D Fit/1:1/zoom/pan path remains available for planar views.
+Freeze locks source, mip, mode, XYZ indices and camera, retaining the last rendered 2D projection. Projection/integral pixels never claim one voxel.
+The right pane additionally exposes Density gain (1x/10x/100x/1000x, UI default100x) for Live Volume only, explicitly labeled as a debug display setting.
+It is disabled for raw slices and Captured views, and Freeze locks it. Low world-space extinction can otherwise be almost invisible in a normalized unit box;
+the gain makes that inspection useful without changing raw values or their picks. Soft orbit updates preserve the previous valid frame while the next pose records.
+The old reflected Texture3DView and Show3DTexture entry are removed. DockManager migrates serialized legacy leaves before type construction, prefers an
+existing Analyzer, and normalizes only branches affected by duplicate removal; it does not reset a workspace.
+
+Captured resource panels consume `FrameCapture::CapturedImages()` slots in addition to immutable metadata. The Engine API's MetadataOnly default records
+no images; the workbench explicitly requests FullFrame by default, without staging, for all declared texture accesses/subresources. OutputThumbnails and explicit FullOutputHistory requests freeze ViewId/execution ordinal, pass declaration/access, Before/After and
+mip/slice ranges before capture. Each result carries the actual capture revision/frame/execution/handle version and owns immutable linear RGBA32F
+CPU pixels after its readback fence completes.
+Integer images additionally retain exact widened component bits; their float upload maps the complete integer type range to 0–1 for display.
+BC images retain decoded linear values, with sRGB conversion applied once. Pixel inspection reads immutable CPU values with full capture/access/subresource
+identity checks; it never reconstructs integers from float display values. Hover inspects a texel; a stationary click locks/unlocks it while drag still pans.
+A direct Live image click requests one full selected mip/slice through the existing frame capture service and switches to its actual next-frame Captured image.
+The original clicked coordinates are inspected/locked when that matching image becomes ready; selection/identity changes discard the pending pick.
+There is no separate pixel-capture button. Hover alone never requests capture or freezes Live. Staged selections and capture-mode/range controls stay intact.
+Pending, unsupported, discarded, uninitialized, missing, cancelled and failed results remain explicit; an absent image never falls back to a live resource.
+Captured resource-table cells derive ready/pending/unavailable counts from the actual slots matching capture/frame/view/execution/handle identity.
+MetadataOnly displays Metadata only; an unselected or absent historical image displays Not retained, with a capability reason when available.
+Live format admission alone never marks a captured row ready or proves that its historical pixels were retained.
+
+`RenderGraphTexturePanel` polls these value slots on the main/UI thread and creates private Texture2D uploads there, using copied upload backing
+and the ordinary RHI resource lifetime. Background conversion never mutates Editor widgets or creates UI textures. Per-capture upload caches are
+keyed by the retained CPU image; channel/exposure/color-space presentation does not modify historical pixels. GPU preview budgets account for
+logical RGBA32F payload, not physical heap allocation.
+For FullFrame, browsing evicts old preview uploads when this cache fills, while immutable CPU history remains available. Normal native packet/fence
+retention protects prior submissions; browsing another captured resource never needs a new frame capture.
+For a captured 3D mip, the panel retains the complete CPU volume and replaces one independent XYZ plane/upload when its axis/index changes. Raw alpha
+and exact integer bits remain unchanged; the presentation upload is opaque, and picks report the original source XYZ, including thumbnail provenance.
+Captured 3D modes are XYZ planes only. The CPU budget includes the full volume, one maximum plane/sidecar and its retained RGBA32F upload backing;
+the GPU payload budget covers that maximum plane. Array slice remains zero for 3D; W belongs to the voxel coordinates.
+Reliable GPU timestamps associated with the captured execution/pass are unavailable; the workbench reports this explicitly.
+
+The retained image sequence action separately exports future live frames (native DDS by default) using ViewId/pass declaration filters; repeated
+executions cannot be identified by replaying a captured execution ID through that bridge. S7 offline JSON v1 remains a metadata format and does
+not embed historical image payloads.
+Native interaction, Light/Dark visual and GPU lifetime acceptance are separately recorded in the corresponding ExecPlan.
+
+The workbench's read-only `RenderGraphCanvas` owns a `RenderGraphCanvasModel` retaining one immutable captured graph snapshot.
+It validates pass/access identities, producer/consumer version and range mappings, compiled order and acyclicity before drawing;
+invalid data produces an error rather than a partial inferred graph. Layout uses deterministic dependency layers and compiled order.
+Search/type/resource filters dim nonmatches while preserving context; debugger-internal passes are hidden by default and can be shown explicitly.
+Canvas selection uses the snapshot dependency index. Ordinary edges navigate to the exact consumer access; ordering-only WriteAfter edges navigate
+to the producer output, since no consumer GPU read exists. Graph/event/resource navigation shares the window's qualified selection model.
+Identical repeated input records are matched by occurrence within the same consumer/handle/range/usage group, preserving Compile's input emission order.
+Live snapshots omit capture-only dependencies, and truncated captures cannot prove completeness, so neither is presented as a complete DAG.
+Canvas pan/zoom/Fit/MiniMap affect presentation only; it has no GraphDocument, GraphAsset, edit command, resource resolve or GPU request path.
+
+## Shutdown ordering
 
 Editor-owned service shutdown 应早于其依赖的 Engine subsystem 完全销毁。
 

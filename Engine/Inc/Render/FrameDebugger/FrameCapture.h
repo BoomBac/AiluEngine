@@ -7,6 +7,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Render/RenderingStates.h"
+#include "Render/RenderGraph/RenderGraphSnapshot.h"
 
 namespace Ailu::Render::FrameDebugger
 {
@@ -167,6 +168,11 @@ public:
     const Vector<PsoLookupCapture> &PsoLookups() const { return _pso_lookups; }
     const Vector<RenderGraphPassCapture> &RGPasses() const { return _rg_passes; }
     const Vector<RenderGraphResourceAccessCapture> &RGResourceAccesses() const { return _rg_resource_accesses; }
+    u64 FrameIndex() const { return _frame_index; }
+    const Vector<Ref<const RDG::RenderGraphDebugSnapshot>> &Graphs() const { return _graphs; }
+    const Vector<Ref<CapturedTextureImageSlot>> &CapturedImages() const { return _captured_images; }
+    const FrameCaptureOptions &Options() const { return _options; }
+    const CapturedImageStatistics &ImageStatistics() const { return _image_statistics; }
 
     CaptureStringTable &Strings() { return _strings; }
     const CaptureStringTable &Strings() const { return _strings; }
@@ -180,6 +186,12 @@ public:
 
 private:
     friend class FrameCaptureFinalizer;
+
+    u64 _frame_index = 0u;
+    Vector<Ref<const RDG::RenderGraphDebugSnapshot>> _graphs;
+    FrameCaptureOptions _options;
+    Vector<Ref<CapturedTextureImageSlot>> _captured_images;
+    CapturedImageStatistics _image_statistics;
 
     Vector<FrameEvent> _events;
     Vector<DrawEventCapture> _draws;

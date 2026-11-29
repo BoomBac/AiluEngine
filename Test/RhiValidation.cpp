@@ -23,6 +23,11 @@
 #include "RhiCommandPacketValidation.h"
 #include "RhiLegacyFormatGpuValidation.h"
 #include "RhiHistoricalTextureValidation.h"
+#include "GraphicsAnalyzerFormatValidation.h"
+#include "GraphicsAnalyzerFullFrameValidation.h"
+#include "GraphicsAnalyzerIntegerBcValidation.h"
+#include "VolumeTexturePreviewValidation.h"
+#include "GraphicsAnalyzerVolumeValidation.h"
 #include "RhiTexturePoolValidation.h"
 #include "RhiTextureIntegrationValidation.h"
 #include "RhiTextureCpuValidation.h"
@@ -40,6 +45,8 @@
 #include "RhiCloudCompositeValidation.h"
 #include "RhiPixWindowValidation.h"
 #include "RhiRenderGraphValidation.h"
+#include "GraphicsAnalyzerCaptureValidation.h"
+#include "CapturedTextureNativeValidation.h"
 #include "RhiBusinessBridgeValidation.h"
 #include "NullBufferBindingValidation.h"
 #include "RhiLensFlareCBufferValidation.h"
@@ -131,7 +138,10 @@ namespace
                         options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY" || options._case == L"DEVICE-INTEGRATION" ||
                         options._case == L"SKY-CUBEMAP" || options._case == L"COLOR-ONLY" || options._case == L"PIX-MULTIWINDOW" ||
                         options._case == L"RG-CONTRACT" || options._case == L"BUSINESS-BRIDGE" || options._case == L"RG-STATIC" ||
-                        options._case == L"BIND-NULL" || options._case == L"LENSFLARE-CBUFFER",
+                        options._case == L"BIND-NULL" || options._case == L"LENSFLARE-CBUFFER" || options._case == L"GRAPHICS-CAPTURE" ||
+                        options._case == L"CAPTURED-TEXTURE" || options._case == L"GRAPHICS-FULL-FRAME" ||
+                        options._case == L"FORMAT-PREVIEW" || options._case == L"INTEGER-BC" ||
+                        options._case == L"VOLUME-PREVIEW-AUDIT" || options._case == L"VOLUME-PREVIEW",
                 "Unknown case");
         Require(options._render_cpu_case.empty() || options._case == L"CREATE-SCENES", "--render-cpu-case requires --case CREATE-SCENES");
         const u32 max_iterations = options._case == L"STATE-LIFETIME" ? 100000u : 10000u;
@@ -300,6 +310,13 @@ int wmain(int argc, wchar_t **argv)
     {
         std::cout << "RhiValidation --case RG-UAV|RESIZE-CHURN|FRAME-POOL|BASE-01..08|CREATE-SCENES|PERF-COMPUTE|PERF-RESIZE\n"
                      "  Descriptor gates: DESC-RING|DESC-BINDLESS|DESC-WORKER|DESC-IMGUI; state gate: STATE-CORRECTNESS; packets: CMD-WORKER\n"
+                     "  Graphics Analyzer metadata gate: GRAPHICS-CAPTURE\n"
+                     "  Captured texture pixel/lifetime gate: CAPTURED-TEXTURE\n"
+                     "  Automatic full-frame texture history gate: GRAPHICS-FULL-FRAME\n"
+                     "  Common texture format live/captured gate: FORMAT-PREVIEW\n"
+                     "  Integer exact pick / BC typed preview gate: INTEGER-BC\n"
+                     "  Existing volume preview analytic audit: VOLUME-PREVIEW-AUDIT\n"
+                     "  Graphics Analyzer exact 3D boundary / voxel gate: VOLUME-PREVIEW\n"
                      "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
                      "  CREATE-SCENES --render-cpu-case render.cpu.prepare.1k creates one deterministic CPU rendering fixture.\n"
                      "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
@@ -380,6 +397,13 @@ int wmain(int argc, wchar_t **argv)
         callback_registered = message_capture->UsesCallback();
         message_transport = message_capture->Transport();
         if (options._case == L"RG-CONTRACT") Tests::RunRenderGraphValidation(options._output);
+        else if (options._case == L"GRAPHICS-CAPTURE") Tests::RunGraphicsAnalyzerCaptureValidation(options._output);
+        else if (options._case == L"CAPTURED-TEXTURE") Tests::RunCapturedTextureNativeValidation(options._output);
+        else if (options._case == L"GRAPHICS-FULL-FRAME") Tests::RunGraphicsAnalyzerFullFrameValidation(options._output);
+        else if (options._case == L"FORMAT-PREVIEW") Tests::RunGraphicsAnalyzerFormatValidation(options._output);
+        else if (options._case == L"INTEGER-BC") Tests::RunGraphicsAnalyzerIntegerBcValidation(options._output);
+        else if (options._case == L"VOLUME-PREVIEW-AUDIT") Tests::RunVolumeTexturePreviewValidation(options._output);
+        else if (options._case == L"VOLUME-PREVIEW") Tests::RunGraphicsAnalyzerVolumeValidation(options._output);
         else if (options._case == L"RG-STATIC") Tests::RunRenderGraphStaticValidation(options._output, options._iterations);
         else if (options._case == L"BUSINESS-BRIDGE") Tests::RunBusinessBridgeValidation(options._output);
         else if (options._case == L"BIND-NULL") Tests::RunNullBufferBindingValidation(options._output);

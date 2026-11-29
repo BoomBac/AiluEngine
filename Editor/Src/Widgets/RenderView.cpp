@@ -30,7 +30,6 @@
 
 #include "Render/Gizmo.h"
 #include "Render/Material.h"
-#include "Render/Features/MiscPasses.h"
 #include "Physics/Collision.h"
 
 #include "Render/Features/RayTraceGI.h"
@@ -1926,90 +1925,5 @@ namespace Ailu
         }
         #pragma endregion
 
-        #pragma region Texture3DView
-        Texture3DView::Texture3DView() : DockWindow("Texture3DView")
-        {
-            _split_view = _content_root->AddChild<UI::SplitView>();
-            _split_view->_is_horizontal = true;
-            _left_preview = _split_view->AddChild<UI::Image>();
-            _left_preview->GetSlot()->Size({0.0f, 0.0f});
-            _right_menu = _split_view->AddChild<UI::VerticalBox>();
-            _right_menu->GetSlot()->Size({100.0f, 100.0f});
-            _right_menu->SetPadding(UI::Padding(_content_root->Thickness()));
-            _right_menu->InvalidateLayout();
-            _pass = MakeRef<Render::VolumeTexturePreviewPass>();
-            Render::RenderPipeline::Get().AddOutputPass(_pass);
-            _orbit_controller.SetDistanceLimits(0.5f, 100.0f);
-            _orbit_controller.SetTarget(Vector3f::kZero);
-            _orbit_controller.SetCameraPosition(_pass->_camera_pos);
-            auto pass_type = _pass->GetType();
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("CameraPos", pass_type->FindPropertyByName("_camera_pos"), _pass.get()));
-            UI::FloatFieldParams fparams;
-            fparams._range = Vector2f{0.0f, 1.0f};
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("IsSliceMode", pass_type->FindPropertyByName("_is_slice_mode"), _pass.get()));
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceX", pass_type->FindPropertyByName("_slice_x"), _pass.get(),&fparams));
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceY", pass_type->FindPropertyByName("_slice_y"), _pass.get(),&fparams));
-            _right_menu->AddChild(UI::CompositeBuilder::BuildPropertyElement("SliceZ", pass_type->FindPropertyByName("_slice_z"), _pass.get(),&fparams));
-            auto z_slice_prop = pass_type->FindPropertyByName("_slice_z");
-            z_slice_prop->AddObserver(_pass.get(), [this, z_slice_prop](void* instance)
-            {
-                auto z = z_slice_prop->Get<f32>(instance);
-                LOG_INFO("Slice Z changed: {}", round(z * 96 - 0.5));
-            });
-            _pass->_on_target_ready = [this](Render::RenderTexture* rt)
-            {
-                _left_preview->SetTexture(rt);
-            };
-            _left_preview->OnMouseDown() += [this](UI::UIEvent &e)
-            {
-                if (e._key_code == EKey::kLBUTTON)
-                {
-                    Vector4f rect = e._current_target->GetArrangeRect();
-                    Vector2f local_pos = e._mouse_position - rect.xy;
-                    _orbit_controller.SetCameraPosition(_pass->_camera_pos);
-                    _orbit_controller.BeginOrbit(local_pos);
-                }
-            };
-            _left_preview->OnMouseUp() += [this](UI::UIEvent &e)
-            {
-                if (e._key_code == EKey::kLBUTTON)
-                {
-                    _orbit_controller.EndOrbit();
-                }
-            };
-            _left_preview->OnMouseMove() += [this](UI::UIEvent &e)
-            {
-                Vector4f rect = e._current_target->GetArrangeRect();
-                Vector2f local_pos = e._mouse_position - rect.xy;
-                _orbit_controller.Orbit(local_pos);
-                _pass->_camera_pos = _orbit_controller.GetCameraPosition();
-            };
-            _left_preview->OnMouseScroll() += [this](UI::UIEvent &e)
-            {
-                _orbit_controller.SetCameraPosition(_pass->_camera_pos);
-                _orbit_controller.Zoom(e._scroll_delta);
-                _pass->_camera_pos = _orbit_controller.GetCameraPosition();
-            };
-        }
-
-        Texture3DView::~Texture3DView()
-        {
-            Render::RenderPipeline::Get().RemoveOutputPass(_pass.get());
-            _pass->_on_target_ready = {};
-        }
-        void Texture3DView::Update(f32 dt)
-        {
-            _pass->_view_size.x = (i32)_left_preview->GetArrangeRect().z;
-            _pass->_view_size.y = (i32)_left_preview->GetArrangeRect().w;
-            DockWindow::Update(dt);
-        }
-
-        void Texture3DView::SetSource3D(Render::Texture *tex)
-        {
-            _pass->_source_texture = tex != nullptr ? std::dynamic_pointer_cast<Render::Texture>(tex->SharedFromThis()) : nullptr;
-            _pass->_slice_mat->SetTexture("_MainTex", tex);
-        }
-        
-        #pragma endregion
     }// namespace Editor
 }

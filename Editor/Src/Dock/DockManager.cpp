@@ -1,5 +1,6 @@
 ﻿#include "Dock/DockManager.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Dock/GraphicsAnalyzerLayoutMigration.h"
 #include "Common/EditorStyle.h"
 #include "EditorApp.h"
 #include "Framework/Common/Profiler.h"
@@ -1240,6 +1241,7 @@ namespace Ailu
             ar.Load(_dock_layout_path);
             for (auto p: DockNodeDataArray::StaticType()->GetProperties())
                 p.Deserialize(&_node_data_array, ar);
+            MigrateGraphicsAnalyzerLayout(_node_data_array);
             for (const auto &placement : _node_data_array._window_placements)
             {
                 if (!placement._dock_id.empty())

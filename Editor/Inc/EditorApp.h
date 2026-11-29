@@ -47,6 +47,7 @@ namespace Ailu
     }
     namespace Editor
     {
+        class GraphicsAnalyzerPreviewState;
         ASTRUCT()
         struct EditorConfig
         {
@@ -211,6 +212,7 @@ namespace Ailu
             EditorLogService *GetLogService() { return _log_service.get(); }
             ConsoleCommandRegistry *GetConsoleCommandRegistry() { return _console_registry.get(); }
             EditorTaskService *GetTaskService() { return _task_service.get(); }
+            Ref<GraphicsAnalyzerPreviewState> GetGraphicsAnalyzerPreviewState();
             EditorConfig &GetEditorConfig() { return _editor_config; }
             const EditorConfig &GetEditorConfig() const { return _editor_config; }
             void SaveEditorConfig();
@@ -347,6 +349,7 @@ namespace Ailu
             String _initialization_error_code;
             String _initialization_error_message;
             EditorProgressService _progress_service;
+            Ref<GraphicsAnalyzerPreviewState> _graphics_analyzer_preview_state;
             Scope<EditorLogService> _log_service;
             Ref<UI::Widget> _launcher_widget;
             UI::VerticalBox *_launcher_root = nullptr;

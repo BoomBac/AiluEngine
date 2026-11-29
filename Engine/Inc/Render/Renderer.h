@@ -124,6 +124,9 @@ namespace Ailu
                                                u32 mip_level = 0u, u32 array_slice = 0u, u32 display_mode = 0u,
                                                u32 exposure_index = 2u, u32 color_space_mode = 0u);
             void SetDebugTexturePreviewFrozen(bool frozen);
+            void SetDebugTextureVolumeView(const DebugTextureVolumeView &view);
+            String GetDebugTexturePreviewStatus() const;
+            u64 GetDebugTexturePreviewSourceFrame() const;
             bool IsDebugTexturePreviewFrozen() const;
             void SetDebugTextureThumbnailRequests(u64 view_id,
                                                   Vector<DebugTexturePreviewSelection> selections,

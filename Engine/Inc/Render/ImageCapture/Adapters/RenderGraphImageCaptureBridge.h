@@ -15,6 +15,10 @@ struct RenderGraphCaptureSelector
     bool _capture_output = false;
     // RenderPipeline may execute the same pass once per camera in one engine frame.
     u32 _camera_ordinal = 0u;
+    // Optional live observation scope. Defaults preserve legacy name/ordinal selectors.
+    bool _match_view = false;
+    u64 _view_id = 0u;
+    u32 _pass_record_index = ~0u;
 };
 
 class AILU_API RenderGraphImageCaptureBridge final
@@ -30,8 +34,8 @@ public:
     static void SetSelector(ImageCaptureSessionId session_id, RenderGraphCaptureSelector selector);
     static void RemoveSelector(ImageCaptureSessionId session_id);
     static void TryCaptureActivePassInputs(RDG::RenderGraph &graph, const RDG::CompiledRenderPass &compiled_pass,
-                                           CommandBuffer &cmd);
+                                           CommandBuffer &cmd, u64 view_id = 0u);
     static void TryCaptureActivePassOutputs(RDG::RenderGraph &graph, const RDG::CompiledRenderPass &compiled_pass,
-                                            CommandBuffer &cmd);
+                                            CommandBuffer &cmd, u64 view_id = 0u);
 };
 } // namespace Ailu::Render

@@ -781,6 +781,10 @@ namespace Ailu::Render
         return _texture_debugger->GetDebugTexturePreview();
     }
 
+    void Renderer::SetDebugTextureVolumeView(const DebugTextureVolumeView &view) { _texture_debugger->SetDebugTextureVolumeView(view); }
+    String Renderer::GetDebugTexturePreviewStatus() const { return _texture_debugger->GetDebugTexturePreviewStatus(); }
+    u64 Renderer::GetDebugTexturePreviewSourceFrame() const { return _texture_debugger->GetDebugTexturePreviewSourceFrame(); }
+
     void Renderer::SetDebugTexturePreviewFrozen(bool frozen)
     {
         _texture_debugger->SetDebugTexturePreviewFrozen(frozen);

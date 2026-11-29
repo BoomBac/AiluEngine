@@ -2,6 +2,7 @@
 #include <map>
 #include <limits>
 #include "EditorApp.h"
+#include "Widgets/GraphicsAnalyzerPreviewState.h"
 #include "Automation/AIAssistant.h"
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationAssetService.h"
@@ -297,6 +298,13 @@ namespace Ailu
                 startup_scene = startup_scene.substr(asset_prefix.size());
 
             return ResourceMgr::NormalizeAssetPath("project://" + startup_scene, EAssetDomain::kProject);
+        }
+
+        Ref<GraphicsAnalyzerPreviewState> EditorApp::GetGraphicsAnalyzerPreviewState()
+        {
+            if (!_graphics_analyzer_preview_state)
+                _graphics_analyzer_preview_state = MakeRef<GraphicsAnalyzerPreviewState>();
+            return _graphics_analyzer_preview_state;
         }
 
         EditorApp::EditorApp()

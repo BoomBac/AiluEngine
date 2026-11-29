@@ -4,6 +4,7 @@
 #include "RenderFeature.h"
 #include "Render/RenderingData.h"
 #include "Render/ShaderInterop.h"
+#include "Render/VolumeTexturePreviewTypes.h"
 #include <functional>
 #include "generated/MiscPasses.gen.h"
 
@@ -11,6 +12,7 @@ namespace Ailu
 {
     namespace Render
     {
+        class CommandBuffer;
         ACLASS()
         class AILU_API VolumeTexturePreviewPass : public RenderPass
         {
@@ -20,6 +22,9 @@ namespace Ailu
             VolumeTexturePreviewPass();
             ~VolumeTexturePreviewPass();
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
+            // Shared pure drawing path: no global/output-graph registration and no borrowed Graph/source pointer in the callback.
+            bool PreparePreview(const RHI::TextureDesc &source_desc);
+            std::function<void(Texture *, CommandBuffer *)> CreateDrawCallback(u16 source_view_index, u32 sample_mip);
         private:
             void EnsureTarget();
             void OnPropertyChanged(const PropertyInfo& prop) final;
@@ -42,8 +47,17 @@ namespace Ailu
             CBufferPerCameraData _per_camera_cbuf{};
             APROPERTY()
             bool _is_slice_mode = true;
+            // FogAccum stores already integrated radiance and transmittance. It is meaningful as raw slices, not a second density integration.
+            EVolumeTextureAlphaInterpretation _alpha_interpretation = EVolumeTextureAlphaInterpretation::kDensity;
+            bool _debug_display = false;
+            f32 _density_scale = 1.0f;
+            Vector4f _debug_view_params{};
+            const String &Status() const { return _status; }
             OnTargetReadyFunc _on_target_ready = nullptr;
         private:
+            String _status;
+            AABB _box, _plane_box;
+            bool _can_draw = false;
             const Color kBackgroundColor = Colors::kDarkGray;
         };
     } // namespace Render

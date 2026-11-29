@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __RENDERVIEW_GEN_H__
 //Class RenderView begin...........................
-#define RENDERVIEW_GEN_H_45_GENERATED_BODY \
+#define RENDERVIEW_GEN_H_44_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_RenderView_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::RenderView>();
 //Class RenderView end...........................
 
 //Class SceneView begin...........................
-#define RENDERVIEW_GEN_H_71_GENERATED_BODY \
+#define RENDERVIEW_GEN_H_70_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_SceneView_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::SceneView>();
 //Class SceneView end...........................
 
 //Class GameView begin...........................
-#define RENDERVIEW_GEN_H_198_GENERATED_BODY \
+#define RENDERVIEW_GEN_H_197_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_GameView_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -51,22 +51,6 @@ class GameView ;
 template<>
 const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::GameView>();
 //Class GameView end...........................
-
-//Class Texture3DView begin...........................
-#define RENDERVIEW_GEN_H_211_GENERATED_BODY \
-                            private: \
-                                friend const Type* Z_Construct_Texture3DView_Type();\
-                                static const Type* GetPrivateStaticClass();\
-                            public:\
-                                static const Type *StaticType() {return GetPrivateStaticClass();};\
-                                virtual const Type  *GetType() override;
-                            namespace Ailu {class Type;}
-namespace Ailu::Editor{
-class Texture3DView ;
-}
-template<>
-const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::Texture3DView>();
-//Class Texture3DView end...........................
 
 #undef CURRENT_FILE_ID
 #define CURRENT_FILE_ID RENDERVIEW_GEN_H
