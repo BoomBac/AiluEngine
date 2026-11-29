@@ -74,6 +74,8 @@ namespace Ailu::Build
         bool _success = false;
         EBuildExitCode _exit_code = EBuildExitCode::kInternalError;
         String _build_id;
+        String _runtime_suite_id;
+        PackageVerificationResult _verification;
         WString _package_path;
         WString _report_path;
         WString _graph_path;
@@ -90,5 +92,6 @@ namespace Ailu::Build
     public:
         static BuildResult Execute(const BuildRequest &request, IBuildReporter *reporter = nullptr);
         static bool WriteReport(const BuildRequest &request, const BuildResult &result, const WString &report_path);
+        static String VerificationJson(const PackageVerificationResult &verification);
     };
 }

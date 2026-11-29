@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "profiles": {
+        "windows_development": {
+            "platform": "windows_x64",
+            "configuration": "development",
+            "scenes": ["project://Scenes/Main.almap"],
+            "additionalAssets": [],
+            "dynamicReferencePolicy": "strict",
+            "shaderPolicy": "compatibility",
+            "packageFormat": "loose"
+        }
+    }
+}

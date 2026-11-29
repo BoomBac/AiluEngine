@@ -3,6 +3,7 @@
 #include "Assets/AssetCommon.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Math/Guid.h"
+#include "Framework/Script/ScriptDeclarations.h"
 
 namespace Ailu::Build
 {
@@ -41,6 +42,9 @@ namespace Ailu::Build
         Vector<WString> _build_inputs;
         Vector<Guid> _sub_asset_guids;
         Vector<BuildEmbeddedMaterial> _embedded_materials;
+        String _resource_reference_mode = "closed";
+        Vector<ScriptResourceDeclaration> _script_resources;
+        Vector<ScriptDeclarationDiagnostic> _script_declaration_diagnostics;
     };
 
     enum class EBuildDiagnosticSeverity : u8
@@ -108,6 +112,8 @@ namespace Ailu::Build
     {
     public:
         static BuildGraphResult Collect(const BuildGraphRequest &request);
+        // Read persisted references and current Script source declarations. Raw Script URI/GUIDs need caller-owned registry resolution; Lua is never executed.
+        static bool CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics);
         static bool WriteReports(const BuildGraphRequest &request, BuildGraphResult &result);
     };
 }

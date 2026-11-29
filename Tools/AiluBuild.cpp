@@ -1,5 +1,6 @@
 #include "BuildPipeline/BuildPipeline.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/Utils.h"
@@ -9,6 +10,7 @@
 #include <Ext/rapidjson/inc/writer.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <set>
@@ -46,10 +48,13 @@ namespace
         std::cout << "AiluBuild <validate|collect|build|verify> [options]\n"
                      "  --project <file.ailuproject> --profile <name>\n"
                      "  --package <directory>\n"
-                     "  --engine-root <Engine/Res> --player <Player.exe>\n"
+                     "  --engine-root <Engine/Res> --player <official-suite/Player.exe>\n"
                      "  --engine-config <EngineConfig.json> --output <directory>\n"
                      "  --report <build-report.json> --build-id <id>\n"
-                     "  --no-build-player --rebuild-assets --clean --events=jsonl\n";
+                     "  --no-build-player --rebuild-assets --clean --events=jsonl\n"
+                     "AiluBuild --version | --version-json\n"
+                     "Delivery requires sibling RuntimeSuite.json from package_player; legacy inputs report provenance unknown.\n"
+                     "verify performs static checks only; runtime is not_run. Reports must remain outside the package.\n";
     }
 
     bool ReadValue(int &index, int argc, wchar_t **argv, WString &value, String &error)
@@ -275,7 +280,12 @@ namespace
         if (!request._report_path.empty())
             return request._report_path;
         if (request._command == Build::EBuildCommand::kVerify)
-            return (fs::path(result._package_path) / L"BuildReports/build-report.json").wstring();
+        {
+            const auto package = fs::absolute(fs::path(result._package_path.empty() ? request._package_directory : result._package_path)).lexically_normal();
+            const auto directory = package.parent_path() / (package.filename().wstring() + L".verify-reports");
+            const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+            return (directory / (L"verify-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(tick) + L".json")).wstring();
+        }
         std::error_code error;
         if (!fs::is_regular_file(request._project_file_path, error))
             return {};
@@ -297,6 +307,9 @@ namespace
         writer.Key("kind"); writer.String("finished");
         writer.Key("success"); writer.Bool(result._success);
         writer.Key("exitCode"); writer.Int(static_cast<i32>(result._exit_code));
+        writer.Key("verification");
+        const String verification = Build::BuildPipeline::VerificationJson(result._verification);
+        writer.RawValue(verification.data(), verification.size(), rapidjson::kObjectType);
         writer.Key("report"); writer.String(ToChar(report_path).c_str());
         writer.EndObject();
         std::cout << "AILUBUILD_EVENT:" << buffer.GetString() << '\n' << std::flush;
@@ -305,6 +318,16 @@ namespace
 
 int wmain(int argc, wchar_t **argv)
 {
+    if (argc == 2 && (std::wstring(argv[1]) == L"--version" || std::wstring(argv[1]) == L"--version-json"))
+    {
+        const auto &component = Ailu::GetAiluBuildBuildIdentity();
+        const auto &engine = Ailu::GetEngineBuildIdentity();
+        if (std::wstring(argv[1]) == L"--version-json")
+            std::cout << "{\"componentIdentity\":" << component._identity_json << ",\"engineIdentity\":" << engine._identity_json << "}\n";
+        else
+            std::cout << Ailu::DescribeBuildIdentity(component, false) << "\nLoaded " << Ailu::DescribeBuildIdentity(engine, false) << '\n';
+        return std::cout.good() ? 0 : 1;
+    }
     SetConsoleCtrlHandler(ConsoleControlHandler, TRUE);
     ParsedArguments parsed = ParseArguments(argc, argv);
     if (parsed._help)
@@ -319,7 +342,37 @@ int wmain(int argc, wchar_t **argv)
         return static_cast<int>(Ailu::Build::EBuildExitCode::kUsageError);
     }
 
-    if (parsed._request._engine_asset_root.empty())
+    if (parsed._request._command == Ailu::Build::EBuildCommand::kVerify)
+    {
+        // Resolve relative input before redirecting this tool process's logging cwd outside the inspected package.
+        parsed._request._package_directory = fs::absolute(fs::path(parsed._request._package_directory)).lexically_normal().wstring();
+        Ailu::Build::BuildResult initial;
+        initial._build_id = parsed._request._build_id.empty() ? "verify-input" : parsed._request._build_id;
+        initial._package_path = parsed._request._package_directory;
+        const WString report = fs::absolute(fs::path(DefaultReportPath(parsed._request, initial))).lexically_normal().wstring();
+        const WString log_path = (fs::path(report).parent_path() / ToWChar(Ailu::FileAppender::s_out_path)).wstring();
+        String path_error;
+        if (!Ailu::Build::PackageVerifier::IsReportPathSafe(initial._package_path, report, path_error) ||
+            !Ailu::Build::PackageVerifier::IsReportPathSafe(initial._package_path, log_path, path_error))
+        {
+            initial._exit_code = Ailu::Build::EBuildExitCode::kUsageError;
+            std::cerr << path_error << '\n';
+            EmitFinished(initial, {});
+            return static_cast<int>(initial._exit_code);
+        }
+        std::error_code path_status;
+        fs::create_directories(fs::path(report).parent_path(), path_status);
+        if (!path_status) fs::current_path(fs::path(report).parent_path(), path_status);
+        if (path_status)
+        {
+            initial._exit_code = Ailu::Build::EBuildExitCode::kInternalError;
+            std::cerr << "REPORT_DIRECTORY_UNAVAILABLE: " << path_status.message() << '\n';
+            EmitFinished(initial, {});
+            return static_cast<int>(initial._exit_code);
+        }
+        parsed._request._report_path = report;
+    }
+    if (parsed._request._command != Ailu::Build::EBuildCommand::kVerify && parsed._request._engine_asset_root.empty())
     {
 #ifdef AILU_SOURCE_ROOT
         parsed._request._engine_asset_root = Ailu::PathUtils::FormatFilePath(
@@ -337,7 +390,8 @@ int wmain(int argc, wchar_t **argv)
         parsed._request._output_directory = std::filesystem::path(parsed._request._report_path).parent_path().wstring();
     ConsoleReporter reporter(parsed._events_jsonl);
     Ailu::LogMgr::Init();
-    Ailu::LogMgr::Get().Initialize();
+    LOG_INFO("[BuildIdentity] {}", Ailu::DescribeBuildIdentity(Ailu::GetAiluBuildBuildIdentity(), true));
+    LOG_INFO("[LoadedEngine] {}", Ailu::DescribeBuildIdentity(Ailu::GetEngineBuildIdentity(), true));
     Ailu::TimeMgr::Init();
     Ailu::TimeMgr::Get().Initialize();
     Ailu::Build::BuildResult result;
@@ -366,7 +420,11 @@ int wmain(int argc, wchar_t **argv)
     Ailu::LogMgr::Shutdown();
     const Ailu::WString report_path = DefaultReportPath(parsed._request, result);
     if (!report_path.empty() && !Ailu::Build::BuildPipeline::WriteReport(parsed._request, result, report_path))
+    {
+        result._success = false;
+        result._exit_code = Ailu::Build::EBuildExitCode::kInternalError;
         std::cerr << "REPORT_WRITE_FAILED: " << Ailu::ToChar(report_path) << '\n';
+    }
     EmitFinished(result, report_path);
     return static_cast<int>(result._exit_code);
 }

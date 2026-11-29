@@ -34,6 +34,7 @@
 #include "Launcher/LauncherHandoffSmoke.h"
 
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/KeyCode.h"
@@ -335,6 +336,8 @@ namespace Ailu
                 LogMgr::Shutdown();
                 return 1;
             }
+            LOG_INFO("[BuildIdentity] {}", DescribeBuildIdentity(GetEditorBuildIdentity(), true));
+            LOG_INFO("[LoadedEngine] {}", DescribeBuildIdentity(GetEngineBuildIdentity(), true));
             g_pCommandMgr = AL_NEW_TAG(EMemoryTag::kEditor, CommandManager);
             _console_registry = MakeScope<ConsoleCommandRegistry>();
             _task_service = MakeScope<EditorTaskService>();
@@ -2100,7 +2103,9 @@ namespace Ailu
                 session_info._session_id = _pipe_server->SessionId();
                 session_info._pipe_name = _pipe_server->PipeName();
                 session_info._project_path = ToChar(ProjectManager::Get().CurrentProject().RootDirectory());
-                session_info._editor_version = "0.1.0";
+                session_info._editor_version = GetEditorBuildIdentity()._product_version;
+                session_info._component_identity = GetEditorBuildIdentity()._identity_json;
+                session_info._engine_identity = GetEngineBuildIdentity()._identity_json;
                 AutomationSession::Save(ProjectManager::Get().CurrentProject().RootDirectory(), session_info);
             }
         }

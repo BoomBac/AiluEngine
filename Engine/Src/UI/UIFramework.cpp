@@ -316,22 +316,17 @@ namespace Ailu::UI
         {
             if (auto *border = root->As<Border>())
             {
-                if (auto *backdrop_texture = RenderTexture::WindowBackBuffer(target_window))
+                // The separate modal backdrop can blur the window; the dialog itself needs a readable themed surface.
+                UIBrush surface_brush;
+                surface_brush._type = EUIBrushType::kColor;
+                surface_brush._tint = Color(0.12f, 0.12f, 0.14f, 1.0f);
+                if (_theme != nullptr)
                 {
-                    UIBrush backdrop_brush;
-                    backdrop_brush._type = EUIBrushType::kBackdropBlur;
-                    backdrop_brush._texture = backdrop_texture;
-                    backdrop_brush._tint = Color(0.12f, 0.12f, 0.14f, 0.72f);
-                    if (_theme != nullptr)
-                    {
-                        if (const auto *popup_style = _theme->FindBorderStyle("Popup"))
-                        {
-                            backdrop_brush._tint = popup_style->_visual._background._tint;
-                            backdrop_brush._tint.a = 0.72f;
-                        }
-                    }
-                    border->GetStyleOverride().SetBackground(backdrop_brush);
+                    if (const auto *popup_style = _theme->FindBorderStyle("Popup"))
+                        surface_brush._tint = popup_style->_visual._background._tint;
                 }
+                surface_brush._tint.a = 1.0f;
+                border->GetStyleOverride().SetBackground(surface_brush);
             }
         }
 

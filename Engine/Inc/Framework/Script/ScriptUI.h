@@ -3,6 +3,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Delegate.h"
 #include "Framework/Math/Guid.h"
+#include "Framework/Script/ScriptAssetValue.h"
 #include "UI/GameUI.h"
 
 #include "generated/ScriptUI.gen.h"
@@ -140,6 +141,8 @@ namespace Ailu
 
         AFUNCTION(Script)
         static ScriptUIHud CreateWidget(const String &asset_path);
+        AFUNCTION(Script)
+        static ScriptUIHud CreateWidget(const ScriptAssetValue &asset);
         // Returns the HUD instantiated from SceneAssetDocument._game_ui_asset_guid, if any.
         AFUNCTION(Script)
         static ScriptUIHud GetSceneHud();

@@ -1,5 +1,7 @@
 # Benchmark core v1
 
+统一导航：[性能测试与分析入口](PerformanceTesting.md)（适用场景、工具选择与文档索引）。
+
 M3 GPU adapters passed the 2026-11-05 local validation; the active plan's progress.md records the milestone gate and limitations. Native timestamp identity validation is independent:
 
 ```powershell

@@ -8,6 +8,7 @@
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Script/ScriptAssetValue.h"
 #include "Graph/GraphAsset.h"
 #include "Objects/JsonArchive.h"
 #include "Project/Project.h"
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -266,7 +268,7 @@ namespace Ailu::Build
                               "Build profile contains a missing or incorrectly typed required field");
                 return false;
             }
-            profile._shader_policy = profile._configuration == "release" ? "strict" : "compatibility";
+            profile._shader_policy = "strict";
             if (profile_value.HasMember("shaderPolicy"))
             {
                 if (!profile_value["shaderPolicy"].IsString())
@@ -431,12 +433,61 @@ namespace Ailu::Build
             AddReference(node, ParseGuid(guid), std::move(origin), kind);
         }
 
+        void AddHeaderReferences(BuildAssetNode &node, const AssetDocumentHeader &header)
+        {
+            const bool script = HasSuffix(node._type, "::ScriptAsset");
+            for (const auto &dependency : header._dependencies)
+            {
+                // Script runtime edges are a cache. Latest source is authoritative, including removal of a former default.
+                if (script && dependency._type == EAssetDependencyType::kRuntime) continue;
+                AddReference(node, dependency._guid, "Header.Dependencies",
+                             script || dependency._type == EAssetDependencyType::kBuild ? EBuildReferenceKind::kBuildInput
+                                                                                       : EBuildReferenceKind::kRuntimeRequired);
+            }
+        }
+
+        bool ResourceTypeMatches(const String &actual, const String &expected)
+        {
+            return ScriptAssetValue::IsTypeCompatible(expected, ScriptAssetValue::ResolveType(actual));
+        }
+
+        String DeclarationOrigin(const ScriptResourceDeclaration &resource)
+        {
+            return std::format("Script.Properties[{}] (line {})", resource._name, resource._line);
+        }
+
+        bool ReadScriptSource(const BuildAssetNode &node, const WString &document_path, const String &source_name, String &source)
+        {
+            String domain, relative;
+            if (source_name.find('\0') != String::npos || !ValidateUri(node._logical_path, domain, relative)) return false;
+            fs::path asset_root = fs::path(document_path);
+            for (const auto &part : fs::path(ToWChar(relative))) { (void)part; asset_root = asset_root.parent_path(); }
+            String source_domain, source_relative;
+            fs::path path;
+            if (ValidateUri(ToWChar(source_name), source_domain, source_relative))
+            {
+                if (source_domain != domain) return false;
+                path = asset_root / ToWChar(source_relative);
+            }
+            else
+            {
+                if (!IsSafeRelativePath(source_name)) return false;
+                path = fs::path(document_path).parent_path() / ToWChar(source_name);
+                std::error_code error;
+                if (!fs::is_regular_file(path, error) || error) path = asset_root / ToWChar(source_name);
+            }
+            std::ifstream input(path, std::ios::binary);
+            if (!input) return false;
+            source.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+            return !input.bad();
+        }
+
         void AddScriptPropertyReferences(BuildAssetNode &node, const Vector<ECS::ScriptPropertyData> &properties)
         {
             for (u32 index = 0u; index < properties.size(); ++index)
             {
                 const auto &property = properties[index];
-                if (property._type == ECS::EScriptPropertyType::kAsset)
+                if (property._type == ECS::EScriptPropertyType::kAsset && !property._is_orphan && property._is_override)
                     AddReference(node, property._guid_value, std::format("Entities[*].Script.Properties[{}]", index));
             }
         }
@@ -565,6 +616,9 @@ namespace Ailu::Build
                             u32 property_index = 0u;
                             for (const auto &property : component["_properties"].GetArray())
                             {
+                                if (!property.IsObject() || (property.HasMember("_is_orphan") && property["_is_orphan"].IsBool() &&
+                                    property["_is_orphan"].GetBool()) || (property.HasMember("_is_override") && property["_is_override"].IsBool() &&
+                                    !property["_is_override"].GetBool())) { ++property_index; continue; }
                                 add_guid_field(property, "_guid_value",
                                                std::format("{}.Script.Properties[{}]", prefix, property_index));
                                 ++property_index;
@@ -832,8 +886,19 @@ namespace Ailu::Build
                 JsonDocument document;
                 if (!ReadJsonFile(system_path, document) || !document.IsObject())
                     return false;
-                if (document.HasMember("_file") && document["_file"].IsString())
-                    node._build_inputs.emplace_back(ToWChar(String(document["_file"].GetString(), document["_file"].GetStringLength())));
+                String source_name, source;
+                if (!ReadRequiredString(document, "_file", source_name) || !ReadScriptSource(node, system_path, source_name, source))
+                {
+                    AddDiagnostic(result, "SCRIPT_SOURCE_UNREADABLE", EBuildDiagnosticSeverity::kError, node._guid, system_path,
+                                  {ToChar(node._logical_path), "Script.Source=" + source_name},
+                                  "Current Lua source must be readable for declaration analysis; restore the source sidecar. Lua was not executed.");
+                    return false;
+                }
+                node._build_inputs.emplace_back(ToWChar(source_name));
+                const auto analysis = AnalyzeScriptDeclarations(source);
+                node._script_resources = analysis._resources;
+                node._script_declaration_diagnostics = analysis._diagnostics;
+                node._resource_reference_mode = analysis._has_dynamic_resources ? "dynamic" : "closed";
             }
             else if (HasSuffix(node._type, "::AudioClip"))
             {
@@ -923,6 +988,19 @@ namespace Ailu::Build
                 writer.Key("type"); WriteJsonString(writer, node._type);
                 writer.Key("path"); WriteJsonString(writer, ToChar(node._logical_path));
                 writer.Key("packageRequired"); writer.Bool(node._package_required);
+                if (HasSuffix(node._type, "::ScriptAsset"))
+                {
+                    writer.Key("resourceReferenceMode"); WriteJsonString(writer, node._resource_reference_mode);
+                    writer.Key("scriptDeclarations"); writer.StartArray();
+                    for (const auto &resource : node._script_resources)
+                    {
+                        writer.StartObject(); writer.Key("name"); WriteJsonString(writer, resource._name);
+                        writer.Key("type"); WriteJsonString(writer, resource._asset_type);
+                        writer.Key("reference"); WriteJsonString(writer, resource._reference);
+                        writer.Key("line"); writer.Uint(resource._line); writer.EndObject();
+                    }
+                    writer.EndArray();
+                }
                 writer.Key("buildInputs"); writer.StartArray();
                 for (const WString &input : node._build_inputs)
                     WriteJsonString(writer, ToChar(input));
@@ -1004,6 +1082,30 @@ namespace Ailu::Build
     WString NormalizeStartupSceneUri(const WString &startup_scene, const WString &asset_directory)
     {
         return NormalizeStartupSceneValues(startup_scene, asset_directory);
+    }
+
+    bool BuildAssetGraphCollector::CollectDocumentReferences(const WString &document_path, BuildAssetNode &node, Vector<BuildDiagnostic> &diagnostics)
+    {
+        BuildGraphResult result;
+        AssetDocumentHeader header;
+        node._references.clear();
+        node._build_inputs.clear();
+        node._sub_asset_guids.clear();
+        node._embedded_materials.clear();
+        node._resource_reference_mode = "closed";
+        node._script_resources.clear();
+        node._script_declaration_diagnostics.clear();
+        if (!LoadAssetDocumentHeader(document_path, header) || !CollectDocument(node, result, document_path))
+        {
+            diagnostics.insert(diagnostics.end(), result._diagnostics.begin(), result._diagnostics.end());
+            diagnostics.push_back({"PACKAGE_DOCUMENT_INVALID", EBuildDiagnosticSeverity::kError, node._guid, document_path, {},
+                                   "Packaged typed asset document could not be read"});
+            return false;
+        }
+        AddHeaderReferences(node, header);
+        const bool success = std::none_of(result._diagnostics.begin(), result._diagnostics.end(), IsError);
+        diagnostics.insert(diagnostics.end(), result._diagnostics.begin(), result._diagnostics.end());
+        return success;
     }
 
     BuildGraphResult BuildAssetGraphCollector::Collect(const BuildGraphRequest &request)
@@ -1151,6 +1253,7 @@ namespace Ailu::Build
         result._stats._root_count = static_cast<u32>(roots.size());
 
         std::map<Guid, BuildAssetNode> nodes;
+        std::map<Guid, Vector<String>> node_chains;
         std::set<Guid> active;
         std::set<Guid> visited;
         std::set<Guid> resolved_sub_assets;
@@ -1208,30 +1311,51 @@ namespace Ailu::Build
             node._logical_path = record._logical_path;
             node._package_required = pending._package_required;
             active.emplace(owner_guid);
+            const size_t first_diagnostic = result._diagnostics.size();
             if (!CollectDocument(node, result, record._system_path))
             {
+                for (size_t index = first_diagnostic; index < result._diagnostics.size(); ++index)
+                    result._diagnostics[index]._reference_chain.insert(result._diagnostics[index]._reference_chain.begin(),
+                                                                      pending._chain.begin(), pending._chain.end());
                 AddDiagnostic(result, "MISSING_DOCUMENT", EBuildDiagnosticSeverity::kError, owner_guid,
                               record._system_path, pending._chain, "Typed asset document could not be loaded");
                 active.erase(owner_guid);
                 return;
             }
-            if (HasSuffix(node._type, "::ScriptAsset"))
+            AddHeaderReferences(node, header);
+            for (const auto &resource : node._script_resources)
             {
-                Vector<String> dynamic_chain = pending._chain;
-                dynamic_chain.emplace_back("ScriptAsset.DynamicReferences");
-                const bool strict_dynamic_references = result._profile._dynamic_reference_policy == "strict" ||
-                                                       result._profile._configuration == "release";
-                AddDiagnostic(result, "DYNAMIC_REF_NOT_DECLARED",
-                              strict_dynamic_references ? EBuildDiagnosticSeverity::kError
-                                                        : EBuildDiagnosticSeverity::kWarning,
-                              owner_guid, record._system_path, std::move(dynamic_chain),
-                              "Script asset paths are not statically closed; declare runtime assets in additionalAssets");
-            }
-            for (const auto &dependency : header._dependencies)
-            {
-                AddReference(node, dependency._guid, "Header.Dependencies",
-                             dependency._type == EAssetDependencyType::kBuild ? EBuildReferenceKind::kBuildInput
-                                                                                : EBuildReferenceKind::kRuntimeRequired);
+                if (resource._reference.empty()) continue;
+                Vector<String> chain = pending._chain;
+                const String origin = DeclarationOrigin(resource);
+                chain.emplace_back(origin);
+                chain.emplace_back(resource._reference);
+                Guid target_guid(resource._reference);
+                if (resource._reference.find("://") != String::npos)
+                {
+                    target_guid = Guid::EmptyGuid();
+                    find_root_guid(NormalizeUri(ToWChar(resource._reference)), target_guid);
+                }
+                const auto sub = sub_assets.find(target_guid);
+                const Guid target_owner = sub == sub_assets.end() ? target_guid : sub->second._owner_guid;
+                const auto target = assets.find(target_owner);
+                if (target == assets.end())
+                {
+                    AddDiagnostic(result, "SCRIPT_RESOURCE_NOT_FOUND", EBuildDiagnosticSeverity::kError, owner_guid, record._system_path, chain,
+                                  "Script resource " + resource._name + " at line " + std::to_string(resource._line) +
+                                  " is not registered: " + resource._reference + "; repair the typed Lua property declaration.");
+                    continue;
+                }
+                chain.emplace_back(ToChar(target->second._logical_path) + " (" + target_guid.ToString() + ")");
+                const String &actual_type = sub == sub_assets.end() ? target->second._type : sub->second._type;
+                if (!ResourceTypeMatches(actual_type, resource._asset_type))
+                {
+                    AddDiagnostic(result, "SCRIPT_RESOURCE_TYPE_MISMATCH", EBuildDiagnosticSeverity::kError, owner_guid, record._system_path, chain,
+                                  "Typed Lua property " + resource._name + " requires " + resource._asset_type + ", actual=" + actual_type +
+                                  "; repair the property default or its asset.");
+                    continue;
+                }
+                AddReference(node, target_guid, origin);
             }
             std::sort(node._references.begin(), node._references.end(), [](const auto &left, const auto &right)
             {
@@ -1248,6 +1372,7 @@ namespace Ailu::Build
             std::sort(node._sub_asset_guids.begin(), node._sub_asset_guids.end());
             node._sub_asset_guids.erase(std::unique(node._sub_asset_guids.begin(), node._sub_asset_guids.end()), node._sub_asset_guids.end());
             nodes.emplace(owner_guid, node);
+            node_chains.emplace(owner_guid, pending._chain);
             visited.emplace(owner_guid);
             for (const Guid &sub_guid : node._sub_asset_guids)
             {
@@ -1279,7 +1404,13 @@ namespace Ailu::Build
                 }
                 Vector<String> chain = pending._chain;
                 chain.emplace_back(reference._origin_field);
+                chain.emplace_back(reference._guid.ToString());
                 visit(PendingAsset{target_guid, reference._kind != EBuildReferenceKind::kBuildInput, std::move(chain)});
+                if (reference_sub != sub_assets.end() && nodes.contains(target_guid) &&
+                    std::find(nodes.at(target_guid)._sub_asset_guids.begin(), nodes.at(target_guid)._sub_asset_guids.end(), reference._guid) ==
+                        nodes.at(target_guid)._sub_asset_guids.end())
+                    AddDiagnostic(result, "SUBASSET_IDENTITY_INVALID", EBuildDiagnosticSeverity::kError, reference._guid, record._system_path,
+                                  pending._chain, "Referenced sub-asset is absent from its real owner document: " + reference._guid.ToString());
             }
             active.erase(owner_guid);
         };
@@ -1287,6 +1418,28 @@ namespace Ailu::Build
         for (const PendingAsset &root : roots)
         {
             visit(root);
+        }
+
+        // Source expressions that cannot be resolved statically remain dynamic regardless of supplemental roots.
+        const bool strict_dynamic = result._profile._dynamic_reference_policy == "strict" || result._profile._configuration == "release";
+        for (const auto &[owner_guid, node] : nodes)
+        {
+            if (!node._package_required || !HasSuffix(node._type, "::ScriptAsset") || node._resource_reference_mode == "closed") continue;
+            const AssetRecord &owner = assets.at(owner_guid);
+            Vector<String> chain = node_chains.at(owner_guid);
+            chain.emplace_back("Script.SourceAnalysis=" + node._resource_reference_mode);
+            const String owner_text = ToChar(node._logical_path) + " (" + owner_guid.ToString() + ")";
+            const auto policy_severity = strict_dynamic ? EBuildDiagnosticSeverity::kError : EBuildDiagnosticSeverity::kWarning;
+            String detail;
+            for (const auto &diagnostic : node._script_declaration_diagnostics)
+            {
+                chain.emplace_back(std::format("Script.Source line {}: {}", diagnostic._line, diagnostic._code));
+                detail += std::format(" line {}: {};", diagnostic._line, diagnostic._message);
+            }
+            AddDiagnostic(result, "DYNAMIC_REF_NOT_DECLARED", policy_severity, owner_guid, owner._system_path, chain,
+                          "Profile " + result._profile._name + ": " + owner_text + " source analysis=dynamic;" + detail +
+                          " express fixed defaults with typed literal Lua properties. additionalAssets may supplement warn-mode content, "
+                          "but cannot prove this Script closed; strict/Release requires statically supported declarations.");
         }
 
         result._nodes.reserve(nodes.size());

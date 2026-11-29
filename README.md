@@ -1,5 +1,9 @@
 # AiluEngine
 
+## Development Guides
+
+- [性能测试与分析统一入口](Test/PerformanceTesting.md)：按场景选择 CPU/GPU、Renderer、Editor/UI、内存测试与基线比较。
+
 ## Third-Party Dependencies
 
 Third-party source and binary dependencies are managed by Submodule, Vendor, and Package. See [Doc/ThirdPartyDependencyManagement.md](Doc/ThirdPartyDependencyManagement.md).

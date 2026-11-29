@@ -93,6 +93,8 @@ namespace Ailu
 
         [[nodiscard]] const InputValue &GetValue() const { return _current_value; }
         [[nodiscard]] const InputValue &GetPreviousValue() const { return _previous_value; }
+        /// @brief Performed-event value may be a latched press while GetValue() already reports release.
+        [[nodiscard]] InputValue GetPerformedValue() const { return _performed_with_latched_press ? InputValue::MakeButton(true) : _current_value; }
 
         // --- Per-frame edge queries (valid for one frame only) ---
         [[nodiscard]] bool WasStartedThisFrame() const { return _started_this_frame; }
@@ -168,6 +170,7 @@ namespace Ailu
         bool _enabled = false;
         bool _started_this_frame = false;
         bool _performed_this_frame = false;
+        bool _performed_with_latched_press = false;
         bool _canceled_this_frame = false;
     };
 

@@ -330,6 +330,8 @@ namespace Ailu
             /// <returns>ltwh</returns>
             [[nodiscard]] Vector4f GetContentRect() const;
             void SetSlot(Ref<UISlot> slot);
+            // The parent owns child slots; authoring validation queries the same factory used by AddChild.
+            const Type *ChildSlotType();
             Ref<UISlot> &GetSlot()
             {
                 EnsureSlotObject();

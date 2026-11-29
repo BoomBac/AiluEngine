@@ -30,6 +30,9 @@ namespace Ailu
         /// @brief Read the value of a control by its device-specific index
         virtual InputValue ReadControl(u16 control_index) const = 0;
 
+        /// @brief Optional latched button press in this poll; does not change the final held value.
+        virtual bool WasControlPressed(u16 control_index) const { return false; }
+
         /// @brief Type identifier for path resolution and matching
         virtual EInputDeviceType GetDeviceType() const = 0;
 

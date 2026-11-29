@@ -245,8 +245,30 @@ function AcquireResourceLock([string] $task, [string] $resource) {
             $reader.Dispose()
             if ($previous.child_pid) {
                 $child = Get-Process -Id $previous.child_pid -ErrorAction SilentlyContinue
-                if ($child -and $child.StartTime.ToUniversalTime().Ticks -eq $previous.child_start_ticks) {
-                    throw "WAITING_FOR_RESOURCE: prior child process $($previous.child_pid) is still running"
+                if ($child) {
+                    $child_start_ticks = $null
+                    $child_start_from_cim = $false
+                    try {
+                        $child_start = $child.StartTime
+                        if ($null -ne $child_start) { $child_start_ticks = $child_start.ToUniversalTime().Ticks }
+                    } catch {}
+                    if ($null -eq $child_start_ticks) {
+                        try {
+                            $creation_date = (Get-CimInstance Win32_Process -Filter "ProcessId = $($previous.child_pid)" -ErrorAction Stop).CreationDate
+                            if ($null -ne $creation_date) {
+                                $child_start_ticks = ([DateTime]$creation_date).ToUniversalTime().Ticks
+                                $child_start_from_cim = $true
+                            }
+                        } catch {}
+                    }
+                    if ($null -eq $child_start_ticks) {
+                        throw "WAITING_FOR_RESOURCE: cannot establish start time for prior child process $($previous.child_pid)"
+                    }
+                    # CIM has microsecond precision; do not mistake its sub-microsecond truncation for PID reuse.
+                    if ($child_start_ticks -eq $previous.child_start_ticks -or
+                        ($child_start_from_cim -and [Math]::Abs($child_start_ticks - [long]$previous.child_start_ticks) -lt 10)) {
+                        throw "WAITING_FOR_RESOURCE: prior child process $($previous.child_pid) is still running"
+                    }
                 }
             }
         }

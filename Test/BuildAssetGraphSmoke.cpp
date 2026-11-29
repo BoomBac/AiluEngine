@@ -107,8 +107,9 @@ namespace
         ]})");
     }
 
-    void WriteBuildProfile(const fs::path &root, const char *dynamic_policy)
+    void WriteBuildProfile(const fs::path &root, const char *dynamic_policy, const char *shader_policy = nullptr)
     {
+        const std::string shader_policy_field = shader_policy == nullptr ? "" : std::string(",\"shaderPolicy\":\"") + shader_policy + "\"";
         WriteText(root / "Config" / "BuildProfiles.json", std::string(R"({"version":1,"profiles":{
             "windows_development":{"platform":"windows_x64","configuration":"development",
             "scenes":["project://Scenes/main.almap"],"additionalAssets":["10000000-0000-0000-0000-000000000005","10000000-0000-0000-0000-00000000000a",
@@ -117,7 +118,7 @@ namespace
             "10000000-0000-0000-0000-000000000016","10000000-0000-0000-0000-000000000017","10000000-0000-0000-0000-000000000018",
             "10000000-0000-0000-0000-000000000019","10000000-0000-0000-0000-00000000001a","10000000-0000-0000-0000-00000000001b",
             "10000000-0000-0000-0000-00000000001c"],
-            "dynamicReferencePolicy":")") + dynamic_policy + R"(","packageFormat":"loose"}}})");
+            "dynamicReferencePolicy":")") + dynamic_policy + R"(","packageFormat":"loose")" + shader_policy_field + "}}}");
     }
 
     void WriteProject(const fs::path &root)
@@ -212,6 +213,8 @@ namespace
         WriteText(root / "Assets/Scripts/main.alasset", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-00000000000a","_asset_type":"Ailu::ScriptAsset","_asset_name":"main","_dependencies":[]},
             "_file":"main.lua"})");
+        WriteText(root / "Assets/Scripts/main.lua",
+                  "local M = {}\nfunction M:on_create() ui.create_widget(self.runtime_path) end\nreturn M\n");
 
         WriteText(root / "Assets/Sprites/main.alasset", R"({
             "_header":{"_format_version":1,"_guid":"10000000-0000-0000-0000-000000000010","_asset_type":"Ailu::Render::Sprite","_asset_name":"main","_dependencies":[]},
@@ -298,6 +301,7 @@ int main(int argc, char **argv)
 
     const auto first = Build::BuildAssetGraphCollector::Collect(request);
     Require(first._success, "valid graph collection");
+    Require(first._profile._shader_policy == "strict", "development profile defaults to strict shader cooking");
     Require(first._stats._asset_count == 21u, "unused asset excluded and the typed resource matrix is retained");
     Require(first._stats._root_count == 16u, "scene and GUID additional asset roots are accepted");
     Require(first._stats._sub_asset_count == 2u, "sprite and embedded material sub-asset owners resolved");
@@ -359,6 +363,14 @@ int main(int argc, char **argv)
                 fs::last_write_time(root / "Assets/Sprites/main.alatlas") == atlas_time,
             "CPU-only scans do not modify source documents");
     Require(fs::exists(first._graph_path) && fs::exists(first._dependency_report_path), "reports written");
+
+    WriteBuildProfile(root, "warn", "compatibility");
+    const auto compatibility_shaders = Build::BuildAssetGraphCollector::Collect(request);
+    Require(compatibility_shaders._success && compatibility_shaders._profile._shader_policy == "compatibility",
+            "explicit compatibility shader policy remains supported");
+    WriteBuildProfile(root, "warn", "strict");
+    const auto strict_shaders = Build::BuildAssetGraphCollector::Collect(request);
+    Require(strict_shaders._success && strict_shaders._profile._shader_policy == "strict", "explicit strict shader policy remains supported");
 
     WriteBuildProfile(root, "strict");
     const auto strict_dynamic = Build::BuildAssetGraphCollector::Collect(request);

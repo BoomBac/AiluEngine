@@ -270,14 +270,48 @@ ResourceMgr 支持 sub-asset register/unregister。
 
 ## Authoring-created assets
 
-`AutomationContentService` 通过 `ResourceMgr::CreateAsset` + `SaveAsset` 创建 ScriptAsset、Sprite、Material 和
-Prefab 文档，并在成功后调用 `SaveAllUnsavedAssets` 更新 project asset database。Batch mode 的 `ResourceMgr::Finalize`
+普通 Editor GUI/自动化资产创建统一使用 `ResourceMgr::CreateAndSaveAsset`，项目路径/可写/设备名/别名与冲突检查、候选保存、索引提交和发布由资产层组织。
+`RegisterAssetDocument` 原地登记既有文档并保留 header GUID，路径/类型/GUID 冲突在发布前拒绝；不会通过冲突自动生成另一份身份。
+WidgetAuthoring 仅保留 Widget body 构造、控件树验证与内容幂等策略，调用相同通用入口；没有自己的持久化或发布路径，也不自动添加 profile 根。
+低层 `CreateAsset` 保留内存注册/延迟保存兼容语义；普通创作入口不再依赖它来模拟持久化成功。
+
+handler 共用的 `SaveAssetDocument` 和项目索引 `SaveAssetDB` 经 `SaveAssetArchiveAtomically` 完整写入同目录临时文件，成功后替换目标。
+handler context 仍指向真实文档路径，避免改变 Mesh identity 或相对 sidecar 的解析。单文件失败保留旧字节，revision/依赖仅在成功保存后更新。
+`SaveAllUnsavedAssets` 返回 bool，失败保留队列供重试；`UnRegisterAsset` 同时移除 pending 指针和资源/子资产索引。
+单输出图片/音频导入在 metadata 就绪后复用候选提交；多输出 Mesh 等仍按原批次补齐交叉引用，再走共同保存接口并传播失败。
+这些保证不等于文档、索引、来源 sidecar、派生 artifact 或既有多输出覆盖之间的全事务。
+
+`AutomationContentService` 创建 ScriptAsset、Sprite、Material 和 Prefab 文档时同样调用通用创建保存入口。Batch mode 的 `ResourceMgr::Finalize`
 不会保存 asset DB，因此 authoring 路径必须显式持久化；否则新资产在重启 Editor 后只能靠路径重新发现，GUID 引用
 （scene 中的 script/sprite/material）会失效。
 
 `asset.create` 只接受 `project://`，且不覆盖已有资产。Recipe 的批量创建在失败时会 unregister 已创建 asset 并删除其
 文件；脚本更新由 destructive `asset.write_script` 单独负责。详见
 [content-authoring.md](content-authoring.md)。
+
+## Script resource declarations and package closure
+
+Script defaults are declared in Lua typed variables (`Widget("project://...")`, `InputAction("GUID")` and the existing typed asset constructors).
+`AnalyzeScriptDeclarations` is shared by source import/load/save, the existing ScriptComponent Inspector, collection and static package verification.
+It does not execute Lua. Inspector synchronization also uses static defaults; normal runtime prototype execution retains its lifecycle.
+
+The Script handler derives Runtime edges from source and projects them into `Header.Dependencies`. Previous Build responsibilities remain intact;
+a source-removed runtime use of BuildAndRuntime becomes Build. The runtime dependency cache has no authoring setter. Save failure retains the previous cache,
+registry publication and document. Load/reload publish freshly derived edges rather than overwriting them with stale Header data.
+Collect and Verify resolve current source URI/GUID/type against their own asset/manifest indexes, including actual subasset owner membership.
+Type compatibility follows the reflected base-type chain consistently in factories, persistence, collection and verification (for example Mesh accepts SkeletonMesh).
+
+Scene HUD and Widget texture references retain their owners. ScriptComponent property values additionally distinguish instance overrides from cached defaults:
+optional `_is_override` defaults to true for old serialized values, preserving user configuration. New default caches are false; Inspector edits become true.
+Only non-orphan overrides contribute Scene/Prefab edges; default references belong to ScriptAsset, so changing a source default can remove the old dependency.
+This additive optional field preserves the existing Scene/Asset format numbers.
+
+Closed is derived relative to supported declarations, not a persisted author toggle. Unsupported dynamic expressions or shadowing warn in development/warn
+profiles and fail strict or release collection. There is no hand-maintained Script dependency/scope list or independent resource window.
+Profile additionalAssets remain explicit supplemental roots; they cannot certify an unresolved script as closed.
+Inspector properties use direct `module.field` declarations; nested resource declarations still contribute dependencies without becoming misleading top-level properties.
+`BuildProfileStore` shares atomic profile editing between BuildWindow and automation, preserving other profiles and unknown fields. Serialized JSON uses
+`SaveAssetTextAtomically`; JsonArchive's read tree is separate from its serialization output tree. Pure build input scripts do not require runtime closure policy.
 
 ## Shutdown
 
@@ -376,8 +410,19 @@ this prevents an incomplete CPU closure from being reported as complete.
 
 ## Packaged shader metadata and artifacts
 
-Build Profiles accept `shaderPolicy`: Release defaults to `strict`, Development to `compatibility`; an explicit override
-must be either value. Compatibility retains runtime HLSL compilation and is not a fully cooked release.
+Formal package production also consumes the explicit paired runtime suite described in [build-identity](build-identity.md).
+Its eight-file byte/identity check runs before Cook and again after Stage, before committing a new package. The optional manifest v1
+`runtimeSuiteId` identifies that suite independently from the package job `buildId`; old manifests remain readable with unknown provenance.
+Runtime binary selection does not infer configuration from neighboring DLL existence. Asset closure, Cook keys and local file-format versions
+remain separate from runtime-suite pairing.
+
+`PackageVerifier` additionally validates the packaged static dependency closure. It reuses the typed document/Header reference extraction exposed
+by `BuildAssetGraphCollector::CollectDocumentReferences`, without opening a source project/database or executing scripts. Runtime references must
+resolve to packaged assets/sub-assets with real owners; build-only dependencies and source sidecars omitted by cooked artifacts remain distinct.
+The candidate, CLI and Editor adapter use the same checks. This does not declare unknown Lua dynamic paths closed or change dependency serialization.
+
+Build Profiles accept `shaderPolicy`: both Release and Development default to `strict`, including existing profiles that
+omit the field. An explicit `compatibility` override retains runtime HLSL compilation and source staging; it is not a fully cooked release.
 
 `Build::CookPackageShaders` is a synchronous, CPU-only build operation. It extracts the existing pass/property/keyword
 info blocks and kernel/library pragmas into versioned `.ameta` metadata, then reuses DXC, reflection, root-signature

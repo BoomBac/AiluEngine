@@ -125,6 +125,21 @@ namespace Ailu::Editor::AutomationTransportTests
             return false;
         if (loaded._project_path != "F:/Test/Project" || loaded._editor_version != "0.1.0")
             return false;
+        if (!loaded._component_identity.empty() || !loaded._engine_identity.empty())
+            return false;
+        info._component_identity = "{\"schemaVersion\":1,\"component\":\"Editor\",\"productVersion\":\"0.1.0-dev\"}";
+        info._engine_identity = "{\"schemaVersion\":1,\"component\":\"Engine\",\"productVersion\":\"0.1.0-dev\"}";
+        if (!AutomationSession::Save(dir, info) || !AutomationSession::Load(dir, loaded))
+            return false;
+        AutomationValue component_identity;
+        AutomationValue engine_identity;
+        if (!AutomationJson::Read(loaded._component_identity, component_identity) || !AutomationJson::Read(loaded._engine_identity, engine_identity) ||
+            !component_identity.IsObject() || !engine_identity.IsObject() ||
+            component_identity.AsObject().at("component").AsString() != "Editor" || engine_identity.AsObject().at("component").AsString() != "Engine")
+            return false;
+        info._component_identity = "invalid identity";
+        if (AutomationSession::Save(dir, info) || !AutomationSession::Load(dir, loaded))
+            return false;
         std::filesystem::remove_all(dir, ec);
         return true;
     }

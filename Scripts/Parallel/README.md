@@ -118,6 +118,8 @@ GPU、Editor、Player 视觉/桌面输入使用同一固定锁：
 通过 OS `FileShare.None` 持有；文件存在不表示占用。记录 task/run/PID/child PID/时间/机器，冲突返回 `WAITING_FOR_RESOURCE`，不忙等、不自动杀进程。
 每任务还持有独立执行锁，防止同一任务边运行边构建或清理。异常退出释放 OS 锁；若上次子进程仍活着，拒绝新占用。
 正常中断会等本次子进程结束后释放；紧急操作只能处理明确属于自己任务的 PID。
+子进程身份同时比对 PID 和启动时间，避免 PID 复用。受保护进程的 `StartTime` 不可读时只读回退 CIM 创建时间（保守处理微秒精度）；
+仍无法核实时返回 `WAITING_FOR_RESOURCE`，不会因为时间为空而解锁或处理该进程。
 
 所有任务必须通过 wrapper 运行 GPU/原生测试。脚本会检查已有 Editor/Player/Tracy/RenderDoc 等进程；浏览器、驱动工具及手工绕过 wrapper 的 workload 仍需维护者协调停止。
 MCP/原生输入只操作已核实的当前任务 Session。普通命令不能标为 Cpu 启动 Editor.exe/Player.exe。

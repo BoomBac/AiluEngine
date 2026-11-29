@@ -296,6 +296,23 @@ endfunction()
 add_executable(RenderPathContractSmoke RenderPathContractSmoke.cpp)
 ailu_configure_test_target(RenderPathContractSmoke)
 add_test(NAME RenderPathContractSmoke COMMAND RenderPathContractSmoke)
+add_executable(AutomationSessionSmoke EXCLUDE_FROM_ALL AutomationSessionSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationTypes.cpp"
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationJson.cpp"
+    "${EDITOR_ROOT_PATH}/Src/Automation/AutomationSession.cpp")
+ailu_configure_test_target(AutomationSessionSmoke)
+set_target_properties(AutomationSessionSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET AutomationSessionSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AutomationSessionSmoke>"
+    VERBATIM)
+add_executable(ProjectVersionSmoke EXCLUDE_FROM_ALL ProjectVersionSmoke.cpp)
+ailu_configure_test_target(ProjectVersionSmoke)
+set_target_properties(ProjectVersionSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET ProjectVersionSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ProjectVersionSmoke>"
+    VERBATIM)
 add_executable(LauncherProjectBrowserSmoke EXCLUDE_FROM_ALL LauncherProjectBrowserSmoke.cpp
     "${EDITOR_ROOT_PATH}/Src/Launcher/ProjectBrowser.cpp")
 ailu_configure_test_target(LauncherProjectBrowserSmoke)
@@ -1420,6 +1437,44 @@ set_target_properties(LightTransportOidnGpuAcceptance PROPERTIES
 add_executable(PackageBuilderSmoke PackageBuilderSmoke.cpp)
 ailu_configure_test_target(PackageBuilderSmoke)
 target_link_libraries(PackageBuilderSmoke PRIVATE Engine)
+add_executable(RuntimeSuiteSmoke EXCLUDE_FROM_ALL RuntimeSuiteSmoke.cpp)
+ailu_configure_test_target(RuntimeSuiteSmoke)
+add_executable(PackageVerificationSmoke EXCLUDE_FROM_ALL PackageVerificationSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/BuildPipeline/BuildVerification.cpp")
+ailu_configure_test_target(PackageVerificationSmoke)
+add_custom_command(TARGET PackageVerificationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PackageVerificationSmoke>"
+    VERBATIM)
+add_executable(WidgetAssetValidationSmoke EXCLUDE_FROM_ALL WidgetAssetValidationSmoke.cpp)
+ailu_configure_test_target(WidgetAssetValidationSmoke)
+add_executable(WidgetAuthoringSmoke EXCLUDE_FROM_ALL WidgetAuthoringSmoke.cpp "${EDITOR_ROOT_PATH}/Src/Assets/WidgetAuthoring.cpp")
+ailu_configure_test_target(WidgetAuthoringSmoke)
+add_executable(AssetPersistenceSmoke EXCLUDE_FROM_ALL AssetPersistenceSmoke.cpp)
+ailu_configure_test_target(AssetPersistenceSmoke)
+add_executable(ScriptDependencySmoke EXCLUDE_FROM_ALL ScriptDependencySmoke.cpp)
+ailu_configure_test_target(ScriptDependencySmoke)
+add_executable(ScriptDeclarationSmoke EXCLUDE_FROM_ALL ScriptDeclarationSmoke.cpp)
+ailu_configure_test_target(ScriptDeclarationSmoke)
+add_executable(ScriptAssetReferenceSmoke EXCLUDE_FROM_ALL ScriptAssetReferenceSmoke.cpp)
+ailu_configure_test_target(ScriptAssetReferenceSmoke)
+add_executable(ScriptResourceGraphSmoke EXCLUDE_FROM_ALL ScriptResourceGraphSmoke.cpp)
+ailu_configure_test_target(ScriptResourceGraphSmoke)
+add_executable(ScriptResourceDeliverySmoke EXCLUDE_FROM_ALL ScriptResourceDeliverySmoke.cpp)
+ailu_configure_test_target(ScriptResourceDeliverySmoke)
+add_executable(PlayerDeliveryFixture EXCLUDE_FROM_ALL PlayerDeliveryFixture.cpp)
+ailu_configure_test_target(PlayerDeliveryFixture)
+add_executable(InputButtonEdgeSmoke EXCLUDE_FROM_ALL InputButtonEdgeSmoke.cpp)
+ailu_configure_test_target(InputButtonEdgeSmoke)
+foreach(asset_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke AssetPersistenceSmoke
+                            ScriptDependencySmoke ScriptDeclarationSmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke
+                            PlayerDeliveryFixture InputButtonEdgeSmoke)
+    add_custom_command(TARGET ${asset_smoke} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${asset_smoke}>"
+        VERBATIM)
+endforeach()
+add_custom_command(TARGET RuntimeSuiteSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RuntimeSuiteSmoke>"
+    VERBATIM)
 add_custom_command(TARGET PackageBuilderSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PackageBuilderSmoke>")
 add_custom_command(TARGET BuildAssetGraphSmoke POST_BUILD

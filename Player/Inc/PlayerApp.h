@@ -4,11 +4,15 @@
 
 namespace Ailu
 {
+    class PlayerRunProbe;
+
     class PlayerApp : public Application
     {
     public:
         int Initialize() final;
         void Finalize() final;
+        void SetRunProbe(PlayerRunProbe *probe, const Path &user_data_root);
+        const String &StartupSceneUri() const { return _startup_scene_path; }
 
     private:
         bool OnWindowResize(WindowResizeEvent &e) final;
@@ -24,5 +28,10 @@ namespace Ailu
         u32 _window_width = 1600u;
         u32 _window_height = 900u;
         bool _development_mode = false;
+        PlayerRunProbe *_run_probe = nullptr;
+        Path _probe_user_data_root;
+        bool _log_initialized = false;
+        bool _application_initialize_started = false;
+        bool _finalization_started = false;
     };
 }

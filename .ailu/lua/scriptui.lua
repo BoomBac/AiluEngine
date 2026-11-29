@@ -149,6 +149,7 @@ ScriptUI = {}
 ---@type ScriptUI
 ui = {}
 
+---@overload fun(asset: ScriptAssetValue): ScriptUIHud
 ---@param asset_path string
 ---@return ScriptUIHud
 function ScriptUI.create_widget(asset_path) end

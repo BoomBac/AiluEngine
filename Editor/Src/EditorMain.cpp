@@ -7,6 +7,7 @@
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
 #include "Framework/Common/CrashHandler.h"
+#include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Plugin/PluginManager.h"
@@ -362,6 +363,21 @@ int WINAPI WinMain(
 
     LocalFree(arguments);
     arguments = nullptr;
+
+    if (context._arguments.size() == 2u && (context._arguments[1] == L"--version" || context._arguments[1] == L"--version-json"))
+    {
+        const bool json = context._arguments[1] == L"--version-json";
+        const auto &component = GetEditorBuildIdentity();
+        const auto &engine = GetEngineBuildIdentity();
+        const std::string text = json
+            ? std::string("{\"componentIdentity\":") + component._identity_json + ",\"engineIdentity\":" + engine._identity_json + "}\n"
+            : DescribeBuildIdentity(component, false) + "\nLoaded " + DescribeBuildIdentity(engine, false) + "\n";
+        HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+        if ((output == nullptr || output == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS))
+            output = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD written = 0u;
+        return WriteFile(output, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size() ? 0 : 1;
+    }
 
     const bool requested_batch = std::find(context._arguments.begin(), context._arguments.end(), L"--batch") !=
                                  context._arguments.end();

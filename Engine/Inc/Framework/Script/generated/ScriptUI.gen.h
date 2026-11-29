@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTUI_GEN_H__
 //Struct ScriptUIText begin...........................
-#define SCRIPTUI_GEN_H_15_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_16_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIText_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIText>();
 //Struct ScriptUIText end...........................
 
 //Struct ScriptUIImage begin...........................
-#define SCRIPTUI_GEN_H_35_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_36_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIImage_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIImage>()
 //Struct ScriptUIImage end...........................
 
 //Struct ScriptUIProgressBar begin...........................
-#define SCRIPTUI_GEN_H_54_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_55_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIProgressBar_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIProgress
 //Struct ScriptUIProgressBar end...........................
 
 //Struct ScriptUIButton begin...........................
-#define SCRIPTUI_GEN_H_74_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_75_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIButton_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIButton>(
 //Struct ScriptUIButton end...........................
 
 //Struct ScriptUIHud begin...........................
-#define SCRIPTUI_GEN_H_101_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_102_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUIHud_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ScriptUIHud>();
 //Struct ScriptUIHud end...........................
 
 //Struct ScriptUI begin...........................
-#define SCRIPTUI_GEN_H_139_GENERATED_BODY \
+#define SCRIPTUI_GEN_H_140_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptUI_Type();\
                                 static const Type* GetPrivateStaticClass();\

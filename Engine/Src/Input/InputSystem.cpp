@@ -535,7 +535,7 @@ namespace Ailu
                     {
                         InputActionEvent event;
                         event._action = &action;
-                        event._value = action.GetValue();
+                        event._value = type == EInputActionEventType::kPerformed ? action.GetPerformedValue() : action.GetValue();
                         event._phase = action.GetPhase();
                         event._type = type;
                         event._time = _current_time;

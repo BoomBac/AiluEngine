@@ -11,6 +11,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Area | Document | Primary code |
 | --- | --- | --- |
 | Runtime lifecycle | `runtime-lifecycle.md` | `Application`, `EngineRuntime` |
+| Product/build identity | `build-identity.md` | CMake component resources, `BuildIdentity`, project provenance |
 | Math library | `math-library.md` | `AiluMath`, `Engine/*/Framework/Math` |
 | Physics3D | `physics3d.md` | `Physics3DRuntime`, `Physics3DWorld`, `Physics3DSystem` |
 | Plugin foundation | `plugin-system.md` | `DynamicLibrary`, `PluginApi`, standalone plugin smoke tests |

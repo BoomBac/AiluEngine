@@ -1,6 +1,7 @@
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
+#include "Assets/AssetPersistence.h"
 
 #include "BuildPipeline/PackageManifest.h"
 #include "Render/ShaderArtifactCache.h"
@@ -41,6 +42,8 @@
 #include "Render/2D/SpriteAtlas.h"
 #include "Assets/AssetHandlers.h"
 #include <cstdlib>
+#include <cctype>
+#include <cwctype>
 #include <unordered_set>
 
 using namespace Ailu::Render;
@@ -55,6 +58,42 @@ namespace Ailu
         const String kEmptyAssetPath;
 
 		constexpr StringView kWindowsInvalidFileNameChars = "<>:\"/\\|?*";
+
+        AssetOperationResult AssetFailure(const char *code, String message)
+        {
+            AssetOperationResult result;
+            result._code = code;
+            result._message = std::move(message);
+            return result;
+        }
+
+        bool IsDocumentGuid(const String &text)
+        {
+            if (text.size() != 36u || Guid(text).IsEmpty()) return false;
+            for (size_t index = 0u; index < text.size(); ++index)
+            {
+                const bool separator = index == 8u || index == 13u || index == 18u || index == 23u;
+                if (separator ? text[index] != '-' : !std::isxdigit(static_cast<unsigned char>(text[index]))) return false;
+            }
+            return true;
+        }
+
+        void PopulateCreatedAssetMetadata(Asset &asset, const Ref<Object> &object)
+        {
+            asset._p_obj = object;
+            asset._asset_type = object->GetType();
+            asset.Name(PathUtils::GetFileName(asset._asset_path));
+            asset._addi_info.clear();
+            asset._external_asset_path.clear();
+            asset._dependencies.clear();
+            if (asset._asset_type == Mesh::StaticType() || asset._asset_type == SkeletonMesh::StaticType())
+                asset._addi_info = std::format("_{}", object->Name());
+            if (asset._asset_type == Shader::StaticType())
+            {
+                const auto [vs, ps] = static_cast<Shader *>(object.get())->GetShaderEntry();
+                asset._addi_info = std::format("_{}_{}", vs, ps);
+            }
+        }
 
 		bool ShouldInjectInitializationFailure(const char *stage)
 		{
@@ -1295,6 +1334,9 @@ namespace Ailu
 			LOG_WARNING("SaveAsset: Asset save failed!it hasn't a instanced object!");
 			return false;
 		}
+
+        if (_read_only && asset->_domain == EAssetDomain::kProject)
+            return false;
 		AL_ASSERT(!asset->_asset_path.empty());
 
 		IAssetHandler *handler = FindAssetHandler(asset->_asset_type);
@@ -1316,6 +1358,14 @@ namespace Ailu
 			return false;
 
 		asset->MarkSaved(revision);
+        if (GetAsset(asset->_asset_path) == asset)
+        {
+            AssetDocumentHeader header;
+            if (LoadAssetDocumentHeader(ctx._system_path.wstring(), header))
+                _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()),
+                    asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                        ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
+        }
 
 		//通知 FileWatcher 此修改来自引擎自身，接受为新 baseline，避免触发自身 Reload。
 		if (FileWatchService *watcher = s_p_file_watch_service; watcher != nullptr)
@@ -1388,7 +1438,8 @@ namespace Ailu
                         RebuildResourceLookups();
                 }
 		if (has_header)
-			_asset_registry.SetDependencies(handle, header._dependencies);
+			_asset_registry.SetDependencies(handle, asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
 		asset->RestoreRevision(asset->GetRevision());
 		asset->MarkSaved(asset->GetRevision());
 		UnregisterSubAssets(asset->GetGuid());
@@ -1464,15 +1515,21 @@ namespace Ailu
 		return s_p_file_watch_service;
 	}
 
-	void ResourceMgr::SaveAllUnsavedAssets()
+	bool ResourceMgr::SaveAllUnsavedAssets()
 	{
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
-		while (!s_pending_save_assets.empty())
+		auto pending = s_pending_save_assets;
+		while (!pending.empty())
 		{
-			SaveAsset(s_pending_save_assets.front());
-			s_pending_save_assets.pop();
+            Asset *asset = pending.front();
+            if (asset != nullptr && asset->IsDirty() && !SaveAsset(asset))
+                return false;
+			pending.pop();
 		}
-		SaveAssetDB(EAssetDomain::kProject);
+        if (!SaveAssetDB(EAssetDomain::kProject))
+            return false;
+        s_pending_save_assets.swap(pending);
+        return true;
 	}
 
 	void ResourceMgr::MigrateLegacyAssetDocuments(const Path &root_asset_dir)
@@ -1944,7 +2001,8 @@ namespace Ailu
 				RegisterResource(normalized_asset_path, out_asset->_p_obj);
 				Asset *registered_asset = RegisterAsset(std::move(out_asset));
 				auto handle = _asset_registry.GetOrCreateHandle<Object>(registered_asset->GetGuid());
-				_asset_registry.SetDependencies(handle, header._dependencies);
+				_asset_registry.SetDependencies(handle, registered_asset->_asset_type == ScriptAsset::StaticType()
+                    ? registered_asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
 				RegisterEmbeddedMaterialSubAssets(registered_asset);
                 LOG_MODULE_DEBUG(ELogModule::kAsset, "Load asset {} succeed after {} ms", normalized_asset_path,
                                  timer.GetElapsedSinceLastMark());
@@ -2005,6 +2063,186 @@ namespace Ailu
 		return cached != _sub_assets.end() ? cached->second : nullptr;
 	}
 
+    bool ResourceMgr::ResolveWritableAssetPath(StringView input, String &asset_uri, Path &system_path, String &error) const
+    {
+        asset_uri.clear();
+        system_path.clear();
+        error.clear();
+        if (!_project_mounted || _read_only || _is_shutting_down)
+        {
+            error = "A writable mounted project is required";
+            return false;
+        }
+        if (!input.starts_with("project://") || !TryNormalizeAssetUri(input, asset_uri, EAssetDomain::kProject) ||
+            !asset_uri.starts_with("project://") || !TryResolveAssetUri(asset_uri, system_path, EAssetDomain::kProject))
+        {
+            error = "Expected a project:// asset document URI";
+            return false;
+        }
+        std::error_code ec;
+        system_path = fs::absolute(system_path, ec).lexically_normal();
+        if (ec)
+        {
+            error = "Asset path cannot be resolved";
+            return false;
+        }
+        fs::path cursor = system_path.root_path();
+        for (const auto &part : system_path.relative_path())
+        {
+            const WString text = part.wstring();
+            if (text.empty() || text.back() == L'.' || text.back() == L' ' ||
+                std::any_of(text.begin(), text.end(), [](wchar_t value)
+                    { return value < 32 || WStringView(L"<>:\"|?*").find(value) != WStringView::npos; }))
+            {
+                error = "Asset path contains an invalid Win32 filename component";
+                return false;
+            }
+            WString base = text.substr(0u, text.find(L'.'));
+            while (!base.empty() && base.back() == L' ') base.pop_back();
+            std::transform(base.begin(), base.end(), base.begin(), [](wchar_t value) { return static_cast<wchar_t>(std::towupper(value)); });
+            if (base == L"CON" || base == L"PRN" || base == L"AUX" || base == L"NUL" ||
+                (base.size() == 4u && (base.starts_with(L"COM") || base.starts_with(L"LPT")) &&
+                 ((base[3] >= L'1' && base[3] <= L'9') || base[3] == L'\u00b9' || base[3] == L'\u00b2' || base[3] == L'\u00b3')))
+            {
+                error = "Asset path names a reserved Win32 device";
+                return false;
+            }
+            cursor /= part;
+            const DWORD attributes = GetFileAttributesW(cursor.c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u)
+            {
+                error = "Writable asset paths must not use reparse aliases";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    Scope<Asset> ResourceMgr::BuildAssetCandidate(const String &asset_path, const Ref<Object> &object)
+    {
+        if (object == nullptr || object->GetType() == nullptr)
+            return nullptr;
+        if (auto *mesh = dynamic_cast<Mesh *>(object.get()))
+        {
+            String error;
+            if (!ResolveEmbeddedMaterialIdentitiesForDocument(*mesh, GetResSysPath(asset_path), error))
+            {
+                LOG_ERROR("Create asset material identity: {}", error);
+                return nullptr;
+            }
+        }
+        Guid guid = Guid::Generate();
+        while (_asset_db.contains(guid)) guid = Guid::Generate();
+        auto candidate = MakeScope<Asset>(guid, object->GetType(), asset_path);
+        candidate->_domain = GetAssetPathDomain(asset_path, EAssetDomain::kProject);
+        PopulateCreatedAssetMetadata(*candidate, object);
+        candidate->MarkDirty();
+        return candidate;
+    }
+
+    AssetOperationResult ResourceMgr::CommitAssetCandidate(Scope<Asset> candidate, bool save_document)
+    {
+        if (candidate == nullptr || candidate->_p_obj == nullptr || candidate->_asset_type == nullptr)
+            return AssetFailure("asset_candidate_invalid", "A typed runtime object is required");
+        String uri, error;
+        Path path;
+        if (!ResolveWritableAssetPath(candidate->_asset_path, uri, path, error))
+            return AssetFailure("asset_path_invalid", error + ": " + candidate->_asset_path);
+        if (GetAsset(uri) != nullptr)
+            return AssetFailure("asset_path_conflict", "An asset already owns " + uri);
+        if (!GuidToAssetPath(candidate->GetGuid()).empty())
+            return AssetFailure("asset_guid_conflict", "The GUID is already owned by " + GuidToAssetPath(candidate->GetGuid()));
+        std::error_code ec;
+        if (save_document && (fs::exists(path, ec) || ec))
+            return AssetFailure("asset_file_exists", "A document already exists; register its original GUID explicitly: " + uri);
+        if (save_document)
+        {
+            fs::create_directories(path.parent_path(), ec);
+            if (ec) return AssetFailure("asset_directory_failed", "Could not create asset directory: " + uri);
+            if (!SaveAsset(candidate.get()))
+            {
+                fs::remove(path, ec);
+                return AssetFailure(ec ? "asset_rollback_failed" : "asset_save_failed", "Could not save asset: " + uri);
+            }
+        }
+        if (!SaveAssetDB(EAssetDomain::kProject, candidate.get()))
+        {
+            if (save_document) fs::remove(path, ec);
+            return AssetFailure(ec ? "asset_rollback_failed" : "asset_database_save_failed", "Could not persist asset registration: " + uri);
+        }
+        Asset *asset = RegisterAsset(std::move(candidate), false);
+        if (asset == nullptr)
+        {
+            const bool restored = SaveAssetDB(EAssetDomain::kProject);
+            if (save_document) fs::remove(path, ec);
+            return AssetFailure(restored && !ec ? "asset_registration_failed" : "asset_rollback_failed", "Could not publish asset: " + uri);
+        }
+        RegisterResource(uri, asset->_p_obj);
+        AssetDocumentHeader header;
+        if (LoadAssetDocumentHeader(path.wstring(), header))
+            _asset_registry.SetDependencies(_asset_registry.GetOrCreateHandle<Object>(asset->GetGuid()),
+                    asset->_asset_type == ScriptAsset::StaticType() && asset->As<ScriptAsset>() != nullptr
+                        ? asset->As<ScriptAsset>()->ResourceDependencies() : header._dependencies);
+        IndexSubAssets(asset, path);
+        RegisterEmbeddedMaterialSubAssets(asset);
+        AssetOperationResult result;
+        result._success = true;
+        result._asset = asset;
+        return result;
+    }
+
+    AssetOperationResult ResourceMgr::CreateAndSaveAsset(const String &asset_path, Ref<Object> object)
+    {
+        String uri, error;
+        Path path;
+        if (!ResolveWritableAssetPath(asset_path, uri, path, error))
+            return AssetFailure("asset_path_invalid", error + ": " + asset_path);
+        if (object == nullptr || FindAssetHandler(object->GetType()) == nullptr)
+            return AssetFailure("asset_type_unsupported", "No asset handler is registered for the candidate object");
+        return CommitAssetCandidate(BuildAssetCandidate(uri, object), true);
+    }
+
+    AssetOperationResult ResourceMgr::RegisterAssetDocument(const String &asset_path, const Type *expected_type)
+    {
+        String uri, error;
+        Path path;
+        if (!ResolveWritableAssetPath(asset_path, uri, path, error))
+            return AssetFailure("asset_path_invalid", error + ": " + asset_path);
+        AssetDocumentHeader header;
+        if (!LoadAssetDocumentHeader(path.wstring(), header) || header._format_version != kSerializedAssetDocumentVersion || !IsDocumentGuid(header._guid))
+            return AssetFailure("asset_header_invalid", "A supported document header with a valid stable GUID is required: " + uri);
+        const Type *type = FindAssetType(header._asset_type);
+        IAssetHandler *handler = type != nullptr ? FindAssetHandler(type) : nullptr;
+        if (handler == nullptr || (expected_type != nullptr && !IsTypeCompatible(expected_type, type)))
+            return AssetFailure("asset_type_conflict", "The document type is unsupported or differs from the requested type: " + uri);
+        const Guid guid(header._guid);
+        if (const String &owner = GuidToAssetPath(guid); !owner.empty() && owner != uri)
+            return AssetFailure("asset_guid_conflict", "The document GUID is already owned by " + owner + "; requested " + uri);
+        if (Asset *existing = GetAsset(uri))
+        {
+            if (existing->GetGuid() != guid || existing->_asset_type != type)
+                return AssetFailure("asset_path_conflict", "The registered URI and document identity differ: " + uri);
+            if (existing->_p_obj == nullptr && Load(uri, nullptr, type) == nullptr)
+                return AssetFailure("asset_load_failed", "The registered document could not be loaded: " + uri);
+            AssetOperationResult result;
+            result._success = true;
+            result._reused = true;
+            result._asset = existing;
+            return result;
+        }
+        AssetLoadContext context;
+        context._resource_mgr = this;
+        context._asset_path = uri;
+        context._system_path = path;
+        context._import_setting = GetImportSetting(uri);
+        context._derived_data_cache = _derived_data_cache.get();
+        auto candidate = handler->Load(context);
+        if (candidate == nullptr || candidate->GetGuid() != guid || candidate->_asset_type != type)
+            return AssetFailure("asset_load_failed", "The handler did not produce the declared candidate identity: " + uri);
+        candidate->MarkSaved(candidate->GetRevision());
+        return CommitAssetCandidate(std::move(candidate), false);
+    }
+
 	Asset *ResourceMgr::CreateAsset(const String &asset_path, Ref<Object> obj, bool overwrite)
 	{
 		const String normalized_asset_path = NormalizeAssetPath(asset_path);
@@ -2039,20 +2277,7 @@ namespace Ailu
 					_object_to_asset.erase(existing_asset->_p_obj->ID());
 				UnregisterSubAssets(existing_asset->GetGuid());
 				UnRegisterResource(normalized_asset_path);
-				existing_asset->_p_obj = obj;
-				existing_asset->_asset_type = asset_type;
-				existing_asset->_name = PathUtils::GetFileName(normalized_asset_path);
-				existing_asset->_addi_info.clear();
-				existing_asset->_external_asset_path.clear();
-				existing_asset->_dependencies.clear();
-				if (asset_type == Mesh::StaticType() || asset_type == SkeletonMesh::StaticType())
-					existing_asset->_addi_info = std::format("_{}", obj->Name());
-				if (asset_type == Shader::StaticType())
-				{
-					Shader *shader = dynamic_cast<Shader *>(obj.get());
-					auto [vs, ps] = shader->GetShaderEntry();
-					existing_asset->_addi_info = std::format("_{}_{}", vs, ps);
-				}
+                PopulateCreatedAssetMetadata(*existing_asset, obj);
 				if (obj != nullptr)
 					_object_to_asset[obj->ID()] = existing_asset;
 				RegisterResource(normalized_asset_path, obj);
@@ -2076,16 +2301,7 @@ namespace Ailu
 		AL_ASSERT(asset_type != nullptr);
 		new_asset = MakeScope<Asset>(new_guid, asset_type, normalized_asset_path);
 		new_asset->_domain = GetAssetPathDomain(normalized_asset_path, EAssetDomain::kProject);
-		if (asset_type == Mesh::StaticType() || asset_type == SkeletonMesh::StaticType())
-		{
-			new_asset->_addi_info = std::format("_{}", obj->Name());
-		}
-		if (asset_type == Shader::StaticType())
-		{
-			Shader *shader = dynamic_cast<Shader *>(obj.get());
-			auto [vs, ps] = shader->GetShaderEntry();
-			new_asset->_addi_info = std::format("_{}_{}", vs, ps);
-		}
+        PopulateCreatedAssetMetadata(*new_asset, obj);
 		AL_ASSERT(new_asset != nullptr);
 		if (obj)
 		{
@@ -2437,6 +2653,8 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 
 	bool ResourceMgr::SaveAssetDB(EAssetDomain domain, const Asset *pending_asset)
 	{
+        if (domain == EAssetDomain::kProject && _read_only)
+            return false;
 		// Find the matching AssetMountDomain
 		const AssetMountDomain *mount_domain = nullptr;
 		for (auto &d: _asset_domains)
@@ -2495,7 +2713,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 
 		ar.EndArray();
 		ar.EndObject();
-		return ar.Save(mount_domain->_database_path);
+		return SaveAssetArchiveAtomically(ar, mount_domain->_database_path);
 	}
 
 	Ref<Material> ResourceMgr::GetEmbeddedMaterial(Mesh *mesh, u16 slot)
@@ -2662,16 +2880,29 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 
 	void ResourceMgr::UnRegisterAsset(Asset *asset)
 	{
+        if (asset == nullptr)
+            return;
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
+        Queue<Asset *> pending;
+        while (!s_pending_save_assets.empty())
+        {
+            Asset *queued = s_pending_save_assets.front();
+            s_pending_save_assets.pop();
+            if (queued != asset) pending.push(queued);
+        }
+        s_pending_save_assets.swap(pending);
 		if (ExistInAssetDB(asset->_asset_path))
 		{
+			UnregisterSubAssets(asset->GetGuid());
 			if (asset->_p_obj)
 			{
 				_object_to_asset.erase(asset->_p_obj->ID());
 			}
 			_asset_looktable.erase(asset->_asset_path);
 			_asset_registry.Unregister(asset->GetGuid());
+			_global_resources.erase(asset->_asset_path);
 			_asset_db.erase(asset->GetGuid());
+			RebuildResourceLookups();
 		}
 	}
 
@@ -2811,6 +3042,19 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 			return nullptr;
 		}
 		auto res_copy_path = dir / p.filename();
+        if (kHDRImageExt.contains(ext) || kLDRImageExt.contains(ext) || kAudioExt.contains(ext))
+        {
+            const String destination_uri = GetAssetUri(dir / Path(p.stem().wstring() + L".alasset"));
+            String normalized, error;
+            Path destination;
+            std::error_code destination_error;
+            if (!ResolveWritableAssetPath(destination_uri, normalized, destination, error) || GetAsset(normalized) != nullptr ||
+                fs::exists(destination, destination_error) || destination_error)
+            {
+                LOG_ERROR("Import destination is unavailable or already owned: {} [{}]", destination_uri, error);
+                return nullptr;
+            }
+        }
 		if (resolved_setting->_is_copy)
 		{
 			FileManager::CopyFile(sys_path, res_copy_path);
@@ -2963,18 +3207,53 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		else
 		{
 		}
+        // Single-output image/audio imports have all metadata available here and use the same candidate commit as authored assets.
+        if (loaded_objects.size() == 1u && (kHDRImageExt.contains(ext) || kLDRImageExt.contains(ext) || kAudioExt.contains(ext)))
+        {
+            const auto &[path, object] = loaded_objects.front();
+            String normalized, error;
+            Path document;
+            std::error_code document_error;
+            if (!ResolveWritableAssetPath(path, normalized, document, error) || GetAsset(normalized) != nullptr ||
+                fs::exists(document, document_error) || document_error)
+            {
+                LOG_ERROR("Import destination is unavailable or already owned: {} [{}]", path, error);
+                return nullptr;
+            }
+            auto candidate = BuildAssetCandidate(path, object);
+            if (candidate == nullptr) return nullptr;
+            candidate->_external_asset_path = MakeStoredExternalAssetPath(external_asset_path);
+            if (object->GetType() == Texture2D::StaticType() || object->GetType() == Texture3D::StaticType())
+            {
+                const auto *texture_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
+                SetImportSetting(path, texture_setting != nullptr ? *texture_setting : TextureImportSetting::Default());
+            }
+            const auto committed = CommitAssetCandidate(std::move(candidate), true);
+            if (!committed._success)
+            {
+                std::lock_guard<std::mutex> lock(_importers_mutex);
+                _importers.erase(path);
+                LOG_ERROR("{}: {}", committed._code, committed._message);
+                return nullptr;
+            }
+            OnAssetDataBaseChanged();
+            return object;
+        }
+        Vector<Asset *> new_outputs;
 		Guid imported_skeleton_guid = Guid::EmptyGuid();
 		Ref<SkeletonAsset> imported_skeleton_asset;
 		Vector<SkeletonMesh *> imported_skeleton_meshes;
 		while (!loaded_objects.empty())
 		{
 			auto &[path, obj] = loaded_objects.front();
+            const bool existed = GetAsset(path) != nullptr;
 			auto new_asset = CreateAsset(path, obj);
 			if (new_asset == nullptr)
 			{
 				loaded_objects.pop();
 				continue;
 			}
+            if (!existed) new_outputs.push_back(new_asset);
 			if (ret_res == nullptr)
 				ret_res = obj;
 			new_asset->_external_asset_path = MakeStoredExternalAssetPath(external_asset_path);
@@ -3028,8 +3307,22 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 			}
 			CreateAndRegisterEmbeddedMaterial(mesh, slot_guids);
 		}
+        if (!SaveAllUnsavedAssets())
+        {
+            for (Asset *asset : new_outputs)
+            {
+                const String uri = asset->_asset_path;
+                const Path document = GetResSysPath(uri);
+                UnRegisterAsset(asset);
+                std::error_code error;
+                fs::remove(document, error);
+                if (error) LOG_ERROR("Import rollback could not remove {}: {}", uri, error.message());
+            }
+            if (!SaveAssetDB(EAssetDomain::kProject)) LOG_ERROR("Import rollback could not persist the remaining project index");
+            LOG_ERROR("Import asset save failed; existing overwritten outputs and external source sidecars are not an atomic batch");
+            return nullptr;
+        }
 		OnAssetDataBaseChanged();
-		SaveAllUnsavedAssets();
 		return ret_res;
 	}
 

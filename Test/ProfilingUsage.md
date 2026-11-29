@@ -1,5 +1,7 @@
 # Profiling workflow
 
+统一导航：[性能测试与分析入口](PerformanceTesting.md)（适用场景、工具选择与文档索引）。
+
 Profiler用于定位原因；正式benchmark runner用于验证修改后的收益。先固定同一项目/场景、相机、分辨率、VSync、线程模式与配置，记录实际构建/SHA。
 需要保留的Editor工作先保存；新启独立实例前处理已有实例冲突，附加现有进程时核对目标身份。诊断与正式采样分别运行，产物放在F:/AiluEngine/TestArtifacts的独立新目录。
 

@@ -1466,6 +1466,8 @@ static void GenerateLuaDeclarations(const std::vector<AiluHeadTool::ClassInfo> &
                                     !member._event_key_name.empty() ? member._event_key_name + ", callback" : "callback");
                 continue;
             }
+            if (type._name == "ScriptAssetValue" && member._is_static && member._params.empty())
+                file << "---@overload fun(reference: string): ScriptAssetValue\n";
             for (const auto &overload : type._members)
             {
                 if (!overload._is_function || !overload._is_script || overload._name != member._name || &overload == &member)
@@ -1507,7 +1509,7 @@ static void GenerateLuaDeclarations(const std::vector<AiluHeadTool::ClassInfo> &
             }
             file << ") end\n\n";
             if (type._name == "ScriptAssetValue" && member._is_static)
-                file << std::format("---@return {}\nfunction {}() end\n\n", type._name, member._name);
+                file << std::format("---@param reference? string\n---@return {}\nfunction {}(reference) end\n\n", type._name, member._name);
         }
     }
 }

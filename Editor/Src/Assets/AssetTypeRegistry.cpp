@@ -168,7 +168,17 @@ namespace Ailu
             RegisterCreator({
                 "New Widget Asset", "Create Widget Asset", "NewWidget", "Widget Asset already exists.", ".alasset",
                 [](const fs::path &directory, const String &name) { return CreateWidgetAsset(directory, name); },
-                nullptr
+                [](const fs::path &directory, Vector2f popup_pos, std::function<void()> on_created)
+                {
+                    ShowWidgetAssetDialog(popup_pos, directory, false, std::move(on_created));
+                }
+            });
+            RegisterCreator({
+                "Register Existing Widget", "Register Existing Widget", "Existing.alasset", "Widget registration failed.", ".alasset", nullptr,
+                [](const fs::path &directory, Vector2f popup_pos, std::function<void()> on_created)
+                {
+                    ShowWidgetAssetDialog(popup_pos, directory, true, std::move(on_created));
+                }
             });
             RegisterCreator({
                 "New Flow Graph", "Create Flow Graph", "NewFlowGraph", "Flow Graph already exists.", ".alasset",

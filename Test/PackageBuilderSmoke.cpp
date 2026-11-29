@@ -1,6 +1,8 @@
 #include "BuildPipeline/PackageManifest.h"
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
+#include "BuildPipeline/RuntimeSuite.h"
+#include "BuildPipeline/PackageVerification.h"
 
 #include "Assets/AssetDocument.h"
 #include "Framework/Common/Log.h"
@@ -8,12 +10,16 @@
 #include "Objects/JsonArchive.h"
 #include "Render/PsoRecipeArtifact.h"
 
+#include <Windows.h>
 #include <filesystem>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <thread>
 
 namespace
 {
@@ -26,12 +32,47 @@ namespace
     {
     public:
         explicit SmokeBuildReporter(std::ofstream &output) : _output(output) {}
+        ~SmokeBuildReporter() override { ReleaseCommitLock(); }
 
         void OnProgress(const Build::BuildProgressEvent &event) override
         {
             _output << "reporter: " << event._stage << " " << event._completed << "/" << event._total << " "
                     << event._message << '\n';
             _output.flush();
+            if (!_stage_tamper_path.empty() && event._stage == "Stage" && event._message == "Package files staged")
+            {
+                std::ofstream target(_stage_tamper_path, std::ios::binary | std::ios::app);
+                target.put('!');
+                target.flush();
+                _stage_tampered = target.good();
+                _stage_tamper_path.clear();
+            }
+            if (!_commit_lock_path.empty() && event._stage == "Verify" &&
+                event._message.find("Static package checks passed; runtime not run") != String::npos)
+            {
+                const HANDLE handle = CreateFileW(_commit_lock_path.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                   nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+                _commit_lock_error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+                _commit_lock_created = handle != INVALID_HANDLE_VALUE;
+                _commit_lock_started = std::chrono::steady_clock::now();
+                _output << "commit lock: " << _commit_lock_path.string() << " created=" << _commit_lock_created.load()
+                        << " error=" << _commit_lock_error << " release_delay_ms=" << _commit_release_delay_ms << '\n';
+                _output.flush();
+                _commit_lock_path.clear();
+                if (handle != INVALID_HANDLE_VALUE)
+                {
+                    if (_commit_release_delay_ms != 0u)
+                    {
+                        _commit_release_thread = std::thread([this, handle, delay = _commit_release_delay_ms]()
+                        {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+                            _commit_lock_released = CloseHandle(handle) != FALSE;
+                        });
+                    }
+                    else
+                        _commit_lock_handle = handle;
+                }
+            }
         }
 
         void OnDiagnostic(const Build::BuildDiagnostic &diagnostic) override
@@ -41,9 +82,45 @@ namespace
         }
 
         bool IsCancellationRequested() const override { return false; }
+        void ArmStageTamper(const fs::path &path) { _stage_tamper_path = path; _stage_tampered = false; }
+        bool StageTampered() const { return _stage_tampered; }
+        void ArmCommitLock(const fs::path &path, u32 release_delay_ms)
+        {
+            ReleaseCommitLock();
+            _commit_lock_path = path;
+            _commit_release_delay_ms = release_delay_ms;
+            _commit_lock_created = false;
+            _commit_lock_released = false;
+            _commit_lock_error = ERROR_SUCCESS;
+        }
+        void ReleaseCommitLock()
+        {
+            if (_commit_release_thread.joinable()) _commit_release_thread.join();
+            if (_commit_lock_handle != INVALID_HANDLE_VALUE)
+            {
+                _commit_lock_released = CloseHandle(_commit_lock_handle) != FALSE;
+                _commit_lock_handle = INVALID_HANDLE_VALUE;
+            }
+        }
+        bool CommitLockCreated() const { return _commit_lock_created.load(); }
+        bool CommitLockReleased() const { return _commit_lock_released.load(); }
+        i64 CommitLockElapsedMilliseconds() const
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - _commit_lock_started).count();
+        }
 
     private:
         std::ofstream &_output;
+        fs::path _stage_tamper_path;
+        bool _stage_tampered = false;
+        fs::path _commit_lock_path;
+        HANDLE _commit_lock_handle = INVALID_HANDLE_VALUE;
+        std::thread _commit_release_thread;
+        std::atomic<bool> _commit_lock_created = false;
+        std::atomic<bool> _commit_lock_released = false;
+        DWORD _commit_lock_error = ERROR_SUCCESS;
+        u32 _commit_release_delay_ms = 0u;
+        std::chrono::steady_clock::time_point _commit_lock_started;
     };
 
     void Require(bool condition, const char *message)
@@ -55,11 +132,61 @@ namespace
         }
     }
 
+    void PrintBuildFailure(const Build::PackageBuildResult &result)
+    {
+        if (!result._success)
+            for (const auto &diagnostic : result._diagnostics)
+                std::cerr << diagnostic._code << ": " << diagnostic._message << '\n';
+    }
+
     void WriteText(const fs::path &path, const std::string &text)
     {
         std::ofstream output(path, std::ios::binary | std::ios::trunc);
         output << text;
         Require(output.good(), "write fixture text");
+    }
+
+    std::map<String, String> SnapshotTree(const fs::path &root)
+    {
+        std::map<String, String> snapshot;
+        for (const auto &entry : fs::recursive_directory_iterator(root))
+        {
+            if (!entry.is_regular_file())
+                continue;
+            const String digest = Build::RuntimeSuiteReader::Sha256File(entry.path().wstring());
+            Require(!digest.empty(), "hash published package file");
+            snapshot.emplace(entry.path().lexically_relative(root).generic_string(), digest);
+        }
+        return snapshot;
+    }
+
+    Build::RuntimeSuite CopyRuntimeSuite(const fs::path &source, const fs::path &destination)
+    {
+        Build::RuntimeSuite suite;
+        String error;
+        if (!Build::RuntimeSuiteReader::Load((source / "RuntimeSuite.json").wstring(), suite, error))
+        {
+            std::cerr << error << '\n';
+            Require(false, "load official runtime suite");
+        }
+        fs::create_directories(destination);
+        for (const auto &file : suite._files)
+        {
+            const auto relative = fs::u8path(file._path);
+            fs::create_directories((destination / relative).parent_path());
+            fs::copy_file(source / relative, destination / relative);
+        }
+        fs::copy_file(source / "RuntimeSuite.json", destination / "RuntimeSuite.json");
+        fs::copy_file(source / "EngineConfig.json", destination / "EngineConfig.json");
+        return suite;
+    }
+
+    bool HasDiagnostic(const Build::PackageBuildResult &result, const char *text)
+    {
+        return std::any_of(result._diagnostics.begin(), result._diagnostics.end(), [text](const auto &diagnostic)
+        {
+            return diagnostic._code.find(text) != String::npos || diagnostic._message.find(text) != String::npos;
+        });
     }
 
     void WriteTextureFixture(const fs::path &path)
@@ -149,7 +276,7 @@ namespace
             "scenes":["project://Scenes/main.almap"],"additionalAssets":[
             "20000000-0000-0000-0000-000000000002","20000000-0000-0000-0000-000000000003",
             "20000000-0000-0000-0000-000000000004"],
-            "dynamicReferencePolicy":"warn","packageFormat":"loose"}}})");
+            "dynamicReferencePolicy":"warn","shaderPolicy":"compatibility","packageFormat":"loose"}}})");
         WriteText(root / "Library/AssetDatabase.json", R"({"assets":[
             {"guid":"20000000-0000-0000-0000-000000000001","path":"project://Scenes/main.almap","type":"Ailu::Scene"},
             {"guid":"20000000-0000-0000-0000-000000000002","path":"project://Textures/cooked.alasset","type":"Ailu::Render::Texture2D"},
@@ -164,10 +291,6 @@ namespace
             fs::create_directories(support_path.parent_path());
             WriteText(support_path, "runtime support fixture");
         }
-        WriteText(root / "Player/Player.exe", "player");
-        WriteText(root / "Player/Engine.dll", "engine");
-        WriteText(root / "Player/EngineConfig.json", "{}\n");
-
         SceneAssetDocument scene;
         scene._header._guid = kSceneGuid;
         scene._header._asset_type = "Ailu::Scene";
@@ -195,17 +318,24 @@ namespace
 
 int main(int argc, char **argv)
 {
-    const bool preserve_artifacts = argc >= 2;
-    const fs::path artifact_parent = preserve_artifacts ? fs::absolute(fs::path(argv[1])) : fs::temp_directory_path();
-    const fs::path root = artifact_parent /
-        ("PackageBuilderSmoke_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (argc != 3)
+    {
+        std::cerr << "usage: PackageBuilderSmoke <new-artifact-directory> <official-runtime-suite-directory>\n";
+        return 2;
+    }
+    const fs::path root = fs::absolute(fs::u8path(argv[1])).lexically_normal();
+    const fs::path evidence_root = fs::path("F:/AiluEngine/TestArtifacts").lexically_normal();
+    const auto evidence_relative = root.lexically_relative(evidence_root);
+    Require(!evidence_relative.empty() && !evidence_relative.is_absolute() && *evidence_relative.begin() != "..",
+            "artifacts stay below F:/AiluEngine/TestArtifacts");
+    Require(!fs::exists(root), "artifact directory must be new");
+    const fs::path official_suite = fs::absolute(fs::u8path(argv[2])).lexically_normal();
     const fs::path initial_directory = fs::current_path();
-    if (!preserve_artifacts)
-        fs::remove_all(root);
     fs::create_directories(root);
     fs::current_path(root);
     LogMgr::Init();
     CreateFixture(root);
+    const auto suite = CopyRuntimeSuite(official_suite, root / "Player");
     std::ofstream progress_file(root / "smoke-progress.log", std::ios::binary | std::ios::trunc);
     const auto mark_progress = [&progress_file](const char *stage)
     {
@@ -218,7 +348,7 @@ int main(int argc, char **argv)
     request._project_file_path = (root / "BuildSmoke.ailuproject").wstring();
     request._profile_name = "windows_development";
     request._engine_asset_root = (root / "EngineRes").wstring();
-    request._player_path = (root / "Player/Player.exe").wstring();
+    request._player_path = (root / "Player" / fs::u8path(suite._player_path)).wstring();
     request._engine_config_path = (root / "Player/EngineConfig.json").wstring();
     request._output_directory = (root / "Build/Windows-x64/windows_development").wstring();
     request._build_id = "first";
@@ -226,8 +356,16 @@ int main(int argc, char **argv)
 
     mark_progress("before first package execution");
     const auto first = Ailu::Build::PackageBuilder::Execute(request);
+    PrintBuildFailure(first);
     mark_progress("after first package execution");
     Require(first._success, "first package stage");
+    Require(first._verification._success && first._verification._structure == "passed" && first._verification._runtime_suite == "passed" &&
+                first._verification._dependencies == "passed" && first._verification._runtime == "not_run",
+            "candidate uses shared static verification and leaves runtime unverified");
+    const auto independently_verified = Build::PackageVerifier::Verify(first._package_path);
+    Require(independently_verified._success && independently_verified._runtime_suite_id == first._verification._runtime_suite_id &&
+                independently_verified._player_path == first._verification._player_path,
+            "published package and candidate report identify the same verified Player and suite");
     Require(first._cook_rebuilt_count == 4u && first._cook_cache_hit_count == 0u &&
                 first._cook_compatibility_count == 1u,
             "first package cold-cooks typed assets and keeps scene compatibility");
@@ -248,6 +386,11 @@ int main(int argc, char **argv)
             "validated PSO Recipe is staged");
     Require(!fs::exists(fs::path(first._package_path) / "Data/Project/AssetDatabase.json"),
             "development AssetDatabase is not staged");
+    Build::RuntimeSuite staged_suite;
+    String suite_error;
+    Require(Build::RuntimeSuiteReader::Load((fs::path(first._package_path) / "RuntimeSuite.json").wstring(), staged_suite, suite_error) &&
+                staged_suite._suite_id == suite._suite_id,
+            "package preserves and statically verifies the official runtime suite");
 
     Ailu::Build::PackageManifest manifest;
     Ailu::String error;
@@ -283,6 +426,7 @@ int main(int argc, char **argv)
     request._build_id = "second";
     mark_progress("before second package execution");
     const auto second = Ailu::Build::PackageBuilder::Execute(request);
+    PrintBuildFailure(second);
     mark_progress("after second package execution");
     Require(second._success, "second package stage");
     Require(second._cook_cache_hit_count == 4u && second._cook_rebuilt_count == 0u,
@@ -294,6 +438,7 @@ int main(int argc, char **argv)
     request._build_id = "no-recipe";
     mark_progress("before package without recipe");
     const auto no_recipe = Ailu::Build::PackageBuilder::Execute(request);
+    PrintBuildFailure(no_recipe);
     mark_progress("after package without recipe");
     Require(no_recipe._success, "package without optional recipe succeeds");
     Ailu::Build::PackageManifest no_recipe_manifest;
@@ -309,10 +454,97 @@ int main(int argc, char **argv)
     mark_progress("before package with corrupt optional recipe");
     const auto corrupt_recipe = Ailu::Build::PackageBuilder::Execute(request);
     mark_progress("after package with corrupt optional recipe");
+    PrintBuildFailure(corrupt_recipe);
     Require(corrupt_recipe._success, "corrupt optional recipe does not fail package");
     Require(std::any_of(corrupt_recipe._diagnostics.begin(), corrupt_recipe._diagnostics.end(),
                         [](const auto &diagnostic) { return diagnostic._code == "PSO_RECIPE_SKIPPED"; }),
             "corrupt optional recipe is diagnosed");
+
+    const fs::path published_package(corrupt_recipe._package_path);
+    auto before_runtime_failures = SnapshotTree(published_package);
+    const auto source_record = root / "Player/RuntimeSuite.json";
+    const String source_record_hash = Build::RuntimeSuiteReader::Sha256File(source_record.wstring());
+    for (const auto &[relative_path, build_id, expected_diagnostic] :
+         {std::array<const char *, 3>{"RuntimeSuite.json", "missing-suite-record", "PROVENANCE_UNKNOWN"},
+          std::array<const char *, 3>{"dxil.dll", "missing-runtime-dll", "dxil.dll"},
+          std::array<const char *, 3>{"Data/Inc/Render/ShaderInterop.h", "missing-interop-header", "ShaderInterop.h"}})
+    {
+        const auto source = root / "Player" / fs::u8path(relative_path);
+        const auto retained = root / (String(build_id) + ".backup");
+        fs::rename(source, retained);
+        request._build_id = build_id;
+        const auto rejected = Build::PackageBuilder::Execute(request);
+        Require(!rejected._success && HasDiagnostic(rejected, expected_diagnostic), "runtime omission is accurately diagnosed");
+        Require(SnapshotTree(published_package) == before_runtime_failures, "runtime omission preserves every published byte");
+        fs::rename(retained, source);
+        const auto repaired = Build::PackageBuilder::Execute(request);
+        PrintBuildFailure(repaired);
+        Require(repaired._success, "restoring required runtime input makes the same request succeed");
+        Require(Build::RuntimeSuiteReader::Sha256File(source_record.wstring()) == source_record_hash,
+                "consumer does not regenerate or rewrite the source suite record");
+        // BuildInfo and the package build ID legitimately change on the successful retry.
+        before_runtime_failures = SnapshotTree(published_package);
+        Require(!before_runtime_failures.empty(), "repaired package remains readable");
+    }
+
+    const auto before_engine_replacement = SnapshotTree(published_package);
+    const auto engine_source = root / "Player" / fs::u8path(suite._engine_path);
+    {
+        std::ofstream changed_engine(engine_source, std::ios::binary | std::ios::app);
+        changed_engine.put('!');
+        Require(changed_engine.good(), "create changed Engine bytes with unchanged embedded product identity");
+    }
+    request._build_id = "replaced-engine";
+    const auto replaced_engine = Build::PackageBuilder::Execute(request);
+    Require(!replaced_engine._success && HasDiagnostic(replaced_engine, "RUNTIME_"), "runtime Engine replacement is rejected");
+    Require(SnapshotTree(published_package) == before_engine_replacement, "Engine replacement preserves every published byte");
+    fs::copy_file(official_suite / fs::u8path(suite._engine_path), engine_source, fs::copy_options::overwrite_existing);
+    Require(Build::PackageBuilder::Execute(request)._success, "restoring Engine bytes makes the same request succeed");
+
+    const auto before_stage_tamper = SnapshotTree(published_package);
+    request._build_id = "staged-runtime-tamper";
+    reporter.ArmStageTamper(root / "Build/Windows-x64/.stage-staged-runtime-tamper/dxil.dll");
+    const auto staged_tamper = Build::PackageBuilder::Execute(request);
+    Require(reporter.StageTampered(), "existing Stage completion callback changes the copied candidate dependency");
+    Require(!staged_tamper._success && HasDiagnostic(staged_tamper, "RUNTIME_"), "post-copy runtime validation rejects changed staged bytes");
+    Require(!staged_tamper._verification._success && staged_tamper._verification._runtime == "not_run",
+            "failed candidate retains the shared static-only verification outcome");
+    Require(SnapshotTree(published_package) == before_stage_tamper, "post-copy failure preserves every published byte");
+    request._build_id = "after-staged-runtime-tamper";
+    Require(Build::PackageBuilder::Execute(request)._success, "uncorrupted candidate succeeds after the rejected staged attempt");
+
+    request._build_id = "transient-commit-lock";
+    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-transient-commit-lock", 150u);
+    mark_progress("before transient commit directory lock");
+    const auto transient_lock = Build::PackageBuilder::Execute(request);
+    const bool transient_released_on_return = reporter.CommitLockReleased();
+    reporter.ReleaseCommitLock();
+    mark_progress("after transient commit directory lock; release thread joined");
+    PrintBuildFailure(transient_lock);
+    Require(reporter.CommitLockCreated() && reporter.CommitLockReleased() && transient_released_on_return,
+            "transient candidate directory lock was created and released before successful publication returned");
+    Require(transient_lock._success && transient_lock._verification._success,
+            "bounded commit retry publishes the statically verified candidate after a 150ms directory sharing denial");
+    Require(Build::PackageVerifier::Verify(transient_lock._package_path)._success, "transient-lock published package independently verifies");
+
+    const auto before_persistent_lock = SnapshotTree(published_package);
+    request._build_id = "persistent-commit-lock";
+    reporter.ArmCommitLock(root / "Build/Windows-x64/.stage-persistent-commit-lock", 0u);
+    mark_progress("before persistent commit directory lock");
+    const auto persistent_lock = Build::PackageBuilder::Execute(request);
+    const i64 persistent_lock_ms = reporter.CommitLockElapsedMilliseconds();
+    const bool persistent_held_on_return = !reporter.CommitLockReleased();
+    reporter.ReleaseCommitLock();
+    mark_progress("after persistent commit directory lock; handle explicitly released");
+    progress_file << "persistent commit lock duration_ms=" << persistent_lock_ms << '\n';
+    progress_file.flush();
+    Require(reporter.CommitLockCreated() && persistent_held_on_return && reporter.CommitLockReleased(),
+            "persistent directory sharing denial lasts through Execute and is released afterward");
+    Require(!persistent_lock._success && persistent_lock._verification._success && HasDiagnostic(persistent_lock, "COMMIT_FAILED"),
+            "persistent candidate directory lock fails specifically at commit after successful static verification");
+    // The retry budget is one second; allow normal scheduling/rollback overhead without accepting an unbounded wait.
+    Require(persistent_lock_ms >= 900 && persistent_lock_ms < 2500, "persistent commit sharing denial exhausts a bounded one-second retry budget");
+    Require(SnapshotTree(published_package) == before_persistent_lock, "exhausted commit retry restores every published path and byte");
 
     fs::remove(root / "EngineRes/Fonts/msdf/Open_Sans/atlas.png");
     request._build_id = "missing-font";
@@ -336,8 +568,7 @@ int main(int argc, char **argv)
 
     LogMgr::Shutdown();
     fs::current_path(initial_directory);
-    if (!preserve_artifacts)
-        fs::remove_all(root);
+    WriteText(root / "result.json", "{\"passed\":true,\"scope\":\"PackageBuilder runtime suite, Cook, manifest and rollback\"}\n");
     std::cout << "PASS: PackageBuilder loose stage, manifest validation and rollback\n";
     return 0;
 }

@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTINPUT_GEN_H__
 //Struct ScriptInput begin...........................
-#define SCRIPTINPUT_GEN_H_15_GENERATED_BODY \
+#define SCRIPTINPUT_GEN_H_16_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptInput_Type();\
                                 static const Type* GetPrivateStaticClass();\

@@ -131,3 +131,28 @@ report，未在 recipe 中隐式补齐。
   因此跨进程 reload 验收使用玩法指标/事件，而不是要求所有 checkpoint hash 相同。
 - 当前 fixture 覆盖基础 2D sprite/sprite HUD、Lua 脚本、Physics2D contact、CC0 纹理导入、项目 InputActionAsset 和
   camera capture；Prefab 实例化、复杂 UI、音频和 3D 关卡生成仍不在 M6 范围。
+
+## Packaged Player delivery acceptance
+
+The separate Player-delivery path uses `Test/PlayerDeliveryAuthoring.py` to reproduce a frozen Neon Survivor fixture in public Empty projects.
+Only initial PNG inputs are copied; asset.create, recipe preview/apply and scene save create/register the content. Six typed Lua resource properties
+replace the former string-path loader arguments. An explicit screen-size scale mode and 1280×720 reference resolution adapt the original
+fixed-pixel canvas to the Player window. Both changes have a reversible transformation and frozen hashes. Ordinary Editor Play and fixed-step action
+preflight are recorded separately from packaged Player behavior. The Empty template supplies the existing profile with no supplemental asset roots.
+
+`Test/PlayerDeliverySmoke.py` observes explicit startup/first-valid-frame/normal-exit evidence from the production Player.
+`Test/PlayerDeliveryE2E.py` additionally binds actual package asset/actor GUIDs and Lua bytes to the authoring report, hides only the selected private
+source project's Assets/Library/Config, and restores those directories and their byte inventories in finally. It uses ordinary foreground SendInput
+at the configured Player resolution; it stops on foreground loss and does not substitute fixed-step input or gameplay mutation RPCs.
+Read-only snapshots and script events establish short-window dash speed gain, pause/upgrade entity/time freeze, defeat/restart and 90 game seconds
+of victory/restart in the same process. Captures use native production readback, and fresh closed-run logs are checked for script failures.
+
+`Test/PlayerDeliveryLayout.py` separately resizes the owned Player window to 1280×720, 1600×900 and 1920×1080 and checks actual
+HUD edges, centered menu and footer pixels in production captures. It restores the configured 1600×900 client size, clicks the scaled
+Start button with native mouse input and requires a new run_start event and playing state. This explicit resize matrix does not replace
+normal-configuration smoke/E2E or certify other aspect ratios. Existing projects can use the authoring driver's public viewport-update
+mode; it preserves identities and binds the new report to the original public authoring report.
+
+Initialization, first-frame and exit loop variants are separately authored and statically valid. Their explicit runtime deadlines must fail in the
+expected phase; cleanup only owns the launched process. They do not alter the normal frozen game's source, timing or balance.
+See [Player delivery replay guide](../../Test/PlayerDeliveryAcceptance.md) for commands, evidence layers and environment limits.

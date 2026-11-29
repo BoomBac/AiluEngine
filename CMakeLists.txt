@@ -149,3 +149,11 @@ if(AILU_BUILD_PLAYER)
 	add_subdirectory(Player)
 endif()
 add_subdirectory(Test)
+
+# Component metadata belongs to the target that is actually rebuilt, never a shared timestamp header.
+include("${CMAKE_SOURCE_DIR}/Scripts/cmake/BuildIdentity.cmake")
+foreach(component IN ITEMS Engine Editor Player AiluBuild)
+    if(TARGET ${component})
+        ailu_add_build_identity(${component})
+    endif()
+endforeach()

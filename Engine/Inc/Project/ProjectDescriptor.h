@@ -14,8 +14,11 @@ namespace Ailu
 
         APROPERTY()
         u32 _file_version = 1u;
+        // Legacy values have no creation-history guarantee; successful saves record the saving Engine version.
         APROPERTY()
         String _engine_version;
+        APROPERTY()
+        String _created_engine_version;
         APROPERTY()
         String _project_name;
         APROPERTY()

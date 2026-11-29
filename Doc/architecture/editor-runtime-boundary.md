@@ -205,6 +205,15 @@ ResourceMgr's initialization files (font atlas, primitives, default material, LU
 of the project GUID closure. PackageBuilder stages and verifies them as runtime support, failing if a source is absent.
 This list is a compatibility contract for the current eager initialization, not a general copy of Engine/Res.
 
+### Static package verification adapter
+
+`Editor/BuildPipeline/BuildVerification` forwards CPU-only package verification to Engine's `PackageVerifier`. Editor Build still launches AiluBuild
+through its existing task service; CLI, candidate and adapter use the same backend and additive verification report. The UI reads that report on
+task completion, requires three passed static phases with runtime `not_run`, and resolves the suite's exact Player.exe. It does not scan arbitrary
+executables or perform another full package hash on the UI thread. Existing status text states runtime remains unverified. Default Build does not
+launch Player; the existing explicit Build and Run/Run action remains separate. No new runtime service, thread owner or Engine-to-Editor dependency
+is introduced. See [build identity and static verification](build-identity.md) for report paths, legacy semantics and read-only boundaries.
+
 Editor-specific rendering，例如 picking/debug overlay，可通过 Engine rendering data 和 feature/pass extension 接入。
 
 Engine Renderer 不应硬编码 Editor type。

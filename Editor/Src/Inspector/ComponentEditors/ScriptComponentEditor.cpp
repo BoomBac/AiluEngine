@@ -3,17 +3,10 @@
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Assets/Asset.h"
-#include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
-#include "Audio/AudioClip.h"
-#include "Animation/Clip.h"
-#include "Render/2D/Sprite.h"
-#include "Render/Mesh.h"
-#include "Render/Material.h"
-#include "Render/Texture.h"
-#include "Framework/Common/ResourceMgr.h"
 #include "UI/Container.h"
 #include "UI/DragDrop.h"
+#include "UI/ObjectAssetDropdown.h"
 #include "Scene/Scene.h"
 
 using namespace Ailu;
@@ -26,8 +19,9 @@ namespace Ailu
     {
         namespace
         {
-            void MarkPropertyDirty()
+            void MarkPropertyDirty(ECS::ScriptPropertyData &property)
             {
+                property._is_override = true;
                 SceneMgr::Get().MarkCurSceneDirty();
             }
 
@@ -39,94 +33,36 @@ namespace Ailu
                     AddFloatInputRow(parent, std::format("{} {}", property._name, kAxisNames[axis]),
                                      std::format("{:.3f}", property._vector_value[axis]), [&property, axis](f32 value)
                     {
+                        if (property._vector_value[axis] == value) return;
                         property._vector_value[axis] = value;
-                        MarkPropertyDirty();
+                        MarkPropertyDirty(property);
                     });
                 }
-            }
-
-            struct AssetChoice
-            {
-                Guid _guid = Guid::EmptyGuid();
-                String _name;
-            };
-
-            template<typename T>
-            void CollectAssetChoices(Vector<AssetChoice> &choices)
-            {
-                for (auto it = ResourceMgr::Get().ResourceBegin<T>(); it != ResourceMgr::Get().ResourceEnd<T>(); ++it)
-                {
-                    T *resource = ResourceMgr::Get().IterToRefPtr<T>(it).get();
-                    if (resource == nullptr)
-                        continue;
-                    choices.push_back({ResourceMgr::Get().GetAssetGuid(resource), resource->Name()});
-                }
-            }
-
-            bool CollectTypedAssetChoices(const String &type_name, Vector<AssetChoice> &choices)
-            {
-                if (type_name == "Sprite") CollectAssetChoices<Render::Sprite>(choices);
-                else if (type_name == "Texture2D") CollectAssetChoices<Render::Texture2D>(choices);
-                else if (type_name == "Material") CollectAssetChoices<Render::Material>(choices);
-                else if (type_name == "Mesh") CollectAssetChoices<Render::Mesh>(choices);
-                else if (type_name == "SkeletonMesh") CollectAssetChoices<Render::SkeletonMesh>(choices);
-                else if (type_name == "AnimationClip") CollectAssetChoices<AnimationClip>(choices);
-                else if (type_name == "AudioClip") CollectAssetChoices<AudioClip>(choices);
-                else if (type_name == "Prefab")
-                {
-                    for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-                    {
-                        Asset *asset = it->second.get();
-                        if (asset != nullptr && asset->_asset_type == PrefabAssetDocument::StaticType())
-                            choices.push_back({asset->GetGuid(), asset->Name()});
-                    }
-                }
-                else if (type_name == "Script")
-                {
-                    for (auto it = ResourceMgr::Get().Begin(); it != ResourceMgr::Get().End(); ++it)
-                    {
-                        Asset *asset = it->second.get();
-                        if (asset != nullptr && asset->_asset_type == ScriptAsset::StaticType())
-                            choices.push_back({asset->GetGuid(), asset->Name()});
-                    }
-                }
-                else return false;
-                return true;
             }
 
             void AddAssetPropertyRow(UIElement *parent, ECS::ScriptPropertyData &property)
             {
-                Vector<AssetChoice> choices;
-                if (!CollectTypedAssetChoices(property._asset_type, choices))
+                const Type *type = ScriptAssetValue::ResolveType(property._asset_type);
+                if (type == nullptr)
                 {
                     const String guid = property._guid_value == Guid::EmptyGuid() ? String{} : property._guid_value.ToString();
                     AddTextInputRow(parent, property._name, guid, [&property](const String &value)
                     {
-                        property._guid_value = Guid(value);
-                        MarkPropertyDirty();
+                        const Guid guid(value);
+                        if (property._guid_value == guid) return;
+                        property._guid_value = guid;
+                        MarkPropertyDirty(property);
                     });
                     return;
                 }
 
-                Vector<String> labels{"None"};
-                for (const auto &choice : choices)
-                    labels.push_back(choice._name);
-                auto dropdown = AddDropdownRow(parent, property._name, labels);
-                i32 selected_index = 0;
-                for (u32 index = 0u; index < choices.size(); ++index)
+                auto *dropdown = AddObjectAssetDropdownRow(parent, property._name, type, property._guid_value);
+                dropdown->Name("ScriptProperty:" + property._name);
+                dropdown->_on_object_asset_selected += [&property](Asset *, Object *, const Guid &guid)
                 {
-                    if (choices[index]._guid == property._guid_value)
-                    {
-                        selected_index = static_cast<i32>(index + 1u);
-                        break;
-                    }
-                }
-                dropdown->SetSelectedIndex(selected_index);
-                dropdown->_on_selected_changed += [&property, choices](i32 index)
-                {
-                    property._guid_value = index > 0 && index - 1 < static_cast<i32>(choices.size())
-                        ? choices[index - 1]._guid : Guid::EmptyGuid();
-                    MarkPropertyDirty();
+                    if (property._guid_value == guid) return;
+                    property._guid_value = guid;
+                    MarkPropertyDirty(property);
                 };
             }
         }// namespace
@@ -190,8 +126,9 @@ namespace Ailu
                 case ECS::EScriptPropertyType::kBool:
                     AddCheckBoxRow(context._content, property._name, property._bool_value)->_on_click += [&property](bool value)
                     {
+                        if (property._bool_value == value) return;
                         property._bool_value = value;
-                        MarkPropertyDirty();
+                        MarkPropertyDirty(property);
                     };
                     break;
                 case ECS::EScriptPropertyType::kInt:
@@ -199,23 +136,26 @@ namespace Ailu
                     {
                         if (const auto value = StringUtils::ParseInt32(content); value.has_value())
                         {
+                            if (property._int_value == value.value()) return;
                             property._int_value = value.value();
-                            MarkPropertyDirty();
+                            MarkPropertyDirty(property);
                         }
                     });
                     break;
                 case ECS::EScriptPropertyType::kFloat:
                     AddFloatInputRow(context._content, property._name, std::format("{:.3f}", property._float_value), [&property](f32 value)
                     {
+                        if (property._float_value == value) return;
                         property._float_value = value;
-                        MarkPropertyDirty();
+                        MarkPropertyDirty(property);
                     });
                     break;
                 case ECS::EScriptPropertyType::kString:
                     AddTextInputRow(context._content, property._name, property._string_value, [&property](const String &value)
                     {
+                        if (property._string_value == value) return;
                         property._string_value = value;
-                        MarkPropertyDirty();
+                        MarkPropertyDirty(property);
                     });
                     break;
                 case ECS::EScriptPropertyType::kVector2: AddVectorPropertyRows(context._content, property, 2); break;
@@ -232,8 +172,10 @@ namespace Ailu
                         const String guid = property._guid_value == Guid::EmptyGuid() ? String{} : property._guid_value.ToString();
                         AddTextInputRow(context._content, property._name, guid, [&property](const String &value)
                         {
-                            property._guid_value = Guid(value);
-                            MarkPropertyDirty();
+                            const Guid guid(value);
+                            if (property._guid_value == guid) return;
+                            property._guid_value = guid;
+                            MarkPropertyDirty(property);
                         });
                     }
                     break;

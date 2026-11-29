@@ -15,18 +15,20 @@
 
 ## Automation surface
 
-`AutomationContentService` 注册四个方法：
+`AutomationContentService` 注册以下内容方法，并注册 Build Profile 补充根查询/编辑方法：
 
 ```text
-asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset 创建
+asset.create        project:// 下的 ScriptAsset / Sprite / Material / Prefab / Texture2D / InputActionAsset / WidgetAsset 创建
 asset.write_script  替换已有 ScriptAsset 的 Lua 源文件（destructive）
 game.recipe.preview 解析 GameRecipe 并返回 dry-run diff / conflicts
 game.recipe.apply   创建 recipe assets，然后把实体/组件修改作为单个事务应用
+build.profile_roots.get/.set 查询/编辑指定 profile 的补充资产根
 ```
 
 `asset.create` 和 `game.recipe.apply` 属于 safe-write；`asset.write_script` 属于 destructive-write，因为它会无 Undo 地
 替换脚本内容。Recipe 自身不允许覆盖已存在且内容不同的脚本，只报告 `script_content_conflict`；脚本更新必须显式走
-`asset.write_script`。
+`asset.write_script`。重开项目时仅有数据库 metadata 的 ScriptAsset 先通过 ResourceMgr 正常载入，再检查源/expected_hash 并提交；
+不能将尚未载入的合法脚本误报为类型冲突。载入失败不写源或资产，最终保存仍遵循原有通用 handler/登记路径。
 
 ### Texture and input-action assets
 
@@ -36,21 +38,86 @@ Texture2D `.alasset`；Art 文件先作为初始 fixture 内容复制到 project
 `input:push_context` 使用的 InputActionAsset。M6 fixture 的 `project_assets.json` 使用这两类资产提供真实 CC0
 纹理和普通 Play mode 输入。
 
+### Widget assets
+
+`asset.create kind=widget` 与 Asset Browser 的 Widget 创建入口共用 `WidgetAuthoring`，沿用 ResourceMgr/WidgetAsset handler。
+WidgetAuthoring 仅构造、验证 Widget body 并判断内容是否可复用，持久化与原地登记分别调用所有普通资产共用的
+`ResourceMgr::CreateAndSaveAsset` / `RegisterAssetDocument`；它不直接操作索引或发布资源。省略 `widget` 时创建含空 Canvas 的默认资产：
+
+```json
+{"kind":"widget","asset_path":"project://UI/HUD.alasset"}
+```
+
+可选 `widget` 对象使用现有 WidgetAsset 文档 body 的 `_design_size` / `_root` 序列化结构；它不能携带 `_header` 身份字段。
+控件与 child slot 按现有类型/布局契约在反序列化和保存前验证。失败的 `error.details.diagnostics` 包含 `asset_path`、
+`control_path`、`actual_type`、`expected_type`、`code` 和 `message`，不会把错误树留到 Play 才断言。
+
+若项目目录已经有合法但未登记的 Widget 文档，显式在其原 URI 登记，保留文档 GUID：
+
+```json
+{"kind":"widget","asset_path":"project://UI/Existing.alasset","register_existing":true}
+```
+
+`register_existing` 与 `widget` / `source_path` 互斥；此入口不复制源文件到另一路径。相同路径/类型的默认重复创建或相同
+控件树请求复用已有 GUID，不覆盖不同内容或其他资产类型。跨路径重复 GUID 被拒绝。响应沿用 `asset_path`、`asset_guid`、
+`type`、`kind`、`created`，新增 `reused` 和 `action`（`created` / `registered` / `reused`）。创建/登记不修改 Build Profile
+的 `additionalAssets`；资源是否进入包取决于消费者的持久引用和独立的依赖收集。
+
+
+## Script resource declarations
+
+脚本资源引用来自 Lua 变量声明，复用 `-- @property` 和现有 ScriptComponent Inspector。没有独立资源引用窗口或手工依赖编辑 API。
+
+```lua
+local Controller = {}
+-- @property
+Controller.pause_menu = Widget("project://Widgets/Pause.alasset")
+-- @property
+Controller.actions = InputAction("project://Input/Actions.alasset")
+function Controller:on_create()
+    ui.create_widget(self.pause_menu)
+    input:load_action_asset(self.actions)
+end
+return Controller
+```
+
+Widget/InputAction 与既有 Sprite、Texture2D、Material、Mesh、SkeletonMesh、AnimationClip、AudioClip、Script、Prefab 工厂接受可选的固定 URI/GUID。
+无参工厂保留空 typed reference，供 Inspector 配置；运行时保持 opaque Asset Handle，不暴露 GUID/path；UI/Input 直接接受 typed 引用，原字符串入口兼容。工厂只解析登记元数据与类型，不强制加载 GPU 目标。
+LuaLS 的工厂参数和 typed loader 重载随正常 AiluHeadTool 生成。
+类型兼容在工厂、保存、Collect 和 Verify 中统一沿反射继承链判断，例如 Mesh 引用可接受 SkeletonMesh，反向不成立。
+
+`AnalyzeScriptDeclarations` 是 Engine 层无副作用解析入口。它识别支持的明确资源构造声明、属性默认值和已知 UI/Input 加载入口，跳过注释及字符串中的伪声明；
+导入/加载/保存、Inspector 与 Build/静态 Verify 共用它，不在构建或 Inspector 中执行 Lua chunk。运行时实例仍按原生命周期执行 Lua prototype。
+支持范围不等于通用 Lua 求值：拼接、无法识别的表达式、资源变量/工厂遮蔽等保守报告 dynamic，含 owner、字段和源行号。
+
+固定默认引用属于 ScriptAsset；handler 自动派生 `Header.Dependencies`，其运行时缓存只读，保存时保留旧 Build 职责并重算 Runtime 边。
+源码直接修改后，Collect/Verify 从当前 Lua 重新提取，不依赖陈旧 Header。公开 `asset.write_script` 同步通用 SaveAsset，派生保存失败恢复旧源码和 revision。
+
+实例覆盖属于 Scene/Prefab。ScriptPropertyData 的可选 `_is_override` 缺字段默认 true，保留旧资产值；新建默认缓存显式 false。
+Inspector 实际修改后标 true；源默认修改刷新未覆盖值，覆盖值保留；orphan 和非 override 默认缓存不再额外形成 Scene/Prefab 依赖边。
+Inspector 仍使用原生 ObjectAssetDropdown，支持已登记但未加载的 Widget/Input 等类型。
+可展示属性限定直接 `module.field` 声明；嵌套字段保留资源边并给出属性不支持诊断，不伪装成顶层属性。
+`asset.write_script` 在已有源文件不可读取时拒绝覆盖；派生文档保存失败时恢复旧源码和资产 revision。`asset.inspect` 返回只读 revision。
+公开文本读取使用可失败的二进制流，脚本写入和回滚共用 `SaveAssetTextAtomically`，保留原始换行和空文件；不调用遇到读取失败会断言的旧 FileManager 文本入口。
+
+无资源脚本和完整固定声明在支持范围内为 closed，不再因 Script 类型一律报警。不可静态闭合内容遵循 warn/strict（Release 强制 strict）；
+非空 additionalAssets 不能把 dynamic 变成 closed。它仍可在 warn 策略下补充动态内容根，不能据此宣称运行时引用已全部证明。
+`build.profile_roots.get/.set` 和 BuildWindow 的 Extra Assets 使用相同 BuildProfileStore，保留其它 profile/未知字段并在写入失败时保留原文件。
 
 ## Asset creation and persistence
 
-`asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。创建流程：
+`asset.create` 只接受显式 `project://` URI，并拒绝绝对路径、mount-root traversal 和非 project domain。普通资产共用以下流程：
 
 ```text
 validate path / kind
   ↓
 write Lua source (script) 或解析 texture/shader/entity reference
   ↓
-ResourceMgr::CreateAsset(path, object, overwrite=false)
+ResourceMgr::CreateAndSaveAsset(path, object)
   ↓
-ResourceMgr::SaveAsset(asset)      写 .alasset 文档
+handler 保存候选文档，提交项目索引
   ↓
-ResourceMgr::SaveAllUnsavedAssets() 更新 project asset database
+成功后登记并发布资源；失败返回结构化错误
 ```
 
 Asset 创建不是 Undo 操作。Recipe 在批量创建前先完成完整 planning；执行阶段若任一资产失败，已创建的 asset 会通过
@@ -58,7 +125,7 @@ Asset 创建不是 Undo 操作。Recipe 在批量创建前先完成完整 planni
 `rollback_failures` 结构化返回。
 
 `asset.write_script` 支持 `expected_hash` 防止盲覆盖，并在写入前调用 `ScriptSystem::ValidateScriptSource` 做
-compile-only 检查；写入使用临时文件 + rename，并通知 `ScriptSystem::OnScriptFileChanged` 触发热重载。
+compile-only 检查；写入使用临时文件 + rename，成功保存派生资产依赖后通知 `ScriptSystem::OnScriptFileChanged` 触发热重载。
 
 ## GameRecipe
 
@@ -187,3 +254,10 @@ recipe 隐式补齐；新增能力前应继续使用上述 workaround。
   `PrefabSystem` 能力。
 - 场景结构修改仍使用 `EditorCommandManager` 的 undoable transaction。
 - Asset 文档、GUID、dependency、scene format 未新增版本；新资产沿用现有 handler 文档格式。
+
+## Empty-project build profile
+
+The public Empty template includes `Config/BuildProfiles.json` with `windows_development`: Windows x64, development configuration,
+`project://Scenes/Main.almap`, strict dynamic-reference policy, compatibility shader policy and an empty `additionalAssets` list.
+`CreateProjectFromTemplate` copies this configuration with the template. A newly authored project can therefore use the existing Build window or
+AiluBuild profile directly; normal typed script references form the closure without hand-editing a new project's profile or asset database.

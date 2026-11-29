@@ -4,8 +4,12 @@
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationTransaction.h"
+#include "Automation/AutomationBuildProfileService.h"
+#include "Assets/AssetDocument.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
+#include "Assets/AssetPersistence.h"
+#include "Assets/WidgetAuthoring.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/ResourceMgr.h"
 #include "Framework/Interface/IParser.h"
@@ -25,6 +29,8 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <fstream>
+#include <iterator>
 
 namespace Ailu
 {
@@ -156,44 +162,24 @@ namespace Ailu
 
             bool WriteTextAtomically(const Path &path, StringView text)
             {
-                std::error_code ec;
-                if (!path.parent_path().empty())
-                    std::filesystem::create_directories(path.parent_path(), ec);
-                if (ec)
-                    return false;
-                Path temporary = path;
-                temporary += ".tmp";
-                if (!FileManager::WriteFile(temporary, false, String(text)))
-                    return false;
-                std::filesystem::rename(temporary, path, ec);
-                if (ec)
-                {
-                    std::error_code ignored;
-                    std::filesystem::remove(temporary, ignored);
-                    return false;
-                }
-                return true;
+                return EnsureParentDirectory(path) && SaveAssetTextAtomically(text, path);
             }
 
             bool ReadTextFile(const Path &path, String &out)
             {
                 out.clear();
-                return FileManager::Exist(path) && FileManager::ReadFile(path, out);
+                std::ifstream input(path, std::ios::binary);
+                if (!input) return false;
+                out.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+                return !input.bad();
             }
 
             Asset *CreateAndSaveAsset(const String &asset_path, const Ref<Object> &object)
             {
-                Asset *asset = ResourceMgr::Get().CreateAsset(asset_path, object, false);
-                if (asset == nullptr || !ResourceMgr::Get().SaveAsset(asset))
-                {
-                    if (asset != nullptr)
-                        ResourceMgr::Get().UnRegisterAsset(asset);
-                    return nullptr;
-                }
-                // New assets must enter the project database so a restarted Editor
-                // can resolve their GUIDs without the in-memory registration.
-                ResourceMgr::Get().SaveAllUnsavedAssets();
-                return asset;
+                const auto result = ResourceMgr::Get().CreateAndSaveAsset(asset_path, object);
+                if (!result._success)
+                    LOG_ERROR("Asset creation failed: {} [{}]: {}", asset_path, result._code, result._message);
+                return result._success ? result._asset : nullptr;
             }
 
             String UriStem(StringView uri)
@@ -1536,8 +1522,8 @@ return script
                     }
                 }
                 rollback_token._updated_scripts.clear();
-                if (had_created_assets)
-                    ResourceMgr::Get().SaveAllUnsavedAssets();
+                if (had_created_assets && !ResourceMgr::Get().SaveAllUnsavedAssets())
+                    rollback_failures.emplace_back(MakeConflict("rollback_failed", "project://", "failed to persist the rolled-back asset index"));
             }
 
             bool ExecuteRecipeAssets(RecipePlan &plan, String &error, RecipeAssetRollback &rollback_token,
@@ -1580,6 +1566,13 @@ return script
 
                     if (spec._kind == "script")
                     {
+                        String normalized_uri;
+                        Path document_path;
+                        if (!ResourceMgr::Get().ResolveWritableAssetPath(spec._asset_path, normalized_uri, document_path, error))
+                        {
+                            rollback();
+                            return false;
+                        }
                         const Path source_path = ProjectSysPath(spec._source_path);
                         const Path asset_path = ProjectSysPath(spec._asset_path);
                         if (!WriteTextAtomically(source_path, spec._source))
@@ -2007,19 +2000,24 @@ return script
 
         void AutomationContentService::Register(EditorAutomationRegistry &registry)
         {
+            RegisterBuildProfileMethods(registry);
             {
                 AutomationMethodDesc desc;
                 desc._name = "asset.create";
                 desc._description =
                     "Create a project asset document from structured data: script (with optional Lua source), "
-                    "sprite (texture reference), material, prefab, imported texture or input action asset. "
-                    "Never overwrites existing assets.";
+                    "sprite (texture reference), material, prefab, imported texture, input action or WidgetAsset. "
+                    "Never overwrites existing assets; identical Widget requests reuse their stable GUID.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._input_schema.AddParam("asset_path", "Target project:// asset path (.alasset; scripts may use .lua).",
                                             EAutomationValueType::kString, true);
                 AutomationParamDesc &kind_param = desc._input_schema.AddParam(
-                    "kind", "script, sprite, material, prefab, texture or input_action.", EAutomationValueType::kEnum, true);
-                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action"};
+                    "kind", "script, sprite, material, prefab, texture, input_action or widget.", EAutomationValueType::kEnum, true);
+                kind_param._enum_values = {"script", "sprite", "material", "prefab", "texture", "input_action", "widget"};
+                desc._input_schema.AddParam("widget", "WidgetAsset document body (_design_size and _root); omit for an empty Canvas. No _header.",
+                                            EAutomationValueType::kObject);
+                desc._input_schema.AddParam("register_existing", "For kind=widget: register a valid existing .alasset at asset_path, preserving its GUID.",
+                                            EAutomationValueType::kBool);
                 desc._input_schema.AddParam("source", "Lua source for kind=script.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("source_path", "Project path to read Lua source or texture image from.",
                                             EAutomationValueType::kString);
@@ -2097,11 +2095,59 @@ return script
             const String name = UriStem(path_it->second.AsString());
             String error;
 
+            if (kind == "widget")
+            {
+                String asset_path;
+                if (!NormalizeProjectUri(path_it->second.AsString(), asset_path, error))
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
+                if (!RequireAssetExtension(asset_path, ".alasset", error))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+                const auto widget_it = arguments.find("widget");
+                const auto register_it = arguments.find("register_existing");
+                const bool register_existing = register_it != arguments.end() && register_it->second.AsBool();
+                if ((register_existing && widget_it != arguments.end()) || arguments.contains("source_path"))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "Widget registration uses register_existing=true at asset_path without widget or source_path");
+                const String widget_json = widget_it == arguments.end() ? String{} : AutomationJson::Write(widget_it->second);
+                const auto authored = register_existing ? WidgetAuthoring::RegisterExisting(asset_path) : WidgetAuthoring::Create(asset_path, widget_json);
+                if (!authored._success || authored._asset == nullptr)
+                {
+                    AutomationError failure = AutomationError::Make(authored._code.empty() ? AutomationErrors::kContentWriteFailed : authored._code,
+                                                                    authored._message);
+                    failure._details.emplace("asset_path", AutomationValue(asset_path));
+                    AutomationArray diagnostics;
+                    for (const auto &diagnostic : authored._diagnostics)
+                    {
+                        diagnostics.emplace_back(AutomationValue(AutomationObject{
+                            {"code", AutomationValue(diagnostic._code)},
+                            {"asset_path", AutomationValue(PathUtils::ToUtf8(Path(diagnostic._asset_path)))},
+                            {"control_path", AutomationValue(diagnostic._element_path)},
+                            {"actual_type", AutomationValue(diagnostic._actual_type)},
+                            {"expected_type", AutomationValue(diagnostic._expected_type)},
+                            {"message", AutomationValue(diagnostic._message)}}));
+                    }
+                    failure._details.emplace("diagnostics", AutomationValue(std::move(diagnostics)));
+                    return AutomationResult::Fail(std::move(failure));
+                }
+                return AutomationResult::Ok(AutomationValue(AutomationObject{
+                    {"asset_path", AutomationValue(asset_path)},
+                    {"asset_guid", AutomationValue(authored._asset->GetGuid().ToString())},
+                    {"type", AutomationValue(AssetTypeName(authored._asset))},
+                    {"kind", AutomationValue(kind)},
+                    {"created", AutomationValue(!authored._reused && !register_existing)},
+                    {"reused", AutomationValue(authored._reused)},
+                    {"action", AutomationValue(authored._reused ? "reused" : register_existing ? "registered" : "created")}}));
+            }
+
             if (kind == "script")
             {
                 String asset_path;
                 String source_path;
                 if (!ResolveScriptPaths(path_it->second.AsString(), asset_path, source_path, error))
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
+                String normalized_uri;
+                Path document_path;
+                if (!ResourceMgr::Get().ResolveWritableAssetPath(asset_path, normalized_uri, document_path, error))
                     return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, std::move(error));
                 if (ResourceMgr::Get().GetAsset(asset_path) != nullptr || std::filesystem::exists(ProjectSysPath(asset_path)) ||
                     std::filesystem::exists(ProjectSysPath(source_path)))
@@ -2455,7 +2501,7 @@ return script
             }
 
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                          "kind must be script, sprite, material, prefab, texture or input_action");
+                                          "kind must be script, sprite, material, prefab, texture, input_action or widget");
         }
 
         AutomationResult AutomationContentService::HandleWriteScript(EditorAutomationContext &,
@@ -2484,6 +2530,21 @@ return script
             }
             if (asset == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "script asset not found");
+            if (asset->_p_obj == nullptr && asset->_asset_type == ScriptAsset::StaticType())
+            {
+                // A reopened project initially has metadata records. Load through the owner before accessing the runtime object.
+                const String asset_path = asset->_asset_path;
+                AssetDocumentHeader header;
+                if (!LoadAssetDocumentHeader(ResourceMgr::GetResSysPath(asset_path).wstring(), header) ||
+                    header._guid != asset->GetGuid().ToString() || NormalizeTypeName(header._asset_type) != AssetTypeName(asset))
+                    return AutomationResult::Fail(AutomationErrors::kAssetConflict,
+                                                  "Script document identity differs from its registered asset; no changes were made");
+                if (ResourceMgr::Get().Load<ScriptAsset>(asset_path) == nullptr)
+                    return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script asset could not be loaded; no changes were made");
+                asset = ResourceMgr::Get().GetAsset(asset_path);
+                if (asset == nullptr)
+                    return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Script asset is unavailable after loading");
+            }
             ScriptAsset *script = asset->As<ScriptAsset>();
             if (script == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetConflict, "asset is not a ScriptAsset");
@@ -2495,6 +2556,11 @@ return script
                                          : ProjectSysPath(script->SourceFile());
             String previous;
             const bool had_previous = ReadTextFile(source_path, previous);
+            std::error_code source_error;
+            const bool source_exists = std::filesystem::exists(source_path, source_error);
+            if (source_error || (source_exists && !had_previous))
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
+                                              "Existing script source could not be read; no changes were made");
             const String previous_hash = had_previous ? HashHex(previous) : String{};
             if (const auto expected_it = arguments.find("expected_hash"); expected_it != arguments.end())
             {
@@ -2515,6 +2581,18 @@ return script
             if (!WriteTextAtomically(source_path, source_it->second.AsString()))
                 return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
                                               std::format("failed to write '{}'", PathUtils::ToUtf8(source_path)));
+            const auto previous_revision = asset->GetRevision();
+            asset->MarkModified();
+            if (!ResourceMgr::Get().SaveAsset(asset))
+            {
+                asset->RestoreRevision(previous_revision);
+                std::error_code restore_error;
+                const bool restored = had_previous ? WriteTextAtomically(source_path, previous)
+                                                  : std::filesystem::remove(source_path, restore_error);
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
+                    restored && !restore_error ? "Script declarations could not be saved; the previous source and asset were retained"
+                                               : "Script declaration save failed and its source could not be restored");
+            }
             ScriptSystem::Get().OnScriptFileChanged(source_path);
             const String &source = source_it->second.AsString();
             const u32 line_count = static_cast<u32>(1u + std::count(source.begin(), source.end(), '\n'));

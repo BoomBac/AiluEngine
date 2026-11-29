@@ -5,59 +5,93 @@
 ---@field valid boolean
 ScriptAssetValue = {}
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.sprite() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function Sprite() end
+function Sprite(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.texture2d() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function Texture2D() end
+function Texture2D(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.material() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function Material() end
+function Material(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.mesh() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function Mesh() end
+function Mesh(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.skeleton_mesh() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function SkeletonMesh() end
+function SkeletonMesh(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.animation_clip() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function AnimationClip() end
+function AnimationClip(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.audio_clip() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function AudioClip() end
+function AudioClip(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.script() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function Script() end
+function Script(reference) end
 
+---@overload fun(reference: string): ScriptAssetValue
 ---@return ScriptAssetValue
 function ScriptAssetValue.prefab() end
 
+---@param reference? string
 ---@return ScriptAssetValue
-function Prefab() end
+function Prefab(reference) end
+
+---@overload fun(reference: string): ScriptAssetValue
+---@return ScriptAssetValue
+function ScriptAssetValue.widget() end
+
+---@param reference? string
+---@return ScriptAssetValue
+function Widget(reference) end
+
+---@overload fun(reference: string): ScriptAssetValue
+---@return ScriptAssetValue
+function ScriptAssetValue.input_action() end
+
+---@param reference? string
+---@return ScriptAssetValue
+function InputAction(reference) end
 
 ---@return boolean
 function ScriptAssetValue:is_valid() end

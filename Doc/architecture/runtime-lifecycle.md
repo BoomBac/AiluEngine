@@ -377,3 +377,12 @@ paused, exiting, batch, and separate-logic-thread modes do not execute modal fra
 advancing while moving or resizing. Resize continues through the existing swapchain synchronization path.
 WM_PAINT validates the native update region with BeginPaint/EndPaint; DX12 owns content presentation.
 Returning without validating that region causes repeated WM_PAINT messages to starve the lower-priority WM_TIMER.
+
+## Default keyboard Button press edges
+
+The window event bridge latches physical pressed/released edges in `Input` before the Application frame snapshot.
+`KeyboardDevice::Poll` preserves both the final held value and the latched press independently. For a default Button action that ends up released,
+InputAction can emit the missed press from an unconsumed binding after applying its processors. `GetValue()` and composite/value axes retain the real
+released value; `GetPerformedValue()` carries the instantaneous press to both action and InputSystem listeners.
+Overrides, composites and explicit interactions retain their own evaluation path. Another held binding does not cause a duplicate press.
+This does not change the polling owner or introduce a second input update loop. `InputButtonEdgeSmoke` exercises the actual DLL/backend without a window.

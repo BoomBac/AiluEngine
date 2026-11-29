@@ -1,6 +1,8 @@
 #include "Framework/Script/ScriptUI.h"
 
 #include "Framework/Common/Log.h"
+#include "Framework/Common/ResourceMgr.h"
+#include "Assets/WidgetAsset.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "UI/Basic.h"
 
@@ -282,6 +284,16 @@ namespace Ailu
             return {};
         }
         return ScriptUIHud{handle, service->GetWidgetCancelView(handle)};
+    }
+
+    ScriptUIHud ScriptUI::CreateWidget(const ScriptAssetValue &asset)
+    {
+        if (ScriptAssetValue::ResolveType(asset._asset_type) != WidgetAsset::StaticType() || !asset.IsValid())
+        {
+            LOG_ERROR("ui.create_widget: expected a registered Widget reference");
+            return {};
+        }
+        return CreateWidget(ResourceMgr::Get().GuidToAssetPath(asset._guid));
     }
 
     ScriptUIHud ScriptUI::GetSceneHud()

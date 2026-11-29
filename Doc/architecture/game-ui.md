@@ -4,6 +4,17 @@ Game HUD/menu widgets are the same retained `Widget`/`UIElement` objects used by
 renderer or a world-space UI. This document describes how runtime game UI is owned, presented, driven by scripts and
 fed by input.
 
+## Widget authoring validation
+
+`WidgetAssetValidation` checks the existing WidgetAssetDocument JSON before reflected UI deserialization, and checks memory trees before the
+Widget handler writes them. Diagnostics identify the asset path, control path and actual/expected types. Child slots are validated against
+`UIElement::ChildSlotType()`, which queries the same parent factory as AddChild; there is no separate authoring slot mapping. An invalid Button
+Text child slot is rejected before Button::PostDeserialize can assert. Unknown/non-UI types, invalid tree structure, invalid/duplicate element
+GUIDs and invalid design size are rejected. Legacy missing element GUIDs retain constructor defaults and become persistent on the next save.
+
+Editor Asset Browser and `asset.create kind=widget` share the project-domain `WidgetAuthoring` workflow. Registration of an existing document is
+explicit and preserves its GUID; it does not copy a GUID to a different asset path or add Build Profile roots. See [content authoring](content-authoring.md).
+
 ## Ownership
 
 `GameUIService` (`Engine/Inc/UI/GameUI.h`) owns every runtime game widget instance:
@@ -33,6 +44,11 @@ target viewport via `EGameUIScaleMode`:
 - `kScaleWithScreenSize`: log-lerps width/height scale factors using `_match_width_or_height`.
 - `kLetterbox`: uniformly fits `design_size` centered with viewport offset and hardware scissor clipping.
 - `kConstantPixelSize`: 1:1 target pixels without scaling.
+
+Authored Lua can set the presentation policy through `ui.set_scale_mode` and `ui.set_reference_resolution`. For a 1280×720
+fixed-coordinate canvas intended to scale with a 16:9 Player window, set `scale_with_screen_size` and reference `(1280, 720)`.
+An explicit `constant_pixel_size` requests original pixel geometry even when the window is larger; loading the widget's design size
+alone does not override that policy. Mouse hit testing uses the same viewport transform as rendering.
 
 The scale and offset are applied in `UIRenderer::SubmitBlock` (projection + custom scissor scaling/clipping) while layout
 and SDF radii remain in design coordinates. For game UI widgets (`Widget::IsGameUI()`), `Widget::ContentScale()` returns

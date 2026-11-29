@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTASSETVALUE_GEN_H__
 //Struct ScriptAssetValue begin...........................
-#define SCRIPTASSETVALUE_GEN_H_13_GENERATED_BODY \
+#define SCRIPTASSETVALUE_GEN_H_15_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptAssetValue_Type();\
                                 static const Type* GetPrivateStaticClass();\

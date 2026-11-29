@@ -127,6 +127,7 @@ namespace Ailu
         for (u16 i = 0; i < InputConstants::kMaxKeyboardKeys; ++i)
         {
             _current_keys[i] = Input::IsKeyDown(static_cast<EKey>(i));
+            _pressed_keys[i] = Input::IsKeyJustPressed(static_cast<EKey>(i));
         }
     }
 
@@ -145,6 +146,12 @@ namespace Ailu
         }
 
         return value;
+    }
+
+    bool KeyboardDevice::WasControlPressed(u16 control_index) const
+    {
+        return control_index < _control_descs.size() && _control_descs[control_index]._index < _pressed_keys.size() &&
+               _pressed_keys[_control_descs[control_index]._index];
     }
 
     u16 KeyboardDevice::KeyToControlIndex(EKey key) const

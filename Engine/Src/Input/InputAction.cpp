@@ -4,6 +4,7 @@
  */
 
 #include "Input/InputAction.h"
+#include "Input/InputDevice.h"
 #include "Framework/Common/Log.h"
 #include <algorithm>
 
@@ -24,6 +25,7 @@ namespace Ailu
           _enabled(other._enabled),
           _started_this_frame(other._started_this_frame),
           _performed_this_frame(other._performed_this_frame),
+          _performed_with_latched_press(other._performed_with_latched_press),
           _canceled_this_frame(other._canceled_this_frame)
     {
         if (other._composite)
@@ -49,6 +51,7 @@ namespace Ailu
           _enabled(other._enabled),
           _started_this_frame(other._started_this_frame),
           _performed_this_frame(other._performed_this_frame),
+          _performed_with_latched_press(other._performed_with_latched_press),
           _canceled_this_frame(other._canceled_this_frame),
           _on_action_delegate(std::move(other._on_action_delegate)),
           _on_action(_on_action_delegate.GetEventView())
@@ -76,6 +79,7 @@ namespace Ailu
         _enabled = other._enabled;
         _started_this_frame = other._started_this_frame;
         _performed_this_frame = other._performed_this_frame;
+        _performed_with_latched_press = other._performed_with_latched_press;
         _canceled_this_frame = other._canceled_this_frame;
         return *this;
     }
@@ -101,6 +105,7 @@ namespace Ailu
         _enabled = other._enabled;
         _started_this_frame = other._started_this_frame;
         _performed_this_frame = other._performed_this_frame;
+        _performed_with_latched_press = other._performed_with_latched_press;
         _canceled_this_frame = other._canceled_this_frame;
         _on_action_delegate = std::move(other._on_action_delegate);
         _on_action = _on_action_delegate.GetEventView();
@@ -219,14 +224,33 @@ namespace Ailu
 
             if (!has_any_interactions)
             {
-                // Default: rising edge → Performed
-                if (!was_actuated && is_actuated)
+                // A complete physical tap can occur between frame latches. Keep the final value released,
+                // but preserve its press event for the default, simple Button path only.
+                if (!is_actuated && !_has_value_override && !_composite)
+                {
+                    for (const auto &binding : _bindings)
+                    {
+                        const auto &control = binding._resolved_control;
+                        if (binding.IsConsumed() || binding._is_composite || binding._is_part_of_composite || !control.IsValid() ||
+                            control._value_type != EInputValueType::kButton || !control._device->WasControlPressed(control._control_index))
+                            continue;
+                        InputValue press_value = InputValue::MakeButton(true);
+                        for (const auto &processor : binding._processors)
+                            if (processor) press_value = processor->Process(press_value);
+                        if (press_value.IsActuated(context._actuation_threshold))
+                        {
+                            _performed_with_latched_press = true;
+                            break;
+                        }
+                    }
+                }
+                if ((!was_actuated && is_actuated) || _performed_with_latched_press)
                 {
                     _phase = EInputActionPhase::kPerformed;
                     _performed_this_frame = true;
                     InputActionEvent event;
                     event._action = this;
-                    event._value = _current_value;
+                    event._value = GetPerformedValue();
                     event._phase = EInputActionPhase::kPerformed;
                     event._time = context._time;
                     _on_action_delegate.Invoke(event);
@@ -398,6 +422,7 @@ namespace Ailu
     {
         _started_this_frame = false;
         _performed_this_frame = false;
+        _performed_with_latched_press = false;
         _canceled_this_frame = false;
     }
 

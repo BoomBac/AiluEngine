@@ -26,6 +26,7 @@ namespace Ailu
 
         void Poll() override;
         InputValue ReadControl(u16 control_index) const override;
+        bool WasControlPressed(u16 control_index) const override;
 
         EInputDeviceType GetDeviceType() const override { return EInputDeviceType::kKeyboard; }
         bool IsConnected() const override { return true; } // Keyboard always connected on desktop
@@ -43,6 +44,7 @@ namespace Ailu
         // Per-frame state
         Array<bool, InputConstants::kMaxKeyboardKeys> _current_keys{};
         Array<bool, InputConstants::kMaxKeyboardKeys> _previous_keys{};
+        Array<bool, InputConstants::kMaxKeyboardKeys> _pressed_keys{};
 
         // EKey → control index mapping (built once at construction)
         Array<u16, 512> _key_to_control_index{};

@@ -4223,7 +4223,7 @@
             "value": {
                 "_normal": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -4271,7 +4271,7 @@
                 },
                 "_hovered": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.11764706,
                             0.1254902,
@@ -4319,7 +4319,7 @@
                 },
                 "_pressed": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.11764706,
                             0.1254902,
@@ -4367,7 +4367,7 @@
                 },
                 "_focused": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.11764706,
                             0.1254902,
@@ -4415,7 +4415,7 @@
                 },
                 "_disabled": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -6928,7 +6928,7 @@
             "value": {
                 "_normal": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -6976,7 +6976,7 @@
                 },
                 "_hovered": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -7024,7 +7024,7 @@
                 },
                 "_focused": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -7072,7 +7072,7 @@
                 },
                 "_read_only": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -7120,7 +7120,7 @@
                 },
                 "_disabled": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -7168,7 +7168,7 @@
                 },
                 "_invalid": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,
@@ -7750,7 +7750,7 @@
             "value": {
                 "_visual": {
                     "_background": {
-                        "_type": "kBackdropBlur",
+                        "_type": "kColor",
                         "_tint": [
                             0.09019608,
                             0.09411765,

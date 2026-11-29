@@ -7,6 +7,8 @@
 
 namespace Ailu
 {
+    class Type;
+
     ASTRUCT(Script)
     struct AILU_API ScriptAssetValue
     {
@@ -32,6 +34,15 @@ namespace Ailu
         static ScriptAssetValue Script();
         AFUNCTION(Script)
         static ScriptAssetValue Prefab();
+        AFUNCTION(Script)
+        static ScriptAssetValue Widget();
+        AFUNCTION(Script)
+        static ScriptAssetValue InputAction();
+
+        // Resolves registered URI/GUID metadata only; constructing a reference never loads a resource.
+        static ScriptAssetValue FromReference(const String &asset_type, const String &reference);
+        static const Type *ResolveType(const String &asset_type);
+        static bool IsTypeCompatible(const String &asset_type, const Type *actual_type);
 
         AFUNCTION(ScriptProperty)
         bool IsValid() const;

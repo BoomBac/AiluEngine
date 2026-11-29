@@ -47,6 +47,7 @@ function ScriptInput:get_float(action_name) end
 ---@return Vec2
 function ScriptInput:get_vector2(action_name) end
 
+---@overload fun(self: ScriptInput, asset: ScriptAssetValue): boolean
 ---@param asset_path string
 ---@return boolean
 function ScriptInput:load_action_asset(asset_path) end
