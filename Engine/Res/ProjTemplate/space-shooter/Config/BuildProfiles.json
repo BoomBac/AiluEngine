@@ -1,0 +1,35 @@
+{
+    "version": 1,
+    "profiles": {
+        "windows_development": {
+            "platform": "windows_x64",
+            "configuration": "development",
+            "scenes": [
+                "project://Scenes/Main.almap"
+            ],
+            "additionalAssets": [
+                "project://Input/M6InputActions.alasset",
+                "project://Scripts/M6PlayerController.alasset",
+                "project://Sprites/M6Background.alasset",
+                "project://Sprites/M6Bar.alasset",
+                "project://Sprites/M6EnemyA.alasset",
+                "project://Sprites/M6EnemyB.alasset",
+                "project://Sprites/M6Player.alasset",
+                "project://Sprites/M6Projectile.alasset",
+                "project://Sprites/M6ScoreIcon.alasset",
+                "project://Textures/M6/background.alasset",
+                "project://Textures/M6/bar.alasset",
+                "project://Textures/M6/enemy_a.alasset",
+                "project://Textures/M6/enemy_b.alasset",
+                "project://Textures/M6/player.alasset",
+                "project://Textures/M6/projectile.alasset",
+                "project://Textures/M6/score_icon.alasset",
+                "engine://Textures/terrain_color.alasset",
+                "engine://Textures/terrain_height.alasset"
+            ],
+            "dynamicReferencePolicy": "strict",
+            "shaderPolicy": "strict",
+            "packageFormat": "loose"
+        }
+    }
+}

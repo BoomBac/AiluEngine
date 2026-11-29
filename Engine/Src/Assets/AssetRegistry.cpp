@@ -261,6 +261,7 @@ namespace Ailu
         {
             std::lock_guard<std::mutex> slot_lock(slot._mutex);
             slot._guid = Guid::EmptyGuid();
+            ++slot._slot_generation;
             slot._current.reset();
             slot._state = EAssetLoadState::kUnloaded;
         }

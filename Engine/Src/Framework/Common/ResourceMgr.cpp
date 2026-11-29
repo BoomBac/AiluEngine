@@ -1,4 +1,5 @@
 #include "Framework/Common/ResourceMgr.h"
+#include "Framework/Parser/AssetParser.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/AssetPersistence.h"
@@ -1204,7 +1205,7 @@ namespace Ailu
 		{
 			for (auto &[guid, asset]: _asset_db)
 			{
-				if (asset->_asset_type == Scene::StaticType() || asset->_asset_type == Material::StaticType())
+				if (asset->_domain == EAssetDomain::kProject && (asset->_asset_type == Scene::StaticType() || asset->_asset_type == Material::StaticType()))
 					SaveAsset(asset.get());
 			}
 			SaveAssetDB(EAssetDomain::kProject);
@@ -1245,6 +1246,12 @@ namespace Ailu
                         _pending_artifact_cleanup_guids.pop();
 
                 _default_font.reset();
+                {
+                    std::unique_lock runtime_lock(_runtime_resources_mutex);
+                    _runtime_resource_objects.clear();
+                    _runtime_resource_ids.clear();
+                    _runtime_resources.clear();
+                }
                 _global_resources.clear();
                 _lut_global_resources.clear();
                 _lut_global_resources_by_type.clear();
@@ -1924,6 +1931,11 @@ namespace Ailu
 
 	Ref<Object> ResourceMgr::Load(const String& asset_path,const ImportSetting* settings,const Type* type)
 	{
+        if (asset_path.starts_with("runtime://"))
+        {
+            auto runtime = FindRuntimeResource(asset_path);
+            return runtime && IsTypeCompatible(type, runtime->GetType()) ? runtime : nullptr;
+        }
 		if (_cpu_only && (type == Texture2D::StaticType() || type == Texture3D::StaticType() ||
 			type == Mesh::StaticType() || type == SkeletonMesh::StaticType() ||
 			type == Shader::StaticType() || type == ComputeShader::StaticType() ||
@@ -2339,6 +2351,11 @@ namespace Ailu
 	{
 		if (obj == nullptr)
 			return kEmptyAssetPath;
+        {
+            std::shared_lock runtime_lock(_runtime_resources_mutex);
+            if (auto runtime = _runtime_resource_objects.find(obj->ID()); runtime != _runtime_resource_objects.end())
+                return _runtime_resources.at(runtime->second)._id;
+        }
 		if (_object_to_asset.contains(obj->ID()))
 		{
 			return _object_to_asset.at(obj->ID())->_asset_path;
@@ -2361,6 +2378,11 @@ namespace Ailu
 	{
 		if (obj == nullptr)
 			return Guid::EmptyGuid();
+        {
+            std::shared_lock runtime_lock(_runtime_resources_mutex);
+            if (auto runtime = _runtime_resource_objects.find(obj->ID()); runtime != _runtime_resource_objects.end())
+                return runtime->second;
+        }
 		if (_object_to_asset.contains(obj->ID()))
 		{
 			return _object_to_asset.at(obj->ID())->GetGuid();
@@ -2373,6 +2395,11 @@ namespace Ailu
 
 	const AssetPath &ResourceMgr::GuidToAssetPath(const Guid &guid) const
 	{
+        {
+            std::shared_lock runtime_lock(_runtime_resources_mutex);
+            if (auto runtime = _runtime_resources.find(guid); runtime != _runtime_resources.end())
+                return runtime->second._id;
+        }
 		if (_asset_db.contains(guid))
 		{
 			return _asset_db.at(guid)->_asset_path;
@@ -2808,7 +2835,18 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 	}
 	Asset *ResourceMgr::RegisterAsset(Scope<Asset> &&asset, bool override)
 	{
+
+        if (asset == nullptr)
+            return nullptr;
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
+        {
+            std::shared_lock runtime_lock(_runtime_resources_mutex);
+            if (_runtime_resources.contains(asset->GetGuid()) || _runtime_resource_ids.contains(asset->_asset_path))
+            {
+                LOG_ERROR("RegisterAsset: transient identities belong to RegisterRuntimeResource: {}", asset->_asset_path);
+                return nullptr;
+            }
+        }
 		const String normalized_uri = NormalizeAssetPath(asset->_asset_path, asset->_domain);
         if (normalized_uri.empty())
             return nullptr;
@@ -2906,9 +2944,108 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		}
 	}
 
+    Ref<Object> ResourceMgr::FindRuntimeResource(const Guid &guid) const
+    {
+        std::shared_lock runtime_lock(_runtime_resources_mutex);
+        auto runtime = _runtime_resources.find(guid);
+        return runtime == _runtime_resources.end() ? nullptr : runtime->second._object;
+    }
+
+    Ref<Object> ResourceMgr::FindRuntimeResource(const String &runtime_id) const
+    {
+        std::shared_lock runtime_lock(_runtime_resources_mutex);
+        auto runtime = _runtime_resource_ids.find(runtime_id);
+        return runtime == _runtime_resource_ids.end() ? nullptr : _runtime_resources.at(runtime->second)._object;
+    }
+
+    Ref<Object> ResourceMgr::FindRuntimeResource(u32 object_id) const
+    {
+        std::shared_lock runtime_lock(_runtime_resources_mutex);
+        auto runtime = _runtime_resource_objects.find(object_id);
+        return runtime == _runtime_resource_objects.end() ? nullptr : _runtime_resources.at(runtime->second)._object;
+    }
+
+    RuntimeResourceResult ResourceMgr::RegisterRuntimeResource(const String &runtime_id, Ref<Object> obj, const Guid &requested_guid)
+    {
+        auto failure = [&runtime_id](const char *code, String detail)
+        {
+            return RuntimeResourceResult{false, Guid::EmptyGuid(), code, runtime_id + ": " + detail};
+        };
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+            return failure("runtime_wrong_thread", "register on the Application main thread");
+        if (_is_shutting_down)
+            return failure("runtime_shutting_down", "ResourceMgr is shutting down");
+        WString validated;
+        if (!runtime_id.starts_with("runtime://") || runtime_id.size() <= 10u || runtime_id.find('\0') != String::npos ||
+            !Utf8ToWide(runtime_id, validated) || runtime_id.find_first_of("\\?#") != String::npos ||
+            runtime_id.find("..") != String::npos)
+            return failure("runtime_invalid_id", "expected a valid UTF-8 runtime://<name> identifier");
+        if (obj == nullptr || obj->GetType() == nullptr)
+            return failure("runtime_invalid_object", "a typed, shared runtime object is required");
+        const Guid guid = requested_guid.IsEmpty() ? Guid::Generate() : requested_guid;
+        if (!guid.IsValid())
+            return failure("runtime_invalid_guid", "expected a valid GUID or empty auto-generation request");
+
+        // Transients have their own pool, so publishing/releasing them cannot mutate persistent pool indices used by asynchronous loads.
+        // Lock order is the existing asset mutex, then runtime mutex; listeners always run after both have been released.
+        try
+        {
+            {
+                std::lock_guard asset_lock(_asset_db_mutex);
+                std::unique_lock runtime_lock(_runtime_resources_mutex);
+                if (_runtime_resource_ids.contains(runtime_id) || _global_resources.contains(runtime_id) || _asset_looktable.contains(runtime_id))
+                    return failure("runtime_id_conflict", "identifier is already registered; release it before reopening");
+                if (_runtime_resource_objects.contains(obj->ID()) || _lut_global_resources.contains(obj->ID()) ||
+                    _object_to_asset.contains(obj->ID()) || _sub_asset_guids.contains(obj.get()))
+                    return failure("runtime_object_conflict", "object already has a registered identity");
+                if (_asset_db.contains(guid) || _sub_assets.contains(guid) || _sub_asset_locations.contains(guid) || _runtime_resources.contains(guid))
+                    return failure("runtime_guid_conflict", "GUID is already registered");
+                _runtime_resources.emplace(guid, RuntimeResourceRecord{runtime_id, obj});
+                _runtime_resource_ids.emplace(runtime_id, guid);
+                _runtime_resource_objects.emplace(obj->ID(), guid);
+            }
+            const auto handle = _asset_registry.GetOrCreateHandle<Object>(guid);
+            if (!_asset_registry.Publish(handle, obj, {}))
+                throw std::runtime_error("AssetRegistry rejected runtime publication");
+        }
+        catch (const std::exception &error)
+        {
+            _asset_registry.Unregister(guid);
+            std::unique_lock runtime_lock(_runtime_resources_mutex);
+            _runtime_resource_objects.erase(obj->ID());
+            _runtime_resource_ids.erase(runtime_id);
+            _runtime_resources.erase(guid);
+            return failure("runtime_publish_failed", error.what());
+        }
+        return {true, guid, {}, {}};
+    }
+
+    bool ResourceMgr::ReleaseRuntimeResource(const Guid &guid)
+    {
+        if (Application::Instance() != nullptr && !Application::IsMainThread())
+            return false;
+        std::unique_lock runtime_lock(_runtime_resources_mutex);
+        const auto runtime = _runtime_resources.find(guid);
+        if (runtime == _runtime_resources.end())
+            return false;
+        _runtime_resource_ids.erase(runtime->second._id);
+        _runtime_resource_objects.erase(runtime->second._object->ID());
+        _asset_registry.Unregister(guid);
+        Ref<Object> retired_object = std::move(runtime->second._object);
+        _runtime_resources.erase(runtime);
+        runtime_lock.unlock();
+        return true;
+    }
+
 	void ResourceMgr::RegisterResource(const String &asset_path, Ref<Object> obj, bool override)
 	{
         CheckResourceKey(asset_path);
+
+        {
+            std::shared_lock runtime_lock(_runtime_resources_mutex);
+            if (_runtime_resource_ids.contains(asset_path))
+                throw std::logic_error("RegisterResource: transient ID is owned by RegisterRuntimeResource; release it first: " + asset_path);
+        }
 		if (obj == nullptr)
 			return;
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
@@ -2926,6 +3063,20 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 
 	void ResourceMgr::UnRegisterResource(const String &asset_path)
 	{
+        if (asset_path.starts_with("runtime://"))
+        {
+            Guid runtime_guid;
+            {
+                std::shared_lock runtime_lock(_runtime_resources_mutex);
+                if (auto runtime = _runtime_resource_ids.find(asset_path); runtime != _runtime_resource_ids.end())
+                    runtime_guid = runtime->second;
+            }
+            if (!runtime_guid.IsEmpty())
+            {
+                ReleaseRuntimeResource(runtime_guid);
+                return;
+            }
+        }
 		std::lock_guard<std::mutex> lock(_asset_db_mutex);
 		if (_global_resources.contains(asset_path))
 		{

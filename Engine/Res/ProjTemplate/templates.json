@@ -1,13 +1,69 @@
 {
-  "version": 1,
-  "templates": [
-    {
-      "id": "empty",
-      "name": "Empty",
-      "description": "A clean project with a valid empty startup scene.",
-      "content_directory": "empty",
-      "project_descriptor": "empty.ailuproject",
-      "startup_scene": "project://Scenes/Main.almap"
-    }
-  ]
+    "version": 1,
+    "templates": [
+        {
+            "id": "empty",
+            "name": "Empty",
+            "description": "A clean project with a valid empty startup scene.",
+            "content_directory": "empty",
+            "project_descriptor": "empty.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "space-shooter",
+            "name": "Space Shooter",
+            "description": "Complete Space Shooter sample, ready to open and play.",
+            "content_directory": "space-shooter",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "top-down-shooter",
+            "name": "Top Down Shooter",
+            "description": "Complete Top Down Shooter sample, ready to open and play.",
+            "content_directory": "top-down-shooter",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "platformer",
+            "name": "Platformer",
+            "description": "Complete Platformer sample, ready to open and play.",
+            "content_directory": "platformer",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "first-person",
+            "name": "First Person",
+            "description": "Complete First Person sample, ready to open and play.",
+            "content_directory": "first-person",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "rendering-showcase",
+            "name": "Rendering Showcase",
+            "description": "Complete Rendering Showcase sample, ready to open and play.",
+            "content_directory": "rendering-showcase",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "rpg",
+            "name": "RPG",
+            "description": "Complete RPG sample, ready to open and play.",
+            "content_directory": "rpg",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
+            "id": "ui-showcase",
+            "name": "UI Showcase",
+            "description": "Complete UI Showcase sample, ready to open and play.",
+            "content_directory": "ui-showcase",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        }
+    ]
 }

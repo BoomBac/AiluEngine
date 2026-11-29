@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "c085a487-4820-4b45-a869-87dcff683e06",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "M6Background",
+        "_dependencies": [{
+                "_guid": "353bfb4d-6a48-4e2b-a64e-7b3e13e57e53",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "353bfb4d-6a48-4e2b-a64e-7b3e13e57e53",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [40.0, 40.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

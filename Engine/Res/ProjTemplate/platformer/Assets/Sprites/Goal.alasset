@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "4a273917-594c-4a83-b22c-339ddac6159c",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "Goal",
+        "_dependencies": [{
+                "_guid": "3076afcb-412f-4a7d-981b-50de968d7ce7",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "3076afcb-412f-4a7d-981b-50de968d7ce7",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

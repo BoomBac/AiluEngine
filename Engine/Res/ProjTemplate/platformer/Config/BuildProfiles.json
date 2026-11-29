@@ -1,0 +1,34 @@
+{
+    "version": 1,
+    "profiles": {
+        "windows_development": {
+            "platform": "windows_x64",
+            "configuration": "development",
+            "scenes": [
+                "project://Scenes/Main.almap"
+            ],
+            "additionalAssets": [
+                "project://Input/SampleInput.alasset",
+                "project://Scripts/Platformer.alasset",
+                "project://Sprites/Background.alasset",
+                "project://Sprites/Goal.alasset",
+                "project://Sprites/Ground.alasset",
+                "project://Sprites/Hazard.alasset",
+                "project://Sprites/Player.alasset",
+                "project://Sprites/RaisedPlatform.alasset",
+                "project://Textures/Platformer/background.alasset",
+                "project://Textures/Platformer/goal.alasset",
+                "project://Textures/Platformer/ground.alasset",
+                "project://Textures/Platformer/hazard.alasset",
+                "project://Textures/Platformer/platform.alasset",
+                "project://Textures/Platformer/player.alasset",
+                "project://UI/SampleHUD.alasset",
+                "engine://Textures/terrain_color.alasset",
+                "engine://Textures/terrain_height.alasset"
+            ],
+            "dynamicReferencePolicy": "strict",
+            "shaderPolicy": "strict",
+            "packageFormat": "loose"
+        }
+    }
+}

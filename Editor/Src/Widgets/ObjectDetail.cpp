@@ -327,9 +327,12 @@ namespace Ailu
         {
             Selection::on_selection_changed.Unsubscribe(_selection_subscription);
             ClearComponentEntries();
-            JsonArchive ar;
-            ar << *_content_widget;
-            ar.Save("ObjectDetailLayout.json");
+            if (EditorApp::GetEditor() && EditorApp::GetEditor()->CanPersistWorkspace())
+            {
+                JsonArchive ar;
+                ar << *_content_widget;
+                ar.Save((EditorApp::GetUserStateDirectory() / L"ObjectDetailLayout.json").wstring());
+            }
         }
 
         void ObjectDetail::ShowAddComponentPopup(UI::UIElement *anchor)

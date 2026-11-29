@@ -56,12 +56,14 @@ EditorMain 在没有用户参数的情况下进入 UI-only launcher 启动路径
 RenderPipeline 或工作区服务。`RecentProjectStore` 只读写 Editor 用户级 Launcher.json；`PreflightProject` 读取工程描述并返回校验结果，
 不调用 `ProjectManager::OpenProject`、不创建项目目录，也不改变当前工程。当前打开操作可保留一个预检成功的请求；实际工作区交接仍由后续 Editor 生命周期阶段消费。
 
-工程模板文件创建由 Engine `ProjectTemplate` API 承担，输入是受信模板根、模板 ID、已有父目录和工程名。它校验模板相对路径与工程文件名，复制模板到同父目录的 owner-marked 暂存目录，生成新的 `ProjectDescriptor` GUID 和默认 `ProjectSettings`，核验输出后提交为目标目录。该 API 不调用 `ProjectManager::CreateProject`、不挂载或切换当前工程；Editor Launcher 负责模板选择、创建表单和后续打开请求。模板内资产 GUID 保持不变，项目资源数据库属于各自项目域。
+Launcher 的 New Project 菜单从 `Engine/Res/ProjTemplate/templates.json` 读取模板，创建时将用户选中的 ID、父目录和项目名传给 Engine 的 `ProjectTemplate` API。
+创建器校验相对路径，在同一父目录暂存文件，生成项目 GUID，保留有效的模板项目设置，缺省时生成默认设置。若模板含资源登记种子，创建器将其安装到新项目的 Library，保留模板内资产 GUID。校验通过后发布为目标目录。
+创建成功后 Launcher 将新项目路径填回选择页，用户点击 Open Project 进入工作区。
 
-Before initialization, an explicit `EditorApp::SetStartupDockLayoutPath` override can select an isolated Dock layout.
-DockManager retains that path for both load and save; an empty override keeps the source Editor layout behavior.
-The bounded M4 `--e2e-capture` entry point selects the executable-sibling layout staged by its runner, so fixed test-window
-geometry never needs to be saved into the user's source layout. This does not redirect Editor resources or theme files.
+Editor 默认把布局、主 Widget 实例和 Editor/Engine 配置保存在 `%LOCALAPPDATA%/AiluEngine/Editor/`。首次打开会读取仓库布局和 Widget 作为初值，默认配置也可继承旧可执行文件旁的配置。
+Launcher 与项目均支持 `--editor-user-dir <目录>`，用独立的配置、布局、相对日志和最近项目记录启动。项目自身的资产及会话文件仍随项目保存。
+显式 `--dock-layout` 优先。未指定用户目录的 `--e2e-capture` 沿用运行器在可执行文件旁准备的布局。Editor 退出时保留已有 PIX 捕获文件。
+资源管理器退出时的自动场景与材质保存仅作用于项目域。加载引擎内置材质进行预览或运行后关闭工作区时，内置文件仍作为只读输入。
 
 ## Editor-only data
 

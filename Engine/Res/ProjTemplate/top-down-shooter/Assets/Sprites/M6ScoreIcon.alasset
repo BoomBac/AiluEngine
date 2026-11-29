@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "4cd2b9a5-f732-41ce-8b83-c349eeadf16c",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "M6ScoreIcon",
+        "_dependencies": [{
+                "_guid": "ae6ba25b-2946-4845-91d2-3252c9102415",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "ae6ba25b-2946-4845-91d2-3252c9102415",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.1423076391220093, 0.8999999761581421],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

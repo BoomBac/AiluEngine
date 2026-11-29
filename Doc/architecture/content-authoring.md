@@ -191,6 +191,7 @@ gameplay.emit_event("score", "1")
 gameplay.emit_event("game_over", tostring(score))
 ```
 
+- FirstPerson 先用 `gameplay.has_event_sink()` 检查是否有观测者，再读取每帧输入并格式化调试事件。普通 Player 无观测者时直接跳过采样。
 - `ScriptSystem` 持有当前 sink；`GameplayRunSession::Start` 在进入 Play-mode 前设置 sink，`Stop/Fail/析构`
   时清空，避免脚本写入已结束的 run。
 - 事件与物理 contact 事件一起进入 `GameplayRunSession` 的有界事件队列（最多 128 条），由

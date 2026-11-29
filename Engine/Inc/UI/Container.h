@@ -34,6 +34,7 @@ namespace Ailu
             const UIControlVisual *GetVisual(EUIVisualState state) const override;
             UIControlVisualOverride *GetPropertyVisualOverride() override { return &_style_override; }
 
+            APROPERTY()
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;
         };
@@ -64,6 +65,7 @@ namespace Ailu
             UIControlVisualOverride *GetPropertyVisualOverride() override { return &_style_override; }
         private:
             EOrientation _orientation;
+            APROPERTY()
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;
         };

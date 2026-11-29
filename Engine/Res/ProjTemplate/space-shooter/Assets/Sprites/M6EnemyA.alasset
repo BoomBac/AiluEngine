@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "68faa58b-48bc-4a27-b285-554404a7e9c4",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "M6EnemyA",
+        "_dependencies": [{
+                "_guid": "417b1de2-9be3-409d-9555-d0ec3a244128",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "417b1de2-9be3-409d-9555-d0ec3a244128",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [2.6571428775787354, 2.4000000953674316],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

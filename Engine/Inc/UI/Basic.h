@@ -119,6 +119,7 @@ namespace Ailu
             bool _is_selecting = false;
             u32 _select_start = 0u;
             u32 _select_end = 0u;
+            APROPERTY()
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;
             UIStyleId _style_id;
@@ -241,6 +242,7 @@ namespace Ailu
             APROPERTY()
             Vector4f _corner_radius = Vector4f::kZero;
         private:
+            APROPERTY()
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;
             UIStyleId _style_id;

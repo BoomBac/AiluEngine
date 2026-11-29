@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "dbd1c5ac-7f8d-4b39-86b8-847d5b632a0b",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "M6Bar",
+        "_dependencies": [{
+                "_guid": "a06480a9-7074-49c1-8642-08274ffd36de",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "a06480a9-7074-49c1-8642-08274ffd36de",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.0, 0.5],
+    "_size": [1.047619104385376, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

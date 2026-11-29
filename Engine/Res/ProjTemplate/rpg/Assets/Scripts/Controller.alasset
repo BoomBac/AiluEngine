@@ -1,0 +1,10 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "cd669ee3-aacd-4934-bd35-bb2439f3d2c1",
+        "_asset_type": "Ailu::ScriptAsset",
+        "_asset_name": "Controller",
+        "_dependencies": []
+    },
+    "_file": "Controller.lua"
+}

@@ -128,19 +128,41 @@ namespace Ailu
         if (slot_index == kInvalidBackendSlot)
             return {};
 
-        Ref<AudioClip> clip = ResourceMgr::Get().GetRef<AudioClip>(create_info._clip);
-        if (!clip && !ResourceMgr::Get().GuidToAssetPath(create_info._clip).empty())
-            clip = ResourceMgr::Get().Load<AudioClip>(create_info._clip);
+        auto *resources = ResourceMgr::TryGet();
+        if (resources == nullptr)
+        {
+            LOG_ERROR("Audio: clip {} cannot be resolved before ResourceMgr initialization", create_info._clip.ToString());
+            return {};
+        }
+        Ref<AudioClip> clip = resources->GetRef<AudioClip>(create_info._clip);
+        const auto &asset_path = resources->GuidToAssetPath(create_info._clip);
+        if (!clip && !asset_path.empty())
+        {
+            if (auto *asset = resources->GetAsset(asset_path); asset != nullptr && asset->As<AudioClip>() != nullptr)
+            {
+                LOG_ERROR("Audio: clip {} ({}) has asset metadata but no resource-pool entry; use RegisterRuntimeResource for generated clips",
+                          create_info._clip.ToString(), asset_path);
+                return {};
+            }
+            clip = resources->Load<AudioClip>(create_info._clip);
+        }
+        if (!clip)
+        {
+            LOG_ERROR("Audio: clip {} ({}) is not a registered AudioClip; use RegisterRuntimeResource for generated clips",
+                      create_info._clip.ToString(), asset_path);
+            return {};
+        }
 
         WString sound_path;
         if (clip && !clip->_runtime_path.empty())
             sound_path = ToWChar(clip->_runtime_path);
-        else if (!ResourceMgr::Get().GuidToAssetPath(create_info._clip).empty())
-            sound_path = ResourceMgr::GetResSysPath(ResourceMgr::Get().GuidToAssetPath(create_info._clip));
+        else if (!asset_path.empty() && !asset_path.starts_with("runtime://"))
+            sound_path = ResourceMgr::GetResSysPath(asset_path);
 
         if (sound_path.empty())
         {
-            LOG_WARNING("Audio: failed to resolve audio clip path");
+            LOG_ERROR("Audio: clip {} ({}) has no playable source; set AudioClip::_runtime_path before registration",
+                      create_info._clip.ToString(), asset_path);
             return {};
         }
 

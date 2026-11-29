@@ -701,7 +701,8 @@ namespace Ailu
         void Text::PostDeserialize()
         {
             UIElement::PostDeserialize();
-            _style_override.SetFontSize(_font_size);
+            if (!_style_override.HasOverride(EUIControlVisualOverride::kFontSize))
+                _style_override.SetFontSize(_font_size);
             // Reflection writes _text directly, so a layout built by the default constructor
             // (whose placeholder text differs) must be rebuilt before the first paint.
             MarkTextLayoutDirty();

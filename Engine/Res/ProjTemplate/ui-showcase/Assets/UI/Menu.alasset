@@ -1,0 +1,580 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "42307664-52d3-5b89-a59f-3ede16de2b87",
+    "_asset_type": "Ailu::WidgetAsset",
+    "_asset_name": "Menu",
+    "_dependencies": []
+  },
+  "_design_size": [
+    1280.0,
+    720.0
+  ],
+  "_root": {
+    "_has_value": true,
+    "_type_name": "Ailu::UI::Canvas",
+    "_visibility": "kVisible",
+    "_is_hit_test_visible": false,
+    "_guid": "255ecf79-cc4e-5425-a19a-62fa092e7bb9",
+    "_property_visual_override_flags": 0,
+    "_slot_obj": {
+      "_has_value": true,
+      "_type_name": "Ailu::UI::CanvasSlot",
+      "_anchor": [
+        0.0,
+        0.0
+      ],
+      "_position": [
+        0.0,
+        0.0
+      ],
+      "_size_to_content": false,
+      "_alignment_h": "kLeft",
+      "_alignment_v": "kTop",
+      "_use_anchor_layout": false,
+      "_margin": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "_size": [
+        1280.0,
+        720.0
+      ],
+      "_name": "RootCanvasSlot",
+      "_id": 0,
+      "_hash": 0
+    },
+    "_padding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "_transition": [
+      0.0,
+      0.0
+    ],
+    "_rotation": 0.0,
+    "_scale": [
+      1.0,
+      1.0
+    ],
+    "_opacity": 1.0,
+    "_name": "MenuRoot",
+    "_id": 0,
+    "_hash": 0,
+    "_children": [
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "fe9b0b60-9ab1-571d-8dbd-ed03f75273cd",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            260.0,
+            260.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            760.0,
+            360.0
+          ],
+          "_name": "MenuBackgroundSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "MenuBackground",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_bg_color": [
+          0.035,
+          0.045,
+          0.065,
+          0.98
+        ],
+        "_border_color": [
+          0.15,
+          0.22,
+          0.28,
+          1.0
+        ],
+        "_thickness": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "3d45c6e7-3bc2-51fe-9d5e-597a11376644",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            300.0,
+            280.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            650.0,
+            50.0
+          ],
+          "_name": "MenuTitleSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "MenuTitle",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Blocking menu",
+        "_font_size": 32.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "fd46cde6-cd52-5e95-9d81-4dee05d593b0",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            300.0,
+            345.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            650.0,
+            50.0
+          ],
+          "_name": "MenuStatusSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "MenuStatus",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Choose an action. Gameplay keys are blocked.",
+        "_font_size": 24.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Button",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": true,
+        "_guid": "b7cf6b9e-f024-5ffc-b78c-249b8c79bb9b",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            300.0,
+            420.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            280.0,
+            56.0
+          ],
+          "_name": "ApplyButtonSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "ApplyButton",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [
+          {
+            "_has_value": true,
+            "_type_name": "Ailu::UI::Text",
+            "_visibility": "kVisible",
+            "_is_hit_test_visible": false,
+            "_guid": "f62dace8-710f-5a59-8291-2309b836b9e4",
+            "_property_visual_override_flags": 0,
+            "_slot_obj": {
+              "_has_value": true,
+              "_type_name": "Ailu::UI::LinearSlot",
+              "_margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "_size": [
+                280.0,
+                56.0
+              ],
+              "_size_policy_h": "kFill",
+              "_size_policy_v": "kFill",
+              "_name": "ApplyButtonLabelSlot",
+              "_id": 0,
+              "_hash": 0
+            },
+            "_padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "_transition": [
+              0.0,
+              0.0
+            ],
+            "_rotation": 0.0,
+            "_scale": [
+              1.0,
+              1.0
+            ],
+            "_opacity": 1.0,
+            "_name": "ApplyButtonLabel",
+            "_id": 0,
+            "_hash": 0,
+            "_children": [],
+            "_text": "Apply",
+            "_font_size": 24.0,
+            "_color": [
+              0.95,
+              0.96,
+              0.98,
+              1.0
+            ],
+            "_horizontal_align": "kLeft",
+            "_vertical_align": "kCenter"
+          }
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Button",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": true,
+        "_guid": "ee59fad8-e0d6-57aa-a321-ccdd4279c9b2",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            620.0,
+            420.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            280.0,
+            56.0
+          ],
+          "_name": "ResetButtonSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "ResetButton",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [
+          {
+            "_has_value": true,
+            "_type_name": "Ailu::UI::Text",
+            "_visibility": "kVisible",
+            "_is_hit_test_visible": false,
+            "_guid": "8386c642-5cac-5256-922a-1b6a11aa3da4",
+            "_property_visual_override_flags": 0,
+            "_slot_obj": {
+              "_has_value": true,
+              "_type_name": "Ailu::UI::LinearSlot",
+              "_margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "_size": [
+                280.0,
+                56.0
+              ],
+              "_size_policy_h": "kFill",
+              "_size_policy_v": "kFill",
+              "_name": "ResetButtonLabelSlot",
+              "_id": 0,
+              "_hash": 0
+            },
+            "_padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "_transition": [
+              0.0,
+              0.0
+            ],
+            "_rotation": 0.0,
+            "_scale": [
+              1.0,
+              1.0
+            ],
+            "_opacity": 1.0,
+            "_name": "ResetButtonLabel",
+            "_id": 0,
+            "_hash": 0,
+            "_children": [],
+            "_text": "Reset",
+            "_font_size": 24.0,
+            "_color": [
+              0.95,
+              0.96,
+              0.98,
+              1.0
+            ],
+            "_horizontal_align": "kLeft",
+            "_vertical_align": "kCenter"
+          }
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "b003df9a-1620-5ddb-93d1-4488750153f2",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            300.0,
+            520.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            650.0,
+            40.0
+          ],
+          "_name": "HelpSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "Help",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Tab / Enter / Esc",
+        "_font_size": 24.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      }
+    ]
+  },
+  "_name": "Menu",
+  "_id": 0,
+  "_hash": 0
+}

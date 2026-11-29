@@ -14,7 +14,7 @@ namespace Ailu::Render
     class AILU_API RenderPipeline : public NonCopyable
     {
     public:
-        static RenderPipeline &Get() { return *s_instance; };
+        static RenderPipeline &Get();
         static RenderPipeline *Instance() { return s_instance; }
         static void Register(RenderPipeline *pipe) { s_instance = pipe; }
 

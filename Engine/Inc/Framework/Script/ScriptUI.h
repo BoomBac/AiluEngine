@@ -139,6 +139,7 @@ namespace Ailu
     {
         GENERATED_BODY()
 
+        // Always creates an independent scene-owned instance. Component callback creations also release on script reload/destruction.
         AFUNCTION(Script)
         static ScriptUIHud CreateWidget(const String &asset_path);
         AFUNCTION(Script)

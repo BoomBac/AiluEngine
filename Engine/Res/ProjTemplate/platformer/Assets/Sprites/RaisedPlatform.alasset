@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "faaac9ca-38dd-44f6-8dcf-aa34a45c5bd1",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "RaisedPlatform",
+        "_dependencies": [{
+                "_guid": "312bb06b-5729-4307-bc5b-5b2ba684ee7f",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "312bb06b-5729-4307-bc5b-5b2ba684ee7f",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

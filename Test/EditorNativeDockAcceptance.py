@@ -32,6 +32,8 @@ def Main():
     output = args.output.resolve()
     assert output.is_relative_to(Path('F:/AiluEngine/TestArtifacts').resolve())
     output.mkdir(parents=True, exist_ok=False)
+    profile = output / 'profile'
+    profile.mkdir()
     project = args.project.resolve()
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
@@ -305,21 +307,20 @@ def Main():
         if args.restore_fixture:
             fixture = json.loads(args.restore_fixture.read_text(encoding='utf-8-sig'))
         (output / 'fixture.json').write_text(json.dumps(fixture, indent=2))
-        (repo / 'Editor/dock_layout.json').write_text(json.dumps(fixture))
-        config_path = repo / 'Editor/EditorConfig.json'
-        config = json.loads(config_path.read_text(encoding='utf-8-sig'))
+        (profile / 'dock_layout.json').write_text(json.dumps(fixture))
+        config_path = profile / 'EditorConfig.json'
+        config = json.loads((repo / 'Editor/EditorConfig.json').read_text(encoding='utf-8-sig'))
         config['_scene_path'] = 'project://scene/empty.almap'
         config['_window_size'] = [1000, 720]
         config_path.write_text(json.dumps(config))
         if args.render_mode != 'current':
-            for engine_path in [repo / 'Editor/EngineConfig.json', args.editor.parent / 'EngineConfig.json']:
-                engine_config = json.loads(engine_path.read_text(encoding='utf-8-sig'))
-                engine_config['isMultiThreadRender'] = args.render_mode == 'multi'
-                engine_path.write_text(json.dumps(engine_config))
+            engine_config = json.loads((repo / 'Editor/EngineConfig.json').read_text(encoding='utf-8-sig'))
+            engine_config['isMultiThreadRender'] = args.render_mode == 'multi'
+            (profile / 'EngineConfig.json').write_text(json.dumps(engine_config))
         report['render_mode'] = args.render_mode
         stdout = open(output / 'editor.stdout.log', 'w')
         stderr = open(output / 'editor.stderr.log', 'w')
-        process = subprocess.Popen([str(args.editor.resolve()), str(project)], cwd=repo, stdout=stdout, stderr=stderr)
+        process = subprocess.Popen([str(args.editor.resolve()), str(project), '--editor-user-dir', str(profile)], cwd=profile, stdout=stdout, stderr=stderr)
         for _ in range(180):
             assert process.poll() is None, 'Editor exited during startup'
             if session_path.exists():
@@ -603,10 +604,10 @@ def Main():
                 report['forced_test_process_stop'] = True
         if process is not None:
             report['editor_exit_code'] = process.poll()
-        saved_layout = repo / 'Editor/dock_layout.json'
+        saved_layout = profile / 'dock_layout.json'
         if saved_layout.exists():
             (output / 'dock_layout.saved.json').write_bytes(saved_layout.read_bytes())
-        log = repo / 'FileAppender_log.txt'
+        log = profile / 'FileAppender_log.txt'
         if log.exists():
             runtime_log = log.read_bytes()
             (output / 'engine.log').write_bytes(runtime_log)
@@ -618,10 +619,11 @@ def Main():
                 report['runtime_assertion'] = True
         restoration = {}
         for path, blob in originals.items():
-            if blob is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(blob)
+            if path in (session_path, project, project.parent / 'Assets/scene/empty.almap') and (path.read_bytes() if path.exists() else None) != blob:
+                if blob is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(blob)
             restoration[str(path)] = Hash(path.read_bytes() if path.exists() else None) == Hash(blob)
         report['restoration'] = restoration
         user32.SetCursorPos(previous_cursor.x, previous_cursor.y)

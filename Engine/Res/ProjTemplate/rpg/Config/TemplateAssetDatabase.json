@@ -1,0 +1,69 @@
+{
+    "assets": [
+        {
+            "guid": "71a29796-b8d0-4a98-a3ff-1bafefdbf8cc",
+            "path": "project://Input/SampleInput.alasset",
+            "type": "Ailu::InputActionAsset"
+        },
+        {
+            "guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+            "path": "project://Scenes/Main.almap",
+            "type": "Ailu::SceneManagement::Scene"
+        },
+        {
+            "guid": "cd669ee3-aacd-4934-bd35-bb2439f3d2c1",
+            "path": "project://Scripts/Controller.alasset",
+            "type": "Ailu::ScriptAsset"
+        },
+        {
+            "guid": "08e2a60b-1b90-47a2-b262-abc73148bbdf",
+            "path": "project://Sprites/floor.alasset",
+            "type": "Ailu::Render::Sprite"
+        },
+        {
+            "guid": "e87d25a6-2c4e-4c6e-b580-fb75b8da5a49",
+            "path": "project://Sprites/npc.alasset",
+            "type": "Ailu::Render::Sprite"
+        },
+        {
+            "guid": "609458ae-c456-44ce-a72d-30657f935b37",
+            "path": "project://Sprites/player.alasset",
+            "type": "Ailu::Render::Sprite"
+        },
+        {
+            "guid": "39487f5c-f570-4ec4-bf79-3e0f02d5fab8",
+            "path": "project://Sprites/token.alasset",
+            "type": "Ailu::Render::Sprite"
+        },
+        {
+            "guid": "254fd675-f28d-483f-96e0-495b9e2e8411",
+            "path": "project://Textures/Rpg/floor.alasset",
+            "type": "Ailu::Render::Texture2D"
+        },
+        {
+            "guid": "08a1ee50-61e4-4966-b48e-4f15dcf94217",
+            "path": "project://Textures/Rpg/npc.alasset",
+            "type": "Ailu::Render::Texture2D"
+        },
+        {
+            "guid": "5a40954e-ac5c-4f70-aae3-c7e79c905f8e",
+            "path": "project://Textures/Rpg/player.alasset",
+            "type": "Ailu::Render::Texture2D"
+        },
+        {
+            "guid": "9b52b2c6-9130-4bc4-b10e-354c2717844d",
+            "path": "project://Textures/Rpg/token.alasset",
+            "type": "Ailu::Render::Texture2D"
+        },
+        {
+            "guid": "8be85938-d2f6-5f81-a81d-0c27f935797f",
+            "path": "project://UI/Dialogue.alasset",
+            "type": "Ailu::WidgetAsset"
+        },
+        {
+            "guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
+            "path": "project://UI/SampleHUD.alasset",
+            "type": "Ailu::WidgetAsset"
+        }
+    ]
+}

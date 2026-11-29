@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "e8e9c97a-b380-426a-9c1e-be0b2a737520",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "Background",
+        "_dependencies": [{
+                "_guid": "01bfd299-3f9d-4481-9fc4-a8bdef95d42e",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "01bfd299-3f9d-4481-9fc4-a8bdef95d42e",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

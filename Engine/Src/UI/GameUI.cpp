@@ -309,6 +309,10 @@ namespace Ailu::UI
 
         SceneManagement::Scene *scene =
             ownership == EGameUIOwnership::kScene ? SceneManagement::SceneMgr::Get().ActiveScene() : nullptr;
+        if (const Instance *hud = Find(_auto_hud); scene != nullptr && hud != nullptr && hud->_scene == scene && hud->_asset == asset)
+            LOG_WARNING("GameUIService: scene '{}' creates another instance of declared HUD '{}' (asset {}, existing handle {}:{}). "
+                        "Use ui.get_scene_hud()/GetSceneHudHandle() to update the scene HUD; CreateWidget intentionally permits multiple instances.",
+                        scene->Name(), asset->Name(), asset_guid.ToString(), _auto_hud._index, _auto_hud._generation);
         manager->RegisterWidget(widget);
         const GameUIHandle handle = AddInstance(std::move(widget), asset, asset_guid, scene, ownership, layer);
         if (Instance *instance = Find(handle))
@@ -1745,6 +1749,13 @@ namespace Ailu::UI
         --_instance_count;
         _free_slots.push_back(index);
         RebuildSortedIndices();
+    }
+
+    GameUIHandle GameUIService::GetSceneHudHandle()
+    {
+        if (!_is_shutting_down)
+            UpdateSceneOwnership();
+        return _auto_hud;
     }
 
     void GameUIService::UpdateSceneOwnership()

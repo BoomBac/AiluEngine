@@ -1,0 +1,430 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "58129787-2034-5cdf-949a-072c459f1026",
+    "_asset_type": "Ailu::WidgetAsset",
+    "_asset_name": "SampleHUD",
+    "_dependencies": []
+  },
+  "_design_size": [
+    1280.0,
+    720.0
+  ],
+  "_root": {
+    "_has_value": true,
+    "_type_name": "Ailu::UI::Canvas",
+    "_visibility": "kVisible",
+    "_is_hit_test_visible": false,
+    "_guid": "df6a304d-674f-5f1b-bf5e-88f6fc39b8bf",
+    "_property_visual_override_flags": 0,
+    "_slot_obj": {
+      "_has_value": true,
+      "_type_name": "Ailu::UI::CanvasSlot",
+      "_anchor": [
+        0.0,
+        0.0
+      ],
+      "_position": [
+        0.0,
+        0.0
+      ],
+      "_size_to_content": false,
+      "_alignment_h": "kLeft",
+      "_alignment_v": "kTop",
+      "_use_anchor_layout": false,
+      "_margin": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "_size": [
+        1280.0,
+        720.0
+      ],
+      "_name": "RootCanvasSlot",
+      "_id": 0,
+      "_hash": 0
+    },
+    "_padding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "_transition": [
+      0.0,
+      0.0
+    ],
+    "_rotation": 0.0,
+    "_scale": [
+      1.0,
+      1.0
+    ],
+    "_opacity": 1.0,
+    "_name": "SampleHUDRoot",
+    "_id": 0,
+    "_hash": 0,
+    "_children": [
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "ab340db5-b9fa-51b8-81c8-3280cb13566d",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            20.0,
+            20.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1240.0,
+            190.0
+          ],
+          "_name": "HudBackgroundSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "HudBackground",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_bg_color": [
+          0.035,
+          0.045,
+          0.065,
+          0.98
+        ],
+        "_border_color": [
+          0.15,
+          0.22,
+          0.28,
+          1.0
+        ],
+        "_thickness": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "a41fb772-1ae0-59d7-b92b-5cd1446e52e8",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            44.0,
+            32.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1100.0,
+            44.0
+          ],
+          "_name": "TitleSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "Title",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Retained UI Showcase",
+        "_font_size": 34.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "8b44bc48-a88c-5546-9fe6-0fb47873e08e",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            44.0,
+            85.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1100.0,
+            44.0
+          ],
+          "_name": "StatusTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "StatusText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "M opens menu / Tab moves focus / Enter applies / Esc closes",
+        "_font_size": 26.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::ProgressBar",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "81fc9316-3764-51cb-876f-1459776d3b7c",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            44.0,
+            145.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            600.0,
+            30.0
+          ],
+          "_name": "ValueBarSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "ValueBar",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_value": 0.25,
+        "_direction": "kLeftToRight",
+        "_background": {
+          "_type": "kColor",
+          "_tint": [
+            0.08,
+            0.1,
+            0.14,
+            1.0
+          ]
+        },
+        "_fill": {
+          "_type": "kColor",
+          "_tint": [
+            0.12,
+            0.65,
+            0.48,
+            1.0
+          ]
+        },
+        "_corner_radius": [
+          3.0,
+          3.0,
+          3.0,
+          3.0
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Image",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "10d860dc-5db3-5a05-b1ae-aedd85fe61ee",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            1090.0,
+            40.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            100.0,
+            100.0
+          ],
+          "_name": "ThumbnailSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "Thumbnail",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_texture_guid": "012efc02-825c-42e9-b512-35c19e7eb1db",
+        "_tint_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ]
+  },
+  "_name": "SampleHUD",
+  "_id": 0,
+  "_hash": 0
+}

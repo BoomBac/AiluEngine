@@ -1,0 +1,24 @@
+{
+    "assets": [
+        {
+            "guid": "c5bd84de-474f-4ecb-824e-005233c1c515",
+            "path": "project://Input/SampleInput.alasset",
+            "type": "Ailu::InputActionAsset"
+        },
+        {
+            "guid": "1b5fd8d8-7b00-5c63-88fc-1e7a6bb63ce3",
+            "path": "project://Scenes/Main.almap",
+            "type": "Ailu::SceneManagement::Scene"
+        },
+        {
+            "guid": "33c65bb7-c652-4129-9ea7-34c1e5075658",
+            "path": "project://Scripts/Controller.alasset",
+            "type": "Ailu::ScriptAsset"
+        },
+        {
+            "guid": "30e80341-2cfc-5105-b4a4-e95bbdf8adf9",
+            "path": "project://UI/SampleHUD.alasset",
+            "type": "Ailu::WidgetAsset"
+        }
+    ]
+}

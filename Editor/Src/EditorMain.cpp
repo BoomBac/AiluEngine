@@ -426,6 +426,7 @@ int WINAPI WinMain(
     WString launcher_capture_directory;
     WString launcher_recent_file_path;
     WString launcher_config_dir;
+    WString editor_user_dir;
     WString launcher_handoff_smoke_spec;
     WString scene_path;
     f32 fixed_delta_seconds = 0.0f;
@@ -455,6 +456,13 @@ int WINAPI WinMain(
                     throw std::invalid_argument("launcher-recent-file requires launcher-shell and a file path");
                 launcher_recent_file_path = std::filesystem::absolute(context._arguments[argument_index])
                                                 .lexically_normal().wstring();
+                continue;
+            }
+            if (argument == L"--editor-user-dir")
+            {
+                if (++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
+                    throw std::invalid_argument("editor-user-dir requires a directory");
+                editor_user_dir = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal().wstring();
                 continue;
             }
             if (argument == L"--launcher-config-dir")
@@ -622,7 +630,7 @@ int WINAPI WinMain(
             {
                 if (++argument_index == context._arguments.size() || context._arguments[argument_index].empty())
                     throw std::invalid_argument("Missing plugin path");
-                startup_plugin_path = context._arguments[argument_index];
+                startup_plugin_path = std::filesystem::absolute(context._arguments[argument_index]).lexically_normal().wstring();
                 continue;
             }
             if (argument == L"--timeout-seconds")
@@ -768,6 +776,23 @@ int WINAPI WinMain(
             if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
                 throw std::invalid_argument("Smoke DLL path does not exist");
         }
+        if (!editor_user_dir.empty() && !launcher_config_dir.empty() && editor_user_dir != launcher_config_dir)
+            throw std::invalid_argument("Conflicting editor-user-dir and launcher-config-dir");
+        const auto checkout_relative = std::filesystem::current_path().lexically_relative(std::filesystem::path(Application::GetAiluRoot()).lexically_normal());
+        const bool inside_checkout = !checkout_relative.empty() && *checkout_relative.begin() != L"..";
+        if (!editor_user_dir.empty() || inside_checkout)
+        {
+            const auto state_dir = !editor_user_dir.empty() ? std::filesystem::path(editor_user_dir)
+                : !launcher_config_dir.empty() ? std::filesystem::path(launcher_config_dir) : Editor::RecentProjectStore::DefaultPath().parent_path() / L"Editor";
+            std::filesystem::create_directories(state_dir);
+            std::filesystem::current_path(state_dir);
+        }
+        if (!editor_user_dir.empty())
+        {
+            launcher_config_dir = editor_user_dir;
+            if (launcher_recent_file_path.empty())
+                launcher_recent_file_path = (std::filesystem::path(editor_user_dir) / L"Launcher.json").wstring();
+        }
     }
     catch (const std::exception &error)
     {
@@ -807,7 +832,7 @@ int WINAPI WinMain(
     Editor::EditorApp app;
     if (startup_dock_layout) app.SetStartupDockLayoutPath(startup_dock_layout->wstring());
     else if (physics_validation) app.SetStartupDockLayoutPath((*physics_validation / "dock_layout.json").wstring());
-    else if (e2e_capture) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
+    else if (e2e_capture && editor_user_dir.empty()) app.SetStartupDockLayoutPath(Application::GetWorkingPath() + L"dock_layout.json");
     if (automation_grant_specified)
         app.SetAutomationHostPolicy(automation_grant);
     if (!startup_plugin_path.empty())

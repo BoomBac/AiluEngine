@@ -106,6 +106,38 @@ Publish
 
 ## ResourceMgr
 
+### Transient runtime resources
+
+`RegisterRuntimeResource("runtime://<name>", shared_object, optional_guid)` is the owning-thread entry for generated objects.
+It returns `RuntimeResourceResult` with success, GUID and a diagnostic code/message. It installs the GUID/ID and reverse-object
+lookups, transient pool entry and AssetRegistry publication together. ID, GUID and already-registered-object conflicts fail
+without replacement; publication failure removes the candidate lookup/pool/registry entries so the same identity can retry.
+These records are separate from `_asset_db`, documents, pending saves, DDC and project mounts. They are never serialized.
+The runtime URI is an identity, not a filesystem mount or a durable asset reference; do not save its GUID in authoring documents.
+
+`Get`/`GetRef`/`Load` by GUID, and lookup/load by exact runtime ID, resolve the object. `GetAssetGuid` and `GetAssetPath` expose
+its identity; `GetAsset` returns null because there is no asset document row. Typed GUID lookup rejects incompatible types.
+`ReleaseRuntimeResource(guid)` removes registration and immediately invalidates old handles. Reusing the ID/GUID publishes
+a new handle generation; old handles remain invalid. External shared references and already-created audio voices retain
+their own lifetime. Stop voices before deleting their source files; release registration does not implicitly stop playback.
+Runtime shutdown releases all remaining transient objects and clears the registry. Mutation follows ResourceMgr's owning
+thread contract; an active Application rejects worker-thread registration/release. Transient GUID, exact ID and object-ID
+indices share a mutex; owning `GetRef`/`Load` results copy a shared reference under that lock and can safely overlap release.
+Persistent URI loads do not scan or enter the transient pool. Transient changes do not mutate the existing persistent pool.
+The legacy `ResourceBegin`/`ResourceEnd` and `TotalNum` enumeration still describes that persistent/legacy pool; transient
+objects are accessed by their explicit identity and are not inserted into browser-style resource iterators.
+As with existing asset identities, reference-returning `GetAssetGuid`/`GetAssetPath`/`GuidToAssetPath` and raw `Get` results
+belong to the owning thread and must not be retained across registration changes/release. Publication callbacks run outside
+the asset/runtime locks. No global owner is added.
+
+For a generated AudioClip, set `_runtime_path` to an existing WAV/audio source and register the clip through this entry,
+then pass the returned GUID to `Audio::Play` with `_is_3d=true` and a position. The source file belongs to the caller; the
+registration itself performs no filesystem writes. The existing `RegisterAsset` + `RegisterResource` pair remains supported
+for established clients. Metadata-only audio registration now returns an invalid voice with the clip GUID/path and the
+missing registration step in the log, rather than trying to parse a runtime identity as an asset document.
+
+Native consumption and lifetime examples are documented in [native-sdk.md](native-sdk.md).
+
 `ResourceMgr` 当前承担较多职责，包括：
 
 - asset mount/domain/path；
@@ -269,6 +301,17 @@ ResourceMgr 支持 sub-asset register/unregister。
 任何 sub-asset identity 改动都需要检查 owner asset GUID 和 reload 后 identity 稳定性。
 
 ## Authoring-created assets
+
+### Built-in project templates
+
+The Editor New Project page reads `Engine/Res/ProjTemplate/templates.json` through `LoadProjectTemplates` and passes the selected ID to
+`CreateProjectFromTemplate`. Game templates contain persisted typed documents and source sidecars, rather than pending authoring recipes.
+`Config/TemplateAssetDatabase.json` is their source-controlled registration seed. Creation validates its JSON envelope and copies it into the
+new descriptor's library directory as `AssetDatabase.json` before committing the staged project. This initializes GUID lookup without importing
+another project's cache; ordinary project database ownership and save behavior are unchanged. The six retained HUD samples persist the scene
+widget GUID and reuse the scene-owned instance. Player resource deployment excludes the Editor's `ProjTemplate` directory.
+Creation preserves and validates a template's existing project settings seed through the current settings loader; only an absent seed receives
+defaults. Descriptor renaming retains the newly saved descriptor when its Windows file identity matches the source template descriptor.
 
 普通 Editor GUI/自动化资产创建统一使用 `ResourceMgr::CreateAndSaveAsset`，项目路径/可写/设备名/别名与冲突检查、候选保存、索引提交和发布由资产层组织。
 `RegisterAssetDocument` 原地登记既有文档并保留 header GUID，路径/类型/GUID 冲突在发布前拒绝；不会通过冲突自动生成另一份身份。

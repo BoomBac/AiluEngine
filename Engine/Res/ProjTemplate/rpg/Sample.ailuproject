@@ -1,0 +1,14 @@
+{
+    "_file_version": 1,
+    "_engine_version": "0.1.0",
+    "_project_name": "RPG",
+    "_project_guid": "350f5b23-eda7-4478-b9e5-e41b301cd3f5",
+    "_company_name": "BoomBac",
+    "_startup_scene": "project://Scenes/Main.almap",
+    "_asset_directory": "Assets",
+    "_config_directory": "Config",
+    "_library_directory": "Library",
+    "_intermediate_directory": "Intermediate",
+    "_saved_directory": "Saved",
+    "_build_directory": "Build"
+}

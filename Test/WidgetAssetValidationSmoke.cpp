@@ -176,6 +176,24 @@ int main(int argc, char **argv)
         auto bad_children = document();
         bad_children["_root"]["_children"].SetObject();
         expect_failure(bad_children, "WIDGET_CHILDREN_INVALID");
+        auto leaf_children = document();
+        auto &leaf = leaf_children["_root"]["_children"][0]["_children"][0]["_children"][0];
+        leaf["_children"].PushBack(rapidjson::Value().CopyFrom(leaf_children["_root"], leaf_children.GetAllocator()), leaf_children.GetAllocator());
+        expect_failure(leaf_children, "WIDGET_LEAF_CHILDREN_INVALID");
+        Check(diagnostics.front()._element_path == "_root._children[0]._children[0]._children[0]._children",
+              "nonempty leaf reports its exact children field");
+        auto border_children = document();
+        auto &border_array = border_children["_root"]["_children"][0]["_children"];
+        border_array.PushBack(rapidjson::Value().CopyFrom(border_array[0], border_children.GetAllocator()), border_children.GetAllocator());
+        expect_failure(border_children, "WIDGET_CHILD_COUNT_INVALID");
+        Check(diagnostics.front()._element_path == "_root._children[0]._children[1]", "extra Border content reports the second child");
+        auto missing_leaf_children = document();
+        missing_leaf_children["_root"]["_children"][0]["_children"][0]["_children"][0].RemoveMember("_children");
+        diagnostics.clear();
+        Check(ValidateWidgetDocumentJson(JsonText(missing_leaf_children), L"project://Widgets/LegacyLeaf.alasset", diagnostics),
+              "legacy omitted leaf children accepted");
+        Write(path, JsonText(missing_leaf_children));
+        Check(handler.Load(load) != nullptr, "legacy omitted leaf children loads through handler");
         auto null_root = document();
         null_root["_root"]["_has_value"].SetBool(false);
         expect_failure(null_root, "WIDGET_ROOT_INVALID");

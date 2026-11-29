@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "22f7c08a-5994-48aa-9bc7-cf318cbfba35",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "Hazard",
+        "_dependencies": [{
+                "_guid": "b3224274-4a13-476b-91fc-593fde5fe958",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "b3224274-4a13-476b-91fc-593fde5fe958",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

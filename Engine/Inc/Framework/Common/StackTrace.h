@@ -6,7 +6,7 @@
 
 namespace Ailu
 {
-    class StackTrace
+    class AILU_API StackTrace
     {
     public:
         static String Capture(u16 max_frames = 62);

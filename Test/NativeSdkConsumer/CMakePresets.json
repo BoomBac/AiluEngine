@@ -1,0 +1,15 @@
+{
+  "version": 6,
+  "configurePresets": [{
+    "name": "debug",
+    "generator": "Visual Studio 18 2026",
+    "architecture": "x64",
+    "binaryDir": "$env{AILU_SDK_TEST_ROOT}/build",
+    "cacheVariables": {
+      "AILU_SDK_ROOT": "${sourceDir}/../..",
+      "AILU_SDK_ENGINE_DLL": "$env{AILU_SDK_TEST_ENGINE_DLL}",
+      "AILU_SDK_ENGINE_LIB": "$env{AILU_SDK_TEST_ENGINE_LIB}"
+    }
+  }],
+  "buildPresets": [{"name": "build-debug", "configurePreset": "debug", "configuration": "Debug"}]
+}

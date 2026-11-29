@@ -14,8 +14,10 @@ namespace Ailu
 		LayerStack();
 		~LayerStack();
 
+        // Takes ownership only on success. Allocate with AL_NEW(DerivedLayer); destruction uses AL_DELETE.
 		void PushLayer(Layer* layer);
 		void PushOverLayer(Layer* overlayer);
+        // Detaches without deleting; caller resumes ownership and must AL_DELETE the layer.
 		void PopLayer(Layer* layer);
 		void PopOverLayer(Layer* overlayer);
 

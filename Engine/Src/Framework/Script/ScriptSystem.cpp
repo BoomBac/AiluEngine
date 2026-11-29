@@ -402,12 +402,23 @@ namespace Ailu
         return true;
     }
 
+    void ScriptSystem::OwnWidget(UI::GameUIHandle widget)
+    {
+        if (_currently_invoking_instance != nullptr && widget.IsValid())
+            _currently_invoking_instance->_owned_widgets.push_back(widget);
+    }
+
     void ScriptSystem::ClearSubscriptions(ScriptInstance &instance)
     {
         const Vector<ScriptSubscriptionHandle> subscriptions = std::move(instance._subscriptions);
         instance._subscriptions.clear();
         for (const ScriptSubscriptionHandle subscription_id : subscriptions)
             Unsubscribe(subscription_id);
+        const auto widgets = std::move(instance._owned_widgets);
+        instance._owned_widgets.clear();
+        if (auto *service = UI::GameUIService::Get())
+            for (const auto widget : widgets)
+                service->DestroyWidget(widget);
     }
 
     void ScriptSystem::DispatchInputEvent(const InputActionEvent &event)
@@ -669,6 +680,7 @@ namespace Ailu
         _lua.set_function("Color", sol::overload([]() { return Math::Color{}; },
                                                    [](f32 r, f32 g, f32 b, f32 a) { return Math::Color{r, g, b, a}; }));
         sol::table gameplay = _lua.create_named_table("gameplay");
+        gameplay.set_function("has_event_sink", [this]() { return static_cast<bool>(_gameplay_event_sink); });
         gameplay.set_function("emit_event", [this](const String &type, sol::optional<String> payload)
         {
             EmitGameplayEvent(type, payload.value_or(String{}));

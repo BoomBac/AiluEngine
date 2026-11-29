@@ -27,6 +27,13 @@ namespace Ailu::Render
 {
     using SceneManagement::SceneMgr;
 
+    RenderPipeline &RenderPipeline::Get()
+    {
+        if (s_instance == nullptr)
+            throw std::logic_error("RenderPipeline::Get: no pipeline registered; construct and Register a RenderPipeline before scene play/update");
+        return *s_instance;
+    }
+
     RenderViewRequest MakeRenderViewRequest(const Scene &scene, const Camera &camera, const RenderRequest &settings)
     {
         RenderViewRequest request;
@@ -82,7 +89,11 @@ namespace Ailu::Render
     {
         Initialize();
     }
-    RenderPipeline::~RenderPipeline() = default;
+    RenderPipeline::~RenderPipeline()
+    {
+        if (s_instance == this)
+            s_instance = nullptr;
+    }
 
     void RenderPipeline::Initialize()
     {

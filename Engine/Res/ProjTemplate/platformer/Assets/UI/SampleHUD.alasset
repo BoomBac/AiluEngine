@@ -1,0 +1,141 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "5da9a47a-0bc7-526b-b7e7-4633ef3933e3",
+    "_asset_type": "Ailu::WidgetAsset",
+    "_asset_name": "SampleHUD",
+    "_dependencies": []
+  },
+  "_design_size": [
+    1280.0,
+    720.0
+  ],
+  "_root": {
+    "_has_value": true,
+    "_type_name": "Ailu::UI::Canvas",
+    "_visibility": "kVisible",
+    "_is_hit_test_visible": false,
+    "_guid": "8713c454-cd30-5f09-b83a-4a797271b102",
+    "_property_visual_override_flags": 0,
+    "_slot_obj": {
+      "_has_value": true,
+      "_type_name": "Ailu::UI::CanvasSlot",
+      "_anchor": [
+        0.0,
+        0.0
+      ],
+      "_position": [
+        0.0,
+        0.0
+      ],
+      "_size_to_content": false,
+      "_alignment_h": "kLeft",
+      "_alignment_v": "kTop",
+      "_use_anchor_layout": false,
+      "_margin": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "_size": [
+        1280.0,
+        720.0
+      ],
+      "_name": "RootCanvasSlot",
+      "_id": 0,
+      "_hash": 0
+    },
+    "_padding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "_transition": [
+      0.0,
+      0.0
+    ],
+    "_rotation": 0.0,
+    "_scale": [
+      1.0,
+      1.0
+    ],
+    "_opacity": 1.0,
+    "_name": "RootCanvas",
+    "_id": 0,
+    "_hash": 0,
+    "_children": [
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "5359914e-da8c-5d1f-abcc-6c7ae635e1f1",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            24.0,
+            24.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1100.0,
+            54.0
+          ],
+          "_name": "StatusTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "StatusText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Ready",
+        "_font_size": 28.0,
+        "_color": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      }
+    ]
+  },
+  "_name": "SampleHUD",
+  "_id": 0,
+  "_hash": 0
+}

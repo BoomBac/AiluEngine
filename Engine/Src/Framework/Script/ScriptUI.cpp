@@ -277,12 +277,18 @@ namespace Ailu
             LOG_ERROR("ui.create_widget: GameUIService is unavailable");
             return {};
         }
+        // Resolve any scene declaration first, including calls made during the first on_create.
+        service->GetSceneHudHandle();
         const UI::GameUIHandle handle = service->CreateWidget(asset_path, UI::EGameUIOwnership::kScene, UI::EGameUILayer::kScreen);
         if (!handle.IsValid())
         {
             LOG_ERROR("ui.create_widget: failed to instantiate '{}'", asset_path);
             return {};
         }
+#if AILU_ENABLE_LUA_SCRIPTING
+        if (auto *scripts = ScriptSystem::TryGet())
+            scripts->OwnWidget(handle);
+#endif
         return ScriptUIHud{handle, service->GetWidgetCancelView(handle)};
     }
 

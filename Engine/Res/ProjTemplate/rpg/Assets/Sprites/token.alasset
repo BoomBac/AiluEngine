@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "39487f5c-f570-4ec4-bf79-3e0f02d5fab8",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "token",
+        "_dependencies": [{
+                "_guid": "9b52b2c6-9130-4bc4-b10e-354c2717844d",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "9b52b2c6-9130-4bc4-b10e-354c2717844d",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

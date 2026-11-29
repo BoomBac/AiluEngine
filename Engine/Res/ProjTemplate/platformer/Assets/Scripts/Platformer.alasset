@@ -1,0 +1,10 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "3df709fa-17c2-4dcb-b91e-8a2682a4a8c6",
+        "_asset_type": "Ailu::ScriptAsset",
+        "_asset_name": "Platformer",
+        "_dependencies": []
+    },
+    "_file": "Platformer.lua"
+}

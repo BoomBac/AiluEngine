@@ -1,0 +1,429 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "1b5fd8d8-7b00-5c63-88fc-1e7a6bb63ce3",
+        "_asset_type": "Ailu::SceneManagement::Scene",
+        "_asset_name": "Main",
+        "_dependencies": []
+    },
+    "_scene_format_version": 4,
+    "_entities": [
+        {
+            "_entity_guid": "19dedd6e-3b34-5c0e-b055-75ccbf949fef",
+            "_tag_component": {
+                "_name": "Player",
+                "_tag": "Untagged",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    0.75,
+                    -4.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 1,
+                "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+                "_enabled": true
+            },
+            "_rigidbody_component": {
+                "_physics_schema_version": 1,
+                "_mass": 1.0,
+                "_motion": "kDynamic",
+                "_gravity_scale": 0.0,
+                "_allow_sleeping": true,
+                "_continuous": false
+            },
+            "_collider_component": {
+                "_physics_schema_version": 1,
+                "_type": "kCapsule",
+                "_is_trigger": false,
+                "_center": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "_param": [
+                    0.30000001192092896,
+                    0.8999999761581421,
+                    1.0
+                ],
+                "_friction": 0.699999988079071,
+                "_restitution": 0.0,
+                "_layer": 0,
+                "_mask": 4294967295
+            }
+        },
+        {
+            "_entity_guid": "4815c7cc-2fae-4879-873a-79561d012c4d",
+            "_tag_component": {
+                "_name": "GameController",
+                "_tag": "recipe:s5_first_person:controller",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "_script_component": {
+                "_script_asset": "33c65bb7-c652-4129-9ea7-34c1e5075658",
+                "_properties": []
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 4,
+                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+                "_enabled": true
+            }
+        },
+        {
+            "_entity_guid": "6dea42a2-47b3-4746-afd2-de30cd110fbf",
+            "_tag_component": {
+                "_name": "Sun",
+                "_tag": "recipe:s5_first_person:sun",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "_rotation": [
+                    0.3826834261417389,
+                    0.0,
+                    0.0,
+                    0.9238795042037964
+                ],
+                "_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "_light_component": {
+                "_type": "kDirectional",
+                "_light": {
+                    "_light_color": [
+                        1.0,
+                        0.949999988079071,
+                        0.8500000238418579,
+                        8000.0
+                    ],
+                    "_use_color_temperature": false,
+                    "_color_temperature_kelvin": 6500.0,
+                    "_light_param": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.26499998569488525
+                    ],
+                    "_is_two_side": false,
+                    "_intensity": 8000.0,
+                    "_intensity_unit": "kLux",
+                    "_range": 10.0,
+                    "_source_radius": 0.05000000074505806,
+                    "_angular_radius": 0.26499998569488525,
+                    "_spot_inner_angle": 30.0,
+                    "_spot_outer_angle": 45.0,
+                    "_area_width": 1.0,
+                    "_area_height": 1.0,
+                    "_area_disc_radius": 0.5,
+                    "_area_shape": "kRectangle"
+                },
+                "_light_schema_version": 1,
+                "_shadow": {
+                    "_is_cast_shadow": true,
+                    "_constant_bias": 0.0,
+                    "_slope_bias": 0.0
+                }
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 5,
+                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+                "_enabled": true
+            }
+        },
+        {
+            "_entity_guid": "833d071a-fbd5-531b-bfb0-d77171a760f1",
+            "_tag_component": {
+                "_name": "Floor",
+                "_tag": "Untagged",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    -0.10000000149011612,
+                    1.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    10.0,
+                    0.20000000298023224,
+                    14.0
+                ]
+            },
+            "_static_mesh_component": {
+                "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+                "_material_guids": [
+                    "e3891c79-694a-4968-bb84-49c409a611ce"
+                ]
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 0,
+                "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+                "_enabled": true
+            },
+            "_collider_component": {
+                "_physics_schema_version": 1,
+                "_type": "kBox",
+                "_is_trigger": false,
+                "_center": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "_param": [
+                    0.5,
+                    0.5,
+                    0.5
+                ],
+                "_friction": 0.699999988079071,
+                "_restitution": 0.0,
+                "_layer": 0,
+                "_mask": 4294967295
+            }
+        },
+        {
+            "_entity_guid": "8f9f3cf0-f55d-5242-a086-5283e1dfb529",
+            "_tag_component": {
+                "_name": "Indicator",
+                "_tag": "Untagged",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    -2.0,
+                    1.0,
+                    -0.699999988079071
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    0.5,
+                    0.5,
+                    0.5
+                ]
+            },
+            "_static_mesh_component": {
+                "_mesh_guid": "2ff30e48-6661-479b-a90c-863e606734f6",
+                "_material_guids": [
+                    "e3891c79-694a-4968-bb84-49c409a611ce"
+                ]
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 3,
+                "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+                "_enabled": true
+            }
+        },
+        {
+            "_entity_guid": "9a6a9c8f-7db4-56bb-abfd-7f6dcce531ef",
+            "_tag_component": {
+                "_name": "Interaction Wall",
+                "_tag": "Untagged",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    1.5,
+                    0.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    6.0,
+                    3.0,
+                    0.5
+                ]
+            },
+            "_static_mesh_component": {
+                "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+                "_material_guids": [
+                    "e3891c79-694a-4968-bb84-49c409a611ce"
+                ]
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 2,
+                "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+                "_enabled": true
+            },
+            "_collider_component": {
+                "_physics_schema_version": 1,
+                "_type": "kBox",
+                "_is_trigger": false,
+                "_center": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "_param": [
+                    0.5,
+                    0.5,
+                    0.5
+                ],
+                "_friction": 0.699999988079071,
+                "_restitution": 0.0,
+                "_layer": 1,
+                "_mask": 4294967295
+            }
+        },
+        {
+            "_entity_guid": "d3b2848e-11e2-4de3-ab4e-5fdd75c3c8ab",
+            "_tag_component": {
+                "_name": "First Person Camera",
+                "_tag": "MainCamera",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    1.399999976158142,
+                    -4.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 6,
+                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+                "_enabled": true
+            },
+            "_camera_component": {
+                "_type": "kPerspective",
+                "_aspect": 1.7777777910232544,
+                "_far_clip": 80.0,
+                "_near_clip": 0.05000000074505806,
+                "_fov_h": 75.0,
+                "_physical_camera_settings": {
+                    "_sensor_width_mm": 36.0,
+                    "_sensor_height_mm": 24.0,
+                    "_focal_length_mm": 50.0,
+                    "_aperture_f_number": 4.0,
+                    "_shutter_seconds": 0.01666666753590107,
+                    "_iso": 100.0,
+                    "_focus_distance_m": 10.0,
+                    "_exposure_compensation_ev": 0.0,
+                    "_lens_projection_mode": 0,
+                    "_exposure_mode": 0
+                },
+                "_size": 10.0,
+                "_local_forward": [
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_local_up": [
+                    0.0,
+                    1.0,
+                    0.0
+                ],
+                "_projection_offset": [
+                    0.0,
+                    0.0
+                ],
+                "_reverse_projection_x": false,
+                "_lock_aspect": false,
+                "_render_scale": 1.0,
+                "_upsampling_filter": 0,
+                "_auto_texture_mip_bias": true
+            }
+        }
+    ],
+    "_game_ui_asset_guid": "30e80341-2cfc-5105-b4a4-e95bbdf8adf9",
+    "_prefab_instances": []
+}

@@ -31,6 +31,7 @@ namespace Ailu
     {
         class Button;
         class InputBlock;
+        class Dropdown;
         class Text;
         class VerticalBox;
     }
@@ -188,6 +189,7 @@ namespace Ailu
             static EditorApp *GetEditor() { return static_cast<EditorApp *>(&Application::Get()); }
             //return  AiluEngine/Editor/EditorConfig.json
             static const WString &GetEditorConfigPath() { return s_editor_config_path; }
+            static Path GetUserStateDirectory() { return Path(s_editor_config_path).parent_path(); }
             //return  AiluEngine/Editor/
             static const WString &GetEditorRootPath() { return s_editor_root_path; }
 
@@ -288,6 +290,7 @@ namespace Ailu
 
         private:
             inline static WString s_editor_config_path;
+            inline static WString s_editor_config_seed;
             inline static WString s_editor_root_path;
             EditorLayer *_p_editor_layer = nullptr;
             InputLayer *_p_input_layer = nullptr;
@@ -374,6 +377,9 @@ namespace Ailu
             UI::Text *_launcher_status = nullptr;
             UI::VerticalBox *_launcher_browser_page = nullptr;
             UI::VerticalBox *_launcher_create_page = nullptr;
+            UI::Dropdown *_launcher_template_picker = nullptr;
+            Vector<ProjectTemplateInfo> _launcher_templates;
+            String _launcher_template_id = "empty";
             UI::InputBlock *_launcher_project_name_input = nullptr;
             UI::InputBlock *_launcher_project_parent_input = nullptr;
             UI::Text *_launcher_project_path_preview = nullptr;

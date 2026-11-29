@@ -10,9 +10,9 @@ int wmain(int argc, wchar_t **argv)
 {
     using namespace Ailu;
     namespace fs = std::filesystem;
-    if (argc != 4)
+    if (argc != 4 && argc != 5)
     {
-        std::cerr << "usage: PlayerDeliveryFixture <template-root> <artifact-parent> <project-name>\n";
+        std::cerr << "usage: PlayerDeliveryFixture <template-root> <artifact-parent> <project-name> [template-id]\n";
         return 2;
     }
     std::error_code error;
@@ -25,7 +25,8 @@ int wmain(int argc, wchar_t **argv)
     LogMgr::Init();
     Allocator::Init();
     std::cout << std::unitbuf;
-    const auto result = CreateProjectFromTemplate(fs::path(argv[1]), "empty", parent.wstring(), PathUtils::ToUtf8(fs::path(argv[3])));
+    const String template_id = argc == 5 ? PathUtils::ToUtf8(fs::path(argv[4])) : "empty";
+    const auto result = CreateProjectFromTemplate(fs::path(argv[1]), template_id, parent.wstring(), PathUtils::ToUtf8(fs::path(argv[3])));
     if (result._succeeded)
         std::cout << "Created through CreateProjectFromTemplate: " << PathUtils::ToUtf8(fs::path(result._project_file)) << '\n';
     else

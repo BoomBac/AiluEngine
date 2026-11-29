@@ -1429,7 +1429,9 @@ namespace Ailu
             _main_widget = MakeRef<UI::Widget>();
             _main_widget->SetParent(&Application::Get().GetWindow());
 
-            auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
+            auto p = EditorApp::GetUserStateDirectory() / L"main_widget.json";
+            if (!fs::is_regular_file(p))
+                p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
             JsonArchive ar;
             ar.Load(p);
             ar >> *_main_widget;
@@ -1530,7 +1532,7 @@ namespace Ailu
             {
                 JsonArchive ar;
                 ar << *_main_widget;
-                auto p = ResourceMgr::GetResSysPath(EAssetDomain::kEditor,"UI/main_widget.json");
+                auto p = EditorApp::GetUserStateDirectory() / L"main_widget.json";
                 LOG_INFO("Save widget to {}", PathUtils::ToUtf8(p));
                 ar.Save(p);
             }

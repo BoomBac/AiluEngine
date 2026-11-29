@@ -126,6 +126,7 @@ namespace Ailu
     public:
         virtual ~IAppender() = default;
         virtual void Print(const LogMessage &log_msg) = 0;
+        virtual void Flush() {}
     };
 
     AILU_API String ANSIColorful(const LogMessage &log_msg);
@@ -141,6 +142,7 @@ namespace Ailu
         FileAppender();
         ~FileAppender() override;
         void Print(const LogMessage &log_msg) override;
+        void Flush() override;
     private:
         static std::mutex s_output_mutex;
         std::ofstream _output;
@@ -159,6 +161,8 @@ namespace Ailu
         static void Init();
         static void Shutdown();
         static LogMgr& Get();
+        // Synchronous tail persistence for a native host's exception boundary. Safe before initialization/after shutdown.
+        static void Flush();
         LogMgr();
         LogMgr(std::string name, ELogLevel output_level = kLogLevel, TraceLevle output_mark = kTraceLevel);
         int Initialize();

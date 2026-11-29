@@ -1,0 +1,350 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8fe800d3-874e-520c-bc98-f24a938a9b39",
+    "_asset_type": "Ailu::WidgetAsset",
+    "_asset_name": "SampleHUD",
+    "_dependencies": []
+  },
+  "_design_size": [
+    1280.0,
+    720.0
+  ],
+  "_root": {
+    "_has_value": true,
+    "_type_name": "Ailu::UI::Canvas",
+    "_visibility": "kVisible",
+    "_is_hit_test_visible": false,
+    "_guid": "bdacbf2f-ff58-52d4-b897-5ada18b98439",
+    "_property_visual_override_flags": 0,
+    "_slot_obj": {
+      "_has_value": true,
+      "_type_name": "Ailu::UI::CanvasSlot",
+      "_anchor": [
+        0.0,
+        0.0
+      ],
+      "_position": [
+        0.0,
+        0.0
+      ],
+      "_size_to_content": false,
+      "_alignment_h": "kLeft",
+      "_alignment_v": "kTop",
+      "_use_anchor_layout": false,
+      "_margin": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "_size": [
+        1280.0,
+        720.0
+      ],
+      "_name": "RootCanvasSlot",
+      "_id": 0,
+      "_hash": 0
+    },
+    "_padding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "_transition": [
+      0.0,
+      0.0
+    ],
+    "_rotation": 0.0,
+    "_scale": [
+      1.0,
+      1.0
+    ],
+    "_opacity": 1.0,
+    "_name": "SampleHUDRoot",
+    "_id": 0,
+    "_hash": 0,
+    "_children": [
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "d2461ed1-74f4-5619-a393-4fcf3e13ca25",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            20.0,
+            20.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1240.0,
+            180.0
+          ],
+          "_name": "RpgHudBackgroundSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "RpgHudBackground",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_bg_color": [
+          0.035,
+          0.045,
+          0.065,
+          0.98
+        ],
+        "_border_color": [
+          0.15,
+          0.22,
+          0.28,
+          1.0
+        ],
+        "_thickness": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "a41fb772-1ae0-59d7-b92b-5cd1446e52e8",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            44.0,
+            30.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1100.0,
+            44.0
+          ],
+          "_name": "TitleSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "Title",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "The Keeper and the Sun Token",
+        "_font_size": 32.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "8b44bc48-a88c-5546-9fe6-0fb47873e08e",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            44.0,
+            82.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1100.0,
+            44.0
+          ],
+          "_name": "StatusTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "StatusText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "WASD move / E talk / I inventory / Enter choose / Esc decline",
+        "_font_size": 24.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "73408360-0512-5faa-a8d7-cab15bed46d3",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            44.0,
+            132.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1100.0,
+            44.0
+          ],
+          "_name": "InventoryTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "InventoryText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Inventory closed",
+        "_font_size": 24.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      }
+    ]
+  },
+  "_name": "SampleHUD",
+  "_id": 0,
+  "_hash": 0
+}

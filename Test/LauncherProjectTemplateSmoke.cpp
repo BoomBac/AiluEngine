@@ -142,8 +142,61 @@ int main(int argc, char **argv)
     String load_error;
     Require(LoadProjectTemplates(template_root, templates, load_error), "load template manifest");
     std::cout << "manifest loaded\n";
-    Require(templates.size() == 1u && templates.front()._id == "empty" && templates.front()._is_available,
+    Require(!templates.empty() && templates.front()._id == "empty" && templates.front()._is_available,
             "empty template is available");
+
+    for (const String project_name : {String("empty"), String("EMPTY")})
+    {
+        const auto parent = artifact_root / (project_name == "empty" ? L"descriptor-match-lower" : L"descriptor-match-upper");
+        fs::create_directories(parent);
+        const auto matching_name = CreateProjectFromTemplate(template_root, "empty", parent.wstring(), project_name);
+        Require(matching_name._succeeded && fs::is_regular_file(matching_name._project_file),
+                "project name equal to the source descriptor, including Windows case aliases, retains the new descriptor");
+    }
+    {
+        const auto settings_template_root = artifact_root / L"settings-template-root";
+        fs::copy(template_root, settings_template_root, fs::copy_options::recursive);
+        const auto seed_path = settings_template_root / L"empty" / L"Config" / L"ProjectSettings.json";
+        const String seed = "{\"_tags\":[\"Untagged\",\"MainCamera\",\"TemplateSeed\"]}\n";
+        std::ofstream(seed_path, std::ios::binary | std::ios::trunc) << seed;
+        const auto created = CreateProjectFromTemplate(settings_template_root, "empty", artifact_root.wstring(), "Settings Seed");
+        Require(created._succeeded, "project with persisted settings seed is created");
+        Require(HashFileFnv64(seed_path) == HashFileFnv64(artifact_root / L"Settings Seed" / L"Config" / L"ProjectSettings.json"),
+                "template project settings bytes are preserved");
+        Project project;
+        Require(project.Load(created._project_file) && project.Settings().HasTag("TemplateSeed"), "preserved project settings are effective after normal load");
+        std::ofstream(seed_path, std::ios::binary | std::ios::trunc) << "{invalid settings";
+        const auto invalid = CreateProjectFromTemplate(settings_template_root, "empty", artifact_root.wstring(), "Invalid Settings Seed");
+        Require(!invalid._succeeded && invalid._error_code == "creation_failed" && !fs::exists(artifact_root / L"Invalid Settings Seed"),
+                "invalid settings seed rejects creation and is not silently overwritten with defaults");
+        std::ofstream(seed_path, std::ios::binary | std::ios::trunc) << "{\"_tags\":false}";
+        const auto wrong_type = CreateProjectFromTemplate(settings_template_root, "empty", artifact_root.wstring(), "Wrong Settings Type");
+        Require(!wrong_type._succeeded && wrong_type._error_code == "creation_failed" && !fs::exists(artifact_root / L"Wrong Settings Type"),
+                "wrong settings array type is rejected before project publication");
+    }
+
+    for (const auto &entry : templates)
+    {
+        Require(entry._is_available, "every installed template is available");
+        if (entry._id == "empty")
+            continue;
+        const String project_name = "Sample-" + entry._id;
+        const auto created = CreateProjectFromTemplate(template_root, entry._id, artifact_root.wstring(), project_name);
+        Require(created._succeeded, "create complete game project through the template API");
+        Require(Editor::PreflightProject(created._project_file)._is_valid, "sample project passes launcher preflight");
+        const auto project_root = fs::path(created._project_file).parent_path();
+        const auto seed = entry._content_directory / L"Config" / L"TemplateAssetDatabase.json";
+        Require(fs::is_regular_file(seed), "game template contains its persistent asset registry seed");
+        Require(HashFileFnv64(seed) == HashFileFnv64(project_root / L"Library" / L"AssetDatabase.json"),
+                "creation installs the complete asset registry without an authoring step");
+        for (const auto &file : fs::recursive_directory_iterator(entry._content_directory / L"Assets"))
+        {
+            if (file.is_regular_file())
+                Require(HashFileFnv64(file.path()) == HashFileFnv64(project_root / L"Assets" / file.path().lexically_relative(entry._content_directory / L"Assets")),
+                        "every authored asset and source sidecar is copied unchanged");
+        }
+        std::cout << "sample creation PASS: " << entry._id << '\n';
+    }
 
     const auto first = CreateProjectFromTemplate(template_root, "empty", artifact_root.wstring(), "空白 Project");
     std::cout << "first creation returned\n";
@@ -246,7 +299,7 @@ int main(int argc, char **argv)
         Vector<ProjectTemplateInfo> missing_scene_templates;
         String missing_scene_error;
         Require(LoadProjectTemplates(missing_scene_root, missing_scene_templates, missing_scene_error) &&
-                missing_scene_templates.size() == 1u && !missing_scene_templates.front()._is_available &&
+                missing_scene_templates.size() == templates.size() && !missing_scene_templates.front()._is_available &&
                 !missing_scene_templates.front()._unavailable_reason.empty(),
                 "template with missing startup scene marked unavailable");
         const auto missing_scene_create = CreateProjectFromTemplate(

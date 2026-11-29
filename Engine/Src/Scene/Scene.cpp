@@ -17,6 +17,7 @@
 #include "Render/Material.h"
 //#include "pch.h"
 #include <regex>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1374,6 +1375,8 @@ namespace Ailu::SceneManagement
     static SceneMgr* s_scene_mgr;
     SceneMgr& SceneMgr::Get()
     {
+        if (s_scene_mgr == nullptr)
+            throw std::logic_error("SceneMgr::Get: scene services are unavailable; a base Application host must call EngineRuntime::InitializeProjectServices first");
         return *s_scene_mgr;
     }
     void SceneMgr::Init()

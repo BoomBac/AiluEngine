@@ -344,13 +344,24 @@ namespace Ailu
             Enum::InitTypeInfo();
 
             const WString ailu_root = Application::GetAiluRoot();
-            const WString runtime_config_root = init_ctx._launcher_config_dir.empty()
-                ? Application::GetWorkingPath()
-                : PathUtils::NormalizeDirectoryPath(init_ctx._launcher_config_dir);
-            const WString project_engine_config_path = ailu_root + L"Editor/EngineConfig.json";
-            Application::SetEngineConfigPath(runtime_config_root + L"EngineConfig.json", project_engine_config_path);
+            const bool default_profile = init_ctx._launcher_config_dir.empty();
+            const fs::path state_dir = default_profile ? RecentProjectStore::DefaultPath().parent_path() / L"Editor" : fs::path(init_ctx._launcher_config_dir);
+            std::error_code state_error;
+            fs::create_directories(state_dir, state_error);
+            if (state_error)
+            {
+                LOG_ERROR("Cannot create Editor state directory {}: {}", state_dir.string(), state_error.message());
+                return -1;
+            }
+            const auto seed = [&](const wchar_t *name)
+            {
+                const fs::path legacy = fs::path(Application::GetWorkingPath()) / name;
+                return default_profile && fs::is_regular_file(legacy) ? legacy.wstring() : (fs::path(ailu_root) / L"Editor" / name).wstring();
+            };
+            Application::SetEngineConfigPath((state_dir / L"EngineConfig.json").wstring(), seed(L"EngineConfig.json"));
             s_editor_root_path = ailu_root + L"Editor/";
-            s_editor_config_path = runtime_config_root + L"EditorConfig.json";
+            s_editor_config_path = (state_dir / L"EditorConfig.json").wstring();
+            s_editor_config_seed = seed(L"EditorConfig.json");
             ApplicationDesc desc;
             desc._window_width = init_ctx._ui_only ? 1040u : 1600u;
             desc._window_height = init_ctx._ui_only ? 680u : 900u;
@@ -373,7 +384,8 @@ namespace Ailu
             if (init_ctx._ui_only)
             {
                 _previous_app_cache_path = Application::GetAppCachePath();
-                Application::SetAppCachePath(Application::GetUserHomePath() + L"AppData/Local/AiluEngine/Cache/Launcher/");
+                Application::SetAppCachePath(default_profile ? Application::GetUserHomePath() + L"AppData/Local/AiluEngine/Cache/Launcher/"
+                    : PathUtils::NormalizeDirectoryPath((state_dir / L"Cache/Launcher").wstring()));
             }
             auto ret = Application::Initialize(desc,init_ctx);
             if (ret != 0)
@@ -521,8 +533,23 @@ namespace Ailu
                 _launcher_create_page = create_page;
                 create_page->SetVisibility(UI::EVisibility::kCollapsed);
                 SetLinearSlot(create_page, UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-                auto *template_label = create_page->AddChild<UI::Text>("Template: Empty");
+                auto *template_label = create_page->AddChild<UI::Text>("Template");
                 SetLinearSlot(template_label, UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+                auto *template_picker = create_page->AddChild<UI::Dropdown>();
+                template_picker->Name("Launcher.Template");
+                _launcher_template_picker = template_picker;
+                SetLinearSlot(template_picker, UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed, {640.0f, 32.0f});
+                template_picker->_on_selected_changed += [this](i32 index)
+                {
+                    if (index < 0 || static_cast<size_t>(index) >= _launcher_templates.size())
+                        return;
+                    const auto &selected = _launcher_templates[static_cast<size_t>(index)];
+                    _launcher_template_id = selected._id;
+                    if (_launcher_create_status != nullptr)
+                        _launcher_create_status->SetText(selected._is_available ? selected._description : selected._unavailable_reason);
+                    if (_launcher_create_action != nullptr)
+                        _launcher_create_action->SetInteractiveEnabled(selected._is_available && !_launcher_create_in_progress);
+                };
                 auto *name_label = create_page->AddChild<UI::Text>("Project name");
                 SetLinearSlot(name_label, UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
                 auto *name_input = create_page->AddChild<UI::InputBlock>(String{});
@@ -551,7 +578,7 @@ namespace Ailu
                 auto *cancel_action = create_action_row->AddChild<UI::Button>("Back");
                 _launcher_create_back_action = cancel_action;
                 SetLinearSlot(cancel_action, UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed, {120.0f, 32.0f});
-                auto *create_status = create_page->AddChild<UI::Text>("Create a project from the Empty template.");
+                auto *create_status = create_page->AddChild<UI::Text>("Choose a template for the new project.");
                 SetLinearSlot(create_status, UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
                 _launcher_create_status = create_status;
                 const auto recent_path = init_ctx._launcher_recent_file_path.empty()
@@ -1289,6 +1316,8 @@ namespace Ailu
             _launcher_status = nullptr;
             _launcher_browser_page = nullptr;
             _launcher_create_page = nullptr;
+            _launcher_template_picker = nullptr;
+            _launcher_templates.clear();
             _launcher_project_name_input = nullptr;
             _launcher_project_parent_input = nullptr;
             _launcher_project_path_preview = nullptr;
@@ -2174,21 +2203,26 @@ namespace Ailu
             }
             if (show && _launcher_create_status != nullptr)
             {
-                Vector<ProjectTemplateInfo> templates;
                 String error;
-                const Path template_root = ResourceMgr::EngineResRootPath() / L"ProjTemplate";
-                if (!LoadProjectTemplates(template_root, templates, error))
-                    _launcher_create_status->SetText(error);
-                else
+                if (!LoadProjectTemplates(_launcher_template_root, _launcher_templates, error))
                 {
-                    const auto empty = std::find_if(templates.begin(), templates.end(), [](const ProjectTemplateInfo &item)
+                    _launcher_create_status->SetText(error);
+                    _launcher_create_action->SetInteractiveEnabled(false);
+                }
+                else if (_launcher_template_picker != nullptr)
+                {
+                    Vector<String> names;
+                    i32 selected_index = 0;
+                    for (size_t index = 0; index < _launcher_templates.size(); ++index)
                     {
-                        return item._id == "empty";
-                    });
-                    _launcher_create_status->SetText(empty == templates.end()
-                        ? "The Empty template is not installed."
-                        : (empty->_is_available ? "Create a project from the Empty template."
-                                                : empty->_unavailable_reason));
+                        const auto &entry = _launcher_templates[index];
+                        names.push_back(entry._name + (entry._is_available ? "" : " (unavailable)"));
+                        if (entry._id == _launcher_template_id)
+                            selected_index = static_cast<i32>(index);
+                    }
+                    _launcher_template_picker->SetItems(names);
+                    _launcher_template_picker->SetSelectedIndex(-1, false);
+                    _launcher_template_picker->SetSelectedIndex(selected_index);
                 }
             }
         }
@@ -2271,6 +2305,7 @@ namespace Ailu
             const String project_name = _launcher_project_name_input->GetContent();
             const WString parent_directory = ToWChar(_launcher_project_parent_input->GetContent());
             const Path template_root = _launcher_template_root;
+            const String template_id = _launcher_template_id;
             _launcher_create_cancel_requested = false;
             _launcher_create_result_ready = false;
             _launcher_create_result_processed = false;
@@ -2278,6 +2313,8 @@ namespace Ailu
             _launcher_create_request_count++;
             _launcher_create_in_progress = true;
             _launcher_create_status->SetText("Creating project...");
+            if (_launcher_template_picker != nullptr)
+                _launcher_template_picker->SetInteractiveEnabled(false);
             _launcher_project_name_input->SetInteractiveEnabled(false);
             _launcher_project_parent_input->SetInteractiveEnabled(false);
             if (_launcher_project_parent_browse != nullptr)
@@ -2287,12 +2324,12 @@ namespace Ailu
                 _launcher_create_back_action->SetText("Cancel");
             try
             {
-                _launcher_create_thread = std::thread([this, template_root, parent_directory, project_name]
+                _launcher_create_thread = std::thread([this, template_root, template_id, parent_directory, project_name]
                 {
                     ProjectCreationResult result;
                     try
                     {
-                        result = CreateProjectFromTemplate(template_root, "empty", parent_directory, project_name,
+                        result = CreateProjectFromTemplate(template_root, template_id, parent_directory, project_name,
                                                            &_launcher_create_cancel_requested);
                     }
                     catch (const std::exception &error)
@@ -2316,6 +2353,8 @@ namespace Ailu
             {
                 _launcher_create_in_progress = false;
                 _launcher_create_status->SetText(std::format("Unable to start project creation: {}", error.what()));
+                if (_launcher_template_picker != nullptr)
+                    _launcher_template_picker->SetInteractiveEnabled(true);
                 _launcher_project_name_input->SetInteractiveEnabled(true);
                 _launcher_project_parent_input->SetInteractiveEnabled(true);
                 if (_launcher_project_parent_browse != nullptr)
@@ -2355,6 +2394,8 @@ namespace Ailu
             _launcher_create_result_processed = true;
             _launcher_create_in_progress = false;
             _launcher_create_last_succeeded = result.has_value() && result->_succeeded;
+            if (_launcher_template_picker != nullptr)
+                _launcher_template_picker->SetInteractiveEnabled(true);
             _launcher_project_name_input->SetInteractiveEnabled(true);
             _launcher_project_parent_input->SetInteractiveEnabled(true);
             if (_launcher_project_parent_browse != nullptr)
@@ -2482,19 +2523,6 @@ namespace Ailu
             {
                 Application::SetAppCachePath(_previous_app_cache_path);
                 _previous_app_cache_path.clear();
-            }
-            if (CanPersistWorkspace())
-            {
-                fs::path p(s_editor_root_path);
-                std::error_code dir_error;
-                List<WString> deleted_wpix_files;
-                for (const auto &it : fs::directory_iterator(p, dir_error))
-                {
-                    if (su::EndWith(it.path().string(), ".wpix"))
-                        deleted_wpix_files.emplace_back(it.path().wstring());
-                }
-                for (auto &dp : deleted_wpix_files)
-                    FileManager::DeleteDirectory(dp);
             }
             ShutdownLogService();
             LogMgr::Shutdown();
@@ -2682,8 +2710,7 @@ namespace Ailu
         {
             const String launcher_theme_preset = _editor_config._theme_preset;
             JsonArchive ar;
-            const WString project_config_path = Application::GetAiluRoot() + L"Editor/EditorConfig.json";
-            const WString &load_path = fs::exists(s_editor_config_path) ? s_editor_config_path : project_config_path;
+            const WString &load_path = fs::exists(s_editor_config_path) ? s_editor_config_path : s_editor_config_seed;
             ar.Load(load_path);
             const Type *type = EditorConfig::StaticType();
             for (auto &it: type->GetProperties())

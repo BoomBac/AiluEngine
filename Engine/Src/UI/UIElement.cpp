@@ -657,7 +657,11 @@ namespace Ailu
                 _property_visual_override_flags |= visual_override_flag;
                 InvalidateStyle(name == "_font_size" ? EStyleInvalidation::kLayoutAndPaint : EStyleInvalidation::kPaintOnly);
             }
-            if (name == "_slot_obj")
+            if (name == "_style_override")
+            {
+                InvalidateStyle();
+            }
+            else if (name == "_slot_obj")
             {
                 InvalidateLayout();
             }
@@ -721,7 +725,7 @@ namespace Ailu
                 _slot_obj->SetOwner(this);
             else
                 EnsureSlotObject();
-            if (auto sar = dynamic_cast<FStructedArchive *>(&ar); sar != nullptr)
+            if (auto sar = dynamic_cast<FStructedArchive *>(&ar); sar != nullptr && sar->HasField("_children"))
             {
                 sar->BeginObject("_children");
                 FStructedArchive::EStructedDataType type;

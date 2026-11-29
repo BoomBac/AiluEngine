@@ -1,0 +1,129 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+        "_asset_type": "Ailu::SceneManagement::Scene",
+        "_asset_name": "Main",
+        "_dependencies": []
+    },
+    "_scene_format_version": 4,
+    "_entities": [
+        {
+            "_entity_guid": "b160d42d-21bf-426e-ad85-1952a53fed42",
+            "_tag_component": {
+                "_name": "GameController",
+                "_tag": "recipe:s5_ui_showcase:controller",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "_script_component": {
+                "_script_asset": "714e2d8b-5f6b-4ef0-bc5d-9e9ec2e4b695",
+                "_properties": []
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 0,
+                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+                "_enabled": true
+            }
+        },
+        {
+            "_entity_guid": "c7b46a02-9c30-4026-b01a-1c3a7cd4b0b7",
+            "_tag_component": {
+                "_name": "Sample Camera",
+                "_tag": "MainCamera",
+                "_layer_mask": 1,
+                "_source_scene_guid": "",
+                "_source_object_guid": "",
+                "_prefab_entity": ""
+            },
+            "_disabled_components": [],
+            "_transform_component": {
+                "_position": [
+                    0.0,
+                    0.0,
+                    -10.0
+                ],
+                "_rotation": [
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_scale": [
+                    1.0,
+                    1.0,
+                    1.0
+                ]
+            },
+            "_hierarchy_component": {
+                "_parent_guid": "",
+                "_sibling_index": 1,
+                "_inv_matrix_attach": "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0",
+                "_enabled": true
+            },
+            "_camera_component": {
+                "_type": "kOrthographic",
+                "_aspect": 1.7777777910232544,
+                "_far_clip": 100.0,
+                "_near_clip": 0.10000000149011612,
+                "_fov_h": 60.0,
+                "_physical_camera_settings": {
+                    "_sensor_width_mm": 36.0,
+                    "_sensor_height_mm": 24.0,
+                    "_focal_length_mm": 50.0,
+                    "_aperture_f_number": 4.0,
+                    "_shutter_seconds": 0.01666666753590107,
+                    "_iso": 100.0,
+                    "_focus_distance_m": 10.0,
+                    "_exposure_compensation_ev": 0.0,
+                    "_lens_projection_mode": 0,
+                    "_exposure_mode": 0
+                },
+                "_size": 12.0,
+                "_local_forward": [
+                    0.0,
+                    0.0,
+                    1.0
+                ],
+                "_local_up": [
+                    0.0,
+                    1.0,
+                    0.0
+                ],
+                "_projection_offset": [
+                    0.0,
+                    0.0
+                ],
+                "_reverse_projection_x": false,
+                "_lock_aspect": false,
+                "_render_scale": 1.0,
+                "_upsampling_filter": 0,
+                "_auto_texture_mip_bias": true
+            }
+        }
+    ],
+    "_game_ui_asset_guid": "58129787-2034-5cdf-949a-072c459f1026",
+    "_prefab_instances": []
+}

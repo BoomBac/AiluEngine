@@ -16,6 +16,7 @@
 #include "Framework/Script/ScriptTime.h"
 #include "Input/InputSystem.h"
 #include "Scene/Component.h"
+#include "UI/GameUI.h"
 
 #include <filesystem>
 #include <optional>
@@ -129,6 +130,8 @@ namespace Ailu
         const sol::state &GetState() const { return _lua; }
         bool Unsubscribe(ScriptSubscriptionHandle subscription_id);
         [[nodiscard]] size_t ActiveSubscriptionCount() const { return _subscriptions.size(); }
+        // Widgets created during a component callback are released with that script instance, including hot reload.
+        void OwnWidget(UI::GameUIHandle widget);
         ScriptSubscriptionHandle BindPhysics3DContact(SceneManagement::Scene &scene, ECS::Entity entity, sol::protected_function callback);
         ScriptCollider2D::EventViews GetColliderEventViews(SceneManagement::Scene *scene, ECS::Entity entity);
         ScriptAnimator::AnimationEventRouter::EventView GetAnimatorEventView(SceneManagement::Scene *scene,
@@ -162,6 +165,7 @@ namespace Ailu
             sol::protected_function _on_create, _on_enable, _on_disable, _on_fixed_update, _on_update, _on_late_update, _on_destroy,
                                     _on_reload;
             Vector<ScriptSubscriptionHandle> _subscriptions;
+            Vector<UI::GameUIHandle> _owned_widgets;
         };
         struct ScriptColliderEventSource
         {

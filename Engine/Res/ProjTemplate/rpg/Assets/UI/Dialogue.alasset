@@ -1,0 +1,446 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "8be85938-d2f6-5f81-a81d-0c27f935797f",
+    "_asset_type": "Ailu::WidgetAsset",
+    "_asset_name": "Dialogue",
+    "_dependencies": []
+  },
+  "_design_size": [
+    1280.0,
+    720.0
+  ],
+  "_root": {
+    "_has_value": true,
+    "_type_name": "Ailu::UI::Canvas",
+    "_visibility": "kVisible",
+    "_is_hit_test_visible": false,
+    "_guid": "a9cf3397-25ba-57c4-8799-5cf0a9aba59e",
+    "_property_visual_override_flags": 0,
+    "_slot_obj": {
+      "_has_value": true,
+      "_type_name": "Ailu::UI::CanvasSlot",
+      "_anchor": [
+        0.0,
+        0.0
+      ],
+      "_position": [
+        0.0,
+        0.0
+      ],
+      "_size_to_content": false,
+      "_alignment_h": "kLeft",
+      "_alignment_v": "kTop",
+      "_use_anchor_layout": false,
+      "_margin": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "_size": [
+        1280.0,
+        720.0
+      ],
+      "_name": "RootCanvasSlot",
+      "_id": 0,
+      "_hash": 0
+    },
+    "_padding": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "_transition": [
+      0.0,
+      0.0
+    ],
+    "_rotation": 0.0,
+    "_scale": [
+      1.0,
+      1.0
+    ],
+    "_opacity": 1.0,
+    "_name": "DialogueRoot",
+    "_id": 0,
+    "_hash": 0,
+    "_children": [
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "4c144c72-bfb4-5e84-9f02-54334669afba",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            140.0,
+            420.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            1000.0,
+            270.0
+          ],
+          "_name": "DialogueBackgroundSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "DialogueBackground",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_bg_color": [
+          0.035,
+          0.045,
+          0.065,
+          0.98
+        ],
+        "_border_color": [
+          0.15,
+          0.22,
+          0.28,
+          1.0
+        ],
+        "_thickness": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "966a9f9a-ed19-5aca-b81d-00acfded9b7d",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            180.0,
+            438.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            920.0,
+            65.0
+          ],
+          "_name": "DialogueTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "DialogueText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "Keeper: Take the sun token, then bring it back.",
+        "_font_size": 26.0,
+        "_color": [
+          0.95,
+          0.96,
+          0.98,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter"
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Button",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": true,
+        "_guid": "dd24bff6-d6e7-5f57-9fd5-c8e662bf2200",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            180.0,
+            530.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            360.0,
+            56.0
+          ],
+          "_name": "AcceptButtonSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "AcceptButton",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [
+          {
+            "_has_value": true,
+            "_type_name": "Ailu::UI::Text",
+            "_visibility": "kVisible",
+            "_is_hit_test_visible": false,
+            "_guid": "74beab35-e13f-5ccd-ac1a-e497d3e8ff72",
+            "_property_visual_override_flags": 0,
+            "_slot_obj": {
+              "_has_value": true,
+              "_type_name": "Ailu::UI::LinearSlot",
+              "_margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "_size": [
+                360.0,
+                56.0
+              ],
+              "_size_policy_h": "kFill",
+              "_size_policy_v": "kFill",
+              "_name": "AcceptButtonLabelSlot",
+              "_id": 0,
+              "_hash": 0
+            },
+            "_padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "_transition": [
+              0.0,
+              0.0
+            ],
+            "_rotation": 0.0,
+            "_scale": [
+              1.0,
+              1.0
+            ],
+            "_opacity": 1.0,
+            "_name": "AcceptButtonLabel",
+            "_id": 0,
+            "_hash": 0,
+            "_children": [],
+            "_text": "Take token",
+            "_font_size": 24.0,
+            "_color": [
+              0.95,
+              0.96,
+              0.98,
+              1.0
+            ],
+            "_horizontal_align": "kLeft",
+            "_vertical_align": "kCenter"
+          }
+        ]
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Button",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": true,
+        "_guid": "b3fccc39-6390-560a-9314-817bebe42fe2",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0.0,
+            0.0
+          ],
+          "_position": [
+            580.0,
+            530.0
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "_size": [
+            360.0,
+            56.0
+          ],
+          "_name": "DeclineButtonSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "_transition": [
+          0.0,
+          0.0
+        ],
+        "_rotation": 0.0,
+        "_scale": [
+          1.0,
+          1.0
+        ],
+        "_opacity": 1.0,
+        "_name": "DeclineButton",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [
+          {
+            "_has_value": true,
+            "_type_name": "Ailu::UI::Text",
+            "_visibility": "kVisible",
+            "_is_hit_test_visible": false,
+            "_guid": "47b66c20-0d28-5a98-9b40-0ba315a5d716",
+            "_property_visual_override_flags": 0,
+            "_slot_obj": {
+              "_has_value": true,
+              "_type_name": "Ailu::UI::LinearSlot",
+              "_margin": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "_size": [
+                360.0,
+                56.0
+              ],
+              "_size_policy_h": "kFill",
+              "_size_policy_v": "kFill",
+              "_name": "DeclineButtonLabelSlot",
+              "_id": 0,
+              "_hash": 0
+            },
+            "_padding": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "_transition": [
+              0.0,
+              0.0
+            ],
+            "_rotation": 0.0,
+            "_scale": [
+              1.0,
+              1.0
+            ],
+            "_opacity": 1.0,
+            "_name": "DeclineButtonLabel",
+            "_id": 0,
+            "_hash": 0,
+            "_children": [],
+            "_text": "Not now",
+            "_font_size": 24.0,
+            "_color": [
+              0.95,
+              0.96,
+              0.98,
+              1.0
+            ],
+            "_horizontal_align": "kLeft",
+            "_vertical_align": "kCenter"
+          }
+        ]
+      }
+    ]
+  },
+  "_name": "Dialogue",
+  "_id": 0,
+  "_hash": 0
+}

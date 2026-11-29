@@ -93,6 +93,69 @@ namespace Ailu
             return archive.Save(path.wstring());
         }
 
+        bool EnsureTemplateProjectSettings(const std::filesystem::path &path)
+        {
+            std::error_code error;
+            if (!std::filesystem::exists(path, error))
+                return !error && SaveDefaultProjectSettings(path);
+            rapidjson::Document document;
+            if (error || !ReadJson(path, document))
+                return false;
+            for (const char *field : {"_layers", "_tags", "_physics_2d_collision_masks"})
+            {
+                if (!document.HasMember(field))
+                    continue;
+                if (!document[field].IsArray())
+                    return false;
+                for (const auto &value : document[field].GetArray())
+                    if (StringView(field) == "_physics_2d_collision_masks" ? !value.IsUint() : !value.IsString())
+                        return false;
+            }
+            JsonArchive archive;
+            archive.Load(path.wstring());
+            if (!archive.IsLoaded())
+                return false;
+            try
+            {
+                ProjectSettings settings;
+                for (const auto &property : ProjectSettings::StaticType()->GetProperties())
+                    property.Deserialize(&settings, archive);
+                settings.EnsureValid();
+            }
+            catch (...)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        bool InstallTemplateAssetDatabase(const std::filesystem::path &root, const ProjectDescriptor &descriptor, String &out_error)
+        {
+            const auto config_directory = std::filesystem::path(descriptor._config_directory);
+            const auto library_directory = std::filesystem::path(descriptor._library_directory);
+            if (!IsSafeRelativePath(config_directory) || !IsSafeRelativePath(library_directory))
+            {
+                out_error = "Template config or library directory is invalid.";
+                return false;
+            }
+            const auto seed = root / config_directory / L"TemplateAssetDatabase.json";
+            std::error_code error;
+            if (!std::filesystem::exists(seed, error))
+                return !error;
+            rapidjson::Document database;
+            if (!ReadJson(seed, database) || !database.HasMember("assets") || !database["assets"].IsArray())
+            {
+                out_error = "Template asset database seed is invalid.";
+                return false;
+            }
+            std::filesystem::create_directories(root / library_directory, error);
+            if (!error)
+                std::filesystem::copy_file(seed, root / library_directory / L"AssetDatabase.json", std::filesystem::copy_options::none, error);
+            if (error)
+                out_error = "Unable to install template asset database: " + error.message();
+            return !error;
+        }
+
         bool IsValidProjectName(const String &name, String &out_message)
         {
             if (name.empty())
@@ -337,6 +400,8 @@ namespace Ailu
         if (succeeded)
             succeeded = ReadProjectDescriptor(staged_descriptor, descriptor);
         if (succeeded)
+            succeeded = InstallTemplateAssetDatabase(staging_root, descriptor, copy_error);
+        if (succeeded)
         {
             descriptor._project_name = project_name;
             descriptor._project_guid = Guid::Generate();
@@ -345,7 +410,8 @@ namespace Ailu
             descriptor._created_engine_version = descriptor._engine_version;
             const auto final_descriptor = staging_root / std::filesystem::path(ToWChar(project_name + ".ailuproject"));
             succeeded = SaveProjectDescriptor(final_descriptor, descriptor);
-            std::filesystem::remove(staged_descriptor, error);
+            if (succeeded && !std::filesystem::equivalent(staged_descriptor, final_descriptor, error) && !error)
+                std::filesystem::remove(staged_descriptor, error);
             error.clear();
             if (succeeded)
             {
@@ -354,8 +420,9 @@ namespace Ailu
                     succeeded = false;
                 else
                 {
-                    std::filesystem::create_directories(staging_root / L"Config", error);
-                    succeeded = !error && SaveDefaultProjectSettings(staging_root / L"Config" / L"ProjectSettings.json");
+                    const auto config_directory = staging_root / std::filesystem::path(descriptor._config_directory);
+                    std::filesystem::create_directories(config_directory, error);
+                    succeeded = !error && EnsureTemplateProjectSettings(config_directory / L"ProjectSettings.json");
                 }
             }
             if (succeeded)

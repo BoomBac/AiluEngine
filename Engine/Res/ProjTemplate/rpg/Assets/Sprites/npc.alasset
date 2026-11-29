@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "e87d25a6-2c4e-4c6e-b580-fb75b8da5a49",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "npc",
+        "_dependencies": [{
+                "_guid": "08a1ee50-61e4-4966-b48e-4f15dcf94217",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "08a1ee50-61e4-4966-b48e-4f15dcf94217",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

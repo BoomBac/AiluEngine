@@ -1,0 +1,88 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "5468144a-e760-450e-acfe-36605d66fbfd",
+        "_asset_type": "Ailu::InputActionAsset",
+        "_asset_name": "SampleInput",
+        "_dependencies": []
+    },
+    "_action_maps": [{
+            "_name": "M6Gameplay",
+            "_id": 0,
+            "_actions": [{
+                    "_name": "MoveX",
+                    "_id": 1,
+                    "_action_type": 1,
+                    "_value_type": 1,
+                    "_merge_strategy": 0,
+                    "_bindings": [],
+                    "_composite_type": "Axis1D",
+                    "_composite_params": [0.0, 0.0, 0.0, 0.0],
+                    "_composite_bindings": [{
+                            "_name": "",
+                            "_control_path": "<Keyboard>/d",
+                            "_groups": "",
+                            "_processors": [],
+                            "_interactions": [],
+                            "_is_composite": false,
+                            "_is_part_of_composite": false,
+                            "_composite_part_name": ""
+                        }, {
+                            "_name": "",
+                            "_control_path": "<Keyboard>/a",
+                            "_groups": "",
+                            "_processors": [],
+                            "_interactions": [],
+                            "_is_composite": false,
+                            "_is_part_of_composite": false,
+                            "_composite_part_name": ""
+                        }]
+                }, {
+                    "_name": "Jump",
+                    "_id": 2,
+                    "_action_type": 0,
+                    "_value_type": 0,
+                    "_merge_strategy": 0,
+                    "_bindings": [{
+                            "_name": "Binding",
+                            "_control_path": "<Keyboard>/space",
+                            "_groups": "",
+                            "_processors": [],
+                            "_interactions": [],
+                            "_is_composite": false,
+                            "_is_part_of_composite": false,
+                            "_composite_part_name": ""
+                        }],
+                    "_composite_type": "",
+                    "_composite_params": [0.0, 0.0, 0.0, 0.0],
+                    "_composite_bindings": []
+                }, {
+                    "_name": "Restart",
+                    "_id": 3,
+                    "_action_type": 0,
+                    "_value_type": 0,
+                    "_merge_strategy": 0,
+                    "_bindings": [{
+                            "_name": "Binding",
+                            "_control_path": "<Keyboard>/r",
+                            "_groups": "",
+                            "_processors": [],
+                            "_interactions": [],
+                            "_is_composite": false,
+                            "_is_part_of_composite": false,
+                            "_composite_part_name": ""
+                        }],
+                    "_composite_type": "",
+                    "_composite_params": [0.0, 0.0, 0.0, 0.0],
+                    "_composite_bindings": []
+                }]
+        }],
+    "_contexts": [{
+            "_name": "Gameplay",
+            "_priority": 0,
+            "_consume_input": false,
+            "_block_lower_contexts": false,
+            "_active": false,
+            "_action_map_names": ["M6Gameplay"]
+        }]
+}

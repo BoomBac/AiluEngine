@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "26e2a33a-ca4c-46b6-957f-8c9d5ecf710f",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "M6Projectile",
+        "_dependencies": [{
+                "_guid": "a21ce8c5-9872-448d-9101-a8664fda00ee",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "a21ce8c5-9872-448d-9101-a8664fda00ee",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [0.15000000596046448, 0.8999999761581421],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

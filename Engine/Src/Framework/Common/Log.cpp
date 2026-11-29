@@ -124,6 +124,16 @@ namespace Ailu
         return *g_LogMgr;
     }
 
+    void LogMgr::Flush()
+    {
+        if (g_LogMgr == nullptr || s_is_dispatching_log)
+            return;
+        std::lock_guard output_lock(g_LogMgr->_output_mutex);
+        std::lock_guard appender_lock(g_LogMgr->_appender_mutex);
+        for (auto *appender : g_LogMgr->_appenders)
+            appender->Flush();
+    }
+
     int LogMgr::Initialize()
     {
         int ret = 0;
@@ -251,6 +261,12 @@ namespace Ailu
         if (!_output.is_open()) { return; }
         _output << log_msg.ToDetailString() << '\n';
         if (log_msg._level >= ELogLevel::kError) { _output.flush(); }
+    }
+    void FileAppender::Flush()
+    {
+        std::lock_guard lock(s_output_mutex);
+        if (_output.is_open())
+            _output.flush();
     }
 #pragma endregion
 }// namespace Ailu

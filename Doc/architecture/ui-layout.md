@@ -11,6 +11,13 @@ Editor UI 的配色、密度、字体/图标、控件状态与代码生成约束
 reporting desired size, independently for each axis. The API does not provide an available-size constraint and does
 not define width-dependent text wrapping.
 
+Widget document validation rejects children on Text/Image/ProgressBar leaves and more than one content child on Border before deserialization
+invokes parent callbacks. Empty `_children: []` and omitted `_children` both represent a leaf. Documents must preserve the parent-owned slot type.
+
+Text/Border/Canvas/LinearBox local `GetStyleOverride()` data is reflected, including its explicit override mask, so WidgetAsset clones and handler
+save/reopen retain authored styling independently of the global theme. Live override setters require `InvalidateStyle()` on that element.
+Raw color fields alone do not establish a theme override; Inspector/reflected edits use the persisted property override flags.
+
 Layout invalidation propagates towards ancestors; an allocation change also invalidates descendants. Transform
 invalidation propagates downwards. Use `SetPadding` to change padding so the content rectangle and layout are
 invalidated; `SlotPadding` is read-only. Slot setters and reflected property changes invalidate their owning element.

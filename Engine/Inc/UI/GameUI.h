@@ -248,6 +248,8 @@ namespace Ailu
             // Releases every instance while UIManager is still alive. Safe to call twice.
             void ReleaseAll();
 
+            // Synchronizes the active scene first, so scripts can resolve the HUD during on_create.
+            GameUIHandle GetSceneHudHandle();
             GameUIHandle GetSceneHudHandle() const { return _auto_hud; }
             [[nodiscard]] bool HasWidgets() const { return _instance_count > 0u; }
             [[nodiscard]] u64 WidgetCount() const { return _instance_count; }

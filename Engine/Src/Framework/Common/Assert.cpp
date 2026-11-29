@@ -2,6 +2,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Common/Assert.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/StackTrace.h"
 namespace Ailu
 {
 	namespace pow2
@@ -13,12 +14,14 @@ namespace Ailu
 			// 因此这里同时把断言写进 FileAppender_log.txt，保证崩溃点在日志里可查。
 			void AppendToLogFile(const char* condition, const char* msg, const char* file, const int line)
 			{
+                LogMgr::Flush();
 				const String detail = std::format("ASSERT FAILED: file={} line={} cond={} msg={}",
 				                                  file != nullptr ? file : "<none>", line,
 				                                  condition != nullptr ? condition : "<none>",
 				                                  msg != nullptr ? msg : "<none>");
 				FileAppender file_appender;
 				file_appender.Print(LogMessage(ELogLevel::kError, detail, __FILE__, __LINE__, __FUNCTION__));
+                file_appender.Print(LogMessage(ELogLevel::kError, StackTrace::Capture(), __FILE__, __LINE__, __FUNCTION__));
 			}
 
 			Assert::FailBehavior DefaultHandler(const char* condition,
@@ -74,9 +77,9 @@ namespace Ailu
 			const char* msg, ...)
 		{
 			const char* message = NULL;
+            char messageBuffer[1024];
 			if (msg != NULL)
 			{
-				char messageBuffer[1024];
 				{
 					va_list args;
 					va_start(args, msg);

@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "3a9995b3-2694-4554-8665-8545e65dee5c",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "Ground",
+        "_dependencies": [{
+                "_guid": "f4da76e2-af42-4464-9b58-fce1aac1b568",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "f4da76e2-af42-4464-9b58-fce1aac1b568",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

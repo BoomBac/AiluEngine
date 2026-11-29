@@ -1,0 +1,14 @@
+{
+    "_file_version": 1,
+    "_engine_version": "0.1.0",
+    "_project_name": "Top Down Shooter",
+    "_project_guid": "06861d90-4893-42d3-a80d-8c7ce20e9b9e",
+    "_company_name": "BoomBac",
+    "_startup_scene": "project://Scenes/Main.almap",
+    "_asset_directory": "Assets",
+    "_config_directory": "Config",
+    "_library_directory": "Library",
+    "_intermediate_directory": "Intermediate",
+    "_saved_directory": "Saved",
+    "_build_directory": "Build"
+}

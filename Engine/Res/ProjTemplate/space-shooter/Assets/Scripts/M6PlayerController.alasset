@@ -1,0 +1,10 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "cb185ea9-925f-40c0-b885-b63e72eda73b",
+        "_asset_type": "Ailu::ScriptAsset",
+        "_asset_name": "M6PlayerController",
+        "_dependencies": []
+    },
+    "_file": "M6PlayerController.lua"
+}

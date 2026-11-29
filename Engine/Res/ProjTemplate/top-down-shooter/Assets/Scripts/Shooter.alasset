@@ -1,0 +1,10 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "6d46f67c-b610-4cab-9f20-811b0bcb927f",
+        "_asset_type": "Ailu::ScriptAsset",
+        "_asset_name": "Shooter",
+        "_dependencies": []
+    },
+    "_file": "Shooter.lua"
+}

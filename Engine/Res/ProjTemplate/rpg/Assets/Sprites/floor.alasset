@@ -1,0 +1,17 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "08e2a60b-1b90-47a2-b262-abc73148bbdf",
+        "_asset_type": "Ailu::Render::Sprite",
+        "_asset_name": "floor",
+        "_dependencies": [{
+                "_guid": "254fd675-f28d-483f-96e0-495b9e2e8411",
+                "_type": "kSoft"
+            }]
+    },
+    "_texture": "254fd675-f28d-483f-96e0-495b9e2e8411",
+    "_uv_rect": [0.0, 0.0, 1.0, 1.0],
+    "_pivot": [0.5, 0.5],
+    "_size": [1.0, 1.0],
+    "_border": [0.0, 0.0, 0.0, 0.0]
+}

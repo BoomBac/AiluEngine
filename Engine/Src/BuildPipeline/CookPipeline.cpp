@@ -10,6 +10,7 @@
 #include "Framework/Common/Path.h"
 #include "Framework/Parser/AssetParser.h"
 #include "Framework/Parser/GltfParser.h"
+#include "Framework/Parser/AssetParser.h"
 #include "Objects/JsonArchive.h"
 
 #include "pch.h"

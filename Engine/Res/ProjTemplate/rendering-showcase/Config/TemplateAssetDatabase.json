@@ -1,0 +1,44 @@
+{
+    "assets": [
+        {
+            "guid": "90fec5eb-727a-41d9-be3d-baa71fddb266",
+            "path": "project://Input/SampleInput.alasset",
+            "type": "Ailu::InputActionAsset"
+        },
+        {
+            "guid": "5b05fc9a-fe90-5573-99e7-16abdd3c21c0",
+            "path": "project://Materials/Blue.alasset",
+            "type": "Ailu::Render::Material"
+        },
+        {
+            "guid": "abf0bb5e-80b0-5e5a-b981-eda6c88ec04d",
+            "path": "project://Materials/ClayRed.alasset",
+            "type": "Ailu::Render::Material"
+        },
+        {
+            "guid": "a4f28419-6a1e-51d1-8ffa-a57b1e354c7d",
+            "path": "project://Materials/Gold.alasset",
+            "type": "Ailu::Render::Material"
+        },
+        {
+            "guid": "41ba49aa-420c-5bf2-adf4-a4dc25cb839a",
+            "path": "project://Materials/NeutralFloor.alasset",
+            "type": "Ailu::Render::Material"
+        },
+        {
+            "guid": "c2ed7f7f-75e1-5519-b54f-c8c4617b9cf2",
+            "path": "project://Scenes/Main.almap",
+            "type": "Ailu::SceneManagement::Scene"
+        },
+        {
+            "guid": "7c80aedd-9dbd-499a-9058-0e8b85c3691c",
+            "path": "project://Scripts/Controller.alasset",
+            "type": "Ailu::ScriptAsset"
+        },
+        {
+            "guid": "941f7c77-71f8-5e33-89aa-69c86e08a009",
+            "path": "project://UI/SampleHUD.alasset",
+            "type": "Ailu::WidgetAsset"
+        }
+    ]
+}

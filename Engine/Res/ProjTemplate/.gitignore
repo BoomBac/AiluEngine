@@ -1,0 +1,3 @@
+# Template source inputs are required even when a developer's global excludes hide Lua/databases.
+!**/*.lua
+!**/TemplateAssetDatabase.json

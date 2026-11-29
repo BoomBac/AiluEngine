@@ -1,0 +1,23 @@
+{
+    "version": 1,
+    "profiles": {
+        "windows_development": {
+            "platform": "windows_x64",
+            "configuration": "development",
+            "scenes": [
+                "project://Scenes/Main.almap"
+            ],
+            "additionalAssets": [
+                "project://Input/SampleInput.alasset",
+                "project://Scripts/Controller.alasset",
+                "project://UI/Menu.alasset",
+                "project://UI/SampleHUD.alasset",
+                "engine://Textures/terrain_color.alasset",
+                "engine://Textures/terrain_height.alasset"
+            ],
+            "dynamicReferencePolicy": "strict",
+            "shaderPolicy": "strict",
+            "packageFormat": "loose"
+        }
+    }
+}

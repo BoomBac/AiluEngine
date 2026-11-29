@@ -597,6 +597,46 @@ return Probe
         Require(script->GetGlobalBool("reg_probe_stale_valid") == false, "stale Lua UI handle reports invalid");
     }
 
+    void CheckScriptWidgetOwnership(UI::GameUIService &service, Render::Camera *camera, const fs::path &project_dir)
+    {
+        auto *script = ScriptSystem::TryGet();
+        auto scene = MakeRef<SceneManagement::Scene>("ScriptWidgetOwnership");
+        scene->SetGameUIAssetGuid(Guid(kHudAssetGuidText));
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene);
+        Render::Camera::sCurrent = camera;
+        Application::Get()._is_playing_mode = true;
+        const auto probe = RegisterProbeScript(project_dir, "WidgetOwnership.lua");
+        const String source = "local probe = {}\nfunction probe:on_create()\n"
+                              "  reg_owned_scene_hud = ui.get_scene_hud()\n"
+                              "  reg_owned_first = ui.create_widget('" + String(kHudAssetPath) + "')\n"
+                              "  reg_owned_second = ui.create_widget('" + String(kHudAssetPath) + "')\n"
+                              "end\nreturn probe\n";
+        WriteProbeScript(probe, source.c_str());
+        const auto entity = scene->AddObject("WidgetOwner");
+        auto &component = scene->GetRegister().AddComponent<ECS::ScriptComponent>(entity, probe._guid);
+        script->UpdateComponent(scene.get(), entity, component, 1.0f / 60.0f);
+        Require(service.WidgetCount() == 3u && script->RunString(
+                    "reg_owned_initial = reg_owned_scene_hud:is_valid() and reg_owned_first:is_valid() and reg_owned_second:is_valid(); "
+                    "reg_owned_old_first = reg_owned_first; reg_owned_old_second = reg_owned_second", "widget_owner_first_frame") &&
+                    script->GetGlobalBool("reg_owned_initial"), "on_create discovers scene HUD before Tick and retains two dynamic instances");
+        WriteProbeScript(probe, (source + "-- reload ownership\n").c_str());
+        script->OnScriptFileChanged(probe._source_path);
+        script->Tick(0.0f);
+        Require(service.WidgetCount() == 3u && script->RunString(
+                    "reg_owned_reloaded = not reg_owned_old_first:is_valid() and not reg_owned_old_second:is_valid() "
+                    "and reg_owned_first:is_valid() and reg_owned_second:is_valid() and reg_owned_scene_hud:is_valid()", "widget_owner_reload") &&
+                    script->GetGlobalBool("reg_owned_reloaded"), "script reload destroys only its old dynamic widgets before rebuilding");
+        script->DestroyComponent(scene.get(), entity, component);
+        Require(service.WidgetCount() == 1u && service.GetSceneHudHandle().IsValid(), "component destroy releases dynamic widgets while borrowed scene HUD survives");
+        Require(script->RunString("reg_owned_stale = not reg_owned_first:is_valid() and not reg_owned_second:is_valid()", "widget_owner_destroy") &&
+                    script->GetGlobalBool("reg_owned_stale"), "destroyed dynamic Lua handles fail safely");
+        auto empty = MakeRef<SceneManagement::Scene>("ScriptWidgetOwnershipDone");
+        SceneManagement::SceneMgr::Get().OpenTemporaryScene(empty);
+        Render::Camera::sCurrent = camera;
+        service.Tick();
+        Require(service.WidgetCount() == 0u, "ownership probe leaves no widgets");
+    }
+
     void CheckTypedAssetRuntime(UI::GameUIService &service, Render::Camera *camera, const fs::path &project_dir)
     {
         auto *script = ScriptSystem::TryGet();
@@ -726,6 +766,59 @@ return probe
         return handler.Save(save_context);
     }
 
+    void CheckAuthoredStylePersistence()
+    {
+        // Color documents use an sRGB round trip, so compare linear channels with floating-point tolerance.
+        const auto colors_match = [](const Color &a, const Color &b)
+        {
+            return NearbyEqual(a.r, b.r, 0.00001f) && NearbyEqual(a.g, b.g, 0.00001f) &&
+                   NearbyEqual(a.b, b.b, 0.00001f) && NearbyEqual(a.a, b.a, 0.00001f);
+        };
+        auto asset = MakeRef<WidgetAsset>("InstanceStyleProbe");
+        auto *canvas = asset->Root()->As<UI::Canvas>();
+        auto *border = canvas->AddChild<UI::Border>();
+        auto *text = border->AddChild<UI::Text>("Authored style");
+        const Color authored_color(0.91f, 0.24f, 0.12f, 1.0f);
+        UI::UIBrush background;
+        background._type = UI::EUIBrushType::kColor;
+        background._tint = Color(0.02f, 0.09f, 0.17f, 0.85f);
+        canvas->GetStyleOverride().SetBackground(background);
+        border->GetStyleOverride().SetBackground(background);
+        border->GetStyleOverride().SetCornerRadius(9.0f);
+        text->GetStyleOverride().SetContentColor(authored_color);
+        text->GetStyleOverride().SetFontSize(27.0f);
+        const auto text_guid = text->GuidValue();
+        const auto border_guid = border->GuidValue();
+        const String path = "project://Widgets/InstanceStyleProbe.alasset";
+        Require(SaveWidgetAsset(asset, Guid::Generate(), path), "public local override setters save through Widget handler");
+        auto reopened = ResourceMgr::Get().Load<WidgetAsset>(path);
+        Require(reopened != nullptr, "styled asset reopens through ResourceMgr");
+        auto *manager = UI::UIManager::Get();
+        auto *previous_theme = manager->GetTheme();
+        UI::UITheme dark = UI::UITheme::DefaultDark();
+        UI::UITheme light = UI::UITheme::DefaultLight();
+        for (auto *theme : {&dark, &light})
+        {
+            manager->SetTheme(theme);
+            auto first = reopened->CreateInstance();
+            auto second = reopened->CreateInstance();
+            auto *first_text = FindText(first.get(), text_guid);
+            auto *second_text = FindText(second.get(), text_guid);
+            auto *first_border = first->Root()->FindChildByGuid(border_guid)->As<UI::Border>();
+            Require(first_text && second_text && first_border, "reopened clones preserve authored control identity");
+            Require(colors_match(first_text->GetPresentedVisual()->_content_color, authored_color), "clone text color overrides both global themes");
+            Require(NearbyEqual(first_text->FontSize(), 27.0f), "clone text size overrides both global themes");
+            Require(colors_match(first_border->GetPresentedVisual()->_background._tint, background._tint) &&
+                        first_border->GetPresentedVisual()->_corner_radius == Vector4f(9.0f), "clone border styling overrides global theme");
+            Require(colors_match(first->Root()->GetPresentedVisual()->_background._tint, background._tint), "clone Canvas background survives reopen");
+            first_text->GetStyleOverride().SetContentColor(Colors::kGreen);
+            first_text->InvalidateStyle();
+            Require(colors_match(first_text->GetPresentedVisual()->_content_color, Colors::kGreen) &&
+                        colors_match(second_text->GetPresentedVisual()->_content_color, authored_color), "runtime instance style remains isolated");
+        }
+        manager->SetTheme(previous_theme);
+    }
+
     Ref<WidgetAsset> MakePauseMenuAsset()
     {
         auto asset = MakeRef<WidgetAsset>("PauseMenu");
@@ -766,8 +859,13 @@ return probe
         SceneManagement::SceneMgr::Get().OpenTemporaryScene(scene_a);
         Render::Camera::sCurrent = camera;
         Application::Get()._is_playing_mode = true;
+        const auto early_hud = service.GetSceneHudHandle();
+        Require(early_hud.IsValid() && service.WidgetCount() == 1u, "scene-declared HUD is discoverable before the first UI Tick");
         service.Tick();
-        Require(service.WidgetCount() == 1u, "scene-declared HUD asset is instantiated on play");
+        Require(service.GetSceneHudHandle() == early_hud && service.WidgetCount() == 1u, "scene HUD lookup and Tick are idempotent");
+        const auto extra = service.CreateWidget(asset_path);
+        Require(extra.IsValid() && extra != early_hud && service.WidgetCount() == 2u, "intentional same-template instances remain independent");
+        service.DestroyWidget(extra);
         UI::Widget *declared = nullptr;
         for (const auto &registered : UI::UIManager::Get()->_widgets)
         {
@@ -1230,6 +1328,7 @@ int wmain(int argc, wchar_t **argv)
 
         const HudAsset hud = MakeHudAsset();
         CheckAssetCloneIsolation(hud);
+        CheckAuthoredStylePersistence();
 
         auto *service = UI::GameUIService::Get();
         Require(service != nullptr, "GameUIService is owned by the engine runtime");
@@ -1243,6 +1342,7 @@ int wmain(int argc, wchar_t **argv)
         CheckSceneOwnership(*service, hud, &camera);
         CheckDiagnosticsAndSelfDestroy(*service, hud);
         CheckWidgetAssetReload(*service, hud, &camera);
+        CheckScriptWidgetOwnership(*service, &camera, project_dir);
         WriteEditorFixture(hud, project_dir);
         CheckTypedAssetRuntime(*service, &camera, project_dir);
 

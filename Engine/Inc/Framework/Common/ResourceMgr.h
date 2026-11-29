@@ -12,7 +12,7 @@
 #include "Assets/DerivedDataCache.h"
 #include "Framework/Common/Utils.h"
 #include "Framework/Common/TaskGroup.h"
-#include "Framework/Parser/AssetParser.h"
+#include "Framework/Interface/IParser.h"
 #include "Animation/SkeletonAsset.h"
 #include "Objects/Type.h"
 #include "Path.h"
@@ -25,6 +25,7 @@
 #include <chrono>
 #include <optional>
 #include <span>
+#include <shared_mutex>
 #include <unordered_map>
 #include <variant>
 
@@ -100,6 +101,14 @@ namespace Ailu
         bool _success = false;
         bool _reused = false;
         Asset *_asset = nullptr;
+        String _code;
+        String _message;
+    };
+
+    struct AILU_API RuntimeResourceResult
+    {
+        bool _success = false;
+        Guid _guid = Guid::EmptyGuid();
         String _code;
         String _message;
     };
@@ -267,6 +276,10 @@ namespace Ailu
         Asset *GetAsset(StringView asset_uri) const;
         Asset *RegisterAsset(Scope<Asset> &&asset, bool override = true);
         void UnRegisterAsset(Asset *asset);
+        // Owning-thread transient registration. ID must be runtime://<name>; no document or asset database row is created.
+        // Conflicts never replace existing resources. Release invalidates handles; existing Refs/voices retain their own lifetime.
+        RuntimeResourceResult RegisterRuntimeResource(const String &runtime_id, Ref<Object> obj, const Guid &guid = Guid::EmptyGuid());
+        bool ReleaseRuntimeResource(const Guid &guid);
         void RegisterResource(const String &asset_path, Ref<Object> obj, bool override = true);
         void UnRegisterResource(const String &asset_path);
 
@@ -515,6 +528,18 @@ namespace Ailu
         AssetRegistry _asset_registry;
         Scope<DerivedDataCache> _derived_data_cache;
         HashMap<Guid, RuntimeCookedPayload, GuidHasher> _runtime_cooked_payloads;
+        struct RuntimeResourceRecord
+        {
+            String _id;
+            Ref<Object> _object;
+        };
+        Ref<Object> FindRuntimeResource(const Guid &guid) const;
+        Ref<Object> FindRuntimeResource(const String &runtime_id) const;
+        Ref<Object> FindRuntimeResource(u32 object_id) const;
+        mutable std::shared_mutex _runtime_resources_mutex;
+        HashMap<Guid, RuntimeResourceRecord, GuidHasher> _runtime_resources;
+        HashMap<String, Guid> _runtime_resource_ids;
+        HashMap<u32, Guid> _runtime_resource_objects;
         Vector<AssetReloadListener> _asset_reload_listeners;
         u64 _next_asset_reload_listener_id = 1u;
         TaskGroup _task_group;
@@ -551,9 +576,12 @@ namespace Ailu
     template<typename T>
     inline Ref<T> ResourceMgr::Load(const Guid &guid, const ImportSetting *setting)
     {
+        if (auto runtime = FindRuntimeResource(guid))
+            return std::dynamic_pointer_cast<T>(runtime);
         if (!_asset_db.contains(guid) && _sub_asset_locations.contains(guid))
             return std::static_pointer_cast<T>(LoadSubAsset(guid, T::StaticType()));
-        return std::static_pointer_cast<T>(Load(GuidToAssetPath(guid),setting,T::StaticType()));
+        auto asset = _asset_db.find(guid);
+        return asset == _asset_db.end() ? nullptr : std::static_pointer_cast<T>(Load(asset->second->_asset_path, setting, T::StaticType()));
     }
 
     template<typename T>
@@ -592,6 +620,9 @@ namespace Ailu
     template<typename T>
     inline T *ResourceMgr::Get(const String &res_id)
     {
+        if (res_id.starts_with("runtime://"))
+            if (auto runtime = FindRuntimeResource(res_id))
+                return dynamic_cast<T *>(runtime.get());
         if (_global_resources.contains(res_id))
         {
             return std::static_pointer_cast<T>(_global_resources[res_id]).get();
@@ -606,6 +637,9 @@ namespace Ailu
     template<typename T>
     inline Ref<T> ResourceMgr::GetRef(const String &res_id)
     {
+        if (res_id.starts_with("runtime://"))
+            if (auto runtime = FindRuntimeResource(res_id))
+                return std::dynamic_pointer_cast<T>(runtime);
         if (_global_resources.contains(res_id))
         {
             return std::static_pointer_cast<T>(_global_resources[res_id]);
@@ -620,6 +654,10 @@ namespace Ailu
     template<typename T>
     inline T *ResourceMgr::Get(const Guid &guid)
     {
+        if (auto runtime = FindRuntimeResource(guid))
+            return dynamic_cast<T *>(runtime.get());
+        if (auto asset = _asset_db.find(guid); asset != _asset_db.end() && !IsTypeCompatible(T::StaticType(), asset->second->_asset_type))
+            return nullptr;
         if (!_asset_db.contains(guid))
         {
             auto sub_asset = _sub_assets.find(guid);
@@ -627,11 +665,16 @@ namespace Ailu
                 IsTypeCompatible(T::StaticType(), sub_asset->second->GetType()))
                 return std::static_pointer_cast<T>(sub_asset->second).get();
         }
-        return Get<T>(GuidToAssetPath(guid));
+        auto asset = _asset_db.find(guid);
+        return asset == _asset_db.end() ? nullptr : Get<T>(asset->second->_asset_path);
     }
     template<typename T>
     inline Ref<T> ResourceMgr::GetRef(const Guid &guid)
     {
+        if (auto runtime = FindRuntimeResource(guid))
+            return std::dynamic_pointer_cast<T>(runtime);
+        if (auto asset = _asset_db.find(guid); asset != _asset_db.end() && !IsTypeCompatible(T::StaticType(), asset->second->_asset_type))
+            return nullptr;
         if (!_asset_db.contains(guid))
         {
             auto sub_asset = _sub_assets.find(guid);
@@ -639,11 +682,14 @@ namespace Ailu
                 IsTypeCompatible(T::StaticType(), sub_asset->second->GetType()))
                 return std::static_pointer_cast<T>(sub_asset->second);
         }
-        return GetRef<T>(GuidToAssetPath(guid));
+        auto asset = _asset_db.find(guid);
+        return asset == _asset_db.end() ? nullptr : GetRef<T>(asset->second->_asset_path);
     }
     template<typename T>
     inline T *ResourceMgr::Get(u32 object_id)
     {
+        if (auto runtime = FindRuntimeResource(object_id))
+            return dynamic_cast<T *>(runtime.get());
         if (_lut_global_resources.contains(object_id))
         {
             return std::static_pointer_cast<T>(_lut_global_resources[object_id]->second).get();

@@ -4,6 +4,7 @@
 #include "Objects/JsonArchive.h"
 #include "Objects/Type.h"
 #include "UI/UISlot.h"
+#include "UI/Basic.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <cctype>
@@ -113,9 +114,16 @@ namespace Ailu
                 const auto &children = element["_children"];
                 if (!children.IsArray())
                     return Fail(_diagnostics, _asset_path, path + "._children", "WIDGET_CHILDREN_INVALID", "non-array", "UIElement array",
-                                "Control children must use the existing serialized child array");
+                                "Control children must be an array; for a leaf use [] or omit _children");
                 if (children.Empty())
                     return true;
+                if (IsDerivedFrom(element_type, UI::Text::StaticType()) || IsDerivedFrom(element_type, UI::Image::StaticType()) ||
+                    IsDerivedFrom(element_type, UI::ProgressBar::StaticType()))
+                    return Fail(_diagnostics, _asset_path, path + "._children", "WIDGET_LEAF_CHILDREN_INVALID", type_name, "empty child array",
+                                "This leaf control does not render children; place sibling controls in a Canvas or LinearBox");
+                if (IsDerivedFrom(element_type, UI::Border::StaticType()) && children.Size() > 1u)
+                    return Fail(_diagnostics, _asset_path, path + "._children[1]", "WIDGET_CHILD_COUNT_INVALID", type_name, "at most one child",
+                                "Border accepts one content child; wrap multiple controls in a Canvas or LinearBox");
 
                 const auto found = _child_slot_types.find(element_type);
                 const Type *child_slot_type = found != _child_slot_types.end() ? found->second : nullptr;

@@ -10,7 +10,9 @@ fed by input.
 Widget handler writes them. Diagnostics identify the asset path, control path and actual/expected types. Child slots are validated against
 `UIElement::ChildSlotType()`, which queries the same parent factory as AddChild; there is no separate authoring slot mapping. An invalid Button
 Text child slot is rejected before Button::PostDeserialize can assert. Unknown/non-UI types, invalid tree structure, invalid/duplicate element
-GUIDs and invalid design size are rejected. Legacy missing element GUIDs retain constructor defaults and become persistent on the next save.
+GUIDs and invalid design size are rejected. Text/Image/ProgressBar leaves cannot contain controls; Border accepts at most one content child.
+Failures point to the offending `_children` field or second Border child before construction. A leaf may use `_children: []` or omit `_children`;
+omitted children deserialize as an empty list. Legacy missing element GUIDs retain constructor defaults and become persistent on the next save.
 
 Editor Asset Browser and `asset.create kind=widget` share the project-domain `WidgetAuthoring` workflow. Registration of an existing document is
 explicit and preserves its GUID; it does not copy a GUID to a different asset path or add Build Profile roots. See [content authoring](content-authoring.md).
@@ -24,11 +26,21 @@ explicit and preserves its GUID; it does not copy a GUID to a different asset pa
 - `EGameUIOwnership::kScene` instances are released when the active scene changes or shuts down.
   `kPersistent` instances survive scene switches until explicitly destroyed.
 - A scene declares its HUD through `SceneAssetDocument._game_ui_asset_guid`; entering play mode instantiates the
-  referenced `WidgetAsset` and exposes it as the scene HUD handle (`GetSceneHudHandle`). Widget instantiation uses
+  referenced `WidgetAsset` and exposes it as the scene HUD handle (`GetSceneHudHandle`). The non-const accessor synchronizes scene ownership
+  on the calling main thread, so Lua `ui.get_scene_hud()` works inside the first `on_create` before UI Tick. The const accessor observes the last
+  synchronized handle. Repeated lookup does not create another instance. Widget instantiation uses
   `WidgetAsset::CreateInstance`, which clones the element tree and keeps the authored element GUIDs stable per
   instance; instances never share element objects or the source asset.
 - `GameUIService` installs `UITheme::DefaultDark` only when no other theme is set. Packaged games therefore get
   readable defaults, while the Editor keeps its own theme.
+- `CreateWidget` / `ui.create_widget` deliberately creates a new instance every time, including for the same template. If a scene-owned instance
+  duplicates its scene's declared HUD template, the service logs the scene name, asset name/GUID and existing scene HUD handle. This diagnostic
+  preserves intentional multiple instances, including popups.
+- Widgets created by `ui.create_widget` inside a ScriptComponent callback belong to that script instance as well as its scene. Component destruction,
+  scene unload and successful script prototype rebuild release them after unsubscribing callbacks, even when Lua omits `on_destroy`. Hot reload
+  releases old dynamic widgets before `on_reload` (or fallback `on_create`) creates replacements. Explicit `destroy()` is safe and later cleanup
+  tolerates its stale handle. A handle borrowed from `ui.get_scene_hud()` is never added to that script owner list. Lua chunk calls outside component
+  callbacks remain scene-owned and require explicit `destroy()` or scene teardown. C++ `CreateWidget` ownership is unchanged.
 
 ## Presentation & scaling
 
@@ -140,11 +152,46 @@ unload, component destroy and script reload all clear them before the Lua table 
 recheck that the instance still exists, is enabled and not faulted. Because `on_reload` replaces `on_create` on a
 reload rebuild, scripts that define `on_reload` initialize their own state there before binding UI elements.
 
+Use the declared HUD as a borrowed handle and dynamic creation for independent screens. Avoid recreating a declared HUD on every update:
+
+```lua
+function Controller:on_create()
+    self.hud = ui.get_scene_hud()
+    if self.hud:is_valid() then
+        self.hud:find_text("Score"):set_text("0")
+    end
+    self.pause = ui.create_widget(self.pause_menu)
+    self.pause:show(false)
+end
+```
+
+`Text`, `Border`, `Canvas` and `LinearBox` persist their existing `UIControlVisualOverride` value and mask in `_style_override`. Public C++
+`GetStyleOverride().Set...` calls therefore survive `WidgetAsset::CreateInstance()` cloning, handler save/reopen and either global theme.
+After changing a live instance's override, call `InvalidateStyle()` on that element. An instance edit does not change its source asset or siblings:
+
+```cpp
+label->GetStyleOverride().SetContentColor(Color(0.9f, 0.2f, 0.1f, 1.0f));
+label->GetStyleOverride().SetFontSize(27.0f);
+label->InvalidateStyle();
+UI::UIBrush brush;
+brush._type = UI::EUIBrushType::kColor;
+brush._tint = Color(0.02f, 0.09f, 0.17f, 0.85f);
+panel->GetStyleOverride().SetBackground(brush);
+panel->InvalidateStyle();
+```
+
+This does not infer overrides from raw default-valued fields. Reflected-property edits continue to restore their persisted
+`_property_visual_override_flags`; older documents without `_style_override` keep constructor defaults. Other controls' specialized style overrides
+retain their existing runtime-only persistence contract.
+
 ## Validation
 
 - `Test/GameUIRuntimeSmoke.cpp` covers element handles, instance isolation, scene ownership, serialized hit-test
   flags, click routing, ProgressBar repaint counts, Lua data API, Lua click subscriptions, script/WidgetAsset hot reload,
   callback self-destruction safety, and `GameUIDiagnostics`.
+- The runtime smoke also checks scene HUD discovery before UI Tick, intentional same-template instances, automatic ScriptComponent dynamic widget
+  teardown/reload, and Text/Border/Canvas overrides across clone/reopen under both light and dark themes. WidgetAssetValidationSmoke checks nonempty
+  leaves, excess Border content, exact diagnostic paths and legacy omitted leaf children.
 - `Test/GameUIM4AcceptanceSmoke.cpp` validates isolated cooked `manifest_v1` packaging (with `PauseMenu` via
   `additionalAssets` and source `Assets/` removed), Lua `HUDController.lua` + `PauseMenu` runtime/focus/error diagnostics,
   500-iteration create/destroy, blocking open/close and scene enter/exit stress loops, and `1920x1080` `kOnDemand` vs
