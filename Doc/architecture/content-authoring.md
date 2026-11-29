@@ -27,7 +27,8 @@ build.profile_roots.get/.set 查询/编辑指定 profile 的补充资产根
 
 `asset.create` 和 `game.recipe.apply` 属于 safe-write；`asset.write_script` 属于 destructive-write，因为它会无 Undo 地
 替换脚本内容。Recipe 自身不允许覆盖已存在且内容不同的脚本，只报告 `script_content_conflict`；脚本更新必须显式走
-`asset.write_script`。
+`asset.write_script`。重开项目时仅有数据库 metadata 的 ScriptAsset 先通过 ResourceMgr 正常载入，再检查源/expected_hash 并提交；
+不能将尚未载入的合法脚本误报为类型冲突。载入失败不写源或资产，最终保存仍遵循原有通用 handler/登记路径。
 
 ### Texture and input-action assets
 
@@ -253,3 +254,10 @@ recipe 隐式补齐；新增能力前应继续使用上述 workaround。
   `PrefabSystem` 能力。
 - 场景结构修改仍使用 `EditorCommandManager` 的 undoable transaction。
 - Asset 文档、GUID、dependency、scene format 未新增版本；新资产沿用现有 handler 文档格式。
+
+## Empty-project build profile
+
+The public Empty template includes `Config/BuildProfiles.json` with `windows_development`: Windows x64, development configuration,
+`project://Scenes/Main.almap`, strict dynamic-reference policy, compatibility shader policy and an empty `additionalAssets` list.
+`CreateProjectFromTemplate` copies this configuration with the template. A newly authored project can therefore use the existing Build window or
+AiluBuild profile directly; normal typed script references form the closure without hand-editing a new project's profile or asset database.

@@ -1402,8 +1402,13 @@ add_executable(ScriptResourceGraphSmoke EXCLUDE_FROM_ALL ScriptResourceGraphSmok
 ailu_configure_test_target(ScriptResourceGraphSmoke)
 add_executable(ScriptResourceDeliverySmoke EXCLUDE_FROM_ALL ScriptResourceDeliverySmoke.cpp)
 ailu_configure_test_target(ScriptResourceDeliverySmoke)
+add_executable(PlayerDeliveryFixture EXCLUDE_FROM_ALL PlayerDeliveryFixture.cpp)
+ailu_configure_test_target(PlayerDeliveryFixture)
+add_executable(InputButtonEdgeSmoke EXCLUDE_FROM_ALL InputButtonEdgeSmoke.cpp)
+ailu_configure_test_target(InputButtonEdgeSmoke)
 foreach(asset_smoke IN ITEMS WidgetAssetValidationSmoke WidgetAuthoringSmoke AssetPersistenceSmoke
-                            ScriptDependencySmoke ScriptDeclarationSmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke)
+                            ScriptDependencySmoke ScriptDeclarationSmoke ScriptAssetReferenceSmoke ScriptResourceGraphSmoke ScriptResourceDeliverySmoke
+                            PlayerDeliveryFixture InputButtonEdgeSmoke)
     add_custom_command(TARGET ${asset_smoke} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${asset_smoke}>"
         VERBATIM)

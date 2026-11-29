@@ -1,4 +1,5 @@
 #include "PlayerApp.h"
+#include "PlayerRunProbe.h"
 
 #include "BuildPipeline/PackageManifest.h"
 
@@ -94,6 +95,7 @@ namespace Ailu
     int PlayerApp::Initialize()
     {
         LogMgr::Init();
+        _log_initialized = true;
         LOG_INFO("[BuildIdentity] {}", DescribeBuildIdentity(GetPlayerBuildIdentity(), true));
         LOG_INFO("[LoadedEngine] {}", DescribeBuildIdentity(GetEngineBuildIdentity(), true));
         const auto startup_begin = std::chrono::steady_clock::now();
@@ -113,8 +115,10 @@ namespace Ailu
         if (!LoadLaunchConfig(init_ctx, runtime_manifest))
         {
             LogMgr::Shutdown();
+            _log_initialized = false;
             return 1;
         }
+        if (!_probe_user_data_root.empty()) _user_data_root = PathUtils::NormalizeDirectoryPath(_probe_user_data_root.wstring());
 
         log_stage("LaunchConfigAndManifest");
         ApplicationDesc desc{};
@@ -132,6 +136,7 @@ namespace Ailu
             Application::SetAppCachePath(init_ctx._runtime_user_data_root + L"cache/");
         init_ctx._runtime_startup_scene = ToWChar(_startup_scene_path);
 
+        _application_initialize_started = true;
         auto ret = Application::Initialize(desc, init_ctx);
         if (ret != 0)
         {
@@ -140,6 +145,7 @@ namespace Ailu
         }
 
         log_stage("ApplicationInitialize");
+        if (_run_probe != nullptr) _run_probe->BindScriptEvents();
         const Path scene_system_path = ResourceMgr::GetResSysPath(_startup_scene_path);
         if (!FileManager::Exist(scene_system_path))
         {
@@ -171,6 +177,9 @@ namespace Ailu
 
     void PlayerApp::Finalize()
     {
+        if (_run_probe != nullptr) _run_probe->Detach();
+        if (_finalization_started) return;
+        _finalization_started = true;
         if (_pipeline != nullptr)
         {
             SetMultiThreadRendering(false);
@@ -179,8 +188,15 @@ namespace Ailu
         Render::RenderPipeline::Register(nullptr);
         AL_DELETE(_pipeline);
         _pipeline = nullptr;
-        Application::Finalize();
-        LogMgr::Shutdown();
+        if (_application_initialize_started) Application::Finalize();
+        if (_log_initialized) LogMgr::Shutdown();
+        _log_initialized = false;
+    }
+
+    void PlayerApp::SetRunProbe(PlayerRunProbe *probe, const Path &user_data_root)
+    {
+        _run_probe = probe;
+        _probe_user_data_root = user_data_root;
     }
 
     bool PlayerApp::OnWindowResize(WindowResizeEvent &e)

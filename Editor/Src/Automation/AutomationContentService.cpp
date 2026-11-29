@@ -5,6 +5,7 @@
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationTransaction.h"
 #include "Automation/AutomationBuildProfileService.h"
+#include "Assets/AssetDocument.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/AssetPersistence.h"
@@ -2529,6 +2530,21 @@ return script
             }
             if (asset == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "script asset not found");
+            if (asset->_p_obj == nullptr && asset->_asset_type == ScriptAsset::StaticType())
+            {
+                // A reopened project initially has metadata records. Load through the owner before accessing the runtime object.
+                const String asset_path = asset->_asset_path;
+                AssetDocumentHeader header;
+                if (!LoadAssetDocumentHeader(ResourceMgr::GetResSysPath(asset_path).wstring(), header) ||
+                    header._guid != asset->GetGuid().ToString() || NormalizeTypeName(header._asset_type) != AssetTypeName(asset))
+                    return AutomationResult::Fail(AutomationErrors::kAssetConflict,
+                                                  "Script document identity differs from its registered asset; no changes were made");
+                if (ResourceMgr::Get().Load<ScriptAsset>(asset_path) == nullptr)
+                    return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script asset could not be loaded; no changes were made");
+                asset = ResourceMgr::Get().GetAsset(asset_path);
+                if (asset == nullptr)
+                    return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Script asset is unavailable after loading");
+            }
             ScriptAsset *script = asset->As<ScriptAsset>();
             if (script == nullptr)
                 return AutomationResult::Fail(AutomationErrors::kAssetConflict, "asset is not a ScriptAsset");

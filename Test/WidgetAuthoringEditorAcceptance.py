@@ -160,13 +160,14 @@ class NativeInput:
         self.was_visible = bool(self.user32.IsWindowVisible(self.handle))
         self.report['native_input'] = dict(api='SendInput', pid=pid, handle=int(self.handle), dpi=self.user32.GetDpiForWindow(self.handle), trace=[])
 
-    def Foreground(self):
+    def Foreground(self, resize=True):
         self.user32.ShowWindow(self.handle, 9)
-        work = wintypes.RECT()
-        assert self.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
-        width, height = min(1600, work.right - work.left), min(1000, work.bottom - work.top)
-        assert width >= 800 and height >= 600, 'Native desktop is unavailable or too small'
-        self.user32.SetWindowPos(self.handle, None, work.left, work.top, width, height, 0x0040)
+        if resize:
+            work = wintypes.RECT()
+            assert self.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
+            width, height = min(1600, work.right - work.left), min(1000, work.bottom - work.top)
+            assert width >= 800 and height >= 600, 'Native desktop is unavailable or too small'
+            self.user32.SetWindowPos(self.handle, None, work.left, work.top, width, height, 0x0040)
         for _ in range(6):
             self.user32.SetForegroundWindow(self.handle)
             time.sleep(0.25)

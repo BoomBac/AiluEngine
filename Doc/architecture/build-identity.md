@@ -113,6 +113,27 @@ suite-declared Player.exe and rejects old reports lacking verification fields; i
 thread. The existing status/progress text states that runtime remains unverified. Only the separate explicit Build and Run/Run action launches
 Player. No theme geometry or control contract is changed by this adapter.
 
+## Explicit Player startup evidence
+
+`Player --run-probe <run_id> <fresh-absolute-output-directory>` explicitly enables a PlayerMain-owned `PlayerRunProbe`.
+PlayerApp holds a non-owning pointer; the probe binds the existing gameplay event sink before entering Play and detaches its sink/update delegate
+before application finalization. Ordinary launch and default build/verify do not install it. Cache, user data, logging and capture paths are redirected
+outside the package for this explicit run; player.json, startup scene, multi-thread rendering and graphics jobs settings remain unchanged.
+
+The probe writes started, initialized, first-frame, loop-exited and finalized records with run ID, PID, timestamps, actual module paths/hashes and
+scene identity. Capture/exit request files require this run ID and PID. Native capture uses the existing RenderPipeline MainWindowUI request and
+ImageCaptureService GPU readback/PNG manifest; completion records include renderer/frame/fence counters. The first-frame protocol record establishes
+capture transport, not image acceptance: an initial empty swapchain buffer can complete successfully. `Test/PlayerDeliverySmoke.py` preserves and
+rejects blank images and requests fresh production captures within the original first-frame deadline until one satisfies the pixel checks.
+Known-scene image review remains separate. This startup-scene acceptance does not certify image/scene correspondence during scene transitions.
+
+The external runner copies and inventories every package file, invokes independent static Verify, launches the exact suite Player with a clean
+system PATH, and independently observes its process creation time and loaded Engine path/bytes. It checks actual scene, configuration, capture and
+normal-finalization evidence; stale ready files and PNGs are not signals. Installed desktop hook DLLs can only be admitted by explicit paths whose
+bytes are pinned before launch and recorded as desktop extensions; suite component names cannot use that exception. Unexpected external modules fail.
+Only the owned Popen process may be terminated on timeout. Original package inventory is checked after cleanup. Runtime results remain separate from
+static `verification.runtime=not_run`; an expected runtime-negative test passing means it correctly observed failure, never that the package ran well.
+
 ## Independent compatibility contracts
 
 Plugin API (`PluginApi.h`), Shader ABI/bindings, Project `_file_version`, Scene format (`SceneAssetDocument`), serialized asset document version,

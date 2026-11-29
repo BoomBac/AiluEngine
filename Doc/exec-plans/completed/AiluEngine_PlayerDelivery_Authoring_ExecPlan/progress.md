@@ -2,7 +2,9 @@
 
 ## Current Milestone
 
-M4 · 从脚本变量声明收集普通资产依赖，状态 **Accepted**。集中 Debug、CPU 交付/回归、双主题原生创作与源 IO、真实重开、图像审查及 GameUI 全部通过，提交当前独立分支；M5 未开始，不合并主分支。
+M5 · 独立启动 smoke、正式 Player 端到端回归与交接，状态 **Accepted**（2026-11-29，包含用户UI反馈复验）。M0–M5 与 M3a 已逐阶段验收。
+最终 Debug 构建、输入25项、套件34项、交付47项、静态82项、当前Editor Play/动作先验、独立启动/有效帧/退出、三超时反例和普通输入两种结局/重开均通过。
+当前独立分支交付，不合并或推送主分支。
 
 - Branch: `codex/ai-peripheral/ai-peripheral-wave3-edab2647/player-delivery`。
 - Worktree: `F:/AiluEngine/Parallel/ai-peripheral-wave3-edab2647/worktrees/player-delivery`。
@@ -20,7 +22,7 @@ M4 · 从脚本变量声明收集普通资产依赖，状态 **Accepted**。集�
 | M3 Widget 创作注册 | Accepted | Debug、41 项控件树、76 项创作、76 项 M2 回归、双主题原生创建、Play 6 项和重开 7 资产身份 PASS |
 | M3a 通用资产持久化收敛 | Accepted | `768662d4`；Debug、通用67、Widget76/41、Graph/Builder/Verifier76 PASS；M4期间真实GUI/Play/重开补验PASS |
 | M4 源声明依赖与现有 Inspector | Accepted | Debug；解析71/typed32/依赖43/Graph62/交付47；通用67/Widget76/41/Verify82/脚本13；双主题原生/IO/重开/图像/GameUI PASS |
-| M5 独立启动与正式包 E2E | NotStarted | M4已通过，等待后续指令 |
+| M5 独立启动与正式包 E2E | Accepted | build04；输入25/套件34/交付47/静态82；四公开项目/当前Editor先验/四包发布；启动/首帧/退出/三超时反例；原生90秒胜利与42.93秒失败/同进程重开/图像审查PASS |
 
 ## Decision Log
 
@@ -52,6 +54,21 @@ M4 · 从脚本变量声明收集普通资产依赖，状态 **Accepted**。集�
 - D25（2026-11-28）直接 module.field 才暴露 Inspector 属性；嵌套声明仍收资源边。工厂/保存/Graph/Verify 统一反射继承链匹配类型。
 - D26（2026-11-28）真实锁与CRLF反例要求公开源读取无断言、二进制字节保持；源写入/回滚共用通用原子文本 writer，支持空源并同步清除旧边。
 - D27（2026-11-28）Windows包目录提交仅对原生access/sharing/lock错误作每操作一秒有界重试；受控短暂锁成功、持续锁明确失败回滚。原始偶发占用者未捕获，不归因具体进程。
+
+- D28（2026-11-29）PlayerRunProbe 仅显式 --run-probe 启用，由 WinMain owning，PlayerApp 非 owning；复用生产 MainWindowUI 捕获，默认 build/verify 仍是静态，正常线程/jobs不变。
+- D29（2026-11-29）GPU frame0传输完成但黑图不算有效首帧。保留拒绝图，在原期限内请求后续生产帧；父级已知场景视觉审查单独记录。
+- D30（2026-11-29）真实DLL CPU复现默认Button丢帧间短按；保留物理up/轴0，通过未消费binding及processor补Performed，不绕过override/Hold/modifier。25项独立回归正常退出。
+- D31（2026-11-29）普通输入驱动按实际结局先后收集两种结果，每局要求新增事件、90秒或hp0及同进程重开；不以策略原先想赢/想输替代实际条件，不改冻结游戏。
+- D32（2026-11-29）测试显式固定本机字体/输入法桌面扩展路径和SHA，开始/结束均核验实际模块；例外不能替代套件组件。Windows间歇提交失败仍未知归因，公开重试留存旧包/失败证据。
+
+- D33（2026-11-29，用户 UI 反馈）冻结 Lua 显式 constant_pixel_size，1280×720 控件在1600×900保持原像素，导致 HUD/弹窗/底部提示未覆盖窗口。通过公开 UI scale/reference API 适配；保持引擎固定像素语义和 Widget 文档。旧图像审查只证明可读/状态，未证明布局覆盖，最终验收重新开启。
+
+- D34（2026-11-29）真实重开公开更新暴露 asset.write_script 将 metadata-only ScriptAsset 当成类型冲突；先核磁盘GUID/type，再走 ResourceMgr.Load 并重取 Asset 指针，之后沿用 expected_hash/原子写/通用保存。更新四项目均保持20资产身份与27文件集合，实际只有Neon.lua字节改变；最终带身份防护build08 Editor的重开更新03补验已通过。
+- D35（2026-11-29）UI后正式发布连续失败，normal原路径6次、init原路径3次、normal合规新Build/UI输出3次均COMMIT_FAILED；旧包保持。外部F目录输出被既有边界正确拒绝。停止随机重试，使用独立clone三臂比较Copy/套件读取/完整Verify后可逆rename，保留受保护进程不可访问与原因未知边界。
+
+- D36（2026-11-29，实施范围纠正）原 M5 的三个静态合法超时反例独立于正常包普通输入/新UI验收，不要求相同UI源码；此前“四项目UI全部重发布”是过度扩展的实施安排，不是用户AC。正常新UI以正式m5-ln1签收；三个反例保留原公开m5-fi1/ff1/fx2、同SDK5209的不可变包，当前runner新目录复验，绑定原作者报告/原全树SHA并证明callback完全相同。新版反例UI项目发布失败仍记FAIL，不升级成更新包发布成功；该范围纠正不豁免原有任何phase/runtime门槛。
+- D37（2026-11-29）正式resize曾捕到1920×1080但UI仍旧1280几何的过渡帧，保留layout-normal-02失败。显式resize后在原30秒/20捕获预算内同时要求真实尺寸和全部像素几何，保留拒绝帧；初始普通配置仍立即严格检查。正式03通过，无降低阈值，不认证每个resize过渡帧的时序稳定。
+- D38（2026-11-29）并行锁旧PID33560复用为受保护svchost，Get-Process.StartTime为空导致崩溃。独立分支只读CIM回退启动时间，考虑微秒精度并在未知时保守WAIT；原锁不清空、外部进程不处理。真实protected/samePID/unknown三项及实际wrapper验收PASS。
 
 ## Surprises & Discoveries
 
@@ -147,23 +164,48 @@ M4 · 从脚本变量声明收集普通资产依赖，状态 **Accepted**。集�
 目录提交真实150ms短暂锁恢复、持续锁1129ms后失败且旧包完整保持；原始间歇占用者未捕获，临时诊断已撤回。源码/AST/160列/62相对链接/diff/隔离Check通过，配置和测试触及的UI布局/材质字节已恢复。
 逐层证据和范围见 [M4](m4-dynamic-dependencies.md#validation) 与 [总报告](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m4/source-declarations-20261128-01/acceptance-summary.json)。
 
+### M5 · 2026-11-29 implementation acceptance（UI反馈前功能证据）
+
+来源 `5b8a5331` 加本次 dirty 实现；最终套件 `520950996a358baf896e2eeedcf790847d299d855d51609e412f0b8f5b2f3ac0`，实际AiluBuild/运行库和固定Jolt身份已记录。
+集中 build-debug（build-04）通过；真实DLL输入25、Bootstrap、Template、Suite34、Delivery47正常退出，静态82项拒绝/只读回归通过。
+四项目通过公开Empty/API创作，六typed资源引用可逆适配冻结Lua，additionalAssets保持空；当前Editor 30540普通Play/固定动作先验通过并正常exit0，配置恢复。
+四个当前SDK包正式发布；退出包首轮COMMIT_FAILED后公开新buildId重试成功，旧包字节保持。静态成功始终runtime=not_run。
+独立smoke-normal-05验证实际加载组件/正确场景脚本/首个有效1600x900生产帧/正常退出；三静态合法callback反例分别在init/first-frame/exit超时，runtime为failed，仅强制清理己PID，源目录/原包不变。
+普通SendInput e2e-normal-06在同PID23276完成菜单/移动/dash、暂停和升级冻结恢复、90.00秒胜利→重开、42.93秒hp0失败→重开，最后受控正常exit0、无强杀/Lua错误。
+Dash在0.255墙钟秒/0.22游戏秒位移4.2678，超过4.8普通速度上界3.2118；暂停37实体/升级39实体保持，结束样本晚于释放按键时间。
+九张原生PNG均通过摘要/1600x900/非黑与空间方差核验；父级查看八张E2E关键状态及独立startup图，通过已知场景视觉审查。
+28冻结输入前后SHA一致；source Assets/Library/Config实际不可用期间运行并finally按字节复原；原交付包全文件清单不变。独立源码复核未发现必修项。
+分层[最终索引](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m5/run-20261128-01/acceptance-final.json)、[父级图像审查](F:/AiluEngine/TestArtifacts/player-delivery-authoring/m5/run-20261128-01/visual-review-final.json)与 [M5](m5-packaged-e2e.md)保留原始失败和最终通过记录。
+
+## UI 布局复验（2026-11-29）
+
+状态：**Accepted**。正常新UI正式包、三个同SDK冻结负例的当前runner复验、父级图像审查及源码检查全部通过。
+
+- **公开作者/构建**：四项目通过 asset.write_script / scene.save 更新；20资产GUID、27文件集合、Scene逻辑、实体身份及PNG保持，实际仅Lua字节变化。normal最终Editor更新03与动作viewport01均PASS/正常exit0，默认build05与最终Editor build08 PASS。
+- **正式发布/静态**：SDK仍5209...；正常包m5-ln1经官方构建目录AiluBuild成功提交，静态verification03的82项通过。此前及新版反例UI发布共15次COMMIT_FAILED均保留旧包，外部输出边界正确拒绝一次。源码/全Stage/两后端诊断均可重命名，actual DLL一致；未确定原因或扩大生产重试预算。
+- **原生布局**：layout-normal-03在PID40720通过1280×720/1600×900/1920×1080的HUD、菜单、底部提示实际像素；恢复1600×900后鼠标(800,631)产生新的run_start/playing，正常exit0/源与原包保持。旧固定像素图的尺寸true但五项布局全部false；candidate01仅诊断，不冒充正式包。
+- **普通输入**：e2e-normal-07同PID49032完成移动/短窗dash、暂停和升级冻结/恢复、90.00秒194击杀胜利→重开、41.57秒hp0失败→重开，13项均通过、无Lua错误、正常exit0。
+- **运行正例**：smoke-normal-06独立静态Verify、实际SDK/场景/脚本、首个有效原生帧与正常退出PASS，源不可用并按字节恢复。
+- **反例范围**：immutable-negative-bindings.json确认3个原正式包全树等旧inventory、同SDK，受控callback字节相同；新/旧源码仅UI两调用不同。runtime-negatives-02 / immutable-negative-results-02已fresh通过：PID49728(init120)、14264(first-frame60)、41380(exit30)分别准确timeout，static passed/runtime failed，均仅己进程清理/源与原包保持；预算与正常默认一致，旧负例01继续保留。
+- **证据/历史**：旧acceptance-final另存acceptance-before-ui-feedback.json；旧E2E06保留状态功能证据，旧visual-review-final不用于新布局。最终visual-review-ui-final核验15张PNG，父级查看13张关键状态/尺寸图；acceptance-final汇总全部分层结论。初始坏尺寸/坏几何立即拒绝与显式resize严格收敛的CPU合约通过。
+
 ## Blockers
 
-M4 定向门槛无阻塞，真实重开/GameUI 已在共享锁空档完成；没有绕过其它任务占用。
-M0 较宽通用测试退出崩溃根因待查，本轮未重跑也不将其记为 PASS；真实磁盘满/关闭失败注入未覆盖。
-项目 settings 与 descriptor 保存仍非原子事务。M5 需要可用图形/输入环境；不能以 M2 静态成功替代。
+当前M5必需门槛无阻塞。UI反馈已完成公开更新、正常包正式发布、三尺寸/鼠标、独立smoke/完整普通输入和冻结超时反例复验。Windows间歇目录提交拒绝仍未知占用者/原因，失败明确保留候选/旧包，未扩大生产重试预算或手动发布失败stage。
+M0较宽通用测试的退出崩溃、真实磁盘满/关闭失败注入、项目多文件保存事务、Release/跨构建C++ ABI矩阵保持已记录边界，不记为通过。
 
 ## Next Step
 
-保持当前独立分支，M4 按本次全部通过的证据独立提交；M5 等待后续指令，不自动开始，也不合并主分支。
+本计划实现与定向验收完成，随本次提交归档到completed并交付当前独立分支，不合并或推送主分支；后续集成由协调者另行决定。
 
 ## Outcomes
 
 M0–M3 已实现并独立签收，M3a 核心通用流程修正已验收，长期契约见 [asset-system](../../../architecture/asset-system.md)、[build-identity](../../../architecture/build-identity.md)、[content-authoring](../../../architecture/content-authoring.md) 和 [game-ui](../../../architecture/game-ui.md)。保留已有 Plugin API、Shader ABI、Project/Scene/Asset format 和 Cook 版本；没有用产品版本代替兼容判定。
-本分支未合并或推送，协调者原有 dirty changes 未复制或改写。M4 已签收、M5 未开始，历史游戏运行成绩不因创作与实例化验收更新。
+M4/M5已签收；M5按用户UI反馈补齐画布覆盖与缩放鼠标命中，独立启动、静态校验与真实普通输入有分别可定位的证据。历史benchmark评分不更新；没有重做游戏、引入自定义游戏宿主或改平衡。
+本分支未合并或推送，协调者原有dirty changes未复制或改写。本地隔离presets与材质无内容差异状态保留、不提交。
 
 ## Resume Protocol
 
-从 [README](README.md)、本页和 [M4](m4-dynamic-dependencies.md) 恢复；需要接口细节时读取对应 architecture。M3 资产/GUI/Play 夹具在上述 m3 run 下，交接路径见 M3 验收记录。
-使用上述 worktree 和 suite/task，避免误回主 checkout。CMakePresets.json 的 bridge 改动与 CMakeUserPresets.json 是本地隔离环境，不提交。
-每次交接更新 Current Milestone、验证结论和唯一 Next Step，不覆盖并行任务 dirty changes。
+目录已归档到completed，所有必需门槛已通过。从 [README](README.md)、本页和 [M5](m5-packaged-e2e.md)读取实际结论；长期契约见architecture，重演见Test/PlayerDeliveryAcceptance.md。
+验证基线为M4 `5b8a5331`，本次提交由git log定位。使用上述独立worktree/suite/task，保持CMakePresets/CMakeUserPresets本地bridge，不误回主checkout。
+没有下一Milestone自动推进；新增范围另开任务。所有复验使用新的F盘任务目录，保留当前失败与通过证据。

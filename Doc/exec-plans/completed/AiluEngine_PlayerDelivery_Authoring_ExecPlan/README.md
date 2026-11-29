@@ -1,12 +1,18 @@
 # AiluEngine · 统一版本、Player 配套交付与资产依赖创作
 
+## Current Milestone / Outcomes
+
+M0–M5 与 M3a 已独立验收，M5于2026-11-29 **Accepted**，包含用户反馈后的三尺寸UI覆盖/鼠标命中复验，目录归档。正式Player通过独立启动/有效帧/正常退出与真实SendInput的90秒胜利、生命归零失败及各自同进程重开。
+[最终分层记录](progress.md)、[M5明细](m5-packaged-e2e.md)和[复演说明](../../../../Test/PlayerDeliveryAcceptance.md)区分静态、运行、图像与普通输入。
+当前独立分支交付，不合并主分支；保留Windows间歇提交拒绝未定位及Release/跨构建ABI等已记录边界。
+
 ## Purpose
 
 建立 Engine、Editor、Player、AiluBuild 共用的产品版本源和可追溯构建身份，让打包工具静态拒绝运行时混配。打通从空项目创建并登记 Widget、通过正常资产引用收集依赖、Cook 到正式 Player 的公开路径。静态 Verify、独立启动 smoke 和普通输入 E2E 分别报告结果。
 
 ## Scope
 
-Windows x64 官方 Engine、Editor、Player、AiluBuild 的版本输出、Windows 文件版本资源、项目版本记录、运行时套件、静态包校验、Widget 创作/登记和脚本资源依赖。使用 Neon Survivor 两轮归档作为回归基线。任务跨构建、项目、资产和工具子系统，保留拆分目录，采用 M0–M5 六个顺序里程碑；M0、M1、M2 为 P0。
+Windows x64 官方 Engine、Editor、Player、AiluBuild 的版本输出、Windows 文件版本资源、项目版本记录、运行时套件、静态包校验、Widget 创作/登记和脚本资源依赖。使用 Neon Survivor 两轮归档作为回归基线。任务跨构建、项目、资产和工具子系统，保留拆分目录，采用 M0–M5 与 M3a 修正阶段的顺序里程碑；M0、M1、M2 为 P0。
 
 ## Non-goals
 
@@ -51,7 +57,7 @@ Windows x64 官方 Engine、Editor、Player、AiluBuild 的版本输出、Window
 | 资产创作与依赖 | [Asset Browser](../../../../Editor/Src/Widgets/AssetBrowserOperations.cpp)、[自动化创作](../../../../Editor/Src/Automation/AutomationContentService.cpp)、[Build 窗口](../../../../Editor/Src/Widgets/BuildWindow.cpp)、[ScriptAsset](../../../../Engine/Inc/Assets/ScriptAsset.h)、[资产文档](../../../../Engine/Inc/Assets/AssetDocument.h)、[handlers](../../../../Engine/Src/Assets/AssetHandlers.cpp)、[依赖图](../../../../Engine/Src/BuildPipeline/BuildAssetGraph.cpp)、[依赖图 smoke](../../../../Test/BuildAssetGraphSmoke.cpp) |
 | 运行与架构 | [Player 入口](../../../../Player/Src/PlayerMain.cpp)、[PlayerApp](../../../../Player/Src/PlayerApp.cpp)、[资产](../../../architecture/asset-system.md)、[创作 API](../../../architecture/content-authoring.md)、[GameUI](../../../architecture/game-ui.md)、[插件](../../../architecture/plugin-system.md)、[E2E](../../../architecture/e2e-game-acceptance.md) |
 
-复用[既有 BuildPipeline 状态](../AiluEngine_BuildPipeline_ExecPlan/progress.md)和[GameUI 状态](../AiluEngine_GameUI_ExecPlan/progress.md)中的测试与证据。运行时 DLL 裁剪、GUI/Release 验收及 GameUI 既有 smoke 的原验收状态由各自计划维护。
+复用[既有 BuildPipeline 状态](../../active/AiluEngine_BuildPipeline_ExecPlan/progress.md)和[GameUI 状态](../../active/AiluEngine_GameUI_ExecPlan/progress.md)中的测试与证据。运行时 DLL 裁剪、GUI/Release 验收及 GameUI 既有 smoke 的原验收状态由各自计划维护。
 
 ## Milestones
 

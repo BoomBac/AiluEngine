@@ -43,7 +43,7 @@ int main(int argc, char **argv)
                 "runtime project open");
         Require(project_manager.HasOpenedProject(), "runtime project is available");
 
-        const Project &project = project_manager.CurrentProject();
+        Project &project = project_manager.CurrentProject();
         Require(project.IsReadOnly(), "runtime project is read-only");
         Require(project.RootDirectory() == project_root, "runtime project root");
         Require(PathUtils::NormalizePathWithoutTrailingSlash(project.AssetDirectory()) ==

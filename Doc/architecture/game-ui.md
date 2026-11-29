@@ -45,6 +45,11 @@ target viewport via `EGameUIScaleMode`:
 - `kLetterbox`: uniformly fits `design_size` centered with viewport offset and hardware scissor clipping.
 - `kConstantPixelSize`: 1:1 target pixels without scaling.
 
+Authored Lua can set the presentation policy through `ui.set_scale_mode` and `ui.set_reference_resolution`. For a 1280×720
+fixed-coordinate canvas intended to scale with a 16:9 Player window, set `scale_with_screen_size` and reference `(1280, 720)`.
+An explicit `constant_pixel_size` requests original pixel geometry even when the window is larger; loading the widget's design size
+alone does not override that policy. Mouse hit testing uses the same viewport transform as rendering.
+
 The scale and offset are applied in `UIRenderer::SubmitBlock` (projection + custom scissor scaling/clipping) while layout
 and SDF radii remain in design coordinates. For game UI widgets (`Widget::IsGameUI()`), `Widget::ContentScale()` returns
 the runtime viewport scale factor instead of window DPI so text rasterization sharpens for viewport size without double
