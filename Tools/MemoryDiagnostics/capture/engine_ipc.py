@@ -33,7 +33,7 @@ def InvokeAutomationPipe(pipe_name, method, arguments=None, timeout_ms=2000):
     if not pipe_name:
         return {"connected": False, "reason": kPipeErrorMessage, "result": None}
 
-    k32 = ctypes.windll.kernel32
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     GENERIC_READ = 0x80000000
     GENERIC_WRITE = 0x40000000
     OPEN_EXISTING = 3
@@ -52,12 +52,23 @@ def InvokeAutomationPipe(pipe_name, method, arguments=None, timeout_ms=2000):
     k32.WriteFile.restype = ctypes.c_int
     k32.CloseHandle.argtypes = [ctypes.c_void_p]
 
-    if not k32.WaitNamedPipeW(pipe_name, timeout_ms):
-        return {"connected": False, "reason": f"Pipe unavailable ({pipe_name})", "result": None}
-
-    handle = k32.CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
-    if handle is None or handle == INVALID_HANDLE_VALUE:
-        return {"connected": False, "reason": f"CreateFileW failed for {pipe_name}", "result": None}
+    # The server closes/recreates its single pipe instance between requests; connect races are transient.
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+    operation, error = "WaitNamedPipeW", 0
+    while True:
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            return {"connected": False, "reason": f"{operation} connection timed out for {pipe_name} (last winerror={error})", "result": None}
+        operation = "WaitNamedPipeW"
+        if k32.WaitNamedPipeW(pipe_name, remaining_ms):
+            operation = "CreateFileW"
+            handle = k32.CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
+            if handle is not None and handle != INVALID_HANDLE_VALUE:
+                break
+        error = ctypes.get_last_error()
+        if error not in (2, 231):  # ERROR_FILE_NOT_FOUND / ERROR_PIPE_BUSY only.
+            return {"connected": False, "reason": f"{operation} failed for {pipe_name} (winerror={error})", "result": None}
+        time.sleep(min(0.002, max(0.0, deadline - time.monotonic())))
 
     try:
         req = json.dumps(

@@ -99,7 +99,7 @@ namespace Ailu::Tests
             }
             std::ofstream output(path);
             output << std::setprecision(12)
-                   << "frame_id,gpu_frame_id,warmup,cpu_frame_wall_ms,frame_interval_ms,cpu_main_work_ms,cpu_render_work_ms,"
+                   << "frame_id,gpu_frame_id,warmup,cpu_frame_wall_ms,frame_interval_ms,cpu_main_work_ms,cpu_render_work_ms,cpu_submit_ms,"
                       "cpu_wait_ms,cpu_render_frontend_ms,ui_prepare_record_ms,draw_count,scene_draw_count,dispatch_count,"
                       "pso_misses,pso_skips,entity_count,pass_count,scene_primitive_count,scene_prepare_count,view_count,"
                       "view_visible_primitive_counts,visible_primitive_count,visible_queue_count,render_graph_execution_count,"
@@ -119,6 +119,7 @@ namespace Ailu::Tests
                 const auto &gpu = frame._gpu;
                 output << frame._frame_id << ',' << gpu._frame_id << ',' << (index < _warmup) << ',' << frame._wall << ','
                        << frame._interval << ',' << frame._main << ',' << frame._stats.CommandRecordingTimeMs << ','
+                       << frame._stats.CommandSubmissionTimeMs << ','
                        << frame._stats.GpuLatency << ',' << frame._frontend << ',' << frame._ui << ',' << frame._stats.DrawCall << ','
                        << frame._stats.SceneDrawCount << ',' << frame._stats.DispatchCall << ',' << frame._stats.PsoCacheMissCount << ','
                        << frame._stats.PsoDrawSkippedCount << ',' << frame._entities << ',';
@@ -344,6 +345,17 @@ namespace Ailu::Tests
             _render_begin = Clock::now();
             if (_render_cpu_driver)
                 _render_cpu_driver->ApplyMainCamera();
+            else
+            {
+                // The existing ordinary E2E workload declares 704x384; pin it after Editor viewport layout updates.
+                auto *camera = Render::Camera::sCurrent;
+                Require(camera != nullptr, "Ordinary E2E raster workload requires its active camera");
+                if (camera->OutputSize() != Vector2UInt{704u, 384u})
+                {
+                    camera->OutputSize(704u, 384u);
+                    camera->MarkDirty();
+                }
+            }
         }
         void End()
         {

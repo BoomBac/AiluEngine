@@ -3,6 +3,7 @@
 #include "Automation/AutomationBatchRunner.h"
 #include "Automation/BenchmarkFrameCapture.h"
 #include "../../Test/E2eFrameCapture.h"
+#include "../../Test/GpuMemoryAllocatorBaselineProbe.h"
 #include "../../Test/Physics3DDeliveryRun.h"
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
@@ -1087,9 +1088,15 @@ int WINAPI WinMain(
     }
     bool physics_passed = !physics_validation || (physics_run->Passed() && Tests::E2eFrameCapture::CaptureScene(*physics_validation / "final-frame"));
     physics_run.reset();
-    const bool e2e_passed = !e2e_capture || (e2e_frames->Write(e2e_capture->_output_path) &&
+    bool e2e_passed = !e2e_capture || (e2e_frames->Write(e2e_capture->_output_path) &&
         Tests::E2eFrameCapture::CaptureScene(std::filesystem::path(e2e_capture->_output_path).parent_path() / "golden"));
     e2e_frames.reset();
+    Scope<Tests::GpuMemoryAllocatorBaselineProbe> creation_probe;
+    if (e2e_capture && e2e_passed && Tests::GpuMemoryAllocatorBaselineProbe::IsEnabled())
+    {
+        creation_probe = MakeScope<Tests::GpuMemoryAllocatorBaselineProbe>();
+        e2e_passed = creation_probe->Run(std::filesystem::path(e2e_capture->_output_path).parent_path() / "creation-probe");
+    }
     app._before_update.Unsubscribe(benchmark_handle);
     benchmark_handle = Delegate<>::kInvalidHandle;
     const bool benchmark_passed = !benchmark_capture ||
@@ -1121,6 +1128,11 @@ int WINAPI WinMain(
         LOG_INFO("[Plugin] Editor smoke activity: ticks={} workers={}", ticks ? ticks() : 0, workers ? workers() : 0);
     }
     app_finalizer.Finalize();
+    if (creation_probe)
+    {
+        e2e_passed = creation_probe->Finish() && e2e_passed;
+        creation_probe.reset();
+    }
     if (physics_validation)
     {
         const auto allocations = Physics3DRuntime::GetLiveSdkAllocationCount(), errors = Physics3DRuntime::GetSdkErrorCount();

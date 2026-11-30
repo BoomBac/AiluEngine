@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
 import statistics
 import subprocess
@@ -105,6 +106,26 @@ def _StopVerifiedProcess(proc, identity):
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def _RequestGracefulExit(proc, identity):
+    if proc is None or not identity:
+        raise RuntimeError("No verified Editor identity for graceful exit")
+    if proc.poll() is not None:
+        return "already_exited"
+    current = ReadProcess(proc.pid)
+    if current["pid"] != identity["pid"] or current["creation_time_utc"] != identity["creation_time_utc"]:
+        raise RuntimeError("Editor identity changed before graceful exit")
+    hwnd = _FindPidHwnd(proc.pid)
+    if not hwnd:
+        raise RuntimeError("Verified Editor has no visible window for WM_CLOSE")
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.PostMessageW.restype = wintypes.BOOL
+    if not user.PostMessageW(hwnd, 0x0010, 0, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    proc.wait(timeout=30)
+    return "wm_close"
 
 
 def _StageMemoryEditorRun(directory, executable, fixture_root, case, build, extra_engine_cfg=None):
@@ -355,6 +376,8 @@ def _MeasureOverhead(options, case, suite_dir, build, env_info, git_sha, dirty):
 
             cmd = [
                 str(staged["editor_exe"]), str(staged["project_file"]),
+                    "--editor-user-dir", str(staged["runtime"]),
+                    "--dock-layout", str(staged["runtime"] / "dock_layout.json"),
                 "--scene", staged["scene_uri"],
                 "--engine-res-root", str(staged["engine_res_root"]),
                 "--benchmark-frame-capture", str(warmup), str(samples), str(csv_path),
@@ -501,6 +524,8 @@ def RunMemoryBenchmark(options, case):
                 staged = _StageMemoryEditorRun(rep_dir, options.executable, options.fixture_root, case, build)
                 ed_args = [
                     str(staged["editor_exe"]), str(staged["project_file"]),
+                    "--editor-user-dir", str(staged["runtime"]),
+                    "--dock-layout", str(staged["runtime"] / "dock_layout.json"),
                     "--scene", staged["scene_uri"],
                     "--engine-res-root", str(staged["engine_res_root"]),
                 ]
@@ -509,6 +534,7 @@ def RunMemoryBenchmark(options, case):
 
                 ed_proc = None
                 ed_identity = None
+                oracle = {"passed": False, "failures": ["Capture did not complete"]}
                 try:
                     with (rep_dir / "editor.stdout.log").open("wb") as sout, (rep_dir / "editor.stderr.log").open("wb") as serr:
                         ed_proc = subprocess.Popen(ed_args, cwd=rep_dir, stdout=sout, stderr=serr, creationflags=kHiddenProcessFlags)
@@ -589,6 +615,25 @@ def RunMemoryBenchmark(options, case):
                             cap_info = _InvokeMemoryDiagCapture(ed_proc.pid, level, cap_dir, session_file=staged["session_file"], vmmap_path=options.vmmap, label="steady")
                             _EnrichCaptureManifest(cap_dir, case, build, git_sha, dirty, staged["scene_uri"], staged["engine_config"], label="steady")
                             oracle = _VerifyEditorFunctionalOracle(cap_dir, rep_dir)
+                            if case.get("capture_engine_inventory", False):
+                                from memory_diag import _AttachEngineTelemetry
+                                inventory_run = rep_dir / "engine_inventory_capture"
+                                (inventory_run / "raw").mkdir(parents=True)
+                                inventory_manifest = {"evidence": []}
+                                # Existing helper/server pin every page to one frozen snapshot; validate the assembled export here.
+                                telemetry = _AttachEngineTelemetry(SimpleNamespace(pipe_name=pipe, session_file=staged["session_file"]),
+                                                                   inventory_run, inventory_manifest, export_inventory=True)
+                                WriteJson(inventory_run / "manifest.json", inventory_manifest)
+                                inventory_path = inventory_run / "raw/engine_inventory.json"
+                                inventory = ReadJson(inventory_path) if inventory_path.is_file() else {}
+                                inv_summary = inventory.get("summary") or {}
+                                complete = bool(telemetry.get("inventory_export") and inventory.get("snapshot_id") and inv_summary.get("available")
+                                                and inv_summary.get("truncated") is False and inv_summary.get("returned_count") ==
+                                                len(inventory.get("gpu_resources") or []) == inv_summary.get("total_count"))
+                                oracle["engine_inventory"] = {"path": str(inventory_path), "summary": inv_summary, "complete": complete}
+                                if not complete:
+                                    oracle["passed"] = False
+                                    oracle["failures"].append("Engine inventory export unavailable, incomplete or truncated")
 
                         bundle = LoadRunBundle(cap_dir)
                         rec = ReconcileRun(bundle, domain="all")
@@ -603,7 +648,22 @@ def RunMemoryBenchmark(options, case):
                             "tool_process_working_set_bytes": ReadProcess(os.getpid())["bytes"]["working_set"],
                         })
                 finally:
-                    _StopVerifiedProcess(ed_proc, ed_identity)
+                    if case.get("graceful_exit", False):
+                        stop = {"mode": "graceful", "timeout": False}
+                        try:
+                            stop["mode"] = _RequestGracefulExit(ed_proc, ed_identity)
+                        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                            stop.update(mode="forced_fallback", timeout=isinstance(error, subprocess.TimeoutExpired), error=str(error))
+                        _StopVerifiedProcess(ed_proc, ed_identity)
+                        stop["exit_code"] = ed_proc.poll() if ed_proc else None
+                        if stop["mode"] == "forced_fallback" or stop["exit_code"] != 0:
+                            oracle["passed"] = False
+                            oracle["failures"].append(f"Editor natural teardown failed: {stop}")
+                        WriteJson(rep_dir / "editor-stop.json", stop)
+                    else:
+                        _StopVerifiedProcess(ed_proc, ed_identity)
+                    if case.get("preserve_runtime_logs", False) and (staged["runtime"] / "FileAppender_log.txt").is_file():
+                        shutil.copy2(staged["runtime"] / "FileAppender_log.txt", rep_dir / "runtime-FileAppender_log.txt")
                     shutil.rmtree(staged["runtime"], ignore_errors=True)
                     shutil.rmtree(staged["project"], ignore_errors=True)
 

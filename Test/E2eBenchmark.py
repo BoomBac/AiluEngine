@@ -23,6 +23,7 @@ kMetrics = {
     "frame_interval_ms": ("ms", "consecutive before_update boundaries, including message pump and capture bookkeeping"),
     "cpu_main_work_ms": ("ms", "before_update to PrepareRender; serialized main thread, includes marker/camera setup"),
     "cpu_render_work_ms": ("ms", "production CommandRecordingTimeMs: native recorder work sum; not full RenderPipeline wall"),
+    "cpu_submit_ms": ("ms", "DIRECT submit CPU wall sum from CommandSubmissionTimeMs; includes state planning/Execute/Signal, excludes callbacks"),
     "cpu_wait_ms": ("ms", "production GpuLatency: single-window MoveToNextFrame call wall, including frame-fence wait/bookkeeping"),
     "cpu_render_frontend_ms": ("ms", "PrepareRender to after_update; includes native drain, Present API and waits; overlaps other metrics"),
     "ui_prepare_record_ms": ("ms", "UIRenderer paint-build/upload/submit CPU counters; excludes GPU UI execution"),
@@ -73,6 +74,7 @@ kRenderCpuMetrics = ("view_count", "scene_primitive_count", "scene_prepare_count
                      "material_submission_cache_miss_count", "pipeline_intern_count", "material_intern_count",
                      "cpu_render_recording_ms", "driver_transform_ms")
 kSources = ("Test/E2eFrameCapture.h", "Test/E2eBenchmark.py", "Test/E2eBenchmarkCases.json", "Test/E2eBenchmarkTests.py",
+            "Test/GpuMemoryAllocatorBaselineProbe.h",
             "Test/BenchmarkGpuQueries.h", "Test/BenchmarkData.py", "Test/BenchmarkSchema.json", "Test/BenchmarkCases.json",
             "Test/CpuBenchmark.py", "Test/RunBenchmark.py", "Editor/Src/EditorMain.cpp", "Player/Src/PlayerMain.cpp",
             "Player/Src/PlayerApp.cpp", "Engine/Inc/Framework/Common/Application.h", "Engine/Src/Framework/Common/Application.cpp",
@@ -302,6 +304,8 @@ def AnalyzeE2e(directory):
                 raise ValueError("Background Renderer case did not retain a hidden compatibility window")
         with (directory / "native.csv").open(encoding="utf-8", newline="") as source:
             raw = list(csv.DictReader(source))
+        if raw and "cpu_submit_ms" not in raw[0]:
+            unavailable["cpu_submit_ms"] = "Not emitted by this older E2E native collector"
         if not run.get("source_unchanged", True): raise ValueError("Source changed during native execution")
         if len(raw) != run["warmup"] + run["samples"]: raise ValueError("Incomplete raw frame count")
         integer_fields = ("frame_id", "gpu_frame_id", "warmup", "draw_count", "scene_draw_count", "dispatch_count", "pso_misses",
@@ -458,8 +462,8 @@ def AnalyzeE2e(directory):
         if run.get("debug_report_required"):
             debug = ReadJson(directory / "d3d-validation.json")
             if debug.get("completed") is not True or debug.get("errors") != 0: raise ValueError("Incomplete/failed D3D correctness report")
-        log = directory / "FileAppender_log.txt"
-        if log.exists() and re.search(r"\[(?:ERROR|FATAL)\]", log.read_text(encoding="utf-8-sig", errors="replace")):
+        logs = (directory / "FileAppender_log.txt", directory / "runtime/FileAppender_log.txt")
+        if any(log.exists() and re.search(r"\[(?:ERROR|FATAL)\]", log.read_text(encoding="utf-8-sig", errors="replace")) for log in logs):
             raise ValueError("Native error diagnostics present")
     except (ValueError, KeyError, OSError, TypeError, csv.Error) as error:
         failures.append(str(error))
@@ -643,7 +647,8 @@ def Stage(directory, options, case, build):
         project_config = ReadJson(fixture / "RhiValidation.ailuproject")
         project_config["_startup_scene"] = config["_scene_path"]
         WriteJson(project / "Benchmark.ailuproject", project_config)
-        command = [str(runtime / "Editor.exe"), str(project / "Benchmark.ailuproject"), "--scene", config["_scene_path"],
+        command = [str(runtime / "Editor.exe"), str(project / "Benchmark.ailuproject"), "--editor-user-dir", str(runtime),
+                   "--dock-layout", str(runtime / "dock_layout.json"), "--scene", config["_scene_path"],
                    "--engine-res-root", str(project / "Engine/Res"), "--e2e-capture", str(options.warmup_frames),
                    str(options.sample_frames), str(native)]
         if case.get("render_cpu"):
