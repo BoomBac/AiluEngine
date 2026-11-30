@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M0 — Baseline & Audit / PASS; checkpoint pending**. Finish explicit checkpoint before reading/implementing M1.
+**M1 — Extract FreeRangeAllocator / PASS; checkpoint pending**. Save checkpoint before reading/implementing M2.
 
 - Source baseline: local master `17ace692e590b3c982005f475f66cbe7621e4f8e`.
 - Worktree: `C:/Users/BoomBac/.codex/worktrees/gpu-memory-allocator/AiluEngine`; branch `codex/gpu-memory-allocator`.
@@ -13,8 +13,8 @@
 
 | Milestone | Status | Evidence / remaining |
 |---|---|---|
-| M0 | PASS | Source/CPU RED/native/scene/performance/memory evidence complete; explicit checkpoint pending |
-| M1 | NOT STARTED | — |
+| M0 | PASS | `cd0100800ec696b87422d97fa0ec6652a596616c`; m0-validation-report.md +external evidence |
+| M1 | PASS | m1-validation-report.md; Debug/Release fixed cases,200000 random operations each, OOM strong-guarantee checks; checkpoint pending |
 | M2 | NOT STARTED | — |
 | M3 | NOT STARTED | — |
 | M4 | NOT STARTED | — |
@@ -62,7 +62,8 @@
 | Actual frame/probe | current-v2-baseline-measurements.json: Debug1 +Release3, each120 warmup/300 valid samples; real GPU timestamps/image/geometry oracle;300 creates/destruction callbacks and normal Finalize |
 | Collector CPU checks |44 existing E2e tests and12 probe v2 acceptance/rejection/percentile cases PASS; synthetic data never performance evidence |
 | Memory lane | ordinary3d-memory-inventory-v2-02 all3 PASS; memory-v2-independent-measurements.json independently validates complete row sums/backing dedup/DXGI/logs/natural exit |
-| M1–M5 | NOT RUN |
+| M1 | PASS; M1/acceptance.json +both configurations logs; one build per configuration, Debug Engine link PASS |
+| M2–M5 | NOT RUN |
 
 Frame lane: hidden `render.cpu.submission.1k.same`, fixed pose/1000 visible primitives, window1280x720/native704x384, seed17/serialized_main/VSyncOFF.
 Memory lane: original static Baseline3D9 meshes+1 directional light, same Release binary, ready+steady/settle120, separate scope.
@@ -71,14 +72,14 @@ See baseline.md and m0-validation-report.md for exact tables/commands/paths.
 
 ## Blockers
 
-No current blocker or required Architecture Constraint/Non-goal exception. Do not implement M1 until the M0 checkpoint is saved.
+No current blocker or required Architecture Constraint/Non-goal exception. M0 checkpoint is saved; no current M1 blocker.
 Old v1 probe manual-drain cohort stack overflow (0xC00000FD) had no captured fault stack and did not reproduce in18 diagnostic children. Entire old cohort INVALID; v2 all four normal processes PASS. Do not call it a proven production fix.
 
 ## Next Step
 
-1. Final diff/document review and explicit-file M0 checkpoint, excluding private presets; no more baseline reruns required.
-2. Record checkpoint hash, switch Current Milestone to M1, read m1-free-range-allocator.md and relevant current Core/Page source.
-3. Parallelize algorithm and independent CPU oracle within M1; batch edits then one necessary Debug build. Preserve all hard stage gates.
+1. M1 final diff and explicit checkpoint (only new Core/test files, CMake target and stage docs; never private presets).
+2. Record hash and switch to M2; read m2-page-migration.md +current Page/GPUResourceManager/D3DConstantBuffer/recording retention sources. No M3 work yet.
+3. Batch current-stage changes, only necessary CPU/CB QueueGate checks and one Debug build; user requested speed, do not repeat unaffected M0 cohorts.
 
 ## Known Follow-ups
 
@@ -86,10 +87,12 @@ Tier1 policy will be fixture-tested on Tier2 hardware; no physical Tier1 device.
 
 ## Outcomes
 
-M0 PASS: production allocation strategy unchanged; complete source/native/slice audit, four CPU RED,18 native processes, Debug reference, three optimized scene/probe processes and three complete inventory/natural-exit processes. Reports preserve all failed/diagnostic evidence and precise measurement limits. Checkpoint pending; M1 not started.
+M0 PASS: production allocation strategy unchanged; complete source/native/slice audit, four CPU RED,18 native processes, Debug reference, three optimized scene/probe processes and three complete inventory/natural-exit processes. Reports preserve all failed/diagnostic evidence and precise measurement limits. Checkpoint `cd0100800ec696b87422d97fa0ec6652a596616c` saved; M1 implementation now in progress.
 
 ## Resume Protocol
 
 Read README.md +this file +only current milestone. Check git status, current task processes and latest evidence before launch. Never reuse original checkout/shared build binaries. Keep private presets out of commits. Stage hard gates remain sequential; independent source/test work may be parallel within current stage. All test artifacts stay on F:.
 
 Full pre-consolidation M0 working chronology is retained at `M0/progress-before-m0-consolidation.md`; authoritative current state is above.
+
+M1 outcome: new pure integer dual-index allocator only; no old production Page changes. Independent metadata-failure and randomized oracles pass in both configurations. Service403 interrupted the test subagent; parent completed the test and another agent independently reviewed it. Checkpoint pending.

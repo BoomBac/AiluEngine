@@ -102,7 +102,11 @@ largest_free == max(free.size) 或空集合时 0
 
 ## Acceptance Criteria (Gate M1)
 
-- [ ] 所有 RANGE case 及随机 oracle PASS（Debug/Release）；错误输入/异常不改变有效状态。
-- [ ] 两索引同步、无零范围、合并正确、`u64` 大范围测试通过。
-- [ ] 无 DX12/Render/Fence 依赖；无旧生产 Page 行为变化；无新增全局状态。
-- [ ] 交付简短 API/invariants 说明、日志/JSON、代码 checkpoint；更新 `progress.md`，进入 M2。
+- [x] 所有 RANGE case 及随机 oracle PASS（Debug/Release）；错误输入/异常不改变有效状态。
+- [x] 两索引同步、无零范围、合并正确、`u64` 大范围测试通过。
+- [x] 无 DX12/Render/Fence 依赖；无旧生产 Page 行为变化；无新增全局状态。
+- [x] 交付简短 API/invariants 说明、日志/JSON、代码 checkpoint；更新 `progress.md`，进入 M2。
+
+## Actual outcome
+
+**PASS (2026-11-30)**. See [m1-validation-report.md](m1-validation-report.md) and external M1/acceptance.json. Debug/Release independently pass RANGE01–08,200000 random operations/configuration and all split/free metadata OOM sites; Debug Engine build passes. Old Page and all production callers remain unchanged. Stage checkpoint is maintained in progress.md.

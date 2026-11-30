@@ -1666,3 +1666,16 @@ get_property(test_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(target_name IN LISTS test_directory_targets)
     set_property(TARGET ${target_name} PROPERTY FOLDER "Tests")
 endforeach()
+
+# Pure integer range allocation: compile the production implementation without Engine/GPU initialization.
+add_executable(FreeRangeAllocatorSmoke EXCLUDE_FROM_ALL FreeRangeAllocatorSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Framework/Common/FreeRangeAllocator.cpp")
+target_compile_features(FreeRangeAllocatorSmoke PRIVATE cxx_std_20)
+target_include_directories(FreeRangeAllocatorSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(FreeRangeAllocatorSmoke PRIVATE AILU_BUILD_DLL)
+if(MSVC)
+    target_compile_options(FreeRangeAllocatorSmoke PRIVATE /utf-8 /wd4251)
+endif()
+set_target_properties(FreeRangeAllocatorSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME FreeRangeAllocatorSmoke COMMAND FreeRangeAllocatorSmoke)
