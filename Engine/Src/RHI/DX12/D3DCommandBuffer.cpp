@@ -219,6 +219,7 @@ namespace Ailu::RHI::DX12
         if (_default_descriptor_recording) _default_descriptor_recording->_resources.clear();
         _state_tracker.ReleaseRecordedResources();
         _barrier_resources.clear();
+        _constant_buffer_slices.clear();
         _pipeline_objects.clear();
         _upload_version_resources.clear();
         _uploaded_buffer_versions.clear();
@@ -626,6 +627,7 @@ namespace Ailu::RHI::DX12
     {
         if (!_is_submitted)
             return !_submission_started;
-        return GraphicsContext::Get().GetFenceValueGPU() >= _fence_value;
+        const u64 completed_fence = GraphicsContext::Get().GetFenceValueGPU();
+        return completed_fence != UINT64_MAX && completed_fence >= _fence_value;
     }
 }// namespace Ailu::RHI::DX12

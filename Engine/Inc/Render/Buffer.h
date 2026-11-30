@@ -322,6 +322,7 @@ namespace Ailu
             }
 
         protected:
+            virtual bool IsStorageAvailableForReuse() const { return true; }
             u8 *_data = nullptr;
             u64 _requested_size = 0u;
         };

@@ -560,10 +560,36 @@ The asynchronous `Create` path, later versioned `SetData` copies, registry publi
 created fence 0 describes allocation readiness only and never certifies later uploads or GPU results. `BUFFER-READBACK` includes a gated DIRECT-queue
 regression that distinguishes allocation-only readiness from normalized implicit-counter initialization; the existence of that check is not a runtime PASS.
 
-ConstBufferPool leases become reusable only when FrameResourceManager returns to their slot after waiting for its
-final submission Fence. Frame count age alone does not publish a free lease. Requested bytes are refreshed on
-each acquire, independently of allocation capacity. Dynamic Vertex/Index rebuilds retain old mapped storage
-through the initial-data copy and retain recorded native references through their Fence.
+### ConstantBuffer slice storage
+
+Legacy ConstantBuffer storage uses GpuResourceManager's committed UPLOAD pages, each containing a FreeRangeAllocator.
+This pool accepts only 256-byte alignment, uses checked u64 sizes/IDs, and grows beyond its default 2 MiB page for a legal large request.
+Native buffer Width and range capacity match. Stable shared pages own the persistent Map and native COM reference.
+The old RHI Page free-list/frame-retirement implementation is removed; DescriptorPage and UploadBuffer::Page remain separate.
+
+A move-only Allocation owns one exact slice token. The token holds its page without a raw manager/context pointer;
+the manager keeps a weak-token record with the exact range. D3DConstantBuffer retains that token in the native command before recording the root CBV.
+Unexecuted cancellation or actual Fence-ready command cleanup releases command leases; execute followed by failed Signal remains pinned.
+ReleaseSpace returns a range only after its token expires. It uses no frame age or GPU wait, retains at most two empty default pages,
+and drops empty oversized pages. Native initialization failure and discarded-page final Unmap/COM release occur outside the pool mutex.
+Stats count pending expired-token records as allocations until collection; they are not free bytes.
+
+~~~mermaid
+flowchart LR
+    CB[CB Allocation] --> T[Exact slice token]
+    CMD[Command through Fence completion or cancellation] --> T
+    T --> P[Shared mapped UPLOAD page]
+    M[Manager record] -. weak token .-> T
+    M --> P
+    P --> R[FreeRangeAllocator]
+    M --> C[Collect after token expires]
+    C --> R
+~~~
+
+ConstBufferPool nodes become reusable only after FrameResourceManager returns to their slot and waits for its final submission Fence,
+and the storage token is exclusive to that buffer. A delayed recording can therefore prevent overwrite after slot availability is published.
+Requested bytes refresh independently of capacity. The token protects lifetime/reuse; it does not authorize concurrent SetData writes.
+Dynamic Vertex/Index rebuilds retain old mapped storage through the initial-data copy and recorded native references through their Fence.
 
 上传路径优化时区分：
 

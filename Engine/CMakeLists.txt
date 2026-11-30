@@ -138,9 +138,7 @@ set(RHI_DX12
         Inc/RHI/DX12/D3DQueueResourceStateTracker.h
         Src/RHI/DX12/D3DQueueResourceStateTracker.cpp
         Inc/RHI/DX12/GPUResourceManager.h
-        Src/RHI/DX12/GPUResourceManager.cpp
-        Inc/RHI/DX12/Page.h
-        Src/RHI/DX12/Page.cpp)
+        Src/RHI/DX12/GPUResourceManager.cpp)
 set(UI_MODULE
         Inc/UI/UIFramework.h
         Src/UI/UIFramework.cpp

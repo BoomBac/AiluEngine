@@ -130,13 +130,14 @@ namespace Ailu::RHI::DX12
 	class D3DConstantBuffer : public ConstantBuffer
 	{
 	public:
-		D3DConstantBuffer(u32 size);
-		~D3DConstantBuffer() override;
+		AILU_API D3DConstantBuffer(u32 size);
+		AILU_API ~D3DConstantBuffer() override;
         void Reset() final;
-		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, GpuResourceManager::Get()->NativeResource(_alloc)}; }
+		Render::NativeHandle NativeResource() final { return {Render::RendererAPI::ERenderAPI::kDirectX12, _alloc.NativeResource()}; }
 	private:
         void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
 	private:
+        bool IsStorageAvailableForReuse() const final { return _alloc.IsExclusivelyOwned(); }
         GpuResourceManager::Allocation _alloc;
 	};
 }

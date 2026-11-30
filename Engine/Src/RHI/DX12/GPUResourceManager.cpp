@@ -1,141 +1,278 @@
-//
-// Created by 22292 on 2024/10/27.
-//
 #include "RHI/DX12/GPUResourceManager.h"
-#include "RHI/DX12/D3DContext.h"
+#include "Framework/Common/Allocator.hpp"
 #include "RHI/DX12/D3DBufferFactory.h"
+#include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/dxhelper.h"
-#include <Framework/Common/Application.h>
-#include <Framework/Common/Allocator.hpp>
-#include <Framework/Common/Log.h>
-
-using namespace Ailu::Render;
+#include <algorithm>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace Ailu::RHI::DX12
 {
-    namespace
+    class GPUResourcePage final
     {
-        inline void NameAndLogGpuPage(ID3D12Resource* resource, const String& name)
-        {
-            if (resource == nullptr)
-                return;
-            SetName(resource, ToWChar(name).c_str());
-            //LOG_INFO("D3D12 resource created: name={}, ptr={}", name, static_cast<const void*>(resource));
-        }
-    }
+        friend class GpuResourceManager;
 
-    GPUResourcePage::GPUResourcePage(u16 id, D3D12_HEAP_TYPE type, u32 size) : Page(id,size),_type(type)
-    {
-        auto heap_prop = CD3DX12_HEAP_PROPERTIES(type);
-        if (type == D3D12_HEAP_TYPE_UPLOAD)
+    public:
+        GPUResourcePage(u64 id, u64 capacity) : _id(id), _ranges(capacity) {}
+        void InitializeNative(ID3D12Device *device, u32 validation_fault)
         {
-            auto& d3d_context = static_cast<D3DContext&>(GraphicsContext::Get());
-            size = AlignTo(size);
-            _size = size;
-            const ::Ailu::RHI::BufferDesc desc{size, EBufferUsage::kUniform | EBufferUsage::kCopySource, EMemoryUsage::kCpuUpload};
-            const auto created = CreateCommittedBuffer(d3d_context.GetDevice(), desc, _res.GetAddressOf());
+            const u64 capacity = _ranges.Capacity();
+            if (capacity > std::numeric_limits<size_t>::max()) throw std::invalid_argument("Upload page exceeds CPU addressable size");
+            const auto name = L"UploadPage_" + std::to_wstring(_id);
+            const BufferDesc desc{capacity, EBufferUsage::kUniform | EBufferUsage::kCopySource, EMemoryUsage::kCpuUpload};
+            (void) validation_fault;
+#if defined(_DEBUG)
+            if (validation_fault == static_cast<u32>(GpuResourceManager::EValidationAllocationFault::kBeforeNativeCreate)) throw std::bad_alloc();
+#endif
+            const auto created = CreateCommittedBuffer(device, desc, _res.GetAddressOf());
             if (!created && created._native_result == E_INVALIDARG) throw std::invalid_argument(created._error);
             ThrowIfFailed(created._native_result);
-            const D3D12_RANGE no_read{0, 0};
-            ThrowIfFailed(_res->Map(0, &no_read, reinterpret_cast<void **>(&_ptr_cpu)));
-            _ptr_gpu = _res->GetGPUVirtualAddress();
-            NameAndLogGpuPage(_res.Get(), std::format("UploadPage_{}", s_global_id++));
+            if (created._allocated_size != capacity || _res->GetDesc().Width != _ranges.Capacity())
+                throw std::runtime_error("Upload page native width differs from range capacity");
+            ThrowIfFailed(_res->SetName(name.c_str()));
+            void *mapped = nullptr;
+            const D3D12_RANGE no_read{0u, 0u};
+#if defined(_DEBUG)
+            if (validation_fault == static_cast<u32>(GpuResourceManager::EValidationAllocationFault::kBeforeMap)) throw std::bad_alloc();
+#endif
+            ThrowIfFailed(_res->Map(0u, &no_read, &mapped));
+            _is_mapped = true;
+            _ptr_cpu = static_cast<u8 *>(mapped);
+            const auto gpu = _res->GetGPUVirtualAddress();
+            if (mapped == nullptr || capacity > std::numeric_limits<std::uintptr_t>::max() - reinterpret_cast<std::uintptr_t>(mapped) || gpu == 0u ||
+                (gpu & 255u) != 0u || capacity > std::numeric_limits<u64>::max() - gpu)
+            {
+                throw std::runtime_error("Upload page mapped address range is invalid");
+            }
+            _ptr_gpu = gpu;
         }
-        else
+        ~GPUResourcePage()
         {
-            LOG_WARNING("GPUResourcePage::GPUResourcePage: type is not D3D12_HEAP_TYPE_UPLOAD");
+            if (_is_mapped) _res->Unmap(0u, nullptr);
         }
-    }
-    GPUResourcePage::GPUResourcePage(GPUResourcePage &&other) noexcept : Page(std::move(other))
+        ID3D12Resource *NativeResource() const noexcept { return _res.Get(); }
+
+    private:
+        u64 _id;
+        FreeRangeAllocator _ranges;
+        Microsoft::WRL::ComPtr<ID3D12Resource> _res;
+        bool _is_mapped = false;
+        u8 *_ptr_cpu = nullptr;
+        D3D12_GPU_VIRTUAL_ADDRESS _ptr_gpu = 0u;
+    };
+
+    struct GpuResourceManager::Token
     {
-       other._res.Swap( _res );
-       _ptr_cpu = other._ptr_cpu;
-       _ptr_gpu = other._ptr_gpu;
-       _type = other._type;
-       other._ptr_gpu = 0u;
-       other._ptr_cpu = nullptr;
-       other._res = nullptr;
+        // Assigned before publication and immutable afterwards. No manager/context pointer or destruction callback.
+        std::shared_ptr<GPUResourcePage> _page;
+    };
+
+    GpuResourceManager::Allocation::Allocation(Allocation &&other) noexcept { *this = std::move(other); }
+
+    GpuResourceManager::Allocation &GpuResourceManager::Allocation::operator=(Allocation &&other) noexcept
+    {
+        if (this == &other) return *this;
+        Reset();
+        _page_id = std::exchange(other._page_id, 0u);
+        _allocation_id = std::exchange(other._allocation_id, 0u);
+        _offset = std::exchange(other._offset, 0u);
+        _size = std::exchange(other._size, 0u);
+        _cpu_ptr = std::exchange(other._cpu_ptr, nullptr);
+        _gpu_ptr = std::exchange(other._gpu_ptr, 0u);
+        _token = std::move(other._token);
+        return *this;
     }
-    //-----------------------------------------------------------------------------------------------------------------------------------------------
-    static GpuResourceManager* s_GpuResourceManager = nullptr;
+
+    void GpuResourceManager::Allocation::Reset() noexcept
+    {
+        _token.reset();
+        _page_id = _allocation_id = _offset = _size = _gpu_ptr = 0u;
+        _cpu_ptr = nullptr;
+    }
+
+    ID3D12Resource *GpuResourceManager::Allocation::NativeResource() const noexcept
+    { return _token && _token->_page ? _token->_page->NativeResource() : nullptr; }
+
+    static GpuResourceManager *s_gpu_resource_manager = nullptr;
+
+    GpuResourceManager::GpuResourceManager(ID3D12Device *device) : _device(device)
+    {
+        if (device == nullptr) throw std::invalid_argument("Upload page manager requires a device");
+    }
+    GpuResourceManager::~GpuResourceManager() = default;
+
     void GpuResourceManager::Init()
     {
-        s_GpuResourceManager = AL_NEW_TAG(EMemoryTag::kRenderer, GpuResourceManager);
+        if (s_gpu_resource_manager) throw std::logic_error("Upload page manager is already initialized");
+        auto *device = static_cast<D3DContext &>(Render::GraphicsContext::Get()).GetDevice();
+        s_gpu_resource_manager = AL_NEW_TAG(EMemoryTag::kRenderer, GpuResourceManager, device);
     }
     void GpuResourceManager::Shutdown()
     {
-        AL_DELETE(s_GpuResourceManager);
+        auto *manager = std::exchange(s_gpu_resource_manager, nullptr);
+        AL_DELETE(manager);
     }
-    GpuResourceManager *GpuResourceManager::Get()
+    GpuResourceManager *GpuResourceManager::Get() { return s_gpu_resource_manager; }
+
+    GpuResourceManager::Allocation GpuResourceManager::Allocate(u64 size, D3D12_HEAP_TYPE type, u64 alignment)
     {
-        return s_GpuResourceManager;
-    }
-    //-------------------------------------------------------------------------------------------------------------------------------------------------
-    GpuResourceManager::Allocation GpuResourceManager::Allocate(u32 size, D3D12_HEAP_TYPE type)
-    {
-        static bool s_first_alloc = true;
-        if (s_first_alloc)
+        if (type != D3D12_HEAP_TYPE_UPLOAD || alignment != 256u || size == 0u || size > std::numeric_limits<u64>::max() - 255u)
+            throw std::invalid_argument("Upload page allocation requires nonzero size, UPLOAD heap and 256-byte alignment");
+        const u64 aligned_size = (size + 255u) & ~u64{255u};
+        // These owners outlive the lock on all exception paths, so unpublished pages are released outside the pool mutex.
+        std::shared_ptr<GPUResourcePage> page;
+        std::shared_ptr<Token> token;
+        Allocation allocation;
+        std::lock_guard lock(_mutex);
+#if defined(_DEBUG)
+        const u32 validation_fault = static_cast<u32>(std::exchange(_validation_allocation_fault, EValidationAllocationFault::kNone));
+#else
+        constexpr u32 validation_fault = 0u;
+#endif
+        if (_next_allocation_id == std::numeric_limits<u64>::max()) throw std::overflow_error("Upload allocation identity exhausted");
+        const auto find_page = [&]() -> std::shared_ptr<GPUResourcePage>
         {
-            //防止vec扩容后，原有的allocation中存储的page指针失效
-            _pages.reserve(10);
-            s_first_alloc = false;
+            for (const auto &candidate: _pages)
+                if (candidate->_ranges.CanAllocate(aligned_size, alignment)) return candidate;
+            return {};
+        };
+        page = find_page();
+        if (!page)
+        {
+            CollectExpiredLocked();
+            page = find_page();
         }
-        if (!_page_free_space_lut.contains(type))
+        const bool new_page = !page;
+        if (new_page)
         {
-            _page_free_space_lut[type] = std::multimap<u32, u16>{};
+            if (_next_page_id == std::numeric_limits<u64>::max()) throw std::overflow_error("Upload page identity exhausted");
+            if (_pages.size() == _pages.max_size()) throw std::length_error("Upload page collection exhausted");
+            _pages.reserve(_pages.size() + 1u);
+            page = std::make_shared<GPUResourcePage>(_next_page_id, std::max(kPerPageSize, aligned_size));
+            page->InitializeNative(_device.Get(), validation_fault);
         }
-        auto page_it = _page_free_space_lut[type].lower_bound(size);
-        if (page_it == _page_free_space_lut[type].end())
+        token = std::make_shared<Token>();
+#if defined(_DEBUG)
+        if (validation_fault == static_cast<u32>(EValidationAllocationFault::kBeforeRecord)) throw std::bad_alloc();
+#endif
+        const auto record = _records.emplace(_next_allocation_id, Record{token, {}, {}}).first;
+        AllocationRange range;
+        try
         {
-            page_it = AddNewPage(type);
-        }
-        auto& page = _pages[page_it->second];
-        i64 offset = page.Allocate(size);
-        if (offset != -1)
-        {
-            _page_free_space_lut[type].erase(page_it);
-            _page_free_space_lut[type].emplace(std::make_pair((u32)page.AvailableSize(),page.PageID()));
-            if (type == D3D12_HEAP_TYPE_UPLOAD)
+            if (!page->_ranges.Allocate(aligned_size, alignment, range))
             {
-                Allocation allocation(page._id, offset, size);
-                allocation._cpu_ptr = reinterpret_cast<u8 *>(page._ptr_cpu) + offset;
-                allocation._gpu_ptr = page._ptr_gpu + offset;
-                return allocation;
+                _records.erase(record);
+                return {};
             }
         }
-        else
+        catch (...)
         {
-            LOG_ERROR("GpuResourceManager::Allocate: allocate failed");
+            _records.erase(record);
+            throw;
         }
-        return Allocation(-1,0u,0u);
-    }
-    void GpuResourceManager::Free(GpuResourceManager::Allocation &&handle)
-    {
-        AL_ASSERT(handle._page_id < _pages.size());
-        _pages[handle._page_id].Free(handle._offset, handle._size,Application::Application::Get().GetFrameCount());
-    }
-    ID3D12Resource *GpuResourceManager::NativeResource(const GpuResourceManager::Allocation &handle) const
-    {
-        if (handle._page_id >= _pages.size())
-            return nullptr;
-        return _pages[handle._page_id]._res.Get();
-    }
-    u32 GpuResourceManager::ReleaseSpace()
-    {
-        _page_free_space_lut.clear();
-        u32 release_num = 0u;
-        for (auto& page : _pages)
+
+        // All remaining publication steps are scalar/shared-owner assignments or a reserved vector insertion; none can throw.
+        record->second._page = page;
+        record->second._range = range;
+        token->_page = page;
+        if (new_page)
         {
-            release_num += page.ReleaseAllStaleBlock(Application::Application::Get().GetFrameCount());
-            _page_free_space_lut[page._type].emplace(std::make_pair((u32)page.AvailableSize(), page.PageID()));
+            _pages.push_back(page);
+            ++_next_page_id;
         }
-        return release_num;
-    }
-    std::multimap<u32, u16>::iterator GpuResourceManager::AddNewPage(D3D12_HEAP_TYPE type, u32 size)
-    {
-        GPUResourcePage new_page(static_cast<u16>(_pages.size()), type, size);
-        _pages.emplace_back(std::move(new_page));
-        return _page_free_space_lut[type].emplace(std::make_pair(size, static_cast<u16>(_pages.size() - 1)));
+        allocation._page_id = page->_id;
+        allocation._allocation_id = _next_allocation_id++;
+        allocation._offset = range._offset;
+        allocation._size = range._size;
+        allocation._cpu_ptr = page->_ptr_cpu + range._offset;
+        allocation._gpu_ptr = page->_ptr_gpu + range._offset;
+        allocation._token = std::move(token);
+        return allocation;
     }
 
-}
+    void GpuResourceManager::Free(Allocation &&handle) noexcept { handle.Reset(); }
+    ID3D12Resource *GpuResourceManager::NativeResource(const Allocation &handle) const noexcept { return handle.NativeResource(); }
+
+    u64 GpuResourceManager::CollectExpiredLocked()
+    {
+        u64 released = 0u;
+        for (auto it = _records.begin(); it != _records.end();)
+        {
+            if (!it->second._token.expired())
+            {
+                ++it;
+                continue;
+            }
+            const auto &record = it->second;
+            if (!record._page->_ranges.Free(record._range._offset, record._range._size))
+                throw std::logic_error("Upload allocation record differs from its live range");
+            released += record._range._size;
+            it = _records.erase(it);
+        }
+        return released;
+    }
+
+    u64 GpuResourceManager::ReleaseSpace()
+    {
+        std::vector<std::shared_ptr<GPUResourcePage>> discarded;
+        u64 released = 0u;
+        {
+            std::lock_guard lock(_mutex);
+            discarded.reserve(_pages.size());
+            released = CollectExpiredLocked();
+            u64 empty_default_pages = 0u;
+            for (auto it = _pages.begin(); it != _pages.end();)
+            {
+                const auto &page = *it;
+                if (page->_ranges.AllocationCount() != 0u)
+                {
+                    ++it;
+                    continue;
+                }
+                if (page->_ranges.Capacity() > kPerPageSize || empty_default_pages >= 2u)
+                {
+                    discarded.push_back(std::move(*it));
+                    it = _pages.erase(it);
+                }
+                else
+                {
+                    ++empty_default_pages;
+                    ++it;
+                }
+            }
+        }
+        // The final shared references to discarded native pages are released after unlocking.
+        return released;
+    }
+
+#if defined(_DEBUG)
+    void GpuResourceManager::SetValidationAllocationFault(EValidationAllocationFault fault)
+    {
+        std::lock_guard lock(_mutex);
+        _validation_allocation_fault = fault;
+    }
+#endif
+
+    GpuResourceManager::Stats GpuResourceManager::CaptureStats() const
+    {
+        std::lock_guard lock(_mutex);
+        Stats stats;
+        stats._page_count = static_cast<u64>(_pages.size());
+        stats._allocation_count = static_cast<u64>(_records.size());
+        for (const auto &page: _pages)
+        {
+            stats._capacity_bytes += page->_ranges.Capacity();
+            stats._available_bytes += page->_ranges.AvailableSize();
+        }
+        for (const auto &[id, record]: _records)
+        {
+            (void) id;
+            if (record._token.expired()) ++stats._pending_count;
+        }
+        return stats;
+    }
+}// namespace Ailu::RHI::DX12

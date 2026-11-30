@@ -2021,7 +2021,7 @@ namespace Ailu::RHI::DX12
                 origin_res_num -= _global_tracked_resource.size();
             LOG_MODULE_DEBUG(ELogModule::kRHI, "D3DContext::EndFrame: Resource cleanup, {} resources released.", origin_res_num);
             }
-            if (u32 release_size = GpuResourceManager::Get()->ReleaseSpace(); release_size > 0u)
+            if (u64 release_size = GpuResourceManager::Get()->ReleaseSpace(); release_size > 0u)
             LOG_MODULE_DEBUG(ELogModule::kRHI, "D3DContext::EndFrame: Resource cleanup, {} byte released.", release_size);
             if (RenderTexture::TotalGPUMemerySize() > kMaxRenderTextureMemorySize)
             {
@@ -2325,7 +2325,7 @@ namespace Ailu::RHI::DX12
                 origin_res_num -= _global_tracked_resource.size();
                 LOG_MODULE_DEBUG(ELogModule::kRHI, "D3DContext::Present: Resource cleanup, {} resources released.", origin_res_num);
             }
-            if (u32 release_size = GpuResourceManager::Get()->ReleaseSpace(); release_size > 0)
+            if (u64 release_size = GpuResourceManager::Get()->ReleaseSpace(); release_size > 0)
             {
                 LOG_MODULE_DEBUG(ELogModule::kRHI, "D3DContext::Present: Resource cleanup, {} byte released.", release_size);
             }

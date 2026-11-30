@@ -1,63 +1,91 @@
-//
-// Created by 22292 on 2024/10/27.
-//
+#pragma once
 
-#ifndef AILU_GPURESOURCEMANAGER_H
-#define AILU_GPURESOURCEMANAGER_H
-#include "Framework/Core/CoreMinimal.h"
-#include "Framework/Core/Containers/Vector.h"
-#include "Framework/Core/Containers/Map.h"
-#include <d3dx12.h>
-#include "Page.h"
-using Microsoft::WRL::ComPtr;
+#include "Framework/Common/FreeRangeAllocator.h"
+#include <d3d12.h>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <wrl/client.h>
 
 namespace Ailu::RHI::DX12
 {
+    class GPUResourcePage;
 
-    class GPUResourcePage : public Page
+    class AILU_API GpuResourceManager final
     {
-        friend class GpuResourceManager;
-    public:
-        GPUResourcePage(u16 id, D3D12_HEAP_TYPE type, u32 size);
-        GPUResourcePage(GPUResourcePage &&other) noexcept;
-    private:
-        inline static u32 s_global_id = 0u;
-        ComPtr<ID3D12Resource> _res;
-        D3D12_HEAP_TYPE _type;
-        u8* _ptr_cpu;
-        D3D12_GPU_VIRTUAL_ADDRESS _ptr_gpu;
-    };
+        struct Token;
 
-    class GpuResourceManager
-    {
     public:
-        struct Allocation
+        struct AILU_API Allocation
         {
             Allocation() = default;
-            Allocation(u16 page_id, u64 offset, u64 size): _page_id(page_id), _offset(offset), _size(size) {}
-            u16 _page_id = (u16)-1;
-            u64 _offset = 0u;
-            u64 _size = 0u;
+            Allocation(const Allocation &) = delete;
+            Allocation &operator=(const Allocation &) = delete;
+            Allocation(Allocation &&other) noexcept;
+            Allocation &operator=(Allocation &&other) noexcept;
+            void Reset() noexcept;
+            std::shared_ptr<void> Lease() const noexcept { return _token; }
+            bool IsExclusivelyOwned() const noexcept { return _token && _token.use_count() == 1; }
+            ID3D12Resource *NativeResource() const noexcept;
+
+            u64 _page_id = 0u, _allocation_id = 0u;
+            u64 _offset = 0u, _size = 0u;
             void *_cpu_ptr = nullptr;
             D3D12_GPU_VIRTUAL_ADDRESS _gpu_ptr = 0u;
+
+        private:
+            friend class GpuResourceManager;
+            std::shared_ptr<Token> _token;
         };
-    public:
-        inline static u64 kPerPageSize = 2097152u; //2MB
+        struct Stats
+        {
+            u64 _page_count = 0u, _capacity_bytes = 0u, _available_bytes = 0u;
+            // Allocation count includes pending ranges; pending means expired token, not yet collected.
+            u64 _allocation_count = 0u, _pending_count = 0u;
+        };
+        static constexpr u64 kPerPageSize = 2097152u;
+
+        explicit GpuResourceManager(ID3D12Device *device);
+        ~GpuResourceManager();
+        GpuResourceManager(const GpuResourceManager &) = delete;
+        GpuResourceManager &operator=(const GpuResourceManager &) = delete;
         static void Init();
         static void Shutdown();
-        static GpuResourceManager* Get();
-    public:
-        Allocation Allocate(u32 size = 1024u,D3D12_HEAP_TYPE type = D3D12_HEAP_TYPE_UPLOAD);
-        void Free(Allocation&& handle);
-        ID3D12Resource *NativeResource(const Allocation &handle) const;
-        u32 ReleaseSpace();
-    private:
-        std::multimap<u32,u16>::iterator AddNewPage(D3D12_HEAP_TYPE type,u32 size = kPerPageSize);
-    private:
-        Vector<GPUResourcePage> _pages;
-        Map<D3D12_HEAP_TYPE ,std::multimap<u32,u16>> _page_free_space_lut;
+        static GpuResourceManager *Get();
+        Allocation Allocate(u64 size = 1024u, D3D12_HEAP_TYPE type = D3D12_HEAP_TYPE_UPLOAD, u64 alignment = 256u);
+        void Free(Allocation &&handle) noexcept;
+        ID3D12Resource *NativeResource(const Allocation &handle) const noexcept;
+        u64 ReleaseSpace();
+        Stats CaptureStats() const;
+#if defined(_DEBUG)
+        enum class EValidationAllocationFault : u32
+        {
+            kNone,
+            kBeforeNativeCreate,
+            kBeforeMap,
+            kBeforeRecord
+        };
+        // One-shot rollback injection for a local test manager; not a real device-OOM observation.
+        void SetValidationAllocationFault(EValidationAllocationFault fault);
+#endif
 
+    private:
+        struct Record
+        {
+            std::weak_ptr<Token> _token;
+            std::shared_ptr<GPUResourcePage> _page;
+            AllocationRange _range;
+        };
+        u64 CollectExpiredLocked();
+
+        Microsoft::WRL::ComPtr<ID3D12Device> _device;
+        mutable std::mutex _mutex;
+        std::vector<std::shared_ptr<GPUResourcePage>> _pages;
+        std::map<u64, Record> _records;
+        u64 _next_page_id = 1u, _next_allocation_id = 1u;
+#if defined(_DEBUG)
+        EValidationAllocationFault _validation_allocation_fault = EValidationAllocationFault::kNone;
+#endif
     };
-}
-
-#endif//AILU_GPURESOURCEMANAGER_H
+}// namespace Ailu::RHI::DX12

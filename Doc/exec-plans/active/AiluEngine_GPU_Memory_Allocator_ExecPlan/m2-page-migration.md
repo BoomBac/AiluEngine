@@ -53,8 +53,12 @@
 
 ## Acceptance Criteria (Gate M2)
 
-- [ ] 旧 Page 算法只存在于 FreeRangeAllocator，所有实际 Page 调用点已迁移；DescriptorPage 独立留待 follow-up。
-- [ ] 旧 CB 路径错误输入/碎片/大请求/宽计数修复，existing buffer 与 frame pool tests PASS。
-- [ ] 真实 QueueGate 与延迟提交用例证明 slice 只在安全点复用；没有新增按 frame 猜测 GPU 完成的路径。
-- [ ] 未改变 UploadBuffer linear allocator、RenderGraph、普通 Committed Factory、材质/CB 数据模型。
-- [ ] Debug/Release 构建及适用 GPU validation PASS；记录证据和 checkpoint 后进入 M3。
+- [x] 旧 Page 算法只存在于 FreeRangeAllocator，所有实际 Page 调用点已迁移；DescriptorPage 独立留待 follow-up。
+- [x] 旧 CB 路径错误输入/碎片/大请求/宽计数修复，existing buffer 与 frame pool tests PASS。
+- [x] 真实 QueueGate 与延迟提交用例证明 slice 只在安全点复用；没有新增按 frame 猜测 GPU 完成的路径。
+- [x] 未改变 UploadBuffer linear allocator、RenderGraph、普通 Committed Factory、材质/CB 数据模型。
+- [x] Debug 构建及适用 GPU validation PASS（按用户 Debug-only 指令，不再要求 Release）；记录证据和 checkpoint 后进入 M3。
+
+## Actual outcome
+
+**PASS (2026-12-01, authorized Debug-only configuration)**. See [m2-validation-report.md](m2-validation-report.md) and external M2/acceptance.json. Seven fresh native processes pass, including UPLOAD-PAGE normal+GBV, two independent384-word root-CBV oracles, real QueueGate/recording/submit-failure/shutdown lease checks and related buffer/worker regressions. No M3 Heap creation or production factory migration has started. Stage checkpoint is maintained in progress.md.

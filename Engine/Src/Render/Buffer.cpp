@@ -410,7 +410,7 @@ namespace Ailu::Render
         for (auto it = s_ConstBufferPool->_buffer_pool.lower_bound(allocated_size); it != s_ConstBufferPool->_buffer_pool.end(); ++it)
         {
             auto &node = it->second;
-            if (!node._is_available) continue;
+            if (!node._is_available || !node._buffer->IsStorageAvailableForReuse()) continue;
             node._is_available = false;
             node._frame_slot = frame_slot;
             node._buffer->_requested_size = size;

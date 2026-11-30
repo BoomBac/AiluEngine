@@ -13,6 +13,7 @@
 #include "UploadBuffer.h"
 #include <array>
 #include <atomic>
+#include <memory>
 #include <unordered_set>
 #include <d3dx12.h>
 #include <wrl/client.h>
@@ -248,6 +249,11 @@ namespace Ailu
             void RetainResource(ID3D12Resource *resource)
             {
                 if (resource) _barrier_resources.emplace_back(resource);
+            }
+            void RetainConstantBufferSlice(std::shared_ptr<void> slice)
+            {
+                if (slice && (_constant_buffer_slices.empty() || _constant_buffer_slices.back() != slice))
+                    _constant_buffer_slices.emplace_back(std::move(slice));
             }
             void SetRayTracingPipelineState(ID3D12StateObject *state_object)
             {
@@ -648,6 +654,8 @@ namespace Ailu
 #endif
             // UAV barriers may be the only reference when a dispatch is skipped; retain them until this buffer's fence completes.
             Vector<ComPtr<ID3D12Resource>> _barrier_resources;
+            // Exact Upload slice leases; canceled recordings or completed submitted lists release them with other tracked resources.
+            Vector<std::shared_ptr<void>> _constant_buffer_slices;
             Vector<ComPtr<IUnknown>> _pipeline_objects;
             bool _is_batching_barriers = false;
         };

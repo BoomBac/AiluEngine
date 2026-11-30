@@ -113,6 +113,8 @@ Existing submission / recording retention / resource state tracker
 
 ## Global Rules
 
+**验证配置调整（用户 2026-11-30 指令）**：从 M2 当前工作起，本计划后续全程只使用 Debug；各 milestone 中原有 Release 构建/benchmark 要求由此规则覆盖。已完成的 M0/M1 Release 证据保留为历史实测，不重复执行。M5 性能采用同版本、同 Debug 配置的 committed/placed A/B，明确报告 Debug/validation 开销，不能据此声称优化构建吞吐收益。其他数值、生命周期、GBV、压力与阶段 Gate 不变。
+
 - 每次只实施当前 Milestone；M0 → M1 → M2 → M3 → M4 → M5。只有全部硬性 Acceptance Criteria PASS 才能推进。Codex 可以自行推进，无需逐阶段等待用户批准；阻塞时停止阶段推进，保留证据。
 - 不借机重写已有正确模块；所有额外架构决策先记 Decision Log。需扩大 Non-goals 时停止并提出方案；不要默认兼容多套旧实现。仅保留有真实调用者/测试价值的 Committed API。
 - C++ 命名：局部变量小写下划线，成员 `_snake_case`，静态变量 `s_...`，常量 `kCamelCase`，类/结构体/函数 PascalCase；160 列格式，遵循仓库既有约束。避免无意义的模板、继承、manager 单例和层级。

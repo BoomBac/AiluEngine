@@ -786,7 +786,7 @@ namespace Ailu::RHI::DX12
         if (size == 0u || size > UINT32_MAX - 255u) throw std::invalid_argument("Invalid constant buffer byte size");
         _requested_size = size;
         size = static_cast<u32>(AlignTo(size, 256));
-        _alloc = GpuResourceManager::Get()->Allocate(size);
+        _alloc = GpuResourceManager::Get()->Allocate(size, D3D12_HEAP_TYPE_UPLOAD, 256u);
         if (_alloc._cpu_ptr == nullptr || _alloc._gpu_ptr == 0u) throw std::runtime_error("Constant buffer suballocation failed");
         _mem_size = size;
         _data = reinterpret_cast<u8 *>(_alloc._cpu_ptr);
@@ -794,7 +794,7 @@ namespace Ailu::RHI::DX12
     }
     D3DConstantBuffer::~D3DConstantBuffer()
     {
-        GpuResourceManager::Get()->Free(std::move(_alloc));
+        _alloc.Reset();
     }
     void D3DConstantBuffer::BindImpl(RHICommandBuffer *rhi_cmd, const BindParams& params)
     {
@@ -808,6 +808,7 @@ namespace Ailu::RHI::DX12
                       params._slot, static_cast<u64>(_alloc._gpu_ptr), params._is_compute_pipeline);
             return;
         }
+        d3dcmd->RetainConstantBufferSlice(_alloc.Lease());
         if (params._is_compute_pipeline)
             cmd->SetComputeRootConstantBufferView(params._slot, _alloc._gpu_ptr);
         else

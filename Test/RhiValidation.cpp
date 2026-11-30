@@ -33,6 +33,7 @@
 #include "RhiTextureCpuValidation.h"
 #include "RhiBufferReadbackValidation.h"
 #include "RhiBufferPoolValidation.h"
+#include "RhiUploadPageValidation.h"
 #include "RhiBufferDynamicValidation.h"
 #include "RhiViewIntegrationValidation.h"
 #include "RhiViewMipmapValidation.h"
@@ -133,7 +134,7 @@ namespace
                         options._case == L"STATE-SUBMIT-FAILURE" || options._case == L"RG-IMPORT" || options._case == L"CMD-WORKER" ||
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
-                        options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
+                        options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
                         options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP" || options._case == L"BIND-INTEGRATION" ||
                         options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY" || options._case == L"DEVICE-INTEGRATION" ||
                         options._case == L"SKY-CUBEMAP" || options._case == L"COLOR-ONLY" || options._case == L"PIX-MULTIWINDOW" ||
@@ -349,6 +350,7 @@ int wmain(int argc, wchar_t **argv)
     validation._stream.open(options._output / "debug_messages.log");
     std::unique_ptr<RHI::DX12::D3DDebugMessageCapture> message_capture;
     const bool is_render_cpu_fixture = options._case == L"CREATE-SCENES" && !options._render_cpu_case.empty();
+    std::weak_ptr<void> page_shutdown_lease;
     bool initialized = false, callback_registered = false, complete_message_evidence = false, failed = false, expected_failure = false;
     std::string message_transport = "unavailable";
     try
@@ -412,6 +414,7 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"TEXTURE-CPU") Tests::RunTextureCpuValidation(options._output);
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);
         else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
+        else if (options._case == L"UPLOAD-PAGE") page_shutdown_lease = Tests::RunUploadPageValidation(options._seed, options._output);
         else if (options._case == L"BUFFER-POOL") Tests::RunBufferPoolValidation(options._output);
         else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
         else if (options._case == L"VIEW-INTEGRATION") Tests::RunViewIntegrationValidation(options._output);
@@ -540,6 +543,12 @@ int wmain(int argc, wchar_t **argv)
         if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization begin" << std::endl;
         app.Finalize();
         if (is_render_cpu_fixture) std::cout << "[CPU_RENDER_FIXTURE] finalization end" << std::endl;
+    }
+    if (options._case == L"UPLOAD-PAGE")
+    {
+        const bool retired = page_shutdown_lease.expired() && RHI::DX12::GpuResourceManager::Get() == nullptr;
+        std::ofstream(options._output / "page-shutdown.json") << "{\"lease_expired\":" << (retired ? "true" : "false") << "}\n";
+        if (!retired) { std::cerr << "PAGE shutdown retained an unfenced slice owner\n"; failed = true; }
     }
     if (message_capture)
     {
