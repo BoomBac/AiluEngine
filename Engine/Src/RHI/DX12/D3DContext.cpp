@@ -1307,6 +1307,13 @@ namespace Ailu::RHI::DX12
         _streamline_runtime.Init();
         log_initialize_stage("streamline");
         LoadPipeline();
+        const char *memory_mode = std::getenv("AILU_GPU_MEMORY_MODE");
+        if (memory_mode != nullptr && memory_mode[0] != '\0' && std::strcmp(memory_mode, "committed-only") != 0 &&
+            std::strcmp(memory_mode, "placed-enabled") != 0)
+            throw std::invalid_argument("AILU_GPU_MEMORY_MODE must be committed-only or placed-enabled");
+        _gpu_memory_placed_enabled = memory_mode != nullptr && std::strcmp(memory_mode, "placed-enabled") == 0;
+        _gpu_memory_allocator = MakeScope<D3DGpuMemoryAllocator>(m_device.Get());
+        LOG_INFO("[GpuMemory] startup mode={}", _gpu_memory_placed_enabled ? "placed-enabled" : "committed-only");
         _format_capabilities.Reset(m_device.Get());
         log_initialize_stage("load_pipeline");
         _pipeline_cache = MakeScope<D3DPipelineCache>();
@@ -1362,6 +1369,19 @@ namespace Ailu::RHI::DX12
     }
 
 #if defined(_DEBUG)
+    void D3DContext::EnableGpuActivationTrace(bool enabled)
+    {
+        std::lock_guard lock(_command_submit_mtx);
+        _gpu_activation_trace_enabled = enabled;
+        _gpu_activation_trace.clear();
+    }
+
+    Vector<D3DContext::GpuActivationTraceEntry> D3DContext::ReadGpuActivationTrace()
+    {
+        std::lock_guard lock(_command_submit_mtx);
+        return _gpu_activation_trace;
+    }
+
     GPUVisibleDescriptorAllocator *D3DContext::ValidationDescriptorAllocator()
     {
         return D3DDescriptorMgr::Get()._gpu_alloc;
@@ -1486,6 +1506,18 @@ namespace Ailu::RHI::DX12
         //_p_gpu_timer->ReleaseDevice();
         //在这里析构分配器应该会有问题，纹理实际在在这之后还需要归还之前的分配
         D3DDescriptorMgr::Shutdown();
+        if (_gpu_memory_allocator)
+        {
+            // Recording/command/frame pools and all descriptor owners are already drained; callbacks only publish inbox events.
+            std::lock_guard submit_lock(_command_submit_mtx);
+            const u64 completed_fence = _p_cmd_buffer_fence->GetCompletedValue();
+            if (!_submission_failed && completed_fence != UINT64_MAX)
+                _gpu_memory_allocator->Collect(completed_fence, _fence_value);
+            else
+                _gpu_memory_allocator->MarkSubmissionFailed();
+            _gpu_memory_allocator->ShutdownAfterQueueStopped();
+            _gpu_memory_allocator.reset();
+        }
         _format_capabilities.Reset(nullptr);
         if (_native_validation)
         {
@@ -1609,6 +1641,16 @@ namespace Ailu::RHI::DX12
         if (FAILED(static_cast<IUnknown *>(const_cast<void *>(native_resource))->QueryInterface(IID_PPV_ARGS(&resource))) ||
             resource == nullptr)
         {
+            return;
+        }
+        GpuAllocationInfo allocation;
+        if (_gpu_memory_allocator && _gpu_memory_allocator->TryGetAllocationInfo(resource.Get(), allocation) &&
+            allocation._kind == EGpuAllocationKind::kPlaced)
+        {
+            // A resource range is not the shared heap capacity. M5 supplies physical backing telemetry.
+            out_allocation_bytes.reset();
+            out_backing_id = allocation._heap_id;
+            out_is_dedicated = false;
             return;
         }
         const D3D12_RESOURCE_DESC desc = resource->GetDesc();

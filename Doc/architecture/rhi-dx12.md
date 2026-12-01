@@ -9,7 +9,7 @@ submission fence, window contexts, worker, PSO compiler and timer. These service
 Their public headers avoid DX12 SDK includes. Device/Queue inputs do not include Material, Scene/ECS or RenderGraph pass objects.
 
 Device creation retains the existing `Render::Texture` / `GPUBuffer` wrappers and immutable owned `GraphicsPsoRequest` as migration seams.
-`CreateTexture` uses the physical `TextureDesc` directly through `D3DDeviceTexture` and `CreateCommittedTexture`, without adding legacy usage
+`CreateTexture` uses the physical `TextureDesc` directly through `D3DDeviceTexture` and the backend texture factory, without adding legacy usage
 permissions, a default SRV or bindless slots. Its binding requires an explicit typed view. `CreatePipeline` currently creates Graphics PSOs from
 an owned DX12 request containing shader snapshots, bytecode and root signature; Compute/DXR creation stays on existing paths.
 This does not provide independent shader ownership from a bare public pipeline description or complete Render/Asset separation.
@@ -53,6 +53,31 @@ Capture uses the focused Engine window when present and otherwise the applicatio
 The immutable public capability record is `RHI::DeviceCaps`; its name avoids Win32's `DeviceCapabilities` macro and remains the same with either include order.
 Buffer/Counter and Texture View ownership checks obtain the resource's typed `ID3D12Device` before comparing canonical `IUnknown` identities.
 This keeps real foreign-device rejection while supporting capture wrappers that do not accept `GetDevice(IUnknown)`.
+
+## DEFAULT physical memory ownership
+
+D3DContext owns `D3DGpuMemoryAllocator` between native device initialization and quiescent native-owner shutdown. Production creation reads
+`AILU_GPU_MEMORY_MODE` once at startup: the default/`committed-only` policy preserves committed allocation; `placed-enabled` opts ordinary GPU-only
+buffers and single-sample non-RTDS textures into shared DEFAULT heaps. RTDS/MSAA, CPU upload/readback and acceleration-structure buffers stay committed
+with explicit dispatcher reasons. Direct committed control/staging/vendor allocations retain their existing paths and are outside dispatcher counters.
+Public RHI descriptions, view/state IDs, graph leases and upload footprints do not become physical-allocation ownership.
+
+The immutable native private tag identifies an exact native version with a process-monotonic allocation/heap identity and allocator cookie.
+Placed records own ranges and heaps without retaining their native resource. A destruction notifier publishes a preallocated retirement event to an inbox;
+raw COM references, command retains and descriptor recordings naturally delay that event. Notification is followed by actual submitted/completed fence
+retirement. UINT64_MAX or failed unfenced execution enters fail-stop; an old completed value cannot authorize range recycling.
+
+At submission, an atomic pending-activation count bypasses activation work when none is needed. Otherwise only touched natives in closed lists are gathered
+from state maps, native/barrier retains and descriptor recordings, deduplicated before allocator lookup. Each exact native's first actual submitted list
+receives a null-to-native aliasing prelude before its initial transitions. Activation bits commit only after successful queue Signal. Cancellation and
+pre-execute failure preserve retry; post-execute failure freezes reuse until controlled owner drain/shutdown. Draw/Dispatch performs no allocator lookup.
+Queue idle/fence waits reject the device-removal sentinel before and after the event and latch failure on incomplete waits.
+
+FrameResourceManager creates a newly allocated ordinary 2D/3D pool texture's native version before publishing the pool lease, using existing synchronous
+resource creation without an added GPU-idle wait. Pool reuse, graph import/export and COMMON lease boundaries remain independent of physical ranges.
+
+Placed inventory entries expose shared heap identity but leave physical allocation bytes unavailable: a resource range is not shared heap capacity.
+Existing aggregate inventory bytes are therefore partial in placed mode. Complete heap-capacity/fragmentation/budget diagnostics remain separate work.
 
 ## Public header isolation and maintenance
 

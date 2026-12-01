@@ -28,9 +28,18 @@ namespace Ailu::RHI::DX12
 
     void D3DDeviceTexture::UploadImpl(Render::GraphicsContext *ctx, Render::RHICommandBuffer *cmd, Render::UploadParams *params)
     {
-        auto *device = static_cast<D3DContext *>(ctx)->GetDevice();
+        auto *context = static_cast<D3DContext *>(ctx);
+        auto *device = context->GetDevice();
         ComPtr<ID3D12Resource> replacement;
-        const auto result = CreateCommittedTexture(device, _physical_desc, D3D12_RESOURCE_STATE_COMMON, nullptr, replacement.GetAddressOf());
+        const bool has_attachment = HasAnyFlags(_physical_desc._usage,
+                                                RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment);
+        const bool eligible = !has_attachment && _physical_desc._sample_count == 1u;
+        auto *allocator_for_creation = context->GpuMemoryAllocatorForCreation();
+        const bool allow_placed = eligible && allocator_for_creation != nullptr;
+        const auto budget = allow_placed ? context->QueryDxgiVideoMemoryStats() : DxgiVideoMemoryStats{};
+        const auto result = CreateTextureResource(device, _physical_desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                  context->GpuMemoryAllocator(), allow_placed,
+                                                  allow_placed ? &budget : nullptr, replacement.GetAddressOf());
         if (!result)
         {
             if (result._native_result == E_INVALIDARG) throw std::invalid_argument(result._error);

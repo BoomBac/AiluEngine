@@ -35,6 +35,7 @@
 #include "RHI/DX12/D3DPipelineCache.h"
 #include "Render/PsoCompiler.h"
 #include "D3DQueueResourceStateTracker.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include "Platform/WinWindow.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Common/TimeMgr.h"
@@ -199,6 +200,9 @@ namespace Ailu::RHI::DX12
         void TryReleaseUnusedResources() final;
 
         ID3D12Device5* GetDevice() { return m_device.Get(); };
+        D3DGpuMemoryAllocator &GpuMemoryAllocator() { return *_gpu_memory_allocator; }
+        const D3DGpuMemoryAllocator &GpuMemoryAllocator() const { return *_gpu_memory_allocator; }
+        D3DGpuMemoryAllocator *GpuMemoryAllocatorForCreation() { return _gpu_memory_placed_enabled ? _gpu_memory_allocator.get() : nullptr; }
         D3DDebugMessagePreservation DebugMessagePreservation() const { return _debug_message_preservation; }
         D3DFormatCapabilitiesCache &FormatCapabilities() { return _format_capabilities; }
         // Borrowed native tooling seam: timestamp frequency/markers in exclusive serialized benchmark processes.
@@ -206,6 +210,21 @@ namespace Ailu::RHI::DX12
         // Exclusive Debug fixtures may also gate this queue.
         ID3D12CommandQueue *GetValidationQueue() const { return m_commandQueue.Get(); }
 #if defined(_DEBUG)
+        struct GpuActivationTraceEntry
+        {
+            u64 _allocation_id = 0u;
+            u64 _native_resource = 0u;
+            u64 _before_native_resource = 0u;
+            u64 _submitted_fence = 0u;
+            u32 _list_index = 0u;
+            u32 _barrier_index = 0u;
+            u32 _barrier_type = 0u;
+            u32 _state_before = 0u;
+            u32 _state_after = 0u;
+            bool _is_activation = false;
+        };
+        AILU_API void EnableGpuActivationTrace(bool enabled);
+        AILU_API Vector<GpuActivationTraceEntry> ReadGpuActivationTrace();
         AILU_API GPUVisibleDescriptorAllocator *ValidationDescriptorAllocator();
         struct ValidationStatistics
         {
@@ -214,6 +233,7 @@ namespace Ailu::RHI::DX12
             u64 _retired_state_count = 0u, _pending_retire_count = 0u;
             u64 _touched_states = 0u, _new_state_entries = 0u;
             u64 _transition_count = 0u, _uav_count = 0u, _aliasing_count = 0u;
+            u64 _gpu_memory_unique_native_uses = 0u, _gpu_memory_activations = 0u;
             double _resolve_cpu_ms = 0.0, _submit_cpu_ms = 0.0;
         };
         void EnableValidationStatistics(bool enabled)
@@ -245,7 +265,16 @@ namespace Ailu::RHI::DX12
         void CollectRetiredResourceStates()
         {
             std::lock_guard lock(_command_submit_mtx);
-            _queue_state_tracker.CollectRetiredStates(_p_cmd_buffer_fence->GetCompletedValue(), _fence_value);
+            const u64 completed_fence = _p_cmd_buffer_fence->GetCompletedValue();
+            if (completed_fence == UINT64_MAX)
+            {
+                _submission_failed = true;
+                if (_gpu_memory_allocator) _gpu_memory_allocator->MarkSubmissionFailed();
+                throw std::runtime_error("GPU device removal is not allocation completion");
+            }
+            if (_submission_failed) return;
+            _queue_state_tracker.CollectRetiredStates(completed_fence, _fence_value);
+            if (_gpu_memory_allocator) _gpu_memory_allocator->Collect(completed_fence, _fence_value);
         }
         D3DPipelineCache *GetPipelineCache() { return _pipeline_cache.get(); }
         Render::PsoCompiler &GetPsoCompiler() { return *_pso_compiler; }
@@ -342,6 +371,8 @@ namespace Ailu::RHI::DX12
         //u32 _cbv_desc_num = 0u;
         // Pipeline objects.
         ComPtr<ID3D12Device5> m_device;
+        Scope<D3DGpuMemoryAllocator> _gpu_memory_allocator;
+        bool _gpu_memory_placed_enabled = false;
         D3DFormatCapabilitiesCache _format_capabilities;
         D3DDebugMessagePreservation _debug_message_preservation = std::make_shared<std::atomic_bool>(false);
         struct NativeValidation;
@@ -386,7 +417,11 @@ namespace Ailu::RHI::DX12
         ComPtr<ID3D12Fence> _p_cmd_buffer_fence;
         HANDLE _p_cmd_buffer_fence_event = nullptr;
         std::mutex _command_submit_mtx;
-        bool _submission_failed = false; // Submit mutex; an executed batch without a completion fence cannot be rolled back.
+#if defined(_DEBUG)
+        bool _gpu_activation_trace_enabled = false;
+        Vector<GpuActivationTraceEntry> _gpu_activation_trace;
+#endif
+        std::atomic<bool> _submission_failed{false}; // Submit or wait failure latches fail-stop; an unfenced execution cannot be rolled back.
         mutable std::mutex _cmd_fence_mtx;
         std::multimap<u64, ComPtr<ID3D12Resource>> _global_tracked_resource;
         std::mutex _resource_task_lock;

@@ -3,12 +3,14 @@
 #include <d3dcommon.h>
 #include <algorithm>
 #include <bit>
+#include <cstdint>
 #include <exception>
 #include <limits>
 #include <mutex>
 #include <new>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Ailu::RHI::DX12
@@ -17,6 +19,50 @@ namespace Ailu::RHI::DX12
     {
         constexpr u64 kDefaultHeapAlignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
         constexpr u64 kInvalidFence = std::numeric_limits<u64>::max();
+        inline constexpr GUID kGpuAllocationPrivateDataGuid{0xC5E55E0D, 0x56B3, 0x47E6, {0x95, 0x92, 0x79, 0xAD, 0x15, 0x34, 0x52, 0xC1}};
+
+        struct NativeAllocationTag
+        {
+            u64 _owner_cookie = 0u;
+            u64 _allocation_id = 0u;
+            u64 _heap_id = 0u;
+            u64 _offset = 0u;
+            u64 _size = 0u;
+            u64 _alignment = 0u;
+            u64 _native_address = 0u;
+            u32 _kind = static_cast<u32>(EGpuAllocationKind::kCommitted);
+            u32 _fallback_reason = static_cast<u32>(EGpuFallbackReason::kNone);
+            u32 _managed = 0u;
+            u32 _reserved = 0u;
+        };
+
+        std::atomic<u64> s_next_allocator_cookie{1u};
+        std::atomic<u64> s_next_gpu_allocation_id{1u};
+
+        bool TryGetNextGpuAllocationId(u64 &out_id) noexcept
+        {
+            u64 id = s_next_gpu_allocation_id.load(std::memory_order_relaxed);
+            while (id != 0u && id != kInvalidFence)
+            {
+                if (s_next_gpu_allocation_id.compare_exchange_weak(id, id + 1u, std::memory_order_relaxed))
+                {
+                    out_id = id;
+                    return true;
+                }
+            }
+            out_id = 0u;
+            return false;
+        }
+
+        u64 NextAllocatorCookie()
+        {
+            u64 cookie = s_next_allocator_cookie.load(std::memory_order_relaxed);
+            while (cookie != 0u && cookie != kInvalidFence)
+            {
+                if (s_next_allocator_cookie.compare_exchange_weak(cookie, cookie + 1u, std::memory_order_relaxed)) return cookie;
+            }
+            throw std::overflow_error("GPU allocator cookie space is exhausted");
+        }
 
         struct NativeAllocationRequirements
         {
@@ -85,13 +131,17 @@ namespace Ailu::RHI::DX12
         struct AllocationRecord
         {
             u64 _id = 0u;
+            ID3D12Resource *_native_identity = nullptr;
             u64 _heap_id = 0u;
             u64 _offset = 0u;
             u64 _size = 0u;
             u64 _alignment = 0u;
             EGpuHeapClass _class = EGpuHeapClass::kBuffer;
             EGpuAllocationKind _kind = EGpuAllocationKind::kCommitted;
+            EGpuFallbackReason _fallback_reason = EGpuFallbackReason::kNone;
+            bool _published = false;
             bool _retiring = false;
+            bool _activated = false;
         };
 
         struct RetireEvent
@@ -123,13 +173,29 @@ namespace Ailu::RHI::DX12
         std::vector<std::unique_ptr<HeapBlock>> _blocks;
         std::unordered_map<u64, AllocationRecord> _allocations;
         std::shared_ptr<Inbox> _inbox = std::make_shared<Inbox>();
+        u64 _owner_cookie = 0u;
+        u64 _activation_commit_count = 0u;
+        u64 _activation_barrier_count = 0u;
+        std::array<u64, kGpuFallbackReasonCount> _fallback_allocation_counts{};
+        std::array<u64, kGpuFallbackReasonCount> _fallback_bytes{};
+        std::atomic<u64> _pending_activation_count{0u};
         std::atomic<bool> _submission_failed{false};
         std::atomic<bool> _shutdown{false};
-        u64 _next_id = 1u;
+        explicit State(u64 owner_cookie) : _owner_cookie(owner_cookie) {}
+
+        void AddPendingActivation() noexcept
+        {
+            if (_pending_activation_count.fetch_add(1u, std::memory_order_acq_rel) == kInvalidFence) std::terminate();
+        }
+
+        void RemovePendingActivation() noexcept
+        {
+            if (_pending_activation_count.fetch_sub(1u, std::memory_order_acq_rel) == 0u) std::terminate();
+        }
 
         ~State()
         {
-            if (!_allocations.empty()) std::terminate();
+            if (!_allocations.empty() || _pending_activation_count.load(std::memory_order_acquire) != 0u) std::terminate();
         }
     };
 
@@ -144,7 +210,7 @@ namespace Ailu::RHI::DX12
     }
 
     D3DGpuMemoryAllocator::D3DGpuMemoryAllocator(ID3D12Device *device, D3DGpuMemoryAllocatorConfig config)
-        : _device(device), _config(config), _state(std::make_shared<State>())
+        : _device(device), _config(config), _state(std::make_shared<State>(NextAllocatorCookie()))
     {
         if (_device == nullptr) throw std::invalid_argument("GPU memory allocator requires a DX12 device");
         if (_config._heap_size < kDefaultHeapAlignment || _config._large_resource_threshold == 0u ||
@@ -180,6 +246,7 @@ namespace Ailu::RHI::DX12
                 if (event == nullptr) throw std::logic_error("Cannot shut down GPU allocator while native resources remain alive");
             }
             _state->_allocations.clear();
+            _state->_pending_activation_count.store(0u, std::memory_order_release);
             while (_state->_inbox->_events != nullptr)
             {
                 auto *event = _state->_inbox->_events;
@@ -226,7 +293,7 @@ namespace Ailu::RHI::DX12
         else if (multisampled)
         {
             use_committed = true;
-            fallback_reason = EGpuFallbackReason::kUnsupported;
+            fallback_reason = EGpuFallbackReason::kMSAA;
         }
         else if (requirements._size >= _config._large_resource_threshold || requirements._size > _config._heap_size / 2u)
         {
@@ -318,13 +385,12 @@ namespace Ailu::RHI::DX12
                     native_result = _device->CreateHeap(&heap_desc, IID_PPV_ARGS(heap.GetAddressOf()));
                 if (FAILED(native_result)) return {"DX12 compatible heap creation failed", native_result};
 
+                u64 block_id = 0u;
+                if (!TryGetNextGpuAllocationId(block_id)) return {"GPU allocation identity space is exhausted", E_FAIL};
                 std::unique_ptr<State::HeapBlock> block;
                 try
                 {
                     std::lock_guard lock(_state->_mutex);
-                    if (_state->_next_id == 0u || _state->_next_id == kInvalidFence)
-                        return {"GPU allocation identity space is exhausted", E_FAIL};
-                    const u64 block_id = _state->_next_id++;
                     block = std::make_unique<State::HeapBlock>(block_id, request._heap_class, _config._heap_size);
                     block->_heap = std::move(heap);
                     if (!block->_ranges.Allocate(requirements._size, requirements._alignment, reserved_range))
@@ -384,6 +450,12 @@ namespace Ailu::RHI::DX12
         }
 
         State::RetireEvent *event = nullptr;
+        if (!TryGetNextGpuAllocationId(allocation_id))
+        {
+            native_resource.Reset();
+            if (!use_committed) rollback_range();
+            return {"GPU allocation identity space is exhausted", E_FAIL};
+        }
         try
         {
 #if defined(_DEBUG)
@@ -392,17 +464,18 @@ namespace Ailu::RHI::DX12
             event = new State::RetireEvent();
             event->_inbox = _state->_inbox;
             std::lock_guard lock(_state->_mutex);
-            if (_state->_next_id == 0u || _state->_next_id == kInvalidFence) throw std::overflow_error("GPU allocation identity space is exhausted");
-            allocation_id = _state->_next_id++;
             if (use_committed) heap_id = allocation_id;
             State::AllocationRecord record;
             record._id = allocation_id;
+            record._native_identity = native_resource.Get();
             record._heap_id = heap_id;
             record._offset = offset;
             record._size = requirements._size;
             record._alignment = requirements._alignment;
             record._class = request._heap_class;
             record._kind = allocation_kind;
+            record._fallback_reason = fallback_reason;
+            record._activated = allocation_kind == EGpuAllocationKind::kCommitted;
             _state->_allocations.emplace(allocation_id, record);
             event->_allocation_id = allocation_id;
         }
@@ -412,6 +485,30 @@ namespace Ailu::RHI::DX12
             native_resource.Reset();
             if (!use_committed) rollback_range();
             return {"GPU allocation metadata creation failed", E_OUTOFMEMORY};
+        }
+
+        NativeAllocationTag native_tag;
+        native_tag._owner_cookie = _state->_owner_cookie;
+        native_tag._allocation_id = allocation_id;
+        native_tag._heap_id = heap_id;
+        native_tag._offset = offset;
+        native_tag._size = requirements._size;
+        native_tag._alignment = requirements._alignment;
+        native_tag._native_address = static_cast<u64>(reinterpret_cast<std::uintptr_t>(native_resource.Get()));
+        native_tag._kind = static_cast<u32>(allocation_kind);
+        native_tag._fallback_reason = static_cast<u32>(fallback_reason);
+        native_tag._managed = 1u;
+        native_result = native_resource->SetPrivateData(kGpuAllocationPrivateDataGuid, static_cast<UINT>(sizeof(native_tag)), &native_tag);
+        if (FAILED(native_result))
+        {
+            native_resource.Reset();
+            {
+                std::lock_guard lock(_state->_mutex);
+                _state->_allocations.erase(allocation_id);
+            }
+            delete event;
+            if (!use_committed) rollback_range();
+            return {"DX12 native allocation identity tagging failed", native_result};
         }
 
         ComPtr<ID3DDestructionNotifier> notifier;
@@ -450,6 +547,24 @@ namespace Ailu::RHI::DX12
             return {"DX12 destruction notification registration failed", native_result};
         }
 
+        {
+            std::lock_guard lock(_state->_mutex);
+            const auto allocation = _state->_allocations.find(allocation_id);
+            if (allocation == _state->_allocations.end() || allocation->second._native_identity != native_resource.Get()) std::terminate();
+            allocation->second._published = true;
+            if (allocation_kind == EGpuAllocationKind::kPlaced) _state->AddPendingActivation();
+        }
+
+        if (fallback_reason != EGpuFallbackReason::kNone)
+        {
+            std::lock_guard lock(_state->_mutex);
+            const auto reason_index = static_cast<size_t>(fallback_reason);
+            if (reason_index >= kGpuFallbackReasonCount) std::terminate();
+            if (_state->_fallback_allocation_counts[reason_index] != kInvalidFence) ++_state->_fallback_allocation_counts[reason_index];
+            if (_state->_fallback_bytes[reason_index] <= kInvalidFence - requirements._size)
+                _state->_fallback_bytes[reason_index] += requirements._size;
+        }
+
         result._native_result = S_OK;
         result._resource = std::move(native_resource);
         result._allocation._allocation_id = allocation_id;
@@ -459,7 +574,179 @@ namespace Ailu::RHI::DX12
         result._allocation._alignment = requirements._alignment;
         result._allocation._kind = allocation_kind;
         result._allocation._fallback_reason = fallback_reason;
+        result._allocation._activated = allocation_kind == EGpuAllocationKind::kCommitted;
         return result;
+    }
+
+    HRESULT D3DGpuMemoryAllocator::TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason,
+                                                         u64 allocation_size, u64 alignment)
+    {
+        if (resource == nullptr || reason == EGpuFallbackReason::kNone || static_cast<size_t>(reason) >= kGpuFallbackReasonCount)
+            return E_INVALIDARG;
+        if (_state->_shutdown.load(std::memory_order_acquire) || _state->_submission_failed.load(std::memory_order_acquire)) return E_FAIL;
+
+        NativeAllocationTag existing_tag{};
+        UINT existing_size = static_cast<UINT>(sizeof(existing_tag));
+        const HRESULT existing_result = resource->GetPrivateData(kGpuAllocationPrivateDataGuid, &existing_size, &existing_tag);
+        if (SUCCEEDED(existing_result) || existing_result == DXGI_ERROR_MORE_DATA) return E_INVALIDARG;
+
+        if (allocation_size == 0u || alignment == 0u)
+        {
+            NativeAllocationRequirements requirements;
+            if (TryGetRequirements(_device, resource->GetDesc(), requirements))
+            {
+                if (allocation_size == 0u) allocation_size = requirements._size;
+                if (alignment == 0u) alignment = requirements._alignment;
+            }
+        }
+
+        u64 allocation_id = 0u;
+        if (!TryGetNextGpuAllocationId(allocation_id)) return E_FAIL;
+
+        NativeAllocationTag tag;
+        tag._owner_cookie = _state->_owner_cookie;
+        tag._allocation_id = allocation_id;
+        tag._heap_id = allocation_id;
+        tag._size = allocation_size;
+        tag._alignment = alignment;
+        tag._native_address = static_cast<u64>(reinterpret_cast<std::uintptr_t>(resource));
+        tag._kind = static_cast<u32>(EGpuAllocationKind::kCommitted);
+        tag._fallback_reason = static_cast<u32>(reason);
+        tag._managed = 0u;
+        const HRESULT tag_result = resource->SetPrivateData(kGpuAllocationPrivateDataGuid, static_cast<UINT>(sizeof(tag)), &tag);
+        if (FAILED(tag_result)) return tag_result;
+
+        {
+            std::lock_guard lock(_state->_mutex);
+            const size_t reason_index = static_cast<size_t>(reason);
+            if (_state->_fallback_allocation_counts[reason_index] != kInvalidFence) ++_state->_fallback_allocation_counts[reason_index];
+            if (_state->_fallback_bytes[reason_index] <= kInvalidFence - allocation_size)
+                _state->_fallback_bytes[reason_index] += allocation_size;
+        }
+        return S_OK;
+    }
+
+    bool D3DGpuMemoryAllocator::TryGetAllocationInfo(ID3D12Resource *resource, GpuAllocationInfo &out) const
+    {
+        out = {};
+        if (resource == nullptr) return false;
+        NativeAllocationTag tag{};
+        UINT tag_size = static_cast<UINT>(sizeof(tag));
+        if (FAILED(resource->GetPrivateData(kGpuAllocationPrivateDataGuid, &tag_size, &tag)) || tag_size != sizeof(tag) ||
+            tag._owner_cookie != _state->_owner_cookie || tag._allocation_id == 0u ||
+            tag._native_address != static_cast<u64>(reinterpret_cast<std::uintptr_t>(resource)) ||
+            tag._kind > static_cast<u32>(EGpuAllocationKind::kCommitted) || tag._fallback_reason >= kGpuFallbackReasonCount ||
+            tag._managed > 1u)
+            return false;
+
+        out._allocation_id = tag._allocation_id;
+        out._heap_id = tag._heap_id;
+        out._offset = tag._offset;
+        out._size = tag._size;
+        out._alignment = tag._alignment;
+        out._kind = static_cast<EGpuAllocationKind>(tag._kind);
+        out._fallback_reason = static_cast<EGpuFallbackReason>(tag._fallback_reason);
+        out._activated = out._kind == EGpuAllocationKind::kCommitted;
+
+        std::lock_guard lock(_state->_mutex);
+        const auto allocation = _state->_allocations.find(tag._allocation_id);
+        if (allocation == _state->_allocations.end()) return tag._managed == 0u && out._kind == EGpuAllocationKind::kCommitted;
+        if (!allocation->second._published || allocation->second._native_identity != resource) return false;
+        out._kind = allocation->second._kind;
+        out._heap_id = allocation->second._heap_id;
+        out._offset = allocation->second._offset;
+        out._size = allocation->second._size;
+        out._alignment = allocation->second._alignment;
+        out._fallback_reason = allocation->second._fallback_reason;
+        out._activated = allocation->second._activated;
+        return true;
+    }
+
+    void D3DGpuMemoryAllocator::PrepareActivationPlan(std::span<const GpuActivationUse> uses, GpuActivationPlan &out) const
+    {
+        struct Candidate
+        {
+            u32 _list_index = 0u;
+            ID3D12Resource *_resource = nullptr;
+            NativeAllocationTag _tag;
+        };
+        std::vector<Candidate> candidates;
+        candidates.reserve(uses.size());
+        for (const auto &use : uses)
+        {
+            if (use._resource == nullptr) continue;
+            Candidate candidate;
+            candidate._list_index = use._list_index;
+            candidate._resource = use._resource;
+            UINT tag_size = static_cast<UINT>(sizeof(candidate._tag));
+            if (SUCCEEDED(use._resource->GetPrivateData(kGpuAllocationPrivateDataGuid, &tag_size, &candidate._tag)) &&
+                tag_size == sizeof(candidate._tag) && candidate._tag._owner_cookie == _state->_owner_cookie &&
+                candidate._tag._native_address == static_cast<u64>(reinterpret_cast<std::uintptr_t>(use._resource)) &&
+                candidate._tag._managed != 0u && candidate._tag._allocation_id != 0u &&
+                candidate._tag._kind == static_cast<u32>(EGpuAllocationKind::kPlaced))
+                candidates.emplace_back(candidate);
+        }
+
+        out._entries.clear();
+        out._owner_cookie = _state->_owner_cookie;
+        out._committed = false;
+        if (candidates.empty()) return;
+        out._entries.reserve(candidates.size());
+        std::unordered_set<u64> seen_ids;
+        seen_ids.reserve(candidates.size());
+        std::lock_guard lock(_state->_mutex);
+        for (const auto &candidate : candidates)
+        {
+            const auto allocation = _state->_allocations.find(candidate._tag._allocation_id);
+            if (allocation == _state->_allocations.end() || !allocation->second._published ||
+                allocation->second._native_identity != candidate._resource ||
+                allocation->second._kind != EGpuAllocationKind::kPlaced)
+                throw std::logic_error("GPU activation tag does not match a live placed allocation");
+            if (allocation->second._activated || !seen_ids.emplace(candidate._tag._allocation_id).second)
+                continue;
+            GpuActivationEntry entry;
+            entry._allocation._allocation_id = allocation->second._id;
+            entry._allocation._heap_id = allocation->second._heap_id;
+            entry._allocation._offset = allocation->second._offset;
+            entry._allocation._size = allocation->second._size;
+            entry._allocation._alignment = allocation->second._alignment;
+            entry._allocation._kind = allocation->second._kind;
+            entry._allocation._fallback_reason = allocation->second._fallback_reason;
+            entry._allocation._activated = false;
+            entry._list_index = candidate._list_index;
+            entry._resource = candidate._resource;
+            out._entries.emplace_back(entry);
+        }
+    }
+
+    bool D3DGpuMemoryAllocator::HasPendingActivations() const noexcept
+    {
+        return _state->_pending_activation_count.load(std::memory_order_acquire) != 0u;
+    }
+
+    void D3DGpuMemoryAllocator::CommitActivationPlan(GpuActivationPlan &plan) noexcept
+    {
+        if (plan._owner_cookie != _state->_owner_cookie || plan._committed ||
+            _state->_submission_failed.load(std::memory_order_acquire)) std::terminate();
+        if (plan._entries.empty())
+        {
+            plan._committed = true;
+            return;
+        }
+        std::lock_guard lock(_state->_mutex);
+        for (const auto &entry : plan._entries)
+        {
+            const auto allocation = _state->_allocations.find(entry._allocation._allocation_id);
+            if (allocation == _state->_allocations.end() || !allocation->second._published ||
+                allocation->second._native_identity != entry._resource ||
+                allocation->second._kind != EGpuAllocationKind::kPlaced || allocation->second._activated)
+                std::terminate();
+            allocation->second._activated = true;
+            _state->RemovePendingActivation();
+            if (_state->_activation_commit_count != kInvalidFence) ++_state->_activation_commit_count;
+            if (_state->_activation_barrier_count != kInvalidFence) ++_state->_activation_barrier_count;
+        }
+        plan._committed = true;
     }
 
     void D3DGpuMemoryAllocator::Collect(u64 completed_fence, u64 submitted_fence)
@@ -501,7 +788,10 @@ namespace Ailu::RHI::DX12
                     if (block == _state->_blocks.end() || !(*block)->_ranges.Free(allocation->second._offset, allocation->second._size))
                         throw std::logic_error("Retired GPU allocation range could not be returned");
                 }
+                const bool was_pending_activation = allocation->second._kind == EGpuAllocationKind::kPlaced &&
+                    allocation->second._published && !allocation->second._activated;
                 _state->_allocations.erase(allocation);
+                if (was_pending_activation) _state->RemovePendingActivation();
                 *link = event->_next;
                 delete event;
             }
@@ -557,6 +847,10 @@ namespace Ailu::RHI::DX12
         stats._submission_failed = _state->_submission_failed.load(std::memory_order_acquire);
         std::lock_guard inbox_lock(_state->_inbox->_mutex);
         std::lock_guard state_lock(_state->_mutex);
+        stats._activation_commit_count = _state->_activation_commit_count;
+        stats._activation_barrier_count = _state->_activation_barrier_count;
+        stats._fallback_allocation_counts = _state->_fallback_allocation_counts;
+        stats._fallback_bytes = _state->_fallback_bytes;
         for (const auto &block : _state->_blocks)
         {
             auto &class_stats = stats._classes[static_cast<size_t>(block->_class)];
@@ -567,6 +861,7 @@ namespace Ailu::RHI::DX12
         }
         for (const auto &[id, allocation] : _state->_allocations)
         {
+            if (!allocation._published) continue;
             auto &class_stats = stats._classes[static_cast<size_t>(allocation._class)];
             if (allocation._kind == EGpuAllocationKind::kCommitted)
             {
@@ -590,6 +885,16 @@ namespace Ailu::RHI::DX12
                 }
             }
         }
+#if defined(_DEBUG)
+        u64 pending_activation_count = 0u;
+        for (const auto &[id, allocation] : _state->_allocations)
+        {
+            (void)id;
+            if (allocation._published && allocation._kind == EGpuAllocationKind::kPlaced && !allocation._activated)
+                ++pending_activation_count;
+        }
+        if (pending_activation_count != _state->_pending_activation_count.load(std::memory_order_acquire)) std::terminate();
+#endif
         for (auto *event = _state->_inbox->_events; event != nullptr; event = event->_next) ++stats._pending_event_count;
         return stats;
     }

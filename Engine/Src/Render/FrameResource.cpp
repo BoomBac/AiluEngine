@@ -355,6 +355,8 @@ namespace Ailu::Render
                 {
                     AL_ASSERT_MSG(false, "Unsupported texture dimension!");
                 }
+                // Publish only a fully created native version; pool textures have no initial CPU upload payload.
+                if (new_res) new_res->ApplySync();
             }
             if (new_res)
             {

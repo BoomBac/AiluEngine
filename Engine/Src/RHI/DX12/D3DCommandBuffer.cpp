@@ -414,6 +414,17 @@ namespace Ailu::RHI::DX12
         _barrier_cache.clear();
     }
 
+    void D3DCommandBuffer::ActivatePlacedResource(ID3D12Resource *resource)
+    {
+        if (resource == nullptr) throw std::invalid_argument("Placed activation requires an exact native resource");
+        RetainResource(resource);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+        barrier.Aliasing.pResourceAfter = resource;
+        _barrier_cache.emplace_back(barrier);
+        if (!_is_batching_barriers) FlushResourceBarriers();
+    }
+
     void D3DCommandBuffer::AliasingBarrier(const D3DResource &before, const D3DResource &after)
     {
         if (before) _barrier_resources.emplace_back(before._resource);

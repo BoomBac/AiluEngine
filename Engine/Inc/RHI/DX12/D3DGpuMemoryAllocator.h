@@ -7,6 +7,8 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <memory>
+#include <span>
+#include <vector>
 #include <wrl/client.h>
 
 namespace Ailu::RHI::DX12
@@ -15,7 +17,23 @@ namespace Ailu::RHI::DX12
 
     enum class EGpuHeapClass : u8 { kBuffer, kTexture, kRTDS };
     enum class EGpuAllocationKind : u8 { kPlaced, kCommitted };
-    enum class EGpuFallbackReason : u8 { kNone, kLarge, kBudget, kUnsupported, kDisabled };
+    enum class EGpuFallbackReason : u8
+    {
+        kNone,
+        kLarge,
+        kBudget,
+        kUnsupported,
+        kDisabled,
+        kRTDS,
+        kMSAA,
+        kAccelerationStructure,
+        kNonDefaultHeap,
+        kUpload,
+        kReadback,
+        kExternal,
+        kCount,
+    };
+    inline constexpr size_t kGpuFallbackReasonCount = static_cast<size_t>(EGpuFallbackReason::kCount);
 
     struct D3DGpuResourceRequest
     {
@@ -27,6 +45,7 @@ namespace Ailu::RHI::DX12
 
     struct GpuAllocationInfo
     {
+        // Opaque process-wide monotonic identity; never reused across allocator shutdown/reinit within this process.
         u64 _allocation_id = 0u;
         u64 _heap_id = 0u;
         u64 _offset = 0u;
@@ -34,6 +53,37 @@ namespace Ailu::RHI::DX12
         u64 _alignment = 0u;
         EGpuAllocationKind _kind = EGpuAllocationKind::kCommitted;
         EGpuFallbackReason _fallback_reason = EGpuFallbackReason::kNone;
+        bool _activated = false;
+    };
+
+    struct GpuActivationUse
+    {
+        u32 _list_index = 0u;
+        ID3D12Resource *_resource = nullptr;
+    };
+
+    struct GpuActivationEntry
+    {
+        GpuAllocationInfo _allocation;
+        u32 _list_index = 0u;
+        ID3D12Resource *_resource = nullptr;
+    };
+
+    class GpuActivationPlan final
+    {
+    public:
+        GpuActivationPlan() = default;
+        GpuActivationPlan(const GpuActivationPlan &) = delete;
+        GpuActivationPlan &operator=(const GpuActivationPlan &) = delete;
+        GpuActivationPlan(GpuActivationPlan &&) noexcept = default;
+        GpuActivationPlan &operator=(GpuActivationPlan &&) noexcept = default;
+        std::span<const GpuActivationEntry> Entries() const noexcept { return _entries; }
+
+    private:
+        friend class D3DGpuMemoryAllocator;
+        std::vector<GpuActivationEntry> _entries;
+        u64 _owner_cookie = 0u;
+        bool _committed = false;
     };
 
     struct D3DGpuResourceResult
@@ -76,6 +126,10 @@ namespace Ailu::RHI::DX12
         u64 _local_current_usage_bytes = 0u;
         u64 _local_available_bytes = 0u;
         bool _submission_failed = false;
+        u64 _activation_commit_count = 0u;
+        u64 _activation_barrier_count = 0u;
+        std::array<u64, kGpuFallbackReasonCount> _fallback_allocation_counts{};
+        std::array<u64, kGpuFallbackReasonCount> _fallback_bytes{};
     };
 
 #if defined(_DEBUG)
@@ -96,6 +150,17 @@ namespace Ailu::RHI::DX12
 
         // DXGI budget is a growth hint only; native CreateCommittedResource reports actual allocation/OOM validity.
         D3DGpuResourceResult CreateResource(const D3DGpuResourceRequest &request, const DxgiVideoMemoryStats *budget = nullptr);
+        // Applies diagnostic identity to a caller-created committed native. No record/callback/heap lifetime is registered.
+        HRESULT TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason, u64 allocation_size = 0u, u64 alignment = 0u);
+        // Uses private native identity and then one record lookup; returns false for foreign, untagged or retired resources.
+        bool TryGetAllocationInfo(ID3D12Resource *resource, GpuAllocationInfo &out) const;
+        // Uses are ordered by native-list submission order. Prepare/commit are serialized with queue submission.
+        // Caller retains resources through plan commit/discard; only touched, unactivated placed natives are returned.
+        void PrepareActivationPlan(std::span<const GpuActivationUse> uses, GpuActivationPlan &out) const;
+        // Lock-free fast path for callers that can skip native-use collection when no placed resources remain pending.
+        bool HasPendingActivations() const noexcept;
+        // Call exactly once after successful queue Signal; this method allocates nothing and cannot throw.
+        void CommitActivationPlan(GpuActivationPlan &plan) noexcept;
         void Collect(u64 completed_fence, u64 submitted_fence);
         void MarkSubmissionFailed() noexcept;
         void ShutdownAfterQueueStopped();

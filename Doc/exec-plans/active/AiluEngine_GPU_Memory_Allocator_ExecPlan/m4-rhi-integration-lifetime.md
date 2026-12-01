@@ -4,6 +4,14 @@
 
 **依赖**：M3 PASS；加载 M0 `creation-coverage.md`、`lifetime-audit.md`，以及当前 `D3DResource`、`D3DQueue.cpp`、`D3DQueueResourceStateTracker.cpp`、`D3DCommandBuffer`、factory、view/descriptor、registry 生命周期路径。
 
+## Outcome — 2026-12-01
+
+**Gate: PASS_WITH_CAPABILITY_EXCLUSIONS** for the ordinary Buffer/Texture production and lifetime scope. Debug only under D017; no M5 work/default policy switch.
+See [m4-validation-report.md](m4-validation-report.md), [native-ownership-and-activation.md](native-ownership-and-activation.md), and external M4/acceptance.json.
+49 current-host runtime cohorts reconcile47 raw PASS and2 strict DXR-capability exits; each latter has21 independently checked supported state cases/38 traces.
+LIFE-A–F, all activation cases, both production normal modes, placed production GBV, both-mode supported regressions and standalone Native/UPLOAD regressions pass.
+Actual DXR/interop execution remains NOT RUN; raw STATE-CORRECTNESS failures are not rewritten as PASS. No performance, residency or whole-Editor visual claim.
+
 ## T4.1 — 首先完成 Native backing 的所有权，不启用生产 placed
 
 ### 不允许的设计
@@ -92,8 +100,8 @@ StateId 对应 native 资源/版本，原状态 retire 仍走现有队列协议�
 
 ## Acceptance Criteria (Gate M4)
 
-- [ ] LIFE-A–F 与所有 activation cases 实际 GPU PASS，能证明 raw COM、late recording、gated GPU、failure/device loss 路径不提前释放；顺序、exact ID 和数值 oracle 正确。
-- [ ] 普通 GPU-only Buffer 与普通非 RT/DS Texture 生产路径真正 placed，同 class 多资源共享 Heap、不同 live range 不重叠，且 committed-only A/B 数值一致。
-- [ ] Factory validation、Native state、view/descriptor/generation、Import/Export、RG lease、swapchain resize、CPU upload/readback 不发生语义回归。
-- [ ] 生产 RTDS/MSAA/DXR/external 明确 committed 且统计可区分；没有跨活跃资源 aliasing 或隐式清除；普通热路径无新全局扫描/锁、无新增逐资源 GPU wait。
-- [ ] 完整 Debug/Release 构建，实际可执行回归、GBV、Debug Layer/teardown 日志、锁序审计通过。输出 `native-ownership-and-activation.md`（对象关系、事件、Fence、失败流程、调用点矩阵）和 checkpoint，才进入 M5。
+- [x] LIFE-A–F 与所有 activation cases 实际 GPU PASS，能证明 raw COM、late recording、gated GPU、failure/device loss 路径不提前释放；顺序、exact ID 和数值 oracle 正确。
+- [x] 普通 GPU-only Buffer 与普通非 RT/DS Texture 生产路径真正 placed，同 class 多资源共享 Heap、不同 live range 不重叠，且 committed-only A/B 数值一致。
+- [x] Factory validation、Native state、view/descriptor/generation、Import/Export、RG lease、swapchain resize、CPU upload/readback 不发生语义回归。
+- [x] 生产 RTDS/MSAA/DXR/external 明确 committed 且统计可区分；没有跨活跃资源 aliasing 或隐式清除；普通热路径无新全局扫描/锁、无新增逐资源 GPU wait。
+- [x] 完整 Debug 构建（D017 覆盖原 Release 要求），当前硬件实际可执行回归、GBV、Debug Layer/teardown 日志、锁序审计通过；T4.4 硬件能力排除保留 NOT RUN。输出 `native-ownership-and-activation.md`（对象关系、事件、Fence、失败流程、调用点矩阵）和 checkpoint，才进入 M5。

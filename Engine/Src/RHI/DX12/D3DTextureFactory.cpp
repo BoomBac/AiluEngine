@@ -79,4 +79,61 @@ namespace Ailu::RHI::DX12
                                                            IID_PPV_ARGS(resource));
         return {FAILED(result) ? "DX12 texture allocation failed" : nullptr, result};
     }
+
+    TextureCreationResult CreateTextureResource(ID3D12Device *device, const TextureDesc &desc, D3D12_RESOURCE_STATES initial_state,
+                                                 const D3D12_CLEAR_VALUE *optimized_clear, D3DGpuMemoryAllocator &allocation_owner,
+                                                 bool allow_placed, const DxgiVideoMemoryStats *budget, ID3D12Resource **resource)
+    {
+        if (resource == nullptr) return {"Texture creation requires an output address", E_INVALIDARG};
+        *resource = nullptr;
+
+        D3D12_RESOURCE_DESC native_desc;
+        if (const auto error = BuildTextureResourceDesc(device, desc, native_desc)) return {error, E_INVALIDARG};
+        if (optimized_clear != nullptr)
+        {
+            const bool depth = HasAnyFlags(desc._usage, ETextureUsage::kDepthStencilAttachment);
+            if (!depth && !HasAnyFlags(desc._usage, ETextureUsage::kColorAttachment))
+                return {"Optimized clear requires attachment creation usage", E_INVALIDARG};
+            DXGI_FORMAT clear_format;
+            if (ToDxgiFormat(desc._format, clear_format) != EFormatStatus::kSuccess || clear_format != optimized_clear->Format)
+                return {"Optimized clear format must match the typed attachment format", E_INVALIDARG};
+        }
+
+        const bool is_rtds = (native_desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) != 0;
+        const bool is_multisampled = native_desc.SampleDesc.Count > 1u;
+        if (!is_rtds && !is_multisampled && allow_placed)
+        {
+            const D3DGpuResourceRequest request{native_desc, EGpuHeapClass::kTexture, initial_state, optimized_clear};
+            auto created = allocation_owner.CreateResource(request, budget);
+            if (!created)
+                return {created._error ? created._error : "DX12 texture allocator returned no native resource",
+                        FAILED(created._native_result) ? created._native_result : E_FAIL, created._allocation};
+
+            TextureCreationResult result{nullptr, S_OK, created._allocation};
+            *resource = created._resource.Detach();
+            return result;
+        }
+
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        heap.CreationNodeMask = 1;
+        heap.VisibleNodeMask = 1;
+        ComPtr<ID3D12Resource> committed_resource;
+        const HRESULT create_result = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &native_desc, initial_state,
+                                                                       optimized_clear, IID_PPV_ARGS(committed_resource.GetAddressOf()));
+        if (FAILED(create_result)) return {"DX12 texture allocation failed", create_result};
+
+        const auto fallback_reason = is_multisampled ? EGpuFallbackReason::kMSAA :
+            (is_rtds ? EGpuFallbackReason::kRTDS : EGpuFallbackReason::kDisabled);
+        const HRESULT tag_result = allocation_owner.TagCommittedResource(committed_resource.Get(), fallback_reason);
+        if (FAILED(tag_result)) return {"DX12 committed texture allocation tagging failed", tag_result};
+
+        GpuAllocationInfo allocation;
+        if (!allocation_owner.TryGetAllocationInfo(committed_resource.Get(), allocation))
+            return {"DX12 committed texture allocation metadata is unavailable", E_FAIL};
+
+        TextureCreationResult result{nullptr, S_OK, allocation};
+        *resource = committed_resource.Detach();
+        return result;
+    }
 }

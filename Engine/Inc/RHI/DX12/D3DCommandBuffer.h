@@ -166,6 +166,7 @@ namespace Ailu
             void UavBarrier() final;
             AILU_API void UavBarrier(const D3DResource &resource);
             AILU_API void AliasingBarrier(const D3DResource &before, const D3DResource &after);
+            void ActivatePlacedResource(ID3D12Resource *resource);
             AILU_API void RequireState(const D3DResource &resource, Render::EResourceState state,
                               u32 sub_res = Render::kTotalSubRes);
             AILU_API void RequireAccess(GpuResource *resource, const ResourceAccessDesc &access);
@@ -246,6 +247,7 @@ namespace Ailu
                 if (object != nullptr && (_pipeline_objects.empty() || _pipeline_objects.back().Get() != object))
                     _pipeline_objects.emplace_back(object);
             }
+            // Raw native callbacks must retain every exact native version they access; queue activation also consumes these uses.
             void RetainResource(ID3D12Resource *resource)
             {
                 if (resource) _barrier_resources.emplace_back(resource);

@@ -222,11 +222,18 @@ namespace Ailu::RHI::DX12
         return desc;
     }
 
-    static D3D12_RESOURCE_DESC CreateTextureResource(ID3D12Device *device, const RHI::TextureDesc &desc, const D3D12_CLEAR_VALUE *clear,
-                                                    D3DResource &resource)
+    static D3D12_RESOURCE_DESC CreateOwnedTextureResource(D3DContext &context, const RHI::TextureDesc &desc,
+                                                          const D3D12_CLEAR_VALUE *clear, D3DResource &resource)
     {
         ComPtr<ID3D12Resource> replacement;
-        const auto result = CreateCommittedTexture(device, desc, D3D12_RESOURCE_STATE_COMMON, clear, replacement.GetAddressOf());
+        const bool has_attachment = HasAnyFlags(desc._usage, RHI::ETextureUsage::kColorAttachment | RHI::ETextureUsage::kDepthStencilAttachment);
+        const bool eligible = !has_attachment && desc._sample_count == 1u;
+        auto *allocator_for_creation = context.GpuMemoryAllocatorForCreation();
+        const bool allow_placed = eligible && allocator_for_creation != nullptr;
+        const auto budget = allow_placed ? context.QueryDxgiVideoMemoryStats() : DxgiVideoMemoryStats{};
+        const auto result = CreateTextureResource(context.GetDevice(), desc, D3D12_RESOURCE_STATE_COMMON, clear,
+                                                  context.GpuMemoryAllocator(), allow_placed,
+                                                  allow_placed ? &budget : nullptr, replacement.GetAddressOf());
         if (!result)
         {
             LOG_ERROR("Texture creation rejected: {} (HRESULT {})", result._error, static_cast<u32>(result._native_result));
@@ -303,7 +310,7 @@ namespace Ailu::RHI::DX12
             }
         }
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
-        textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
+        textureDesc = CreateOwnedTextureResource(*d3d_ctx, physical_desc, nullptr, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
         _physical_desc = physical_desc;
@@ -541,7 +548,7 @@ namespace Ailu::RHI::DX12
         const auto physical_desc = PhysicalTextureDesc(_pixel_format, _width, _width, 1, 6, _mipmap_count, RHI::ETextureDimension::k2D, _is_random_access, true);
         D3D12_RESOURCE_DESC textureDesc = {};
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
-        textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
+        textureDesc = CreateOwnedTextureResource(*d3d_ctx, physical_desc, nullptr, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
         _physical_desc = physical_desc;
@@ -678,7 +685,7 @@ namespace Ailu::RHI::DX12
         D3D12_RESOURCE_DESC textureDesc = {};
         const bool is_data_filed = std::any_of(_is_data_filled.begin(), _is_data_filled.end(), [](bool filled) { return filled; });
         CD3DX12_HEAP_PROPERTIES heap_prop(D3D12_HEAP_TYPE_DEFAULT);
-        textureDesc = CreateTextureResource(p_device, physical_desc, nullptr, _p_d3dres);
+        textureDesc = CreateOwnedTextureResource(*d3d_ctx, physical_desc, nullptr, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
         _physical_desc = physical_desc;
@@ -909,7 +916,7 @@ namespace Ailu::RHI::DX12
         else
             memcpy(clear_value.Color, _clear_color.Data(), sizeof(_clear_color));
         // RenderGraph transient textures are pooled. COMMON is the stable lease boundary for each physical resource.
-        _tex_desc = CreateTextureResource(p_device, physical_desc, &clear_value, _p_d3dres);
+        _tex_desc = CreateOwnedTextureResource(*static_cast<D3DContext *>(ctx), physical_desc, &clear_value, _p_d3dres);
         _views.clear(); // Keep the previous version intact when validation/allocation fails.
         _view_cache.Clear();
         _physical_desc = physical_desc;
