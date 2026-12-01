@@ -341,6 +341,10 @@ if(MSVC)
     target_compile_options(Engine PRIVATE
         $<$<CONFIG:Debug>:/RTC1>
     )
+    if(AILU_ENABLE_PROFILING_SYMBOLS)
+        target_compile_options(Engine PRIVATE $<$<CONFIG:Release>:/Zi>)
+        target_link_options(Engine PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
+    endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(Engine PRIVATE -Winvalid-pch)
 endif()

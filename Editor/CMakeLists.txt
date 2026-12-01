@@ -85,6 +85,10 @@ if(MSVC)
 
     target_link_options(Editor PRIVATE
         $<$<CONFIG:RelWithDebInfo>:/DEBUG:FULL>)
+    if(AILU_ENABLE_PROFILING_SYMBOLS)
+        target_compile_options(Editor PRIVATE $<$<CONFIG:Release>:/Zi>)
+        target_link_options(Editor PRIVATE $<$<CONFIG:Release>:/DEBUG:FULL> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
+    endif()
 endif()
 
 # 链接库
@@ -99,3 +103,13 @@ target_link_libraries(Editor PRIVATE
     Engine
     dxgi psapi shell32 ole32
     ${AILU_FBXSDK_LINK_LIB}) # msvcrtd.lib
+
+add_custom_command(TARGET Editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:Editor>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    COMMENT "Copying missing Editor runtime dependencies"
+    VERBATIM)

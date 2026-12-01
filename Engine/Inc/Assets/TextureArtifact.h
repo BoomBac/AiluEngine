@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 
 #include "Assets/AssetArtifact.h"
 #include "Render/Texture.h"
@@ -33,8 +34,8 @@ namespace Ailu
     struct AILU_API TextureArtifact
     {
         TextureArtifactDesc _desc;
-        Vector<TextureArtifactSubresource> _subresources;
-        Vector<u8> _pixel_data;
+        HeapVector<TextureArtifactSubresource, EMemoryTag::kResource> _subresources;
+        HeapVector<u8, EMemoryTag::kResource> _pixel_data;
     };
 
     AILU_API bool SerializeTextureArtifact(const TextureArtifact &artifact, const AssetArtifactKey &key,

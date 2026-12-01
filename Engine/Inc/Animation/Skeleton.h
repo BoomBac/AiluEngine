@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef __SKELETON__
 #define __SKELETON__
 #include "Framework/Math/ALMath.hpp"
@@ -14,7 +15,7 @@ namespace Ailu
         String _name;
         u16 _parent = kInvalidJointIndex;
         u16 _self = kInvalidJointIndex;
-        Vector<u16> _children;
+        HeapVector<u16, EMemoryTag::kResource> _children;
         Matrix4x4f _inv_bind_pos = Matrix4x4f::Identity();
     };
     Archive &operator>>(Archive &ar, Joint &c);
@@ -50,7 +51,7 @@ namespace Ailu
         auto end() const {return _joints.cend();};
     private:
         String _name;
-        Vector<Joint> _joints;
+        HeapVector<Joint, EMemoryTag::kResource> _joints;
         Pose _bind_pose;
     };
     Archive &operator<<(Archive &ar, const Skeleton &sk);

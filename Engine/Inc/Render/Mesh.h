@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef __MESH_H__
 #define __MESH_H__
 #include "Animation/SkeletonAsset.h"
@@ -62,7 +63,7 @@ namespace Ailu
 
             struct Submesh
             {
-                Vector<u32> _indices;
+                HeapVector<u32, EMemoryTag::kResource> _indices;
                 AABB _bounds{};
             };
 
@@ -88,10 +89,12 @@ namespace Ailu
             Mesh();
             explicit Mesh(String name);
             ~Mesh();
-            static Ref<Mesh> CreateFromData(String name, Vector<Vector3f> &&vertices, Vector<Vector3f> &&normals,
-                                            Vector<Vector4f> &&tangents, Vector<Vector2f> &&uvs,
-                                            Vector<Vector<u32>> &&submeshes, const AABB &bounds,
-                                            bool build_derived_data = true);
+            static Ref<Mesh> CreateFromData(String name, HeapVector<Vector3f, EMemoryTag::kResource> &&vertices,
+                                            HeapVector<Vector3f, EMemoryTag::kResource> &&normals,
+                                            HeapVector<Vector4f, EMemoryTag::kResource> &&tangents,
+                                            HeapVector<Vector2f, EMemoryTag::kResource> &&uvs,
+                                            HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> &&submeshes,
+                                            const AABB &bounds, bool build_derived_data = true);
             virtual void Apply();
             virtual void BuildDerivedData();
             virtual void UploadGpuResources();
@@ -104,22 +107,22 @@ namespace Ailu
 
         public:
             void SetVertices(std::span<const Vector3f> vertices);
-            void SetVertices(Vector<Vector3f>&& vertices);
+            void SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>&& vertices);
             void SetNormals(std::span<const Vector3f> normals);
-            void SetNormals(Vector<Vector3f> &&normals);
+            void SetNormals(HeapVector<Vector3f, EMemoryTag::kResource> &&normals);
             void SetTangents(std::span<const Vector4f> tangents);
-            void SetTangents(Vector<Vector4f> &&tangents);
+            void SetTangents(HeapVector<Vector4f, EMemoryTag::kResource> &&tangents);
             void SetColors(std::span<const Color> colors);
-            void SetColors(Vector<Color> &&colors);
+            void SetColors(HeapVector<Color, EMemoryTag::kResource> &&colors);
             void SetBounds(std::span<const AABB> bounds);
-            void SetDerivedData(Vector<AABB> &&triangle_bounds, Vector<TriangleData> &&triangle_data,
-                                Vector<BVHNode> &&bvh_nodes, Vector<Vector2UInt> &&bvh_node_ranges,
+            void SetDerivedData(HeapVector<AABB, EMemoryTag::kResource> &&triangle_bounds, HeapVector<TriangleData, EMemoryTag::kResource> &&triangle_data,
+                                HeapVector<BVHNode, EMemoryTag::kResource> &&bvh_nodes, HeapVector<Vector2UInt, EMemoryTag::kResource> &&bvh_node_ranges,
                                 u32 triangle_count);
             void SetUVs(std::span<const Vector2f> uv, u8 channel = 0u);
-            void SetUVs(Vector<Vector2f> &&uv, u8 channel = 0u);
+            void SetUVs(HeapVector<Vector2f, EMemoryTag::kResource> &&uv, u8 channel = 0u);
 
             void AddSubmesh(std::span<const u32> indices);
-            void AddSubmesh(Vector<u32> &&indices);
+            void AddSubmesh(HeapVector<u32, EMemoryTag::kResource> &&indices);
             void SetVerticesCount(u32 count) { _vertex_count = count; }
             //-----------------------------------------
             // Accessors
@@ -134,7 +137,7 @@ namespace Ailu
             [[nodiscard]] i32 GetIndicesCount(u16 submesh_index = 0) const noexcept;
 
             [[nodiscard]] u16 SubmeshCount() const noexcept { return static_cast<u16>(_submeshes.size()); }
-            [[nodiscard]] const Vector<AABB> &BoundBox() const noexcept { return _bounds; }
+            [[nodiscard]] const HeapVector<AABB, EMemoryTag::kResource> &BoundBox() const noexcept { return _bounds; }
             [[nodiscard]] const AABB &GetBoundBox(u16 index = 0) const noexcept { return _bounds.at(index); }
 
             [[nodiscard]] const Ref<VertexBuffer> &GetVertexBuffer() const noexcept { return _vertex_buffer; }
@@ -179,25 +182,25 @@ namespace Ailu
             //-----------------------------------------
             // CPU Data
             //-----------------------------------------
-            Vector<Vector3f> _vertices;
-            Vector<Vector3f> _normals;
-            Vector<Vector4f> _tangents;
-            Vector<Color> _colors;
-            Array<Vector<Vector2f>, kMaxUVChannels> _uvs;// up to 4 UV sets
+            HeapVector<Vector3f, EMemoryTag::kResource> _vertices;
+            HeapVector<Vector3f, EMemoryTag::kResource> _normals;
+            HeapVector<Vector4f, EMemoryTag::kResource> _tangents;
+            HeapVector<Color, EMemoryTag::kResource> _colors;
+            Array<HeapVector<Vector2f, EMemoryTag::kResource>, kMaxUVChannels> _uvs;// up to 4 UV sets
 
-            Vector<Submesh> _submeshes;
-            Vector<AABB> _bounds;// 0 = full mesh, [1..] = per-submesh
-            Vector<AABB> _triangle_bounds;// per-triangle bounds
-            Vector<TriangleData> _triangle_data;
-            Vector<BVHNode> _bvh_nodes;
-            Vector<Vector2UInt> _submesh_bvh_node_ranges;
+            HeapVector<Submesh, EMemoryTag::kResource> _submeshes;
+            HeapVector<AABB, EMemoryTag::kResource> _bounds;// 0 = full mesh, [1..] = per-submesh
+            HeapVector<AABB, EMemoryTag::kResource> _triangle_bounds;// per-triangle bounds
+            HeapVector<TriangleData, EMemoryTag::kResource> _triangle_data;
+            HeapVector<BVHNode, EMemoryTag::kResource> _bvh_nodes;
+            HeapVector<Vector2UInt, EMemoryTag::kResource> _submesh_bvh_node_ranges;
             Vector<ImportedMaterialInfo> _imported_taterials;
 
             //-----------------------------------------
             // GPU Data
             //-----------------------------------------
             Ref<VertexBuffer> _vertex_buffer;
-            Vector<Ref<IndexBuffer>> _index_buffers;
+            HeapVector<Ref<IndexBuffer>, EMemoryTag::kResource> _index_buffers;
             i32 _normal_stream = -1;
             i32 _tangent_stream = -1;
 
@@ -223,9 +226,9 @@ namespace Ailu
             void Apply() final;
             void Clear() final;
             void SetBoneWeights(std::span<const Vector4f> bone_weights);
-            void SetBoneWeights(Vector<Vector4f> &&bone_weights);
+            void SetBoneWeights(HeapVector<Vector4f, EMemoryTag::kResource> &&bone_weights);
             void SetBoneIndices(std::span<const Vector4D<u32>> bone_indices);
-            void SetBoneIndices(Vector<Vector4D<u32>> &&bone_indices);
+            void SetBoneIndices(HeapVector<Vector4D<u32>, EMemoryTag::kResource> &&bone_indices);
             bool RemapBoneIndices(std::span<const u16> bone_remap);
             void SetMeshBindGlobalTransform(const Matrix4x4f &transform);
             void RestoreBindPoseVertices();
@@ -250,9 +253,9 @@ namespace Ailu
 
         private:
             AssetRef<SkeletonAsset> _skeleton_asset;
-            Vector<Vector4f> _bone_weights;
-            Vector<Vector4D<u32>> _bone_indices;
-            Vector<Vector3f> _previous_vertices;
+            HeapVector<Vector4f, EMemoryTag::kResource> _bone_weights;
+            HeapVector<Vector4D<u32>, EMemoryTag::kResource> _bone_indices;
+            HeapVector<Vector3f, EMemoryTag::kResource> _previous_vertices;
             Matrix4x4f _mesh_bind_global = Matrix4x4f::Identity();
             Matrix4x4f _mesh_current_global_inv = Matrix4x4f::Identity();
         };

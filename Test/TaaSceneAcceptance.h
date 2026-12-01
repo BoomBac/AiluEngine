@@ -224,8 +224,8 @@ public:
 static Ref<Mesh> CreateTaaSceneMesh(bool background)
 {
     auto mesh = MakeRef<Mesh>(background ? "M3DarkBackground" : "M3ThinRailsAndDiagonal");
-    Vector<Vector3f> vertices;
-    Vector<u32> indices;
+    HeapVector<Vector3f, EMemoryTag::kResource> vertices;
+    HeapVector<u32, EMemoryTag::kResource> indices;
     const f32 focal = 180.f * .866025403784f / 5.f;
     const auto add_quad = [&](f32 left, f32 right, f32 top, f32 bottom, f32 slope, f32 z)
     {
@@ -246,9 +246,9 @@ static Ref<Mesh> CreateTaaSceneMesh(bool background)
     }
     const u32 count = static_cast<u32>(vertices.size());
     mesh->SetVertices(std::move(vertices));
-    mesh->SetNormals(Vector<Vector3f>(count, Vector3f(0.f, 0.f, -1.f)));
-    mesh->SetTangents(Vector<Vector4f>(count, Vector4f(1.f, 0.f, 0.f, 1.f)));
-    mesh->SetUVs(Vector<Vector2f>(count, Vector2f(.5f, .5f)));
+    mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(count, Vector3f(0.f, 0.f, -1.f)));
+    mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(count, Vector4f(1.f, 0.f, 0.f, 1.f)));
+    mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>(count, Vector2f(.5f, .5f)));
     mesh->SetVerticesCount(count);
     mesh->AddSubmesh(indices);
     const AABB bounds(Vector3f(-20.f, -20.f, -.01f), Vector3f(20.f, 20.f, 1.f));

@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef __ANIM_CLIP_H__
 #define __ANIM_CLIP_H__
 #include <map>
@@ -58,8 +59,8 @@ namespace Ailu
         const TransformTrack& GetTrackAtIndex(u32 index) const { return _tracks[index]; }
         const SpriteAnimationTrack &SpriteTrack() const { return _sprite_track; }
         SpriteAnimationTrack &SpriteTrack() { return _sprite_track; }
-        const Vector<AnimationEvent> &Events() const { return _events; }
-        Vector<AnimationEvent> &Events() { return _events; }
+        const HeapVector<AnimationEvent, EMemoryTag::kResource> &Events() const { return _events; }
+        HeapVector<AnimationEvent, EMemoryTag::kResource> &Events() { return _events; }
         void AddEvent(AnimationEvent event);
         void SetIdAtIndex(u32 index, u32 id);
         //包含的关节数量
@@ -103,9 +104,9 @@ namespace Ailu
         f32 _frame_rate;
         f32 _frame_duration;
         bool _is_looping;
-        Vector<TransformTrack> _tracks;
+        HeapVector<TransformTrack, EMemoryTag::kResource> _tracks;
         SpriteAnimationTrack _sprite_track;
-        Vector<AnimationEvent> _events;
+        HeapVector<AnimationEvent, EMemoryTag::kResource> _events;
         Guid _skeleton_guid = Guid::EmptyGuid();
         Guid _preview_mesh_guid = Guid::EmptyGuid();
         RootMotionSettings _root_motion;

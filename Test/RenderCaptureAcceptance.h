@@ -45,13 +45,13 @@ namespace
             const auto normal = normals[face], up = ups[face], right = CrossProduct(up, normal);
             const auto center = normal * 2.0f;
             auto mesh = MakeRef<Mesh>(std::format("M4 capture room face {}", face));
-            mesh->SetVertices(Vector<Vector3f>{center - right * 2.0f - up * 2.0f, center - right * 2.0f + up * 2.0f,
+            mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{center - right * 2.0f - up * 2.0f, center - right * 2.0f + up * 2.0f,
                                                center + right * 2.0f + up * 2.0f, center + right * 2.0f - up * 2.0f});
-            mesh->SetNormals(Vector<Vector3f>(4u, -normal));
-            mesh->SetTangents(Vector<Vector4f>(4u, Vector4f(right.x, right.y, right.z, 1.0f)));
-            mesh->SetUVs(Vector<Vector2f>(4u, Vector2f(0.5f, 0.5f)));
+            mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(4u, -normal));
+            mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(4u, Vector4f(right.x, right.y, right.z, 1.0f)));
+            mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>(4u, Vector2f(0.5f, 0.5f)));
             mesh->SetVerticesCount(4u);
-            mesh->AddSubmesh(Vector<u32>{0u, 1u, 2u, 0u, 2u, 3u});
+            mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u, 0u, 2u, 3u});
             mesh->SetBounds(Vector<AABB>(2u, AABB(Vector3f(-2.01f), Vector3f(2.01f))));
             mesh->Apply();
             auto material = Material::CreateStandard(std::format("M4 emissive room face {}", face));

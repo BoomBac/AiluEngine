@@ -88,10 +88,10 @@ namespace
     Ref<Mesh> MakeTriangleMesh()
     {
         auto mesh = MakeRef<Mesh>("LightTransportSceneAdapterSmokeMesh");
-        mesh->SetVertices(Vector<Vector3f>{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}});
-        mesh->SetNormals(Vector<Vector3f>{{0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}});
-        mesh->SetUVs(Vector<Vector2f>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}});
-        mesh->AddSubmesh(Vector<u32>{0u, 1u, 2u});
+        mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}});
+        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>{{0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f}});
+        mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}});
+        mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u});
         return mesh;
     }
 
@@ -195,7 +195,7 @@ namespace
                     Near(surface._uv.x, 0.25f) && Near(surface._uv.y, 1.0f / 6.0f),
                 "real Scene snapshot did not restore transformed surface and UVs");
 
-        mesh->SetNormals(Vector<Vector3f>(3u, Math::Normalize(Vector3f(1.0f, 1.0f, 1.0f))));
+        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(3u, Math::Normalize(Vector3f(1.0f, 1.0f, 1.0f))));
         const auto tilted_snapshot = LT::BuildCpuTraceSceneSnapshot(scene);
         Require(tilted_snapshot._success, tilted_snapshot._error.c_str());
         const auto tilted_triangles = tilted_snapshot._scene.Triangles();

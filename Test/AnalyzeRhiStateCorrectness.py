@@ -11,7 +11,7 @@ def Analyze(directory):
     trace = list(csv.DictReader((directory / "ordered-barriers.csv").open()))
     required = {"ST01", "ST02", "ST01-native", "ST02-native", "ST03-local-wide", "ST03-read-chain", "ST04", "ST05-partial", "ST05-other-mip", "ST05-full",
                 "ST05-partial-then-full", "ST05-full-then-partial", "ST05-partial-entry", "ST06", "ST07", "ST08", "ST09-resource", "ST09-global",
-                "ST09-aliasing", "ST10", "ST-HEAPS", "ST-AS"}
+                "ST09-aliasing", "ST10", "ST-HEAPS", "ST-BUFFER-OWNED", "ST-STATE-INVALID-FIRST", "ST-STATE-INVALID-SATISFIED", "ST-AS"}
     failures = []
     if {row["test"] for row in cases} != required or len(cases) != len(required) or any(row["passed"] != "1" for row in cases):
         failures.append("Missing, duplicate or failed state case")

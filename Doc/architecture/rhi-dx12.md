@@ -531,6 +531,9 @@ physically remain in their last non-COMMON state after execution. Non-simultaneo
 on DIRECT keep their tracked state. Upload resources stay GENERIC_READ and Readback resources stay COPY_DEST;
 production Buffer/Vertex/Index wrappers bypass ordinary transitions for Upload heaps. Swapchain imports register
 DXGI's actual initial COMMON/PRESENT, and acceleration structures register their actual creation state.
+Owned Vertex/Index wrappers cache heap classification alongside each physical allocation and refresh it on replacement;
+external GPU streams still select their command-local versions. Unavailable metadata uses the original query fallback without writing shared recording-time cache.
+Command-list RequireState validates the public mask before tracking; native state mapping is performed when emitting transitions, not for validation alone.
 See [Microsoft's barrier and decay rules](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12).
 
 

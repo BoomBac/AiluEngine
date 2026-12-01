@@ -19,6 +19,8 @@ namespace Ailu::RHI::DX12
 {
     namespace
     {
+        constexpr D3D12_HEAP_TYPE kUnknownHeapType = static_cast<D3D12_HEAP_TYPE>(0);
+
         inline String DebugResourceName(const char* prefix, const String& name)
         {
             return name.empty() ? std::format("{}_unnamed", prefix) : std::format("{}_{}", prefix, name);
@@ -32,15 +34,14 @@ namespace Ailu::RHI::DX12
             //LOG_INFO("D3D12 resource created: name={}, ptr={}", name, static_cast<const void*>(resource));
         }
 
-        inline bool IsUploadHeapResource(ID3D12Resource *resource)
+        inline D3D12_HEAP_TYPE GetResourceHeapType(ID3D12Resource *resource)
         {
             if (resource == nullptr)
-                return false;
+                return kUnknownHeapType;
 
             D3D12_HEAP_PROPERTIES heap_properties{};
             D3D12_HEAP_FLAGS heap_flags{};
-            return SUCCEEDED(resource->GetHeapProperties(&heap_properties, &heap_flags)) &&
-                   heap_properties.Type == D3D12_HEAP_TYPE_UPLOAD;
+            return SUCCEEDED(resource->GetHeapProperties(&heap_properties, &heap_flags)) ? heap_properties.Type : kUnknownHeapType;
         }
 
         inline D3D12_SHADER_RESOURCE_VIEW_DESC CreateRawBufferSrvDesc(u64 byte_size)
@@ -560,6 +561,7 @@ namespace Ailu::RHI::DX12
         u16 stream_count = _buffer_layout.GetStreamCount();
         _buffer_views.resize(stream_count);
         _vertex_buffers.resize(stream_count);
+        _vertex_buffer_heap_types.resize(stream_count, kUnknownHeapType);
     }
     D3DVertexBuffer::~D3DVertexBuffer()
     {
@@ -582,7 +584,10 @@ namespace Ailu::RHI::DX12
             }
             if (_vertex_buffers[stream])
             {
-                if (!IsUploadHeapResource(_vertex_buffers[stream].Get())) d3d_cmd->RequireState(_vertex_buffers[stream], state, sub_res);
+                // Retry unavailable metadata without mutating shared cache during parallel recording.
+                const auto heap_type = _vertex_buffer_heap_types[stream] == kUnknownHeapType ?
+                    GetResourceHeapType(_vertex_buffers[stream].Get()) : _vertex_buffer_heap_types[stream];
+                if (heap_type != D3D12_HEAP_TYPE_UPLOAD) d3d_cmd->RequireState(_vertex_buffers[stream], state, sub_res);
                 else d3d_cmd->RetainResource(_vertex_buffers[stream].Get());
             }
         }
@@ -636,6 +641,7 @@ namespace Ailu::RHI::DX12
                 auto *d3d_gpu_stream = dynamic_cast<D3DGPUBuffer *>(gpu_stream);
                 AL_ASSERT(d3d_gpu_stream != nullptr);
                 _vertex_buffers[i] = d3d_gpu_stream->Resource();
+                _vertex_buffer_heap_types[i] = GetResourceHeapType(_vertex_buffers[i].Get());
                 _buffer_views[i].BufferLocation = d3d_gpu_stream->GetGPUVirtualAddress();
                 _buffer_views[i].StrideInBytes = _buffer_layout.GetStride(i);
                 _buffer_views[i].SizeInBytes = static_cast<u32>(_stream_data[i]._size);
@@ -651,6 +657,7 @@ namespace Ailu::RHI::DX12
                 if (_stream_data[i]._data == nullptr) continue;
                 const RHI::BufferDesc physical{_stream_data[i]._size, usage | RHI::EBufferUsage::kCopyDestination, RHI::EMemoryUsage::kGpuOnly};
                 CreateOwnedBuffer(*d3d_ctx, physical, _vertex_buffers[stream_index]);
+                _vertex_buffer_heap_types[stream_index] = GetResourceHeapType(_vertex_buffers[stream_index].Get());
                 static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(_stream_data[i]._data, _stream_data[i]._size, _vertex_buffers[stream_index]);
             }
             else
@@ -659,6 +666,7 @@ namespace Ailu::RHI::DX12
                 const auto previous_resource = _vertex_buffers[stream_index];
                 const RHI::BufferDesc physical{_stream_data[i]._size, usage, RHI::EMemoryUsage::kCpuUpload};
                 CreateOwnedBuffer(*d3d_ctx, physical, _vertex_buffers[stream_index]);
+                _vertex_buffer_heap_types[stream_index] = GetResourceHeapType(_vertex_buffers[stream_index].Get());
                 const D3D12_RANGE no_read{0, 0};
                 u8 *mapped = nullptr;
                 ThrowIfFailed(_vertex_buffers[stream_index]->Map(0, &no_read, reinterpret_cast<void **>(&mapped)));
@@ -716,6 +724,7 @@ namespace Ailu::RHI::DX12
         const RHI::BufferDesc physical{_mem_size, _is_dynamic ? usage : usage | RHI::EBufferUsage::kCopyDestination,
             _is_dynamic ? RHI::EMemoryUsage::kCpuUpload : RHI::EMemoryUsage::kGpuOnly};
         CreateOwnedBuffer(*d3d_conetxt, physical, _index_buf);
+        _index_heap_type = GetResourceHeapType(_index_buf.Get());
         NameAndLogResource(_index_buf.Get(), DebugResourceName("ib", _name));
         if (_is_dynamic)
         {
@@ -751,7 +760,8 @@ namespace Ailu::RHI::DX12
     {
         if (!_index_buf) return;
         auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
-        if (IsUploadHeapResource(_index_buf.Get())) command->RetainResource(_index_buf.Get());
+        const auto heap_type = _index_heap_type == kUnknownHeapType ? GetResourceHeapType(_index_buf.Get()) : _index_heap_type;
+        if (heap_type == D3D12_HEAP_TYPE_UPLOAD) command->RetainResource(_index_buf.Get());
         else command->RequireState(_index_buf, state, sub_res);
     }
 

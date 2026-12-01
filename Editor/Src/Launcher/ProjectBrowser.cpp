@@ -311,7 +311,12 @@ namespace Ailu::Editor
             {
                 if (HasTraversal(startup_scene))
                     return Failure("invalid_directory", "The startup scene path contains parent traversal.", normalized);
-                scene_path = std::filesystem::path(normalized).parent_path() / descriptor._asset_directory / startup_scene;
+                WString relative = PathUtils::FormatFilePath(startup_scene);
+                const WString asset_directory = PathUtils::NormalizeRelativeDirectory(descriptor._asset_directory);
+                const WString asset_prefix = asset_directory.empty() ? WString{} : asset_directory + L'/';
+                if (!asset_prefix.empty() && relative.starts_with(asset_prefix))
+                    relative.erase(0u, asset_prefix.size());
+                scene_path = std::filesystem::path(normalized).parent_path() / descriptor._asset_directory / relative;
             }
             const bool scene_exists = std::filesystem::exists(scene_path, error);
             if (error)

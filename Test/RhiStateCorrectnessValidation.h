@@ -3,7 +3,10 @@
 #include "RhiBaselineValidation.h"
 #include "RhiSubmissionStress.h"
 #include "RHI/DX12/D3DBuffer.h"
+#include "Render/Mesh.h"
 #include <d3dcompiler.h>
+#include <atomic>
+#include <memory>
 
 namespace Ailu::Tests
 {
@@ -69,6 +72,35 @@ namespace Ailu::Tests
     {
         Render::EResourceState _state;
         u32 _subresource = Render::kTotalSubRes;
+    };
+
+    class StateResourceRetirement final : public IUnknown
+    {
+    public:
+        explicit StateResourceRetirement(std::shared_ptr<std::atomic<bool>> retired) : _retired(std::move(retired)) {}
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **result) final
+        {
+            if (result == nullptr) return E_POINTER;
+            *result = id == __uuidof(IUnknown) ? static_cast<IUnknown *>(this) : nullptr;
+            if (*result == nullptr) return E_NOINTERFACE;
+            AddRef();
+            return S_OK;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() final { return ++_references; }
+        ULONG STDMETHODCALLTYPE Release() final
+        {
+            const auto references = --_references;
+            if (references == 0u)
+            {
+                *_retired = true;
+                delete this;
+            }
+            return references;
+        }
+
+    private:
+        std::atomic<ULONG> _references{1u};
+        std::shared_ptr<std::atomic<bool>> _retired;
     };
 
     inline bool CheckStateList(const char *test, u32 list, RHI::DX12::D3DQueueResourceStateTracker &queue,
@@ -151,11 +183,206 @@ namespace Ailu::Tests
         std::ofstream trace(directory / "ordered-barriers.csv"), results(directory / "state-cases.csv");
         trace << "test,list,sequence,native_resource_id,subresource,kind,before,after,oracle_before,matches\n";
         results << "test,passed\n";
+        std::ofstream buffer_details(directory / "buffer-state-details.csv");
+        buffer_details << "case,stage,expected_heap,old_native_heaps,new_native_heaps,resource_count,tracker_states,transitions,"
+                          "barriers,replaced,retirement_flags,valid\n";
         bool passed = true;
         const auto check = [&](const char *test, bool valid)
         {
             results << test << ',' << valid << '\n' << std::flush;
             passed &= valid;
+        };
+        const auto heap_summary = [](const Vector<ID3D12Resource *> &resources)
+        {
+            String summary;
+            for (auto *resource : resources)
+            {
+                if (!summary.empty()) summary += ';';
+                if (resource == nullptr)
+                {
+                    summary += "null";
+                    continue;
+                }
+                D3D12_HEAP_PROPERTIES heap{};
+                const HRESULT result = resource->GetHeapProperties(&heap, nullptr);
+                summary += SUCCEEDED(result) ? std::to_string(static_cast<u32>(heap.Type)) : "query-failed";
+            }
+            return summary;
+        };
+        const auto retirement_summary = [](const Vector<std::shared_ptr<std::atomic<bool>>> &retired)
+        {
+            String summary;
+            for (const auto &resource_retired : retired)
+            {
+                if (!summary.empty()) summary += ';';
+                summary += resource_retired->load(std::memory_order_acquire) ? '1' : '0';
+            }
+            return summary;
+        };
+        const auto write_buffer_detail = [&](const char *test, const char *stage, D3D12_HEAP_TYPE expected_heap,
+                                             const Vector<ID3D12Resource *> &old_resources,
+                                             const Vector<ID3D12Resource *> &new_resources, size_t tracker_states,
+                                             size_t transitions, size_t barriers, bool replaced,
+                                             const Vector<std::shared_ptr<std::atomic<bool>>> &retired, bool valid)
+        {
+            const bool old_retired = std::any_of(retired.begin(), retired.end(), [](const auto &state) { return state->load(std::memory_order_acquire); });
+            buffer_details << test << ',' << stage << ',' << static_cast<u32>(expected_heap) << ','
+                           << (old_retired ? "retired" : heap_summary(old_resources)) << ','
+                           << heap_summary(new_resources) << ',' << old_resources.size() << ',' << tracker_states << ',' << transitions << ','
+                           << barriers << ',' << replaced << ',' << retirement_summary(retired) << ',' << valid << '\n' << std::flush;
+        };
+        const auto validate_heap = [](ID3D12Resource *resource, D3D12_HEAP_TYPE expected)
+        {
+            D3D12_HEAP_PROPERTIES heap{};
+            return resource != nullptr && SUCCEEDED(resource->GetHeapProperties(&heap, nullptr)) && heap.Type == expected;
+        };
+        const auto validate_owned_buffer = [&](const char *name, Render::GpuResource *wrapper, const auto &get_resources,
+                                               const auto &replace, EResourceState state, D3D12_HEAP_TYPE heap_type,
+                                               D3D12_HEAP_TYPE replacement_heap_type)
+        {
+            constexpr GUID kRetirementKey{0x1bd5b25a, 0x7e21, 0x42b7, {0x89, 0x15, 0x71, 0x3a, 0x6e, 0x18, 0x90, 0xc2}};
+            const auto old_resources = get_resources();
+            if (old_resources.empty()) return false;
+            for (auto *resource : old_resources)
+                if (resource == nullptr) return false;
+            Vector<std::shared_ptr<std::atomic<bool>>> retired;
+            retired.reserve(old_resources.size());
+            bool valid = true;
+            for (auto *resource : old_resources)
+            {
+                auto witness_state = std::make_shared<std::atomic<bool>>(false);
+                auto *witness = new StateResourceRetirement(witness_state);
+                const HRESULT attached = resource->SetPrivateDataInterface(kRetirementKey, witness);
+                witness->Release();
+                if (FAILED(attached)) return false;
+                valid &= SUCCEEDED(attached) && validate_heap(resource, heap_type);
+                retired.push_back(std::move(witness_state));
+            }
+            write_buffer_detail(name, "old-native-before-record", heap_type, old_resources, {}, 0u, 0u, 0u, false, retired, valid);
+
+            auto old_recording = RHICommandBufferPool::Get(name);
+            auto *old_command = static_cast<D3DCommandBuffer *>(old_recording.get());
+            old_command->CaptureValidationBarriers(true);
+            wrapper->RequireState(old_recording.get(), state);
+            const u32 expected_old_states = heap_type == D3D12_HEAP_TYPE_UPLOAD ? 0u : static_cast<u32>(old_resources.size());
+            const u32 expected_old_transitions = heap_type == D3D12_HEAP_TYPE_UPLOAD ? 0u : 1u;
+            if (heap_type != D3D12_HEAP_TYPE_UPLOAD)
+                wrapper->RequireState(old_recording.get(), EResourceState::kCopySource);
+            const bool old_tracking_valid = old_command->StateTracker().States().size() == expected_old_states &&
+                old_command->StateTracker().Transitions().size() == expected_old_transitions &&
+                old_command->ValidationBarriers().size() == expected_old_states;
+            valid &= old_tracking_valid;
+            write_buffer_detail(name, "old-recorded", heap_type, old_resources, {}, old_command->StateTracker().States().size(),
+                old_command->StateTracker().Transitions().size(), old_command->ValidationBarriers().size(), false, retired, old_tracking_valid);
+
+            replace();
+            auto &context = GraphicsContext::Get();
+            context.WaitForGpu();
+            const auto new_resources = get_resources();
+            valid &= new_resources.size() == old_resources.size();
+            bool replaced = new_resources.size() == old_resources.size();
+            for (size_t index = 0u; index < (std::min)(new_resources.size(), old_resources.size()); ++index)
+            {
+                const bool item_replaced = new_resources[index] != old_resources[index];
+                replaced &= item_replaced;
+                valid &= item_replaced && validate_heap(new_resources[index], replacement_heap_type);
+            }
+            write_buffer_detail(name, "replacement-created", replacement_heap_type, old_resources, new_resources,
+                old_command->StateTracker().States().size(), old_command->StateTracker().Transitions().size(),
+                old_command->ValidationBarriers().size(), replaced, retired, replaced);
+            for (const auto &witness_state : retired)
+                valid &= !witness_state->load(std::memory_order_acquire);
+
+            auto new_recording = RHICommandBufferPool::Get(name);
+            auto *new_command = static_cast<D3DCommandBuffer *>(new_recording.get());
+            new_command->CaptureValidationBarriers(true);
+            wrapper->RequireState(new_recording.get(), state);
+            const u32 expected_new_states = replacement_heap_type == D3D12_HEAP_TYPE_UPLOAD ? 0u : static_cast<u32>(new_resources.size());
+            const u32 expected_new_transitions = replacement_heap_type == D3D12_HEAP_TYPE_UPLOAD ? 0u : 1u;
+            if (replacement_heap_type != D3D12_HEAP_TYPE_UPLOAD)
+                wrapper->RequireState(new_recording.get(), EResourceState::kCopySource);
+            const bool new_tracking_valid = new_command->StateTracker().States().size() == expected_new_states &&
+                new_command->StateTracker().Transitions().size() == expected_new_transitions &&
+                new_command->ValidationBarriers().size() == expected_new_states;
+            valid &= new_tracking_valid;
+            write_buffer_detail(name, "new-recorded", replacement_heap_type, old_resources, new_resources,
+                new_command->StateTracker().States().size(), new_command->StateTracker().Transitions().size(),
+                new_command->ValidationBarriers().size(), replaced, retired, new_tracking_valid);
+            new_command->FinishValidationRecording();
+            new_recording->ReleaseTrackedResources();
+            RHICommandBufferPool::Release(new_recording);
+
+            old_command->FinishValidationRecording();
+            old_recording->ReleaseTrackedResources();
+            for (const auto &witness_state : retired)
+                valid &= witness_state->load(std::memory_order_acquire);
+            // The old native pointers may have retired above; do not query them after the witness fires.
+            write_buffer_detail(name, "old-recording-released", heap_type, {}, new_resources,
+                old_command->StateTracker().States().size(), old_command->StateTracker().Transitions().size(),
+                old_command->ValidationBarriers().size(), replaced, retired, valid);
+            RHICommandBufferPool::Release(old_recording);
+            (void) name;
+            return valid;
+        };
+        const auto validate_static_retention = [&](const char *name, Render::GpuResource *wrapper,
+                                                   const Vector<ID3D12Resource *> &resources, EResourceState state,
+                                                   const auto &release_owner)
+        {
+            constexpr GUID kRetirementKey{0x1bd5b25a, 0x7e21, 0x42b7, {0x89, 0x15, 0x71, 0x3a, 0x6e, 0x18, 0x90, 0xc2}};
+            if (resources.empty()) return false;
+            for (auto *resource : resources)
+                if (resource == nullptr) return false;
+            Vector<std::shared_ptr<std::atomic<bool>>> retired;
+            retired.reserve(resources.size());
+            bool valid = true;
+            for (auto *resource : resources)
+            {
+                auto witness_state = std::make_shared<std::atomic<bool>>(false);
+                auto *witness = new StateResourceRetirement(witness_state);
+                const HRESULT attached = resource->SetPrivateDataInterface(kRetirementKey, witness);
+                witness->Release();
+                if (FAILED(attached)) return false;
+                valid &= SUCCEEDED(attached) && validate_heap(resource, D3D12_HEAP_TYPE_DEFAULT);
+                retired.push_back(std::move(witness_state));
+            }
+            write_buffer_detail(name, "static-old-native-before-record", D3D12_HEAP_TYPE_DEFAULT, resources, {}, 0u, 0u, 0u, false,
+                retired, valid);
+            auto recording = RHICommandBufferPool::Get(name);
+            auto *command = static_cast<D3DCommandBuffer *>(recording.get());
+            command->CaptureValidationBarriers(true);
+            wrapper->RequireState(recording.get(), state);
+            wrapper->RequireState(recording.get(), EResourceState::kCopySource);
+            const bool tracking_valid = command->StateTracker().States().size() == resources.size() &&
+                command->StateTracker().Transitions().size() == 1u &&
+                command->ValidationBarriers().size() == resources.size();
+            valid &= tracking_valid;
+            write_buffer_detail(name, "static-old-recorded", D3D12_HEAP_TYPE_DEFAULT, resources, {},
+                command->StateTracker().States().size(), command->StateTracker().Transitions().size(),
+                command->ValidationBarriers().size(), false, retired, tracking_valid);
+
+            release_owner();
+            auto &context = GraphicsContext::Get();
+            // Logical Release queues a request; EndFrame assigns its real submission Fence before registry collection.
+            context.EndFrame();
+            context.WaitForGpu();
+            // Completed upload lists can still own this resource; release only available lists, leaving this active lease pinned.
+            RHICommandBufferPool::ReleaseCompletedTrackedResources();
+            GpuResourceRegistry::Get().Sync(context.GetFenceValueGPU());
+            for (const auto &witness_state : retired)
+                valid &= !witness_state->load(std::memory_order_acquire);
+            write_buffer_detail(name, "static-owner-released", D3D12_HEAP_TYPE_DEFAULT, resources, {},
+                command->StateTracker().States().size(), command->StateTracker().Transitions().size(),
+                command->ValidationBarriers().size(), false, retired, valid);
+            command->FinishValidationRecording();
+            recording->ReleaseTrackedResources();
+            for (const auto &witness_state : retired)
+                valid &= witness_state->load(std::memory_order_acquire);
+            // The static owner's registry slot and command reference are both released; avoid querying stale raw pointers.
+            write_buffer_detail(name, "static-recording-released", D3D12_HEAP_TYPE_DEFAULT, {}, {},
+                command->StateTracker().States().size(), command->StateTracker().Transitions().size(),
+                command->ValidationBarriers().size(), false, retired, valid);
+            RHICommandBufferPool::Release(recording);
+            return valid;
         };
         auto resource = CreateBaselineResource(device, 200u, false, D3D12_RESOURCE_STATE_GENERIC_READ);
         for (const bool same_list : {false, true})
@@ -337,6 +564,134 @@ namespace Ailu::Tests
             check("ST-HEAPS", heap.Type == D3D12_HEAP_TYPE_UPLOAD && cmd->StateTracker().States().empty());
             context.WaitForFence(context.ExecuteRHICommandBuffers({recording.get()}));
             RHICommandBufferPool::Release(recording);
+        }
+        {
+            auto &context = GraphicsContext::Get();
+            const auto cube = Mesh::s_cube.lock();
+            RequirePool(cube && cube->GetVertexBuffer(), "Owned-buffer fixture requires the built-in mesh layout");
+            const auto layout = cube->GetVertexBuffer()->GetLayout();
+            RequirePool(layout.GetStreamCount() > 1u && layout.GetStride(0u) == 12u && layout.GetStride(1u) != 0u,
+                        "Owned-buffer fixture requires separate position and attribute streams");
+            std::array<f32, 9u> positions{0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+            Vector<u8> attributes(3u * layout.GetStride(1u), 0u);
+            std::array<u32, 6u> index_data{0u, 1u, 2u, 2u, 1u, 0u};
+            bool valid = true;
+            const auto make_vertex_buffer = [&](bool dynamic, const char *name)
+            {
+                auto vertex = VertexBuffer::Create(layout, name);
+                vertex->EnableBindlessSRV(false);
+                vertex->SetStream(reinterpret_cast<u8 *>(positions.data()), sizeof(positions), 0u, dynamic);
+                vertex->SetStream(attributes.data(), static_cast<u32>(attributes.size()), 1u, dynamic);
+                context.CreateResourceSync(vertex.get());
+                context.WaitForGpu();
+                return vertex;
+            };
+            const auto vertex_resources = [](const Ref<VertexBuffer> &vertex)
+            {
+                auto *native = static_cast<D3DVertexBuffer *>(vertex.get());
+                return Vector<ID3D12Resource *>{native->NativeResource(0u).As<ID3D12Resource>(),
+                                                native->NativeResource(1u).As<ID3D12Resource>()};
+            };
+            const auto reupload_vertex = [&](const Ref<VertexBuffer> &vertex, bool dynamic)
+            {
+                vertex->SetStream(reinterpret_cast<u8 *>(positions.data()), sizeof(positions), 0u, dynamic);
+                vertex->SetStream(attributes.data(), static_cast<u32>(attributes.size()), 1u, dynamic);
+                context.CreateResourceSync(vertex.get());
+            };
+            auto dynamic_vertex = make_vertex_buffer(true, "ST owned dynamic vertex streams");
+            valid &= validate_owned_buffer("ST owned dynamic vertex streams", dynamic_vertex.get(),
+                [&] { return vertex_resources(dynamic_vertex); }, [&] { reupload_vertex(dynamic_vertex, true); },
+                S::kVertexAndConstantBuffer, D3D12_HEAP_TYPE_UPLOAD, D3D12_HEAP_TYPE_UPLOAD);
+            auto switching_vertex = make_vertex_buffer(false, "ST owned vertex heap switch");
+            valid &= validate_owned_buffer("ST owned vertex default-to-upload", switching_vertex.get(),
+                [&] { return vertex_resources(switching_vertex); }, [&] { reupload_vertex(switching_vertex, true); },
+                S::kVertexAndConstantBuffer, D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_UPLOAD);
+            valid &= validate_owned_buffer("ST owned vertex upload-to-default", switching_vertex.get(),
+                [&] { return vertex_resources(switching_vertex); }, [&] { reupload_vertex(switching_vertex, false); },
+                S::kVertexAndConstantBuffer, D3D12_HEAP_TYPE_UPLOAD, D3D12_HEAP_TYPE_DEFAULT);
+
+            const auto make_index_buffer = [&](bool dynamic, const char *name)
+            {
+                auto index = IndexBuffer::Create(index_data.data(), static_cast<u32>(index_data.size()), name, dynamic);
+                index->EnableBindlessSRV(false);
+                context.CreateResourceSync(index.get());
+                context.WaitForGpu();
+                return index;
+            };
+            const auto index_resources = [](const Ref<IndexBuffer> &index)
+            {
+                auto *native = static_cast<D3DIndexBuffer *>(index.get());
+                return Vector<ID3D12Resource *>{native->Resource().Get()};
+            };
+            auto dynamic_index = make_index_buffer(true, "ST owned dynamic index");
+            valid &= validate_owned_buffer("ST owned dynamic index", dynamic_index.get(),
+                [&] { return index_resources(dynamic_index); },
+                [&]
+                {
+                    dynamic_index->Resize(12u);
+                    context.EndFrame();
+                }, S::kIndexBuffer, D3D12_HEAP_TYPE_UPLOAD, D3D12_HEAP_TYPE_UPLOAD);
+            auto static_index = make_index_buffer(false, "ST owned static index");
+            const auto static_index_native = index_resources(static_index);
+            valid &= validate_static_retention("ST owned static index", static_index.get(), static_index_native,
+                S::kIndexBuffer, [&] { static_index.reset(); });
+
+            RHI::BufferDesc external_desc{sizeof(positions), RHI::EBufferUsage::kVertex | RHI::EBufferUsage::kCopySource,
+                                          RHI::EMemoryUsage::kCpuUpload};
+            auto external_stream = GPUBuffer::CreateSync(external_desc, "ST external GPU vertex stream");
+            auto external_vertex = VertexBuffer::Create(layout,
+                                                        "ST external GPU vertex wrapper");
+            external_vertex->EnableBindlessSRV(false);
+            external_vertex->SetGpuStream(external_stream.get(), sizeof(positions), 0u);
+            context.CreateResourceSync(external_vertex.get());
+            context.WaitForGpu();
+            auto external_recording = RHICommandBufferPool::Get("ST external GPU stream forwarding");
+            auto *external_command = static_cast<D3DCommandBuffer *>(external_recording.get());
+            external_vertex->RequireState(external_recording.get(), S::kVertexAndConstantBuffer);
+            valid &= validate_heap(external_stream->NativeResource().As<ID3D12Resource>(), D3D12_HEAP_TYPE_UPLOAD) &&
+                external_command->StateTracker().States().empty() && external_command->ValidationBarriers().empty();
+            external_command->FinishValidationRecording();
+            external_recording->ReleaseTrackedResources();
+            RHICommandBufferPool::Release(external_recording);
+            check("ST-BUFFER-OWNED", valid);
+        }
+        {
+            const auto invalid = static_cast<S>(1u << 24u);
+            auto invalid_resource = CreateBaselineResource(device, 208u, false, D3D12_RESOURCE_STATE_GENERIC_READ);
+            auto first_recording = RHICommandBufferPool::Get("ST invalid state first use");
+            auto *first_command = static_cast<D3DCommandBuffer *>(first_recording.get());
+            first_command->CaptureValidationBarriers(true);
+            bool first_rejected = false;
+            try { first_command->RequireState(invalid_resource, invalid); }
+            catch (const std::invalid_argument &) { first_rejected = true; }
+            const bool first_clean = first_command->StateTracker().States().empty() && first_command->StateTracker().Transitions().empty() &&
+                first_command->ValidationBarriers().empty();
+            first_command->FinishValidationRecording();
+            first_recording->ReleaseTrackedResources();
+            RHICommandBufferPool::Release(first_recording);
+            check("ST-STATE-INVALID-FIRST", first_rejected && first_clean);
+
+            auto satisfied_recording = RHICommandBufferPool::Get("ST invalid state already satisfied");
+            auto *satisfied_command = static_cast<D3DCommandBuffer *>(satisfied_recording.get());
+            satisfied_command->CaptureValidationBarriers(true);
+            satisfied_command->RequireState(invalid_resource, S::kGenericRead);
+            const auto &before_states = satisfied_command->StateTracker().States();
+            const auto before_state_count = before_states.size();
+            const auto before_transition_count = satisfied_command->StateTracker().Transitions().size();
+            const auto before_barrier_count = satisfied_command->ValidationBarriers().size();
+            const auto before_current_state = before_states.at(invalid_resource._state_id)._current_state._state;
+            bool satisfied_rejected = false;
+            try { satisfied_command->RequireState(invalid_resource, invalid); }
+            catch (const std::invalid_argument &) { satisfied_rejected = true; }
+            const auto &after_states = satisfied_command->StateTracker().States();
+            const bool satisfied_clean = after_states.size() == before_state_count &&
+                after_states.at(invalid_resource._state_id)._current_state._state == before_current_state &&
+                satisfied_command->StateTracker().Transitions().size() == before_transition_count &&
+                satisfied_command->ValidationBarriers().size() == before_barrier_count;
+            satisfied_command->FinishValidationRecording();
+            satisfied_recording->ReleaseTrackedResources();
+            RHICommandBufferPool::Release(satisfied_recording);
+            check("ST-STATE-INVALID-SATISFIED", satisfied_rejected && satisfied_clean);
         }
         {
             D3DResourceStateTracker local;

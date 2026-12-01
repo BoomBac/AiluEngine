@@ -410,9 +410,11 @@ namespace Ailu::Render
             {
                 u64 page_count = 0u;
                 u64 used_bytes = 0u;
+                u64 consumed_bytes = 0u;
+                u64 peak_bytes = 0u;
                 u64 capacity_bytes = 0u;
                 u64 last_frame = 0u;
-                _frame_allocators[slot]->CaptureStats(page_count, used_bytes, capacity_bytes, last_frame);
+                _frame_allocators[slot]->CaptureStats(page_count, used_bytes, consumed_bytes, capacity_bytes, peak_bytes, last_frame);
                 MemoryPoolStats pool;
                 pool._name = std::format("FrameAllocator.Slot{}", slot);
                 pool._domain = EMemoryPoolDomain::kCpuFrameAllocator;
@@ -426,7 +428,8 @@ namespace Ailu::Render
                 pool._pending_fence_value = slot_fence;
                 pool._completed_fence_value = completed_fence;
                 pool._fence_pending = slot_fence_pending;
-                pool._notes = std::format("last_frame={}; active_slot={}", last_frame, slot == _active_slot);
+                pool._notes = std::format("last_frame={}; active_slot={}; consumed_bytes={}; peak_requested_bytes={}; backing=Allocator",
+                                          last_frame, slot == _active_slot, consumed_bytes, peak_bytes);
                 out.push_back(std::move(pool));
             }
         }

@@ -45,11 +45,15 @@ def Identity(run):
     if not environment.get("CPU", {}).get("Name") or not environment.get("OS", {}).get("Version"):
         raise ValueError("Missing CPU/OS identity")
     workload = {k: v for k, v in run["workload"].items() if k != "inputs"}
+    collection = dict(run["collection"])
+    if isinstance(collection.get("render_cpu_runtime"), dict):
+        # The per-repeat evidence path is provenance, while its measured runtime settings remain control variables.
+        collection["render_cpu_runtime"] = {k: v for k, v in collection["render_cpu_runtime"].items() if k != "source"}
     return dict(schema=run["schema_version"], case={k: case.get(k) for k in ("id", "version", "adapter", "native_case")},
                 workload=workload, cpu=environment["CPU"], os=environment["OS"]["Version"], gpu=gpu,
                 power_plan=environment.get("PowerPlan"),
                 build={k: build.get(k) for k in ("configuration", "compiler", "sdk", "flags", "optimization", "cpu_target_optimization")},
-                collection=run["collection"], statistics=run["statistics_enabled"],
+                collection=collection, statistics=run["statistics_enabled"],
                 image_policy=run.get("golden_comparison_policy", {"mode": "exact"}))
 
 

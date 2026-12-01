@@ -3,6 +3,7 @@
 #include "Widgets/RenderGraphTexturePanel.h"
 #include "Widgets/GraphicsAnalyzerPreviewState.h"
 #include "Widgets/RenderGraphCanvas.h"
+#include "Widgets/ResourceLifetimePanel.h"
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
@@ -115,6 +116,8 @@ namespace Ailu::Editor
 
     GraphicsAnalyzerWindow::~GraphicsAnalyzerWindow()
     {
+        if (auto *pipeline = Render::RenderPipeline::Instance(); pipeline && pipeline->GetRenderer())
+            pipeline->GetRenderer()->SetRenderGraphLifetimeDebugEnabled(false);
         _lifetime.reset();
         _resources->SetActive(false);
         _pass_table->SetDataSource(nullptr);
@@ -152,7 +155,7 @@ namespace Ailu::Editor
         };
         _source_dropdown = dropdown("GraphicsAnalyzer.Source", {"Captured frame", "Live"}, 160.0f);
         _graph_dropdown = dropdown("GraphicsAnalyzer.Graph", {}, 420.0f);
-        _content_dropdown = dropdown("GraphicsAnalyzer.Content", {"Events", "Resources", "Graph"}, 120.0f);
+        _content_dropdown = dropdown("GraphicsAnalyzer.Content", {"Events", "Resources", "Graph", "Resource Lifetime"}, 156.0f);
         _source_dropdown->_on_selected_changed += [this, lifetime](i32 index)
         {
             if (lifetime.expired() || _synchronizing)
@@ -177,7 +180,9 @@ namespace Ailu::Editor
             if (!lifetime.expired() && !_synchronizing)
             {
                 _graph_mode = index == 2;
+                _lifetime_mode = index == 3;
                 SetResourceMode(index == 1 || (_graph_mode && _resource_mode));
+                Synchronize();
             }
         };
         auto *capture_tools_scroll = outer->AddChild<ScrollView>();
@@ -299,7 +304,23 @@ namespace Ailu::Editor
                 Synchronize();
             }
         };
-        auto *main = split->AddChild<SplitView>();
+        auto *content = split->AddChild<VerticalBox>();
+        _lifetime_panel = content->AddChild<ResourceLifetimePanel>();
+        _lifetime_panel->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
+        _lifetime_panel->SetSelectionCallback([this, lifetime](u32 pass, u32 access, bool output, RGHandle handle)
+        {
+            if (lifetime.expired() || _synchronizing) return;
+            if (access != ~0u) _model.SelectAccess(pass, access, output);
+            else
+            {
+                if (pass != ~0u) _model.SelectPass(pass);
+                if (handle.IsValid()) _model.SelectResource(handle, false);
+            }
+            Synchronize();
+        });
+        auto *main = content->AddChild<SplitView>();
+        main->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
+        _analysis_host = main;
         main->Name("GraphicsAnalyzer.GraphDetailSplit");
         main->_is_horizontal = false;
         main->SetRatio(0.65f);
@@ -384,8 +405,10 @@ namespace Ailu::Editor
         _graph_host->SetVisibility(_graph_mode ? EVisibility::kVisible : EVisibility::kCollapsed);
         _events_host->SetVisibility(_resource_mode ? EVisibility::kCollapsed : EVisibility::kVisible);
         _resources_host->SetVisibility(_resource_mode ? EVisibility::kVisible : EVisibility::kCollapsed);
-        _content_dropdown->SetSelectedIndex(_graph_mode ? 2 : _resource_mode ? 1 : 0, false);
-        _resources->SetActive(_resource_mode && _content_widget->_visibility == EVisibility::kVisible);
+        _analysis_host->SetVisibility(_lifetime_mode ? EVisibility::kCollapsed : EVisibility::kVisible);
+        _lifetime_panel->SetVisibility(_lifetime_mode ? EVisibility::kVisible : EVisibility::kCollapsed);
+        _content_dropdown->SetSelectedIndex(_lifetime_mode ? 3 : _graph_mode ? 2 : _resource_mode ? 1 : 0, false);
+        _resources->SetActive(!_lifetime_mode && _resource_mode && _content_widget->_visibility == EVisibility::kVisible);
     }
 
     void GraphicsAnalyzerWindow::RequestCapture()
@@ -652,13 +675,15 @@ namespace Ailu::Editor
         const auto graph = _model.Graph();
         const auto &selection = _model.Selection();
         // Live/truncated snapshots cannot prove a complete compiled DAG; never guess missing edges.
-        const bool truncated = _model.Capture() && _model.Capture()->Statistics()._is_truncated;
         const bool live = _model.Source() == EFrameAnalysisSource::kLive;
+        const bool truncated = !live && _model.Capture() && _model.Capture()->Statistics()._is_truncated;
         _canvas->SetEmptyMessage(live ? "Live metadata omits dependencies. Capture a frame to inspect the complete DAG."
             : truncated ? "Capture was truncated. Capture again with sufficient metadata budget to inspect the complete DAG."
                         : "Capture a frame and select a View / Graph execution to inspect dependencies.");
         _canvas->SetSnapshot(!live && !truncated ? graph : nullptr);
         _canvas->SetSelection(selection);
+        _lifetime_panel->SetSnapshot(_lifetime_mode && !truncated ? graph : nullptr);
+        if (_lifetime_mode) _lifetime_panel->SetSelection(selection);
         _graph_ids.clear();
         Vector<String> labels;
         if (_model.Source() == EFrameAnalysisSource::kCaptured)
@@ -728,6 +753,9 @@ namespace Ailu::Editor
     void GraphicsAnalyzerWindow::Update(f32 dt)
     {
         DockWindow::Update(dt);
+        if (auto *pipeline = Render::RenderPipeline::Instance(); pipeline && pipeline->GetRenderer())
+            pipeline->GetRenderer()->SetRenderGraphLifetimeDebugEnabled(_lifetime_mode && _model.Source() == EFrameAnalysisSource::kLive &&
+                _content_widget->_visibility == EVisibility::kVisible);
         if (_content_widget->_visibility != EVisibility::kVisible)
         {
             _resources->SetActive(false);
@@ -771,14 +799,14 @@ namespace Ailu::Editor
                     }
                 }
         }
-        if (_model.Source() == EFrameAnalysisSource::kLive && !_resources->IsFrozen())
+        if (_model.Source() == EFrameAnalysisSource::kLive && (_lifetime_mode || !_resources->IsFrozen()))
             if (auto *pipeline = Render::RenderPipeline::Instance(); pipeline && pipeline->GetRenderer())
                 _model.SetLiveSnapshots(pipeline->GetRenderer()->GetRenderGraphDebugSnapshots());
         if (_observed_revision != _model.Revision())
             Synchronize();
         _events->Update(dt);
-        _resources->SetActive(_resource_mode);
-        _resources->SetFocused(IsFocus() && _resource_mode && _model.Source() == EFrameAnalysisSource::kLive);
+        _resources->SetActive(!_lifetime_mode && _resource_mode);
+        _resources->SetFocused(!_lifetime_mode && IsFocus() && _resource_mode && _model.Source() == EFrameAnalysisSource::kLive);
         _resources->Update(dt);
         if (_pixel_pick_pending && _resources->InspectCapturedPixel(_pixel_pick_identity, _pixel_pick_x, _pixel_pick_y))
             _pixel_pick_pending = false;
@@ -791,6 +819,10 @@ namespace Ailu::Editor
     {
         (void)dt;
         if (_content_widget->_visibility != EVisibility::kVisible)
+        {
             _resources->SetActive(false);
+            if (auto *pipeline = Render::RenderPipeline::Instance(); pipeline && pipeline->GetRenderer())
+                pipeline->GetRenderer()->SetRenderGraphLifetimeDebugEnabled(false);
+        }
     }
 }

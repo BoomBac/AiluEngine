@@ -1,8 +1,11 @@
 #include "pch.h"
 #include "SceneRenderPreparation.h"
+#include "ScenePreparationJobs.h"
 
 #include "Animation/SkinningSystem.h"
 #include "Framework/Common/JobSystem.h"
+#include "Framework/Common/ScratchAllocator.h"
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/DrawSubmission.h"
@@ -74,6 +77,7 @@ namespace Ailu::Render
     void SceneRenderPreparation::BuildScenePrimitives(const Scene &s, FrameResource &frame_resource)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.BuildPrimitives")
+        ScratchScope task_scratch(_primitive_build_scratch);
         _scene_primitives.clear();
         _primitive_data.clear();
         _primitive_gi_data.clear();
@@ -82,7 +86,7 @@ namespace Ailu::Render
         _static_probe_system.BuildGPUData(_static_diffuse_probe_groups, _static_diffuse_probe_data);
         AL_ASSERT(_static_diffuse_probe_groups.size() <= RenderConstants::kMaxStaticDiffuseProbeGroupCount);
         AL_ASSERT(_static_diffuse_probe_data.size() <= RenderConstants::kMaxStaticDiffuseProbeCount);
-        HashMap<ECS::Entity, u32> gi_data_indices;
+        ScratchHashMap<ECS::Entity, u32> gi_data_indices(task_scratch.Resource());
         auto collect_gi_data = [this, &r, &gi_data_indices](auto &renderables)
         {
             using ComponentType = std::remove_cvref_t<decltype(*renderables.begin())>;
@@ -129,8 +133,9 @@ namespace Ailu::Render
 
         struct PrimitiveBuildChunk
         {
-            Vector<ScenePrimitive> _primitives;
-            Vector<PrimitiveData> _primitive_data;
+            explicit PrimitiveBuildChunk(std::pmr::memory_resource *resource) : _primitives(resource), _primitive_data(resource) {}
+            ScratchVector<ScenePrimitive> _primitives;
+            ScratchVector<PrimitiveData> _primitive_data;
         };
 
         auto build_chunks = [this, &s, &r, &gi_data_indices](auto &renderables, bool is_skinned)
@@ -139,13 +144,34 @@ namespace Ailu::Render
             constexpr u32 kChunkSize = 256u;
             const u32 renderable_count = static_cast<u32>(renderables.size());
             const u32 chunk_count = (renderable_count + kChunkSize - 1u) / kChunkSize;
-            Vector<PrimitiveBuildChunk> chunks(chunk_count);
-            JobGroup build_group;
+            ScratchScope chunk_scratch(_primitive_build_scratch);
+            ScratchVector<PrimitiveBuildChunk> chunks(chunk_scratch.Resource());
+            chunks.reserve(chunk_count);
+            // Reserve every output on the caller before dispatch. No worker may allocate from this unsynchronized arena.
+            for (u32 chunk_index = 0u; chunk_index < chunk_count; ++chunk_index)
+            {
+                auto &chunk = chunks.emplace_back(chunk_scratch.Resource());
+                const u32 begin = chunk_index * kChunkSize;
+                const u32 end = std::min(begin + kChunkSize, renderable_count);
+                u32 primitive_capacity = 0u;
+                for (u32 entity_index = begin; entity_index < end; ++entity_index)
+                {
+                    const auto &renderable = renderables[entity_index];
+                    const ECS::Entity entity = r.GetEntity<ComponentType>(entity_index);
+                    if (!s.IsEntityEnabled(entity) || !r.IsComponentEnabled<ComponentType>(entity) || !renderable._p_mesh)
+                        continue;
+                    if (renderable._p_mesh->GetVertexBuffer() != nullptr)
+                        primitive_capacity += renderable._p_mesh->SubmeshCount();
+                }
+                chunk._primitives.reserve(primitive_capacity);
+                chunk._primitive_data.reserve(primitive_capacity);
+            }
+            ScenePreparationJobs build_jobs(JobSystem::Get(), chunk_scratch.Resource(), chunk_count);
             for (u32 chunk_index = 0u; chunk_index < chunk_count; ++chunk_index)
             {
                 const u32 begin = chunk_index * kChunkSize;
                 const u32 end = std::min(begin + kChunkSize, renderable_count);
-                JobSystem::Get().Dispatch(build_group, [&, begin, end, chunk_index, is_skinned]()
+                build_jobs.Dispatch([&, begin, end, chunk_index, is_skinned]()
                 {
                     auto &chunk = chunks[chunk_index];
                     for (u32 entity_index = begin; entity_index < end; ++entity_index)
@@ -211,6 +237,8 @@ namespace Ailu::Render
                             data._index_bindless_idx = index_buffer != nullptr ?
                                 static_cast<u32>(index_buffer->GetBindlessSRVIndex()) : RenderConstants::kInvalidBindlessHandle;
                             data._submesh_triangle_count = mesh->GetTriangleCount(submesh_index);
+                            if (chunk._primitives.size() == chunk._primitives.capacity() || chunk._primitive_data.size() == chunk._primitive_data.capacity())
+                                throw std::length_error("Scene primitive count exceeded the reserved task output capacity");
                             chunk._primitives.emplace_back(ScenePrimitive{static_cast<u32>(chunk._primitives.size()),
                                 static_cast<u32>(entity), mesh, material, vertex_buffer, index_buffer,
                                 0u,
@@ -221,7 +249,7 @@ namespace Ailu::Render
                     }
                 });
             }
-            JobSystem::Get().Wait(build_group);
+            build_jobs.Complete(); // Join and release captures before merge, including worker failures.
             for (auto &chunk : chunks)
             {
                 const u32 primitive_offset = static_cast<u32>(_primitive_data.size());
@@ -606,7 +634,8 @@ namespace Ailu::Render
         PROFILE_BLOCK_CPU("RenderPrepare.Material")
 
         // Preserve last-writer behavior if distinct materials share a material-data key.
-        std::unordered_map<u64, const Material *> prepared_materials;
+        ScratchScope scratch(GetThreadScratchAllocator());
+        ScratchHashMap<u64, const Material *> prepared_materials(scratch.Resource());
         auto collect_materials = [this, &prepared_materials](auto &renderables)
         {
             for (auto &renderable : renderables)

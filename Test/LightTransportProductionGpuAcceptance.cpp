@@ -118,13 +118,13 @@ namespace
                        std::span<const Vector3f> vertex_normals = {})
     {
         auto mesh = MakeRef<Mesh>(name);
-        mesh->SetVertices(Vector<Vector3f>(positions.begin(), positions.end()));
-        mesh->SetNormals(vertex_normals.empty() ? Vector<Vector3f>(4u, normal) :
-                                                Vector<Vector3f>(vertex_normals.begin(), vertex_normals.end()));
-        mesh->SetTangents(Vector<Vector4f>(4u, Vector4f(1.0f, 0.0f, 0.0f, 1.0f)));
-        mesh->SetUVs(Vector<Vector2f>{{0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}});
+        mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>(positions.begin(), positions.end()));
+        mesh->SetNormals(vertex_normals.empty() ? HeapVector<Vector3f, EMemoryTag::kResource>(4u, normal) :
+                                                HeapVector<Vector3f, EMemoryTag::kResource>(vertex_normals.begin(), vertex_normals.end()));
+        mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(4u, Vector4f(1.0f, 0.0f, 0.0f, 1.0f)));
+        mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>{{0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}});
         mesh->SetVerticesCount(4u);
-        mesh->AddSubmesh(Vector<u32>{0u, 1u, 2u, 0u, 2u, 3u});
+        mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u, 0u, 2u, 3u});
         Vector3f minimum = positions[0];
         Vector3f maximum = positions[0];
         for (const auto &position : positions)

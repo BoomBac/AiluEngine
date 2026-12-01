@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef __FPX_PARSER_H__
 #define __FPX_PARSER_H__
 #include "Animation/Clip.h"
@@ -30,12 +31,12 @@ namespace Ailu
     private:
         struct RawMeshData
         {
-            Vector<Vector3f> _positions;
-            Vector<Vector3f> _normals;
-            Vector<Vector3f> _tangents;
-            Vector<Vector<Vector2f>> _uvs;
-            Vector<Vector4f> _bone_weights;
-            Vector<Vector4D<u32>> _bone_indices;
+            HeapVector<Vector3f, EMemoryTag::kResource> _positions;
+            HeapVector<Vector3f, EMemoryTag::kResource> _normals;
+            HeapVector<Vector3f, EMemoryTag::kResource> _tangents;
+            Vector<HeapVector<Vector2f, EMemoryTag::kResource>> _uvs;
+            HeapVector<Vector4f, EMemoryTag::kResource> _bone_weights;
+            HeapVector<Vector4D<u32>, EMemoryTag::kResource> _bone_indices;
         };
         void ParserImpl(WString sys_path);
         void ConfigureIOSettings();
@@ -48,10 +49,11 @@ namespace Ailu
         bool ParserMesh(FbxNode *node, List<Ref<Mesh>> &loaded_meshes);
         bool ParserAnimation(Skeleton &sk);
         bool ParserAnimationStack(Skeleton &sk, fbxsdk::FbxAnimStack *anim_stack);
-        bool ReadNormal(fbxsdk::FbxNode *node, Vector<Vector3f> &normals);
-        bool ReadVertex(fbxsdk::FbxNode *node, Vector<Vector3f>& positions, Vector<Vector4f>& weights, Vector<Vector4D<u32>>& bone_indices);
-        bool ReadUVs(const fbxsdk::FbxMesh &fbx_mesh, Vector<Vector<Vector2f>> &uvs);
-        bool ReadTangent(const fbxsdk::FbxMesh &fbx_mesh, Vector<Vector3f>& tangents);
+        bool ReadNormal(fbxsdk::FbxNode *node, HeapVector<Vector3f, EMemoryTag::kResource> &normals);
+        bool ReadVertex(fbxsdk::FbxNode *node, HeapVector<Vector3f, EMemoryTag::kResource> &positions,
+                        HeapVector<Vector4f, EMemoryTag::kResource> &weights, HeapVector<Vector4D<u32>, EMemoryTag::kResource> &bone_indices);
+        bool ReadUVs(const fbxsdk::FbxMesh &fbx_mesh, Vector<HeapVector<Vector2f, EMemoryTag::kResource>> &uvs);
+        bool ReadTangent(const fbxsdk::FbxMesh &fbx_mesh, HeapVector<Vector3f, EMemoryTag::kResource>& tangents);
         bool CalculateNormals(Mesh *mesh);
         bool CalculateTangant(Mesh *mesh);
         void GenerateIndexdMesh(RawMeshData* mesh_data,Mesh *out_mesh);

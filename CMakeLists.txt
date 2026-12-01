@@ -25,6 +25,7 @@ set(AILU_FBXSDK_LINK_LIB
 	$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>:${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/release/libfbxsdk.lib>)
 
 option(AILU_ENABLE_TRACY "Enable Tracy profiler instrumentation" ON)
+option(AILU_ENABLE_PROFILING_SYMBOLS "Generate matching Release Engine/Editor PDBs for native CPU profiling without changing optimization" OFF)
 option(AILU_BUILD_PLAYER "Build the optional Player target" OFF)
 option(AILU_BUILD_EDITOR "Build Editor and its plugins" ON)
 option(AILU_WITH_IMGUI "Compile ImGui tooling into Engine" ON)

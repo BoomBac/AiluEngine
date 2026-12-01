@@ -64,10 +64,10 @@ namespace Ailu
             void ShowSpritePicker(u32 frame_index, UI::UIElement *anchor);
             void SelectJoint(u16 joint_index);
 
-            Vector<SpriteKeyFrame> &Frames() { return _clip->SpriteTrack().Frames(); }
-            const Vector<SpriteKeyFrame> &Frames() const { return _clip->SpriteTrack().Frames(); }
-            Vector<AnimationEvent> &Events() { return _clip->Events(); }
-            const Vector<AnimationEvent> &Events() const { return _clip->Events(); }
+            auto &Frames() { return _clip->SpriteTrack().Frames(); }
+            const auto &Frames() const { return _clip->SpriteTrack().Frames(); }
+            auto &Events() { return _clip->Events(); }
+            const auto &Events() const { return _clip->Events(); }
 
             static UI::Text *AddSectionTitle(UI::UIElement *parent, const String &title);
             static UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label);

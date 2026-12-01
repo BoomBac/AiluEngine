@@ -38,19 +38,28 @@ block summary会把同名block在一帧内的事件求和；嵌套区间、worke
 该脚本分位数使用nearest-rank索引；runner使用线性插值。Debug/Profiler扰动和统计定义不同，不直接与Release runner的毫秒数比较或计算加速比。
 先回答“它是否位于整帧临界路径”“是否随固定工作量异常增长”；局部block高或UI draw下降，本身不证明整帧会变快。
 
-## 3. 使用 Visual Studio Profiler 深入采样 CPU
+## 3. 使用 Visual Studio Profiler 采集与分析 CPU
 
-项目默认选择VS Profiler，不要求Tracy。通常先使用CPU Usage采样热点，只有需要精确调用次数、逐函数elapsed time或等待时再单独使用Instrumentation。
-CPU Usage的Total CPU包含被调函数，Self CPU排除被调函数；先选择目标时间区间及线程，再看Call Tree、Hot Path和Caller/Callee。
-CPU Usage采样的是活跃计算，不能据低CPU占比断言没有帧等待。Instrumentation记录wall time，含阻塞等待且扰动更高，应收窄采样范围。
+项目可通过已验证的 Visual Studio 标准采集器自动采集 ETW CPU Usage，并把 `.diagsession` 自动解析为热点、调用栈和源码位置。
+CPU Usage的Total CPU包含被调函数，Self CPU排除被调函数；用Call Tree、Hot Path和Caller/Callee定位活跃计算。
+采样间隔由配置决定，解析报告必须读取trace里的实际间隔；采样占比可表示相对CPU热点，但采样不能精确给出调用次数或阻塞时长。
+它只采集活跃计算，低CPU占比不能说明帧没有等待。对等待链应使用包含Context Switch/ReadyThread等事件的数据和相应WPA分析；Instrumentation可测经过时长但扰动更高，需收窄范围。
 不要把CPU Usage中的“.NET only”调用计数选项套到本项目的原生C++。
 
 ### 构建和符号
 
-优先使用保留匹配PDB的优化构建，核对Editor/Player及Engine DLL的实际路径、配置、PDB匹配和源码版本。
+优先使用优化开启且保留符号的构建，核对Editor/Player及Engine DLL的实际路径、配置、PDB匹配和源码版本。
 2026-11-06核对本机既有benchmark Release生成项目：Engine/Editor均MaxSpeed，但Link/GenerateDebugInformation=false，不能仅凭工程写有PDB输出路径就认为可解析调用栈。
-需要时建立独立的Release优化+符号诊断构建，并核对实际生成设置和VS符号加载结果；不覆盖既有benchmark二进制或改变日常preset。
-本页没有替用户构建该诊断产物；Debug Profile Block输出仅作初步定位，不作为Release耗时证明。
+需要完整项目符号时，可在独立构建目录开启 `AILU_ENABLE_PROFILING_SYMBOLS`。它为Release Engine/Editor生成PDB，同时保留Release优化设置：
+
+```powershell
+cmake --preset release -B F:/AiluEngine/build/profiling-release `
+  -DAILU_ENABLE_PROFILING_SYMBOLS=ON
+cmake --build F:/AiluEngine/build/profiling-release --config Release --target Editor
+```
+
+核对实际生成设置及报告中的符号覆盖。`RelWithDebInfo`/develop此项目默认对Engine使用`/Od`、对Editor使用`/O1`；需要时可在明确诊断任务中单独采集，但它不代表优化版，不能将其吞吐与Release当成同条件性能比较。
+VS Profile Blocks的Debug输出适合初步定位，不是Release耗时证明。
 
 ### VS 界面操作
 
@@ -60,23 +69,38 @@ CPU Usage采样的是活跃计算，不能据低CPU占比断言没有帧等待�
 4. 选定慢区间，按线程和模块分析Call Tree/Hot Path、Total/Self CPU；确认符号实际加载。需要调用次数/elapsed time时改用Instrumentation单独采集相关模块。
 5. 把原始`.diagsession`、可导出的调用树/表格、构建与符号信息保存到本轮F盘任务目录；不只保留截图或热点百分比。
 
-### 命令行采集（工具存在时）
+### 命令行自动采集与解析
 
-先通过vswhere或明确安装路径查找`Team Tools/DiagnosticsHub/Collector/VSDiagnostics.exe`及AgentConfigs，并核对本机帮助。
-2026-11-06本机vswhere只登记Visual Studio 2026 Build Tools，未找到该Collector及CPU配置；这不排除另有未登记的安装或Remote Tools，实际采集前需定位可用工具。
-下例为微软文档的CPU attach流程模板，本机尚未实际采集验证。`$target_pid`应为已预热且身份已核对的目标进程，`$session_id`为未占用的1～255编号；不使用保留变量`$PID`。
+本机已验证Collector位于`E:/VS2026/Team Tools/DiagnosticsHub/Collector/VSDiagnostics.exe`，版本18.13.37829.3；`AgentConfigs/CpuUsageLow.json`配置100 Hz（10 ms采样间隔）。脚本默认探测该路径，并允许覆盖Collector/config。命令检查/采样率参数以本地安装帮助为准，实际以报告记录的trace间隔为准。
+
+直接启动尚未部署依赖的 CMake Editor 输出时，子进程 PATH 还需包含仓库的 `Engine/Ext/Packages/fbxsdk/lib/vs2019/x64/release`、
+`Engine/Ext/Packages/dxc/bin/x64` 和 `Engine/Ext/pix`。Develop/RelWithDebInfo 与 Release 均链接 release FBX；Debug 使用 debug FBX。
+可仅在调用脚本的会话内临时补充 PATH，采集后恢复；不要修改系统 PATH。缺失依赖导致的 `0xC0000135` 启动失败不作为有效采集。
 
 ```powershell
-$collector = '实际安装路径/Team Tools/DiagnosticsHub/Collector/VSDiagnostics.exe'
-$cpu_config = Join-Path (Split-Path $collector) 'AgentConfigs/CPUUsageLow.json'
-# 替换为任务进程、未占用会话编号和本轮F盘产物目录
-& $collector start $session_id "/attach:$target_pid" "/loadConfig:$cpu_config"
-# start成功后复现有界操作；结束或异常时，仅停止本任务成功创建的会话
-& $collector stop $session_id "/output:$out/cpu.diagsession"
+$output = 'F:/AiluEngine/TestArtifacts/<任务目录>/editor-cpu'
+$old_path = $env:PATH
+$env:PATH = "$PWD/Engine/Ext/Packages/fbxsdk/lib/vs2019/x64/release;$PWD/Engine/Ext/Packages/dxc/bin/x64;$PWD/Engine/Ext/pix;$old_path"
+try {
+  & Tools/Profiling/CaptureVsCpuProfile.ps1 `
+    -Executable 'F:/AiluEngine/artifacts/out/editor/bin/x64/release/Editor.exe' `
+    -Arguments @('<project-file>') -Visible `
+    -WarmupSeconds 120 -DurationSeconds 30 `
+    -OutputDirectory $output -SymbolPath '<matching-pdb-roots>'
+} finally { $env:PATH = $old_path }
 ```
 
-执行时检查每次退出码；start失败不可继续stop同编号，以免影响其他会话。采样率/配置及实际命令留档。
-CLI导出的diagsession在VS中打开分析；采集完成不等于符号/调用树分析已完成。原生C++的CLI Instrumentation还需对应原生插桩准备，不能把CPU attach模板直接换配置冒充已支持。
+脚本也支持将已确认身份且可控的`-ProcessId`作为目标进程；现有交互式Editor可用Attach，独立Editor可用`-Executable`启动。`-Visible`可让新实例显示窗口；不指定则后台启动。真实窗口交互/Present工作应使用前台可见方式，并确认目标项目已进入预期场景、负载稳定。独立启动的采集进程由脚本跟踪，结束时先发主窗口关闭请求，超时后才终止该脚本拥有的进程树；Attach现有Editor时不会关闭用户进程。脚本只有在本任务会话确认进入`Running`后才会采样和停止该GUID。实测CLI在加载代理失败时也可能返回0并留下`Created`状态，因此不能仅以退出码判断启动成功；失败时不对未运行或其他采集会话发stop。
+
+默认采集结束后调用`Tools/DiagSessionProfiler/Analyze-DiagSession.ps1`，输出`report.md`、`profile.json`、`prompt.md`、采集身份与run日志；用`-NoAnalyze`可暂缓解析。`capture.json`还记录Process.TotalProcessorTime窗口、目标进程CPU秒及单核等效/整机百分比；这些独立于ETW热点样本，异常退出时保留null而不伪填0。支持`-NoSystemSymbols`避免联网下载系统符号，`-SymbolPath`提供项目PDB目录，`-AnalyzerDll`和`-DotNet`可指定解析器位置。CPU样本有栈比例和项目模块符号覆盖率须分别检查；跳过系统符号后不能称全报告符号覆盖100%。解析器按照实际采样间隔报告采样单位；样本计数是统计权重，不是每次函数调用计数。
+
+本机已用带匹配PDB的优化CPU进程验证过自动启动/采集/停止/解析全链路。此次8秒有界采样得到501个目标进程CPU样本、499个有栈样本，项目模块49个地址全部解析；没有覆盖完整Editor界面/场景验收。原始包和报告见当次任务目录，不将这项工具验证当成项目Editor的性能结论。
+
+2026-11-30 另完成了 Develop/Release 真实 Editor 的同场景采集：120s 预热、30s CPU 窗口、连续帧推进检查、正常退出、匹配项目 PDB 和系统符号解析。
+启动期 DXC 长耗时与失败运行单独保留，未混入稳态数据；结果、编译参数及可信度边界见
+[实测报告](../Doc/exec-plans/completed/vs-profiler-workflow/editor-cpu-comparison.md)。该 CPU 验证仍不代表完整视觉验收。
+
+VS Profiler命令行Instrumentation需要单独的原生插桩准备，不是把CPU Usage配置替换后即可用的同一流程；需先核实具体安装版本与受支持工作流。
 
 官方依据：[CPU Usage](https://learn.microsoft.com/en-us/visualstudio/profiling/cpu-usage?view=visualstudio)、
 [Instrumentation](https://learn.microsoft.com/en-us/visualstudio/profiling/instrumentation?view=visualstudio)、

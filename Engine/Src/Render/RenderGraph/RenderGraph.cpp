@@ -1,5 +1,6 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderGraph/DebugTexturePreviewTypes.h"
+#include "Render/LegacyBuffer.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
 #include "Framework/Common/Hash.hpp"
 #include "Render/GraphicsContext.h"
@@ -18,11 +19,14 @@
 #endif
 
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/ScratchAllocator.h"
+#include "Framework/Core/Containers/AllocatorContainers.h"
 
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
 #include <atomic>
+#include <limits>
 
 
 
@@ -39,6 +43,27 @@ namespace Ailu
             bool HasUsage(EResourceUsage usage, EResourceUsage flag)
             {
                 return static_cast<u32>(usage & flag) != 0u;
+            }
+
+            bool EstimateTextureBytes(const RHI::TextureDesc &desc, u64 &bytes)
+            {
+                bytes = 0u;
+                if (RHI::ValidateTextureDesc(desc) != nullptr)
+                    return false;
+                auto extent = desc._extent;
+                const u64 multiplier = static_cast<u64>(desc._array_layers) * desc._sample_count;
+                for (u32 mip = 0u; mip < desc._mip_levels; ++mip)
+                {
+                    RHI::FormatFootprint footprint;
+                    if (RHI::CalculateFormatFootprint(desc._format, extent._width, extent._height, extent._depth, footprint) !=
+                        RHI::EFormatStatus::kSuccess || footprint._total_bytes > (std::numeric_limits<u64>::max() - bytes) / multiplier)
+                        return false;
+                    bytes += footprint._total_bytes * multiplier;
+                    extent._width = std::max(1u, extent._width / 2u);
+                    extent._height = std::max(1u, extent._height / 2u);
+                    extent._depth = std::max(1u, extent._depth / 2u);
+                }
+                return true;
             }
 
             bool TryUsageToResourceState(EResourceUsage usage, EResourceState &out_state, String &out_error)
@@ -483,6 +508,7 @@ namespace Ailu
             auto *node = GetResourceNode(handle);
             if (node == nullptr || handle._version >= node->_versions.size())
                 return nullptr;
+            node->_is_exported = true;
             if (node->_is_transient)
                 CreatePhysicalResources(handle);
             return node->GetResource();
@@ -811,9 +837,10 @@ namespace Ailu
             if (!ValidateResourceAccesses())
                 return false;
 
-            HashMap<RenderPass*, Vector<RenderPass*>> pass_dependencies;
-            HashMap<RenderPass*, std::unordered_set<RenderPass*>> unique_dependencies;
-            HashMap<RenderPass*, u32> in_degrees;
+            ScratchScope scratch(GetThreadScratchAllocator());
+            ScratchHashMap<RenderPass *, ScratchVector<RenderPass *>> pass_dependencies(scratch.Resource());
+            ScratchHashMap<RenderPass *, ScratchHashSet<RenderPass *>> unique_dependencies(scratch.Resource());
+            ScratchHashMap<RenderPass *, u32> in_degrees(scratch.Resource());
 
             {
                 PROFILE_BLOCK_CPU("RenderGraph::BuildDependency")
@@ -881,25 +908,31 @@ namespace Ailu
 
             {
                 PROFILE_BLOCK_CPU("RenderGraph::AnalyzeResourceLifetime")
-                //记录 version 生命周期（为 aliasing 准备）
+                // Recompilation must not retain endpoints from the previous compiled order. Both reads and writes
+                // occupy storage; imported read-only and transient write-only versions have valid inclusive intervals.
+                const auto reset_lifetimes = [](auto &resources)
+                {
+                    for (auto &[id, node] : resources)
+                        for (auto &version : node._versions)
+                            version._first_use = version._last_use = -1;
+                };
+                reset_lifetimes(_external_resources);
+                reset_lifetimes(_transient_resources);
                 for (i32 i = 0; i < (i32)_sorted_passes.size(); ++i)
                 {
                     auto* pass = _sorted_passes[i];
-
-                    for (auto& h : pass->_output_handles)
+                    const auto touch = [this, i](RGHandle handle)
                     {
-                        auto* node = GetResourceNode(h);
-                        auto& ver = node->_versions[h._version];
+                        auto *node = GetResourceNode(handle);
+                        auto &ver = node->_versions[handle._version];
                         if (ver._first_use == -1)
                             ver._first_use = i;
-                    }
-
-                    for (auto& h : pass->_input_handles)
-                    {
-                        auto* node = GetResourceNode(h);
-                        auto& ver = node->_versions[h._version];
-                        ver._last_use = std::max<i16>(ver._last_use, i);
-                    }
+                        ver._last_use = i;
+                    };
+                    for (const auto &handle : pass->_input_handles)
+                        touch(handle);
+                    for (const auto &handle : pass->_output_handles)
+                        touch(handle);
                 }
             }
             if (!CompileResourceUsages())
@@ -998,6 +1031,12 @@ namespace Ailu
             }
 
             RenderGraphDebugSnapshot debug_snapshot = make_debug_snapshot();
+            bool collect_lifetimes = _lifetime_debug_enabled.load(std::memory_order_relaxed);
+#if AILU_ENABLE_FRAME_DEBUGGER
+            collect_lifetimes = collect_lifetimes || capture_session != nullptr;
+#endif
+            if (collect_lifetimes)
+                debug_snapshot._resources = GetCompiledResourceSnapshots();
             const auto collect_textures = [&debug_snapshot](const auto &resources)
             {
                 for (const auto &[id, node]: resources)
@@ -1183,6 +1222,60 @@ namespace Ailu
         {
             std::lock_guard lock(_debug_snapshot_mutex);
             return _debug_snapshots;
+        }
+
+        Vector<RenderGraphResourceSnapshot> RenderGraph::GetCompiledResourceSnapshots() const
+        {
+            Vector<RenderGraphResourceSnapshot> snapshots;
+            if (!_is_compiled)
+                return snapshots;
+            snapshots.reserve(_external_resources.size() + _transient_resources.size());
+            const auto collect = [&snapshots](const auto &resources)
+            {
+                for (const auto &[id, node] : resources)
+                {
+                    if (node._versions.empty())
+                        continue;
+                    auto &snapshot = snapshots.emplace_back();
+                    snapshot._handle = node._versions.back()._handle;
+                    snapshot._name = node._name;
+                    snapshot._is_texture = node._is_tex;
+                    snapshot._is_imported = node._is_external;
+                    snapshot._is_transient = node._is_transient;
+                    snapshot._is_exported = node._is_exported;
+                    snapshot._versions.reserve(node._versions.size());
+                    for (const auto &version : node._versions)
+                    {
+                        snapshot._versions.push_back({version._handle, version._first_use, version._last_use});
+                        if (version._first_use < 0)
+                            continue;
+                        snapshot._first_use = snapshot._first_use < 0 ? version._first_use : std::min(snapshot._first_use, version._first_use);
+                        snapshot._last_use = std::max(snapshot._last_use, version._last_use);
+                    }
+                    if (node._is_tex)
+                    {
+                        const auto *texture = dynamic_cast<const Texture *>(node.GetResource());
+                        snapshot._texture_desc = texture != nullptr ? texture->GetPhysicalTextureDesc() : RequireRhiTextureDesc(node._tex_desc);
+                        snapshot._has_estimated_size = EstimateTextureBytes(snapshot._texture_desc, snapshot._estimated_size_bytes);
+                    }
+                    else if (const auto *buffer = dynamic_cast<const GPUBuffer *>(node.GetResource()); buffer != nullptr)
+                    {
+                        snapshot._buffer_desc = buffer->GetResourceDesc();
+                        snapshot._estimated_size_bytes = snapshot._buffer_desc._size;
+                        snapshot._has_estimated_size = true;
+                    }
+                    else if (!node._is_external)
+                    {
+                        snapshot._buffer_desc = RequireRhiBufferDesc(node._buffer_desc);
+                        snapshot._estimated_size_bytes = snapshot._buffer_desc._size;
+                        snapshot._has_estimated_size = true;
+                    }
+                }
+            };
+            collect(_external_resources);
+            collect(_transient_resources);
+            std::sort(snapshots.begin(), snapshots.end(), [](const auto &left, const auto &right) { return left._handle._id < right._handle._id; });
+            return snapshots;
         }
 
         String RenderGraph::GetResourceName(RGHandle handle) const

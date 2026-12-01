@@ -541,10 +541,10 @@ namespace Ailu
             return true;
         }
 
-        Vector<Vector3f> positions;
-        Vector<Vector3f> normals;
-        Vector<Vector4f> tangents;
-        Vector<Vector2f> uvs;
+        HeapVector<Vector3f, EMemoryTag::kResource> positions;
+        HeapVector<Vector3f, EMemoryTag::kResource> normals;
+        HeapVector<Vector4f, EMemoryTag::kResource> tangents;
+        HeapVector<Vector2f, EMemoryTag::kResource> uvs;
         positions.reserve(vertex_count);
         normals.reserve(vertex_count);
         tangents.reserve(vertex_count);
@@ -582,7 +582,7 @@ namespace Ailu
             uvs.emplace_back(x, y);
         }
 
-        Vector<Vector<u32>> submeshes;
+        HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> submeshes;
         std::vector<u32> material_slots;
         submeshes.reserve(submesh_count);
         u64 total_indices = 0u;
@@ -597,7 +597,7 @@ namespace Ailu
             total_indices += index_count;
             if (total_indices > static_cast<u64>(vertex_count) * 3u)
                 return false;
-            Vector<u32> indices;
+            HeapVector<u32, EMemoryTag::kResource> indices;
             material_slots.push_back(material_slot);
             indices.reserve(index_count);
             for (u32 index_value = 0u; index_value < index_count; ++index_value)

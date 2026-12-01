@@ -181,7 +181,7 @@ namespace Ailu
         auto texture = Texture2D::Create(desc);
         if (texture == nullptr)
             return nullptr;
-        Vector<Render::TextureSubresourceData> subresources;
+        HeapVector<Render::TextureSubresourceData, EMemoryTag::kResource> subresources;
         subresources.reserve(artifact._subresources.size());
         for (const TextureArtifactSubresource &subresource : artifact._subresources)
             subresources.emplace_back(Render::TextureSubresourceData{subresource._offset, subresource._size});

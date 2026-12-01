@@ -14,6 +14,36 @@
 - `GraphicsContext`
 - DX12 queue/fence implementation
 
+## Temporary CPU allocation
+
+`Framework/Common/LinearAllocator` owns lazy, stable pages backed by `AL_ALLOC_TAG` / `AL_FREE`; it has no mutex and never constructs or destroys objects.
+Its owner serializes access. `Reset` retains pages and invalidates all markers; `Mark`/`Rewind` are strictly LIFO, single-use checkpoints.
+Requested bytes exclude padding, consumed bytes include padding, reserved bytes sum retained page capacities, and `PeakUsage` is lifetime peak requested bytes.
+Consumed is derived from requested bytes plus live alignment padding. The inline current-page path retains all request checks and statistics;
+cached-page scanning and page growth remain in the out-of-line slow path.
+`Trim` refuses live markers and frees only empty pages; callers first retire all users of the reclaimed storage. No automatic shrink policy is applied.
+
+`Render::FrameAllocator` composes the same allocator with a mutex and 4 MiB pages. Allocate, Reset, NewFrame and statistics use the same lock;
+immutable page size needs no lock. FrameResourceManager still owns frame-slot/fence/CPU-worker retirement; the allocator mutex does not retire consumers.
+Pool telemetry exposes requested/reserved plus consumed/peak in its notes. Page backing is already counted by the general Allocator;
+linear suballocations create no separate general-allocation records, and logical pool figures must not be added to backing allocations.
+
+`GetThreadScratchAllocator()` borrows a per-thread instance with lazy 256 KiB pages. First access registers an instance owned by the scratch registry;
+`InitializeThreadScratchAllocator()` can pre-create it explicitly. Ordinary lookup, allocation and `ScratchScope` rewind do not acquire a mutex.
+TLS contains only a pointer/generation, with no destructor that frees memory. `ShutdownThreadScratchAllocator()` optionally releases a thread's instance;
+otherwise the registry retains it, including after thread exit, until `Allocator::Shutdown()` releases all instances before leak reporting and allocator destruction.
+Hosts must stop and join all scratch users before shutdown. Teardown refuses active markers/scopes. `Allocator::Init` reopens the registry after shutdown;
+generation checks prevent old TLS pointers from being reused. Custom LinearAllocator instances remain their explicit owner's responsibility.
+
+`ScratchScope(LinearAllocator&)` allows nested LIFO scopes and explicit task-owned allocators. Scope instances cannot be copied or moved;
+scopes and borrowed allocators stay on their owner thread. Scratch memory cannot escape into asynchronous tasks or cross-frame data.
+After warm-up with sufficient page capacity, allocation/rewind does not allocate general heap storage. Only cold registration, page growth and explicit
+teardown/Trim touch backing storage or registry synchronization.
+
+Explicit STL/PMR adapters are documented in [memory-allocation.md](memory-allocation.md). `ScratchScope::Resource()` borrows the scope-owned
+LinearMemoryResource; containers must be destroyed before scope rewind. FrameMemoryResource delegates to the locked FrameAllocator, while
+FrameResourceManager retains CPU-worker/fence retirement ownership. HeapAllocator uses the existing general allocator mutex and does not change threading policy.
+
 ## Thread categories
 
 不要把所有“异步”工作视为同一种线程模型。

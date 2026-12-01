@@ -85,6 +85,7 @@ namespace Ailu::Editor
         if (!changed)
             return;
         const auto previous = _selection;
+        const auto previous_graph = _graph;
         _live_graphs.clear();
         for (auto &snapshot : snapshots)
             _live_graphs.push_back(MakeRef<const RenderGraphDebugSnapshot>(std::move(snapshot)));
@@ -98,15 +99,37 @@ namespace Ailu::Editor
         ResetGraphSelection();
         // Live observation follows a declaration/access slot and receives the new execution's identity and handle.
         // A completed capture is never rebound this way, and a vanished slot clears selection.
-        if (_graph && _graph->_view_id == previous._view_id)
+        if (_graph && previous_graph && _graph->_view_id == previous._view_id && _graph->_scene_identity == previous_graph->_scene_identity)
         {
             if (previous._access_index != ~0u)
             {
                 if (SelectAccess(previous._pass_record_index, previous._access_index, previous._is_output))
                     SelectSubresource(previous._mip_level, previous._array_slice);
             }
-            else if (previous._pass_record_index != ~0u)
-                SelectPass(previous._pass_record_index);
+            else
+            {
+                if (previous._pass_record_index != ~0u)
+                    SelectPass(previous._pass_record_index);
+                if (previous._resource_handle.IsValid())
+                {
+                    const auto old_resource = std::find_if(previous_graph->_resources.begin(), previous_graph->_resources.end(),
+                        [&previous](const auto &resource) { return resource._handle._id == previous._resource_handle._id; });
+                    if (old_resource == previous_graph->_resources.end())
+                        return;
+                    // Graph-local IDs may be recycled on recompilation. Follow a unique role/name and type in this same scene/View,
+                    // and always receive the new graph's latest version; never reinterpret the old ID as current storage.
+                    const RenderGraphResourceSnapshot *replacement = nullptr;
+                    for (const auto &resource : _graph->_resources)
+                        if (resource._name == old_resource->_name && resource._is_texture == old_resource->_is_texture)
+                        {
+                            if (replacement != nullptr)
+                                return;
+                            replacement = &resource;
+                        }
+                    if (replacement)
+                        SelectResource(replacement->_handle, false);
+                }
+            }
         }
     }
 
@@ -216,10 +239,23 @@ namespace Ailu::Editor
         return true;
     }
 
-    bool GraphicsAnalyzerModel::SelectResource(RGHandle handle)
+    bool GraphicsAnalyzerModel::SelectResource(RGHandle handle, bool locate_access)
     {
         if (!_graph || !handle.IsValid())
             return false;
+        if (!locate_access)
+        {
+            const auto resource = std::find_if(_graph->_resources.begin(), _graph->_resources.end(), [handle](const auto &entry)
+            {
+                return entry._handle._id == handle._id && entry._handle._version >= handle._version;
+            });
+            if (resource == _graph->_resources.end()) return false;
+            _selection._resource_handle = handle;
+            _selection._access_index = _selection._dependency_index = ~0u;
+            _selection._mip_level = _selection._array_slice = 0u;
+            ++_revision;
+            return true;
+        }
         for (const auto &pass : _graph->_passes)
             for (const auto &access : pass._accesses)
                 if (access._handle == handle)

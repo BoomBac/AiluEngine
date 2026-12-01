@@ -33,7 +33,7 @@ namespace Ailu::Editor
         bool SelectEvent(u32 event_id);
         bool SelectPass(u32 record_index);
         bool SelectAccess(u32 pass_record_index, u32 access_index, bool is_output);
-        bool SelectResource(Render::RDG::RGHandle handle);
+        bool SelectResource(Render::RDG::RGHandle handle, bool locate_access = true);
         bool SelectDependency(u32 dependency_index);
         void SelectSubresource(u32 mip_level, u32 array_slice);
 

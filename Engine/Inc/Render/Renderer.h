@@ -116,6 +116,7 @@ namespace Ailu
             void SetMotionVectorDebugView(bool active) { _motion_vector_pass->SetDebugViewActive(active); }
             void SetupFrameResource(FrameResource *prev_fr, FrameResource *cur_fr);
             void SetRenderGraphDebugEnabled(bool enabled);
+            void SetRenderGraphLifetimeDebugEnabled(bool enabled);
             RDG::RenderGraphCompileStats GetRenderGraphCompileStats() const;
             Vector<RDG::RenderGraphDebugSnapshot> GetRenderGraphDebugSnapshots() const;
             void SetDebugTexturePreviewRequest(u64 view_id, String resource_name,

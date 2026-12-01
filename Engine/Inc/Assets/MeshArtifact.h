@@ -30,22 +30,22 @@ namespace Ailu
     struct AILU_API MeshArtifact
     {
         String _name;
-        Vector<Vector3f> _positions;
-        Vector<Vector3f> _normals;
-        Vector<Vector4f> _tangents;
-        Vector<Color> _colors;
-        Array<Vector<Vector2f>, Render::Mesh::kMaxUVChannels> _uvs;
-        Vector<Render::Mesh::Submesh> _submeshes;
-        Vector<AABB> _bounds;
-        Vector<AABB> _triangle_bounds;
-        Vector<Render::TriangleData> _triangle_data;
-        Vector<BVHNode> _bvh_nodes;
-        Vector<Vector2UInt> _submesh_bvh_ranges;
+        HeapVector<Vector3f, EMemoryTag::kResource> _positions;
+        HeapVector<Vector3f, EMemoryTag::kResource> _normals;
+        HeapVector<Vector4f, EMemoryTag::kResource> _tangents;
+        HeapVector<Color, EMemoryTag::kResource> _colors;
+        Array<HeapVector<Vector2f, EMemoryTag::kResource>, Render::Mesh::kMaxUVChannels> _uvs;
+        HeapVector<Render::Mesh::Submesh, EMemoryTag::kResource> _submeshes;
+        HeapVector<AABB, EMemoryTag::kResource> _bounds;
+        HeapVector<AABB, EMemoryTag::kResource> _triangle_bounds;
+        HeapVector<Render::TriangleData, EMemoryTag::kResource> _triangle_data;
+        HeapVector<BVHNode, EMemoryTag::kResource> _bvh_nodes;
+        HeapVector<Vector2UInt, EMemoryTag::kResource> _submesh_bvh_ranges;
         u32 _vertex_count = 0u;
         u32 _triangle_count = 0u;
         bool _is_skeleton = false;
-        Vector<Vector4D<u32>> _bone_indices;
-        Vector<Vector4f> _bone_weights;
+        HeapVector<Vector4D<u32>, EMemoryTag::kResource> _bone_indices;
+        HeapVector<Vector4f, EMemoryTag::kResource> _bone_weights;
         Matrix4x4f _mesh_bind_global = Matrix4x4f::Identity();
         //按 submesh 顺序保存的导入材质信息，缺了它 artifact 命中后网格会丢掉全部材质
         Vector<Render::Mesh::ImportedMaterialInfo> _materials;

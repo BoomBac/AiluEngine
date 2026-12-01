@@ -57,10 +57,13 @@ Ref<const RDG::RenderGraphDebugSnapshot> FrameCaptureSession::CaptureGraphSnapsh
     u64 size = sizeof(RDG::RenderGraphDebugSnapshot) + sizeof(Ref<const RDG::RenderGraphDebugSnapshot>);
     size += snapshot._camera_name.capacity() + snapshot._execution_status.capacity();
     size += snapshot._textures.capacity() * sizeof(RDG::RenderGraphTextureSnapshot);
+    size += snapshot._resources.capacity() * sizeof(RDG::RenderGraphResourceSnapshot);
     size += snapshot._passes.capacity() * sizeof(RDG::RenderGraphPassSnapshot);
     size += snapshot._dependencies.capacity() * sizeof(RDG::RenderGraphDependencySnapshot);
     for (const auto &texture : snapshot._textures)
         size += texture._name.capacity();
+    for (const auto &resource : snapshot._resources)
+        size += resource._name.capacity() + resource._versions.capacity() * sizeof(RDG::RenderGraphResourceVersionSnapshot);
     for (const auto &pass : snapshot._passes)
     {
         size += pass._name.capacity() + pass._accesses.capacity() * sizeof(RDG::RenderGraphPassAccessSnapshot);

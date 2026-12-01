@@ -250,6 +250,23 @@ RenderGraph validation 应尽可能在 Debug 下捕获：
 
 ## Debug and image capture
 
+### Resource Lifetime diagnostics
+
+Graphics Analyzer 的 Resource Lifetime 页面消费 `RenderGraphDebugSnapshot::_resources` 的只读值，覆盖 texture 与 buffer。
+Compiler 在既有 lifetime 分析中记录每个 handle version 的实际读/写两端点；resource ID 聚合所有 versions 的 inclusive 区间。
+Imported 的 graph-visible interval 不表示外部对象的物理 lifetime；Export 是 borrowed resource，不转移池 lease ownership。
+同 ID 的 versions 只占一个逻辑资源条目。Editor 的 `ResourceLifetimeModel` 复用这些区间，并索引原始 pass access/boundary/version/range。
+`GraphicsAnalyzerModel` 统一导航 Events / Resources / Graph / Resource Lifetime，色带选择可保留当前 pass，而访问选择定位声明记录。
+
+`Renderer::SetRenderGraphLifetimeDebugEnabled` 仅在 Live Lifetime 页面可见时启用额外资源快照；active frame capture 也保留该元数据。
+关闭时新增路径仅检查 atomic gate，不遍历资源或分配 lifetime DTO。捕获预算包含资源名及 version vector 的深数据。
+页面不保留 Graph/ResourceNode/GpuResource 裸指针；跨帧 Live 资源色带选择只在相同 View/scene 且名称、类型唯一匹配时接收新 handle。
+
+大小为描述符 payload 的 **Estimated Size**：纹理复用 format footprint（mips、block compression、array、3D、MSAA），buffer 使用请求字节数。
+Total Resource Size / Peak Live Memory 与曲线只统计 graph-created transient（含 exported transient），排除 imported；大小未知时明确标识 incomplete。
+这些数字不表示资源池容量、native allocation padding、heap capacity 或驻留 VRAM。Allocation size/alignment 没有 telemetry 时为 Unknown。
+当前不提供 heap offset、physical slot、aliasing 节省量或 memory planner 结果。UI 使用原生控件与可见行列裁剪的自绘时间轴。
+
 Renderer owns a `RenderGraphTextureDebugger` for its lifetime. The component owns preview and thumbnail requests, generation checks,
 freeze state, and GPU preview targets. Renderer keeps the Editor-facing forwarding API and passes the active camera, graph, and
 graphics context explicitly. The component records the selected preview followed by thumbnails after presentation passes have been

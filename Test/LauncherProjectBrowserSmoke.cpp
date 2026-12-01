@@ -23,13 +23,14 @@ namespace
     using namespace Ailu;
 
     bool WriteDescriptor(const std::filesystem::path &file_path, u32 version, const Guid &guid,
-                         const WString &startup_scene = {})
+                         const WString &startup_scene = {}, const WString &asset_directory = L"Assets")
     {
         ProjectDescriptor descriptor;
         descriptor._file_version = version;
         descriptor._project_name = "LauncherSmoke";
         descriptor._project_guid = guid;
         descriptor._startup_scene = startup_scene;
+        descriptor._asset_directory = asset_directory;
         JsonArchive archive;
         for (const auto &property : ProjectDescriptor::StaticType()->GetProperties())
             property.Serialize(&descriptor, archive);
@@ -81,9 +82,9 @@ int main(int argc, char **argv)
     using namespace Ailu;
     using namespace Ailu::Editor;
     std::cout << std::unitbuf;
-    if (argc != 2)
+    if (argc < 2 || argc > 3)
     {
-        std::cerr << "usage: LauncherProjectBrowserSmoke <artifact-directory>\n";
+        std::cerr << "usage: LauncherProjectBrowserSmoke <artifact-directory> [project-to-preflight]\n";
         return 2;
     }
     bool passed = false;
@@ -180,6 +181,37 @@ int main(int argc, char **argv)
         const auto missing_scene = PreflightProject(missing_scene_path.wstring());
         Require(!missing_scene._is_valid && missing_scene._error_code == "startup_scene_missing", "missing startup scene classification failed");
 
+        const auto scene_path = root / L"Assets" / L"scene" / L"main.almap";
+        const auto custom_scene_path = root / L"Content" / L"scene" / L"main.almap";
+        std::filesystem::create_directories(scene_path.parent_path());
+        std::filesystem::create_directories(custom_scene_path.parent_path());
+        std::ofstream(scene_path, std::ios::binary) << "startup scene fixture";
+        std::ofstream(custom_scene_path, std::ios::binary) << "custom startup scene fixture";
+        struct StartupSceneCase
+        {
+            WString _scene;
+            WString _asset_directory;
+        };
+        const StartupSceneCase startup_cases[] = {
+            {L"scene/main.almap", L"Assets"},
+            {L"Assets/scene/main.almap", L"Assets"},
+            {L"Assets\\scene\\main.almap", L"Assets/"},
+            {L"project://scene/main.almap", L"Assets"},
+            {scene_path.wstring(), L"Assets"},
+            {L"Content/scene/main.almap", L"Content"},
+        };
+        for (u32 case_index = 0u; case_index < std::size(startup_cases); ++case_index)
+        {
+            const auto &startup_case = startup_cases[case_index];
+            const auto project_path = root / std::format(L"StartupScene{}.ailuproject", case_index);
+            Require(WriteDescriptor(project_path, 1u, Guid::Generate(), startup_case._scene, startup_case._asset_directory),
+                    "failed to write startup scene path fixture");
+            const auto before = SnapshotTreeHashes(root);
+            const auto preflight = PreflightProject(project_path.wstring());
+            Require(preflight._is_valid && preflight._startup_scene == startup_case._scene, "existing startup scene path was rejected or rewritten");
+            Require(SnapshotTreeHashes(root) == before, "startup scene preflight modified project files");
+        }
+
         const auto recent_path = root / L"Launcher.json";
         RecentProjectStore empty_store(root / L"NoRecent.json");
         Vector<RecentProjectEntry> empty_entries;
@@ -274,6 +306,15 @@ int main(int argc, char **argv)
                 !bad_parent_error.empty(),
                 "recent-store with unwritable parent must fail cleanly");
 
+        if (argc == 3)
+        {
+            const std::filesystem::path external_project = std::filesystem::absolute(argv[2]);
+            const String before = ReadText(external_project);
+            const auto preflight = PreflightProject(external_project.wstring());
+            Require(preflight._is_valid, "requested external project failed preflight");
+            Require(ReadText(external_project) == before, "preflight modified requested project descriptor");
+            std::cout << "External project preflight PASS: " << external_project << '\n';
+        }
         std::cout << "LauncherProjectBrowserSmoke PASS\n";
         passed = true;
         }

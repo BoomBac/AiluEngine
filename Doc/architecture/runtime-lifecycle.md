@@ -300,6 +300,11 @@ SetMultiThreadRendering
 
 ## Shutdown model
 
+Thread scratch pages are owned by the scratch registry initialized by `Allocator::Init()`. Runtime/host teardown must first stop and join
+scratch users. `Allocator::Shutdown()` then releases every registered scratch instance before allocator leak reporting and destruction.
+An active scratch marker refuses teardown; thread-local borrowed pointers never free pages during TLS destruction. Explicit standalone
+LinearAllocator instances remain caller-owned and must also be destroyed before this allocator boundary.
+
 当前存在明确的 staged shutdown 概念：
 
 ```text

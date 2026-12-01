@@ -294,11 +294,11 @@ namespace Ailu
 				return nullptr;
 			Ref<Mesh> clone = dynamic_cast<SkeletonMesh *>(source.get()) != nullptr ?
 				std::static_pointer_cast<Mesh>(MakeRef<SkeletonMesh>(source->Name())) : MakeRef<Mesh>(source->Name());
-			clone->SetVertices(Vector<Vector3f>(source->GetVertices().begin(), source->GetVertices().end()));
-			clone->SetNormals(Vector<Vector3f>(source->GetNormals().begin(), source->GetNormals().end()));
-			clone->SetTangents(Vector<Vector4f>(source->GetTangents().begin(), source->GetTangents().end()));
+			clone->SetVertices(source->GetVertices());
+			clone->SetNormals(source->GetNormals());
+			clone->SetTangents(source->GetTangents());
 			for (u8 channel = 0u; channel < Mesh::kMaxUVChannels; ++channel)
-				clone->SetUVs(Vector<Vector2f>(source->GetUVs(channel).begin(), source->GetUVs(channel).end()), channel);
+				clone->SetUVs(source->GetUVs(channel), channel);
 			for (u16 submesh_index = 0u; submesh_index < source->SubmeshCount(); ++submesh_index)
 				clone->AddSubmesh(source->GetIndices(submesh_index));
 			clone->SetBounds(source->BoundBox());
@@ -307,10 +307,8 @@ namespace Ailu
 			if (auto *source_skeleton_mesh = dynamic_cast<SkeletonMesh *>(source.get()))
 			{
 				auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(clone.get());
-				skeleton_mesh->SetBoneIndices(Vector<Vector4D<u32>>(source_skeleton_mesh->GetBoneIndices().begin(),
-				                                                  source_skeleton_mesh->GetBoneIndices().end()));
-				skeleton_mesh->SetBoneWeights(Vector<Vector4f>(source_skeleton_mesh->GetBoneWeights().begin(),
-				                                                  source_skeleton_mesh->GetBoneWeights().end()));
+				skeleton_mesh->SetBoneIndices(source_skeleton_mesh->GetBoneIndices());
+				skeleton_mesh->SetBoneWeights(source_skeleton_mesh->GetBoneWeights());
 				skeleton_mesh->SetMeshBindGlobalTransform(source_skeleton_mesh->GetMeshBindGlobalTransform());
 				skeleton_mesh->SetSkeletonAsset(source_skeleton_mesh->GetSkeletonAsset().GetGuid(),
 				                               source_skeleton_mesh->GetSkeletonAsset().Get());
@@ -934,7 +932,7 @@ namespace Ailu
 		RegisterResource("Runtime/Mesh/FullScreenQuad", FullScreenQuad);
 		auto FullScreenTriangle = MakeRef<Mesh>("FullScreenTriangle");
 		FullScreenTriangle->SetVerticesCount(3);
-		FullScreenTriangle->AddSubmesh(Vector<u32>{0, 1, 2});
+		FullScreenTriangle->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0, 1, 2});
 		FullScreenTriangle->Apply();
 		RegisterResource("Runtime/Mesh/FullScreenTriangle", FullScreenTriangle);
 		Mesh::s_quad = std::static_pointer_cast<Mesh>(_global_resources["Runtime/Mesh/FullScreenQuad"]);

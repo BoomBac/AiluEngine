@@ -1,4 +1,21 @@
 project (Test)
+add_executable(ResourceLifetimeCompilerSmoke EXCLUDE_FROM_ALL ResourceLifetimeCompilerSmoke.cpp)
+target_include_directories(ResourceLifetimeCompilerSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_link_libraries(ResourceLifetimeCompilerSmoke PRIVATE Engine)
+if(MSVC)
+    target_compile_options(ResourceLifetimeCompilerSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(ResourceLifetimeCompilerSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET ResourceLifetimeCompilerSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ResourceLifetimeCompilerSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:ResourceLifetimeCompilerSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:ResourceLifetimeCompilerSmoke>"
+    VERBATIM)
+add_test(NAME ResourceLifetimeCompilerSmoke COMMAND ResourceLifetimeCompilerSmoke)
 add_executable(GraphicsAnalyzerLayoutSmoke EXCLUDE_FROM_ALL GraphicsAnalyzerLayoutSmoke.cpp)
 target_compile_features(GraphicsAnalyzerLayoutSmoke PRIVATE cxx_std_20)
 target_include_directories(GraphicsAnalyzerLayoutSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
@@ -28,6 +45,27 @@ endif()
 set_target_properties(GraphicsAnalyzerModelSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME GraphicsAnalyzerModelSmoke COMMAND GraphicsAnalyzerModelSmoke)
+
+add_executable(ResourceLifetimeModelSmoke EXCLUDE_FROM_ALL ResourceLifetimeModelSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/ResourceLifetimeModel.cpp")
+target_link_libraries(ResourceLifetimeModelSmoke PRIVATE Engine)
+add_custom_command(TARGET ResourceLifetimeModelSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ResourceLifetimeModelSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "$<TARGET_FILE_DIR:ResourceLifetimeModelSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "$<TARGET_FILE_DIR:ResourceLifetimeModelSmoke>"
+    VERBATIM)
+target_compile_features(ResourceLifetimeModelSmoke PRIVATE cxx_std_20)
+target_include_directories(ResourceLifetimeModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(ResourceLifetimeModelSmoke PRIVATE AILU_BUILD_DLL UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(ResourceLifetimeModelSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(ResourceLifetimeModelSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME ResourceLifetimeModelSmoke COMMAND ResourceLifetimeModelSmoke)
 
 add_executable(RenderGraphCanvasModelSmoke EXCLUDE_FROM_ALL RenderGraphCanvasModelSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/RenderGraphCanvasModel.cpp")
@@ -539,6 +577,73 @@ endif()
 add_custom_command(TARGET MemoryTelemetrySmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MemoryTelemetrySmoke>"
     VERBATIM)
+
+# CPU-only allocator targets compile the production sources directly, with only logging/assertion plumbing stubbed.
+set(AILU_LINEAR_ALLOCATOR_TEST_SOURCES
+    LinearAllocatorTestSupport.cpp
+    "${ENGINE_ROOT_PATH}/Src/Framework/Common/Allocator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Common/LinearAllocator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Common/LinearMemoryResource.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Common/ScratchAllocator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/FrameAllocator.cpp")
+add_executable(LinearAllocatorSmoke LinearAllocatorSmoke.cpp ${AILU_LINEAR_ALLOCATOR_TEST_SOURCES})
+target_include_directories(LinearAllocatorSmoke PRIVATE "${ENGINE_ROOT_PATH}" "${ENGINE_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Ext"
+    "${ENGINE_ROOT_PATH}/Ext/tracy/public")
+target_compile_definitions(LinearAllocatorSmoke PRIVATE AILU_BUILD_DLL ENGINE_EXPORTS UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(LinearAllocatorSmoke PRIVATE /utf-8 /wd4819)
+endif()
+add_test(NAME LinearAllocatorSmoke COMMAND LinearAllocatorSmoke)
+
+add_executable(LinearAllocatorBenchmark EXCLUDE_FROM_ALL LinearAllocatorBenchmark.cpp ${AILU_LINEAR_ALLOCATOR_TEST_SOURCES})
+target_include_directories(LinearAllocatorBenchmark PRIVATE "${ENGINE_ROOT_PATH}" "${ENGINE_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Ext"
+    "${ENGINE_ROOT_PATH}/Ext/tracy/public")
+target_compile_definitions(LinearAllocatorBenchmark PRIVATE AILU_BUILD_DLL ENGINE_EXPORTS UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(LinearAllocatorBenchmark PRIVATE /utf-8 /wd4819)
+endif()
+
+# Container/PMR adapters share the CPU-only production-source fixture above.
+set(AILU_ALLOCATOR_ADAPTER_TEST_SOURCES
+    ${AILU_LINEAR_ALLOCATOR_TEST_SOURCES}
+    "${ENGINE_ROOT_PATH}/Src/Framework/Common/HeapAllocator.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Render/FrameMemoryResource.cpp")
+add_executable(AllocatorAdaptersSmoke EXCLUDE_FROM_ALL AllocatorAdaptersSmoke.cpp ${AILU_ALLOCATOR_ADAPTER_TEST_SOURCES})
+add_executable(AllocatorAdaptersBenchmark EXCLUDE_FROM_ALL AllocatorAdaptersBenchmark.cpp ${AILU_ALLOCATOR_ADAPTER_TEST_SOURCES})
+foreach(target_name IN ITEMS AllocatorAdaptersSmoke AllocatorAdaptersBenchmark)
+    target_include_directories(${target_name} PRIVATE "${ENGINE_ROOT_PATH}" "${ENGINE_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Ext"
+        "${ENGINE_ROOT_PATH}/Ext/tracy/public")
+    target_compile_definitions(${target_name} PRIVATE AILU_BUILD_DLL ENGINE_EXPORTS UNICODE _UNICODE)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /utf-8 /wd4819)
+    endif()
+endforeach()
+add_test(NAME AllocatorAdaptersSmoke COMMAND AllocatorAdaptersSmoke)
+add_executable(AllocatorAdaptersDllSmoke EXCLUDE_FROM_ALL AllocatorAdaptersSmoke.cpp)
+target_link_libraries(AllocatorAdaptersDllSmoke PRIVATE Engine)
+target_compile_definitions(AllocatorAdaptersDllSmoke PRIVATE AILU_ADAPTER_DLL_TEST UNICODE _UNICODE)
+if(MSVC)
+    target_compile_options(AllocatorAdaptersDllSmoke PRIVATE /utf-8 /wd4819)
+endif()
+add_custom_command(TARGET AllocatorAdaptersDllSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AllocatorAdaptersDllSmoke>"
+    VERBATIM)
+add_test(NAME AllocatorAdaptersDllSmoke COMMAND AllocatorAdaptersDllSmoke)
+
+add_executable(RenderScratchSlicesSmoke EXCLUDE_FROM_ALL RenderScratchSlicesSmoke.cpp)
+ailu_configure_test_target(RenderScratchSlicesSmoke)
+target_include_directories(RenderScratchSlicesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Src")
+add_custom_command(TARGET RenderScratchSlicesSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:RenderScratchSlicesSmoke>"
+    VERBATIM)
+add_test(NAME RenderScratchSlicesSmoke COMMAND RenderScratchSlicesSmoke)
+
+add_executable(AssetHeapContainersSmoke EXCLUDE_FROM_ALL AssetHeapContainersSmoke.cpp)
+ailu_configure_test_target(AssetHeapContainersSmoke)
+add_custom_command(TARGET AssetHeapContainersSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetHeapContainersSmoke>"
+    VERBATIM)
+add_test(NAME AssetHeapContainersSmoke COMMAND AssetHeapContainersSmoke)
 
 add_executable(MemoryDiagnosticFixture EXCLUDE_FROM_ALL MemoryDiagnosticFixture.cpp)
 target_link_libraries(MemoryDiagnosticFixture PRIVATE Engine)
@@ -1650,6 +1755,10 @@ set(AILU_TEST_TARGETS
     SamplerSmoke
     SunVisibilityGpuSmoke
     MemoryTelemetrySmoke
+    LinearAllocatorSmoke
+    AllocatorAdaptersSmoke
+    AllocatorAdaptersDllSmoke
+    RenderScratchSlicesSmoke
     MemoryDiagnosticFixture)
 list(APPEND AILU_TEST_TARGETS JoltSdkSmoke)
 list(APPEND AILU_TEST_TARGETS Physics3DWorldSmoke Physics3DFaultSmoke)

@@ -137,10 +137,10 @@ namespace
         material->SetTexture(ETextureUsage::kAlbedo, &albedo);
 
         auto mesh = MakeRef<Mesh>("StandardSurfaceTriangle");
-        mesh->SetVertices(Vector<Vector3f>{{-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}});
-        mesh->SetNormals(Vector<Vector3f>(3u, Vector3f(0.0f, 0.0f, 1.0f)));
-        mesh->SetUVs(Vector<Vector2f>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 1.0f}});
-        mesh->AddSubmesh(Vector<u32>{0u, 1u, 2u});
+        mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{{-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}});
+        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(3u, Vector3f(0.0f, 0.0f, 1.0f)));
+        mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 1.0f}});
+        mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u});
         const Entity entity = scene.AddObject("StandardSurface", Guid("00000000-0000-0000-0000-000000000071"), true);
         auto &component = scene.GetRegister().AddComponent<StaticMeshComponent>(entity);
         component._p_mesh = mesh;

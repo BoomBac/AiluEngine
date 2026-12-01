@@ -900,7 +900,7 @@ namespace Ailu
         return true;
     }
 
-    bool FbxParser::ReadNormal(fbxsdk::FbxNode *node, Vector<Vector3f> &normals)
+    bool FbxParser::ReadNormal(fbxsdk::FbxNode *node, HeapVector<Vector3f, EMemoryTag::kResource> &normals)
     {
         FbxMesh *fbx_mesh = node->GetMesh();
         if (!fbx_mesh || fbx_mesh->GetElementNormalCount() < 1)
@@ -979,7 +979,8 @@ namespace Ailu
         return true;
     }
 
-    bool FbxParser::ReadVertex(fbxsdk::FbxNode *node, Vector<Vector3f> &positions, Vector<Vector4f> &weights, Vector<Vector4D<u32>> &bone_indices)
+    bool FbxParser::ReadVertex(fbxsdk::FbxNode *node, HeapVector<Vector3f, EMemoryTag::kResource> &positions,
+                               HeapVector<Vector4f, EMemoryTag::kResource> &weights, HeapVector<Vector4D<u32>, EMemoryTag::kResource> &bone_indices)
     {
         auto fbx_mesh = node->GetMesh();
         if (fbx_mesh == nullptr)
@@ -1023,8 +1024,8 @@ namespace Ailu
             }
         }
 
-        Vector<Vector4f> control_point_weights(control_point_count, Vector4f{0, 0, 0, 0});
-        Vector<Vector4D<u32>> control_point_indices(control_point_count, Vector4D<u32>{0, 0, 0, 0});
+        HeapVector<Vector4f, EMemoryTag::kResource> control_point_weights(control_point_count, Vector4f{0, 0, 0, 0});
+        HeapVector<Vector4D<u32>, EMemoryTag::kResource> control_point_indices(control_point_count, Vector4D<u32>{0, 0, 0, 0});
         if (deformers_num > 0)
         {
             PROFILE_BLOCK_CPU("FBX Skin Weight Parse");
@@ -1107,7 +1108,7 @@ namespace Ailu
         return true;
     }
 
-    bool FbxParser::ReadUVs(const fbxsdk::FbxMesh &fbx_mesh, Vector<Vector<Vector2f>> &uvs)
+    bool FbxParser::ReadUVs(const fbxsdk::FbxMesh &fbx_mesh, Vector<HeapVector<Vector2f, EMemoryTag::kResource>> &uvs)
     {
         PROFILE_BLOCK_CPU("FBX UV0 Extract");
         uvs.clear();
@@ -1126,7 +1127,7 @@ namespace Ailu
             //iterating through the data by polygon
             const int trangle_count = fbx_mesh.GetPolygonCount();
             //float* data = new float[trangle_count * 6];
-            Vector<Vector2f> uv_set;
+            HeapVector<Vector2f, EMemoryTag::kResource> uv_set;
             uv_set.resize(trangle_count * 3);
             if (uv->GetMappingMode() == FbxGeometryElement::eByControlPoint)
             {
@@ -1175,7 +1176,7 @@ namespace Ailu
         return true;
     }
 
-    bool FbxParser::ReadTangent(const fbxsdk::FbxMesh &fbx_mesh, Vector<Vector3f> &tangents)
+    bool FbxParser::ReadTangent(const fbxsdk::FbxMesh &fbx_mesh, HeapVector<Vector3f, EMemoryTag::kResource> &tangents)
     {
         u32 tangent_num = fbx_mesh.GetElementTangentCount();
         tangents.clear();
@@ -1230,7 +1231,7 @@ namespace Ailu
     {
         if (mesh == nullptr)
             return false;
-        Vector<Vector3f> normals(mesh->GetVertexCount(), Vector3f::kZero);
+        HeapVector<Vector3f, EMemoryTag::kResource> normals(mesh->GetVertexCount(), Vector3f::kZero);
         const auto positions = mesh->GetVertices();
         for (u16 submesh_index = 0u; submesh_index < mesh->SubmeshCount(); ++submesh_index)
         {
@@ -1258,8 +1259,8 @@ namespace Ailu
     {
         auto pos = mesh->GetVertices();
         auto uv0 = mesh->GetUVs(0);
-        Vector<Vector4f> tangents(mesh->GetVertexCount());
-        Vector<Vector4f> bitangents(mesh->GetVertexCount());
+        HeapVector<Vector4f, EMemoryTag::kResource> tangents(mesh->GetVertexCount());
+        HeapVector<Vector4f, EMemoryTag::kResource> bitangents(mesh->GetVertexCount());
         for (u16 i = 0; i < mesh->SubmeshCount(); i++)
         {
             auto indices = mesh->GetIndices(i);
@@ -1303,7 +1304,7 @@ namespace Ailu
     }
 
     void CheckQuantizedPositionCollision(
-            const HashMap<u64, Vector<Vector3f>> &hash_pos_map,
+            const HashMap<u64, HeapVector<Vector3f, EMemoryTag::kResource>> &hash_pos_map,
             float eps = 1e-4f,
             float error_factor = 2.0f// >1 即可
     )
@@ -1358,22 +1359,22 @@ namespace Ailu
         }
         u32 vertex_count = (u32) mesh_data->_positions.size();
         std::unordered_map<u64, u32> vertex_map{};
-        Vector<Vector3f> normals{};
-        Vector<Vector3f> positions{};
-        Vector<Vector2f> uv0s{};
-        Vector<Vector4f> tangents{};
+        HeapVector<Vector3f, EMemoryTag::kResource> normals{};
+        HeapVector<Vector3f, EMemoryTag::kResource> positions{};
+        HeapVector<Vector2f, EMemoryTag::kResource> uv0s{};
+        HeapVector<Vector4f, EMemoryTag::kResource> tangents{};
         u32 cur_index_count = 0u;
         auto &raw_normals = mesh_data->_normals;
         auto &raw_uv0 = mesh_data->_uvs[0];
         auto &raw_pos = mesh_data->_positions;
         auto &raw_tangents = mesh_data->_tangents;
-        Vector<Vector4D<u32>> bone_indices{};
-        Vector<Vector4f> bone_weights{};
+        HeapVector<Vector4D<u32>, EMemoryTag::kResource> bone_indices{};
+        HeapVector<Vector4f, EMemoryTag::kResource> bone_weights{};
 
         u32 max_submesh_index = 0u;
         for (u32 submesh_index : _positon_material_index_mapper)
             max_submesh_index = std::max(max_submesh_index, submesh_index);
-        Vector<Vector<u32>> submesh_indices(max_submesh_index + 1u);
+        Vector<HeapVector<u32, EMemoryTag::kResource>> submesh_indices(max_submesh_index + 1u);
         vertex_map.reserve(vertex_count * 2u);
         normals.reserve(vertex_count);
         positions.reserve(vertex_count);
@@ -1747,12 +1748,12 @@ namespace Ailu
 
                 if (can_combine)
                 {
-                    Vector<Vector3f> positions;
-                    Vector<Vector3f> normals;
-                    Vector<Vector2f> uv0s;
-                    Vector<Vector4f> tangents;
-                    Vector<Vector4D<u32>> bone_indices;
-                    Vector<Vector4f> bone_weights;
+                    HeapVector<Vector3f, EMemoryTag::kResource> positions;
+                    HeapVector<Vector3f, EMemoryTag::kResource> normals;
+                    HeapVector<Vector2f, EMemoryTag::kResource> uv0s;
+                    HeapVector<Vector4f, EMemoryTag::kResource> tangents;
+                    HeapVector<Vector4D<u32>, EMemoryTag::kResource> bone_indices;
+                    HeapVector<Vector4f, EMemoryTag::kResource> bone_weights;
                     Ref<Mesh> combined_mesh = has_skeleton_mesh ?
                         std::static_pointer_cast<Mesh>(MakeRef<SkeletonMesh>(
                             ToChar(PathUtils::GetFileName(_cur_file_sys_path)))) :
@@ -1799,7 +1800,7 @@ namespace Ailu
                         auto &imported_material_info = mesh->GetCacheMaterials();
                         for (u16 i = 0; i < mesh->SubmeshCount(); i++)
                         {
-                            Vector<u32> combined_indices;
+                            HeapVector<u32, EMemoryTag::kResource> combined_indices;
                             const auto &indices = mesh->GetIndices(i);
                             for (auto index : indices)
                                 combined_indices.emplace_back(index + vertex_offset);

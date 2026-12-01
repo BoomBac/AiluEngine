@@ -228,8 +228,8 @@ private:
     {
         auto mesh = MakeRef<Mesh>("M5Quad");
         mesh->SetVertices({{-.65f, -.65f, 0.f}, {-.65f, .65f, 0.f}, {.65f, .65f, 0.f}, {.65f, -.65f, 0.f}});
-        mesh->SetNormals(Vector<Vector3f>(4u, Vector3f(0.f, 0.f, -1.f)));
-        mesh->SetTangents(Vector<Vector4f>(4u, Vector4f(1.f, 0.f, 0.f, 1.f)));
+        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(4u, Vector3f(0.f, 0.f, -1.f)));
+        mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(4u, Vector4f(1.f, 0.f, 0.f, 1.f)));
         mesh->SetUVs({{0.f, 1.f}, {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}});
         mesh->SetVerticesCount(4u);
         mesh->AddSubmesh({0u, 1u, 2u, 0u, 2u, 3u});

@@ -55,6 +55,8 @@ EditorMain 在没有用户参数的情况下进入 UI-only launcher 启动路径
 基础 Window、图形上下文、Engine/Editor 资源与原生 UI 初始化后，EditorApp 显示项目浏览窗口，不创建 Project、Scene、Camera、
 RenderPipeline 或工作区服务。`RecentProjectStore` 只读写 Editor 用户级 Launcher.json；`PreflightProject` 读取工程描述并返回校验结果，
 不调用 `ProjectManager::OpenProject`、不创建项目目录，也不改变当前工程。当前打开操作可保留一个预检成功的请求；实际工作区交接仍由后续 Editor 生命周期阶段消费。
+启动场景预检与工作区解析都支持资源目录相对路径、`project://` URI、绝对路径，以及带 `_asset_directory` 前缀的旧路径；
+例如 `Assets/scene/empty.almap` 不会重复拼成 `Assets/Assets/scene/empty.almap`。预检不改写工程描述。
 
 Launcher 的 New Project 菜单从 `Engine/Res/ProjTemplate/templates.json` 读取模板，创建时将用户选中的 ID、父目录和项目名传给 Engine 的 `ProjectTemplate` API。
 创建器校验相对路径，在同一父目录暂存文件，生成项目 GUID，保留有效的模板项目设置，缺省时生成默认设置。若模板含资源登记种子，创建器将其安装到新项目的 Library，保留模板内资产 GUID。校验通过后发布为目标目录。

@@ -38,11 +38,11 @@ int main()
         Require(old_tag._source_scene_guid.empty() && old_tag._source_object_guid.empty(), "Legacy tags must remain unlinked");
 
         Render::Mesh mesh("Native persistent triangle");
-        mesh.SetVertices(Vector<Vector3f>{{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}});
-        mesh.SetNormals(Vector<Vector3f>(3u, {0.f, 0.f, 1.f}));
-        mesh.SetTangents(Vector<Vector4f>(3u, {1.f, 0.f, 0.f, 1.f}));
-        mesh.SetUVs(Vector<Vector2f>{{0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f}});
-        mesh.AddSubmesh(Vector<u32>{0u, 1u, 2u});
+        mesh.SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}});
+        mesh.SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(3u, {0.f, 0.f, 1.f}));
+        mesh.SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(3u, {1.f, 0.f, 0.f, 1.f}));
+        mesh.SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>{{0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f}});
+        mesh.AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u});
         mesh.SetVerticesCount(3u);
         mesh.SetBounds(Vector<AABB>(2u, AABB(Vector3f::kZero, Vector3f(1.f, 1.f, 0.f))));
         MeshArtifact artifact;

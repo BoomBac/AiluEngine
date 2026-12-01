@@ -41,9 +41,11 @@ namespace Ailu::Render
 	{
 		_name = name;
 	}
-	Ref<Mesh> Mesh::CreateFromData(String name, Vector<Vector3f> &&vertices, Vector<Vector3f> &&normals,
-		Vector<Vector4f> &&tangents, Vector<Vector2f> &&uvs, Vector<Vector<u32>> &&submeshes,
-		const AABB &bounds, bool build_derived_data)
+	Ref<Mesh> Mesh::CreateFromData(String name, HeapVector<Vector3f, EMemoryTag::kResource> &&vertices,
+        HeapVector<Vector3f, EMemoryTag::kResource> &&normals, HeapVector<Vector4f, EMemoryTag::kResource> &&tangents,
+        HeapVector<Vector2f, EMemoryTag::kResource> &&uvs,
+        HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> &&submeshes,
+        const AABB &bounds, bool build_derived_data)
 	{
 		auto mesh = MakeRef<Mesh>(std::move(name));
 		mesh->SetVertices(std::move(vertices));
@@ -102,7 +104,7 @@ namespace Ailu::Render
 		_vertex_count = static_cast<u32>(vertices.size());
 		_vertices.assign(vertices.begin(), vertices.end());
 	}
-	void Mesh::SetVertices(Vector<Vector3f> &&vertices)
+	void Mesh::SetVertices(HeapVector<Vector3f, EMemoryTag::kResource> &&vertices)
 	{
 		_vertex_count = static_cast<u32>(vertices.size());
 		_vertices = std::move(vertices);
@@ -111,7 +113,7 @@ namespace Ailu::Render
 	{
 		_normals.assign(normals.begin(), normals.end());
 	}
-	void Mesh::SetNormals(Vector<Vector3f> &&normals)
+	void Mesh::SetNormals(HeapVector<Vector3f, EMemoryTag::kResource> &&normals)
 	{
 		_normals = std::move(normals);
 	}
@@ -119,7 +121,7 @@ namespace Ailu::Render
 	{
 		_tangents.assign(tangents.begin(), tangents.end());
 	}
-	void Mesh::SetTangents(Vector<Vector4f> &&tangents)
+	void Mesh::SetTangents(HeapVector<Vector4f, EMemoryTag::kResource> &&tangents)
 	{
 		_tangents = std::move(tangents);
 	}
@@ -127,7 +129,7 @@ namespace Ailu::Render
 	{
 		_colors.assign(colors.begin(), colors.end());
 	}
-	void Mesh::SetColors(Vector<Color> &&colors)
+	void Mesh::SetColors(HeapVector<Color, EMemoryTag::kResource> &&colors)
 	{
 		_colors = std::move(colors);
 	}
@@ -135,8 +137,8 @@ namespace Ailu::Render
 	{
 		_bounds.assign(bounds.begin(), bounds.end());
 	}
-	void Mesh::SetDerivedData(Vector<AABB> &&triangle_bounds, Vector<TriangleData> &&triangle_data,
-		Vector<BVHNode> &&bvh_nodes, Vector<Vector2UInt> &&bvh_node_ranges, u32 triangle_count)
+	void Mesh::SetDerivedData(HeapVector<AABB, EMemoryTag::kResource> &&triangle_bounds, HeapVector<TriangleData, EMemoryTag::kResource> &&triangle_data,
+		HeapVector<BVHNode, EMemoryTag::kResource> &&bvh_nodes, HeapVector<Vector2UInt, EMemoryTag::kResource> &&bvh_node_ranges, u32 triangle_count)
 	{
 		_triangle_bounds = std::move(triangle_bounds);
 		_triangle_data = std::move(triangle_data);
@@ -147,11 +149,11 @@ namespace Ailu::Render
 	}
 	void Mesh::AddSubmesh(std::span<const u32> indices)
 	{
-		Vector<u32> index_data;
+		HeapVector<u32, EMemoryTag::kResource> index_data;
 		index_data.assign(indices.begin(), indices.end());
 		_submeshes.emplace_back(std::move(index_data));
 	}
-	void Mesh::AddSubmesh(Vector<u32> &&indices)
+	void Mesh::AddSubmesh(HeapVector<u32, EMemoryTag::kResource> &&indices)
 	{
 		_submeshes.emplace_back(std::move(indices));
 	}
@@ -232,8 +234,9 @@ namespace Ailu::Render
 		return _submesh_bvh_node_ranges[submesh_index].y;
 	}
 
-	static void CalculateTriangleBounds(u64 start_triangle_index, u64 end_triangle_index, const Vector<Vector3f>& vertices, 
-		const Vector<Vector3f>& normals,const Vector<Vector2f>& uv0,const Vector<u32>& indices, Vector<AABB>& triangle_bounds,Vector<TriangleData>& triangle_data)
+	static void CalculateTriangleBounds(u64 start_triangle_index, u64 end_triangle_index, std::span<const Vector3f> vertices,
+		std::span<const Vector3f> normals, std::span<const Vector2f> uv0, std::span<const u32> indices,
+		Vector<AABB> &triangle_bounds, Vector<TriangleData> &triangle_data)
 	{
 		for (u64 i = start_triangle_index; i < end_triangle_index; i++)
 		{
@@ -292,12 +295,13 @@ namespace Ailu::Render
 
 				Vector<AABB> local_triangle_bounds(triangle_count);
 				Vector<TriangleData> local_triangle_data(triangle_count);
-				CalculateTriangleBounds(0, triangle_count, _vertices, _normals, _uvs[0], submesh._indices, local_triangle_bounds, local_triangle_data);
+				CalculateTriangleBounds(0, triangle_count, GetVertices(), GetNormals(), GetUVs(0),
+                    std::span<const u32>(submesh._indices.data(), submesh._indices.size()), local_triangle_bounds, local_triangle_data);
 
 				BVHBuilder builder(local_triangle_bounds);
 				auto result = builder.Build();
 
-				Vector<u32> reordered_indices(submesh._indices.size());
+				HeapVector<u32, EMemoryTag::kResource> reordered_indices(submesh._indices.size());
 				for (u32 new_idx = 0u; new_idx < result._reordered_indices.size(); ++new_idx)
 				{
 					const u32 old_idx = result._reordered_indices[new_idx];
@@ -333,7 +337,7 @@ namespace Ailu::Render
 		}
 		_uvs[channel].assign(uv.begin(), uv.end());
 	}
-	void Mesh::SetUVs(Vector<Vector2f> &&uv, u8 channel)
+	void Mesh::SetUVs(HeapVector<Vector2f, EMemoryTag::kResource> &&uv, u8 channel)
 	{
 		if (channel >= kMaxUVChannels)
 		{
@@ -447,7 +451,7 @@ namespace Ailu::Render
 		_bone_weights.assign(bone_weights.begin(), bone_weights.end());
 	}
 
-	void SkeletonMesh::SetBoneWeights(Vector<Vector4f> &&bone_weights)
+	void SkeletonMesh::SetBoneWeights(HeapVector<Vector4f, EMemoryTag::kResource> &&bone_weights)
 	{
 		_bone_weights = std::move(bone_weights);
 	}
@@ -457,7 +461,7 @@ namespace Ailu::Render
 		_bone_indices.assign(bone_indices.begin(), bone_indices.end());
 	}
 
-	void SkeletonMesh::SetBoneIndices(Vector<Vector4D<u32>> &&bone_indices)
+	void SkeletonMesh::SetBoneIndices(HeapVector<Vector4D<u32>, EMemoryTag::kResource> &&bone_indices)
 	{
 		_bone_indices = std::move(bone_indices);
 	}

@@ -453,7 +453,9 @@ namespace Ailu::RHI::DX12
     {
         if (!resource)
             return;
-        D3DConvertUtils::FromALResState(state);
+        // Validation is still required on no-op/first-use requests; native mapping is only needed when emitting a transition.
+        if (!Render::IsValidResourceState(state))
+            throw std::invalid_argument("Invalid public resource state mask");
         _state_tracker.RequireState(resource, state, sub_res);
         BeginResourceBarrierBatch();
         for (const auto &transition: _state_tracker.Transitions())

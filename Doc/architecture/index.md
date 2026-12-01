@@ -17,6 +17,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Physics3D | `physics3d.md` | `Physics3DRuntime`, `Physics3DWorld`, `Physics3DSystem` |
 | Plugin foundation | `plugin-system.md` | `DynamicLibrary`, `PluginApi`, standalone plugin smoke tests |
 | Threading | `threading.md` | `JobSystem`, `ThreadPool`, Application render sync |
+| Memory allocation | [memory-allocation.md](memory-allocation.md) | HeapAllocator, Linear/Frame PMR resources, tagged shared ownership |
 | Scene / ECS | `scene-ecs.md` | `Engine/Inc/Scene`, ECS components/register |
 | Assets | `asset-system.md` | `ResourceMgr`, `AssetRegistry`, asset documents/artifacts |
 | Content authoring | `content-authoring.md` | `AutomationContentService`, GameRecipe, script/sprite/prefab creation |

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Framework/Common/HeapAllocator.h"
 #include <memory>
 #include <utility>
 
@@ -24,5 +25,11 @@ namespace Ailu
     Ref<T> MakeRef(args &&...values)
     {
         return std::make_shared<T>(std::forward<args>(values)...);
+    }
+    // Both the object and rebound shared control block use Tag; weak owners must expire before Allocator shutdown.
+    template<typename T, EMemoryTag Tag = EMemoryTag::kDefault, typename... Args>
+    Ref<T> MakeTaggedRef(Args &&...args)
+    {
+        return std::allocate_shared<T>(HeapAllocator<T, Tag>{}, std::forward<Args>(args)...);
     }
 }

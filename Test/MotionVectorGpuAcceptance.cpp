@@ -343,19 +343,19 @@ private:
 static Ref<Mesh> CreateQuad(bool deform = false)
 {
     Ref<Mesh> mesh = deform ? MakeRef<SkeletonMesh>("M2DeformQuad") : MakeRef<Mesh>("M2AcceptanceQuad");
-    mesh->SetVertices(Vector<Vector3f>{{-1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {1, -1, 0}});
-    mesh->SetNormals(Vector<Vector3f>(4, Vector3f(0, 0, -1)));
-    mesh->SetTangents(Vector<Vector4f>(4, Vector4f(1, 0, 0, 1)));
-    mesh->SetUVs(Vector<Vector2f>{{0, 1}, {0, 0}, {1, 0}, {1, 1}});
+    mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{{-1, -1, 0}, {-1, 1, 0}, {1, 1, 0}, {1, -1, 0}});
+    mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(4, Vector3f(0, 0, -1)));
+    mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(4, Vector4f(1, 0, 0, 1)));
+    mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>{{0, 1}, {0, 0}, {1, 0}, {1, 1}});
     mesh->SetVerticesCount(4);
-    mesh->AddSubmesh(Vector<u32>{0, 1, 2, 0, 2, 3});
+    mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0, 1, 2, 0, 2, 3});
     const Vector<AABB> bounds(2, AABB(Vector3f(-1, -1, -.01f), Vector3f(1.2f, 1, .01f)));
     mesh->SetBounds(bounds);
     if (deform)
     {
         auto *skeleton_mesh = static_cast<SkeletonMesh *>(mesh.get());
-        skeleton_mesh->SetBoneWeights(Vector<Vector4f>(4, Vector4f(1, 0, 0, 0)));
-        skeleton_mesh->SetBoneIndices(Vector<Vector4D<u32>>(4, Vector4D<u32>(0, 0, 0, 0)));
+        skeleton_mesh->SetBoneWeights(HeapVector<Vector4f, EMemoryTag::kResource>(4, Vector4f(1, 0, 0, 0)));
+        skeleton_mesh->SetBoneIndices(HeapVector<Vector4D<u32>, EMemoryTag::kResource>(4, Vector4D<u32>(0, 0, 0, 0)));
     }
     mesh->Apply();
     return mesh;

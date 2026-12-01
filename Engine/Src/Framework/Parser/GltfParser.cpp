@@ -131,10 +131,10 @@ namespace Ailu
 
         struct GltfPrimitiveBuildData
         {
-            Vector<Vector3f> _positions;
-            Vector<Vector3f> _normals;
-            Vector<Vector2f> _uv0;
-            Vector<u32> _indices;
+            HeapVector<Vector3f, EMemoryTag::kResource> _positions;
+            HeapVector<Vector3f, EMemoryTag::kResource> _normals;
+            HeapVector<Vector2f, EMemoryTag::kResource> _uv0;
+            HeapVector<u32, EMemoryTag::kResource> _indices;
             Mesh::ImportedMaterialInfo _material;
             AABB _bounds{};
             bool _has_normals = false;
@@ -525,7 +525,7 @@ namespace Ailu
             return true;
         }
 
-        bool ReadIndexAccessor(const GltfDocument &document, i32 accessor_index, Vector<u32> &out_indices)
+        bool ReadIndexAccessor(const GltfDocument &document, i32 accessor_index, HeapVector<u32, EMemoryTag::kResource> &out_indices)
         {
             if (accessor_index < 0 || accessor_index >= static_cast<i32>(document._accessors.size()))
                 return false;
@@ -579,7 +579,9 @@ namespace Ailu
             return true;
         }
 
-        void CalculateNormals(const Vector<Vector3f> &positions, const Vector<Vector<u32>> &submesh_indices, Vector<Vector3f> &normals)
+        void CalculateNormals(const HeapVector<Vector3f, EMemoryTag::kResource> &positions,
+                              const Vector<HeapVector<u32, EMemoryTag::kResource>> &submesh_indices,
+                              HeapVector<Vector3f, EMemoryTag::kResource> &normals)
         {
             normals.assign(positions.size(), Vector3f::kZero);
             for (const auto &indices: submesh_indices)
@@ -991,8 +993,8 @@ namespace Ailu
         if (positions.empty() || uv0.empty())
             return false;
 
-        Vector<Vector4f> tangents(mesh->GetVertexCount(), Vector4f{0.0f, 0.0f, 0.0f, 1.0f});
-        Vector<Vector4f> bitangents(mesh->GetVertexCount(), Vector4f{0.0f, 0.0f, 0.0f, 1.0f});
+        HeapVector<Vector4f, EMemoryTag::kResource> tangents(mesh->GetVertexCount(), Vector4f{0.0f, 0.0f, 0.0f, 1.0f});
+        HeapVector<Vector4f, EMemoryTag::kResource> bitangents(mesh->GetVertexCount(), Vector4f{0.0f, 0.0f, 0.0f, 1.0f});
         for (u16 submesh_index = 0u; submesh_index < mesh->SubmeshCount(); ++submesh_index)
         {
             auto indices = mesh->GetIndices(submesh_index);
@@ -1051,9 +1053,9 @@ namespace Ailu
             return false;
 
         Ref<Mesh> combined_mesh = MakeRef<Mesh>(ToChar(PathUtils::GetFileName(_cur_file_sys_path)));
-        Vector<Vector3f> positions;
-        Vector<Vector3f> normals;
-        Vector<Vector2f> uv0s;
+        HeapVector<Vector3f, EMemoryTag::kResource> positions;
+        HeapVector<Vector3f, EMemoryTag::kResource> normals;
+        HeapVector<Vector2f, EMemoryTag::kResource> uv0s;
 
         u64 total_vertex_count = 0u;
         bool has_normals = false;
@@ -1102,7 +1104,7 @@ namespace Ailu
             const auto &materials = mesh->GetCacheMaterials();
             for (u16 submesh_index = 0u; submesh_index < mesh->SubmeshCount(); ++submesh_index)
             {
-                Vector<u32> combined_indices;
+                HeapVector<u32, EMemoryTag::kResource> combined_indices;
                 const auto indices = mesh->GetIndices(submesh_index);
                 combined_indices.reserve(indices.size());
                 for (u32 index: indices)
@@ -1328,10 +1330,10 @@ namespace Ailu
                 continue;
 
             Ref<Mesh> mesh = MakeRef<Mesh>(mesh_name);
-            Vector<Vector3f> positions;
-            Vector<Vector3f> normals;
-            Vector<Vector2f> uv0s;
-            Vector<Vector<u32>> submesh_indices;
+            HeapVector<Vector3f, EMemoryTag::kResource> positions;
+            HeapVector<Vector3f, EMemoryTag::kResource> normals;
+            HeapVector<Vector2f, EMemoryTag::kResource> uv0s;
+            Vector<HeapVector<u32, EMemoryTag::kResource>> submesh_indices;
             bool has_uv0 = false;
             bool need_recalculate_normals = _import_setting._is_recalculate_normals;
             Vector3f bounds_min{};
@@ -1361,7 +1363,7 @@ namespace Ailu
                         uv0s.resize(uv0s.size() + primitive_data._positions.size(), Vector2f::kZero);
                 }
 
-                Vector<u32> indices = primitive_data._indices;
+                HeapVector<u32, EMemoryTag::kResource> indices = primitive_data._indices;
                 for (auto &index: indices)
                     index += vertex_offset;
                 submesh_indices.emplace_back(indices);

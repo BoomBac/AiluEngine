@@ -105,6 +105,7 @@ namespace Ailu::RHI::DX12
         void UploadImpl(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params) final;
 	private:
 		Vector<D3DResource> _vertex_buffers;
+		Vector<D3D12_HEAP_TYPE> _vertex_buffer_heap_types;
 		Vector<D3D12_VERTEX_BUFFER_VIEW> _buffer_views;
 	};
 
@@ -123,6 +124,7 @@ namespace Ailu::RHI::DX12
         void BindImpl(RHICommandBuffer* rhi_cmd, const BindParams& params) final;
 	private:
 		D3DResource _index_buf;
+		D3D12_HEAP_TYPE _index_heap_type{};
 		D3D12_INDEX_BUFFER_VIEW _index_buf_view;
         Vector<u8> _resize_data;
 	};

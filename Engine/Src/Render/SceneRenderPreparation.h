@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Framework/Common/NonCopyable.h"
+#include "Framework/Common/LinearAllocator.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Render/RenderingData.h"
 #include "Render/ShaderInterop.h"
@@ -35,6 +36,8 @@ namespace Ailu::Render
         void ApplyShadowSetToLightData(const ShadowSet *shadow_set, ConstantBuffer &view_scene_cbuf,
                                       Vector<ShaderArealLightData> &view_area_lights);
 
+        // Batch-owned output storage, retained across frames. Only the caller allocates; workers fill reserved ranges.
+        LinearAllocator _primitive_build_scratch{256u * 1024u};
         Vector<ScenePrimitive> _scene_primitives;
         Vector<PrimitiveData> _primitive_data;
         Vector<PrimitiveGIData> _primitive_gi_data;

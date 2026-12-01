@@ -12,6 +12,7 @@
 | --- | --- | --- | --- |
 | 当前项目哪里慢，Editor/UI 是否反复重绘或上传？ | `Tools/Profiling/CaptureEditorProfileBlocks.ps1` | 按帧/线程的 block 事件、UI draw/upload/cache 和 widget 统计；Debug 诊断，最多 300 个采样帧 | [Profiling workflow](ProfilingUsage.md) |
 | 哪些 C++ 函数、调用链或线程占用 CPU？ | Visual Studio CPU Usage；必要时单独使用 Instrumentation | CPU Usage 定位活跃计算热点；Instrumentation 调查调用次数、elapsed time 和等待；需要匹配的二进制/PDB | [VS 采集与分析流程](ProfilingUsage.md) |
+| 如何自动采集当前 Editor/CPU 进程并生成分析报告？ | `Tools/Profiling/CaptureVsCpuProfile.ps1` | VSDiagnostics CPU Usage；支持启动独立可见/隐藏目标或附加现有 PID，产出 `.diagsession` 和解析报告 | [VS 采集与分析流程](ProfilingUsage.md) |
 | 如何把已有 VS 采集结果转成可分析的数据？ | `Tools/DiagSessionProfiler/Analyze-DiagSession.ps1` | `.diagsession` → 热点、源码位置、调用链、时间线及 `report.md` / `profile.json` | [DiagSessionProfiler](../Tools/DiagSessionProfiler/README.md) |
 | Transform、JobSystem 或 Graph 构建随规模如何变化？ | `RunBenchmark.py --case cpu.*` | 无 GPU 设备的 CPU 微基准；真实生产算法、独立结果校验、规模曲线及统计 ON/OFF 对照 | [CPU workloads](BenchmarkUsage.md#cpu-workloads-m2) |
 | Draw、PSO/材质切换、Instancing、像素/Compute 或 Graph 负载有多贵？ | `RunBenchmark.py --case gpu.*` | 离屏 GPU 工作负载与 CPU 录制/提交等分项；不包含 Present | [GPU/RHI Benchmark 指南](BenchmarkUsage.md) |

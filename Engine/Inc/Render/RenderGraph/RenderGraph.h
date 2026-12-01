@@ -251,6 +251,9 @@ namespace Ailu::Render::RDG
 
         // Returns a value snapshot published during Execute; callers never traverse the live graph.
         Vector<RenderGraphDebugSnapshot> GetDebugSnapshots() const;
+        // Opt-in value-only diagnostics. Call while recording is idle; returns empty before successful compilation.
+        Vector<RenderGraphResourceSnapshot> GetCompiledResourceSnapshots() const;
+        void SetLifetimeDebugEnabled(bool enabled) { _lifetime_debug_enabled.store(enabled, std::memory_order_relaxed); }
 
         template<typename T>
         T *Resolve(RGHandle handle)
@@ -321,8 +324,8 @@ namespace Ailu::Render::RDG
             RGHandle _handle;
             RenderPass* _producer = nullptr;
             Vector<RenderPass*> _consumers;
-            i16 _first_use = -1;
-            i16 _last_use = -1;
+            i32 _first_use = -1;
+            i32 _last_use = -1;
         };
         struct ResourceNode
         {
@@ -384,6 +387,7 @@ namespace Ailu::Render::RDG
                 u32 _flag = 0u;
             };
             bool _is_allocated = false;//是否创建了物理资源
+            bool _is_exported = false;
             RGHandle *_handle_ptr = nullptr;
             u32 _mip_count = 1u;
             u32 _array_slice_count = 1u;
@@ -412,6 +416,7 @@ namespace Ailu::Render::RDG
         PassPool _pass_pool{64u};
         RenderGraphCompileStats _compile_stats;
         bool _is_compiled = false;
+        std::atomic<bool> _lifetime_debug_enabled{false};
 
     };
 

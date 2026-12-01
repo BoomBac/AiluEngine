@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #pragma warning(disable : 4251)
 #pragma warning(disable : 4275)//dll interface warning
 #ifndef __TEXTURE_H__
@@ -710,9 +711,9 @@ namespace Ailu
             u16 _pixel_size;
             bool _is_random_access;
             bool _is_have_total_view = false;
-            Vector<bool> _is_data_filled;
+            HeapVector<bool, EMemoryTag::kResource> _is_data_filled;
             bool _is_render_tex = false;
-            Vector<u8 *> _pixel_data;
+            HeapVector<u8 *, EMemoryTag::kResource> _pixel_data;
             u16 _width, _height;
             i32 _bindless_srv_index = -1, _bindless_uav_index = -1;
         };
@@ -744,16 +745,16 @@ namespace Ailu
             void SetPixel(u16 x, u16 y, Color color, u16 mipmap);
             void SetPixel32(u16 x, u16 y, Color32 color, u16 mipmap);
             void SetPixelData(u8 *data, u16 mipmap, u64 offset = 0u);
-            void SetImportedPixelData(Vector<u8> pixel_data, Vector<TextureSubresourceData> subresources);
-            const Vector<u8> &ImportedPixelData() const { return _imported_pixel_data; }
-            const Vector<TextureSubresourceData> &ImportedSubresources() const { return _imported_subresources; }
+            void SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data, HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources);
+            const HeapVector<u8, EMemoryTag::kResource> &ImportedPixelData() const { return _imported_pixel_data; }
+            const HeapVector<TextureSubresourceData, EMemoryTag::kResource> &ImportedSubresources() const { return _imported_subresources; }
             void EncodeToPng(const Path &path);
             Vector4f TexelSize() const { return _texel_size; }
 
         private:
             Vector4f _texel_size;
-            Vector<u8> _imported_pixel_data;
-            Vector<TextureSubresourceData> _imported_subresources;
+            HeapVector<u8, EMemoryTag::kResource> _imported_pixel_data;
+            HeapVector<TextureSubresourceData, EMemoryTag::kResource> _imported_subresources;
 
         private:
             void Construct(const TextureDesc &initializer);

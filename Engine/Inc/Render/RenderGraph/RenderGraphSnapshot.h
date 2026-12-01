@@ -2,6 +2,7 @@
 
 #include "RenderGraphFwd.h"
 #include "RHI/Types/Texture.h"
+#include "RHI/Types/Buffer.h"
 #include "Render/VolumeTexturePreviewTypes.h"
 
 #include "Framework/Core/String.h"
@@ -41,6 +42,32 @@ namespace Ailu::Render::RDG
         bool _has_physical_desc = false;
         RHI::TextureDesc _physical_desc{};
         EVolumeTextureAlphaInterpretation _volume_alpha_interpretation = EVolumeTextureAlphaInterpretation::kUnspecified;
+    };
+
+    struct RenderGraphResourceVersionSnapshot
+    {
+        RGHandle _handle{};
+        i32 _first_use = -1;
+        i32 _last_use = -1;
+    };
+
+    // One row per graph resource ID; logical handle versions share storage. These are compiled graph-use intervals,
+    // not allocation/residency lifetimes. Estimated bytes exclude native heap alignment, padding and pool capacity.
+    struct RenderGraphResourceSnapshot
+    {
+        RGHandle _handle{};
+        String _name;
+        bool _is_texture = false;
+        bool _is_imported = false;
+        bool _is_transient = false;
+        bool _is_exported = false;
+        bool _has_estimated_size = false;
+        u64 _estimated_size_bytes = 0u;
+        RHI::TextureDesc _texture_desc{};
+        RHI::BufferDesc _buffer_desc{};
+        i32 _first_use = -1;
+        i32 _last_use = -1;
+        Vector<RenderGraphResourceVersionSnapshot> _versions;
     };
 
     struct RenderGraphPassAccessSnapshot
@@ -94,6 +121,7 @@ namespace Ailu::Render::RDG
         bool _depth_linearization_available = false;
         u64 _execution_id = 0u;
         Vector<RenderGraphTextureSnapshot> _textures;
+        Vector<RenderGraphResourceSnapshot> _resources;
         Vector<RenderGraphPassSnapshot> _passes;
         Vector<RenderGraphDependencySnapshot> _dependencies;
     };

@@ -1,5 +1,6 @@
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/ScratchAllocator.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Math/ALMath.hpp"
 #include "pch.h"
@@ -285,7 +286,8 @@ namespace Ailu
     PageHeader *PageMgr::AllocatePage(u32 block_size, Bin *owner_bin)
     {
         void *memory = AlignedAlloc(Page::kPageSize, Page::kPageSize);
-        AL_ASSERT(memory != nullptr);
+        if (memory == nullptr)
+            throw std::bad_alloc();
 
         auto *page = new (memory) PageHeader();
         page->_owner_page_mgr = this;
@@ -658,12 +660,21 @@ namespace Ailu
 
     void Allocator::Init()
     {
-        if (s_allocator == nullptr) s_allocator = new Allocator();
+        if (s_allocator == nullptr)
+        {
+            s_allocator = new Allocator();
+            InitializeScratchAllocators();
+        }
     }
 
     void Allocator::Shutdown()
     {
         if (s_allocator == nullptr) return;
+        if (!ShutdownScratchAllocators())
+        {
+            LOG_ERROR("Allocator shutdown refused: finish all scratch scopes before teardown.");
+            return;
+        }
         s_allocator->PrintLeaks();
         delete s_allocator;
         s_allocator = nullptr;
@@ -702,7 +713,8 @@ namespace Ailu
         const u32 bin_index = is_system_allocation ? kInvalidAllocatorIndex : s_bin_mapper.GetBinIndex(allocation_size);
         void *raw_ptr = is_system_allocation ? AlignedAlloc(std::max<u64>(align, alignof(void *)), allocation_size)
                                              : arena->Allocate(allocation_size, align);
-        AL_ASSERT(raw_ptr != nullptr);
+        if (raw_ptr == nullptr)
+            return nullptr;
 
         const uintptr_t user_address = AlignAddress(reinterpret_cast<uintptr_t>(raw_ptr) + sizeof(AllocHeader), align);
         auto *header = reinterpret_cast<AllocHeader *>(user_address - sizeof(AllocHeader));

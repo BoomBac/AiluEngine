@@ -127,7 +127,7 @@ namespace
         String error;
         LT::CpuTextureSnapshot snapshot;
         Texture2D imported(MakeDesc(2u, 2u, EALGFormat::kALGFormatR8G8B8A8_UNORM, 2u));
-        Vector<u8> bytes{42u, 43u, 44u, 45u}; // Prefix verifies that explicit source offsets are honored.
+        HeapVector<u8, EMemoryTag::kResource> bytes{42u, 43u, 44u, 45u}; // Prefix verifies that explicit source offsets are honored.
         for (u32 index = 0u; index < 4u; ++index)
             bytes.insert(bytes.end(), {255u, 0u, 0u, 128u});
         bytes.insert(bytes.end(), {0u, 255u, 0u, 64u});
@@ -385,13 +385,13 @@ namespace
         excluded_material->SetTexture(ETextureUsage::kEmission, black_emission.get());
 
         auto mesh = MakeRef<Mesh>("M6TexturedTriangle");
-        mesh->SetVertices(Vector<Vector3f>{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
                                            {2.0f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 0.0f}});
-        mesh->SetNormals(Vector<Vector3f>(6u, Vector3f(0.0f, 0.0f, 1.0f)));
-        mesh->SetUVs(Vector<Vector2f>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f},
+        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(6u, Vector3f(0.0f, 0.0f, 1.0f)));
+        mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f},
                                       {0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}});
-        mesh->AddSubmesh(Vector<u32>{0u, 1u, 2u});
-        mesh->AddSubmesh(Vector<u32>{3u, 4u, 5u});
+        mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u});
+        mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{3u, 4u, 5u});
         const Entity entity = scene.AddObject("TexturedTriangle", Guid("00000000-0000-0000-0000-000000000061"), true);
         auto &component = scene.GetRegister().AddComponent<StaticMeshComponent>(entity);
         component._p_mesh = mesh;

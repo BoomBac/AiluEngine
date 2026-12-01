@@ -141,7 +141,7 @@ namespace Ailu
         if (source.JointNum() == 0u || target.JointNum() == 0u)
             return false;
 
-        Vector<TransformTrack> remapped_tracks;
+        HeapVector<TransformTrack, EMemoryTag::kResource> remapped_tracks;
         remapped_tracks.reserve(_tracks.size());
         for (const TransformTrack &track : _tracks)
         {

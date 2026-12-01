@@ -32,10 +32,10 @@ namespace
     }
     void Mesh(const fs::path &path, bool sphere, bool capsule)
     {
-        Vector<Vector3f> positions, normals;
-        Vector<Vector4f> tangents;
-        Vector<Vector2f> uvs;
-        Vector<u32> indices;
+        HeapVector<Vector3f, EMemoryTag::kResource> positions, normals;
+        HeapVector<Vector4f, EMemoryTag::kResource> tangents;
+        HeapVector<Vector2f, EMemoryTag::kResource> uvs;
+        HeapVector<u32, EMemoryTag::kResource> indices;
         auto vertex = [&](Vector3f position, Vector3f normal, Vector2f uv)
         {
             positions.push_back(position);

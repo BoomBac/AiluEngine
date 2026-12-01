@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __CLIP_GEN_H__
 //Class AnimationClip begin...........................
-#define CLIP_GEN_H_51_GENERATED_BODY \
+#define CLIP_GEN_H_52_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AnimationClip_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::AnimationClip>();
 //Class AnimationClip end...........................
 
 //Struct RootMotionSettings begin...........................
-#define CLIP_GEN_H_34_GENERATED_BODY \
+#define CLIP_GEN_H_35_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_RootMotionSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\

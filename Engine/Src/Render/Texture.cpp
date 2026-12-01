@@ -605,7 +605,8 @@ namespace Ailu::Render
         memcpy(_pixel_data[mipmap], data + offset, w * h * _pixel_size);
     }
 
-    void Texture2D::SetImportedPixelData(Vector<u8> pixel_data, Vector<TextureSubresourceData> subresources)
+    void Texture2D::SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data,
+                                       HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources)
     {
         if (UploadRevision() != 0) throw std::invalid_argument("Imported texture layout must be set before the first GPU upload");
         if (subresources.empty() || subresources.size() > MaxMipmapCount(_width, _height))

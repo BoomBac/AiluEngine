@@ -44,7 +44,7 @@ namespace
         system->Update(registry, 0.0f);
     }
 
-    Ref<Mesh> MakeMesh(Vector<Vector3f> vertices, Vector<Vector<u32>> submeshes)
+    Ref<Mesh> MakeMesh(HeapVector<Vector3f, EMemoryTag::kResource> vertices, Vector<HeapVector<u32, EMemoryTag::kResource>> submeshes)
     {
         auto mesh = MakeRef<Mesh>("SurfelGeometrySmokeMesh");
         mesh->SetVertices(std::move(vertices));

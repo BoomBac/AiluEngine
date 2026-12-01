@@ -9,8 +9,8 @@ static bool RunPathLightLookupSmoke(const WString &output)
     auto mesh = MakeRef<Mesh>("SparseEmissiveTriangles");
     mesh->SetVertices({{-1.f, -1.f, 0.f}, {-1.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
                        {0.f, -1.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 1.f, 0.f}});
-    mesh->SetNormals(Vector<Vector3f>(6u, Vector3f(0.f, 0.f, -1.f)));
-    mesh->SetTangents(Vector<Vector4f>(6u, Vector4f(1.f, 0.f, 0.f, 1.f)));
+    mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(6u, Vector3f(0.f, 0.f, -1.f)));
+    mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(6u, Vector4f(1.f, 0.f, 0.f, 1.f)));
     mesh->SetUVs({{.0f, .5f}, {.0f, .5f}, {.0f, .5f}, {1.f, .5f}, {1.f, .5f}, {1.f, .5f}});
     mesh->SetVerticesCount(6u);
     mesh->AddSubmesh({0u, 1u, 2u, 3u, 4u, 5u});

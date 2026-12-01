@@ -26,6 +26,7 @@ namespace Editor
     class FrameDebuggerPanel;
     class RenderGraphTexturePanel;
     class RenderGraphCanvas;
+    class ResourceLifetimePanel;
 
     ACLASS()
     class GraphicsAnalyzerWindow : public DockWindow
@@ -79,6 +80,9 @@ namespace Editor
         UI::Border *_resources_host = nullptr;
         UI::VerticalBox *_graph_host = nullptr;
         RenderGraphCanvas *_canvas = nullptr;
+        ResourceLifetimePanel *_lifetime_panel = nullptr;
+        UI::UIElement *_analysis_host = nullptr;
+        bool _lifetime_mode = false;
         UI::InputBlock *_pass_search = nullptr;
         UI::InputBlock *_resource_search = nullptr;
         UI::Dropdown *_type_filter = nullptr;

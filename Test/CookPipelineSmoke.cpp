@@ -49,12 +49,12 @@ namespace
     void WriteMeshFixture(const fs::path &path)
     {
         Ailu::Render::Mesh mesh("cook_mesh");
-        mesh.SetVertices(Ailu::Vector<Ailu::Vector3f>{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
+        mesh.SetVertices(Ailu::HeapVector<Ailu::Vector3f, Ailu::EMemoryTag::kResource>{{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f},
                                                        {0.0f, 1.0f, 0.0f}});
-        mesh.SetNormals(Ailu::Vector<Ailu::Vector3f>(3u, {0.0f, 0.0f, 1.0f}));
-        mesh.SetTangents(Ailu::Vector<Ailu::Math::Vector4f>(3u, {1.0f, 0.0f, 0.0f, 1.0f}));
-        mesh.SetUVs(Ailu::Vector<Ailu::Vector2f>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}});
-        mesh.AddSubmesh(Ailu::Vector<Ailu::u32>{0u, 1u, 2u});
+        mesh.SetNormals(Ailu::HeapVector<Ailu::Vector3f, Ailu::EMemoryTag::kResource>(3u, {0.0f, 0.0f, 1.0f}));
+        mesh.SetTangents(Ailu::HeapVector<Ailu::Math::Vector4f, Ailu::EMemoryTag::kResource>(3u, {1.0f, 0.0f, 0.0f, 1.0f}));
+        mesh.SetUVs(Ailu::HeapVector<Ailu::Vector2f, Ailu::EMemoryTag::kResource>{{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}});
+        mesh.AddSubmesh(Ailu::HeapVector<Ailu::u32, Ailu::EMemoryTag::kResource>{0u, 1u, 2u});
         mesh.SetVerticesCount(3u);
         mesh.SetBounds(Ailu::Vector<Ailu::AABB>(2u,
                                                 Ailu::AABB(Ailu::Vector3f::kZero, Ailu::Vector3f(1.0f, 1.0f, 0.0f))));

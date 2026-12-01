@@ -2,6 +2,7 @@
 // Created by 22292 on 2024/10/12.
 //
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef AILU_TRACK_HPP
 #define AILU_TRACK_HPP
 #include "Curve.hpp"
@@ -72,7 +73,7 @@ namespace Ailu
         T EvaluateCubic(f32 time, bool is_looping);
         T Hermite(float t, const T& p1, const T& s1,const T& p2, const T& s2);
     protected:
-        Vector<Frame<N>> _frames;
+        HeapVector<Frame<N>, EMemoryTag::kResource> _frames;
         EInterpolationType _interpolation_type;
     };
 

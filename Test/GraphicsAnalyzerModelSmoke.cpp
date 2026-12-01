@@ -242,6 +242,73 @@ namespace
         // This target deliberately has no Engine link: metadata navigation cannot issue a GPU/live-preview request.
     }
 
+    void CheckLiveLifetimeSelection()
+    {
+        const auto fixture = [](u64 execution, u32 resource_id, u32 version)
+        {
+            auto graph = MakeGraph(execution, 11u);
+            graph._scene_identity = 100u;
+            RenderGraphResourceSnapshot resource;
+            resource._handle = {resource_id, version};
+            resource._name = "UnreferencedBuffer";
+            resource._is_texture = false;
+            graph._resources.push_back(resource);
+            return graph;
+        };
+        GraphicsAnalyzerModel model;
+        auto graph = fixture(1001u, 50u, 0u);
+        model.SetLiveSnapshots({graph});
+        model.SetSource(EFrameAnalysisSource::kLive);
+        Require(model.SelectPass(kPrimaryRecord), "lifetime cursor setup");
+        Require(model.SelectResource({50u, 0u}, false), "unreferenced lifetime resource cannot be selected");
+        Require(model.Selection()._pass_record_index == kPrimaryRecord && model.Selection()._access_index == ~0u,
+            "band selection changed cursor or invented an access");
+        Require(!model.SelectResource({50u, 99u}, false) && model.Selection()._resource_handle == RGHandle{50u, 0u},
+            "invalid band version mutated selection");
+        auto next = fixture(1002u, 60u, 3u);
+        // Deliberately reuse the previous ID for a different role. Identity may only follow the unique role/name and type.
+        auto recycled = next._resources.front();
+        recycled._handle = {50u, 0u};
+        recycled._name = "DifferentBuffer";
+        next._resources.push_back(recycled);
+        model.SetLiveSnapshots({next});
+        Require(model.Selection()._resource_handle == RGHandle{60u, 3u} && model.Selection()._pass_record_index == kPrimaryRecord &&
+            model.Selection()._access_index == ~0u, "live band selection did not follow fresh role/version while retaining cursor");
+        auto duplicate = fixture(1003u, 70u, 2u);
+        auto ambiguous = duplicate._resources.front();
+        ambiguous._handle = {71u, 1u};
+        duplicate._resources.push_back(ambiguous);
+        model.SetLiveSnapshots({duplicate});
+        Require(!model.Selection()._resource_handle.IsValid(), "ambiguous resource name silently rebound to one allocation");
+        graph = fixture(1004u, 80u, 0u);
+        model.SetLiveSnapshots({graph});
+        Require(model.SelectResource({80u, 0u}, false), "band reselection failed");
+        auto wrong_type = fixture(1005u, 90u, 0u);
+        wrong_type._resources.front()._is_texture = true;
+        model.SetLiveSnapshots({wrong_type});
+        Require(!model.Selection()._resource_handle.IsValid(), "same name with changed resource type retained selection");
+        graph = fixture(1006u, 100u, 1u);
+        model.SetLiveSnapshots({graph});
+        Require(model.SelectPass(kPrimaryRecord) && model.SelectResource({100u, 1u}, false), "scene reset setup failed");
+        auto other_scene = fixture(1007u, 100u, 1u);
+        other_scene._scene_identity = 200u;
+        model.SetLiveSnapshots({other_scene});
+        RequireCleared(model, "scene switch retained coincidentally equal resource/pass identity");
+        auto imported = fixture(1008u, 110u, 1u);
+        imported._resources.front()._is_imported = true;
+        model.SetLiveSnapshots({imported});
+        Require(model.SelectResource({110u, 1u}, false), "imported band selection failed");
+        auto imported_next = fixture(1009u, 120u, 2u);
+        imported_next._resources.front()._is_imported = true;
+        model.SetLiveSnapshots({imported_next});
+        Require(model.Selection()._resource_handle == RGHandle{120u, 2u} && model.Selection()._pass_record_index == ~0u,
+            "unreferenced imported resource required an invented pass or stale handle");
+        auto vanished = fixture(1010u, 130u, 0u);
+        vanished._resources.clear();
+        model.SetLiveSnapshots({vanished});
+        RequireCleared(model, "vanished resource retained a stale band selection");
+    }
+
     void CheckPreviewOwnership()
     {
         GraphicsAnalyzerPreviewState state;
@@ -300,6 +367,7 @@ int main()
     {
         CheckCapturedNavigation();
         CheckLiveIsolation();
+        CheckLiveLifetimeSelection();
         CheckPreviewOwnership();
         CheckDependencyNavigation();
         std::cout << "GraphicsAnalyzerModelSmoke PASS checks=" << s_check_count << " (CPU metadata/navigation/ownership only)\n";

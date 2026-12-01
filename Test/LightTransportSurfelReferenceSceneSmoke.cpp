@@ -84,7 +84,8 @@ namespace
         return material;
     }
 
-    Ref<Mesh> MakeMesh(Vector<Vector3f> vertices, Vector<Vector3f> normals, Vector<u32> indices, const String &name)
+    Ref<Mesh> MakeMesh(HeapVector<Vector3f, EMemoryTag::kResource> vertices, HeapVector<Vector3f, EMemoryTag::kResource> normals,
+                       HeapVector<u32, EMemoryTag::kResource> indices, const String &name)
     {
         auto mesh = MakeRef<Mesh>(name);
         mesh->SetVertices(std::move(vertices));
@@ -186,10 +187,10 @@ namespace
     {
         const auto floor = MakeMesh(
             {{-2.0f, 0.0f, -2.0f}, {2.0f, 0.0f, -2.0f}, {2.0f, 0.0f, 2.0f}, {-2.0f, 0.0f, 2.0f}},
-            Vector<Vector3f>(4u, Vector3f(0.0f, 1.0f, 0.0f)), {0u, 2u, 1u, 0u, 3u, 2u}, "SurfelReferenceFloor");
+            HeapVector<Vector3f, EMemoryTag::kResource>(4u, Vector3f(0.0f, 1.0f, 0.0f)), {0u, 2u, 1u, 0u, 3u, 2u}, "SurfelReferenceFloor");
         const auto wall = MakeMesh(
             {{1.0f, 0.0f, -2.0f}, {1.0f, 4.0f, -2.0f}, {1.0f, 4.0f, 2.0f}, {1.0f, 0.0f, 2.0f}},
-            Vector<Vector3f>(4u, Vector3f(-1.0f, 0.0f, 0.0f)), {0u, 2u, 1u, 0u, 3u, 2u}, "SurfelReferenceRedWall");
+            HeapVector<Vector3f, EMemoryTag::kResource>(4u, Vector3f(-1.0f, 0.0f, 0.0f)), {0u, 2u, 1u, 0u, 3u, 2u}, "SurfelReferenceRedWall");
         AddMesh(scene, "Floor", Guid("00000000-0000-0000-0000-000000000071"), floor,
                 MakeMaterial(shader, {0.8f, 0.8f, 0.8f, 1.0f}, "SurfelReferenceFloorMaterial"));
         AddMesh(scene, "RedWall", Guid("00000000-0000-0000-0000-000000000072"), wall,

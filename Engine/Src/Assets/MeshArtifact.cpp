@@ -112,8 +112,8 @@ namespace Ailu
             return true;
         }
 
-        template<typename T, typename WriteElement>
-        void AppendArray(Vector<u8> &data, const Vector<T> &values, WriteElement write_element)
+        template<typename T, typename Alloc, typename WriteElement>
+        void AppendArray(Vector<u8> &data, const std::vector<T, Alloc> &values, WriteElement write_element)
         {
             const u32 count = static_cast<u32>(values.size());
             AppendValue(data, count);
@@ -121,8 +121,8 @@ namespace Ailu
                 write_element(data, value);
         }
 
-        template<typename T, typename ReadElement>
-        bool ReadArray(std::span<const u8> data, Vector<T> &values, ReadElement read_element)
+        template<typename T, typename Alloc, typename ReadElement>
+        bool ReadArray(std::span<const u8> data, std::vector<T, Alloc> &values, ReadElement read_element)
         {
             size_t offset = 0u;
             u32 count = 0u;
@@ -457,22 +457,22 @@ namespace Ailu
         Ref<Render::Mesh> mesh = artifact._is_skeleton ? std::static_pointer_cast<Render::Mesh>(MakeRef<SkeletonMesh>()) :
                                                           MakeRef<Render::Mesh>();
         mesh->Name(artifact._name);
-        mesh->SetVertices(Vector<Vector3f>(artifact._positions.begin(), artifact._positions.end()));
-        mesh->SetNormals(Vector<Vector3f>(artifact._normals.begin(), artifact._normals.end()));
-        mesh->SetTangents(Vector<Vector4f>(artifact._tangents.begin(), artifact._tangents.end()));
-        mesh->SetColors(Vector<Color>(artifact._colors.begin(), artifact._colors.end()));
+        mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>(artifact._positions.begin(), artifact._positions.end()));
+        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(artifact._normals.begin(), artifact._normals.end()));
+        mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(artifact._tangents.begin(), artifact._tangents.end()));
+        mesh->SetColors(HeapVector<Color, EMemoryTag::kResource>(artifact._colors.begin(), artifact._colors.end()));
         for (u8 channel = 0u; channel < Render::Mesh::kMaxUVChannels; ++channel)
-            mesh->SetUVs(Vector<Vector2f>(artifact._uvs[channel].begin(), artifact._uvs[channel].end()), channel);
+            mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>(artifact._uvs[channel].begin(), artifact._uvs[channel].end()), channel);
         for (const auto &submesh : artifact._submeshes)
             mesh->AddSubmesh(submesh._indices);
         for (const auto &material : artifact._materials)
             mesh->AddCacheMaterial(material);
         mesh->SetBounds(artifact._bounds);
         mesh->SetVerticesCount(artifact._vertex_count);
-        mesh->SetDerivedData(Vector<AABB>(artifact._triangle_bounds.begin(), artifact._triangle_bounds.end()),
-                             Vector<TriangleData>(artifact._triangle_data.begin(), artifact._triangle_data.end()),
-                             Vector<BVHNode>(artifact._bvh_nodes.begin(), artifact._bvh_nodes.end()),
-                             Vector<Vector2UInt>(artifact._submesh_bvh_ranges.begin(), artifact._submesh_bvh_ranges.end()),
+        mesh->SetDerivedData(HeapVector<AABB, EMemoryTag::kResource>(artifact._triangle_bounds.begin(), artifact._triangle_bounds.end()),
+                             HeapVector<TriangleData, EMemoryTag::kResource>(artifact._triangle_data.begin(), artifact._triangle_data.end()),
+                             HeapVector<BVHNode, EMemoryTag::kResource>(artifact._bvh_nodes.begin(), artifact._bvh_nodes.end()),
+                             HeapVector<Vector2UInt, EMemoryTag::kResource>(artifact._submesh_bvh_ranges.begin(), artifact._submesh_bvh_ranges.end()),
                              artifact._triangle_count);
         if (auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get()))
         {

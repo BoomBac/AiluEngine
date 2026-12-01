@@ -756,6 +756,11 @@ namespace Ailu::Render
         _rd_graph->_is_debug = enabled;
     }
 
+    void Renderer::SetRenderGraphLifetimeDebugEnabled(bool enabled)
+    {
+        _rd_graph->SetLifetimeDebugEnabled(enabled);
+    }
+
     RDG::RenderGraphCompileStats Renderer::GetRenderGraphCompileStats() const
     {
         return _rd_graph->GetCompileStats();

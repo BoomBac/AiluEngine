@@ -10,7 +10,7 @@
 | `profile.json` | 同样内容的机器可读版本，便于做 baseline / after 对比 |
 | `prompt.md` | 一段可直接复制的提示词，要求模型输出「归因 → 优先级 → 改动位置 → 验证方法」 |
 
-`report.md` 里所有百分比的分母、采样单位、符号来源分布、未解析比例都写在文件头部，模型不需要猜口径。
+`report.md` 里所有百分比的分母、从 ETL 读取的实际采样间隔与每个样本对应的单核 CPU 时间、符号来源分布和未解析比例都写在文件头部，模型不需要猜口径。采样间隔因采集配置而异，报告不会假定固定为 1 ms。
 
 ## 依赖
 
@@ -26,11 +26,16 @@
 ## 快速开始
 
 ```powershell
-# 全流程
-dotnet run --project Tools/DiagSessionProfiler -- all -i D:\profiles\opti_baseline.diagsession -o D:\profiles\baseline
+# wrapper 自动生成 F 盘的唯一输出目录，并把 parser 的 bin/obj 产物放在该目录下
+pwsh Tools/DiagSessionProfiler/Analyze-DiagSession.ps1 `
+  -Diagsession 'D:/profiles/opti_baseline.diagsession' `
+  -DotNet 'C:/Program Files/dotnet/dotnet.exe' -NoSystemSymbols
 
-# 或者用包装脚本（自动构建，自动挑选进程）
-pwsh Tools/DiagSessionProfiler/Analyze-DiagSession.ps1 -Diagsession D:\profiles\opti_baseline.diagsession
+# 或显式指定输出目录；BuildArtifactsRoot 必须位于 F:/AiluEngine/TestArtifacts
+pwsh Tools/DiagSessionProfiler/Analyze-DiagSession.ps1 `
+  -Diagsession 'D:/profiles/opti_baseline.diagsession' `
+  -Output 'F:/AiluEngine/TestArtifacts/DiagSessionProfiler/baseline' `
+  -DotNet 'C:/Program Files/dotnet/dotnet.exe' -BuildArtifactsRoot 'F:/AiluEngine/TestArtifacts/DiagSessionProfiler/baseline/parser-build'
 ```
 
 跑完后把 `<输出目录>\report.md` 的内容连同 `prompt.md` 里的指令一起发给大模型。
@@ -40,7 +45,7 @@ pwsh Tools/DiagSessionProfiler/Analyze-DiagSession.ps1 -Diagsession D:\profiles\
 | 参数 | 说明 |
 |---|---|
 | `-i, --input <file>` | 输入 `.diagsession`（必填） |
-| `-o, --output <dir>` | 输出目录，默认 `<输入目录>\<文件名>.profile` |
+| `-o, --output <dir>` | CLI 报告输出目录，默认 `<输入目录>\<文件名>.profile` |
 | `-c, --cache <dir>` | 缓存目录，默认 `<输出目录>\cache` |
 | `-p, --process <name>` | 指定被剖析进程；默认按诊断包的「用户代码模块」列表自动识别 |
 | `--top <n>` | 每张表保留多少行（默认 40，直接决定 token 量） |
@@ -50,6 +55,21 @@ pwsh Tools/DiagSessionProfiler/Analyze-DiagSession.ps1 -Diagsession D:\profiles\
 | `--force` | 忽略缓存重新分析 |
 | `--keep-intermediate` | 保留 `events.csv` 等中间产物 |
 | `--symbol-path <path>` | 额外的 PDB 搜索路径（`;` 分隔，支持 `srv*cache*server` 语法） |
+| `-DotNet <path>` | 指定 dotnet 可执行文件；默认查 PATH，再查 `C:/Program Files/dotnet/dotnet.exe` |
+| `-BuildArtifactsRoot <dir>` | 指定 parser 构建产物根目录，必须位于 `F:/AiluEngine/TestArtifacts`；默认使用报告目录下的 `analyzer-build` |
+| `-NoBuild` | 使用预先构建的 parser DLL，不触发 build；指定 BuildArtifactsRoot 时从该目录读取，否则读取 checkout 的既有 DLL |
+
+包装脚本 `Analyze-DiagSession.ps1` 的 `-Output` 默认使用 `F:/AiluEngine/TestArtifacts/DiagSessionProfiler/<输入名>-<唯一ID>`；构建器默认输出到 `<报告目录>/analyzer-build/bin` 和 `obj`。如果显式 `-Output` 不在 F 盘任务产物目录，构建仍单独放在 F 盘唯一目录。直接调用 CLI 的 `-o` 保留其输入目录旁的原有默认行为。
+
+`-NoBuild` 默认只读取 `Tools/DiagSessionProfiler/bin/Debug/net8.0/DiagSessionProfiler.dll`，不会写入其 `bin/obj`。如果该 DLL 不存在，会报出准确路径及移除 `-NoBuild` 的修复方式。
+
+采样间隔文案和每个样本对应的单核 CPU 时间均取自 ETL 的实际 `SampleIntervalMs`。解析器文案回归可运行：
+
+```powershell
+dotnet run --project Test/DiagSessionProfilerSamplingTests.csproj `
+  --artifacts-path 'F:/AiluEngine/TestArtifacts/VSProfilerWorkflow_20261130/parser-sampling-build' -- `
+  'F:/AiluEngine/TestArtifacts/VSProfilerWorkflow_20261130/parser-sampling'
+```
 
 子命令：`extract`（只解包+解析事件）、`symbols`（只解析符号）、`report`（只出报告）、`all`（默认）。分阶段执行便于反复调参，例如只改了 `--top` 时重跑 `report` 是秒级的。
 
@@ -85,16 +105,22 @@ pwsh Tools/DiagSessionProfiler/Analyze-DiagSession.ps1 -Diagsession D:\profiles\
 
 符号结果按 `模块_GUID+age` 缓存，未命中的模块也会写一条空缓存（负缓存），避免每次运行都去符号服务器上白找一遍。
 
+采样间隔来自 ETL 中的 `SampledProfile` 事件间隔，报告同时显示该实际间隔及每个样本近似对应的单核 CPU 时间。样本占比只表示样本数占目标进程样本总数；不要把 10 ms 的采样间隔误读为 1 ms，也不要将样本数直接当作墙钟运行时间。
+
 ## 输出可信度怎么读
 
 `report.md` 第 1 节会明确给出：
 
-- 采样间隔与「1 采样 ≈ 1 ms 单核 CPU」的换算
+- 实际采样间隔与「1 个样本 ≈ 该间隔的单核 CPU 时间」换算
 - 栈覆盖率（有栈采样 / 全部采样）
 - 解析到函数名的采样比例、符号来源分布（`pdb` / `functions` / `publics` / `msdl` / `unresolved`）
 - 每个模块的 PDB 身份与是否解析成功
 
 如果某模块显示「无（显示为 模块+偏移）」，说明缺少匹配的 PDB，报告里该模块的热点只能到偏移粒度——这不是分析错误，而是数据边界。
+
+Dbghelp 的名称命中也可能只是导出符号加大偏移，例如 NVIDIA 驱动中的 `NVAPI_*+0x...`；名称覆盖率不等于驱动内部函数或源码覆盖率。
+线程表的 TID 样本总数与包含统计里的 `threads` 含义不同：后者是该函数在采样栈中涉及的去重 TID 数。当前 Stack 关联依赖 xperf CSV
+中相邻事件顺序，未交叉核对 Stack 行自身的 PID/TID；少量异常跨线程栈应保留为分析边界，不能据此推断真实线程角色或并行执行关系。
 
 ## 常见问题
 

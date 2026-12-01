@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef __SPRITE_ANIMATION_TRACK_H__
 #define __SPRITE_ANIMATION_TRACK_H__
 
@@ -16,15 +17,15 @@ namespace Ailu
     class AILU_API SpriteAnimationTrack
     {
     public:
-        const Vector<SpriteKeyFrame> &Frames() const { return _frames; }
-        Vector<SpriteKeyFrame> &Frames() { return _frames; }
+        const HeapVector<SpriteKeyFrame, EMemoryTag::kResource> &Frames() const { return _frames; }
+        HeapVector<SpriteKeyFrame, EMemoryTag::kResource> &Frames() { return _frames; }
         bool Empty() const { return _frames.empty(); }
 
         void AddFrame(SpriteKeyFrame frame);
         Guid Sample(f32 time, f32 duration, bool looping) const;
 
     private:
-        Vector<SpriteKeyFrame> _frames;
+        HeapVector<SpriteKeyFrame, EMemoryTag::kResource> _frames;
     };
 }
 

@@ -292,7 +292,8 @@ public static class ReportBuilder
             machine.Add(model.Machine.OsProductName!);
         }
         builder.AppendLine($"- 机器：{string.Join("，", machine)}");
-        builder.AppendLine($"- 采样：ETW 采样剖析，间隔 {model.Machine.SampleIntervalMs:0.###} ms（1 个采样 ≈ 1 ms 单核 CPU 时间），系统级采样 {model.TotalSamples}，丢事件 {package.Stats?.LostEvents ?? 0}");
+        builder.AppendLine($"- 采样：ETW 采样剖析，间隔 {model.Machine.SampleIntervalMs:0.###} ms" +
+                           $"（1 个采样 ≈ {model.Machine.SampleIntervalMs:0.###} ms 单核 CPU 时间），系统级采样 {model.TotalSamples}，丢事件 {package.Stats?.LostEvents ?? 0}");
         builder.AppendLine($"- 目标进程：{model.TargetProcessName} (pid {model.TargetPid})，由诊断包的「用户代码模块」列表自动识别");
         if (!string.IsNullOrEmpty(model.Machine.BuildString))
         {
@@ -423,7 +424,8 @@ public static class ReportBuilder
 
         builder.AppendLine("## 11. 口径与注意事项");
         builder.AppendLine();
-        builder.AppendLine("- 采样单位：1 个采样 ≈ 1 ms 的单核 CPU 时间；占比 = 采样 / 目标进程采样总数。");
+        builder.AppendLine($"- 采样单位：1 个采样 ≈ {model.Machine.SampleIntervalMs:0.###} ms" +
+                           " 的单核 CPU 时间；占比 = 采样 / 目标进程采样总数。");
         builder.AppendLine("- 自耗（self）指该函数自身的采样；包含耗时（inclusive）指调用链上出现该函数的采样，会重复计入父函数，不能直接相加。");
         builder.AppendLine("- 未解析的采样点显示为 `模块+0x偏移`，它们仍计入占比，但无法归因到代码行。");
         builder.AppendLine("- 名称已做规范化：模板参数过长时折叠为 `…`，函数参数列表已去掉；同一函数的不同重载可能合并显示。");

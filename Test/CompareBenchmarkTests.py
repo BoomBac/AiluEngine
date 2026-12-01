@@ -57,6 +57,20 @@ class CompareTests(unittest.TestCase):
     def test_identical_is_no_clear_change(self):
         self.assertEqual("NO_CLEAR_CHANGE", Compare(self.baseline, self.base)["status"])
 
+    def test_renderer_runtime_evidence_paths_are_not_control_variables(self):
+        paths = self.Cohort("renderer", [10, 10.01, 10.02])
+        for path in paths:
+            self.Mutate([path], "run.json", lambda d: d["collection"].update(render_cpu_runtime=dict(
+                source=str(path / "render-cpu-runtime.json"), job_system_worker_count=6, background=True)))
+        baseline = self.root / "renderer-baseline.json"
+        Freeze(paths, baseline)
+        self.assertEqual("NO_CLEAR_CHANGE", Compare(baseline, paths)["status"])
+        self.assertEqual(str(paths[0] / "render-cpu-runtime.json"), Read(paths[0] / "run.json")["collection"]["render_cpu_runtime"]["source"])
+        self.Mutate(paths, "run.json", lambda d: d["collection"]["render_cpu_runtime"].update(job_system_worker_count=4))
+        self.assertEqual("INCOMPARABLE", Compare(baseline, paths)["status"])
+        self.Mutate(paths, "run.json", lambda d: d["collection"]["render_cpu_runtime"].update(job_system_worker_count=6, background=False))
+        self.assertEqual("INCOMPARABLE", Compare(baseline, paths)["status"])
+
     def test_stable_regression(self):
         paths = self.Cohort("slow", [12, 12.01, 12.02])
         self.assertEqual("REGRESSION", Compare(self.baseline, paths)["status"])
