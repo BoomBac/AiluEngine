@@ -104,8 +104,14 @@ M3 仅通过独立 fixture 显式录制 barrier/clear；M4 才接入生产首次
 
 ## Acceptance Criteria (Gate M3)
 
-- [ ] M1 range allocator 被实际 Heap Block 复用；Heap compatibility、alignment、dedicated 策略与真实 GPU oracle PASS。
-- [ ] 同 Heap 多资源真实使用、区间重用、RTDS 初始化、OOM/回滚、Native destruction/Fence gate、Trim 等 HEAP case PASS。
-- [ ] Native callback 不直接释放区间、不持有 native；生命周期和 lock order 已审计；无 global singleton、无生产每次 WaitIdle。
-- [ ] 普通生产资源仍走原 Committed Factory；无 RG、Renderer、Descriptor 系统修改。
-- [ ] 保存 allocator interface、统计、失败策略、代码 checkpoint 和实测结果；进入 M4。
+- [x] M1 range allocator 被实际 Heap Block 复用；Heap compatibility、alignment、dedicated 策略与真实 GPU oracle PASS。
+- [x] 同 Heap 多资源真实使用、区间重用、RTDS 初始化、OOM/回滚、Native destruction/Fence gate、Trim 等 HEAP case PASS。
+- [x] Native callback 不直接释放区间、不持有 native；生命周期和 lock order 已审计；无 global singleton、无生产每次 WaitIdle。
+- [x] 普通生产资源仍走原 Committed Factory；无 RG、Renderer、Descriptor 系统修改。
+- [x] 保存 allocator interface、统计、失败策略、代码 checkpoint 和实测结果；进入 M4。
+
+## Outcomes — 2026-12-01
+
+Gate M3 PASS. Current GTX1050 is real HeapTier1; fresh normal+GBV processes each passed3065 checks,39120 independently recomputed payload values,74 simultaneous live allocations across3 compatible heaps/classes, full Trim0 and complete teardown error0.
+Current Debug range oracle and Upload Page regression also pass. Independent native committed/placed RT control validates byte-centered strict clear oracle without widening tolerances.
+All failures, binary/source hashes and commands are indexed by current M3/acceptance.json and m3-validation-report.md. Production factories/queue remain Committed and unchanged; M4 NOT STARTED.

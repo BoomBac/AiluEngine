@@ -2,106 +2,93 @@
 
 ## Current Milestone
 
-**M2 — Legacy Upload Page Migration / PASS; checkpoint pending**. Save explicit checkpoint before M3.
+**M4 — RHI Integration & Lifetime / NOT STARTED**. M3 gate is PASS; next work is production lifetime/activation integration after reading m4-rhi-integration-lifetime.md.
 
-- Source baseline: local master `17ace692e590b3c982005f475f66cbe7621e4f8e`.
-- Worktree: `C:/Users/BoomBac/.codex/worktrees/gpu-memory-allocator/AiluEngine`; branch `codex/gpu-memory-allocator`.
-- Evidence: `F:/AiluEngine/TestArtifacts/GpuMemoryAllocator/20261130-01/`; relative evidence paths below start at its `M0/`.
-- Coordinator dirty code was excluded; all eight submodules use pinned revisions. Private `CMakePresets.json` / `CMakeUserPresets.json` MUST NOT be committed.
+- Branch/worktree: `codex/gpu-memory-allocator`, `F:/AiluEngine/Worktrees/gpu-memory-allocator`.
+- Source baseline master: `17ace692`; M2 checkpoint: `6bf0ceee`. M3 checkpoint is saved with this milestone; exact hash is indexed in current M3/acceptance.json after commit.
+- Current evidence: `F:/AiluEngine/TestArtifacts/GpuMemoryAllocator/20261201-resume/`; authoritative M3 index/report: `M3/acceptance.json`, m3-validation-report.md.
+- All remaining work stays Debug only (D017). Private CMakePresets.json MUST NOT be committed.
+- Original master dirty changes remain separate. Restored worktree pins all eight submodules and uses existing SDKs as input.
 
 ## Progress
 
-| Milestone | Status | Evidence / remaining |
+| Milestone | Status | Checkpoint/evidence |
 |---|---|---|
-| M0 | PASS | `cd0100800ec696b87422d97fa0ec6652a596616c`; m0-validation-report.md +external evidence |
+| M0 | PASS | `cd0100800ec696b87422d97fa0ec6652a596616c`; m0-validation-report.md; previous host |
 | M1 | PASS | `0ea24ffd4ff184350a1a0ffdec17998783f7f625`; m1-validation-report.md |
-| M2 | PASS | m2-validation-report.md; M2/acceptance.json:7 native processes, normal+GBV384-word independent oracle each, source/lifecycle/rollback checks |
-| M3 | NOT STARTED | — |
-| M4 | NOT STARTED | — |
-| M5 | NOT STARTED | — |
+| M2 | PASS | `6bf0ceee2d5c2dac47656ead34c4c05a1ce7bd28`; m2-validation-report.md; current-host Upload Page regression also PASS |
+| M3 | PASS | m3-validation-report.md + current M3/acceptance.json; native normal/GBV and independent oracles |
+| M4 | NOT STARTED | Production factories/queue remain unchanged/Committed |
+| M5 | NOT STARTED | No telemetry integration, stress A/B or final production gate yet |
 
 ## Decision Log
 
-| ID | 日期 | 决策 | 原因 |
-|---|---|---|---|
-| D001 | 2026-11-30 | 从 DX12 Page 提取 API-independent FreeRangeAllocator | 复用已有双索引算法，不重写 |
-| D002 | 2026-11-30 | 算法与 owner/fence 分离；复用原有队列生命周期 | 避免双重同步系统 |
-| D003 | 2026-11-30 | 第一版自研 Free List，不用 Buddy/TLSF/D3D12MA | 实现简单且可测试 |
-| D004 | 2026-11-30 | 新 allocator 由 D3DContext 持有，公开 RHI API 不变 | 保持 backend 边界 |
-| D005 | 2026-11-30 | 采用 Tier 1 兼容 Heap Class；普通 GPU-only Buffer/非 RTDS Texture 首批接入 | 减少硬件/初始化差异 |
-| D006 | 2026-11-30 | RTDS Native fixture 必做；生产 RTDS/MSAA/AS/Interop 保持 Committed | 避免扩大为渲染 Pass 初始化重构 |
-| D007 | 2026-11-30 | Native destruction event + 保守实际提交 Fence；简单模型 activation | 覆盖 raw COM 与资源区间重新使用 |
-| D008 | 2026-11-30 | DescriptorPage、RG Aliasing、Residency 均作为 follow-up | 限定范围 |
-| D009 | 2026-11-30 | 生产迁移须有 Committed 对照开关，默认策略在 M5 验证后启用 | 可回归、可定位、可恢复 |
-
-| D010 | 2026-11-30 | 从本地主干17ace692建独立worktree；仅复制用户指定计划，不继承dirty源码 | 隔离并行工作与冻结真实baseline |
-| D011 | 2026-11-30 | M0补齐测试collector所缺的CPU submit/create数据，不改生产分配逻辑 | 现有帧快照已有submit计数；受控创建probe提供明确scope真实样本 |
-| D012 | 2026-11-30 | 创建probe在采样与golden之后opt-in运行；复用shared notifier inbox模式 | 300 native同时存活并验证销毁；异常/late callback不访问栈或裸Context |
-
-| D013 | 2026-11-30 | Refreeze frame lane to supported hidden render.cpu.submission.1k.same,1000 visible primitives/native704x384 | Foreground app prevents valid visible Editor timing; unchanged existing hidden-mode numerical/image oracle |
-| D014 | 2026-11-30 | v2 post-scene create probe releases CPU refs; sole normal Application Finalize drains natives | Remove test-injected post-loop frame/Wait protocol; old v1 stack overflow remains unexplained, never counted PASS |
-| D015 | 2026-11-30 | Batch current-stage edits, minimum necessary correctness checks and one build per stage/configuration | User speed instruction; never skip hard Acceptance Criteria or repeat unaffected accepted baseline |
+| ID | Decision |
+|---|---|
+| D001–D004 | Reuse Page dual-index ranges in API-independent FreeRangeAllocator; separate ownership/fence; no Buddy/TLSF/D3D12MA; future allocator owner is D3DContext, public RHI API unchanged |
+| D005–D008 | Conservative Tier1-compatible classes; ordinary GPU-only Buffer/non-RTDS Texture first production scope; production RTDS/MSAA/AS/interop excluded; notifier+actual fence+simple-model activation; DescriptorPage/RG aliasing/residency are follow-ups |
+| D009 | Production integration must have committed control switch; default placed policy waits for M5 validation |
+| D010–D014 | Isolated source baseline excludes coordinator dirty changes; M0 probes opt-in after measurement; hidden numerical/image lane refrozen; normal Application Finalize owns cleanup; old v1 manual-drain crash is not accepted or a proven production fix |
+| D015 | Batch stage edits, minimal relevant checks, avoid unaffected rebuild/rerun |
+| D017 | Explicit user instruction: Debug only for remainder. Historical M0/M1 optimized results stay historical; M5 uses same-version/same-Debug committed/placed A/B with limits stated |
+| D018 | Restore branch from saved M2 checkpoint into current F: worktree; M2 pending-checkpoint text was stale |
+| D019 | Budget is advisory growth hint, never reservation-available bytes. Existing ranges first; pressure trims then one explicit committed native attempt; native HRESULT decides failure |
+| D020 | Stop/join creators before allocator destruction/ShutdownAfterQueueStopped; queue/native lifetime is owner's precondition. Callback owns Inbox only, no Heap/Context/native |
+| D021 | M3 byte-centered RT clear input replaces a half-LSB input; preserve exact expected bytes/global thresholds. Independent committed/placed native control and spec confirm original127 result is valid |
 
 ## Surprises & Discoveries
 
-- Four real CPU RED reproduce exact-fit zero node, release u16 truncation, fragmented page selection and >2MiB request handling. Last two are source-checked policy models, not GPU corruption.
-- CB root GPU VA has no slice-specific recording lease; M2 must protect early-record/late-submit slice identity. Wrapper/parent COM retention is insufficient.
-- Raw native retain/UAV/native callbacks can bypass state tracker registration. M4 activation must cover these seams, not only RequireState.
-- Device-removed UINT64_MAX is not completed Fence; new collector must reject it. Lock order/notifier restrictions are in lifetime-audit.md.
-- E2e isolated user-dir/layout and runtime log scan corrected test setup. Probe v2 distinguishes native allocation validity from creation-Fence readiness snapshot.
-- First inventory sidecar cohort01 had transient pipe unavailable in repeats1/2; not accepted. Bounded test-client connect retry for Win32 errors2/231 passed4 CPU mocks; fresh cohort02 complete for all3 processes, natural WM_CLOSE exit0/noERROR. No C++ rebuild required.
+- M0 reproduced exact-fit zero node, u16 release truncation, fragmented-page selection and >2MiB request policy defects. M1/M2 resolved their scoped paths; original source/policy evidence remains historical.
+- CB root VA needs slice-specific recording/submission leases; parent COM alone cannot prevent slice overwrite. M2 immutable shared token plus manager weak records now reuse command completion/cancellation.
+- Native allocation lifetime must follow exact native versions, including raw COM and replacements; state tracker registration alone cannot cover every first-use seam. M4 must cover raw retain/UAV/native callbacks and all production factory callers.
+- UINT64_MAX is device removal, not GPU completion. Execute-before-failed-Signal must fail-stop instead of recycling from stale fences.
+- Current host GTX1050 is **HeapTier1**, LUID0xD487, UMA=false; real Tier1 normal/GBV evidence is now available. Previous RTX5070 results are not current-host timing evidence.
+- RT clear0.5 is an ambiguous exact-byte oracle: committed and placed both return green127 here. Byte-centered input gives exact64/128/191/255; full failed and independent-control evidence is retained.
+- Two rejected native cohorts exposed fixture oracle/count/pointer defects, now corrected. Accepted native-normal-03 and native-gbv-01 have complete teardown evidence and matching binary pair; do not reuse failed cohorts.
 
 ## Validation
 
-| Layer | Actual evidence / status |
+| Layer | Actual result |
 |---|---|
-| Debug + optimized build | PASS; RhiValidation/Editor and default autoload plugins, private roots; Release /O2, profiler/Tracy/debug/PIX OFF |
-| Source coverage/lifetime | creation-coverage.md + lifetime-audit.md complete; no unknown production native creation sites found |
-| CPU RED | page-red-final/, four expected failures reproduced |
-| Native GPU baseline | native-accepted-evidence.json + native-acceptance-summary.json:13 normal +4 fresh GBV +1 CREATE-SCENES, numeric/Fence assertions, exit0, complete error/corruption0 through teardown |
-| Actual frame/probe | current-v2-baseline-measurements.json: Debug1 +Release3, each120 warmup/300 valid samples; real GPU timestamps/image/geometry oracle;300 creates/destruction callbacks and normal Finalize |
-| Collector CPU checks |44 existing E2e tests and12 probe v2 acceptance/rejection/percentile cases PASS; synthetic data never performance evidence |
-| Memory lane | ordinary3d-memory-inventory-v2-02 all3 PASS; memory-v2-independent-measurements.json independently validates complete row sums/backing dedup/DXGI/logs/natural exit |
-| M1 | PASS; M1/acceptance.json +both configurations logs; one build per configuration, Debug Engine link PASS |
-| M2 | PASS: seven final native processes, one executable/DLL pair, normal+GBV explicit GPU and shutdown oracles; all exit0/complete errors0 |
-| M3–M5 | NOT RUN |
-
-Frame lane: hidden `render.cpu.submission.1k.same`, fixed pose/1000 visible primitives, window1280x720/native704x384, seed17/serialized_main/VSyncOFF.
-Memory lane: original static Baseline3D9 meshes+1 directional light, same Release binary, ready+steady/settle120, separate scope.
-GPU queue elapsed includes queue/CPU gaps, not GPU busy. Inventory allocation-info/shared backing bytes are estimates, not residency; DXGI segment usage/budget is process observation.
-See baseline.md and m0-validation-report.md for exact tables/commands/paths.
+| Historical M0 | Source/lifetime matrices, CPU RED, native baseline, hidden frame/probe/inventory; see baseline.md/m0-validation-report.md. Raw20261130-01 artifacts absent on current host |
+| Historical M1/M2 | Stage PASS checkpoints above; original release evidence stays historical, no new Release work |
+| Current Debug build | Engine and final RhiValidation PASS, build-debug-retry4.log/result; initial test linkage error and all diagnostic/redundant build logs retained/excluded as documented |
+| Current range CPU | PASS:200000 random operations,21018621 checks,11 split/6 Free OOM sites |
+| M3 normal +GBV | Each PASS:3065 checks,39120 independently recomputed values,74 live rows/3 classes, full Trim0, complete polling through teardown/errors0/exit0 |
+| Current Upload Page | PASS:2669 checks,7 cases,384 exact GPU words,6144 logical slices, actual86<87<88 fence order and normal shutdown weak expiration |
+| Native RT control | PASS:4 independent committed/placed cases×16 pixels, correct centered bytes,0 messages/errors/corruption |
+| Analyzer CPU rejection | PASS:9 rejected corrupted/incomplete/overlap/GBV-mismatch cases; these are not extra GPU/performance runs |
+| Production placed/visual/performance | NOT RUN; M4/M5 remain. No production Factory/Queue/RG/Descriptor integration changed |
 
 ## Blockers
 
-No current blocker or required Architecture Constraint/Non-goal exception. M0 checkpoint is saved; no current M1 blocker.
-Old v1 probe manual-drain cohort stack overflow (0xC00000FD) had no captured fault stack and did not reproduce in18 diagnostic children. Entire old cohort INVALID; v2 all four normal processes PASS. Do not call it a proven production fix.
+No M3 blocker remains. No M4 implementation has started. Old M0 v1 stack-overflow cohort stays INVALID with unproven root cause; it is not a current-stage acceptance result.
+A control-step mistakenly invoked a redundant full build in the isolated task build directory; invocation interrupted, completion unknown, no build process remains. Its log is excluded; accepted cohorts use final controlled build with stable pre/post hashes.
 
 ## Next Step
 
-1. Final M2 diff and explicit checkpoint excluding private presets; no further M2 rebuild or native rerun required.
-2. Record M2 hash and switch Current Milestone to M3; only then read m3-gpu-heap-allocator.md and owning DX12 Context/Queue/Factory sources.
-3. All remaining work is Debug only per D017. M3 production factories remain Committed until independent Heap fixture gate passes. Do not start M4 early.
+1. Confirm M3 checkpoint and private-preset-only dirty state. Do not rebuild or rerun accepted M3 lanes without a relevant change/failure.
+2. Read README.md +this progress +only m4-rhi-integration-lifetime.md, then owning Context/Queue/Factory/native retention sources.
+3. M4 must first prove exact native lifetime and activation across every seam, including raw COM/UAV/native callbacks and submission failure; only then migrate eligible production Buffer/Texture paths.
+4. Keep committed control/default rule D009, RTDS/MSAA/AS/interop exclusions, Debug-only validation and F: artifacts. No M5 early work.
 
 ## Known Follow-ups
 
-Tier1 policy will be fixture-tested on Tier2 hardware; no physical Tier1 device. Production RTDS/MSAA/AS/interop remain excluded by scope. Perpass GPU busy and actual residency not measured. Full deterministic churn definition frozen for same-version committed/placed A/B in M5, not yet implemented. Old experimental probe crash diagnosis retained in release-crash-diagnostic/.
+- Production RTDS/MSAA/AS/interop, descriptor allocator reuse, RG transient aliasing/defrag/residency/Vulkan remain excluded.
+- M4 production ownership/activation and M5 diagnostics/fragmentation/budget/stress/A-B are unimplemented. No current performance or actual residency claim.
+- M5 must collect fresh same-host/same-version Debug committed/placed data; old RTX5070 timing cannot be compared as a GTX1050 optimization result.
+- Injected fail-stop is verified; physical device removal and recovery after timeout are not claimed. Failed cleanup cohorts never count as PASS.
 
 ## Outcomes
 
-M0 PASS: production allocation strategy unchanged; complete source/native/slice audit, four CPU RED,18 native processes, Debug reference, three optimized scene/probe processes and three complete inventory/natural-exit processes. Reports preserve all failed/diagnostic evidence and precise measurement limits. M0 checkpoint `cd0100800ec696b87422d97fa0ec6652a596616c`, M1 checkpoint `0ea24ffd4ff184350a1a0ffdec17998783f7f625` saved; M2 now in progress.
+M0–M2 are saved PASS checkpoints. M2 native slice safety is additionally verified on current hardware.
+M3 delivers standalone DEFAULT physical Heap allocation, shared pure ranges, explicit policy/reasons, immutable IDs, notifier/fence retirement, retry/fail-stop handling and bounded/full trim.
+Real physical HeapTier1 normal/GBV fixtures and independent numeric/range analyzers pass. Production resources continue using the original committed factories.
+Exact ownership/failure/lock rules and every accepted/rejected artifact are in m3-validation-report.md and current M3/acceptance.json.
 
 ## Resume Protocol
 
-Read README.md +this file +only current milestone. Check git status, current task processes and latest evidence before launch. Never reuse original checkout/shared build binaries. Keep private presets out of commits. Stage hard gates remain sequential; independent source/test work may be parallel within current stage. All test artifacts stay on F:.
-
-Full pre-consolidation M0 working chronology is retained at `M0/progress-before-m0-consolidation.md`; authoritative current state is above.
-
-M1 outcome: new pure integer dual-index allocator only; no old production Page changes. Independent metadata-failure and randomized oracles pass in both configurations. Service403 interrupted the test subagent; parent completed the test and another agent independently reviewed it. Checkpoint `0ea24ffd4ff184350a1a0ffdec17998783f7f625` saved.
-
-M2 decision: shared token is immutable and holds its native upload page; manager weak records defer pure-range Free until owner+all recording/submission leases expire. No destructor callback, new singleton or frame guess. Existing command completion is reused; empty oversized pages and excess default pages are released outside the pool mutex.
-
-D017 (2026-11-30, explicit user instruction): remainder of the entire plan uses Debug only. This overrides original Release build/performance requirements in later milestone files; preserve actual M0/M1 Release results historically. No further Release configure/build/run. M5 must compare same-version/same-Debug committed vs placed and report that scope; no optimized-throughput claim. Pending M2 Release lane was prequeued before this instruction and is being cancelled without interrupting Debug. Numerical/GBV/lifetime/stress gates stay mandatory.
-
-M2 first Debug RhiValidation+Editor build PASS. User-cancelled prequeued Release is CANCELLED, not a failed acceptance. Source review found constructor-unwind local native Release could occur under pool mutex; poolagent splitting metadata construction from member-owned native initialization so complete outerPage survives lock on every failure. One targeted Debug rebuild is required after this real fix, then native cohort. No M3 work.
-
-M2 outcome (2026-12-01): PAGE01–07 PASS normal+GBV,2669 native checks per process,2048 guarded+4096 concurrent logical slices (not native-resource counts), one native page peak for guard workload, full2MiB release count,384 independent exact GPU words/process, completed86<submitted87<88, actual safe reuse, unsignaled pin until normal teardown/weak expiration. Related BUFFER-POOL39, DYNAMIC49/two gates, READBACK98, CMD-WORKER packet lifetime/failure oracles and STATE-SUBMIT-FAILURE64 words PASS. Source and current architecture updated; M2/acceptance.json and native-final/ preserve evidence. Original runner missing parent launched no native process and is excluded. Debug retry1 passed after required failure-cleanup fix; queued Release cancelled per user. No M3 implementation yet.
+Read README.md +this file and only the current/next named milestone. Inspect git status, checkpoint, actual host and task processes before new work.
+Use this F: worktree, its isolated Debug outputs and fresh F: artifact directories; keep private presets out of commits. Original master dirty code is outside this task.
+Do not reread all older milestone files or repeat accepted unaffected checks. Preserve measured/expected/unsupported distinctions and progress hard gates sequentially.
+Pre-consolidation chronology is preserved in current M3/progress-before-m3-consolidation.md; original M0 chronology was recorded at historical M0/progress-before-m0-consolidation.md.

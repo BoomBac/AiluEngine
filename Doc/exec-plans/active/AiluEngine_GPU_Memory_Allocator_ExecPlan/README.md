@@ -1,6 +1,6 @@
 # AiluEngine — Free Range & GPU Physical Memory Allocator
 
-> ExecPlan v1.0 · 2026-11-30 · M0 PASS；current stage见progress.md
+> ExecPlan v1.0 · 2026-11-30 · M0–M3 PASS；current stage见progress.md
 > 交付方式：Codex 主代理依次实施 M0–M5；每个 Milestone 独立验收，禁止跳阶段。
 > 本计划是设计与实施契约，不是已有实现或验收报告。
 

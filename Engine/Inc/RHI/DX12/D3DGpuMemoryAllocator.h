@@ -1,0 +1,117 @@
+#pragma once
+
+#include "Framework/Core/CoreMinimal.h"
+#include "Framework/Common/MemoryTelemetryTypes.h"
+#include <array>
+#include <atomic>
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <memory>
+#include <wrl/client.h>
+
+namespace Ailu::RHI::DX12
+{
+    using Microsoft::WRL::ComPtr;
+
+    enum class EGpuHeapClass : u8 { kBuffer, kTexture, kRTDS };
+    enum class EGpuAllocationKind : u8 { kPlaced, kCommitted };
+    enum class EGpuFallbackReason : u8 { kNone, kLarge, kBudget, kUnsupported, kDisabled };
+
+    struct D3DGpuResourceRequest
+    {
+        D3D12_RESOURCE_DESC _desc{};
+        EGpuHeapClass _heap_class = EGpuHeapClass::kBuffer;
+        D3D12_RESOURCE_STATES _initial_state = D3D12_RESOURCE_STATE_COMMON;
+        const D3D12_CLEAR_VALUE *_optimized_clear = nullptr;
+    };
+
+    struct GpuAllocationInfo
+    {
+        u64 _allocation_id = 0u;
+        u64 _heap_id = 0u;
+        u64 _offset = 0u;
+        u64 _size = 0u;
+        u64 _alignment = 0u;
+        EGpuAllocationKind _kind = EGpuAllocationKind::kCommitted;
+        EGpuFallbackReason _fallback_reason = EGpuFallbackReason::kNone;
+    };
+
+    struct D3DGpuResourceResult
+    {
+        const char *_error = nullptr;
+        HRESULT _native_result = S_OK;
+        ComPtr<ID3D12Resource> _resource;
+        GpuAllocationInfo _allocation;
+        explicit operator bool() const { return _error == nullptr && SUCCEEDED(_native_result) && _resource != nullptr; }
+    };
+
+    struct D3DGpuMemoryAllocatorConfig
+    {
+        u64 _heap_size = 64ull * 1024ull * 1024ull;
+        u64 _large_resource_threshold = 32ull * 1024ull * 1024ull;
+        u32 _cached_empty_blocks_per_class = 1u;
+        bool _enabled = true;
+    };
+
+    struct D3DGpuMemoryClassStats
+    {
+        u64 _heap_count = 0u;
+        u64 _empty_heap_count = 0u;
+        u64 _reserved_bytes = 0u;
+        u64 _free_bytes = 0u;
+        u64 _live_allocation_count = 0u;
+        u64 _live_bytes = 0u;
+        u64 _retiring_allocation_count = 0u;
+        u64 _retiring_bytes = 0u;
+        u64 _dedicated_allocation_count = 0u;
+        u64 _dedicated_bytes = 0u;
+    };
+
+    struct D3DGpuMemoryAllocatorStats
+    {
+        std::array<D3DGpuMemoryClassStats, 3> _classes{};
+        u64 _pending_event_count = 0u;
+        bool _budget_available = false;
+        u64 _local_budget_bytes = 0u;
+        u64 _local_current_usage_bytes = 0u;
+        u64 _local_available_bytes = 0u;
+        bool _submission_failed = false;
+    };
+
+#if defined(_DEBUG)
+    enum class EGpuAllocatorFailurePoint : u8 { kNone, kCreateHeap, kCreatePlacedResource, kRegisterNotifier, kMetadata, kCollectFree };
+#endif
+
+    // Device-scoped physical heap allocator. The owner stops creation callers before shutdown and keeps it alive until resource retirement is collected.
+    // After failure, ShutdownAfterQueueStopped requires a quiescent/removed queue and released native refs; it releases backing on the owner thread.
+    class AILU_API D3DGpuMemoryAllocator final
+    {
+    public:
+        D3DGpuMemoryAllocator(ID3D12Device *device, D3DGpuMemoryAllocatorConfig config = {});
+        D3DGpuMemoryAllocator(const D3DGpuMemoryAllocator &) = delete;
+        D3DGpuMemoryAllocator &operator=(const D3DGpuMemoryAllocator &) = delete;
+        D3DGpuMemoryAllocator(D3DGpuMemoryAllocator &&) = delete;
+        D3DGpuMemoryAllocator &operator=(D3DGpuMemoryAllocator &&) = delete;
+        ~D3DGpuMemoryAllocator();
+
+        // DXGI budget is a growth hint only; native CreateCommittedResource reports actual allocation/OOM validity.
+        D3DGpuResourceResult CreateResource(const D3DGpuResourceRequest &request, const DxgiVideoMemoryStats *budget = nullptr);
+        void Collect(u64 completed_fence, u64 submitted_fence);
+        void MarkSubmissionFailed() noexcept;
+        void ShutdownAfterQueueStopped();
+        u32 Trim(bool trim_all = false);
+        D3DGpuMemoryAllocatorStats GetStats(const DxgiVideoMemoryStats *budget = nullptr) const;
+#if defined(_DEBUG)
+        void SetFailureInjection(EGpuAllocatorFailurePoint point) noexcept;
+#endif
+
+    private:
+        struct State;
+        ID3D12Device *_device = nullptr;
+        D3DGpuMemoryAllocatorConfig _config;
+        std::shared_ptr<State> _state;
+#if defined(_DEBUG)
+        std::atomic<EGpuAllocatorFailurePoint> _failure_point{EGpuAllocatorFailurePoint::kNone};
+#endif
+    };
+}

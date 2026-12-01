@@ -34,6 +34,7 @@
 #include "RhiBufferReadbackValidation.h"
 #include "RhiBufferPoolValidation.h"
 #include "RhiUploadPageValidation.h"
+#include "RhiGpuHeapValidation.h"
 #include "RhiBufferDynamicValidation.h"
 #include "RhiViewIntegrationValidation.h"
 #include "RhiViewMipmapValidation.h"
@@ -135,6 +136,7 @@ namespace
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
                         options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
+                        options._case == L"GPU-HEAP-NATIVE" ||
                         options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP" || options._case == L"BIND-INTEGRATION" ||
                         options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY" || options._case == L"DEVICE-INTEGRATION" ||
                         options._case == L"SKY-CUBEMAP" || options._case == L"COLOR-ONLY" || options._case == L"PIX-MULTIWINDOW" ||
@@ -415,6 +417,7 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);
         else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
         else if (options._case == L"UPLOAD-PAGE") page_shutdown_lease = Tests::RunUploadPageValidation(options._seed, options._output);
+        else if (options._case == L"GPU-HEAP-NATIVE") Tests::RunGpuHeapValidation(options._seed, options._output);
         else if (options._case == L"BUFFER-POOL") Tests::RunBufferPoolValidation(options._output);
         else if (options._case == L"BUFFER-DYNAMIC") Tests::RunBufferDynamicValidation(options._output);
         else if (options._case == L"VIEW-INTEGRATION") Tests::RunViewIntegrationValidation(options._output);
