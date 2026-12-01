@@ -114,3 +114,19 @@ There is no current physical Heap allocation/activation/retirement implementatio
 Native allocation lifetime cannot be proven solely from wrapper destruction or ResourceStateId; M4 requires the separate lifetime-audit proof,
 native destruction event + successful submission fence collection, and activation for every first placed-resource GPU use.
 This document does not mark any runtime, performance or GPU acceptance criterion PASS.
+
+## M5 current implementation coverage (supersedes baseline status above)
+
+| Path | Physical policy | Ledger / remaining scope |
+|---|---|---|
+| Ordinary GPU-only RHI/legacy Buffer, V/I, counters | Placed when enabled/eligible, explicit committed control | Each exact native version recorded; wrapper association can be unknown |
+| Ordinary single-sample Device/legacy2D/cube/3D and ordinary RG pool Texture | Same dispatcher / placed eligibility | Per-range metadata plus unique shared heap capacity; no pool lease change |
+| RTDS / MSAA / AS-flagged resources | Production committed with explicit reasons | Managed native requirements, held/retirement records; actual DXR unsupported on current adapter |
+| Dispatcher CPU upload/readback | Committed with explicit reason | Managed record; direct staging and legacy upload pages remain independent domains |
+| Swapchain / direct staging / readback pool / external SDK | Existing native/external path | Inventory-observed domain; never guessed into managed physical ledger |
+| RTDS native standalone fixture | Compatible placed class with legal initialization | M3 accepted; M5 native normal/GBV independently reconfirmed |
+| DescriptorPage / RG alias planner / defrag / residency / Vulkan | Excluded | No implementation or acceptance claim |
+
+M5 final production default is placed-enabled for eligible resources; explicit committed-only remains available. Default normal/GBV production plus hidden Editor
+scene/inventory pass in epoch05. The full supported regression, numerical/shape oracles and physical accounting evidence are indexed in validation-report.md
+and M5/acceptance.json. Supported DXR/vendor execution and visible-window acceptance remain unclaimed.

@@ -260,10 +260,11 @@ namespace Ailu::Render
             {
                 bool is_dedicated = true;
                 g_pGfxContext->QueryNativeResourceBackingInfo(native._res, entry._native_allocation_bytes,
-                                                              entry._shared_backing_id, is_dedicated);
+                                                              entry._shared_backing_id, is_dedicated, &entry._allocation);
                 if (!entry._native_allocation_bytes.has_value())
                     entry._native_allocation_unavailable_reason = "Backend allocation size unavailable";
-                entry._ownership = is_dedicated ? EGpuBackingOwnership::kDedicated : EGpuBackingOwnership::kShared;
+                entry._ownership = entry._allocation._placed ? EGpuBackingOwnership::kPlaced :
+                    (is_dedicated ? EGpuBackingOwnership::kDedicated : EGpuBackingOwnership::kShared);
             }
             else
             {
@@ -405,6 +406,16 @@ namespace Ailu::Render
             pending_add_count = static_cast<u64>(_pending_adds.size());
         }
 
+        // Logical inventory cannot discover all native versions/counters. Managed bytes come from the complete ledger once.
+        if (g_pGfxContext)
+        {
+            const auto ledger = g_pGfxContext->QueryGpuMemorySnapshot(false);
+            for (const auto &c : ledger._classes)
+            {
+                out_summary._unique_native_backing_bytes += c._reserved_bytes + c._dedicated_bytes;
+                out_summary._placed_allocation_bytes += c._live_bytes + c._retiring_bytes;
+            }
+        }
         std::unordered_set<u64> seen_backing_ids;
         seen_backing_ids.reserve(_slots.size() + _retired_resources.size());
 
@@ -418,7 +429,7 @@ namespace Ailu::Render
             PopulateInventoryEntry(res, handle_idx, handle_gen, state, retire_fence, entry);
             out_summary._total_logical_bytes += entry._logical_bytes;
             const u64 dedup_id = entry._shared_backing_id != 0u ? entry._shared_backing_id : entry._native_resource_id;
-            if (entry._native_allocation_bytes.has_value())
+            if (!entry._allocation._managed && entry._native_allocation_bytes.has_value())
             {
                 if (dedup_id == 0u || seen_backing_ids.insert(dedup_id).second)
                     out_summary._unique_native_backing_bytes += *entry._native_allocation_bytes;

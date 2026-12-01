@@ -167,6 +167,83 @@ namespace Ailu
                     {"notes", AutomationValue(p._notes)}};
             }
 
+            AutomationObject BuildNativeAllocationObject(const GpuNativeAllocationInfo &a)
+            {
+                if (a._allocation_id == 0u)
+                    return AutomationObject{{"available", AutomationValue(false)}, {"managed", AutomationValue(false)},
+                        {"kind", AutomationValue("unknown")}, {"allocation_id", AutomationValue(nullptr)},
+                        {"reason", AutomationValue("Native is outside the physical allocator ledger or not materialized")}};
+                return AutomationObject{
+                    {"available", AutomationValue(true)},
+                    {"owner_tag", AutomationValue("unknown")},
+                    {"allocation_id", AutomationValue(a._allocation_id)}, {"heap_id", AutomationValue(a._heap_id)},
+                    {"heap_offset", AutomationValue(a._heap_offset)}, {"allocation_size", AutomationValue(a._allocation_size)},
+                    {"heap_capacity", AutomationValue(a._heap_capacity)}, {"alignment", AutomationValue(a._alignment)},
+                    {"kind", AutomationValue(a._placed ? "placed" : "committed")}, {"managed", AutomationValue(a._managed)},
+                    {"activated", AutomationValue(a._activated)}, {"retiring", AutomationValue(a._retiring)},
+                    {"retire_fence", a._retire_fence ? AutomationValue(*a._retire_fence) : AutomationValue(nullptr)},
+                    {"heap_class", AutomationValue(a._heap_class)}, {"fallback_reason", AutomationValue(a._fallback_reason)}};
+            }
+
+            AutomationObject BuildGpuMemoryObject(const GpuMemorySnapshot &snapshot)
+            {
+                AutomationArray classes, heaps, allocations, fallbacks;
+                static constexpr const char *kClassNames[] = {"buffer", "texture", "rtds"};
+                for (size_t i = 0; i < snapshot._classes.size(); ++i)
+                {
+                    const auto &c = snapshot._classes[i];
+                    classes.emplace_back(AutomationValue(AutomationObject{
+                        {"heap_class", AutomationValue(kClassNames[i])}, {"heap_count", AutomationValue(c._heap_count)},
+                        {"empty_heap_count", AutomationValue(c._empty_heap_count)}, {"reserved_bytes", AutomationValue(c._reserved_bytes)},
+                        {"live_bytes", AutomationValue(c._live_bytes)}, {"retiring_bytes", AutomationValue(c._retiring_bytes)},
+                        {"free_bytes", AutomationValue(c._free_bytes)}, {"live_allocation_count", AutomationValue(c._live_allocation_count)},
+                        {"retiring_allocation_count", AutomationValue(c._retiring_allocation_count)},
+                        {"committed_count", AutomationValue(c._dedicated_allocation_count)}, {"committed_bytes", AutomationValue(c._dedicated_bytes)},
+                        {"largest_free_range", AutomationValue(c._largest_free_range)}, {"free_range_count", AutomationValue(c._free_range_count)},
+                        {"creating_bytes", AutomationValue(c._creating_bytes)}, {"creating_count", AutomationValue(c._creating_allocation_count)}}));
+                }
+                for (const auto &h : snapshot._heaps)
+                {
+                    AutomationArray ranges;
+                    for (const auto &r : h._free_ranges)
+                        ranges.emplace_back(AutomationValue(AutomationObject{{"offset", AutomationValue(r._offset)}, {"size", AutomationValue(r._size)}}));
+                    heaps.emplace_back(AutomationValue(AutomationObject{
+                        {"heap_id", AutomationValue(h._heap_id)}, {"heap_class", AutomationValue(h._heap_class)},
+                        {"capacity", AutomationValue(h._capacity)}, {"live_bytes", AutomationValue(h._live_bytes)},
+                        {"retiring_bytes", AutomationValue(h._retiring_bytes)}, {"free_bytes", AutomationValue(h._free_bytes)},
+                        {"creating_bytes", AutomationValue(h._creating_bytes)}, {"largest_free_range", AutomationValue(h._largest_free_range)},
+                        {"free_range_count", AutomationValue(h._free_range_count)},
+                        {"fragmentation", h._fragmentation ? AutomationValue(*h._fragmentation) : AutomationValue(nullptr)},
+                        {"free_ranges", AutomationValue(std::move(ranges))}}));
+                }
+                for (const auto &a : snapshot._allocations) allocations.emplace_back(AutomationValue(BuildNativeAllocationObject(a)));
+                for (const auto &f : snapshot._fallbacks)
+                {
+                    u64 current_count = 0u, current_bytes = 0u;
+                    if (snapshot._details_included)
+                        for (const auto &a : snapshot._allocations)
+                            if (!a._placed && a._fallback_reason == f._reason) { ++current_count; current_bytes += a._allocation_size; }
+                    fallbacks.emplace_back(AutomationValue(AutomationObject{{"reason", AutomationValue(f._reason)},
+                        {"scope", AutomationValue("cumulative_successful_managed_requests")},
+                        {"count", AutomationValue(f._count)}, {"bytes", AutomationValue(f._bytes)},
+                        {"current_managed_count", snapshot._details_included ? AutomationValue(current_count) : AutomationValue(nullptr)},
+                        {"current_managed_bytes", snapshot._details_included ? AutomationValue(current_bytes) : AutomationValue(nullptr)},
+                        {"current_reason", snapshot._details_included ? AutomationValue(nullptr) : AutomationValue("Request memory.snapshot for current per-reason records")}}));
+                }
+                return AutomationObject{
+                    {"available", AutomationValue(snapshot._available)}, {"details_included", AutomationValue(snapshot._details_included)},
+                    {"coverage_note", AutomationValue(snapshot._coverage_note)}, {"submission_failed", AutomationValue(snapshot._submission_failed)},
+                    {"classes", AutomationValue(std::move(classes))}, {"heaps", AutomationValue(std::move(heaps))},
+                    {"allocations", AutomationValue(std::move(allocations))}, {"fallbacks", AutomationValue(std::move(fallbacks))},
+                    {"pending_event_count", AutomationValue(snapshot._pending_event_count)},
+                    {"activation_barrier_count", AutomationValue(snapshot._activation_barrier_count)},
+                    {"create_attempt_count", AutomationValue(snapshot._create_attempt_count)},
+                    {"create_success_count", AutomationValue(snapshot._create_success_count)},
+                    {"create_failure_count", AutomationValue(snapshot._create_failure_count)},
+                    {"retirement_count", AutomationValue(snapshot._retirement_count)}, {"trimmed_heap_count", AutomationValue(snapshot._trimmed_heap_count)},
+                    {"peak_reserved_bytes", AutomationValue(snapshot._peak_reserved_bytes)}, {"peak_allocated_bytes", AutomationValue(snapshot._peak_allocated_bytes)}};
+            }
+
             AutomationObject BuildGpuResourceObject(const GpuResourceInventoryEntry &e)
             {
                 return AutomationObject{
@@ -181,6 +258,7 @@ namespace Ailu
                     {"state", AutomationValue(GpuResourceLifecycleStateToCString(e._state))},
                     {"ownership", AutomationValue(GpuBackingOwnershipToCString(e._ownership))},
                     {"logical_bytes", AutomationValue(e._logical_bytes)},
+                    {"allocation", AutomationValue(BuildNativeAllocationObject(e._allocation))},
                     {"native_allocation_bytes", e._native_allocation_bytes.has_value() ? AutomationValue(*e._native_allocation_bytes) : AutomationValue(nullptr)},
                     {"native_allocation_reason", e._native_allocation_bytes.has_value() ? AutomationValue(nullptr) : AutomationValue(e._native_allocation_unavailable_reason)},
                     {"used_bytes", AutomationValue(e._used_bytes)},
@@ -310,6 +388,7 @@ namespace Ailu
                         {"peak_working_set_bytes", OptU64ToAutomation(stats._process._peak_working_set_bytes, stats._process._unavailable_reason)}})},
                     {"allocator", AutomationValue(std::move(allocator_obj))},
                     {"dxgi", AutomationValue(std::move(dxgi))},
+                    {"gpu_memory", AutomationValue(BuildGpuMemoryObject(stats._gpu_memory))},
                     {"pools", AutomationValue(std::move(pools))},
                     {"cpu_assets", AutomationValue(std::move(cpu_assets))},
                     {"gpu_summary", AutomationValue(AutomationObject{
@@ -1086,6 +1165,8 @@ namespace Ailu
                             {"returned_count", AutomationValue(static_cast<u64>(gpu_entries.size()))},
                             {"total_logical_bytes", AutomationValue(gs._total_logical_bytes)},
                             {"unique_native_backing_bytes", AutomationValue(gs._unique_native_backing_bytes)},
+                            {"placed_allocation_bytes", AutomationValue(gs._placed_allocation_bytes)},
+                            {"backing_scope", AutomationValue("complete managed ledger plus inventory-observed unmanaged backings; not residency")},
                             {"truncated", AutomationValue(has_more || gs._truncated)}};
 
                         AutomationObject pagination{
@@ -1106,6 +1187,7 @@ namespace Ailu
                             {"time_sec", AutomationValue(record._inventory._stats._time_sec)},
                             {"build_config", AutomationValue(record._inventory._stats._build_config)},
                             {"domain", AutomationValue(domain)},
+                            {"gpu_memory", AutomationValue(BuildGpuMemoryObject(record._inventory._stats._gpu_memory))},
                             {"summary", AutomationValue(summary)},
                             {"pagination", AutomationValue(pagination)},
                             {"gpu_resources", AutomationValue(std::move(gpu_entries))}};

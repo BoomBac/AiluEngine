@@ -1,0 +1,97 @@
+# GPU physical memory allocation
+
+## Modules and scope
+
+`D3DContext` owns one `D3DGpuMemoryAllocator` after native device/queue initialization and before ordinary assets. Creation factories borrow it;
+public Buffer/Texture descriptions, Registry handles, descriptor/state identities and RenderGraph pool leases remain independent.
+`AILU_GPU_MEMORY_MODE` is read once per initialization. `committed-only` is the diagnostic control; `placed-enabled` permits eligible resources.
+Unset or empty mode defaults to placed-enabled; committed-only remains the reproducible control. No residency manager, defragmentation or RenderGraph alias planner exists.
+
+```mermaid
+flowchart TD
+    R[RHI Device and legacy wrappers] --> F[Validated DX12 Buffer / Texture factory]
+    F --> P{Ordinary GPU-only buffer or single-sample non-RTDS texture?}
+    P -->|eligible and enabled| A[DEFAULT allocator]
+    P -->|excluded or control| C[Committed native + managed identity/notifier]
+    A --> H[Compatible heap + aligned range]
+    A -->|large or budget growth pressure| C
+    H --> N[Placed native + identity/notifier]
+    N --> S[First actual submission: alias activation before initial transitions]
+    S --> O[Recording / descriptor / raw COM owners]
+    C --> O
+    O --> D[Exact native destruction notification]
+    D --> Q[Collector stamps actual submitted fence]
+    Q -->|completed fence reached| V[Return range / remove committed record]
+```
+
+The DEFAULT classes are Buffer, non-RTDS Texture and RTDS, each using Tier1-compatible heap flags. Default block size is64MiB, large threshold32MiB;
+resources at/above the large threshold or above half a block, MSAA and disabled standalone allocations use committed resources. Production RTDS/MSAA/AS/CPU upload/readback stay committed.
+Swapchain and direct committed staging/vendor resources retain their existing paths and are outside the managed ledger. Unsupported vendor/DXR execution
+must not be inferred from ordinary-resource tests. Factories preserve validation, formats, views, initial states and upload footprints.
+
+## Core ranges
+
+`FreeRangeAllocator` manages `[0, capacity)` with offset/size indexes, aligned best fit, splitting and adjacent coalescing. It has no device, lock, fence or owner.
+Allocate/Free validate arithmetic and preserve state on failure. Capacity equals live ranges plus free ranges; ranges never overlap and free nodes have positive size.
+Callers serialize access. `CaptureFreeRanges` copies the free layout only when requested. Upload Pages and physical heaps reuse this arithmetic.
+
+Legacy ConstantBuffer slices cannot use native destruction as their slice retirement signal: many logical slices share a long-lived UPLOAD parent.
+Their immutable recording/submission leases protect each slice until cancellation or actual command completion. A placed resource instead has its own native
+identity/range and follows exact COM destruction plus conservative submission-fence collection. Frame numbers are neither protocol's completion signal.
+
+## Native ownership, activation and failure
+
+Every managed native receives an immutable private tag with process-monotonic allocation/heap IDs, owner cookie, range size/offset, heap capacity, kind and reason.
+Managed records never AddRef the native. The destruction callback owns only a preallocated event and shared inbox; it does not allocate, invoke GPU APIs,
+release a heap, access Context/native pointers or wait. Raw COM, old versions, counters and descriptor/command ownership can outlive logical wrappers.
+
+Submission gathers only touched exact natives when an atomic pending-activation count is nonzero. Each inactive placed resource receives a null-to-native alias
+barrier in its first actual list's prelude, before state transitions. Activation/state bits commit only after successful Signal. Draw/Dispatch does not query the allocator.
+Pre-execute failure/cancellation permits retry; post-execute failed Signal and UINT64_MAX freeze reuse. No per-resource WaitIdle is added.
+
+Lock order is Context submit mutex -> allocator state. Callback takes inbox only. Snapshot/Collect/shutdown take inbox -> state; native heap release is outside
+those locks. Creators/recorders must stop and the queue must drain before shutdown. Shutdown rejects surviving managed natives. Normal Application/Context
+finalization owns the drain and release order, keeping device alive until allocator destruction. Physical device-loss recovery is outside scope.
+
+A native create, metadata or notifier failure is an explicit error with rollback; it does not silently retry committed. Budget is an advisory growth hint:
+reuse a fitting compatible range first, then trim empty heaps and make one explicit budget-reason committed attempt when a new block would exceed the signal.
+The native HRESULT decides actual success/OOM. Active, creating and retiring blocks cannot be trimmed. One empty block per class is cached by default;
+explicit full Trim releases all empty blocks. AvailableForReservation is reported separately and is never treated as spendable budget.
+
+## Diagnostics and accounting
+
+`memory.stats` exposes aggregate `gpu_memory`, DXGI and the existing physical heap pool rows. The existing Allocator Debug overview consumes these rows.
+`memory.snapshot` and inventory export request detailed heap/free-range/allocation tables; ordinary per-frame rendering does not build them.
+Logical inventory may miss counters, vertex streams and retained native versions. The allocator ledger records every managed native independently; unknown owner
+association stays unknown. Direct/unmanaged legacy resources remain in inventory domains and are not guessed into the ledger.
+
+One inbox/state lock pair captures all physical byte/range fields consistently:
+
+```text
+placed reserved = held/live + retiring + reusable free
+placed allocated = held/live + retiring
+heap count = nonempty heaps + cached empty heaps
+```
+
+Held/live includes creating reservations before native publication, with creating bytes/count exposed separately. A raw-held native remains live.
+A destruction event makes its range retiring immediately; a conservative safe fence is null until Collect actually observes one. A completed fence alone
+cannot release a live native. Committed managed bytes include held/retiring committed requirements until collection; these are not physical residency.
+Each heap reports its own largest free range and `1 - largest/free`; free0 gives null fragmentation. Class largest is a maximum across blocks, never their sum.
+Detailed layouts include reusable free intervals and exact native ranges. During concurrent creation a separately identified creating total can exist before
+its native record is published; aggregate conservation remains exact.
+
+Per-resource `native_allocation_bytes` means native range/requirements size. `heap_capacity` is association metadata and must not be summed per resource.
+Inventory `unique_native_backing_bytes` uses complete managed heap capacities and managed committed bytes once, then adds only inventory-observed unmanaged
+backings with identity deduplication. `placed_allocation_bytes` separately reports managed live+retiring ranges. Inventory and ledger samples are individually
+consistent but may occur at different instants; DXGI also has its own observation time and is never added to either total.
+
+Fallback count/bytes are bounded cumulative success counters by reason, not current allocations. Activation/retirement/trim counts and placed reserved/allocated
+peaks are allocator-local. Create-attempt/success/failure counters cover allocator CreateResource and caller-created committed registration requests, including metadata/notifier
+failures. They do not count direct native API calls/failures before registration. Native API failure rates outside that interface are unavailable, rather
+than implied0. In-flight request counters may be observed mid-call. Successful managed requests match native retirement after complete owner drain.
+
+## Validation and maintenance
+
+Completed gates, commands, actual hardware, capability exclusions and fresh evidence are recorded in the archived GPU Memory Allocator ExecPlan, especially
+its [validation report](../exec-plans/completed/AiluEngine_GPU_Memory_Allocator_ExecPlan/validation-report.md) and progress.md. Numerical acceptance, complete Debug/GBV teardown, CPU range oracles, hidden scene output,
+Debug A/B timing and interactive visual acceptance are distinct. Debug timing does not establish optimized production performance or exact physical residency.

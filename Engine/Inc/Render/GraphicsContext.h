@@ -103,11 +103,13 @@ namespace Ailu
                 stats._unavailable_reason = "Backend does not expose DXGI adapter telemetry";
                 return stats;
             }
+            virtual GpuMemorySnapshot QueryGpuMemorySnapshot(bool include_details = false) const { return {}; }
             virtual void QueryBackendPoolStats(Vector<MemoryPoolStats> &out) const { (void) out; }
             virtual void QueryNativeResourceBackingInfo(const void *native_resource, std::optional<u64> &out_allocation_bytes,
-                                                        u64 &out_backing_id, bool &out_is_dedicated) const
+                                                        u64 &out_backing_id, bool &out_is_dedicated, GpuNativeAllocationInfo *out_info = nullptr) const
             {
                 (void) native_resource;
+                if (out_info) *out_info = {};
                 out_allocation_bytes.reset();
                 out_backing_id = 0u;
                 out_is_dedicated = true;

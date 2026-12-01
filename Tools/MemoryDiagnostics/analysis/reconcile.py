@@ -1,5 +1,6 @@
 """Single-snapshot exact accounting reconciliation and cross-domain negative guards."""
 
+from analysis.gpu_ledger import InventoryNativeIdentity, ManagedPhysicalBytes
 import json
 from pathlib import Path
 
@@ -557,6 +558,7 @@ def _ReconcileEngine(bundle):
         resources = inv.get("gpu_resources") or []
         seen_shared = set()
         dedup_native = 0
+        unmanaged_native = 0
         raw_native_sum = 0
         logical_sum = 0
         retiring_native = 0
@@ -567,16 +569,27 @@ def _ReconcileEngine(bundle):
                 continue
             nat_i = int(nat)
             raw_native_sum += nat_i
-            sb_id = res.get("shared_backing_id") or res.get("native_resource_id") or "0x0"
+            sb_id = InventoryNativeIdentity(res, "0x0")
             if sb_id != "0x0":
                 if sb_id in seen_shared:
                     continue
                 seen_shared.add(sb_id)
+            if not (res.get("allocation") or {}).get("managed"):
+                unmanaged_native += nat_i
             dedup_native += nat_i
             if res.get("state") == "retiring":
                 retiring_native += nat_i
+        physical_ledger = inv.get("gpu_memory") or {}
+        managed_physical = None
+        try:
+            managed_physical = ManagedPhysicalBytes(physical_ledger)
+        except (KeyError, TypeError, ValueError) as error:
+            anomalies.append(str(error))
+        requirements_native = dedup_native
+        if managed_physical is not None:
+            dedup_native = managed_physical + unmanaged_native
         reported_unique = int((inv.get("summary") or {}).get("unique_native_backing_bytes") or dedup_native)
-        if not (inv.get("summary") or {}).get("truncated") and reported_unique != dedup_native:
+        if managed_physical is None and not (inv.get("summary") or {}).get("truncated") and reported_unique != dedup_native:
             anomalies.append(f"Inventory unique_native_backing_bytes ({reported_unique}) != deduplicated sum ({dedup_native})")
         non_additive.append({
             "label": "engine_gpu_inventory_deduplicated_backing",
@@ -585,9 +598,12 @@ def _ReconcileEngine(bundle):
             "unique_native_backing_bytes": str(reported_unique),
             "recomputed_dedup_native_bytes": str(dedup_native),
             "raw_non_dedup_native_sum_bytes": str(raw_native_sum),
+            "inventory_native_requirements_bytes": str(requirements_native),
+            "managed_physical_backing_bytes": str(managed_physical) if managed_physical is not None else None,
+            "summary_vs_ledger_sample_delta_bytes": str(reported_unique - dedup_native),
             "total_logical_bytes": str(logical_sum),
             "retiring_unique_native_bytes": str(retiring_native),
-            "note": "Shared backing IDs counted at most once; logical_bytes and native_allocation_bytes are distinct domains.",
+            "note": "Managed capacity comes from complete ledger; inventory requirements deduplicate allocation IDs, unmanaged parents deduplicate backing IDs. Summary/ledger sampling is non-atomic; partial inventory cannot reconcile unmanaged totals.",
         })
 
     return {

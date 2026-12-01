@@ -141,6 +141,7 @@ namespace Ailu
             auto &gfx = Render::GraphicsContext::Get();
             snapshot._frame = gfx.GetFrameCount();
             snapshot._dxgi = gfx.QueryDxgiVideoMemoryStats();
+            snapshot._gpu_memory = gfx.QueryGpuMemorySnapshot(false);
             Render::FrameResourceManager::Get().CapturePoolStats(snapshot._pools);
             gfx.QueryBackendPoolStats(snapshot._pools);
             Render::GpuResourceRegistry::Get().CaptureQuickSummary(snapshot._gpu_summary);
@@ -170,6 +171,7 @@ namespace Ailu
         inventory._stats = CaptureEngineStats(true);
         if (Render::g_pGfxContext != nullptr)
         {
+            inventory._stats._gpu_memory = Render::GraphicsContext::Get().QueryGpuMemorySnapshot(true);
             Render::GpuResourceRegistry::Get().CaptureInventory(inventory._stats._gpu_summary, inventory._gpu_resources, max_entries, offset,
                                                                 include_retiring);
         }

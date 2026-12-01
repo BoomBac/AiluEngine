@@ -57,8 +57,8 @@ This keeps real foreign-device rejection while supporting capture wrappers that 
 ## DEFAULT physical memory ownership
 
 D3DContext owns `D3DGpuMemoryAllocator` between native device initialization and quiescent native-owner shutdown. Production creation reads
-`AILU_GPU_MEMORY_MODE` once at startup: the default/`committed-only` policy preserves committed allocation; `placed-enabled` opts ordinary GPU-only
-buffers and single-sample non-RTDS textures into shared DEFAULT heaps. RTDS/MSAA, CPU upload/readback and acceleration-structure buffers stay committed
+`AILU_GPU_MEMORY_MODE` once at startup: unset/empty and `placed-enabled` use shared DEFAULT heaps for eligible ordinary GPU-only
+buffers and single-sample non-RTDS textures; `committed-only` preserves the reproducible committed control. RTDS/MSAA, CPU upload/readback and acceleration-structure buffers stay committed
 with explicit dispatcher reasons. Direct committed control/staging/vendor allocations retain their existing paths and are outside dispatcher counters.
 Public RHI descriptions, view/state IDs, graph leases and upload footprints do not become physical-allocation ownership.
 
@@ -76,8 +76,9 @@ Queue idle/fence waits reject the device-removal sentinel before and after the e
 FrameResourceManager creates a newly allocated ordinary 2D/3D pool texture's native version before publishing the pool lease, using existing synchronous
 resource creation without an added GPU-idle wait. Pool reuse, graph import/export and COMMON lease boundaries remain independent of physical ranges.
 
-Placed inventory entries expose shared heap identity but leave physical allocation bytes unavailable: a resource range is not shared heap capacity.
-Existing aggregate inventory bytes are therefore partial in placed mode. Complete heap-capacity/fragmentation/budget diagnostics remain separate work.
+Managed native inventory exposes allocation/range identity separately from heap capacity. The complete physical ledger counts shared heaps once, including
+empty caches and native versions absent from logical inventory. Aggregate diagnostics and on-demand free-range layouts are available through existing
+memory.stats/snapshot/inventory and pool overview rows. DXGI usage/budget remains independent. See [GPU memory allocation](gpu-memory-allocation.md).
 
 ## Public header isolation and maintenance
 

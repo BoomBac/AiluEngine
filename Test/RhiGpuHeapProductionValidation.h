@@ -11,6 +11,7 @@
 #include "Render/FrameResource.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "RhiFramePoolValidation.h"
+#include "RhiGpuHeapTelemetryValidation.h"
 #include <array>
 #include <cstring>
 #include <d3dcompiler.h>
@@ -850,6 +851,18 @@ namespace Ailu::Tests
                                   fallback_count(EGpuFallbackReason::kRTDS) > 0u,
                           "production fallback counters lost upload/readback/RTDS reasons");
 
+        // Keep exact native owners alive while comparing physical ledger with the logical wrapper inventory.
+        const auto physical_inventory = MemoryDebugService::Get().CaptureEngineInventory(0u, 0u, true);
+        GpuHeapTelemetryValidation::DumpSnapshot(physical_inventory._stats._gpu_memory, directory, "production-ledger");
+        GpuHeapTelemetryValidation::CheckSnapshot(physical_inventory._stats._gpu_memory);
+        std::ofstream inventory_csv(directory / "production-inventory.csv");
+        inventory_csv << "native_id,allocation_id,managed,placed,heap_id,offset,allocation_size,heap_capacity,logical_bytes\n";
+        for (const auto &entry : physical_inventory._gpu_resources)
+        {
+            const auto &a = entry._allocation;
+            inventory_csv << entry._native_resource_id << ',' << a._allocation_id << ',' << a._managed << ',' << a._placed << ',' << a._heap_id << ','
+                << a._heap_offset << ',' << a._allocation_size << ',' << a._heap_capacity << ',' << entry._logical_bytes << '\n';
+        }
         std::ofstream(directory / "production-results.json")
                 << "{\"status\":\"PASS\",\"mode\":\"" << (placed_enabled ? "placed-enabled" : "committed-only") << "\",\"checks\":" << checks
                 << ",\"record_count\":" << allocations.size() << ",\"placed_buffer_count\":" << placed_buffers.size()

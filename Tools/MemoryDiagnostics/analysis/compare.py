@@ -1,5 +1,6 @@
 """Snapshot diffing across metrics, VMMap categories, callsites, modules, owners, pools, and GPU resources."""
 
+from analysis.gpu_ledger import InventoryNativeIdentity
 import re
 from pathlib import PureWindowsPath
 
@@ -274,10 +275,10 @@ def _DiffResources(before_bundle, after_bundle, top=20):
                 entry["retiring_count"] += 1
             nat = r.get("native_allocation_bytes")
             if nat is not None:
-                sb = r.get("shared_backing_id") or r.get("native_resource_id") or f"idx_{entry['count']}"
+                sb = InventoryNativeIdentity(r, f"idx_{entry['count']}")
                 if sb == "0x0":
                     sb = f"anon_{entry['count']}"
-                # Single domain deduplication of shared_backing_id!
+                # Deduplicate native allocations; multiple placed ranges may share one heap.
                 entry["shared_backings"].setdefault(sb, int(nat))
         for entry in grouped.values():
             entry["unique_native_bytes"] = sum(entry["shared_backings"].values())
@@ -364,7 +365,7 @@ def _DiffOwners(before_bundle, after_bundle, top=20):
                 entry["logical"] += int(r.get("logical_bytes") or 0)
                 entry["count"] += 1
                 if r.get("native_allocation_bytes") is not None:
-                    sb = r.get("shared_backing_id") or r.get("native_resource_id") or f"anon_{entry['count']}"
+                    sb = InventoryNativeIdentity(r, f"anon_{entry['count']}")
                     entry["shared"].setdefault(sb, int(r["native_allocation_bytes"]))
             return owners
 

@@ -602,6 +602,7 @@ def _AttachEngineTelemetry(args, run, manifest, export_inventory=False):
                         "time_sec": last_inv_payload.get("time_sec"),
                         "build_config": last_inv_payload.get("build_config"),
                         "summary": summary,
+                        "gpu_memory": last_inv_payload.get("gpu_memory"),
                         "gpu_resources": all_gpu_resources,
                     }
                     WriteJson(inv_path, assembled)

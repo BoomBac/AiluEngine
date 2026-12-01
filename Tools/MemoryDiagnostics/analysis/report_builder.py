@@ -1,5 +1,6 @@
 """T5.5 report builder: 6-section summary.md, JSON mirror, and non-additive multi-run reports."""
 
+from analysis.gpu_ledger import InventoryNativeIdentity
 from collections import defaultdict
 from pathlib import Path
 
@@ -79,7 +80,7 @@ def BuildRunReportData(snapshot, top=20, run_dir=None, domain=None, label=None):
             entry["count"] += 1
             entry["logical_bytes"] += int(r.get("logical_bytes") or 0)
             if r.get("native_allocation_bytes") is not None:
-                sb = r.get("shared_backing_id") or r.get("native_resource_id") or f"anon_{entry['count']}"
+                sb = InventoryNativeIdentity(r, f"anon_{entry['count']}")
                 entry["shared"].setdefault(sb, int(r["native_allocation_bytes"]))
         top_owners = [
             {
@@ -99,6 +100,7 @@ def BuildRunReportData(snapshot, top=20, run_dir=None, domain=None, label=None):
             "pools": stats.get("pools") or [],
             "gpu_summary": inv.get("summary") or stats.get("gpu_summary"),
             "top_gpu_owners": top_owners,
+            "native_bytes_scope": "Inventory native requirements per owner; non-additive across shared owners. Complete managed heap capacity is in gpu_memory.",
         }
 
     return {

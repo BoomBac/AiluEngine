@@ -25,6 +25,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Light transport | `light-transport.md` | shared transport math, CPU reference boundaries |
 | RenderGraph | `render-graph.md` | `Engine/Inc/Render/RenderGraph` |
 | RHI / DX12 | `rhi-dx12.md` | `GraphicsContext`, `Engine/*/RHI/DX12` |
+| GPU physical memory | [gpu-memory-allocation.md](gpu-memory-allocation.md) | `FreeRangeAllocator`, `D3DGpuMemoryAllocator`, memory telemetry |
 | Texture sampling | `texture-sampling.md` | `SamplerDesc`, `Texture`, `Material`, `D3DDescriptorMgr` |
 | Reflection/codegen | `reflection-codegen.md` | `AiluHeadTool`, reflection macros, generated files |
 | Editor/runtime boundary | `editor-runtime-boundary.md` | `EditorApp`, Editor modules, Engine public APIs |

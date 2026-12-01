@@ -1311,7 +1311,7 @@ namespace Ailu::RHI::DX12
         if (memory_mode != nullptr && memory_mode[0] != '\0' && std::strcmp(memory_mode, "committed-only") != 0 &&
             std::strcmp(memory_mode, "placed-enabled") != 0)
             throw std::invalid_argument("AILU_GPU_MEMORY_MODE must be committed-only or placed-enabled");
-        _gpu_memory_placed_enabled = memory_mode != nullptr && std::strcmp(memory_mode, "placed-enabled") == 0;
+        _gpu_memory_placed_enabled = memory_mode == nullptr || std::strcmp(memory_mode, "committed-only") != 0;
         _gpu_memory_allocator = MakeScope<D3DGpuMemoryAllocator>(m_device.Get());
         LOG_INFO("[GpuMemory] startup mode={}", _gpu_memory_placed_enabled ? "placed-enabled" : "committed-only");
         _format_capabilities.Reset(m_device.Get());
@@ -1601,8 +1601,44 @@ namespace Ailu::RHI::DX12
         return stats;
     }
 
+    GpuMemorySnapshot D3DContext::QueryGpuMemorySnapshot(bool include_details) const
+    {
+        return _gpu_memory_allocator ? _gpu_memory_allocator->CaptureSnapshot(include_details) : GpuMemorySnapshot{};
+    }
+
     void D3DContext::QueryBackendPoolStats(Vector<MemoryPoolStats> &out) const
     {
+        if (_gpu_memory_allocator)
+        {
+            const auto snapshot = _gpu_memory_allocator->CaptureSnapshot(false);
+            static constexpr const char *kClassNames[] = {"Buffer", "Texture", "RTDS"};
+            for (size_t i = 0u; i < snapshot._classes.size(); ++i)
+            {
+                const auto &c = snapshot._classes[i];
+                MemoryPoolStats pool;
+                pool._name = String("GpuHeap.") + kClassNames[i];
+                pool._shares_backing = true;
+                pool._backing_group = "gpu_physical_ledger";
+                pool._domain = EMemoryPoolDomain::kGpuPhysicalHeap;
+                pool._total_count = c._heap_count;
+                pool._cached_count = c._empty_heap_count;
+                pool._in_use_count = c._heap_count - c._empty_heap_count;
+                pool._used_bytes = c._live_bytes;
+                pool._retired_bytes = c._retiring_bytes;
+                pool._capacity_bytes = c._reserved_bytes;
+                pool._notes = "Physical heap capacity; held/live includes creating reservations. Logical pools may share this backing. See gpu_memory ledger.";
+                out.push_back(std::move(pool));
+                MemoryPoolStats committed;
+                committed._name = String("GpuCommitted.") + kClassNames[i];
+                committed._domain = EMemoryPoolDomain::kGpuPhysicalHeap;
+                committed._shares_backing = true;
+                committed._backing_group = "gpu_physical_ledger";
+                committed._total_count = committed._in_use_count = c._dedicated_allocation_count;
+                committed._used_bytes = committed._capacity_bytes = c._dedicated_bytes;
+                committed._notes = "Managed committed native requirements, including uncollected records; not residency. Shares the physical ledger/inventory domain.";
+                out.push_back(std::move(committed));
+            }
+        }
         if (_readback_pool != nullptr)
         {
             const auto rb = _readback_pool->CaptureStats();
@@ -1630,8 +1666,9 @@ namespace Ailu::RHI::DX12
     }
 
     void D3DContext::QueryNativeResourceBackingInfo(const void *native_resource, std::optional<u64> &out_allocation_bytes,
-                                                    u64 &out_backing_id, bool &out_is_dedicated) const
+                                                    u64 &out_backing_id, bool &out_is_dedicated, GpuNativeAllocationInfo *out_info) const
     {
+        if (out_info) *out_info = {};
         out_allocation_bytes.reset();
         out_backing_id = 0u;
         out_is_dedicated = true;
@@ -1644,13 +1681,28 @@ namespace Ailu::RHI::DX12
             return;
         }
         GpuAllocationInfo allocation;
-        if (_gpu_memory_allocator && _gpu_memory_allocator->TryGetAllocationInfo(resource.Get(), allocation) &&
-            allocation._kind == EGpuAllocationKind::kPlaced)
+        if (_gpu_memory_allocator && _gpu_memory_allocator->TryGetAllocationInfo(resource.Get(), allocation))
         {
-            // A resource range is not the shared heap capacity. M5 supplies physical backing telemetry.
-            out_allocation_bytes.reset();
+            out_allocation_bytes = allocation._size;
             out_backing_id = allocation._heap_id;
-            out_is_dedicated = false;
+            out_is_dedicated = allocation._kind == EGpuAllocationKind::kCommitted;
+            if (out_info)
+            {
+                static constexpr const char *kClassNames[] = {"buffer", "texture", "rtds"};
+                static constexpr const char *kReasons[] = {"none", "large", "budget", "unsupported", "disabled", "rtds", "msaa",
+                    "acceleration_structure", "non_default_heap", "upload", "readback", "external"};
+                out_info->_allocation_id = allocation._allocation_id;
+                out_info->_heap_id = allocation._heap_id;
+                out_info->_heap_offset = allocation._offset;
+                out_info->_allocation_size = allocation._size;
+                out_info->_heap_capacity = allocation._heap_capacity;
+                out_info->_alignment = allocation._alignment;
+                out_info->_placed = !out_is_dedicated;
+                out_info->_managed = allocation._managed;
+                out_info->_activated = allocation._activated;
+                out_info->_heap_class = kClassNames[static_cast<size_t>(allocation._heap_class)];
+                out_info->_fallback_reason = kReasons[static_cast<size_t>(allocation._fallback_reason)];
+            }
             return;
         }
         const D3D12_RESOURCE_DESC desc = resource->GetDesc();

@@ -97,9 +97,24 @@ Live/retiring 的划分必须与可观测事件一致；如果 wrapper 已释放
 
 ## Acceptance Criteria (Gate M5)
 
-- [ ] 新 allocator ledger、resource inventory、heap backing identity、DXGI budget 统计口径可核对；STAT-01–04 PASS，无重复或遗漏已管理 allocation 的物理 range。
-- [ ] STRESS-01–04、M0–M4 回归、Debug/Release build 与适用真实 GPU/GBV PASS；完成后活跃/退役/缓存数量有界，Trim 行为正确。
-- [ ] A/B 数据及场景输出完整；明确说明 CPU/显存收益、代价、测量不确定性。小资源密集 fixture 确认真实 Heap 共享，而非 fallback。
-- [ ] 普通 eligible Buffer/非 RTDS Texture 生产默认启用 placed（配置允许可重复 committed-only 对照）；特殊资源维持旧路径；无 Non-goals 实现。
-- [ ] 用户可仅阅读短架构说明与验收报告了解模块边界、所有权、回收协议、实际覆盖、已知风险及如何复现；所有 evidence 可访问。
-- [ ] 更新 `progress.md` 的 Outcomes / Validation / Known Follow-ups / checkpoint，完成后 Current Milestone 标记 COMPLETE；没有未解决的硬性 blocker。
+- [x] 新 allocator ledger、resource inventory、heap backing identity、DXGI budget 统计口径可核对；STAT-01–04 PASS，无重复或遗漏已管理 allocation 的物理 range。
+- [x] STRESS-01–04、M0–M4 回归、D017 Debug-only build 与适用真实 GPU/GBV PASS（D024 能力排除见报告）；完成后活跃/退役/缓存数量有界，Trim 行为正确。
+- [x] A/B 数据及场景输出完整；明确说明 CPU/显存收益、代价、测量不确定性。小资源密集 fixture 确认真实 Heap 共享，而非 fallback。
+- [x] 普通 eligible Buffer/非 RTDS Texture 生产默认启用 placed（配置允许可重复 committed-only 对照）；特殊资源维持旧路径；无 Non-goals 实现。
+- [x] 用户可仅阅读短架构说明与验收报告了解模块边界、所有权、回收协议、实际覆盖、已知风险及如何复现；所有 evidence 可访问。
+- [x] 更新 `progress.md` 的 Outcomes / Validation / Known Follow-ups / checkpoint，完成后 Current Milestone 标记 COMPLETE；没有未解决的硬性 blocker。
+
+## Current implementation — 2026-12-01
+
+M5 COMPLETE in the supported scope, based on M4 checkpoint495aa8a7. D017 overrides the original Release requirement: all current builds and A/B remain Debug only,
+with optimized production performance explicitly unmeasured. D024 capability exclusions persist; no supported-DXR/vendor-interop execution claim.
+
+Implemented: consistent allocator snapshot, creating reservations included in held/live, per-heap free layout and fragmentation, managed committed native
+notifiers/ledger, allocation metadata in existing inventory, complete managed backing plus observed unmanaged summary, existing pool overview rows and
+memory.stats/snapshot/inventory JSON, corrected offline native identity deduplication. New entry points: GPU-HEAP-TELEMETRY and GPU-HEAP-STRESS.
+The fixed seed17 churn stream extends the frozen32-round workload to64 rounds (12288 natives); GBV uses8 rounds. It copies and independently reads
+one deterministic32-bit token per Buffer/Texture, keeps two generations alive and uses one actual monotonically signaled private DIRECT fence.
+This validates initialized tokens, not untouched payload bytes. Production wrapper/state/view regressions are separate M4 cases.
+
+Fresh evidence: `F:/AiluEngine/TestArtifacts/GpuMemoryAllocator/20261201-resume/M5/`. Supported functional, physical-ledger, stress, Debug A/B and lifecycle gates pass.
+Build05 and final default/control normal/GBV/hidden Editor smokes PASS. Default placement is enabled; explicit committed-only remains available. See validation-report.md for actual epochs, results and limits.

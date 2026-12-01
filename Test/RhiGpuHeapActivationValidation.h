@@ -659,8 +659,7 @@ namespace Ailu::Tests
             UploadBytes(upload.Get(), reinterpret_cast<const u8 *>(expected.data()), expected.size() * sizeof(u32));
             D3DResource resource(committed);
             GpuAllocationInfo allocation{};
-            const auto tag_result = native_context.GpuMemoryAllocator().TagCommittedResource(resource.Get(), EGpuFallbackReason::kDisabled, desc.Width,
-                                                                                             D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+            const auto tag_result = native_context.GpuMemoryAllocator().TagCommittedResource(resource.Get(), EGpuFallbackReason::kDisabled);
             RequireActivation(SUCCEEDED(tag_result) && native_context.GpuMemoryAllocator().TryGetAllocationInfo(resource.Get(), allocation),
                               "Committed test resource receives a diagnostic identity");
             allocation._kind = EGpuAllocationKind::kCommitted;

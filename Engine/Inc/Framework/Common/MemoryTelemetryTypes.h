@@ -4,6 +4,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include <optional>
+#include <array>
 
 namespace Ailu
 {
@@ -70,6 +71,7 @@ namespace Ailu
         kGpuRenderTargetPool,
         kGpuConstantPool,
         kGpuDescriptor,
+        kGpuPhysicalHeap,
     };
 
     inline const char *MemoryPoolDomainToCString(EMemoryPoolDomain domain)
@@ -83,6 +85,7 @@ namespace Ailu
         case EMemoryPoolDomain::kGpuRenderTargetPool: return "gpu_render_target_pool";
         case EMemoryPoolDomain::kGpuConstantPool: return "gpu_constant_pool";
         case EMemoryPoolDomain::kGpuDescriptor: return "gpu_descriptor";
+        case EMemoryPoolDomain::kGpuPhysicalHeap: return "gpu_physical_heap";
         default: return "unknown";
         }
     }
@@ -196,12 +199,59 @@ namespace Ailu
         }
     }
 
+    // Physical allocator ledger; independent of logical wrappers and DXGI residency observations.
+    struct GpuMemoryClassStats
+    {
+        u64 _heap_count = 0u, _empty_heap_count = 0u;
+        u64 _reserved_bytes = 0u, _free_bytes = 0u;
+        u64 _live_allocation_count = 0u, _live_bytes = 0u;
+        u64 _retiring_allocation_count = 0u, _retiring_bytes = 0u;
+        u64 _dedicated_allocation_count = 0u, _dedicated_bytes = 0u;
+        u64 _largest_free_range = 0u, _free_range_count = 0u;
+        // Included in live bytes/count: a range reserved by a creator before native publication.
+        u64 _creating_bytes = 0u, _creating_allocation_count = 0u;
+    };
+
+    struct GpuNativeAllocationInfo
+    {
+        u64 _allocation_id = 0u, _heap_id = 0u, _heap_offset = 0u, _allocation_size = 0u, _heap_capacity = 0u;
+        u64 _alignment = 0u;
+        bool _placed = false, _managed = false, _activated = false, _retiring = false;
+        std::optional<u64> _retire_fence;
+        String _heap_class, _fallback_reason;
+    };
+
+    struct GpuMemoryRangeInfo { u64 _offset = 0u, _size = 0u; };
+    struct GpuMemoryHeapInfo
+    {
+        u64 _heap_id = 0u;
+        String _heap_class;
+        u64 _capacity = 0u, _live_bytes = 0u, _retiring_bytes = 0u, _free_bytes = 0u, _creating_bytes = 0u;
+        u64 _largest_free_range = 0u, _free_range_count = 0u;
+        std::optional<f64> _fragmentation;
+        Vector<GpuMemoryRangeInfo> _free_ranges;
+    };
+    struct GpuMemoryFallbackStats { String _reason; u64 _count = 0u, _bytes = 0u; };
+    struct GpuMemorySnapshot
+    {
+        bool _available = false, _details_included = false, _submission_failed = false;
+        std::array<GpuMemoryClassStats, 3> _classes{}; // buffer, non-RTDS texture, RTDS
+        Vector<GpuMemoryHeapInfo> _heaps;
+        Vector<GpuNativeAllocationInfo> _allocations;
+        Vector<GpuMemoryFallbackStats> _fallbacks; // cumulative successful dispatcher calls, not live bytes
+        u64 _pending_event_count = 0u, _activation_barrier_count = 0u, _trimmed_heap_count = 0u;
+        u64 _create_attempt_count = 0u, _create_success_count = 0u, _create_failure_count = 0u, _retirement_count = 0u;
+        u64 _peak_reserved_bytes = 0u, _peak_allocated_bytes = 0u;
+        String _coverage_note;
+    };
+
     struct GpuResourceInventoryEntry
     {
         u32 _handle_index = 0u;
         u32 _handle_generation = 0u;
         u64 _native_resource_id = 0u;
         u64 _shared_backing_id = 0u;
+        GpuNativeAllocationInfo _allocation;
         u64 _native_version = 0u;
         String _name;
         String _owner_tag;
@@ -239,7 +289,10 @@ namespace Ailu
         u64 _total_count = 0u;
         u64 _returned_count = 0u;
         u64 _total_logical_bytes = 0u;
+        // Complete managed heap capacity/committed requirements plus inventory-observed unmanaged parents, each once.
         u64 _unique_native_backing_bytes = 0u;
+        // Complete managed placed ranges, including held/live and retiring reservations.
+        u64 _placed_allocation_bytes = 0u;
         bool _truncated = false;
     };
 
@@ -260,6 +313,7 @@ namespace Ailu
         ProcessMemoryStats _process;
         AllocatorTelemetryStats _allocator;
         DxgiVideoMemoryStats _dxgi;
+        GpuMemorySnapshot _gpu_memory;
         Vector<MemoryPoolStats> _pools;
         CpuAssetPayloadStats _cpu_assets;
         GpuResourceInventorySummary _gpu_summary;

@@ -143,4 +143,10 @@ namespace Ailu
         }
         return cursor == _capacity && free_size == _available_size;
     }
+    void FreeRangeAllocator::CaptureFreeRanges(std::vector<AllocationRange> &out) const
+    {
+        out.clear();
+        out.reserve(_free_by_offset.size());
+        for (const auto &[offset, block] : _free_by_offset) out.push_back({offset, block._size});
+    }
 }// namespace Ailu

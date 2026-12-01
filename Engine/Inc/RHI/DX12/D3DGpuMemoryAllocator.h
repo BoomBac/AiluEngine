@@ -51,6 +51,9 @@ namespace Ailu::RHI::DX12
         u64 _offset = 0u;
         u64 _size = 0u;
         u64 _alignment = 0u;
+        u64 _heap_capacity = 0u;
+        EGpuHeapClass _heap_class = EGpuHeapClass::kBuffer;
+        bool _managed = false;
         EGpuAllocationKind _kind = EGpuAllocationKind::kCommitted;
         EGpuFallbackReason _fallback_reason = EGpuFallbackReason::kNone;
         bool _activated = false;
@@ -103,19 +106,7 @@ namespace Ailu::RHI::DX12
         bool _enabled = true;
     };
 
-    struct D3DGpuMemoryClassStats
-    {
-        u64 _heap_count = 0u;
-        u64 _empty_heap_count = 0u;
-        u64 _reserved_bytes = 0u;
-        u64 _free_bytes = 0u;
-        u64 _live_allocation_count = 0u;
-        u64 _live_bytes = 0u;
-        u64 _retiring_allocation_count = 0u;
-        u64 _retiring_bytes = 0u;
-        u64 _dedicated_allocation_count = 0u;
-        u64 _dedicated_bytes = 0u;
-    };
+    using D3DGpuMemoryClassStats = GpuMemoryClassStats;
 
     struct D3DGpuMemoryAllocatorStats
     {
@@ -150,7 +141,7 @@ namespace Ailu::RHI::DX12
 
         // DXGI budget is a growth hint only; native CreateCommittedResource reports actual allocation/OOM validity.
         D3DGpuResourceResult CreateResource(const D3DGpuResourceRequest &request, const DxgiVideoMemoryStats *budget = nullptr);
-        // Applies diagnostic identity to a caller-created committed native. No record/callback/heap lifetime is registered.
+        // Registers a caller-created committed native in the ledger with a destruction notifier; does not own the native.
         HRESULT TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason, u64 allocation_size = 0u, u64 alignment = 0u);
         // Uses private native identity and then one record lookup; returns false for foreign, untagged or retired resources.
         bool TryGetAllocationInfo(ID3D12Resource *resource, GpuAllocationInfo &out) const;
@@ -165,6 +156,7 @@ namespace Ailu::RHI::DX12
         void MarkSubmissionFailed() noexcept;
         void ShutdownAfterQueueStopped();
         u32 Trim(bool trim_all = false);
+        GpuMemorySnapshot CaptureSnapshot(bool include_details = false) const;
         D3DGpuMemoryAllocatorStats GetStats(const DxgiVideoMemoryStats *budget = nullptr) const;
 #if defined(_DEBUG)
         void SetFailureInjection(EGpuAllocatorFailurePoint point) noexcept;

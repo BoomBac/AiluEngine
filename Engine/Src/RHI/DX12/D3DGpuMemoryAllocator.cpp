@@ -29,6 +29,8 @@ namespace Ailu::RHI::DX12
             u64 _offset = 0u;
             u64 _size = 0u;
             u64 _alignment = 0u;
+            u64 _heap_capacity = 0u;
+            u32 _heap_class = 0u;
             u64 _native_address = 0u;
             u32 _kind = static_cast<u32>(EGpuAllocationKind::kCommitted);
             u32 _fallback_reason = static_cast<u32>(EGpuFallbackReason::kNone);
@@ -36,6 +38,16 @@ namespace Ailu::RHI::DX12
             u32 _reserved = 0u;
         };
 
+        const char *HeapClassName(EGpuHeapClass value)
+        {
+            switch (value) { case EGpuHeapClass::kBuffer: return "buffer"; case EGpuHeapClass::kTexture: return "texture"; default: return "rtds"; }
+        }
+        const char *FallbackName(EGpuFallbackReason value)
+        {
+            static constexpr const char *kNames[] = {"none", "large", "budget", "unsupported", "disabled", "rtds", "msaa",
+                "acceleration_structure", "non_default_heap", "upload", "readback", "external"};
+            return static_cast<size_t>(value) < kGpuFallbackReasonCount ? kNames[static_cast<size_t>(value)] : "unknown";
+        }
         std::atomic<u64> s_next_allocator_cookie{1u};
         std::atomic<u64> s_next_gpu_allocation_id{1u};
 
@@ -174,6 +186,10 @@ namespace Ailu::RHI::DX12
         std::unordered_map<u64, AllocationRecord> _allocations;
         std::shared_ptr<Inbox> _inbox = std::make_shared<Inbox>();
         u64 _owner_cookie = 0u;
+        std::atomic<u64> _create_attempt_count{0u}, _create_success_count{0u}, _create_failure_count{0u};
+        u64 _retirement_count = 0u, _trimmed_heap_count = 0u;
+        u64 _reserved_bytes = 0u, _allocated_bytes = 0u, _peak_reserved_bytes = 0u, _peak_allocated_bytes = 0u;
+        void ReserveBytes(u64 size) noexcept { _allocated_bytes += size; _peak_allocated_bytes = std::max(_peak_allocated_bytes, _allocated_bytes); }
         u64 _activation_commit_count = 0u;
         u64 _activation_barrier_count = 0u;
         std::array<u64, kGpuFallbackReasonCount> _fallback_allocation_counts{};
@@ -269,6 +285,14 @@ namespace Ailu::RHI::DX12
     D3DGpuResourceResult D3DGpuMemoryAllocator::CreateResource(const D3DGpuResourceRequest &request,
                                                                const DxgiVideoMemoryStats *budget)
     {
+        _state->_create_attempt_count.fetch_add(1u, std::memory_order_relaxed);
+        bool succeeded = false;
+        struct AttemptGuard
+        {
+            State &_state;
+            bool &_succeeded;
+            ~AttemptGuard() { (_succeeded ? _state._create_success_count : _state._create_failure_count).fetch_add(1u, std::memory_order_relaxed); }
+        } attempt_guard{*_state, succeeded};
         D3DGpuResourceResult result;
         if (_state->_shutdown.load(std::memory_order_acquire)) return {"GPU allocator has been shut down", E_FAIL};
         if (_state->_submission_failed.load(std::memory_order_acquire))
@@ -323,6 +347,7 @@ namespace Ailu::RHI::DX12
                 {
                     if (!reserved_block->_ranges.Free(reserved_range._offset, reserved_range._size))
                         _state->_submission_failed.store(true, std::memory_order_release);
+                    else _state->_allocated_bytes -= reserved_range._size;
                 }
                 catch (...)
                 {
@@ -345,6 +370,7 @@ namespace Ailu::RHI::DX12
                     if (!block->_ranges.Allocate(requirements._size, requirements._alignment, reserved_range)) continue;
                     reserved_block = block.get();
                     reserved_heap = block->_heap;
+                    _state->ReserveBytes(reserved_range._size);
                     break;
                 }
             }
@@ -401,6 +427,9 @@ namespace Ailu::RHI::DX12
                     reserved_block = block.get();
                     reserved_heap = block->_heap;
                     _state->_blocks.emplace_back(std::move(block));
+                    _state->_reserved_bytes += _config._heap_size;
+                    _state->_peak_reserved_bytes = std::max(_state->_peak_reserved_bytes, _state->_reserved_bytes);
+                    _state->ReserveBytes(reserved_range._size);
                 }
                 catch (const std::exception &)
                 {
@@ -494,6 +523,8 @@ namespace Ailu::RHI::DX12
         native_tag._offset = offset;
         native_tag._size = requirements._size;
         native_tag._alignment = requirements._alignment;
+        native_tag._heap_capacity = reserved_block ? reserved_block->_capacity : requirements._size;
+        native_tag._heap_class = static_cast<u32>(actual_class);
         native_tag._native_address = static_cast<u64>(reinterpret_cast<std::uintptr_t>(native_resource.Get()));
         native_tag._kind = static_cast<u32>(allocation_kind);
         native_tag._fallback_reason = static_cast<u32>(fallback_reason);
@@ -565,6 +596,7 @@ namespace Ailu::RHI::DX12
                 _state->_fallback_bytes[reason_index] += requirements._size;
         }
 
+        succeeded = true;
         result._native_result = S_OK;
         result._resource = std::move(native_resource);
         result._allocation._allocation_id = allocation_id;
@@ -572,6 +604,9 @@ namespace Ailu::RHI::DX12
         result._allocation._offset = offset;
         result._allocation._size = requirements._size;
         result._allocation._alignment = requirements._alignment;
+        result._allocation._heap_capacity = native_tag._heap_capacity;
+        result._allocation._heap_class = actual_class;
+        result._allocation._managed = true;
         result._allocation._kind = allocation_kind;
         result._allocation._fallback_reason = fallback_reason;
         result._allocation._activated = allocation_kind == EGpuAllocationKind::kCommitted;
@@ -581,6 +616,17 @@ namespace Ailu::RHI::DX12
     HRESULT D3DGpuMemoryAllocator::TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason,
                                                          u64 allocation_size, u64 alignment)
     {
+        _state->_create_attempt_count.fetch_add(1u, std::memory_order_relaxed);
+        bool registered = false;
+        struct RegistrationGuard
+        {
+            State &_state;
+            bool &_registered;
+            ~RegistrationGuard()
+            {
+                (_registered ? _state._create_success_count : _state._create_failure_count).fetch_add(1u, std::memory_order_relaxed);
+            }
+        } registration_guard{*_state, registered};
         if (resource == nullptr || reason == EGpuFallbackReason::kNone || static_cast<size_t>(reason) >= kGpuFallbackReasonCount)
             return E_INVALIDARG;
         if (_state->_shutdown.load(std::memory_order_acquire) || _state->_submission_failed.load(std::memory_order_acquire)) return E_FAIL;
@@ -590,15 +636,12 @@ namespace Ailu::RHI::DX12
         const HRESULT existing_result = resource->GetPrivateData(kGpuAllocationPrivateDataGuid, &existing_size, &existing_tag);
         if (SUCCEEDED(existing_result) || existing_result == DXGI_ERROR_MORE_DATA) return E_INVALIDARG;
 
-        if (allocation_size == 0u || alignment == 0u)
-        {
-            NativeAllocationRequirements requirements;
-            if (TryGetRequirements(_device, resource->GetDesc(), requirements))
-            {
-                if (allocation_size == 0u) allocation_size = requirements._size;
-                if (alignment == 0u) alignment = requirements._alignment;
-            }
-        }
+        NativeAllocationRequirements requirements;
+        if (!TryGetRequirements(_device, resource->GetDesc(), requirements)) return E_INVALIDARG;
+        if ((allocation_size != 0u && allocation_size != requirements._size) ||
+            (alignment != 0u && alignment != requirements._alignment)) return E_INVALIDARG;
+        allocation_size = requirements._size;
+        alignment = requirements._alignment;
 
         u64 allocation_id = 0u;
         if (!TryGetNextGpuAllocationId(allocation_id)) return E_FAIL;
@@ -612,17 +655,66 @@ namespace Ailu::RHI::DX12
         tag._native_address = static_cast<u64>(reinterpret_cast<std::uintptr_t>(resource));
         tag._kind = static_cast<u32>(EGpuAllocationKind::kCommitted);
         tag._fallback_reason = static_cast<u32>(reason);
-        tag._managed = 0u;
-        const HRESULT tag_result = resource->SetPrivateData(kGpuAllocationPrivateDataGuid, static_cast<UINT>(sizeof(tag)), &tag);
-        if (FAILED(tag_result)) return tag_result;
-
+        EGpuHeapClass heap_class{};
+        if (!TryGetHeapClass(resource->GetDesc(), heap_class)) return E_INVALIDARG;
+        tag._heap_capacity = allocation_size;
+        tag._heap_class = static_cast<u32>(heap_class);
+        tag._managed = 1u;
+        std::unique_ptr<State::RetireEvent> event;
+        State::AllocationRecord record;
+        record._id = allocation_id;
+        record._native_identity = resource;
+        record._heap_id = allocation_id;
+        record._size = allocation_size;
+        record._alignment = alignment;
+        record._class = heap_class;
+        record._fallback_reason = reason;
+        record._activated = true;
+        try
+        {
+#if defined(_DEBUG)
+            auto expected = EGpuAllocatorFailurePoint::kMetadata;
+            if (_failure_point.compare_exchange_strong(expected, EGpuAllocatorFailurePoint::kNone, std::memory_order_acq_rel))
+                return E_OUTOFMEMORY;
+#endif
+            event = std::make_unique<State::RetireEvent>();
+            event->_allocation_id = allocation_id;
+            event->_inbox = _state->_inbox;
+            std::lock_guard lock(_state->_mutex);
+            _state->_allocations.emplace(allocation_id, record);
+        }
+        catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
+        HRESULT tag_result = resource->SetPrivateData(kGpuAllocationPrivateDataGuid, static_cast<UINT>(sizeof(tag)), &tag);
+        ComPtr<ID3DDestructionNotifier> notifier;
+        if (SUCCEEDED(tag_result)) tag_result = resource->QueryInterface(IID_PPV_ARGS(&notifier));
+        if (SUCCEEDED(tag_result))
+        {
+            UINT callback_id = 0u;
+#if defined(_DEBUG)
+            auto expected = EGpuAllocatorFailurePoint::kRegisterNotifier;
+            if (_failure_point.compare_exchange_strong(expected, EGpuAllocatorFailurePoint::kNone, std::memory_order_acq_rel))
+                tag_result = E_FAIL;
+            else
+#endif
+                tag_result = notifier->RegisterDestructionCallback(State::OnNativeDestroyed, event.get(), &callback_id);
+        }
+        if (FAILED(tag_result))
+        {
+            resource->SetPrivateData(kGpuAllocationPrivateDataGuid, 0u, nullptr);
+            std::lock_guard lock(_state->_mutex);
+            _state->_allocations.erase(allocation_id);
+            return tag_result;
+        }
+        event.release();
         {
             std::lock_guard lock(_state->_mutex);
+            _state->_allocations.at(allocation_id)._published = true;
             const size_t reason_index = static_cast<size_t>(reason);
             if (_state->_fallback_allocation_counts[reason_index] != kInvalidFence) ++_state->_fallback_allocation_counts[reason_index];
             if (_state->_fallback_bytes[reason_index] <= kInvalidFence - allocation_size)
                 _state->_fallback_bytes[reason_index] += allocation_size;
         }
+        registered = true;
         return S_OK;
     }
 
@@ -636,7 +728,7 @@ namespace Ailu::RHI::DX12
             tag._owner_cookie != _state->_owner_cookie || tag._allocation_id == 0u ||
             tag._native_address != static_cast<u64>(reinterpret_cast<std::uintptr_t>(resource)) ||
             tag._kind > static_cast<u32>(EGpuAllocationKind::kCommitted) || tag._fallback_reason >= kGpuFallbackReasonCount ||
-            tag._managed > 1u)
+            tag._managed > 1u || tag._heap_class > 2u)
             return false;
 
         out._allocation_id = tag._allocation_id;
@@ -644,6 +736,9 @@ namespace Ailu::RHI::DX12
         out._offset = tag._offset;
         out._size = tag._size;
         out._alignment = tag._alignment;
+        out._heap_capacity = tag._heap_capacity;
+        out._heap_class = static_cast<EGpuHeapClass>(tag._heap_class);
+        out._managed = tag._managed != 0u;
         out._kind = static_cast<EGpuAllocationKind>(tag._kind);
         out._fallback_reason = static_cast<EGpuFallbackReason>(tag._fallback_reason);
         out._activated = out._kind == EGpuAllocationKind::kCommitted;
@@ -788,6 +883,8 @@ namespace Ailu::RHI::DX12
                     if (block == _state->_blocks.end() || !(*block)->_ranges.Free(allocation->second._offset, allocation->second._size))
                         throw std::logic_error("Retired GPU allocation range could not be returned");
                 }
+                if (allocation->second._kind == EGpuAllocationKind::kPlaced) _state->_allocated_bytes -= allocation->second._size;
+                ++_state->_retirement_count;
                 const bool was_pending_activation = allocation->second._kind == EGpuAllocationKind::kPlaced &&
                     allocation->second._published && !allocation->second._activated;
                 _state->_allocations.erase(allocation);
@@ -821,6 +918,8 @@ namespace Ailu::RHI::DX12
                         return block->_class == heap_class && block->_ranges.AllocationCount() == 0u;
                     });
                     if (it == _state->_blocks.end()) continue;
+                    _state->_reserved_bytes -= (*it)->_capacity;
+                    ++_state->_trimmed_heap_count;
                     retired_block = std::move(*it);
                     _state->_blocks.erase(it);
                     break;
@@ -844,58 +943,132 @@ namespace Ailu::RHI::DX12
             stats._local_available_bytes = budget->_local_current_usage_bytes >= budget->_local_budget_bytes
                 ? 0u : budget->_local_budget_bytes - budget->_local_current_usage_bytes;
         }
-        stats._submission_failed = _state->_submission_failed.load(std::memory_order_acquire);
+        const auto ledger = CaptureSnapshot(false);
+        stats._classes = ledger._classes;
+        stats._pending_event_count = ledger._pending_event_count;
+        stats._submission_failed = ledger._submission_failed;
+        stats._activation_commit_count = ledger._activation_barrier_count;
+        stats._activation_barrier_count = ledger._activation_barrier_count;
+        for (size_t i = 0u; i < ledger._fallbacks.size(); ++i)
+        {
+            stats._fallback_allocation_counts[i] = ledger._fallbacks[i]._count;
+            stats._fallback_bytes[i] = ledger._fallbacks[i]._bytes;
+        }
+        return stats;
+    }
+    GpuMemorySnapshot D3DGpuMemoryAllocator::CaptureSnapshot(bool include_details) const
+    {
+        GpuMemorySnapshot snapshot;
+        snapshot._available = true;
+        snapshot._details_included = include_details;
+        snapshot._coverage_note = "Managed dispatcher natives and standalone allocations; direct staging/upload/readback, swapchain and external natives excluded. "
+            "Creating reservations are included in held/live. DXGI residency is separate. Owner tags unavailable for unregistered native versions. "
+            "Create counters cover allocator creation and committed-registration requests; direct native calls/failures before registration are excluded.";
         std::lock_guard inbox_lock(_state->_inbox->_mutex);
         std::lock_guard state_lock(_state->_mutex);
-        stats._activation_commit_count = _state->_activation_commit_count;
-        stats._activation_barrier_count = _state->_activation_barrier_count;
-        stats._fallback_allocation_counts = _state->_fallback_allocation_counts;
-        stats._fallback_bytes = _state->_fallback_bytes;
+        snapshot._submission_failed = _state->_submission_failed.load(std::memory_order_acquire);
+        snapshot._create_attempt_count = _state->_create_attempt_count.load(std::memory_order_relaxed);
+        snapshot._create_success_count = _state->_create_success_count.load(std::memory_order_relaxed);
+        snapshot._create_failure_count = _state->_create_failure_count.load(std::memory_order_relaxed);
+        snapshot._activation_barrier_count = _state->_activation_barrier_count;
+        snapshot._retirement_count = _state->_retirement_count;
+        snapshot._trimmed_heap_count = _state->_trimmed_heap_count;
+        snapshot._peak_reserved_bytes = _state->_peak_reserved_bytes;
+        snapshot._peak_allocated_bytes = _state->_peak_allocated_bytes;
+        for (size_t i = 0; i < kGpuFallbackReasonCount; ++i)
+            snapshot._fallbacks.push_back({FallbackName(static_cast<EGpuFallbackReason>(i)),
+                _state->_fallback_allocation_counts[i], _state->_fallback_bytes[i]});
+        std::unordered_map<u64, u64> retired_fences;
+        for (auto *event = _state->_inbox->_events; event != nullptr; event = event->_next)
+            retired_fences.emplace(event->_allocation_id, event->_safe_fence);
+        snapshot._pending_event_count = retired_fences.size();
+        std::unordered_map<u64, size_t> heap_indices;
         for (const auto &block : _state->_blocks)
         {
-            auto &class_stats = stats._classes[static_cast<size_t>(block->_class)];
-            ++class_stats._heap_count;
-            class_stats._reserved_bytes += block->_capacity;
-            class_stats._free_bytes += block->_ranges.AvailableSize();
-            if (block->_ranges.AllocationCount() == 0u) ++class_stats._empty_heap_count;
+            auto &c = snapshot._classes[static_cast<size_t>(block->_class)];
+            ++c._heap_count;
+            c._reserved_bytes += block->_capacity;
+            c._free_bytes += block->_ranges.AvailableSize();
+            c._live_bytes += block->_capacity - block->_ranges.AvailableSize();
+            c._live_allocation_count += block->_ranges.AllocationCount();
+            c._largest_free_range = std::max(c._largest_free_range, block->_ranges.LargestFreeRange());
+            c._free_range_count += block->_ranges.FreeRangeCount();
+            if (block->_ranges.AllocationCount() == 0u) ++c._empty_heap_count;
+            if (!include_details) continue;
+            GpuMemoryHeapInfo heap;
+            heap._heap_id = block->_id;
+            heap._heap_class = HeapClassName(block->_class);
+            heap._capacity = block->_capacity;
+            heap._free_bytes = block->_ranges.AvailableSize();
+            heap._live_bytes = heap._capacity - heap._free_bytes;
+            heap._largest_free_range = block->_ranges.LargestFreeRange();
+            heap._free_range_count = block->_ranges.FreeRangeCount();
+            if (heap._free_bytes != 0u) heap._fragmentation = 1.0 - static_cast<f64>(heap._largest_free_range) / heap._free_bytes;
+            std::vector<AllocationRange> ranges;
+            block->_ranges.CaptureFreeRanges(ranges);
+            for (const auto &range : ranges) heap._free_ranges.push_back({range._offset, range._size});
+            heap_indices.emplace(heap._heap_id, snapshot._heaps.size());
+            snapshot._heaps.push_back(std::move(heap));
         }
-        for (const auto &[id, allocation] : _state->_allocations)
+        std::array<u64, 3> published_bytes{}, published_counts{};
+        std::unordered_map<u64, u64> heap_published_bytes;
+        for (const auto &[id, record] : _state->_allocations)
         {
-            if (!allocation._published) continue;
-            auto &class_stats = stats._classes[static_cast<size_t>(allocation._class)];
-            if (allocation._kind == EGpuAllocationKind::kCommitted)
+            const auto event = retired_fences.find(id);
+            const bool retiring = record._retiring || event != retired_fences.end();
+            auto &c = snapshot._classes[static_cast<size_t>(record._class)];
+            if (record._kind == EGpuAllocationKind::kCommitted)
             {
-                ++class_stats._dedicated_allocation_count;
-                class_stats._dedicated_bytes += allocation._size;
+                ++c._dedicated_allocation_count;
+                c._dedicated_bytes += record._size;
             }
             else
             {
-                bool retiring = allocation._retiring;
-                for (auto *event = _state->_inbox->_events; !retiring && event != nullptr; event = event->_next)
-                    retiring = event->_allocation_id == id;
+                if (record._published)
+                {
+                    published_bytes[static_cast<size_t>(record._class)] += record._size;
+                    ++published_counts[static_cast<size_t>(record._class)];
+                    if (include_details) heap_published_bytes[record._heap_id] += record._size;
+                }
                 if (retiring)
                 {
-                    ++class_stats._retiring_allocation_count;
-                    class_stats._retiring_bytes += allocation._size;
-                }
-                else
-                {
-                    ++class_stats._live_allocation_count;
-                    class_stats._live_bytes += allocation._size;
+                    ++c._retiring_allocation_count;
+                    c._retiring_bytes += record._size;
+                    --c._live_allocation_count;
+                    c._live_bytes -= record._size;
+                    if (include_details)
+                    {
+                        auto &heap = snapshot._heaps[heap_indices.at(record._heap_id)];
+                        heap._retiring_bytes += record._size;
+                        heap._live_bytes -= record._size;
+                    }
                 }
             }
+            if (!include_details) continue;
+            GpuNativeAllocationInfo allocation;
+            allocation._allocation_id = id;
+            allocation._heap_id = record._heap_id;
+            allocation._heap_offset = record._offset;
+            allocation._allocation_size = record._size;
+            allocation._alignment = record._alignment;
+            allocation._placed = record._kind == EGpuAllocationKind::kPlaced;
+            allocation._managed = true;
+            allocation._activated = record._activated;
+            allocation._retiring = retiring;
+            allocation._heap_class = HeapClassName(record._class);
+            allocation._fallback_reason = FallbackName(record._fallback_reason);
+            allocation._heap_capacity = allocation._placed ? snapshot._heaps[heap_indices.at(record._heap_id)]._capacity : record._size;
+            if (event != retired_fences.end() && event->second != kInvalidFence) allocation._retire_fence = event->second;
+            snapshot._allocations.push_back(std::move(allocation));
         }
-#if defined(_DEBUG)
-        u64 pending_activation_count = 0u;
-        for (const auto &[id, allocation] : _state->_allocations)
+        for (size_t i = 0; i < 3u; ++i)
         {
-            (void)id;
-            if (allocation._published && allocation._kind == EGpuAllocationKind::kPlaced && !allocation._activated)
-                ++pending_activation_count;
+            auto &c = snapshot._classes[i];
+            c._creating_bytes = c._reserved_bytes - c._free_bytes - published_bytes[i];
+            c._creating_allocation_count = c._live_allocation_count + c._retiring_allocation_count - published_counts[i];
         }
-        if (pending_activation_count != _state->_pending_activation_count.load(std::memory_order_acquire)) std::terminate();
-#endif
-        for (auto *event = _state->_inbox->_events; event != nullptr; event = event->_next) ++stats._pending_event_count;
-        return stats;
+        if (include_details)
+            for (auto &heap : snapshot._heaps) heap._creating_bytes = heap._capacity - heap._free_bytes - heap_published_bytes[heap._heap_id];
+        return snapshot;
     }
 }

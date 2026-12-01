@@ -35,6 +35,7 @@
 #include "RhiBufferPoolValidation.h"
 #include "RhiUploadPageValidation.h"
 #include "RhiGpuHeapValidation.h"
+#include "RhiGpuHeapTelemetryValidation.h"
 #include "RhiGpuHeapLifetimeValidation.h"
 #include "RhiGpuHeapActivationValidation.h"
 #include "RhiGpuHeapProductionValidation.h"
@@ -140,7 +141,8 @@ namespace
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
                         options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" || options._case == L"BUFFER-DYNAMIC" ||
-                        options._case == L"GPU-HEAP-NATIVE" || options._case == L"GPU-HEAP-LIFETIME" ||
+                        options._case == L"GPU-HEAP-NATIVE" || options._case == L"GPU-HEAP-TELEMETRY" || options._case == L"GPU-HEAP-STRESS" ||
+                        options._case == L"GPU-HEAP-LIFETIME" ||
                         options._case == L"GPU-HEAP-ACTIVATION" || options._case == L"GPU-HEAP-PRODUCTION" ||
                         options._case == L"VIEW-INTEGRATION" || options._case == L"VIEW-MIPMAP" || options._case == L"BIND-INTEGRATION" ||
                         options._case == L"BIND-GRAPHICS-UAV" || options._case == L"BIND-LIBRARY" || options._case == L"DEVICE-INTEGRATION" ||
@@ -422,6 +424,8 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);
         else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
         else if (options._case == L"UPLOAD-PAGE") page_shutdown_lease = Tests::RunUploadPageValidation(options._seed, options._output);
+        else if (options._case == L"GPU-HEAP-TELEMETRY") Tests::GpuHeapTelemetryValidation::RunTelemetry(options._seed, options._output);
+        else if (options._case == L"GPU-HEAP-STRESS") Tests::GpuHeapTelemetryValidation::RunStress(options._seed, options._iterations, options._output);
         else if (options._case == L"GPU-HEAP-NATIVE") Tests::RunGpuHeapValidation(options._seed, options._output);
         else if (options._case == L"GPU-HEAP-LIFETIME") Tests::RunGpuHeapLifetimeValidation(options._seed, options._output);
         else if (options._case == L"GPU-HEAP-ACTIVATION") Tests::RunGpuHeapActivationValidation(options._seed, options._output);
