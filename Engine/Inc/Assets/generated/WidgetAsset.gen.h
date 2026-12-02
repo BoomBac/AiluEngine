@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __WIDGETASSET_GEN_H__
 //Class WidgetAsset begin...........................
-#define WIDGETASSET_GEN_H_18_GENERATED_BODY \
+#define WIDGETASSET_GEN_H_19_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_WidgetAsset_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::WidgetAsset>();
 //Class WidgetAsset end...........................
 
 //Class WidgetAssetDocument begin...........................
-#define WIDGETASSET_GEN_H_41_GENERATED_BODY \
+#define WIDGETASSET_GEN_H_44_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_WidgetAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

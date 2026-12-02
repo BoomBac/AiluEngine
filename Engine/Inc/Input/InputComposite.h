@@ -26,6 +26,8 @@ namespace Ailu
     {
     public:
         virtual ~InputCompositeBinding() = default;
+        virtual CpuPayloadUsage GetCpuPayloadUsage() const
+        { return CpuPayloadUsage::Unavailable("Custom input composite must describe its owned CPU payload"); }
 
         /// @brief Evaluate the composite by reading all child bindings and combining
         [[nodiscard]] virtual InputValue Evaluate() const = 0;
@@ -42,6 +44,16 @@ namespace Ailu
     class Axis2DCompositeBinding final : public InputCompositeBinding
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("Owned 2D composite body and child-binding storage");
+            usage.AddBytes(sizeof(*this), sizeof(*this));
+            _up.AccumulateCpuPayload(usage);
+            _down.AccumulateCpuPayload(usage);
+            _left.AccumulateCpuPayload(usage);
+            _right.AccumulateCpuPayload(usage);
+            return usage;
+        }
         InputValue Evaluate() const override
         {
             Vector2f result = Vector2f::kZero;
@@ -111,6 +123,14 @@ namespace Ailu
     class Axis1DCompositeBinding final : public InputCompositeBinding
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("Owned 1D composite body and child-binding storage");
+            usage.AddBytes(sizeof(*this), sizeof(*this));
+            _positive.AccumulateCpuPayload(usage);
+            _negative.AccumulateCpuPayload(usage);
+            return usage;
+        }
         InputValue Evaluate() const override
         {
             f32 result = 0.0f;
@@ -151,6 +171,14 @@ namespace Ailu
     class ButtonWithModifierCompositeBinding final : public InputCompositeBinding
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("Owned modifier composite body and child-binding storage");
+            usage.AddBytes(sizeof(*this), sizeof(*this));
+            _modifier.AccumulateCpuPayload(usage);
+            _button.AccumulateCpuPayload(usage);
+            return usage;
+        }
         InputValue Evaluate() const override
         {
             if (_modifier.Evaluate().AsButton())

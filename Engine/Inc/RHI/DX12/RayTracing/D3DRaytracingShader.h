@@ -16,6 +16,7 @@ namespace Ailu::RHI::DX12
     public:
         D3DRayTracingShader(const WString &sys_path);
         ~D3DRayTracingShader();
+        CpuPayloadUsage GetCpuPayloadUsage() const override;
         const D3D12_DISPATCH_RAYS_DESC& GetDispatchDesc(u32 w,u32 h, u32 depth);
     private:
         void DispatchRays(RHICommandBuffer *cmd, u32 w, u32 h, u32 depth,
@@ -52,6 +53,8 @@ namespace Ailu::RHI::DX12
     private:
         HashMap<Render::ShaderVariantHash, DxrVariant> _dxr_variants;
         ComPtr<ID3DBlob> _byte_code;
+        // Native compile publication updates this; memory queries never traverse a concurrently mutating variant map.
+        std::atomic<u64> _retained_bytecode_bytes{0u};
         // Root signatures
         ComPtr<ID3D12RootSignature> _global_root_signature;
         ID3D12Device5* _dev = nullptr;

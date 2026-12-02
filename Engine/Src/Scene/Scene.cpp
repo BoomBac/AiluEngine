@@ -30,6 +30,66 @@ using namespace Ailu::Render;
 
 namespace Ailu::SceneManagement
 {
+    CpuPayloadUsage Scene::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned ECS/component arrays, identity/BVH/prefab caches and known nested component storage; "
+                                             "excludes private caches, callback closures, allocator/node overhead and referenced assets/GPU data");
+        usage.AddUsage(_register.GetCpuPayloadUsage());
+        usage.AddVector(_tlas_renderables);
+        usage.AddEntries(_pending_delete_entities);
+        usage.AddVector(_pending_scene_commands);
+        usage.AddEntries(_bvh_nodes_range);
+        usage.AddEntries(_mesh_bvh_node_triangle_offset);
+        usage.AddVector(_tlas_nodes);
+        usage.AddEntries(_guid_to_entity);
+        usage.AddVector(_prefab_instances);
+        for (const auto &instance : _prefab_instances)
+        {
+            usage.AddVector(instance._overrides);
+            for (const auto &value : instance._overrides)
+            {
+                usage.AddString(value._component);
+                usage.AddString(value._property);
+            }
+        }
+        if (const auto *manager = _register.GetComponentMgr<ECS::TagComponent>())
+            for (const auto &component : manager->View())
+            {
+                usage.AddString(component._name);
+                usage.AddString(component._tag);
+                usage.AddString(component._source_scene_guid);
+                usage.AddString(component._source_object_guid);
+            }
+        if (const auto *manager = _register.GetComponentMgr<ECS::ScriptComponent>())
+            for (const auto &component : manager->View())
+            {
+                usage.AddVector(component._properties);
+                for (const auto &property : component._properties)
+                {
+                    usage.AddString(property._name);
+                    usage.AddString(property._string_value);
+                    usage.AddString(property._asset_type);
+                }
+            }
+        const auto add_mesh_component = [&usage](const auto &component)
+        {
+            usage.AddVector(component._p_mats);
+            usage.AddVector(component._material_guids);
+            usage.AddVector(component._transformed_aabbs);
+        };
+        if (const auto *manager = _register.GetComponentMgr<ECS::StaticMeshComponent>())
+            for (const auto &component : manager->View()) add_mesh_component(component);
+        if (const auto *manager = _register.GetComponentMgr<ECS::CSkeletonMesh>())
+            for (const auto &component : manager->View()) add_mesh_component(component);
+        if (const auto *manager = _register.GetComponentMgr<ECS::Collider2DComponent>())
+            for (const auto &component : manager->View())
+            {
+                usage.AddVector(component._shapes);
+                usage.AddVector(component._collision_profile._responses);
+            }
+        return usage;
+    }
+
     namespace
     {
         void InstantiateRuntimeMaterials(Scene &scene)

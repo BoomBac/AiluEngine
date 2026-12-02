@@ -227,7 +227,6 @@ int main(int argc, char **argv)
     catch (const std::exception &error) { std::cerr << "FAIL " << error.what() << '\n'; exit_code = 1; }
     ProjectManager::Shutdown();
     TimeMgr::Shutdown();
-    ObjectRegister::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();
     return exit_code;

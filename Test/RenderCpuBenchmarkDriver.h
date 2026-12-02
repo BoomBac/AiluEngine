@@ -279,7 +279,7 @@ namespace Ailu::Tests
             std::fill(_view_membership.begin(), _view_membership.end(), 0u);
             for (const auto &view : renderer.FrameViews())
             {
-                if (view._scene_id != scene.HashCode() || view._frame_index != frame_index)
+                if (view._scene_id != scene.ID() || view._frame_index != frame_index)
                     continue;
                 Require(view_count < visible_counts.size(), "Unexpected CPU renderer view count");
                 for (const auto &[queue_id, objects] : view._cull_result)

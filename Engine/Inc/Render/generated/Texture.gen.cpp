@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_Texture_Type()
 {
 Ailu::Render::GpuResource::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -45,7 +45,7 @@ ClassTypeRegister s_register_Texture(&Ailu::Render::Texture::StaticType, "Ailu::
 const Ailu::Type* Ailu::Render::Z_Construct_Texture2D_Type()
 {
 Ailu::Render::Texture::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -81,7 +81,7 @@ ClassTypeRegister s_register_Texture2D(&Ailu::Render::Texture2D::StaticType, "Ai
 const Ailu::Type* Ailu::Render::Z_Construct_Texture3D_Type()
 {
 Ailu::Render::Texture::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -117,7 +117,7 @@ ClassTypeRegister s_register_Texture3D(&Ailu::Render::Texture3D::StaticType, "Ai
 const Ailu::Type* Ailu::Render::Z_Construct_CubeMap_Type()
 {
 Ailu::Render::Texture::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -153,7 +153,7 @@ ClassTypeRegister s_register_CubeMap(&Ailu::Render::CubeMap::StaticType, "Ailu::
 const Ailu::Type* Ailu::Render::Z_Construct_RenderTexture_Type()
 {
 Ailu::Render::Texture::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -188,7 +188,7 @@ return Ailu::Render::RenderTexture::GetPrivateStaticClass();
 ClassTypeRegister s_register_RenderTexture(&Ailu::Render::RenderTexture::StaticType, "Ailu::Render::RenderTexture");
 const Ailu::Type* Ailu::Render::Z_Construct_SamplerDesc_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -412,7 +412,7 @@ return Ailu::Render::SamplerDesc::GetPrivateStaticClass();
 ClassTypeRegister s_register_SamplerDesc(&Ailu::Render::SamplerDesc::StaticType, "Ailu::Render::SamplerDesc");
 const Ailu::Type* Ailu::Render::Z_Construct_TextureSamplingSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -508,7 +508,7 @@ return Ailu::Render::TextureSamplingSettings::StaticType();
 return Ailu::Render::TextureSamplingSettings::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_TextureSamplingSettings(&Ailu::Render::TextureSamplingSettings::StaticType, "Ailu::Render::TextureSamplingSettings");
-static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureDimension = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureDimension = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ETextureDimension begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ETextureDimension_Type()
 {
@@ -537,7 +537,7 @@ return s_enum_type_ETextureDimension.get();
 }
 //Enum ETextureDimension end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EFilterMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EFilterMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EFilterMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EFilterMode_Type()
 {
@@ -564,7 +564,7 @@ return s_enum_type_EFilterMode.get();
 }
 //Enum EFilterMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EWrapMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EWrapMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EWrapMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EWrapMode_Type()
 {
@@ -591,7 +591,7 @@ return s_enum_type_EWrapMode.get();
 }
 //Enum EWrapMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureFormat = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureFormat = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ETextureFormat begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ETextureFormat_Type()
 {
@@ -664,7 +664,7 @@ return s_enum_type_ETextureFormat.get();
 }
 //Enum ETextureFormat end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECubemapFace = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECubemapFace = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECubemapFace begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ECubemapFace_Type()
 {
@@ -694,7 +694,7 @@ return s_enum_type_ECubemapFace.get();
 }
 //Enum ECubemapFace end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ERenderTargetFormat = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ERenderTargetFormat = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ERenderTargetFormat begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ERenderTargetFormat_Type()
 {

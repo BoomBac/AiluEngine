@@ -1305,6 +1305,43 @@ namespace Ailu::RHI::DX12
         return _pass_elements[pass_index]._variants[variant_hash]._p_sig.Get();
     }
 
+    CpuPayloadUsage D3DShader::GetCpuPayloadUsage() const
+    {
+        // Published snapshots retain the same blobs as the variant elements. Read only the published side to avoid
+        // racing compilation or waiting for an entire compile; shared blob references are counted once.
+        std::shared_lock lock(_snapshot_mutex);
+        std::set<const ID3DBlob *> blobs;
+        auto usage = Shader::GetCpuPayloadUsage();
+        const auto add_blob = [&](const ComPtr<ID3DBlob> &blob)
+        {
+            if (blob != nullptr && blobs.insert(blob.Get()).second) usage.AddBytes(blob->GetBufferSize(), blob->GetBufferSize());
+        };
+        for (const auto &[key, snapshot] : _graphics_snapshots)
+        {
+            add_blob(snapshot->_vertex_shader);
+            add_blob(snapshot->_pixel_shader);
+            add_blob(snapshot->_geometry_shader);
+        }
+        return usage;
+    }
+
+    CpuPayloadUsage D3DComputeShader::GetCpuPayloadUsage() const
+    {
+        auto usage = ComputeShader::GetCpuPayloadUsage();
+        std::lock_guard lock(_ele_lock);
+        std::set<const ID3DBlob *> blobs;
+        for (const auto &kernel : _elements)
+            for (const auto &[variant_hash, variant] : kernel._variants)
+            {
+                if (variant._p_blob != nullptr && blobs.insert(variant._p_blob.Get()).second)
+                {
+                    usage.AddBytes(variant._p_blob->GetBufferSize(), variant._p_blob->GetBufferSize());
+                }
+                usage.AddVector(variant._root_signature_blob);
+            }
+        return usage;
+    }
+
     Vector<CD3DX12_ROOT_PARAMETER1> &D3DShader::GetRootParameters(u16 pass_index, ShaderVariantHash variant_hash)
     {
         return _pass_elements[pass_index]._variants[variant_hash]._root_parameters;

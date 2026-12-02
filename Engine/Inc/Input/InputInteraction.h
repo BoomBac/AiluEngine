@@ -15,6 +15,7 @@
 #define __INPUT_INTERACTION_H__
 
 #include "InputTypes.h"
+#include "Framework/Common/CpuPayload.h"
 #include "InputValue.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Core/Types.h"
@@ -54,6 +55,8 @@ namespace Ailu
     {
     public:
         virtual ~InputInteraction() = default;
+        virtual CpuPayloadUsage GetCpuPayloadUsage() const
+        { return CpuPayloadUsage::Unavailable("Custom InputInteraction must describe its owned CPU payload"); }
 
         /// @brief Process one frame of input; return a phase transition if any
         virtual InputInteractionResult Process(const InputInteractionContext &context) = 0;
@@ -72,6 +75,8 @@ namespace Ailu
     class PressInteraction final : public InputInteraction
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         InputInteractionResult Process(const InputInteractionContext &context) override
         {
             if (!context._was_actuated && context._is_actuated)
@@ -88,6 +93,8 @@ namespace Ailu
     class ReleaseInteraction final : public InputInteraction
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         InputInteractionResult Process(const InputInteractionContext &context) override
         {
             if (context._was_actuated && !context._is_actuated)
@@ -104,6 +111,8 @@ namespace Ailu
     class HoldInteraction final : public InputInteraction
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit HoldInteraction(f32 duration = InputConstants::kDefaultHoldDuration)
             : _duration(duration) {}
 
@@ -161,6 +170,8 @@ namespace Ailu
     class TapInteraction final : public InputInteraction
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit TapInteraction(f32 max_duration = InputConstants::kDefaultTapMaxDuration)
             : _max_duration(max_duration) {}
 

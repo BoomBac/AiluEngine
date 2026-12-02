@@ -241,6 +241,9 @@ namespace Ailu::Render
     public:
         GpuResource();
         virtual ~GpuResource() override;
+        [[nodiscard]] ObjectId AllocationOwnerId() const noexcept;
+        bool SetAllocationOwnerId(ObjectId owner_id) noexcept;
+        void FreezeAllocationOwner() const noexcept;
         virtual void RequireState(RHICommandBuffer *rhi_cmd, EResourceState state, u32 sub_res = kTotalSubRes)
         {
             AL_ASSERT(rhi_cmd != nullptr);
@@ -293,6 +296,9 @@ namespace Ailu::Render
         EGpuResType _res_type = EGpuResType::kBuffer;
         bool _is_ready_for_rendering = false;
         std::atomic<u64> _upload_revision{0u};
+        mutable std::mutex _allocation_owner_mutex;
+        ObjectId _allocation_owner_override = kInvalidObjectId;
+        mutable bool _allocation_owner_frozen = false;
     };
 
     template<typename resource_t>

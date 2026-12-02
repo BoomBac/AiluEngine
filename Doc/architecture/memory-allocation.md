@@ -42,6 +42,23 @@ HeapAllocator retains the existing global allocator mutex and event/statistics o
 Debug active-allocation records and Debug/optimized event telemetry retain Tag; optimized builds still omit detailed per-allocation tracking.
 Source metadata identifies the forwarding allocation site, not an arbitrary business call site.
 
+`OwnedHeapAllocator<T, Tag>` and `OwnedHeapVector<T, Tag>` are explicit stateful alternatives carrying only a numeric ObjectId.
+They never retain Object pointers. Equality compares Tag and OwnerId; copy/move/swap assignment propagation is false.
+Copy construction without an explicit allocator selects owner 0 (unowned); explicit destination allocators preserve the destination identity.
+Same-owner moves can transfer storage; cross-owner move assignment retains the destination allocator and moves elements into its storage.
+Use `CheckedSwap` for owned vectors: unequal owners return false without mutation. Direct STL swap requires equal allocators.
+The stateless HeapAllocator traits and existing aliases remain unchanged.
+
+Allocator telemetry exports fixed per-Tag counters under its existing mutex in all configurations. Requested bytes, allocator charge,
+Page Reserved and OS commit are separate domains: small-allocation charge is the Bin block size; system-allocation charge is the requested
+size including internal header/alignment slack. `_actual_size` still means requested+header+alignment slack, not OS physical consumption.
+Debug active records/events carry owner and charge; `CaptureOwnerStats` is an explicit detailed scan by OwnerId+Tag (owner 0 is excluded).
+Allocator rebind also attributes STL-internal allocations, such as MSVC Debug vector iterator proxies, to the same owner. These are real allocator
+requests outside vector element capacity. Standard name/material storage can be Payload-only in the opposite direction. Therefore Payload Capacity
+and Owner Requested need not match; validate known data-allocation addresses and report ancillary requests separately instead of adjusting either domain.
+Optimized builds report owner aggregates unavailable, while per-Tag counters remain available. Debug invalid/double frees are rejected through
+the existing live map before header access; optimized builds still require a valid allocation pointer and cannot validate arbitrary addresses.
+
 ## Linear and frame PMR resources
 
 `LinearMemoryResource` borrows a `LinearAllocator`; `Render::FrameMemoryResource` borrows a `Render::FrameAllocator`.
@@ -102,10 +119,11 @@ containers into longer-lived ownership. These rules also apply when both resourc
 ## Stable asset CPU payloads
 
 Mesh/SkeletonMesh geometry streams, submesh index buffers, bounds, triangle/BVH arrays, bone attributes and retained previous-vertex data use
-`HeapVector<T, EMemoryTag::kResource>`. MeshArtifact geometry arrays and transferable FBX/glTF geometry buffers use that same allocator so
-tagged rvalue setters retain storage transfer. Span setters copy into the owned resource container. Mesh/SkeletonMesh have no generic
-`std::vector` rvalue compatibility overloads. `Mesh::CreateFromData` accepts Resource HeapVectors for every geometry stream and both the
-outer submesh array and its inner index arrays. Callers create tagged owned data directly or supply an explicit borrowed span for a copy.
+`OwnedHeapVector<T, EMemoryTag::kResource>`, initialized with the Mesh ObjectId after base Object construction. Both outer Submesh storage
+and each inner index array use that ID; GPU reference-slot arrays are owned CPU storage, without counting referenced GPU objects here.
+MeshArtifact and FBX/glTF temporary geometry retain unowned Resource HeapVectors. Mesh rvalue setters move their elements into destination-owned
+storage instead of stealing unowned backing allocations; span setters copy into that storage. Mesh/SkeletonMesh copy and move stay deleted.
+`Mesh::CreateFromData` retains its Resource HeapVector input signatures, including nested index input arrays.
 Imported-mesh cloning reads source spans directly rather than constructing an additional ordinary-Vector copy first.
 
 Texture mip pointer/status arrays and Texture2D imported byte/subresource storage use Resource HeapVectors; TextureArtifact pixel and
@@ -133,6 +151,83 @@ containers end before scope rewind. Material preparation uses a separate functio
 Persistent scene primitive/data vector capacity and GI/material caches keep their existing allocators and lifetimes.
 The capacity pre-scan and stronger completion checks have a cost; retained pages preserve the high-water footprint until preparation destruction.
 These choices do not imply a whole-frame speedup or cover all GI/skinned workloads.
+
+## Native Memory Insights workspace
+
+Window > Memory Insights opens `MemoryInsightsWindow`, a reflected native `DockWindow`; the former ImGui Allocator Debug panel is removed.
+The workspace reuses `MemoryDebugService` and existing allocator, process, DXGI, resource-registry and physical GPU ledger DTOs. Its three small
+CPU/GPU/Snapshots helpers own value caches and native UI subtrees; `UITableElement` virtualizes tables and `UIRenderer` paints trend/heap/page views.
+EditorLayer updates the shared service from its main-thread `OnUpdate`, independently of ImGui. Panel pause, 1/2/5 Hz/manual refresh and visibility
+only control this window's copies. Hidden/collapsed windows do not request detail. Explicit CPU refresh/Page selection use the existing locked capture
+path through service wrappers; neither runtime owners nor GPU waits change.
+
+Overview keeps 600 timestamped samples and at most 256 existing lifecycle markers. Process, CPU requested/reserved, DXGI local/non-local and placed
+heap live/capacity are distinct domains; managed committed bytes, logical resource bytes and shared pool backing are not added to heap capacity.
+GPU inventory is bounded to 8192 resources; detailed physical ledger capture is bounded and reports omitted/conflicting allocation coverage. Page values
+carry capture epochs because there is no page generation. Unknown page pending/corrupt state, Scratch aggregate coverage and missing resource
+associations remain Unavailable. Fixed per-Tag allocator counters are available independently of optimized-build owner aggregates.
+
+Snapshots retain at most eight captures/32 MiB of counted owned-value capacity, with a 4096-resource inventory limit; CPU bin/tag capture is explicit.
+The budget sums tracked DTO/vector/string capacities and excludes allocator and container metadata. CPU addresses
+are never stable allocation identities. Complete same-session GPU handle/generation/native-version identities support conditional added/removed
+comparison; partial inventories do not. JSON exports use unique files in the chosen artifact directory. Each embedded Memory Insights document uses
+schema version 2 and includes bounded object summaries/session identity; the outer A/B comparison wrapper remains version 1 and embeds the legacy
+Memory Diagnostics snapshot-v1 metric/table documents. This wrapper is not a CLI run bundle. Growth alone is not leak attribution.
+
+Detailed inventories join typed CPU payload, owner-aware CPU allocator records, GPU logical resources and managed GPU physical allocations by numeric
+ObjectId. `CaptureEngineStats` remains the fast path and does not scan owner allocations; `CaptureEngineInventory` and the CPU-only
+`CaptureObjectMemoryInventory` perform detailed capture. The CPU owner scan is one bounded bulk pass. Each object row carries independent optional
+values and coverage status/note/counts for CPU payload, CPU allocation, GPU logical and GPU physical domains. Missing data is null/Unavailable,
+partial sources and row limits are labelled, and owner 0 is reported in separate unowned subtotals. The joined object list is capped at 8192 rows;
+the observed union count is not a claim about objects hidden by a truncated source. GPU logical bytes deduplicate Resource ObjectId and group by
+AllocationOwnerId. GPU physical bytes deduplicate AllocationId and use managed native allocation requirements; total is live plus retiring, with
+retiring a subset. Heap capacity is not added to object physical totals. No ObjectRegister pointers are retained. Asset GUID is currently null and
+cross-session asset matching is not implemented; process-local session IDs only permit same-process snapshot comparison.
+
+Snapshots default to native Object distribution: CPU asset payload and GPU logical resource bytes are separate selectable domains, with a two-level
+type/object Treemap and a linked virtual table. Clicking a type drills into its objects; All types returns. Percent Captured uses the known-byte
+total of the selected captured domain, and Percent In type uses the original type total. Search only changes the visible subtotal/normalized
+layout; those denominators remain fixed. Unknown byte sizes are listed as Unavailable and receive no fictitious area; known zero sizes have zero area.
+The existing A/B grouped and GPU-identity comparisons remain selectable views.
+Treemap category colors are assigned from the complete captured type set before filtering, so search/drill do not recolor categories. Small unselected
+groups render as a single labelled type block (vertical label for narrow strips); clicking the group clears object search and expands all its captured
+objects. Ordinary group/object totals and area weights remain unchanged. Native inset borders are painted after all category fills.
+
+Explicit snapshots request at most4096 CPU object records through the optional `cpu_asset_limit` in MemoryDebugService. Saved snapshots retain only
+bounded object summaries and GPU resource summaries; raw GPU allocation and heap vectors are released after aggregation. ResourceMgr emits these
+owned name/type/Object-ID/payload-byte values inside its existing deduplicated CPU payload calculation loop, with unchanged temporary-ref/lock
+ownership; ordinary stats requests keep the default zero limit and emit no object rows.
+
+All 21 registered asset runtime types implement the optional `ICpuPayloadProvider` capability in `Framework/Common/CpuPayload.h`; Object is unchanged.
+The query returns named `CpuPayloadUsage` used/capacity/availability/static coverage fields. Helpers count retained vector capacities, node-value payload
+(excluding implementation node/bucket overhead) and external strings (excluding inline buffers already embedded in their parent value).
+Owners measure their actual retained data under existing owning-thread/lock rules, without loading, serializing, compiling or waiting for GPU work.
+Mesh/SkeletonMesh use their real owned container capacities. Texture records actual pixel allocation sizes separately from mutable texture metadata,
+plus retained imported staging/bookkeeping; no CPU pixels are inferred from GPU dimensions. Shader/ComputeShader retain published bytecode/constant/root
+signature accounting; Material retains persistent pass blocks and value buffers. Other providers cover animation/skeleton, input, audio metadata,
+scripts, sprites, graph, prefab, authored Widget trees, Scene ECS/identity buffers and probe coefficients. Every provider returns its coverage exclusions.
+Audio backend PCM/decoder storage, Font shared raster caches, system/private/COM/driver data and reflected control internals remain separate owners/subsets.
+
+ResourceMgr performs one capability dispatch per deduplicated runtime Object. It also queries its default Font using an explicit non-Object owner key.
+`CpuPayloadContext` is local to one capture; Widget owners claim shared node identities once, and later aliases contribute only their independent data.
+Unknown types/data remain null+reason and count as unavailable; known zero remains available. Generic per-type rows carry object/measured/unavailable counts
+and known used/capacity totals. These rows drive Overview, snapshot metrics and automation JSON without adding per-type UI branches.
+Object rows include used/capacity and coverage notes; Treemap uses known used bytes. Old type-specific CPU aggregate fields and pair getters are removed;
+consumers use `_types` and the unified query. These values are not process RAM/GPU residency and cannot identify CPU allocations across captures.
+Native telemetry/capability consumers must rebuild; asset serialization/artifact formats are unchanged.
+
+### Extending CPU asset payload coverage
+
+Add `public ICpuPayloadProvider` after the existing reflected engine base, then implement `GetCpuPayloadUsage() const` on the owner.
+Start with `CpuPayloadUsage::Known("precise coverage and exclusions")`, add owned storage with `AddVector`, `AddEntries`, `AddString` and checked
+`AddBytes`/`AddUsage`, and inspect nested containers explicitly. Do not recurse into referenced assets or count enclosing inline storage twice.
+Unknown custom/native data can return `Unavailable(reason)`; an empty measured payload returns Known with zero bytes.
+For shared owned CPU blocks, also override the context-taking query and use capture-local `context.Claim(block)` before traversing them;
+standalone queries may create their own context. The ordinary no-argument query is sufficient for exclusively owned payload.
+
+Registering the runtime Object through the existing resource/asset lifecycle then makes its values appear in `_types`, bounded `_objects`, native type/object
+views and JSON automatically. No collector sizing branch, new category DTO field or per-type UI/export switch is required.
+Add a capability assertion for a new handler type plus focused empty/growth/release/reference tests, then run MemoryTelemetrySmoke using Debug.
 
 ## Validation entry points
 

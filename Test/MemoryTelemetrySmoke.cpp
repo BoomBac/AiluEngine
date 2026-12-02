@@ -9,11 +9,19 @@
 #include "Render/FrameResource.h"
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
+#include "Render/Material.h"
 #include "Render/Texture.h"
 #include "RHI/Types/Format.h"
 #include "Scene/Scene.h"
+#include "CpuPayloadRenderCases.h"
+#include "CpuPayloadAnimationCases.h"
+#include "CpuPayloadDocumentCases.h"
 
 #include <chrono>
+#include <array>
+#include <algorithm>
+#include <limits>
+#include <type_traits>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +29,8 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <d3dcommon.h>
+#include <set>
 
 namespace
 {
@@ -81,6 +91,176 @@ namespace
         return per_layer * std::max<u64>(1u, desc._array_layers) * std::max<u64>(1u, desc._sample_count);
     }
 
+    CpuAssetPayloadTypeStats FindPayloadType(const CpuAssetPayloadStats &stats, const String &name)
+    {
+        const auto it = std::find_if(stats._types.begin(), stats._types.end(), [&](const auto &row) { return row._type == name; });
+        return it == stats._types.end() ? CpuAssetPayloadTypeStats{} : *it;
+    }
+
+    class PayloadFixtureAsset final : public Object, public ICpuPayloadProvider
+    {
+    public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("New provider fixture, no ResourceMgr type-specific registration");
+            usage.AddBytes(17u, 31u);
+            return usage;
+        }
+    };
+
+    void CheckUnifiedPayload(MemoryDebugService &service)
+    {
+        static_assert(std::is_base_of_v<ICpuPayloadProvider, Shader>);
+        static_assert(std::is_base_of_v<ICpuPayloadProvider, ComputeShader>);
+        static_assert(std::is_base_of_v<ICpuPayloadProvider, Material>);
+        auto zero = CpuPayloadUsage::Known("fixture");
+        zero.AddBytes(0u, 0u);
+        Check(zero._available && zero._used_bytes == 0u && zero._capacity_bytes == 0u, "Known zero is available");
+        auto overflow = CpuPayloadUsage::Known("fixture");
+        overflow.AddBytes(std::numeric_limits<u64>::max(), std::numeric_limits<u64>::max());
+        overflow.AddBytes(1u, 1u);
+        Check(!overflow._available, "Payload addition rejects overflow");
+        auto unknown = CpuPayloadUsage::Known("fixture");
+        unknown.AddUsage(CpuPayloadUsage::Unavailable("custom data unavailable"));
+        Check(!unknown._available, "Nested unavailable payload preserves unknown state");
+        auto empty_material = MakeRef<Material>();
+        const auto empty_usage = empty_material->GetCpuPayloadUsage();
+        Check(empty_usage._available && empty_usage._used_bytes == 0u, "Empty Material has known zero parameter payload");
+        auto compute = MakeRef<ComputeShader>();
+        const u64 compute_bytes = 2u * ComputeShader::kCBufferSize;
+        Check(compute->GetCpuPayloadUsage()._used_bytes == compute_bytes, "Compute CPU constant arrays are counted");
+        auto compiled_compute = ResourceMgr::Get().Load<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
+        Check(compiled_compute != nullptr && compiled_compute->GetCpuPayloadUsage()._used_bytes > compute_bytes,
+              "DX12 Compute payload includes compiled bytecode and root-signature bytes");
+        auto material = Material::CreateStandard("TelemetryMaterialPayload");
+        auto *shader = material->GetShader();
+        Check(shader != nullptr && shader->PassCount() > 0, "Standard material fixture has a loaded Shader");
+        if (shader == nullptr || shader->PassCount() == 0) return;
+        u64 block_bytes = 0u;
+        for (u16 pass = 0u; pass < shader->PassCount(); ++pass) block_bytes += material->GetPropertyBlock(pass)->_size;
+        const auto material_payload = material->GetCpuPayloadUsage();
+        Check(block_bytes >= 256u * shader->PassCount() && material_payload._used_bytes > block_bytes &&
+              material_payload._capacity_bytes >= material_payload._used_bytes, "Material counts aligned blocks and independent cached values");
+        auto instance = material->CreateInstance();
+        Check(instance->GetShader() == shader && instance->GetCpuPayloadUsage()._used_bytes == material_payload._used_bytes,
+              "Material instance owns its parameter payload while sharing Shader");
+        u64 bytecode_bytes = 0u;
+        std::set<ID3DBlob *> blobs;
+        for (u16 pass = 0u; pass < shader->PassCount(); ++pass)
+            for (const auto &[variant_hash, variant] : shader->GetPassInfo(pass)._variants)
+            {
+                if (shader->GetVariantState(pass, variant_hash) != EShaderVariantState::kReady) continue;
+                for (auto stage : {EShaderType::kVertex, EShaderType::kPixel, EShaderType::kGeometry})
+                {
+                    auto *blob = static_cast<ID3DBlob *>(shader->GetByteCode(stage, pass, variant_hash));
+                    if (blob != nullptr && blobs.insert(blob).second) bytecode_bytes += blob->GetBufferSize();
+                }
+            }
+        Check(bytecode_bytes > 0u && shader->GetCpuPayloadUsage()._used_bytes == bytecode_bytes,
+              "Graphics payload matches unique retained stage bytecode");
+        auto &resources = ResourceMgr::Get();
+        const auto before = service.CaptureEngineStats(false)._cpu_assets;
+        const String material_type = material->GetType()->FullName(), compute_type = compute->GetType()->FullName();
+        const auto before_material = FindPayloadType(before, material_type), before_compute = FindPayloadType(before, compute_type);
+        const String prefix = "engine://__telemetry_payload_test/";
+        resources.RegisterResource(prefix + "material", material);
+        resources.RegisterResource(prefix + "material_alias", material);
+        resources.RegisterResource(prefix + "instance", instance);
+        resources.RegisterResource(prefix + "empty", empty_material);
+        resources.RegisterResource(prefix + "compute", compute);
+        resources.RegisterResource(prefix + "shader_alias", shader->SharedFromThis());
+        const auto after = service.CaptureEngineStats(false, kMemoryInventoryMaxExportLimit)._cpu_assets;
+        const auto after_material = FindPayloadType(after, material_type), after_compute = FindPayloadType(after, compute_type);
+        Check(after_material._object_count == before_material._object_count + 3u &&
+              after_material._used_bytes == before_material._used_bytes + material_payload._used_bytes + instance->GetCpuPayloadUsage()._used_bytes,
+              "Generic type summary deduplicates aliases and counts independent Material instances");
+        Check(after_compute._object_count == before_compute._object_count + 1u && after_compute._used_bytes == before_compute._used_bytes + compute_bytes,
+              "Generic Compute summary counts retained constants once");
+        auto type_total = CpuPayloadUsage::Known("type totals");
+        u64 object_count = 0u, measured_count = 0u, unavailable_count = 0u;
+        for (const auto &type : after._types)
+        {
+            type_total.AddBytes(type._used_bytes, type._capacity_bytes);
+            object_count += type._object_count;
+            measured_count += type._measured_count;
+            unavailable_count += type._unavailable_count;
+        }
+        Check(type_total._available && type_total._used_bytes == after._total_tracked_cpu_bytes &&
+              type_total._capacity_bytes == after._total_tracked_cpu_capacity_bytes && object_count == after._object_count &&
+              measured_count == after._measured_object_count && unavailable_count == after._unavailable_object_count,
+              "Generic type counts and used/capacity sums exactly match engine payload totals");
+        for (const auto &object : {std::static_pointer_cast<Object>(material), std::static_pointer_cast<Object>(empty_material),
+                                   std::static_pointer_cast<Object>(compute), shader->SharedFromThis()})
+        {
+            const String identity = std::format("object:{}", object->ID());
+            const auto row = std::find_if(after._objects.begin(), after._objects.end(), [&](const auto &entry) { return entry._identity == identity; });
+            const auto expected = dynamic_cast<const ICpuPayloadProvider *>(object.get())->GetCpuPayloadUsage();
+            Check(row != after._objects.end() && row->_object_id == object->ID() &&
+                  row->_payload_bytes == expected._used_bytes && row->_capacity_bytes == expected._capacity_bytes &&
+                  !row->_coverage_note.empty() && row->_unavailable_reason.empty(), "Object/Treemap rows expose used/capacity and coverage, including zero");
+        }
+        for (const auto *name : {"material", "material_alias", "instance", "empty", "compute", "shader_alias"}) resources.UnRegisterResource(prefix + name);
+        Check(FindPayloadType(service.CaptureEngineStats(false)._cpu_assets, material_type)._used_bytes == before_material._used_bytes,
+              "Unregistered assets leave the generic statistics domain");
+
+        const auto generic_before = service.CaptureEngineStats(false)._cpu_assets;
+        auto extra = MakeRef<PayloadFixtureAsset>();
+        auto unsupported = MakeRef<Object>();
+        resources.RegisterResource(prefix + "new_provider", extra);
+        resources.RegisterResource(prefix + "new_provider_alias", extra);
+        resources.RegisterResource(prefix + "unsupported", unsupported);
+        const auto generic_after = service.CaptureEngineStats(false, kMemoryInventoryMaxExportLimit)._cpu_assets;
+        Check(generic_after._object_count == generic_before._object_count + 2u &&
+              generic_after._total_tracked_cpu_bytes == generic_before._total_tracked_cpu_bytes + 17u &&
+              generic_after._total_tracked_cpu_capacity_bytes == generic_before._total_tracked_cpu_capacity_bytes + 31u &&
+              generic_after._unavailable_object_count == generic_before._unavailable_object_count + 1u,
+              "New provider types automatically join generic totals; unsupported objects are counted as unavailable");
+        const String unknown_identity = std::format("object:{}", unsupported->ID());
+        const auto unknown_row = std::find_if(generic_after._objects.begin(), generic_after._objects.end(),
+            [&](const auto &row) { return row._identity == unknown_identity; });
+        Check(unknown_row != generic_after._objects.end() && unknown_row->_object_id == unsupported->ID() &&
+              !unknown_row->_payload_bytes && !unknown_row->_capacity_bytes &&
+              !unknown_row->_unavailable_reason.empty(), "Unknown payload remains null with a reason instead of fictitious zero bytes");
+        for (const auto *name : {"new_provider", "new_provider_alias", "unsupported"}) resources.UnRegisterResource(prefix + name);
+
+        auto mesh = MakeRef<Mesh>("OwnerPayloadFixture");
+        const std::array<Vector3f, 3> vertices{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}};
+        mesh->SetVertices(vertices);
+        resources.RegisterResource(prefix + "mesh", mesh);
+        resources.RegisterResource(prefix + "mesh_alias", mesh);
+        const auto mesh_capture = service.CaptureEngineStats(false, kMemoryInventoryMaxExportLimit)._cpu_assets;
+        const auto mesh_rows = std::count_if(mesh_capture._objects.begin(), mesh_capture._objects.end(),
+            [&](const auto &row) { return row._object_id == mesh->ID(); });
+        const auto mesh_row = std::find_if(mesh_capture._objects.begin(), mesh_capture._objects.end(),
+            [&](const auto &row) { return row._object_id == mesh->ID(); });
+        const auto mesh_usage = mesh->GetCpuPayloadUsage();
+        Check(mesh_rows == 1 && mesh_row->_payload_bytes == mesh_usage._used_bytes && mesh_row->_capacity_bytes == mesh_usage._capacity_bytes,
+              "Mesh aliases join to one typed ObjectId payload row with independent used/capacity metrics");
+        for (const auto &row : mesh_capture._objects)
+            if (row._identity == "resource_mgr:default_font")
+                Check(row._object_id == kInvalidObjectId, "Font provider has no fabricated Object identity");
+        resources.UnRegisterResource(prefix + "mesh");
+        resources.UnRegisterResource(prefix + "mesh_alias");
+
+        SkeletonMesh skeleton_mesh("PreviousVerticesOwnerFixture");
+        skeleton_mesh.SetVertices(vertices);
+        skeleton_mesh.BuildDerivedData();
+        const auto before_previous = skeleton_mesh.GetCpuPayloadUsage();
+        skeleton_mesh.Apply();
+        Vector<AllocatorAllocationSnapshot> owner_allocations;
+        Allocator::Get().CaptureActiveAllocations(owner_allocations);
+        const auto previous = skeleton_mesh.GetPreviousVertices();
+        const auto previous_allocation = std::find_if(owner_allocations.begin(), owner_allocations.end(),
+            [&](const auto &entry) { return entry._address == reinterpret_cast<u64>(previous.data()); });
+        Check(previous.size() == vertices.size() && previous_allocation != owner_allocations.end() &&
+              previous_allocation->_owner_id == skeleton_mesh.ID(), "Retained previous vertices are allocated under SkeletonMesh ObjectId");
+        const auto after_previous = skeleton_mesh.GetCpuPayloadUsage();
+        Check(previous_allocation != owner_allocations.end() &&
+              after_previous._used_bytes == before_previous._used_bytes + vertices.size() * sizeof(Vector3f) &&
+              after_previous._capacity_bytes == before_previous._capacity_bytes + previous_allocation->_requested_size,
+              "SkeletonMesh previous-vertex payload remains independent from allocator charge");
+    }
+
     void WriteReportJson(const std::filesystem::path &path, const EngineMemoryStatsSnapshot &stats,
                          const EngineMemoryInventorySnapshot &inv, bool bounded_ok, bool buffer_ok, bool texture_ok,
                          bool pool_fence_ok)
@@ -121,9 +301,23 @@ namespace
         out << "  },\n";
         out << "  \"cpu_assets\": {\n";
         out << "    \"available\": " << (stats._cpu_assets._available ? "true" : "false") << ",\n";
-        out << "    \"mesh_count\": " << stats._cpu_assets._mesh_count << ",\n";
-        out << "    \"texture_count\": " << stats._cpu_assets._texture_count << ",\n";
+        out << "    \"object_count\": " << stats._cpu_assets._object_count << ",\n";
+        out << "    \"measured_object_count\": " << stats._cpu_assets._measured_object_count << ",\n";
+        out << "    \"unavailable_object_count\": " << stats._cpu_assets._unavailable_object_count << ",\n";
         out << "    \"total_tracked_cpu_bytes\": " << stats._cpu_assets._total_tracked_cpu_bytes << ",\n";
+        out << "    \"total_tracked_cpu_capacity_bytes\": " << stats._cpu_assets._total_tracked_cpu_capacity_bytes << ",\n";
+        out << "    \"types\": [";
+        bool first_type = true;
+        for (const auto &type : stats._cpu_assets._types)
+        {
+            if (!first_type) out << ',';
+            first_type = false;
+            out << "{\"type\":\"" << JsonEscape(type._type) << "\",\"object_count\":" << type._object_count
+                << ",\"measured_count\":" << type._measured_count << ",\"unavailable_count\":" << type._unavailable_count
+                << ",\"used_bytes\":" << (type._measured_count != 0u ? std::to_string(type._used_bytes) : "null")
+                << ",\"capacity_bytes\":" << (type._measured_count != 0u ? std::to_string(type._capacity_bytes) : "null") << '}';
+        }
+        out << "],\n";
         out << "    \"coverage_note\": \"" << JsonEscape(stats._cpu_assets._coverage_note) << "\"\n";
         out << "  },\n";
         out << "  \"gpu_summary\": {\n";
@@ -177,6 +371,19 @@ int main(int argc, char **argv)
         }
 
         auto &mem_svc = MemoryDebugService::Get();
+        CheckUnifiedPayload(mem_svc);
+        CpuPayloadTests::CheckRenderPayload(Check);
+        CpuPayloadTests::CheckAnimationPayload(Check);
+        CpuPayloadTests::CheckDocumentPayload(Check);
+
+        const auto cpu_summary = mem_svc.CaptureEngineStats(false)._cpu_assets;
+        Check(!cpu_summary._objects_included && cpu_summary._objects.empty(), "Quick CPU telemetry does not enumerate object records");
+        if (cpu_summary._available)
+        {
+            const auto cpu_objects = mem_svc.CaptureEngineStats(false, 1u)._cpu_assets;
+            Check(cpu_objects._objects_included && cpu_objects._objects.size() <= 1u &&
+                  cpu_objects._objects_truncated == (cpu_objects._object_count > 1u), "Explicit CPU object inventory respects its requested bound");
+        }
 
         // 1. Bounded telemetry & L0 zero-detail contract
         Check(!mem_svc.IsTrackLeaksEnabled(), "MemoryDebugService disables live allocation tracking by default");

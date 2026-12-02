@@ -2,6 +2,9 @@
 
 ## Purpose
 
+Object instance cache keys use full-width `ObjectId`; see [object-identity.md](object-identity.md). Shader/pass/variant selection is explicit,
+without a shader-only ID counter or packed ShaderHash. Camera RuntimeId, shader snapshot identity/revision and canonical PSO keys remain separate.
+
 本文档描述 AiluEngine 当前主要 rendering data flow，并明确新旧路径。
 
 Environment cubemap generation initializes its six camera constant buffers with no exposure-history texture and scalar

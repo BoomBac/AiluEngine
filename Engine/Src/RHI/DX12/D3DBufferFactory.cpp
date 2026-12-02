@@ -69,7 +69,8 @@ namespace Ailu::RHI::DX12
     }
 
     BufferCreationResult CreateBufferResource(ID3D12Device *device, const BufferDesc &desc, D3DGpuMemoryAllocator &allocation_owner,
-                                               bool allow_placed, const DxgiVideoMemoryStats *budget, ID3D12Resource **resource)
+                                               GpuResourceIdentity identity, bool allow_placed, const DxgiVideoMemoryStats *budget,
+                                               ID3D12Resource **resource)
     {
         if (resource == nullptr) return {"Buffer creation requires an output address", E_INVALIDARG};
         *resource = nullptr;
@@ -82,7 +83,8 @@ namespace Ailu::RHI::DX12
         const bool is_acceleration_structure = HasAnyFlags(desc._usage, EBufferUsage::kAccelerationStructure);
         if (desc._memory == EMemoryUsage::kGpuOnly && !is_acceleration_structure && allow_placed)
         {
-            const D3DGpuResourceRequest request{native_desc, EGpuHeapClass::kBuffer, initial_state, nullptr};
+            const D3DGpuResourceRequest request{native_desc, EGpuHeapClass::kBuffer, initial_state, nullptr,
+                                                identity._resource_object_id, identity._owner_object_id};
             auto created = allocation_owner.CreateResource(request, budget);
             if (!created)
                 return {created._error ? created._error : "DX12 buffer allocator returned no native resource",
@@ -101,7 +103,7 @@ namespace Ailu::RHI::DX12
         const auto fallback_reason = is_acceleration_structure ? EGpuFallbackReason::kAccelerationStructure :
             (desc._memory == EMemoryUsage::kCpuUpload ? EGpuFallbackReason::kUpload :
              (desc._memory == EMemoryUsage::kCpuReadback ? EGpuFallbackReason::kReadback : EGpuFallbackReason::kDisabled));
-        const HRESULT tag_result = allocation_owner.TagCommittedResource(committed_resource.Get(), fallback_reason);
+        const HRESULT tag_result = allocation_owner.TagCommittedResource(committed_resource.Get(), fallback_reason, identity);
         if (FAILED(tag_result)) return {"DX12 committed buffer allocation tagging failed", tag_result, native_desc.Width, initial_state};
 
         GpuAllocationInfo allocation;
@@ -111,5 +113,11 @@ namespace Ailu::RHI::DX12
         BufferCreationResult result{nullptr, S_OK, native_desc.Width, initial_state, allocation};
         *resource = committed_resource.Detach();
         return result;
+    }
+
+    BufferCreationResult CreateBufferResource(ID3D12Device *device, const BufferDesc &desc, D3DGpuMemoryAllocator &allocation_owner,
+                                               bool allow_placed, const DxgiVideoMemoryStats *budget, ID3D12Resource **resource)
+    {
+        return CreateBufferResource(device, desc, allocation_owner, GpuResourceIdentity{}, allow_placed, budget, resource);
     }
 }

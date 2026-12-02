@@ -836,7 +836,7 @@ static void GenerateClassTypeInfo(const AiluHeadTool::ClassInfo &class_info,
     file << "{" << std::endl;
     if (!class_info._parent.empty())
         file << std::format("{}::StaticType();",class_info._parent) << std::endl;
-    file << std::format("static std::unique_ptr<Ailu::Type> cur_type = nullptr;") << std::endl;
+    file << "static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);" << std::endl;
     file << std::format("if(cur_type == nullptr)") << std::endl;
     file << "{" << std::endl;
     file << "TypeInitializer initializer;" << endl;
@@ -961,7 +961,7 @@ static void GenerateEnumTypeInfo(const AiluHeadTool::EnumInfo &enum_info, std::o
 {
     const std::string full_name = enum_info._namespace.empty() ? enum_info._name : enum_info._namespace + "::" + enum_info._name;
     std::string type_ins_name = std::format("s_enum_type_{}", enum_info._name);
-    file << std::format("static std::unique_ptr<Ailu::Enum> {} = nullptr;", type_ins_name) << std::endl;
+    file << std::format("static std::unique_ptr<Ailu::Enum> {} = (Ailu::ObjectRegister::Get(), nullptr);", type_ins_name) << std::endl;
     const std::string construct_enum_func = EnumConstructorName(enum_info);
     file << "//Enum " << enum_info._name << " begin..........................." << std::endl;
     file << std::format("const Ailu::Enum* {}()", construct_enum_func) << std::endl;

@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_PrefabAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -107,7 +107,7 @@ return Ailu::PrefabAssetDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_PrefabAssetDocument(&Ailu::PrefabAssetDocument::StaticType, "Ailu::PrefabAssetDocument");
 const Ailu::Type* Ailu::Z_Construct_PrefabEntityDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

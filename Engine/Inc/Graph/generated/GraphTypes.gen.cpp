@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_GraphPinData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -211,7 +211,7 @@ return Ailu::GraphPinData::GetPrivateStaticClass();
 ClassTypeRegister s_register_GraphPinData(&Ailu::GraphPinData::StaticType, "Ailu::GraphPinData");
 const Ailu::Type* Ailu::Z_Construct_GraphNodeData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -435,7 +435,7 @@ return Ailu::GraphNodeData::GetPrivateStaticClass();
 ClassTypeRegister s_register_GraphNodeData(&Ailu::GraphNodeData::StaticType, "Ailu::GraphNodeData");
 const Ailu::Type* Ailu::Z_Construct_GraphLinkData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -554,7 +554,7 @@ return Ailu::GraphLinkData::GetPrivateStaticClass();
 ClassTypeRegister s_register_GraphLinkData(&Ailu::GraphLinkData::StaticType, "Ailu::GraphLinkData");
 const Ailu::Type* Ailu::Z_Construct_GraphCommentData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -692,7 +692,7 @@ return Ailu::GraphCommentData::StaticType();
 return Ailu::GraphCommentData::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_GraphCommentData(&Ailu::GraphCommentData::StaticType, "Ailu::GraphCommentData");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphPinDirection = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphPinDirection = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EGraphPinDirection begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EGraphPinDirection_Type()
 {
@@ -717,7 +717,7 @@ return s_enum_type_EGraphPinDirection.get();
 }
 //Enum EGraphPinDirection end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphPinKind = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphPinKind = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EGraphPinKind begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EGraphPinKind_Type()
 {
@@ -742,7 +742,7 @@ return s_enum_type_EGraphPinKind.get();
 }
 //Enum EGraphPinKind end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphNodeFlag = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphNodeFlag = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EGraphNodeFlag begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EGraphNodeFlag_Type()
 {
@@ -772,7 +772,7 @@ return s_enum_type_EGraphNodeFlag.get();
 }
 //Enum EGraphNodeFlag end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphLinkFlag = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EGraphLinkFlag = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EGraphLinkFlag begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EGraphLinkFlag_Type()
 {

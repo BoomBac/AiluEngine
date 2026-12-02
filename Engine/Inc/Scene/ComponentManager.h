@@ -14,6 +14,16 @@ namespace Ailu
         class ComponentManager : public IComponentManager
         {
         public:
+            CpuPayloadUsage GetCpuPayloadUsage() const final
+            {
+                auto usage = CpuPayloadUsage::Known("Packed component/entity arrays and lookup values; "
+                                                     "excludes nested component storage and hash buckets/nodes");
+                usage.AddVector(_comps);
+                usage.AddVector(_entities);
+                usage.AddEntries(_lut);
+                return usage;
+            }
+
             Ref<IComponentManager> Clone() final
             {
                 auto copy = std::make_shared<ComponentManager<T>>();

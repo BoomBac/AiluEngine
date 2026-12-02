@@ -80,6 +80,12 @@ namespace Ailu::Editor
     {
         return {std::min(MeasureWidth(_caption), std::max(0.0f, _content_rect.z)), 24.0f};
     }
+    Vector2f GraphicsAnalyzerSummaryText::MeasureDesiredSize(f32 available_width)
+    {
+        auto desired = MeasureDesiredSize();
+        if (available_width >= 0.0f) desired.x = std::min(desired.x, available_width);
+        return desired;
+    }
 
     void GraphicsAnalyzerSummaryText::PostArrange() { RefreshSummary(); }
 }

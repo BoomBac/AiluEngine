@@ -69,7 +69,6 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 
 #include "Widgets/CommonView.h"
-#include "Widgets/AllocatorDebugPanel.h"
 #include "Widgets/UIAnimationDemo.h"
 #include "Widgets/RenderView.h"
 #include "Widgets/ResourceBrowser.h"
@@ -1812,6 +1811,7 @@ namespace Ailu
         void EditorLayer::OnUpdate(f32 dt)
         {
             PROFILE_BLOCK_CPU("EditorLayer::OnUpdate")
+            MemoryDebugService::Get().Tick(dt);
             if (auto *task_service = EditorApp::GetEditor()->GetTaskService(); task_service != nullptr)
                 task_service->Tick();
             UpdateEditorChrome(dt);
@@ -2006,6 +2006,7 @@ namespace Ailu
                         DockManager::Get().AddDock(MakeRef<EditorPreferencesWindow>());
                 }});
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
+                window_entries.push_back({"Memory Insights", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::MemoryInsightsWindow"); }});
                 window_entries.push_back({"Asset Doctor", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::AssetDoctorWindow"); }});
                 window_entries.push_back({"Graphics Analyzer", []()
                 {
@@ -2637,7 +2638,6 @@ namespace Ailu
             static bool s_show_imguinode = false;
             static bool s_show_ui_reflector = false;
             static bool s_show_resource_browser = false;
-            static bool s_show_allocator_debug_panel = false;
 
         static void ShowThreadPoolView(bool *is_show)
         {
@@ -2675,7 +2675,6 @@ namespace Ailu
         {
             static bool s_show_undo_view = false;
             static String s_package_player_status = "Idle";
-            MemoryDebugService::Get().Tick(TimeMgr::s_delta_time);
 
             auto *task_service = EditorApp::GetEditor()->GetTaskService();
             EditorTaskStatus package_status;
@@ -2908,7 +2907,6 @@ namespace Ailu
                 ImGui::Checkbox("ShowNode", &s_show_imguinode);
                 ImGui::Checkbox("ShowUIReflector", &s_show_ui_reflector);
                 ImGui::Checkbox("ShowResourceBrowser", &s_show_resource_browser);
-                ImGui::Checkbox("AllocatorDebug", &s_show_allocator_debug_panel);
                 auto &raytracing = RenderPipeline::Get().GetRenderer()->_is_use_raytracing;
                 bool raytracing_enabled = raytracing.load();
                 if (ImGui::Checkbox("Raytracing Pipeline", &raytracing_enabled))
@@ -3126,8 +3124,6 @@ namespace Ailu
             }
             if (s_show_resource_browser)
                 ShowResourceBrowserWindow(&s_show_resource_browser);
-            if (s_show_allocator_debug_panel)
-                ShowAllocatorDebugPanelWindow(&s_show_allocator_debug_panel);
             s_prifile_wd->Show();
         }
 

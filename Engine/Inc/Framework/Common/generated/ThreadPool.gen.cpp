@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EThreadStatus = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EThreadStatus = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EThreadStatus begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Core_EThreadStatus_Type()
 {

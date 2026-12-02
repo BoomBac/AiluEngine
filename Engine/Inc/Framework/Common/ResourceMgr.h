@@ -162,7 +162,7 @@ namespace Ailu
         static ResourceMgr* TryGet();
         using ResourcePoolContainer = Map<String, Ref<Object>>;
         using ResourcePoolContainerIter = ResourcePoolContainer::iterator;
-        using ResourcePoolLut = Map<u32, ResourcePoolContainer::iterator>;
+        using ResourcePoolLut = Map<ObjectId, ResourcePoolContainer::iterator>;
         using ResourceTypeLut = Map<const Type *, Vector<ResourcePoolContainerIter>>;
         using ResourceTask = std::function<bool()>;
         using OnResourceTaskCompleted = std::function<void(Ref<void> asset)>;
@@ -185,7 +185,7 @@ namespace Ailu
         static void ConfigRuntimeManifest(const Path &path);
         static bool HasRuntimeManifest() { return !s_runtime_manifest_path.empty(); }
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const;
-        void CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats);
+        void CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats, u32 max_objects = 0u);
 
         static Path GetResSysPath(const String &p);
         static String GetAssetUri(const Path &path);
@@ -316,7 +316,7 @@ namespace Ailu
         template<typename T>
         Ref<T> GetRef(const Guid &guid);
         template<typename T>
-        T *Get(u32 object_id);
+        T *Get(ObjectId object_id);
         template<typename T>
         u32 TotalNum() const;
         void Release(const String &asset_path)
@@ -497,7 +497,7 @@ namespace Ailu
         inline static Path s_project_asset_database_path;
         inline static Path s_runtime_manifest_path;
 
-        inline static Map<u32, Path> s_object_sys_path_map;
+        inline static Map<ObjectId, Path> s_object_sys_path_map;
         inline static Queue<Asset *> s_pending_save_assets;
         inline static FileWatchService *s_p_file_watch_service = nullptr;
         bool _is_watching_directory = true;
@@ -508,7 +508,7 @@ namespace Ailu
         //AssetPath,GUID
         std::map<String, Guid> _asset_looktable{};
         //object_id,asset*
-        std::map<u32, Asset *> _object_to_asset{};
+        std::map<ObjectId, Asset *> _object_to_asset{};
         HashMap<Guid, SubAssetLocation, GuidHasher> _sub_asset_locations;
         HashMap<Guid, Ref<Object>, GuidHasher> _sub_assets;
         HashMap<Object *, Guid> _sub_asset_guids;
@@ -535,11 +535,11 @@ namespace Ailu
         };
         Ref<Object> FindRuntimeResource(const Guid &guid) const;
         Ref<Object> FindRuntimeResource(const String &runtime_id) const;
-        Ref<Object> FindRuntimeResource(u32 object_id) const;
+        Ref<Object> FindRuntimeResource(ObjectId object_id) const;
         mutable std::shared_mutex _runtime_resources_mutex;
         HashMap<Guid, RuntimeResourceRecord, GuidHasher> _runtime_resources;
         HashMap<String, Guid> _runtime_resource_ids;
-        HashMap<u32, Guid> _runtime_resource_objects;
+        HashMap<ObjectId, Guid> _runtime_resource_objects;
         Vector<AssetReloadListener> _asset_reload_listeners;
         u64 _next_asset_reload_listener_id = 1u;
         TaskGroup _task_group;
@@ -686,7 +686,7 @@ namespace Ailu
         return asset == _asset_db.end() ? nullptr : GetRef<T>(asset->second->_asset_path);
     }
     template<typename T>
-    inline T *ResourceMgr::Get(u32 object_id)
+    inline T *ResourceMgr::Get(ObjectId object_id)
     {
         if (auto runtime = FindRuntimeResource(object_id))
             return dynamic_cast<T *>(runtime.get());

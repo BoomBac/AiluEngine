@@ -457,12 +457,12 @@ namespace Ailu
         Ref<Render::Mesh> mesh = artifact._is_skeleton ? std::static_pointer_cast<Render::Mesh>(MakeRef<SkeletonMesh>()) :
                                                           MakeRef<Render::Mesh>();
         mesh->Name(artifact._name);
-        mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>(artifact._positions.begin(), artifact._positions.end()));
-        mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(artifact._normals.begin(), artifact._normals.end()));
-        mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(artifact._tangents.begin(), artifact._tangents.end()));
-        mesh->SetColors(HeapVector<Color, EMemoryTag::kResource>(artifact._colors.begin(), artifact._colors.end()));
+        mesh->SetVertices(std::span<const Vector3f>(artifact._positions.data(), artifact._positions.size()));
+        mesh->SetNormals(std::span<const Vector3f>(artifact._normals.data(), artifact._normals.size()));
+        mesh->SetTangents(std::span<const Vector4f>(artifact._tangents.data(), artifact._tangents.size()));
+        mesh->SetColors(std::span<const Color>(artifact._colors.data(), artifact._colors.size()));
         for (u8 channel = 0u; channel < Render::Mesh::kMaxUVChannels; ++channel)
-            mesh->SetUVs(HeapVector<Vector2f, EMemoryTag::kResource>(artifact._uvs[channel].begin(), artifact._uvs[channel].end()), channel);
+            mesh->SetUVs(std::span<const Vector2f>(artifact._uvs[channel].data(), artifact._uvs[channel].size()), channel);
         for (const auto &submesh : artifact._submeshes)
             mesh->AddSubmesh(submesh._indices);
         for (const auto &material : artifact._materials)
@@ -476,8 +476,8 @@ namespace Ailu
                              artifact._triangle_count);
         if (auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get()))
         {
-            skeleton_mesh->SetBoneIndices(artifact._bone_indices);
-            skeleton_mesh->SetBoneWeights(artifact._bone_weights);
+            skeleton_mesh->SetBoneIndices(std::span<const Vector4D<u32>>(artifact._bone_indices.data(), artifact._bone_indices.size()));
+            skeleton_mesh->SetBoneWeights(std::span<const Vector4f>(artifact._bone_weights.data(), artifact._bone_weights.size()));
             skeleton_mesh->SetMeshBindGlobalTransform(artifact._mesh_bind_global);
         }
         return mesh;

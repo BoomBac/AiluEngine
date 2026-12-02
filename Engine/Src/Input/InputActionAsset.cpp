@@ -7,6 +7,20 @@
 
 namespace Ailu
 {
+    CpuPayloadUsage InputActionAsset::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned map/context/action/binding storage and built-in bodies; context map targets/device/callback state excluded");
+        usage.AddVector(_action_maps);
+        usage.AddVector(_contexts);
+        for (const auto &map : _action_maps) usage.AddUsage(map.GetCpuPayloadUsage());
+        for (const auto &context : _contexts)
+        {
+            usage.AddString(context.GetName());
+            usage.AddVector(context.GetActionMaps());
+        }
+        return usage;
+    }
+
     InputActionAsset::InputActionAsset()
         : Object("InputActionAsset")
     {

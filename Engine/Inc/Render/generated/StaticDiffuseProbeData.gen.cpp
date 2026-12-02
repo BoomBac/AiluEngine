@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_StaticDiffuseProbeData_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -44,7 +44,7 @@ return Ailu::Render::StaticDiffuseProbeData::GetPrivateStaticClass();
 ClassTypeRegister s_register_StaticDiffuseProbeData(&Ailu::Render::StaticDiffuseProbeData::StaticType, "Ailu::Render::StaticDiffuseProbeData");
 const Ailu::Type* Ailu::Render::Z_Construct_ProbeGridDesc_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

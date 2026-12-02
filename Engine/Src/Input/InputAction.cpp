@@ -10,6 +10,17 @@
 
 namespace Ailu
 {
+    CpuPayloadUsage InputAction::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned bindings, names and built-in processors/interactions/composites; callback captures excluded");
+        usage.AddString(_name);
+        usage.AddVector(_bindings);
+        for (const auto &binding : _bindings) binding.AccumulateCpuPayload(usage);
+        if (_composite) usage.AddUsage(_composite->GetCpuPayloadUsage());
+        if (_default_interaction) usage.AddUsage(_default_interaction->GetCpuPayloadUsage());
+        return usage;
+    }
+
     InputAction::InputAction(const InputAction &other)
         : _name(other._name),
           _id(other._id),

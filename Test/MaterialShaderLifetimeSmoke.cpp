@@ -2,6 +2,7 @@
 #include "Framework/Common/Log.h"
 #include "Render/Material.h"
 #include "Render/Shader.h"
+#include "Objects/Object.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -36,17 +37,23 @@ int main()
         for (u32 iteration = 0; iteration < 32; ++iteration)
         {
             auto old_shader = MakeRef<TestShader>();
+            const ObjectId old_shader_id = old_shader->ID();
             std::weak_ptr<TestShader> old_weak = old_shader;
             Require(registry.Publish(handle, old_shader, {}), "initial publish failed");
             Material material(old_shader.get(), "LifetimeSmoke");
             material.SetShaderGuid(shader_guid);
             auto new_shader = MakeRef<TestShader>();
+            const ObjectId new_shader_id = new_shader->ID();
+            Require(new_shader_id != old_shader_id && ObjectRegister::Get().Find(new_shader_id) == new_shader.get(),
+                    "reloaded shader must have a distinct registered ObjectId");
             Require(registry.Publish(handle, new_shader, {}), "reload publish failed");
             old_shader.reset();
             Require(!old_weak.expired(), "bound old shader died before material refresh");
             material.RefreshAssetReferences();
             Require(material.GetShader() == new_shader.get(), "material did not resolve published shader");
             Require(old_weak.expired(), "old shader retained after refresh");
+            Require(ObjectRegister::Get().Find(old_shader_id) == nullptr && ObjectRegister::Get().Find(new_shader_id) == new_shader.get(),
+                    "retiring the old shader must unregister only its own ObjectId");
 
             auto override_shader = MakeRef<TestShader>();
             std::weak_ptr<TestShader> override_weak = override_shader;

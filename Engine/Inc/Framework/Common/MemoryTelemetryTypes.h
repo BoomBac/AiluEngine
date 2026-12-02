@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Framework/Common/MemoryTag.h"
+#include "Framework/Common/MemoryDebugTypes.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -8,6 +10,93 @@
 
 namespace Ailu
 {
+    enum class EMemoryCoverageStatus : u8
+    {
+        kUnavailable,
+        kAvailable,
+        kPartial,
+    };
+
+    inline const char *MemoryCoverageStatusToCString(EMemoryCoverageStatus status)
+    {
+        switch (status)
+        {
+        case EMemoryCoverageStatus::kAvailable: return "available";
+        case EMemoryCoverageStatus::kPartial: return "partial";
+        default: return "unavailable";
+        }
+    }
+
+    struct MemoryDomainCoverage
+    {
+        EMemoryCoverageStatus _status = EMemoryCoverageStatus::kUnavailable;
+        u64 _source_count = 0u;
+        u64 _included_count = 0u;
+        u64 _truncated_count = 0u;
+        String _note;
+    };
+
+    struct ObjectMemorySnapshot
+    {
+        ObjectId _object_id = kInvalidObjectId;
+        String _name;
+        String _type;
+        std::optional<String> _asset_guid;
+        std::optional<u64> _cpu_payload_used_bytes;
+        std::optional<u64> _cpu_payload_capacity_bytes;
+        std::optional<u64> _cpu_allocation_requested_bytes;
+        std::optional<u64> _cpu_allocator_charge_bytes;
+        std::optional<u64> _cpu_allocation_count;
+        Vector<AllocatorOwnerTagStats> _cpu_tags;
+        std::optional<u64> _gpu_logical_bytes;
+        std::optional<u64> _gpu_resource_count;
+        // Total managed physical allocation requirements; live + retiring, with retiring as a subset.
+        std::optional<u64> _gpu_physical_bytes;
+        std::optional<u64> _gpu_live_bytes;
+        std::optional<u64> _gpu_retiring_bytes;
+        std::optional<u64> _gpu_placed_bytes;
+        std::optional<u64> _gpu_committed_bytes;
+        std::optional<u64> _gpu_allocation_count;
+        std::optional<u64> _gpu_retiring_allocation_count;
+        MemoryDomainCoverage _cpu_payload_coverage;
+        MemoryDomainCoverage _cpu_allocation_coverage;
+        MemoryDomainCoverage _gpu_logical_coverage;
+        MemoryDomainCoverage _gpu_physical_coverage;
+        bool _partial = false;
+    };
+
+    struct ObjectMemoryCoverageSummary
+    {
+        bool _available = false;
+        bool _partial = false;
+        u64 _object_count = 0u;
+        u64 _captured_object_count = 0u;
+        u64 _truncated_object_count = 0u;
+        MemoryDomainCoverage _cpu_payload;
+        MemoryDomainCoverage _cpu_allocation;
+        MemoryDomainCoverage _gpu_logical;
+        MemoryDomainCoverage _gpu_physical;
+        std::optional<u64> _unowned_cpu_requested_bytes;
+        std::optional<u64> _unowned_cpu_allocator_charge_bytes;
+        std::optional<u64> _unowned_cpu_allocation_count;
+        std::optional<u64> _unowned_gpu_logical_bytes;
+        std::optional<u64> _unowned_gpu_resource_count;
+        std::optional<u64> _unowned_gpu_physical_bytes;
+        std::optional<u64> _unowned_gpu_retiring_bytes;
+        std::optional<u64> _unowned_gpu_allocation_count;
+        String _coverage_note;
+    };
+
+    struct AllocatorTagTelemetryStats
+    {
+        u64 _active_requested_bytes = 0u;
+        u64 _active_allocator_charge_bytes = 0u;
+        u64 _active_allocation_count = 0u;
+        u64 _total_allocation_count = 0u;
+        u64 _total_free_count = 0u;
+        u64 _peak_requested_bytes = 0u;
+    };
+
     inline constexpr u32 kMemoryDebugSavedSnapshotCapacity = 32u;
     inline constexpr u32 kMemoryDebugLifecycleMarkerCapacity = 256u;
     inline constexpr u32 kMemoryInventoryDefaultLimit = 256u;
@@ -40,6 +129,7 @@ namespace Ailu
         std::optional<u64> _cached_empty_page_count;
         std::optional<u64> _system_allocation_count;
         std::optional<u64> _system_reserved_bytes;
+        std::array<AllocatorTagTelemetryStats, static_cast<size_t>(EMemoryTag::kCount)> _per_tag{};
         u64 _saved_snapshot_count = 0u;
         u64 _saved_snapshot_capacity = kMemoryDebugSavedSnapshotCapacity;
     };
@@ -111,23 +201,44 @@ namespace Ailu
         String _notes;
     };
 
+    struct CpuAssetPayloadObject
+    {
+        ObjectId _object_id = kInvalidObjectId;
+        // Object::ID (or an explicit non-Object owner key), for locating captured values; never a cross-snapshot allocation identity.
+        String _identity, _name, _type;
+        std::optional<u64> _payload_bytes;
+        std::optional<u64> _capacity_bytes;
+        String _coverage_note;
+        String _unavailable_reason;
+    };
+
+    struct CpuAssetPayloadTypeStats
+    {
+        String _type;
+        u64 _object_count = 0u;
+        u64 _measured_count = 0u;
+        u64 _unavailable_count = 0u;
+        u64 _used_bytes = 0u;
+        u64 _capacity_bytes = 0u;
+    };
+
     struct CpuAssetPayloadStats
     {
         bool _available = false;
         String _unavailable_reason;
         u64 _asset_count = 0u;
         u64 _sub_asset_count = 0u;
-        u64 _mesh_count = 0u;
-        u64 _mesh_cpu_bytes = 0u;
-        u64 _mesh_cpu_capacity_bytes = 0u;
-        u64 _texture_count = 0u;
-        u64 _texture_cpu_bytes = 0u;
-        u64 _shader_count = 0u;
-        u64 _material_count = 0u;
         u64 _runtime_cooked_payload_count = 0u;
         u64 _total_tracked_cpu_bytes = 0u;
         u64 _total_tracked_cpu_capacity_bytes = 0u;
+        u64 _measured_object_count = 0u;
+        u64 _unavailable_object_count = 0u;
+        Vector<CpuAssetPayloadTypeStats> _types;
         String _coverage_note;
+        Vector<CpuAssetPayloadObject> _objects;
+        bool _objects_included = false;
+        bool _objects_truncated = false;
+        u64 _object_count = 0u;
     };
 
     enum class EGpuInventoryKind : u8
@@ -215,6 +326,7 @@ namespace Ailu
     struct GpuNativeAllocationInfo
     {
         u64 _allocation_id = 0u, _heap_id = 0u, _heap_offset = 0u, _allocation_size = 0u, _heap_capacity = 0u;
+        ObjectId _resource_object_id = kInvalidObjectId, _owner_object_id = kInvalidObjectId;
         u64 _alignment = 0u;
         bool _placed = false, _managed = false, _activated = false, _retiring = false;
         std::optional<u64> _retire_fence;
@@ -249,6 +361,7 @@ namespace Ailu
     {
         u32 _handle_index = 0u;
         u32 _handle_generation = 0u;
+        ObjectId _object_id = kInvalidObjectId, _allocation_owner_id = kInvalidObjectId;
         u64 _native_resource_id = 0u;
         u64 _shared_backing_id = 0u;
         GpuNativeAllocationInfo _allocation;
@@ -324,6 +437,9 @@ namespace Ailu
     {
         EngineMemoryStatsSnapshot _stats;
         Vector<GpuResourceInventoryEntry> _gpu_resources;
+        Vector<ObjectMemorySnapshot> _objects;
+        ObjectMemoryCoverageSummary _object_coverage;
+        u64 _session_id = 0u;
     };
 
     struct EngineTelemetrySnapshotRecord

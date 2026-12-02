@@ -30,6 +30,8 @@ namespace Ailu::RHI::DX12
             u64 _size = 0u;
             u64 _alignment = 0u;
             u64 _heap_capacity = 0u;
+            ObjectId _resource_object_id = kInvalidObjectId;
+            ObjectId _owner_object_id = kInvalidObjectId;
             u32 _heap_class = 0u;
             u64 _native_address = 0u;
             u32 _kind = static_cast<u32>(EGpuAllocationKind::kCommitted);
@@ -148,6 +150,8 @@ namespace Ailu::RHI::DX12
             u64 _offset = 0u;
             u64 _size = 0u;
             u64 _alignment = 0u;
+            ObjectId _resource_object_id = kInvalidObjectId;
+            ObjectId _owner_object_id = kInvalidObjectId;
             EGpuHeapClass _class = EGpuHeapClass::kBuffer;
             EGpuAllocationKind _kind = EGpuAllocationKind::kCommitted;
             EGpuFallbackReason _fallback_reason = EGpuFallbackReason::kNone;
@@ -501,6 +505,8 @@ namespace Ailu::RHI::DX12
             record._offset = offset;
             record._size = requirements._size;
             record._alignment = requirements._alignment;
+            record._resource_object_id = request._resource_object_id;
+            record._owner_object_id = request._owner_object_id;
             record._class = request._heap_class;
             record._kind = allocation_kind;
             record._fallback_reason = fallback_reason;
@@ -524,6 +530,8 @@ namespace Ailu::RHI::DX12
         native_tag._size = requirements._size;
         native_tag._alignment = requirements._alignment;
         native_tag._heap_capacity = reserved_block ? reserved_block->_capacity : requirements._size;
+        native_tag._resource_object_id = request._resource_object_id;
+        native_tag._owner_object_id = request._owner_object_id;
         native_tag._heap_class = static_cast<u32>(actual_class);
         native_tag._native_address = static_cast<u64>(reinterpret_cast<std::uintptr_t>(native_resource.Get()));
         native_tag._kind = static_cast<u32>(allocation_kind);
@@ -605,6 +613,8 @@ namespace Ailu::RHI::DX12
         result._allocation._size = requirements._size;
         result._allocation._alignment = requirements._alignment;
         result._allocation._heap_capacity = native_tag._heap_capacity;
+        result._allocation._resource_object_id = request._resource_object_id;
+        result._allocation._owner_object_id = request._owner_object_id;
         result._allocation._heap_class = actual_class;
         result._allocation._managed = true;
         result._allocation._kind = allocation_kind;
@@ -615,6 +625,12 @@ namespace Ailu::RHI::DX12
 
     HRESULT D3DGpuMemoryAllocator::TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason,
                                                          u64 allocation_size, u64 alignment)
+    {
+        return TagCommittedResource(resource, reason, GpuResourceIdentity{}, allocation_size, alignment);
+    }
+
+    HRESULT D3DGpuMemoryAllocator::TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason,
+                                                         GpuResourceIdentity identity, u64 allocation_size, u64 alignment)
     {
         _state->_create_attempt_count.fetch_add(1u, std::memory_order_relaxed);
         bool registered = false;
@@ -634,7 +650,28 @@ namespace Ailu::RHI::DX12
         NativeAllocationTag existing_tag{};
         UINT existing_size = static_cast<UINT>(sizeof(existing_tag));
         const HRESULT existing_result = resource->GetPrivateData(kGpuAllocationPrivateDataGuid, &existing_size, &existing_tag);
-        if (SUCCEEDED(existing_result) || existing_result == DXGI_ERROR_MORE_DATA) return E_INVALIDARG;
+        if (SUCCEEDED(existing_result) || existing_result == DXGI_ERROR_MORE_DATA)
+        {
+            if (FAILED(existing_result) || existing_size != sizeof(existing_tag) || existing_tag._managed != 1u ||
+                existing_tag._owner_cookie != _state->_owner_cookie || existing_tag._native_address !=
+                    static_cast<u64>(reinterpret_cast<std::uintptr_t>(resource)) ||
+                existing_tag._kind != static_cast<u32>(EGpuAllocationKind::kCommitted) ||
+                existing_tag._fallback_reason != static_cast<u32>(reason) ||
+                (allocation_size != 0u && existing_tag._size != allocation_size) ||
+                (alignment != 0u && existing_tag._alignment != alignment) ||
+                existing_tag._resource_object_id != identity._resource_object_id ||
+                existing_tag._owner_object_id != identity._owner_object_id)
+                return E_INVALIDARG;
+            std::lock_guard lock(_state->_mutex);
+            const auto allocation = _state->_allocations.find(existing_tag._allocation_id);
+            if (allocation == _state->_allocations.end() || !allocation->second._published ||
+                allocation->second._native_identity != resource ||
+                allocation->second._resource_object_id != identity._resource_object_id ||
+                allocation->second._owner_object_id != identity._owner_object_id)
+                return E_INVALIDARG;
+            registered = true;
+            return S_OK;
+        }
 
         NativeAllocationRequirements requirements;
         if (!TryGetRequirements(_device, resource->GetDesc(), requirements)) return E_INVALIDARG;
@@ -658,6 +695,8 @@ namespace Ailu::RHI::DX12
         EGpuHeapClass heap_class{};
         if (!TryGetHeapClass(resource->GetDesc(), heap_class)) return E_INVALIDARG;
         tag._heap_capacity = allocation_size;
+        tag._resource_object_id = identity._resource_object_id;
+        tag._owner_object_id = identity._owner_object_id;
         tag._heap_class = static_cast<u32>(heap_class);
         tag._managed = 1u;
         std::unique_ptr<State::RetireEvent> event;
@@ -667,6 +706,8 @@ namespace Ailu::RHI::DX12
         record._heap_id = allocation_id;
         record._size = allocation_size;
         record._alignment = alignment;
+        record._resource_object_id = identity._resource_object_id;
+        record._owner_object_id = identity._owner_object_id;
         record._class = heap_class;
         record._fallback_reason = reason;
         record._activated = true;
@@ -737,6 +778,8 @@ namespace Ailu::RHI::DX12
         out._size = tag._size;
         out._alignment = tag._alignment;
         out._heap_capacity = tag._heap_capacity;
+        out._resource_object_id = tag._resource_object_id;
+        out._owner_object_id = tag._owner_object_id;
         out._heap_class = static_cast<EGpuHeapClass>(tag._heap_class);
         out._managed = tag._managed != 0u;
         out._kind = static_cast<EGpuAllocationKind>(tag._kind);
@@ -746,12 +789,17 @@ namespace Ailu::RHI::DX12
         std::lock_guard lock(_state->_mutex);
         const auto allocation = _state->_allocations.find(tag._allocation_id);
         if (allocation == _state->_allocations.end()) return tag._managed == 0u && out._kind == EGpuAllocationKind::kCommitted;
-        if (!allocation->second._published || allocation->second._native_identity != resource) return false;
+        if (!allocation->second._published || allocation->second._native_identity != resource ||
+            allocation->second._resource_object_id != tag._resource_object_id ||
+            allocation->second._owner_object_id != tag._owner_object_id)
+            return false;
         out._kind = allocation->second._kind;
         out._heap_id = allocation->second._heap_id;
         out._offset = allocation->second._offset;
         out._size = allocation->second._size;
         out._alignment = allocation->second._alignment;
+        out._resource_object_id = allocation->second._resource_object_id;
+        out._owner_object_id = allocation->second._owner_object_id;
         out._fallback_reason = allocation->second._fallback_reason;
         out._activated = allocation->second._activated;
         return true;
@@ -801,6 +849,8 @@ namespace Ailu::RHI::DX12
                 continue;
             GpuActivationEntry entry;
             entry._allocation._allocation_id = allocation->second._id;
+            entry._allocation._resource_object_id = allocation->second._resource_object_id;
+            entry._allocation._owner_object_id = allocation->second._owner_object_id;
             entry._allocation._heap_id = allocation->second._heap_id;
             entry._allocation._offset = allocation->second._offset;
             entry._allocation._size = allocation->second._size;
@@ -1047,6 +1097,8 @@ namespace Ailu::RHI::DX12
             if (!include_details) continue;
             GpuNativeAllocationInfo allocation;
             allocation._allocation_id = id;
+            allocation._resource_object_id = record._resource_object_id;
+            allocation._owner_object_id = record._owner_object_id;
             allocation._heap_id = record._heap_id;
             allocation._heap_offset = record._offset;
             allocation._allocation_size = record._size;

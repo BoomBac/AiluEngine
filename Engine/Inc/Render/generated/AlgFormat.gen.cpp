@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EALGFormat = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EALGFormat = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EALGFormat begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EALGFormat_Type()
 {

@@ -2,6 +2,7 @@
 #ifndef __POSE_H__
 #define __POSE_H__
 #include "Framework/Math/Transform.h"
+#include "Framework/Common/CpuPayload.h"
 
 namespace Ailu
 {
@@ -19,6 +20,7 @@ namespace Ailu
 		explicit Pose(unsigned int numJoints);
 		void Resize(unsigned int size);
 		unsigned int Size() const;
+        void AccumulateCpuPayload(CpuPayloadUsage &usage) const { usage.AddVector(_joints); usage.AddVector(_parents); }
 		int GetParent(unsigned int index);
 		void SetParent(unsigned int index, int parent);
 		[[nodiscard]] Transform GetLocalTransform(unsigned int index) const;

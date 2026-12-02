@@ -5,6 +5,7 @@
 #ifndef AILU_FONT_H
 #define AILU_FONT_H
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Map.h"
@@ -37,7 +38,7 @@ namespace Ailu::Render
         u16 _second;
         f32 _amount;
     };
-    struct Font
+    struct Font : public ICpuPayloadProvider
     {
         struct Page
         {
@@ -59,6 +60,7 @@ namespace Ailu::Render
         Map<char,Map<char,f32>> _kerning_list;
         Map<char,FontChar> _char_list;
         Vector<Page> _pages;
+        AILU_API CpuPayloadUsage GetCpuPayloadUsage() const override;
         f32 _left_padding;
         f32 _right_padding;
         f32 _top_padding;

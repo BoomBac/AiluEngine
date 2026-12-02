@@ -8,11 +8,31 @@ Editor UI 的配色、密度、字体/图标、控件状态与代码生成约束
 `Widget` owns a root `UIElement`. Elements own their children and each child has a slot created by its parent.
 `UIElement::MeasureDesiredSize` reports a desired size; containers arrange children into local rectangles during
 `Update`. Slot size policies are interpreted by the parent. Several controls also apply fixed slot dimensions when
-reporting desired size, independently for each axis. The API does not provide an available-size constraint and does
-not define width-dependent text wrapping.
+reporting desired size, independently for each axis. `MeasureDesiredSize(available_width)` adds an optional outer-width constraint;
+negative width means unconstrained and the base implementation delegates to the existing no-argument virtual method for custom elements.
+Canvas, LinearBox, Border, CollapsibleView, SplitView and ListView propagate width to their content. LinearBox allocates horizontal Fill widths before
+remeasuring Auto heights. ScrollView solves scrollbar visibility from a no-bar candidate and remeasures at the resulting viewport width before
+clamping offsets. Auto-width content keeps its intrinsic width unless it has an explicit wrap cap; Fixed/Fill content receives its final width.
+
+`Text::SetAutoWrap(true)` enables measured UTF-8 soft wrapping; it defaults to false. `SetWrapWidth(width)` optionally caps text content width,
+with zero selecting the supplied layout width. Text padding is subtracted from the outer constraint. Original `_text`, GetText(), text-change events,
+serialization and clipboard copying retain the source string; synthetic line breaks only exist in the cached display layout. Display-to-source byte
+offsets support hit testing and selection across wrapped lines, and pointer hits use UTF-8 codepoint boundaries. Explicit source newlines remain intact.
+Text's no-argument measurement retains its last width constraint; explicit `MeasureDesiredSize(-1)` requests natural measurement. Actual arrangement
+also updates the display width, while supported containers measure Auto height at the constrained width in the same layout pass.
+
+The reflected `_auto_wrap=false` and `_wrap_width=0` defaults preserve old WidgetAssets that omit these properties. Font face/revision/size, host pixel ratio,
+source text and effective width invalidate the layout cache. Memory Insights Snapshot details and CPU Owner Inspector use ordinary wrapping Text in
+ScrollViews; Tooltip uses wrapping Text with a window-bounded cap. Table cells keep virtualization/self-painting and use the same wrapping kernel.
+`TextRenderer::WrapTextToWidthResult` returns display text and source offsets; its optional line limit reports truncation and stops at the consumed
+source prefix. Table rendering uses that bounded path and appends its existing ellipsis; long hidden suffixes are not laid out merely to discard them.
+The String-only wrapper remains available for callers that only need unbounded display text.
 
 Widget document validation rejects children on Text/Image/ProgressBar leaves and more than one content child on Border before deserialization
 invokes parent callbacks. Empty `_children: []` and omitted `_children` both represent a leaf. Documents must preserve the parent-owned slot type.
+
+DockManager::AddDock uses the focused native window as host and falls back to the main window when focus is temporarily null (for example during
+native menu activation). A new dock must not enter the floating-node map with a null host.
 
 Text/Border/Canvas/LinearBox local `GetStyleOverride()` data is reflected, including its explicit override mask, so WidgetAsset clones and handler
 save/reopen retain authored styling independently of the global theme. Live override setters require `InvalidateStyle()` on that element.
@@ -157,10 +177,15 @@ ancestor of the current hover target and waits 0.35s. It creates an input-transp
 and wrapped text in the source's actual window. Its background is the theme's opaque semantic surface; the Popup style supplies its
 border and corner shape. It does not sample a potentially contrasting preview backdrop. Showing it does not open a menu, capture input or change keyboard/preview focus.
 Text spacing uses the child's slot margin; Border padding remains its resolved border inset so its background covers the entire hint interior.
+The passive Tooltip frame paints the existing floating-window shadow material before its Popup Border, with the same shared16px spread and26%
+black opacity as floating Dock windows. It uses widget-local paint order so other floating panels cannot cover the hint's shadow; the shadow adds
+no hit area or layout padding and is naturally clipped at the native client edge.
 The passive widget uses the existing popup rendering flag so it draws after window decorations such as floating Dock shadows;
 it is registered as an ordinary widget, without a popup-stack entry or menu lifecycle.
 The controller preserves explicit newlines and literal text, measures soft wrapping with the active font/scale, and positions the
-hint inside the source window. The normal popup/modal layer remains authoritative; hints are suppressed during modal or drag capture.
+hint beside the cursor in the source's actual native client window, flipping left/up at its edges and clamping to that client area. Position updates
+independently of text wrapping, so unchanged text follows movement within large controls without restarting the hover delay. The normal popup/modal
+layer remains authoritative; hints are suppressed during modal or drag capture.
 
 Changing source/host, leaving its hover path, hiding any ancestor, clearing its text, destroying its element/widget or losing window
 focus hides the presentation. Destruction hooks clear borrowed source pointers immediately; widget unregister happens at the safe
@@ -413,3 +438,10 @@ Toolbar focus outlines use UIManager::IsFocusVisible in addition to actual eleme
 focus indication off on mouse button press and on on keyboard press; mouse movement alone does not hide keyboard
 focus. Changing this indication invalidates the focused element's paint without changing focus/capture or layout.
 This records input modality; it does not add Tab traversal or keyboard activation to controls that do not implement them.
+
+Table selection and activation are separate. `UITableElement` forwards native left-button double-clicks on valid body cells to the optional
+`TableDataSource::OnCellDoubleClicked` callback. It reuses table row/column hit testing and excludes headers, empty space and scrollbars;
+the default callback is unhandled. Consumers can inspect selection on a single click and activate a row only on double-click.
+
+`SplitView` reserves and hit-tests its existing 6-unit divider region. Divider painting uses a centered 70% thickness (4.2 units) in both orientations;
+layout spacing, cursor feedback and drag hit regions continue to use the full divider thickness.

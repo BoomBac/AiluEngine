@@ -8,7 +8,7 @@
 namespace Ailu::Render
 {
     ACLASS()
-    class AILU_API SpriteAtlas : public Object
+    class AILU_API SpriteAtlas : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
@@ -22,6 +22,13 @@ namespace Ailu::Render
         void SetTexture(const Guid &guid, Ref<Texture2D> texture) { _texture.Set(guid, std::move(texture)); }
         Ref<Texture2D> Texture() const { return _texture.Get(); }
         const AssetRef<Texture2D> &TextureRef() const { return _texture; }
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("Owned sprite reference-slot vector and external name; excludes referenced Sprite/Texture2D payloads");
+            usage.AddString(_name);
+            usage.AddVector(_sprites);
+            return usage;
+        }
 
     private:
         AssetRef<Texture2D> _texture;

@@ -14,6 +14,7 @@
 #define __INPUT_PROCESSOR_H__
 
 #include "InputTypes.h"
+#include "Framework/Common/CpuPayload.h"
 #include "InputValue.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Math/Vector.hpp"
@@ -27,6 +28,8 @@ namespace Ailu
     {
     public:
         virtual ~InputProcessor() = default;
+        virtual CpuPayloadUsage GetCpuPayloadUsage() const
+        { return CpuPayloadUsage::Unavailable("Custom InputProcessor must describe its owned CPU payload"); }
         virtual InputValue Process(const InputValue &value) const = 0;
         virtual Scope<InputProcessor> Clone() const = 0;
     };
@@ -39,6 +42,8 @@ namespace Ailu
     class ScaleProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit ScaleProcessor(const Vector3f &scale = Vector3f::kOne)
             : _scale(scale) {}
 
@@ -64,6 +69,8 @@ namespace Ailu
     class InvertProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit InvertProcessor(bool invert_x = false, bool invert_y = false, bool invert_z = false)
             : _invert_x(invert_x), _invert_y(invert_y), _invert_z(invert_z) {}
 
@@ -92,6 +99,8 @@ namespace Ailu
     class StickDeadZoneProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit StickDeadZoneProcessor(f32 min_dead_zone = InputConstants::kDefaultDeadZoneMin,
                                         f32 max_dead_zone = InputConstants::kDefaultDeadZoneMax)
             : _min_dead_zone(min_dead_zone), _max_dead_zone(max_dead_zone) {}
@@ -130,6 +139,8 @@ namespace Ailu
     class AxisDeadZoneProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit AxisDeadZoneProcessor(f32 dead_zone = 0.1f)
             : _dead_zone(dead_zone) {}
 
@@ -157,6 +168,8 @@ namespace Ailu
     class NormalizeProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         InputValue Process(const InputValue &value) const override
         {
             InputValue result = value;
@@ -177,6 +190,8 @@ namespace Ailu
     class ClampProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit ClampProcessor(f32 min_val = -1.0f, f32 max_val = 1.0f)
             : _min(min_val), _max(max_val) {}
 
@@ -203,6 +218,8 @@ namespace Ailu
     class AxisToButtonProcessor final : public InputProcessor
     {
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        { return {sizeof(*this), sizeof(*this), true, "Owned fixed-size built-in input object"}; }
         explicit AxisToButtonProcessor(f32 threshold = 0.5f)
             : _threshold(threshold) {}
 

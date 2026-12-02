@@ -39,9 +39,9 @@ namespace Ailu::Render
         RenderViewRequest request;
         request._camera = camera.CreateRenderSnapshot();
         request._settings = settings;
-        request._scene_identity = scene.HashCode();
+        request._scene_identity = scene.ID();
         request._source_camera_id = camera.RuntimeId();
-        request._view_id = MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), settings._purpose);
+        request._view_id = MakeRenderViewId(scene.ID(), camera.RuntimeId(), settings._purpose);
         if (auto *output = camera.TargetTexture(); output != nullptr)
         {
             request._output = std::dynamic_pointer_cast<RenderTexture>(output->SharedFromThis());
@@ -62,9 +62,9 @@ namespace Ailu::Render
             return 0u;
         }
         // Capture owners commonly construct a temporary Camera each update. The output is their stable view identity.
-        request._camera = camera.CreateRenderSnapshot(request._output->HashCode() | (u64{1} << 63u));
+        request._camera = camera.CreateRenderSnapshot(MakeRenderViewId(scene.ID(), request._output->ID(), ERenderPurpose::kCamera));
         const u64 sequence = ++_next_request_sequence;
-        _capture_jobs.push_back({std::move(request._camera), std::move(request._output), settings, scene.HashCode(), sequence,
+        _capture_jobs.push_back({std::move(request._camera), std::move(request._output), settings, scene.ID(), sequence,
                                  std::move(is_current), std::move(completion), std::move(on_recorded)});
         return sequence;
     }
@@ -262,7 +262,7 @@ namespace Ailu::Render
         _capture_jobs.clear();
         for (const auto &job : capture_jobs)
         {
-            if (job._scene_identity != scene.HashCode() || (job._is_current && !job._is_current()))
+            if (job._scene_identity != scene.ID() || (job._is_current && !job._is_current()))
             {
                 if (job._on_recorded)
                     job._on_recorded(false);
@@ -305,8 +305,8 @@ namespace Ailu::Render
                 {
                     commands->Blit(graph.Resolve<Texture>(scene_handle), graph.Resolve<RenderTexture>(game_handle));
                 });
-                output_context._view._view_id = MakeRenderViewId(scene.HashCode(), game_output->HashCode(), ERenderPurpose::kCamera);
-                output_context._view._scene_identity = scene.HashCode();
+                output_context._view._view_id = MakeRenderViewId(scene.ID(), game_output->ID(), ERenderPurpose::kCamera);
+                output_context._view._scene_identity = scene.ID();
                 _output_graph->Execute(GraphicsContext::Get(), output_context);
                 _output_graph->EndFrame();
                 // Native widget drawing retains its own resource protocol, after the scene-output Graph on DIRECT FIFO.
@@ -392,7 +392,7 @@ namespace Ailu::Render
             request._camera->PrepareRenderFrame(GraphicsContext::Get().GetFrameCount(), _renderer->GetTextureMipBias());
             request._array_slice = face_index;
             request._is_cubemap = true;
-            request._view_id = MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), settings._purpose, face_index + 1u);
+            request._view_id = MakeRenderViewId(scene.ID(), camera.RuntimeId(), settings._purpose, face_index + 1u);
             output = _renderer->RenderView(request, scene, settings._enable_shadows ? &shadows : nullptr,
                                            face_index == 0u && settings._enable_shadows,
                                            face_index == 5u ? completion : CaptureGraphCompletion{});

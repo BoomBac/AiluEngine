@@ -784,7 +784,6 @@ int main(int argc, char **argv)
     }
     ProjectManager::Shutdown();
     TimeMgr::Shutdown();
-    ObjectRegister::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();
     return result;

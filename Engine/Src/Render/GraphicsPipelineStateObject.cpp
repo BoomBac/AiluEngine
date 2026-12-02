@@ -980,7 +980,7 @@ namespace Ailu::Render
         _depth_stencil_state = DepthStencilState{};
         _current_key = {};
         _current_request.reset();
-        _hash_shader = 0;
+        _current_shader_id = 0;
         _hash_input_layout = 0;
         _shader_revision = 0;
         _current_pso.reset();
@@ -1059,26 +1059,21 @@ namespace Ailu::Render
         return _current_pso.get();
     }
 
-    void CommandRecordingContext::ConfigureShader(Shader *shader, u16 pass_index, ShaderVariantHash variant_hash,
-                                                  const u64 &shader_hash)
+    void CommandRecordingContext::ConfigureShader(Shader *shader, u16 pass_index, ShaderVariantHash variant_hash)
     {
-        if (shader_hash == _hash_shader && shader == _current_shader && pass_index == _current_pass_index &&
+        const ObjectId shader_id = shader != nullptr ? shader->ID() : 0u;
+        if (shader_id == _current_shader_id && shader == _current_shader && pass_index == _current_pass_index &&
             variant_hash == _current_variant_hash) return;
         auto reason = FrameDebugger::EPsoDirtyReason::kNone;
-        if (shader_hash != _hash_shader || shader != _current_shader)
+        if (shader_id != _current_shader_id || shader != _current_shader)
             reason = reason | FrameDebugger::EPsoDirtyReason::kShaderChanged;
         if (pass_index != _current_pass_index) reason = reason | FrameDebugger::EPsoDirtyReason::kShaderPassChanged;
         if (variant_hash != _current_variant_hash) reason = reason | FrameDebugger::EPsoDirtyReason::kShaderVariantChanged;
-        _hash_shader = shader_hash;
+        _current_shader_id = shader_id;
         _current_shader = shader;
         _current_pass_index = pass_index;
         _current_variant_hash = variant_hash;
         MarkPSODirty(reason);
-    }
-
-    void CommandRecordingContext::ConfigureShader(Shader *shader, const u64 &shader_hash)
-    {
-        ConfigureShader(shader, _current_pass_index, _current_variant_hash, shader_hash);
     }
 
     void CommandRecordingContext::ConfigureVertexInputLayout(const u8 &hash)

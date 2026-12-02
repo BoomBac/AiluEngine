@@ -2,6 +2,7 @@
 #ifndef __RAY_TRACING_SHADER_H__
 #define __RAY_TRACING_SHADER_H__
 #include "../Shader.h"
+#include "Framework/Common/CpuPayload.h"
 #include "generated/RayTracingShader.gen.h"
 namespace Ailu::Render
 {
@@ -9,7 +10,7 @@ namespace Ailu::Render
     class RayTracingScene;
     class RHICommandBuffer;
     ACLASS()
-    class AILU_API RayTracingShader : public GpuResource
+    class AILU_API RayTracingShader : public GpuResource, public ICpuPayloadProvider
     {
         GENERATED_BODY()
     public:
@@ -40,6 +41,7 @@ namespace Ailu::Render
         RayTracingShader() = default;
         RayTracingShader(const WString &sys_path);
         ~RayTracingShader();
+        CpuPayloadUsage GetCpuPayloadUsage() const override;
         static Vector<RayTracingShader *> GetLiveInstances();
         void SetScene(RayTracingScene* scene);
         void SetTexture(const String &name, Texture *texture);

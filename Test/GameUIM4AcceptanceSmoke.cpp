@@ -676,7 +676,6 @@ int wmain(int argc, wchar_t **argv)
     if (mode == L"--package")
     {
         Trace(trace_path, "start package stage");
-        ObjectRegister::Initialize();
         Enum::InitTypeInfo();
         Allocator::Init();
         TimeMgr::Init();
@@ -784,7 +783,6 @@ int wmain(int argc, wchar_t **argv)
         ProjectManager::Shutdown();
         TimeMgr::Get().Finalize();
         TimeMgr::Shutdown();
-        ObjectRegister::Shutdown();
         Allocator::Shutdown();
         LogMgr::Shutdown();
         return pkg_exit;

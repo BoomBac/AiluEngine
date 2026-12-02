@@ -407,7 +407,7 @@ namespace Ailu::Editor
 
     bool RenderGraphTexturePanel::OwnsPreview() const
     {
-        return _preview_state != nullptr && _root != nullptr && _preview_state->IsOwner(_root->HashCode());
+        return _preview_state != nullptr && _root != nullptr && _preview_state->IsOwner(_root->ID());
     }
 
     void RenderGraphTexturePanel::RefreshOwnership()
@@ -447,7 +447,7 @@ namespace Ailu::Editor
 
     bool RenderGraphTexturePanel::ClaimPreview()
     {
-        if (!_active || _captured || _preview_state == nullptr || !_preview_state->Claim(_root->HashCode()))
+        if (!_active || _captured || _preview_state == nullptr || !_preview_state->Claim(_root->ID()))
             return false;
         if (!_had_ownership || _owner_revision != _preview_state->Revision())
         {
@@ -489,7 +489,7 @@ namespace Ailu::Editor
         if (OwnsPreview())
         {
             ResetOwnedRequests();
-            _preview_state->Release(_root->HashCode());
+            _preview_state->Release(_root->ID());
         }
         _had_ownership = false;
         _is_frozen = false;

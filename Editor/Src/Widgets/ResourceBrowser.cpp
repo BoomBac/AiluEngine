@@ -431,7 +431,7 @@ namespace Ailu
                     ImGui::TextDisabled("Object ID:");
                     ImGui::SameLine();
                     if (s_selected_asset->_p_obj)
-                        ImGui::Text("%u", s_selected_asset->_p_obj->ID());
+                        ImGui::Text("%llu", static_cast<unsigned long long>(s_selected_asset->_p_obj->ID()));
                     else
                         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "(not loaded)");
 

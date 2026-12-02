@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EPathTracingDenoiser = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EPathTracingDenoiser = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EPathTracingDenoiser begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EPathTracingDenoiser_Type()
 {
@@ -31,7 +31,7 @@ return s_enum_type_EPathTracingDenoiser.get();
 }
 //Enum EPathTracingDenoiser end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EPathTracingDenoiserQuality = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EPathTracingDenoiserQuality = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EPathTracingDenoiserQuality begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EPathTracingDenoiserQuality_Type()
 {

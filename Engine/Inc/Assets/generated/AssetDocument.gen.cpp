@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_AssetHeaderProbeDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -66,7 +66,7 @@ ClassTypeRegister s_register_AssetHeaderProbeDocument(&Ailu::AssetHeaderProbeDoc
 const Ailu::Type* Ailu::Z_Construct_ShaderAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -186,7 +186,7 @@ ClassTypeRegister s_register_ShaderAssetDocument(&Ailu::ShaderAssetDocument::Sta
 const Ailu::Type* Ailu::Z_Construct_ComputeShaderAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -285,7 +285,7 @@ ClassTypeRegister s_register_ComputeShaderAssetDocument(&Ailu::ComputeShaderAsse
 const Ailu::Type* Ailu::Z_Construct_ScriptAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -363,7 +363,7 @@ ClassTypeRegister s_register_ScriptAssetDocument(&Ailu::ScriptAssetDocument::Sta
 const Ailu::Type* Ailu::Z_Construct_Texture2DAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -462,7 +462,7 @@ ClassTypeRegister s_register_Texture2DAssetDocument(&Ailu::Texture2DAssetDocumen
 const Ailu::Type* Ailu::Z_Construct_SkeletonAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -540,7 +540,7 @@ ClassTypeRegister s_register_SkeletonAssetDocument(&Ailu::SkeletonAssetDocument:
 const Ailu::Type* Ailu::Z_Construct_MeshAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -744,7 +744,7 @@ ClassTypeRegister s_register_MeshAssetDocument(&Ailu::MeshAssetDocument::StaticT
 const Ailu::Type* Ailu::Z_Construct_MaterialAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -969,7 +969,7 @@ ClassTypeRegister s_register_MaterialAssetDocument(&Ailu::MaterialAssetDocument:
 const Ailu::Type* Ailu::Z_Construct_AnimationClipAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1278,7 +1278,7 @@ ClassTypeRegister s_register_AnimationClipAssetDocument(&Ailu::AnimationClipAsse
 const Ailu::Type* Ailu::Z_Construct_AnimationControllerAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1440,7 +1440,7 @@ ClassTypeRegister s_register_AnimationControllerAssetDocument(&Ailu::AnimationCo
 const Ailu::Type* Ailu::Z_Construct_BlendSpaceAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1581,7 +1581,7 @@ ClassTypeRegister s_register_BlendSpaceAssetDocument(&Ailu::BlendSpaceAssetDocum
 const Ailu::Type* Ailu::Z_Construct_SpriteAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1743,7 +1743,7 @@ ClassTypeRegister s_register_SpriteAssetDocument(&Ailu::SpriteAssetDocument::Sta
 const Ailu::Type* Ailu::Z_Construct_SpriteAtlasAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1842,7 +1842,7 @@ ClassTypeRegister s_register_SpriteAtlasAssetDocument(&Ailu::SpriteAtlasAssetDoc
 const Ailu::Type* Ailu::Z_Construct_InputActionAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1941,7 +1941,7 @@ ClassTypeRegister s_register_InputActionAssetDocument(&Ailu::InputActionAssetDoc
 const Ailu::Type* Ailu::Z_Construct_StaticDiffuseProbeDataAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2061,7 +2061,7 @@ ClassTypeRegister s_register_StaticDiffuseProbeDataAssetDocument(&Ailu::StaticDi
 const Ailu::Type* Ailu::Z_Construct_GraphAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2223,7 +2223,7 @@ ClassTypeRegister s_register_GraphAssetDocument(&Ailu::GraphAssetDocument::Stati
 const Ailu::Type* Ailu::Z_Construct_SceneAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2363,7 +2363,7 @@ return Ailu::SceneAssetDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneAssetDocument(&Ailu::SceneAssetDocument::StaticType, "Ailu::SceneAssetDocument");
 const Ailu::Type* Ailu::Z_Construct_AssetDocumentHeader_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2503,7 +2503,7 @@ return Ailu::AssetDocumentHeader::GetPrivateStaticClass();
 ClassTypeRegister s_register_AssetDocumentHeader(&Ailu::AssetDocumentHeader::StaticType, "Ailu::AssetDocumentHeader");
 const Ailu::Type* Ailu::Z_Construct_AssetNamedUIntProperty_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2580,7 +2580,7 @@ return Ailu::AssetNamedUIntProperty::GetPrivateStaticClass();
 ClassTypeRegister s_register_AssetNamedUIntProperty(&Ailu::AssetNamedUIntProperty::StaticType, "Ailu::AssetNamedUIntProperty");
 const Ailu::Type* Ailu::Z_Construct_AssetNamedFloatProperty_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2657,7 +2657,7 @@ return Ailu::AssetNamedFloatProperty::GetPrivateStaticClass();
 ClassTypeRegister s_register_AssetNamedFloatProperty(&Ailu::AssetNamedFloatProperty::StaticType, "Ailu::AssetNamedFloatProperty");
 const Ailu::Type* Ailu::Z_Construct_AssetNamedVectorProperty_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2734,7 +2734,7 @@ return Ailu::AssetNamedVectorProperty::GetPrivateStaticClass();
 ClassTypeRegister s_register_AssetNamedVectorProperty(&Ailu::AssetNamedVectorProperty::StaticType, "Ailu::AssetNamedVectorProperty");
 const Ailu::Type* Ailu::Z_Construct_AssetNamedIntVectorProperty_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2811,7 +2811,7 @@ return Ailu::AssetNamedIntVectorProperty::GetPrivateStaticClass();
 ClassTypeRegister s_register_AssetNamedIntVectorProperty(&Ailu::AssetNamedIntVectorProperty::StaticType, "Ailu::AssetNamedIntVectorProperty");
 const Ailu::Type* Ailu::Z_Construct_AssetTextureBinding_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2909,7 +2909,7 @@ return Ailu::AssetTextureBinding::GetPrivateStaticClass();
 ClassTypeRegister s_register_AssetTextureBinding(&Ailu::AssetTextureBinding::StaticType, "Ailu::AssetTextureBinding");
 const Ailu::Type* Ailu::Z_Construct_SkeletonJointDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3028,7 +3028,7 @@ return Ailu::SkeletonJointDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SkeletonJointDocument(&Ailu::SkeletonJointDocument::StaticType, "Ailu::SkeletonJointDocument");
 const Ailu::Type* Ailu::Z_Construct_MeshEmbeddedMaterialDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3294,7 +3294,7 @@ return Ailu::MeshEmbeddedMaterialDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_MeshEmbeddedMaterialDocument(&Ailu::MeshEmbeddedMaterialDocument::StaticType, "Ailu::MeshEmbeddedMaterialDocument");
 const Ailu::Type* Ailu::Z_Construct_AnimationVectorKeyDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3371,7 +3371,7 @@ return Ailu::AnimationVectorKeyDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationVectorKeyDocument(&Ailu::AnimationVectorKeyDocument::StaticType, "Ailu::AnimationVectorKeyDocument");
 const Ailu::Type* Ailu::Z_Construct_AnimationQuaternionKeyDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3448,7 +3448,7 @@ return Ailu::AnimationQuaternionKeyDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationQuaternionKeyDocument(&Ailu::AnimationQuaternionKeyDocument::StaticType, "Ailu::AnimationQuaternionKeyDocument");
 const Ailu::Type* Ailu::Z_Construct_AnimationClipTrackDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3567,7 +3567,7 @@ return Ailu::AnimationClipTrackDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationClipTrackDocument(&Ailu::AnimationClipTrackDocument::StaticType, "Ailu::AnimationClipTrackDocument");
 const Ailu::Type* Ailu::Z_Construct_AnimationSpriteFrameDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3644,7 +3644,7 @@ return Ailu::AnimationSpriteFrameDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationSpriteFrameDocument(&Ailu::AnimationSpriteFrameDocument::StaticType, "Ailu::AnimationSpriteFrameDocument");
 const Ailu::Type* Ailu::Z_Construct_AnimationEventDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3742,7 +3742,7 @@ return Ailu::AnimationEventDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationEventDocument(&Ailu::AnimationEventDocument::StaticType, "Ailu::AnimationEventDocument");
 const Ailu::Type* Ailu::Z_Construct_SpriteAtlasEntryDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3903,7 +3903,7 @@ return Ailu::SpriteAtlasEntryDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SpriteAtlasEntryDocument(&Ailu::SpriteAtlasEntryDocument::StaticType, "Ailu::SpriteAtlasEntryDocument");
 const Ailu::Type* Ailu::Z_Construct_InputProcessorDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3980,7 +3980,7 @@ return Ailu::InputProcessorDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_InputProcessorDocument(&Ailu::InputProcessorDocument::StaticType, "Ailu::InputProcessorDocument");
 const Ailu::Type* Ailu::Z_Construct_InputInteractionDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4057,7 +4057,7 @@ return Ailu::InputInteractionDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_InputInteractionDocument(&Ailu::InputInteractionDocument::StaticType, "Ailu::InputInteractionDocument");
 const Ailu::Type* Ailu::Z_Construct_InputBindingDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4260,7 +4260,7 @@ return Ailu::InputBindingDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_InputBindingDocument(&Ailu::InputBindingDocument::StaticType, "Ailu::InputBindingDocument");
 const Ailu::Type* Ailu::Z_Construct_InputActionDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4484,7 +4484,7 @@ return Ailu::InputActionDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_InputActionDocument(&Ailu::InputActionDocument::StaticType, "Ailu::InputActionDocument");
 const Ailu::Type* Ailu::Z_Construct_InputActionMapDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4582,7 +4582,7 @@ return Ailu::InputActionMapDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_InputActionMapDocument(&Ailu::InputActionMapDocument::StaticType, "Ailu::InputActionMapDocument");
 const Ailu::Type* Ailu::Z_Construct_InputContextDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4743,7 +4743,7 @@ return Ailu::InputContextDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_InputContextDocument(&Ailu::InputContextDocument::StaticType, "Ailu::InputContextDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneTagComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4904,7 +4904,7 @@ return Ailu::SceneTagComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneTagComponentDocument(&Ailu::SceneTagComponentDocument::StaticType, "Ailu::SceneTagComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneTransformComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5002,7 +5002,7 @@ return Ailu::SceneTransformComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneTransformComponentDocument(&Ailu::SceneTransformComponentDocument::StaticType, "Ailu::SceneTransformComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneScriptComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5079,7 +5079,7 @@ return Ailu::SceneScriptComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneScriptComponentDocument(&Ailu::SceneScriptComponentDocument::StaticType, "Ailu::SceneScriptComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneStaticMeshComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5156,7 +5156,7 @@ return Ailu::SceneStaticMeshComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneStaticMeshComponentDocument(&Ailu::SceneStaticMeshComponentDocument::StaticType, "Ailu::SceneStaticMeshComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneLightDataDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5527,7 +5527,7 @@ return Ailu::SceneLightDataDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneLightDataDocument(&Ailu::SceneLightDataDocument::StaticType, "Ailu::SceneLightDataDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneShadowDataDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5625,7 +5625,7 @@ return Ailu::SceneShadowDataDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneShadowDataDocument(&Ailu::SceneShadowDataDocument::StaticType, "Ailu::SceneShadowDataDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneLightComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5744,7 +5744,7 @@ return Ailu::SceneLightComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneLightComponentDocument(&Ailu::SceneLightComponentDocument::StaticType, "Ailu::SceneLightComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneHierarchyComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5947,7 +5947,7 @@ return Ailu::SceneHierarchyComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneHierarchyComponentDocument(&Ailu::SceneHierarchyComponentDocument::StaticType, "Ailu::SceneHierarchyComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneCameraComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6297,7 +6297,7 @@ return Ailu::SceneCameraComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneCameraComponentDocument(&Ailu::SceneCameraComponentDocument::StaticType, "Ailu::SceneCameraComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneLightProbeComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6374,7 +6374,7 @@ return Ailu::SceneLightProbeComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneLightProbeComponentDocument(&Ailu::SceneLightProbeComponentDocument::StaticType, "Ailu::SceneLightProbeComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneLightProbeGroupComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6493,7 +6493,7 @@ return Ailu::SceneLightProbeGroupComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneLightProbeGroupComponentDocument(&Ailu::SceneLightProbeGroupComponentDocument::StaticType, "Ailu::SceneLightProbeGroupComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneDDGIVolumeComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6822,7 +6822,7 @@ return Ailu::SceneDDGIVolumeComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneDDGIVolumeComponentDocument(&Ailu::SceneDDGIVolumeComponentDocument::StaticType, "Ailu::SceneDDGIVolumeComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneSurfelGIComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -7340,7 +7340,7 @@ return Ailu::SceneSurfelGIComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneSurfelGIComponentDocument(&Ailu::SceneSurfelGIComponentDocument::StaticType, "Ailu::SceneSurfelGIComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneEnvironmentComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -7564,7 +7564,7 @@ return Ailu::SceneEnvironmentComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneEnvironmentComponentDocument(&Ailu::SceneEnvironmentComponentDocument::StaticType, "Ailu::SceneEnvironmentComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneRigidBodyComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -7725,7 +7725,7 @@ return Ailu::SceneRigidBodyComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneRigidBodyComponentDocument(&Ailu::SceneRigidBodyComponentDocument::StaticType, "Ailu::SceneRigidBodyComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneRigidBody2DComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -7907,7 +7907,7 @@ return Ailu::SceneRigidBody2DComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneRigidBody2DComponentDocument(&Ailu::SceneRigidBody2DComponentDocument::StaticType, "Ailu::SceneRigidBody2DComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneColliderComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8131,7 +8131,7 @@ return Ailu::SceneColliderComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneColliderComponentDocument(&Ailu::SceneColliderComponentDocument::StaticType, "Ailu::SceneColliderComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneCollider2DComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8229,7 +8229,7 @@ return Ailu::SceneCollider2DComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneCollider2DComponentDocument(&Ailu::SceneCollider2DComponentDocument::StaticType, "Ailu::SceneCollider2DComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneSkeletonMeshComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8327,7 +8327,7 @@ return Ailu::SceneSkeletonMeshComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneSkeletonMeshComponentDocument(&Ailu::SceneSkeletonMeshComponentDocument::StaticType, "Ailu::SceneSkeletonMeshComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneAnimatorComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8467,7 +8467,7 @@ return Ailu::SceneAnimatorComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneAnimatorComponentDocument(&Ailu::SceneAnimatorComponentDocument::StaticType, "Ailu::SceneAnimatorComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneVXGIComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8544,7 +8544,7 @@ return Ailu::SceneVXGIComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneVXGIComponentDocument(&Ailu::SceneVXGIComponentDocument::StaticType, "Ailu::SceneVXGIComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_ScenePostprocessVolumeComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8684,7 +8684,7 @@ return Ailu::ScenePostprocessVolumeComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScenePostprocessVolumeComponentDocument(&Ailu::ScenePostprocessVolumeComponentDocument::StaticType, "Ailu::ScenePostprocessVolumeComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneSpriteRendererComponentDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -8908,7 +8908,7 @@ return Ailu::SceneSpriteRendererComponentDocument::GetPrivateStaticClass();
 ClassTypeRegister s_register_SceneSpriteRendererComponentDocument(&Ailu::SceneSpriteRendererComponentDocument::StaticType, "Ailu::SceneSpriteRendererComponentDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneEntityDocument_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

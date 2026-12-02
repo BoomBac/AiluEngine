@@ -82,7 +82,8 @@ namespace Ailu::RHI::DX12
 
     TextureCreationResult CreateTextureResource(ID3D12Device *device, const TextureDesc &desc, D3D12_RESOURCE_STATES initial_state,
                                                  const D3D12_CLEAR_VALUE *optimized_clear, D3DGpuMemoryAllocator &allocation_owner,
-                                                 bool allow_placed, const DxgiVideoMemoryStats *budget, ID3D12Resource **resource)
+                                                 GpuResourceIdentity identity, bool allow_placed, const DxgiVideoMemoryStats *budget,
+                                                 ID3D12Resource **resource)
     {
         if (resource == nullptr) return {"Texture creation requires an output address", E_INVALIDARG};
         *resource = nullptr;
@@ -103,7 +104,8 @@ namespace Ailu::RHI::DX12
         const bool is_multisampled = native_desc.SampleDesc.Count > 1u;
         if (!is_rtds && !is_multisampled && allow_placed)
         {
-            const D3DGpuResourceRequest request{native_desc, EGpuHeapClass::kTexture, initial_state, optimized_clear};
+            const D3DGpuResourceRequest request{native_desc, EGpuHeapClass::kTexture, initial_state, optimized_clear,
+                                                identity._resource_object_id, identity._owner_object_id};
             auto created = allocation_owner.CreateResource(request, budget);
             if (!created)
                 return {created._error ? created._error : "DX12 texture allocator returned no native resource",
@@ -125,7 +127,7 @@ namespace Ailu::RHI::DX12
 
         const auto fallback_reason = is_multisampled ? EGpuFallbackReason::kMSAA :
             (is_rtds ? EGpuFallbackReason::kRTDS : EGpuFallbackReason::kDisabled);
-        const HRESULT tag_result = allocation_owner.TagCommittedResource(committed_resource.Get(), fallback_reason);
+        const HRESULT tag_result = allocation_owner.TagCommittedResource(committed_resource.Get(), fallback_reason, identity);
         if (FAILED(tag_result)) return {"DX12 committed texture allocation tagging failed", tag_result};
 
         GpuAllocationInfo allocation;
@@ -135,5 +137,13 @@ namespace Ailu::RHI::DX12
         TextureCreationResult result{nullptr, S_OK, allocation};
         *resource = committed_resource.Detach();
         return result;
+    }
+
+    TextureCreationResult CreateTextureResource(ID3D12Device *device, const TextureDesc &desc, D3D12_RESOURCE_STATES initial_state,
+                                                 const D3D12_CLEAR_VALUE *optimized_clear, D3DGpuMemoryAllocator &allocation_owner,
+                                                 bool allow_placed, const DxgiVideoMemoryStats *budget, ID3D12Resource **resource)
+    {
+        return CreateTextureResource(device, desc, initial_state, optimized_clear, allocation_owner, GpuResourceIdentity{},
+                                     allow_placed, budget, resource);
     }
 }

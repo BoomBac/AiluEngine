@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_ScriptCollider2D_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -67,7 +67,7 @@ return Ailu::ScriptCollider2D::StaticType();
 return Ailu::ScriptCollider2D::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_ScriptCollider2D(&Ailu::ScriptCollider2D::StaticType, "Ailu::ScriptCollider2D");
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionChannel2D = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionChannel2D = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECollisionChannel2D begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECollisionChannel2D_Type()
 {

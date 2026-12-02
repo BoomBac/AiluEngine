@@ -21,6 +21,7 @@ namespace Ailu
             Canvas();
             ~Canvas();
             Vector2f MeasureDesiredSize() override;
+            Vector2f MeasureDesiredSize(f32 available_width) override;
             UIElement *HitTest(Vector2f pos) override;
 
             // ── Style ────────────────────────────────────────────
@@ -51,6 +52,7 @@ namespace Ailu
             };
             LinearBox(EOrientation orientation = EOrientation::kHorizontal);
             Vector2f MeasureDesiredSize() override;
+            Vector2f MeasureDesiredSize(f32 available_width) override;
 
             // ── Style ────────────────────────────────────────────
             UIControlVisualOverride &GetStyleOverride() { return _style_override; }
@@ -167,6 +169,7 @@ namespace Ailu
             void SetStyleId(const UIStyleId &id);
             const UIStyleId &GetStyleId() const { return _style_id; }
             Vector2f MeasureDesiredSize() override;
+            Vector2f MeasureDesiredSize(f32 available_width) override;
         protected:
             APROPERTY()
             bool _is_size_to_content = false;// If true, the list will resize to fit its content
@@ -271,6 +274,7 @@ namespace Ailu
             UIElement* GetHeader() { return _header; }
             void SetTitle(const String &title);
             String GetTitle() const;
+            Vector2f MeasureDesiredSize(f32 available_width) override;
 
             // ── Style ────────────────────────────────────────────
             UICollapsibleViewStyleOverride &GetStyleOverride() { return _style_override; }
@@ -303,6 +307,7 @@ namespace Ailu
         public:
             inline static const f32 kSplitBarThickness = 6.0f;
             SplitView();
+            using UIElement::MeasureDesiredSize;
             void Update(f32 dt) override;
             f32 GetRatio() const { return _ratio; }
             void SetRatio(f32 ratio);
@@ -310,6 +315,8 @@ namespace Ailu
 
             // ── Style ────────────────────────────────────────────
             UIControlVisualOverride &GetStyleOverride() { return _style_override; }
+
+            Vector2f MeasureDesiredSize(f32 available_width) override;
 
         public:
             APROPERTY()

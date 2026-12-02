@@ -14,8 +14,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <thread>
 #include <type_traits>
+#include <unordered_set>
+#include <vector>
 
 using namespace Ailu;
 using namespace Ailu::Render;
@@ -78,6 +81,46 @@ struct NativeDiagnostics
 static void Require(bool condition, const char *message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+
+static void TestCpuObjectShaderIdentity()
+{
+    constexpr size_t kShaderCount = 96u;
+    std::vector<std::unique_ptr<Shader>> shaders;
+    std::unordered_set<ObjectId> shader_ids;
+    shaders.reserve(kShaderCount);
+    shader_ids.reserve(kShaderCount);
+    for (size_t shader_index = 0u; shader_index < kShaderCount; ++shader_index)
+    {
+        auto shader = std::make_unique<Shader>();
+        const ObjectId shader_id = shader->ID();
+        Require(shader_id != 0u && shader_ids.insert(shader_id).second, "Default Shader instances have unique nonzero ObjectIds");
+        Require(ObjectRegister::Get().Find(shader_id) == shader.get() && ObjectRegister::Get().Alive(shader.get()),
+                "Default Shader identity is registered under its immutable ObjectId");
+        shaders.emplace_back(std::move(shader));
+    }
+    const ObjectId destroyed_id = shaders.back()->ID();
+    Shader *destroyed_shader = shaders.back().get();
+    shaders.pop_back();
+    Require(ObjectRegister::Get().Find(destroyed_id) == nullptr && !ObjectRegister::Get().Alive(destroyed_shader),
+            "Destroyed Shader identity is removed from ObjectRegister");
+
+    Shader shader;
+    CommandRecordingContext recording;
+    recording.ConfigureShader(&shader, 9u, 0x80000001u);
+    Require(recording._current_shader == &shader && recording._current_shader_id == shader.ID() &&
+                recording._current_pass_index == 9u && recording._current_variant_hash == 0x80000001u && recording._is_pso_dirty,
+            "ConfigureShader preserves a pass and variant above legacy packed ranges");
+    recording._is_pso_dirty = false;
+    recording.ConfigureShader(&shader, 31u, UINT32_MAX);
+    Require(recording._current_pass_index == 31u && recording._current_variant_hash == UINT32_MAX && recording._is_pso_dirty,
+            "ConfigureShader preserves high pass index and full-width variant hash");
+    auto transient_shader = std::make_unique<Shader>();
+    recording.ConfigureShader(transient_shader.get(), 9u, UINT32_MAX);
+    transient_shader.reset();
+    recording.ConfigureShader(nullptr, 31u, UINT32_MAX);
+    Require(recording._current_shader == nullptr && recording._current_shader_id == 0u,
+            "ConfigureShader clears a destroyed shader without reading its stale pointer");
 }
 
 struct RegistryProbe
@@ -488,7 +531,7 @@ static void TestSnapshots(const wchar_t *project_path, const wchar_t *output_pat
             native_check._func = [&](RHICommandBuffer *rhi)
             {
                 auto &recording = rhi->RecordingContext();
-                recording.ConfigureShader(shader.get(), 0, 0, Shader::ConstructHash(shader->ID(), 0, 0));
+                recording.ConfigureShader(shader.get(), 0, 0);
                 recording.ConfigureBlendState(pso_state._blend_state.Hash());
                 recording.ConfigureRasterizerState(pso_state._raster_state.Hash());
                 recording.ConfigureDepthStencilState(pso_state._depth_stencil_state.Hash());
@@ -610,6 +653,7 @@ int wmain(int argc, wchar_t **argv)
 {
     try
     {
+        TestCpuObjectShaderIdentity();
         TestContentIdentity();
         TestRegistrySnapshots();
     if (argc == 3 || argc == 4) TestSnapshots(argv[1], argv[2], argc == 4 ? argv[3] : nullptr);

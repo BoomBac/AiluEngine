@@ -118,7 +118,7 @@ namespace Ailu::Render
             cache_key._submesh = submesh;
             cache_key._texture_width = emission_texture ? emission_texture->Width() : 0u;
             cache_key._texture_height = emission_texture ? emission_texture->Height() : 0u;
-            cache_key._texture_hash = emission_texture ? emission_texture->HashCode() : 0u;
+            cache_key._texture_hash = emission_texture ? emission_texture->ID() : 0u;
             cache_key._texture_format = emission_texture ? emission_texture->PixelFormat() : EALGFormat::kALGFormatUNKOWN;
             cache_key._emission = emission_radiance;
 

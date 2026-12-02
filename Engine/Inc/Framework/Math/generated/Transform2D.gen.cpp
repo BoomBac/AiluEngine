@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Math::Z_Construct_Transform2D_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

@@ -16,46 +16,21 @@ namespace Ailu
 
             Vector<String> WrapText(UIRenderer &r, const String &text, f32 max_width, u16 font_size, u32 max_lines, Render::Font *font)
             {
-                Vector<String> words;
-                String::size_type start = 0u;
-                while (start <= text.size())
-                {
-                    const String::size_type space = text.find(' ', start);
-                    const String word = space == String::npos ? text.substr(start) : text.substr(start, space - start);
-                    words.push_back(word);
-                    if (space == String::npos)
-                        break;
-                    start = space + 1u;
-                }
                 Vector<String> lines;
-                String current;
-                f32 current_width = 0.0f;
-                const f32 space_width = r.CalculateTextSize(" ", font_size, Vector2f::kOne, font).x;
-                for (const String &word: words)
+                if (max_lines == 0u) return lines;
+                const TextWrapResult wrapped = TextRenderer::WrapTextToWidthResult(
+                    text, max_width, [&r, font_size, font](const String &line)
+                    { return r.CalculateTextSize(line, font_size, Vector2f::kOne, font).x; }, max_lines);
+                size_t start = 0u;
+                while (true)
                 {
-                    const f32 word_width = r.CalculateTextSize(word, font_size, Vector2f::kOne, font).x;
-                    const f32 sep_width = current.empty() ? 0.0f : space_width;
-                    if (current_width + sep_width + word_width > max_width && !current.empty())
-                    {
-                        lines.push_back(current);
-                        current = word;
-                        current_width = word_width;
-                    }
-                    else
-                    {
-                        if (!current.empty())
-                            current += " ";
-                        current += word;
-                        current_width += sep_width + word_width;
-                    }
+                    const size_t end = wrapped._text.find('\n', start);
+                    lines.push_back(wrapped._text.substr(start, end == String::npos ? String::npos : end - start));
+                    if (end == String::npos) break;
+                    start = end + 1u;
                 }
-                if (!current.empty())
-                    lines.push_back(current);
-                if (lines.size() > max_lines)
-                {
-                    lines.resize(max_lines);
+                if (wrapped._truncated && !lines.empty())
                     lines.back() += "...";
-                }
                 return lines;
             }
 

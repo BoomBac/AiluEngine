@@ -85,8 +85,8 @@ namespace Ailu::Render
         GraphicsPsoKeyDesc _description;
         PsoKey _key;
         std::vector<std::uint8_t> _canonical_bytes;
-        u32 _shader_id = 0;
-        u32 _pixel_shader_id = 0;
+        ObjectId _shader_id = 0;
+        ObjectId _pixel_shader_id = 0;
         u64 _shader_revision = 0;
         u16 _pass_index = 0u;
         ShaderVariantHash _variant_hash = 0u;
@@ -336,8 +336,7 @@ namespace Ailu::Render
         // Runtime cache misses, including successful synchronous creation. Preview callers conservatively retry.
         static u64 PSOMissCount() { return s_pso_miss_count.load(std::memory_order_relaxed); }
         void Clear();
-        void ConfigureShader(Shader* shader, u16 pass_index, ShaderVariantHash variant_hash, const u64 &shader_hash);
-        void ConfigureShader(Shader* shader, const u64 &shader_hash);
+        void ConfigureShader(Shader* shader, u16 pass_index, ShaderVariantHash variant_hash);
         void ConfigureVertexInputLayout(const u8 &hash);
         void ConfigureTopology(ETopology topology);
         // IA list/strip selection is command-local, including when two requests share the same native PSO family.
@@ -399,7 +398,7 @@ namespace Ailu::Render
         RasterizerState _raster_state;
         DepthStencilState _depth_stencil_state;
         u64 _shader_revision = 0;
-        u64 _hash_shader = 0u;
+        ObjectId _current_shader_id = 0u;
         u8 _hash_input_layout = 0u;
         Ref<GraphicsPipelineStateObject> _current_pso;
         ETopology _current_topology = ETopology::kTriangle;

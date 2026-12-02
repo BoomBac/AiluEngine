@@ -5,6 +5,7 @@
 #include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Math/Vector.hpp"
 #include "Objects/Object.h"
+#include "Framework/Common/CpuPayload.h"
 #include "Render/SphericalHarmonics.h"
 #include "generated/StaticDiffuseProbeData.gen.h"
 
@@ -27,13 +28,19 @@ namespace Ailu::Render
     };
 
     ACLASS()
-    class AILU_API StaticDiffuseProbeData : public Object
+    class AILU_API StaticDiffuseProbeData : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
         StaticDiffuseProbeData() = default;
         explicit StaticDiffuseProbeData(const String &name) : Object(name) {}
+        CpuPayloadUsage GetCpuPayloadUsage() const final
+        {
+            auto usage = CpuPayloadUsage::Known("Owned spherical-harmonic coefficient vector; excludes GPU copies and referenced assets");
+            usage.AddVector(_probes);
+            return usage;
+        }
 
         ProbeGridDesc _grid;
         Vector<SphericalHarmonicsL2> _probes;

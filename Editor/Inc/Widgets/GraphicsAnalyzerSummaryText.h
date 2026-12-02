@@ -15,6 +15,7 @@ namespace Ailu::Editor
         const String &GetDetails() const { return _details; }
         void SetSummaryActive(bool active);
         Vector2f MeasureDesiredSize() override;
+        Vector2f MeasureDesiredSize(f32 available_width) override;
 
     private:
         void PostArrange() override;

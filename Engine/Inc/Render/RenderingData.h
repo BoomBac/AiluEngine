@@ -233,7 +233,7 @@ struct ResolvedRenderViewConfig
     struct ViewRenderData
     {
         u64 _camera_runtime_id = 0u;
-        u64 _scene_id = 0u;
+        ObjectId _scene_id = kInvalidObjectId;
         u64 _view_id = 0u;
         Matrix4x4f _view_projection{};
         ERenderViewType _view_type = ERenderViewType::kCamera;
@@ -367,7 +367,7 @@ struct ResolvedRenderViewConfig
         u64 _view_id = 0u;
         u64 _source_camera_id = 0u;
         u64 _request_sequence = 0u;
-        u64 _scene_identity = 0u;
+        ObjectId _scene_identity = kInvalidObjectId;
         u32 _array_slice = 0u;
         RenderRequest _request{};
         ResolvedRenderViewConfig _config{};

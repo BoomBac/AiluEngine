@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EShadingMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EShadingMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EShadingMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EShadingMode_Type()
 {

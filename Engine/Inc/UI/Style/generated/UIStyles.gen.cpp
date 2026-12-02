@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_UIControlVisual_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -169,7 +169,7 @@ return Ailu::UI::UIControlVisual::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIControlVisual(&Ailu::UI::UIControlVisual::StaticType, "Ailu::UI::UIControlVisual");
 const Ailu::Type* Ailu::UI::Z_Construct_UIElementVisualStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -225,7 +225,7 @@ return Ailu::UI::UIElementVisualStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIElementVisualStyle(&Ailu::UI::UIElementVisualStyle::StaticType, "Ailu::UI::UIElementVisualStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIBorderStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -281,7 +281,7 @@ return Ailu::UI::UIBorderStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIBorderStyle(&Ailu::UI::UIBorderStyle::StaticType, "Ailu::UI::UIBorderStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UICollapsibleViewStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -484,7 +484,7 @@ return Ailu::UI::UICollapsibleViewStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UICollapsibleViewStyle(&Ailu::UI::UICollapsibleViewStyle::StaticType, "Ailu::UI::UICollapsibleViewStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UICollapsibleViewStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -855,7 +855,7 @@ return Ailu::UI::UICollapsibleViewStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UICollapsibleViewStyleOverride(&Ailu::UI::UICollapsibleViewStyleOverride::StaticType, "Ailu::UI::UICollapsibleViewStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UIControlVisualOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1121,7 +1121,7 @@ return Ailu::UI::UIControlVisualOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIControlVisualOverride(&Ailu::UI::UIControlVisualOverride::StaticType, "Ailu::UI::UIControlVisualOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UITransitionStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1219,7 +1219,7 @@ return Ailu::UI::UITransitionStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UITransitionStyle(&Ailu::UI::UITransitionStyle::StaticType, "Ailu::UI::UITransitionStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIButtonStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1464,7 +1464,7 @@ return Ailu::UI::UIButtonStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIButtonStyle(&Ailu::UI::UIButtonStyle::StaticType, "Ailu::UI::UIButtonStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIButtonStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1730,7 +1730,7 @@ return Ailu::UI::UIButtonStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIButtonStyleOverride(&Ailu::UI::UIButtonStyleOverride::StaticType, "Ailu::UI::UIButtonStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UISliderStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2122,7 +2122,7 @@ return Ailu::UI::UISliderStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UISliderStyle(&Ailu::UI::UISliderStyle::StaticType, "Ailu::UI::UISliderStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UISliderStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2535,7 +2535,7 @@ return Ailu::UI::UISliderStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UISliderStyleOverride(&Ailu::UI::UISliderStyleOverride::StaticType, "Ailu::UI::UISliderStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UICheckBoxStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -2948,7 +2948,7 @@ return Ailu::UI::UICheckBoxStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UICheckBoxStyle(&Ailu::UI::UICheckBoxStyle::StaticType, "Ailu::UI::UICheckBoxStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UICheckBoxStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3382,7 +3382,7 @@ return Ailu::UI::UICheckBoxStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UICheckBoxStyleOverride(&Ailu::UI::UICheckBoxStyleOverride::StaticType, "Ailu::UI::UICheckBoxStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UIInputStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -3732,7 +3732,7 @@ return Ailu::UI::UIInputStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIInputStyle(&Ailu::UI::UIInputStyle::StaticType, "Ailu::UI::UIInputStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIInputStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4103,7 +4103,7 @@ return Ailu::UI::UIInputStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIInputStyleOverride(&Ailu::UI::UIInputStyleOverride::StaticType, "Ailu::UI::UIInputStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UIListViewStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4285,7 +4285,7 @@ return Ailu::UI::UIListViewStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIListViewStyle(&Ailu::UI::UIListViewStyle::StaticType, "Ailu::UI::UIListViewStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UISplitViewStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4383,7 +4383,7 @@ return Ailu::UI::UISplitViewStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UISplitViewStyle(&Ailu::UI::UISplitViewStyle::StaticType, "Ailu::UI::UISplitViewStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIColorPickerStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -4544,7 +4544,7 @@ return Ailu::UI::UIColorPickerStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIColorPickerStyle(&Ailu::UI::UIColorPickerStyle::StaticType, "Ailu::UI::UIColorPickerStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIScrollBarStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5104,7 +5104,7 @@ return Ailu::UI::UIScrollBarStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIScrollBarStyle(&Ailu::UI::UIScrollBarStyle::StaticType, "Ailu::UI::UIScrollBarStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIScrollBarStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5685,7 +5685,7 @@ return Ailu::UI::UIScrollBarStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIScrollBarStyleOverride(&Ailu::UI::UIScrollBarStyleOverride::StaticType, "Ailu::UI::UIScrollBarStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UIScrollViewStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -5972,7 +5972,7 @@ return Ailu::UI::UIScrollViewStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIScrollViewStyle(&Ailu::UI::UIScrollViewStyle::StaticType, "Ailu::UI::UIScrollViewStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UIScrollViewStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6280,7 +6280,7 @@ return Ailu::UI::UIScrollViewStyleOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIScrollViewStyleOverride(&Ailu::UI::UIScrollViewStyleOverride::StaticType, "Ailu::UI::UIScrollViewStyleOverride");
 const Ailu::Type* Ailu::UI::Z_Construct_UITreeViewStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6504,7 +6504,7 @@ return Ailu::UI::UITreeViewStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UITreeViewStyle(&Ailu::UI::UITreeViewStyle::StaticType, "Ailu::UI::UITreeViewStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UITreeViewStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -6747,7 +6747,7 @@ return Ailu::UI::UITreeViewStyleOverride::StaticType();
 return Ailu::UI::UITreeViewStyleOverride::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_UITreeViewStyleOverride(&Ailu::UI::UITreeViewStyleOverride::StaticType, "Ailu::UI::UITreeViewStyleOverride");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIFontRole = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIFontRole = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIFontRole begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIFontRole_Type()
 {
@@ -6773,7 +6773,7 @@ return s_enum_type_EUIFontRole.get();
 }
 //Enum EUIFontRole end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIControlVisualOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIControlVisualOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIControlVisualOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIControlVisualOverride_Type()
 {
@@ -6807,7 +6807,7 @@ return s_enum_type_EUIControlVisualOverride.get();
 }
 //Enum EUIControlVisualOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIButtonStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIButtonStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIButtonStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIButtonStyleOverride_Type()
 {
@@ -6841,7 +6841,7 @@ return s_enum_type_EUIButtonStyleOverride.get();
 }
 //Enum EUIButtonStyleOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUISliderStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUISliderStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUISliderStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUISliderStyleOverride_Type()
 {
@@ -6882,7 +6882,7 @@ return s_enum_type_EUISliderStyleOverride.get();
 }
 //Enum EUISliderStyleOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUICheckBoxStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUICheckBoxStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUICheckBoxStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUICheckBoxStyleOverride_Type()
 {
@@ -6924,7 +6924,7 @@ return s_enum_type_EUICheckBoxStyleOverride.get();
 }
 //Enum EUICheckBoxStyleOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIInputStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIInputStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIInputStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIInputStyleOverride_Type()
 {
@@ -6963,7 +6963,7 @@ return s_enum_type_EUIInputStyleOverride.get();
 }
 //Enum EUIInputStyleOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIScrollBarStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIScrollBarStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIScrollBarStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIScrollBarStyleOverride_Type()
 {
@@ -7012,7 +7012,7 @@ return s_enum_type_EUIScrollBarStyleOverride.get();
 }
 //Enum EUIScrollBarStyleOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIScrollViewStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIScrollViewStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIScrollViewStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIScrollViewStyleOverride_Type()
 {
@@ -7048,7 +7048,7 @@ return s_enum_type_EUIScrollViewStyleOverride.get();
 }
 //Enum EUIScrollViewStyleOverride end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUITreeViewStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUITreeViewStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUITreeViewStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUITreeViewStyleOverride_Type()
 {

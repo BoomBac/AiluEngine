@@ -304,6 +304,11 @@ namespace Ailu
             /// </summary>
             /// <returns>A Vector2f representing the desired width and height.</returns>
             virtual Vector2f MeasureDesiredSize();
+            /// <summary>
+            /// Measures with an optional available width. Negative width means unconstrained.
+            /// Existing elements keep their no-argument measurement unless they override this overload.
+            /// </summary>
+            virtual Vector2f MeasureDesiredSize(f32 available_width);
             //容器类实际进行布局的地方
             virtual void MeasureAndArrange(f32 dt) {};
             // Runtime-only hover help. Deliberately absent from reflection metadata and serialized assets.

@@ -161,7 +161,8 @@ namespace Ailu
                             continue;
                         const auto cubemap = comp._cubemap;
                         const auto filter = comp._pass;
-                        const u64 scene_identity = scene->HashCode(), scene_revision = scene->EditRevision();
+                        const ObjectId scene_identity = scene->ID();
+                        const u64 scene_revision = scene->EditRevision();
                         const u64 local_version = transform->_local_version, world_version = transform->_world_version;
                         const f32 probe_size = comp._size;
                         const Vector3f probe_position = transform->GetRenderPosition();
@@ -169,7 +170,7 @@ namespace Ailu
                                                  local_version, world_version, probe_size, probe_position]()
                         {
                             auto *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
-                            if (active_scene == nullptr || active_scene->HashCode() != scene_identity || active_scene->EditRevision() != scene_revision)
+                            if (active_scene == nullptr || active_scene->ID() != scene_identity || active_scene->EditRevision() != scene_revision)
                                 return false;
                             auto &active_register = active_scene->GetRegister();
                             const auto *probe = active_register.GetComponent<CLightProbe>(entity);
@@ -267,7 +268,7 @@ namespace Ailu
         struct LightingSystem::StaticProbeBakeState
         {
             Ref<Render::StaticDiffuseProbeData> _data;
-            u64 _scene_identity = 0u;
+            ObjectId _scene_identity = kInvalidObjectId;
             Entity _group = kInvalidEntity;
             Guid _group_guid = Guid::EmptyGuid();
             Vector3f _world_position{};
@@ -303,7 +304,7 @@ namespace Ailu
             if (state == nullptr || state->_cancelled)
                 return nullptr;
             auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-            if (scene == nullptr || scene->HashCode() != state->_scene_identity)
+            if (scene == nullptr || scene->ID() != state->_scene_identity)
             {
                 state->_cancelled = true;
                 return nullptr;
@@ -466,7 +467,7 @@ namespace Ailu
                     _static_probe_bake_data->_probes.resize(_static_probe_bake_data->_grid.ProbeCount());
                     _static_probe_bake_state = MakeRef<StaticProbeBakeState>();
                     _static_probe_bake_state->_data = _static_probe_bake_data;
-                    _static_probe_bake_state->_scene_identity = scene->HashCode();
+                    _static_probe_bake_state->_scene_identity = scene->ID();
                     _static_probe_bake_state->_group = entity;
                     _static_probe_bake_state->_group_guid = scene->GetEntityGuid(entity);
                     _static_probe_bake_state->_world_position = transform->GetRenderPosition();

@@ -14,11 +14,67 @@
 #include <Framework/Common/Allocator.hpp>
 #include <limits>
 #include <map>
+#include <vector>
 
 namespace Ailu
 {
     namespace UI
     {
+        namespace
+        {
+            bool IsUtf8Continuation(u8 value) { return (value & 0xc0u) == 0x80u; }
+
+            size_t Utf8CodepointSize(const String &text, size_t offset)
+            {
+                const auto first = static_cast<u8>(text[offset]);
+                if (first < 0x80u) return 1u;
+                const size_t available = text.size() - offset;
+                if (first >= 0xc2u && first <= 0xdfu && available >= 2u && IsUtf8Continuation(static_cast<u8>(text[offset + 1u])))
+                    return 2u;
+                if (first >= 0xe0u && first <= 0xefu && available >= 3u)
+                {
+                    const auto second = static_cast<u8>(text[offset + 1u]);
+                    const auto third = static_cast<u8>(text[offset + 2u]);
+                    const bool valid_second = IsUtf8Continuation(second) && (first != 0xe0u || second >= 0xa0u) &&
+                                              (first != 0xedu || second <= 0x9fu);
+                    if (valid_second && IsUtf8Continuation(third)) return 3u;
+                }
+                if (first >= 0xf0u && first <= 0xf4u && available >= 4u)
+                {
+                    const auto second = static_cast<u8>(text[offset + 1u]);
+                    const bool valid_second = IsUtf8Continuation(second) && (first != 0xf0u || second >= 0x90u) &&
+                                              (first != 0xf4u || second <= 0x8fu);
+                    if (valid_second && IsUtf8Continuation(static_cast<u8>(text[offset + 2u])) &&
+                        IsUtf8Continuation(static_cast<u8>(text[offset + 3u]))) return 4u;
+                }
+                return 1u;
+            }
+
+            size_t FittingPrefix(const String &text, f32 width, const std::function<f32(const String &)> &measure)
+            {
+                if (text.empty()) return 0u;
+                std::vector<size_t> boundaries{0u};
+                size_t low = 0u, high = 0u, target = 1u;
+                while (true)
+                {
+                    while (boundaries.size() <= target && boundaries.back() < text.size())
+                        boundaries.push_back(boundaries.back() + Utf8CodepointSize(text, boundaries.back()));
+                    high = boundaries.size() - 1u;
+                    if (measure(text.substr(0u, boundaries[high])) > width) break;
+                    low = high;
+                    if (boundaries[high] == text.size()) return boundaries[high];
+                    target = target <= std::numeric_limits<size_t>::max() / 2u ? target * 2u : text.size();
+                }
+                while (low + 1u < high)
+                {
+                    const size_t middle = low + (high - low) / 2u;
+                    if (measure(text.substr(0u, boundaries[middle])) <= width) low = middle;
+                    else high = middle;
+                }
+                return boundaries[low];
+            }
+        }
+
         const static Matrix4x4f kIdentityMatrix = Matrix4x4f::Identity();
         Font *TextRenderer::GetDefaultFont()
         {
@@ -285,6 +341,85 @@ namespace Ailu
 
             const auto layout = BuildLayout(text, Vector2f::kZero, font_size, font, scale, pixel_ratio);
             return CalculateTextVisualBounds(layout);
+        }
+
+        TextWrapResult TextRenderer::WrapTextToWidthResult(const String &text, f32 width,
+                                                           const std::function<f32(const String &)> &measure, u32 max_lines)
+        {
+            TextWrapResult result;
+            result._source_offsets.push_back(0u);
+            const auto append_source = [&result, &text](size_t begin, size_t end)
+            {
+                for (size_t source_offset = begin; source_offset < end; ++source_offset)
+                {
+                    result._text.push_back(text[source_offset]);
+                    result._source_offsets.push_back(static_cast<u32>(source_offset + 1u));
+                }
+            };
+            if (!(width > 0.0f) || !measure)
+            {
+                result._text = text;
+                result._source_offsets.clear();
+                result._source_offsets.reserve(text.size() + 1u);
+                for (size_t source_offset = 0u; source_offset <= text.size(); ++source_offset)
+                    result._source_offsets.push_back(static_cast<u32>(source_offset));
+                return result;
+            }
+
+            u32 emitted_lines = 1u;
+            size_t line_start = 0u;
+            while (line_start < text.size())
+            {
+                const size_t newline = text.find('\n', line_start);
+                const size_t line_end = newline == String::npos ? text.size() : newline;
+                size_t cursor = line_start;
+                while (cursor < line_end)
+                {
+                    const String remaining = text.substr(cursor, line_end - cursor);
+                    size_t count = FittingPrefix(remaining, width, measure);
+                    if (count == remaining.size())
+                    {
+                        append_source(cursor, line_end);
+                        cursor = line_end;
+                        break;
+                    }
+
+                    const size_t space = count > 0u ? remaining.rfind(' ', count - 1u) : String::npos;
+                    size_t consumed = count;
+                    if (space != String::npos && space > 0u) consumed = space + 1u;
+                    if (consumed == 0u) consumed = Utf8CodepointSize(remaining, 0u);
+                    append_source(cursor, cursor + consumed);
+                    cursor += consumed;
+                    if (cursor < line_end)
+                    {
+                        if (max_lines != 0u && emitted_lines >= max_lines)
+                        {
+                            result._truncated = true;
+                            return result;
+                        }
+                        result._text.push_back('\n');
+                        result._source_offsets.push_back(static_cast<u32>(cursor));
+                        ++emitted_lines;
+                    }
+                }
+
+                if (newline == String::npos) break;
+                if (max_lines != 0u && emitted_lines >= max_lines)
+                {
+                    result._truncated = true;
+                    return result;
+                }
+                append_source(line_end, line_end + 1u);
+                ++emitted_lines;
+                line_start = line_end + 1u;
+            }
+            return result;
+        }
+
+        String TextRenderer::WrapTextToWidth(const String &text, f32 width,
+                                             const std::function<f32(const String &)> &measure)
+        {
+            return WrapTextToWidthResult(text, width, measure)._text;
         }
 
         Vector4f TextRenderer::CalculateTextVisualBounds(const Render::TextLayoutResult &layout)

@@ -116,7 +116,8 @@ namespace Ailu
             _default_material->SetTexture("_MainTex", Render::Texture::s_p_default_white);
             _shadow_material = MakeRef<Material>(ResourceMgr::Get().Get<Shader>("Shaders/hlsl/ui_shadow.alasset"),
                                                  "UIShadowMaterial");
-            _shadow_material->SetFloat("_ShadowSpread", 16.0f);
+            _shadow_material->SetFloat("_ShadowSpread", kWindowShadowSpread);
+            _shadow_material->SetVector("_Color", Colors::kWhite);
             _backdrop_blur_cs = ResourceMgr::Get().LoadAssetRef<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
             _backdrop_blur_x_kernel = _backdrop_blur_cs->FindKernel("blur_x");
             _backdrop_blur_y_kernel = _backdrop_blur_cs->FindKernel("blur_y");
@@ -867,6 +868,17 @@ namespace Ailu
             AppendQuadToBlock(block, rect, kIdentityMatrix, brush, corner_radius, 0.0f, _shadow_material.get());
         }
 
+        void UIRenderer::DrawShadow(Vector4f rect, Matrix4x4f matrix, Vector4f corner_radius)
+        {
+            if (_shadow_material == nullptr) return;
+            UIBrush brush;
+            brush._type = EUIBrushType::kColor;
+            brush._tint = Color(0.0f, 0.0f, 0.0f, kWindowShadowOpacity);
+            rect = {rect.x - kWindowShadowSpread, rect.y - kWindowShadowSpread,
+                    rect.z + kWindowShadowSpread * 2.0f, rect.w + kWindowShadowSpread * 2.0f};
+            AppendQuadToBlock(GetAvailableBlock(4u, 6u), rect, matrix, brush, corner_radius, 0.0f, _shadow_material.get());
+        }
+
         void UIRenderer::DrawWindowText(Window *window, const String &text, Vector2f pos, f32 font_size, Color color,
                                         Vector2f scale, Render::Font *font)
         {
@@ -1493,7 +1505,7 @@ namespace Ailu
             Color tint = Colors::kWhite;
             b->_mat->SetVector("_Color", tint);
             if (b->_mat.get() == _shadow_material.get())
-                b->_mat->SetFloat("_ShadowSpread", 16.0f);
+                b->_mat->SetFloat("_ShadowSpread", kWindowShadowSpread);
             for (const auto &node: b->_nodes)
             {
                 if (node._is_backdrop_blur)

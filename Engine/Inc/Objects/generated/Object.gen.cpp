@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_Object_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -41,48 +41,6 @@ builder_name._meta = meta_name;
 builder_name._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<String>);
 builder_name._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<String>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_name));
-Meta meta_id;
-meta_id.Set("Category","");
-meta_id.Set("IsColor",false);
-meta_id.Set("IsRange",false);
-meta_id.Set("IsFloatRange",true);
-meta_id.Set("RangeMin",(f32)0);
-meta_id.Set("RangeMax",(f32)1);
-MemberBuilder builder_id;
-builder_id._name = "_id";
-builder_id._type_name = "u32";
-builder_id._offset = offsetof(Object,_id);
-builder_id._is_const = false;
-builder_id._is_static = false;
-builder_id._is_public = false;
-builder_id._is_pointer = false;
-builder_id._is_ref = false;
-builder_id._is_template = false;
-builder_id._meta = meta_id;
-builder_id._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
-builder_id._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
-initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_id));
-Meta meta_hash;
-meta_hash.Set("Category","");
-meta_hash.Set("IsColor",false);
-meta_hash.Set("IsRange",false);
-meta_hash.Set("IsFloatRange",true);
-meta_hash.Set("RangeMin",(f32)0);
-meta_hash.Set("RangeMax",(f32)1);
-MemberBuilder builder_hash;
-builder_hash._name = "_hash";
-builder_hash._type_name = "u64";
-builder_hash._offset = offsetof(Object,_hash);
-builder_hash._is_const = false;
-builder_hash._is_static = false;
-builder_hash._is_public = false;
-builder_hash._is_pointer = false;
-builder_hash._is_ref = false;
-builder_hash._is_template = false;
-builder_hash._meta = meta_hash;
-builder_hash._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u64>);
-builder_hash._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u64>);
-initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_hash));
 cur_type = std::make_unique<Ailu::Type>(initializer);
 Ailu::Type::RegisterType(cur_type.get());
 }

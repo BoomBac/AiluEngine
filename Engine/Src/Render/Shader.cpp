@@ -258,28 +258,6 @@ namespace Ailu::Render
         return nullptr;
     }
 
-    ShaderHash Shader::ConstructHash(const u32 &shader_id, const u16 &pass_hash, ShaderVariantHash variant_hash)
-    {
-        const static u32 kMaxShaderID = 1u << ShaderHashStruct::kShader._size;
-        const static u32 kMaxPassHash = 1u << ShaderHashStruct::kPass._size;
-        const static u32 kMaxVariantHash = UINT32_MAX;
-        ALHash::Hash<64> shader_hash;
-        AL_ASSERT(shader_id < kMaxShaderID);
-        AL_ASSERT(pass_hash < kMaxPassHash);
-        AL_ASSERT(variant_hash < kMaxVariantHash);
-        shader_hash.Set(ShaderHashStruct::kShader._pos,ShaderHashStruct::kShader._size,shader_id);
-        shader_hash.Set(ShaderHashStruct::kPass._pos, ShaderHashStruct::kPass._size, pass_hash);
-        shader_hash.Set(ShaderHashStruct::kVariant._pos, ShaderHashStruct::kVariant._size, variant_hash);
-        return shader_hash.Get(0, 64);
-    }
-    void Shader::ExtractInfoFromHash(const ShaderHash &shader_hash, u32 &shader_id, u16 &pass_hash, ShaderVariantHash &variant_hash)
-    {
-        ALHash::Hash<64> hash(shader_hash);
-        shader_id = (u32) hash.Get(ShaderHashStruct::kShader._pos,ShaderHashStruct::kShader._size);
-        pass_hash = (u16) hash.Get(ShaderHashStruct::kPass._pos, ShaderHashStruct::kPass._size);
-        variant_hash = (u32)hash.Get(ShaderHashStruct::kVariant._pos, ShaderHashStruct::kVariant._size);
-    }
-
     u32 Shader::GetShaderState(Shader *shader, u16 pass_index, ShaderVariantHash variant_hash)
     {
         auto &state = shader->_variant_state[pass_index][variant_hash];
@@ -309,7 +287,6 @@ namespace Ailu::Render
             p._pixel_src_file = _src_file_path;
             p._geom_src_file = _src_file_path;
         }
-        _id = s_global_shader_unique_id++;
         if (register_instance)
         {
             std::lock_guard lock(s_live_shader_mutex);
@@ -336,7 +313,7 @@ namespace Ailu::Render
         recording_context.ConfigureDepthStencilState(_passes[pass_index]._pipeline_ds_state.Hash());
         recording_context.ConfigureTopology(_passes[pass_index]._pipeline_topology);
         recording_context.ConfigureBlendState(_passes[pass_index]._pipeline_blend_state.Hash());
-        recording_context.ConfigureShader(this, pass_index, variant_hash, active_variant._shader_hash);
+        recording_context.ConfigureShader(this, pass_index, variant_hash);
     }
 
     static RHI::BindingDesc MakeResourceBindingDesc(const String &name, const ShaderBindResourceInfo &info)
@@ -461,7 +438,6 @@ namespace Ailu::Render
             pass._pipeline_raster_state.Hash(PipelineStateHash<RasterizerState>::GenHash(pass._pipeline_raster_state));
             pass._pipeline_blend_state.Hash(PipelineStateHash<BlendState>::GenHash(pass._pipeline_blend_state));
             pass._pipeline_ds_state.Hash(PipelineStateHash<DepthStencilState>::GenHash(pass._pipeline_ds_state));
-            pass._variants[variant_hash]._shader_hash = ConstructHash(_id, pass_id, variant_hash);
             _variant_state[pass_id][variant_hash] = EShaderVariantState::kReady;
             GraphicsPipelineStateMgr::Get().OnShaderCompiled(this, pass_id, variant_hash);
             LOG_MODULE_DEBUG(ELogModule::kShader, "ShaderVariant READY shader={} pass={} variant={} total={}ms", _name, pass_id, variant_hash,
@@ -2193,14 +2169,14 @@ namespace Ailu::Render
                 _local_active_keywords.erase(group_kw);
             _local_active_keywords.insert(kw);
         }
-        s_global_variant_update_map[_id] = true;
+        s_global_variant_update_map[ID()] = true;
     }
     void ComputeShader::DisableKeyword(const String &kw)
     {
         if (!_local_active_keywords.contains(kw))
             return;
         _local_active_keywords.erase(kw);
-        s_global_variant_update_map[_id] = true;
+        s_global_variant_update_map[ID()] = true;
     }
 
     std::tuple<u16, u16, u16> ComputeShader::CalculateDispatchNum(ComputeShaderKernelId kernel, u16 task_num_x, u16 task_num_y, u16 task_num_z) const

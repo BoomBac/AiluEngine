@@ -660,7 +660,7 @@ namespace Ailu
                     const auto *scene = rendering_data._scene_data._scene;
                     if (scene == nullptr || scene != SceneMgr::Get().ActiveScene())
                         return;
-                    _pick_scene_id = scene->HashCode();
+                    _pick_scene_id = scene->ID();
                     _pick.Setup(_pick_buf.get(), _pick_buf_depth.get());
                     renderer.EnqueuePass(&_pick);
                 }
@@ -685,7 +685,7 @@ namespace Ailu
                                             const u32 entity_index = packed >> 8u;
                                             const u32 submesh_index = packed & 0xFFu;
                                             auto *scene = SceneMgr::Get().ActiveScene();
-                                            const ECS::Entity entity = scene != nullptr && scene->HashCode() == scene_id
+                                            const ECS::Entity entity = scene != nullptr && scene->ID() == scene_id
                                                 ? scene->GetRegister().GetAliveEntityByIndex(entity_index) : ECS::kInvalidEntity;
                                             on_value_get(entity, submesh_index);
                                         });

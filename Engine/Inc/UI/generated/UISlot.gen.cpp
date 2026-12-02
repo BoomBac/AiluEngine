@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_UISlot_Type()
 {
 Ailu::SerializeObject::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -87,7 +87,7 @@ ClassTypeRegister s_register_UISlot(&Ailu::UI::UISlot::StaticType, "Ailu::UI::UI
 const Ailu::Type* Ailu::UI::Z_Construct_CanvasSlot_Type()
 {
 Ailu::UI::UISlot::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -249,7 +249,7 @@ ClassTypeRegister s_register_CanvasSlot(&Ailu::UI::CanvasSlot::StaticType, "Ailu
 const Ailu::Type* Ailu::UI::Z_Construct_LinearSlot_Type()
 {
 Ailu::UI::UISlot::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -389,7 +389,7 @@ return Ailu::UI::LinearSlot::GetPrivateStaticClass();
 ClassTypeRegister s_register_LinearSlot(&Ailu::UI::LinearSlot::StaticType, "Ailu::UI::LinearSlot");
 const Ailu::Type* Ailu::UI::Z_Construct_Padding_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -422,7 +422,7 @@ return Ailu::UI::Padding::StaticType();
 return Ailu::UI::Padding::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_Padding(&Ailu::UI::Padding::StaticType, "Ailu::UI::Padding");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAlignment = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAlignment = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAlignment begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EAlignment_Type()
 {
@@ -451,7 +451,7 @@ return s_enum_type_EAlignment.get();
 }
 //Enum EAlignment end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ESizePolicy = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ESizePolicy = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ESizePolicy begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_ESizePolicy_Type()
 {

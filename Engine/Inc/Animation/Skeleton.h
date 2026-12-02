@@ -31,6 +31,7 @@ namespace Ailu
         Skeleton();
         ~Skeleton();
         const u32 JointNum() const;
+        CpuPayloadUsage GetCpuPayloadUsage() const;
         void AddJoint(const Joint &joint);
         void SetBindPoseLocalTransform(u32 index, const Transform &transform);
         void GetBindMatrixPalette(Vector<Matrix4x4f> &out) const;

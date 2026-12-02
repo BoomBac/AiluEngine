@@ -28,6 +28,7 @@ namespace Ailu
         InputActionMap(InputActionMap &&other) noexcept = default;
         InputActionMap &operator=(const InputActionMap &other);
         InputActionMap &operator=(InputActionMap &&other) noexcept = default;
+        CpuPayloadUsage GetCpuPayloadUsage() const;
 
         // --- Lifecycle ---
         void Enable();

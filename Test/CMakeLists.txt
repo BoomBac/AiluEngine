@@ -479,6 +479,18 @@ add_custom_command(TARGET CameraTemporalHistorySmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:CameraTemporalHistorySmoke>"
     VERBATIM)
 
+add_executable(ObjectIdentitySmoke ObjectIdentitySmoke.cpp)
+ailu_configure_test_target(ObjectIdentitySmoke)
+add_custom_command(TARGET ObjectIdentitySmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ObjectIdentitySmoke>"
+    VERBATIM)
+
+add_executable(ObjectRegistryShutdownSmoke ObjectRegistryShutdownSmoke.cpp)
+ailu_configure_test_target(ObjectRegistryShutdownSmoke)
+add_custom_command(TARGET ObjectRegistryShutdownSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ObjectRegistryShutdownSmoke>"
+    VERBATIM)
+
 if (AILU_ENABLE_LUA_SCRIPTING)
     add_executable(ScriptSmoke "ScriptSmoke.cpp")
     set_target_properties(ScriptSmoke PROPERTIES OUTPUT_NAME "ScriptSmoke")
@@ -609,8 +621,9 @@ set(AILU_ALLOCATOR_ADAPTER_TEST_SOURCES
     "${ENGINE_ROOT_PATH}/Src/Framework/Common/HeapAllocator.cpp"
     "${ENGINE_ROOT_PATH}/Src/Render/FrameMemoryResource.cpp")
 add_executable(AllocatorAdaptersSmoke EXCLUDE_FROM_ALL AllocatorAdaptersSmoke.cpp ${AILU_ALLOCATOR_ADAPTER_TEST_SOURCES})
+add_executable(MemoryOwnerAllocatorSmoke MemoryOwnerAllocatorSmoke.cpp ${AILU_ALLOCATOR_ADAPTER_TEST_SOURCES})
 add_executable(AllocatorAdaptersBenchmark EXCLUDE_FROM_ALL AllocatorAdaptersBenchmark.cpp ${AILU_ALLOCATOR_ADAPTER_TEST_SOURCES})
-foreach(target_name IN ITEMS AllocatorAdaptersSmoke AllocatorAdaptersBenchmark)
+foreach(target_name IN ITEMS AllocatorAdaptersSmoke AllocatorAdaptersBenchmark MemoryOwnerAllocatorSmoke)
     target_include_directories(${target_name} PRIVATE "${ENGINE_ROOT_PATH}" "${ENGINE_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Ext"
         "${ENGINE_ROOT_PATH}/Ext/tracy/public")
     target_compile_definitions(${target_name} PRIVATE AILU_BUILD_DLL ENGINE_EXPORTS UNICODE _UNICODE)
@@ -619,6 +632,7 @@ foreach(target_name IN ITEMS AllocatorAdaptersSmoke AllocatorAdaptersBenchmark)
     endif()
 endforeach()
 add_test(NAME AllocatorAdaptersSmoke COMMAND AllocatorAdaptersSmoke)
+add_test(NAME MemoryOwnerAllocatorSmoke COMMAND MemoryOwnerAllocatorSmoke)
 add_executable(AllocatorAdaptersDllSmoke EXCLUDE_FROM_ALL AllocatorAdaptersSmoke.cpp)
 target_link_libraries(AllocatorAdaptersDllSmoke PRIVATE Engine)
 target_compile_definitions(AllocatorAdaptersDllSmoke PRIVATE AILU_ADAPTER_DLL_TEST UNICODE _UNICODE)
@@ -644,6 +658,35 @@ add_custom_command(TARGET AssetHeapContainersSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetHeapContainersSmoke>"
     VERBATIM)
 add_test(NAME AssetHeapContainersSmoke COMMAND AssetHeapContainersSmoke)
+
+add_executable(MeshMemoryAccountingSmoke EXCLUDE_FROM_ALL MeshMemoryAccountingSmoke.cpp)
+ailu_configure_test_target(MeshMemoryAccountingSmoke)
+add_custom_command(TARGET MeshMemoryAccountingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MeshMemoryAccountingSmoke>"
+    VERBATIM)
+add_test(NAME MeshMemoryAccountingSmoke COMMAND MeshMemoryAccountingSmoke)
+
+add_executable(GpuOwnerAccountingSmoke EXCLUDE_FROM_ALL GpuOwnerAccountingSmoke.cpp)
+ailu_configure_test_target(GpuOwnerAccountingSmoke)
+target_link_libraries(GpuOwnerAccountingSmoke PRIVATE d3d12 dxgi)
+add_custom_command(TARGET GpuOwnerAccountingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GpuOwnerAccountingSmoke>"
+    VERBATIM)
+add_test(NAME GpuOwnerAccountingSmoke COMMAND GpuOwnerAccountingSmoke)
+
+add_executable(MemoryAccountingIntegrationSmoke EXCLUDE_FROM_ALL MemoryAccountingIntegrationSmoke.cpp)
+ailu_configure_test_target(MemoryAccountingIntegrationSmoke)
+add_custom_command(TARGET MemoryAccountingIntegrationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MemoryAccountingIntegrationSmoke>"
+    VERBATIM)
+add_test(NAME MemoryAccountingIntegrationSmoke COMMAND MemoryAccountingIntegrationSmoke)
+
+add_executable(TextWrappingSmoke EXCLUDE_FROM_ALL TextWrappingSmoke.cpp)
+ailu_configure_test_target(TextWrappingSmoke)
+add_custom_command(TARGET TextWrappingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TextWrappingSmoke>"
+    VERBATIM)
+add_test(NAME TextWrappingSmoke COMMAND TextWrappingSmoke)
 
 add_executable(MemoryDiagnosticFixture EXCLUDE_FROM_ALL MemoryDiagnosticFixture.cpp)
 target_link_libraries(MemoryDiagnosticFixture PRIVATE Engine)
@@ -1687,6 +1730,8 @@ set(AILU_TEST_TARGETS
     Test
     OidnGpuInteropSpike
     CameraTemporalHistorySmoke
+    ObjectIdentitySmoke
+    ObjectRegistryShutdownSmoke
     ScriptSmoke
     ScriptRegression
     DynamicLibrarySmoke
@@ -1757,6 +1802,11 @@ set(AILU_TEST_TARGETS
     MemoryTelemetrySmoke
     LinearAllocatorSmoke
     AllocatorAdaptersSmoke
+    MemoryOwnerAllocatorSmoke
+    MeshMemoryAccountingSmoke
+    GpuOwnerAccountingSmoke
+    MemoryAccountingIntegrationSmoke
+    TextWrappingSmoke
     AllocatorAdaptersDllSmoke
     RenderScratchSlicesSmoke
     MemoryDiagnosticFixture)

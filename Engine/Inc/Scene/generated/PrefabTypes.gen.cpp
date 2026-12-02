@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::SceneManagement::Z_Construct_PrefabOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -106,7 +106,7 @@ return Ailu::SceneManagement::PrefabOverride::GetPrivateStaticClass();
 ClassTypeRegister s_register_PrefabOverride(&Ailu::SceneManagement::PrefabOverride::StaticType, "Ailu::SceneManagement::PrefabOverride");
 const Ailu::Type* Ailu::SceneManagement::Z_Construct_PrefabInstance_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

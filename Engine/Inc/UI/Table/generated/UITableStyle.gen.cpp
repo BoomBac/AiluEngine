@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_UITableStyle_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -337,7 +337,7 @@ return Ailu::UI::UITableStyle::GetPrivateStaticClass();
 ClassTypeRegister s_register_UITableStyle(&Ailu::UI::UITableStyle::StaticType, "Ailu::UI::UITableStyle");
 const Ailu::Type* Ailu::UI::Z_Construct_UITableStyleOverride_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -685,7 +685,7 @@ return Ailu::UI::UITableStyleOverride::StaticType();
 return Ailu::UI::UITableStyleOverride::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_UITableStyleOverride(&Ailu::UI::UITableStyleOverride::StaticType, "Ailu::UI::UITableStyleOverride");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUITableStyleOverride = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUITableStyleOverride = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUITableStyleOverride begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUITableStyleOverride_Type()
 {

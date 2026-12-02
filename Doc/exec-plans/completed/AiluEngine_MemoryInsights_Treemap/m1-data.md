@@ -1,0 +1,2 @@
+# M1 Data
+Reuse ResourceMgr CPU summary loop to optionally emit bounded CpuAssetPayloadObject values, no extra scanner. Thread/lock/temp-ref ownership unchanged. Default arguments preserve quick telemetry. Snapshot owns CPU object strings/optional sizes and richer GPU record details; include in32MiB accounting and compatible JSON extension. No stable CPU identity diff. Static gate: sum known captured rows against aggregate for untruncated Mesh/Texture captures; unavailable not zero; entry limits and old callers preserved.

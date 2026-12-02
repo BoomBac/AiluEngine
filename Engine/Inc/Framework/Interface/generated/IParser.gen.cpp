@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_ImportSetting_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -44,7 +44,7 @@ ClassTypeRegister s_register_ImportSetting(&Ailu::ImportSetting::StaticType, "Ai
 const Ailu::Type* Ailu::Z_Construct_TextureImportSetting_Type()
 {
 ImportSetting::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -248,7 +248,7 @@ ClassTypeRegister s_register_TextureImportSetting(&Ailu::TextureImportSetting::S
 const Ailu::Type* Ailu::Z_Construct_MeshImportSetting_Type()
 {
 ImportSetting::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -428,7 +428,7 @@ return Ailu::MeshImportSetting::StaticType();
 return Ailu::MeshImportSetting::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_MeshImportSetting(&Ailu::MeshImportSetting::StaticType, "Ailu::MeshImportSetting");
-static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureContent = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureContent = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ETextureContent begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ETextureContent_Type()
 {
@@ -455,7 +455,7 @@ return s_enum_type_ETextureContent.get();
 }
 //Enum ETextureContent end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureCompression = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureCompression = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ETextureCompression begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ETextureCompression_Type()
 {
@@ -486,7 +486,7 @@ return s_enum_type_ETextureCompression.get();
 }
 //Enum ETextureCompression end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureCompressionQuality = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureCompressionQuality = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ETextureCompressionQuality begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ETextureCompressionQuality_Type()
 {
@@ -512,7 +512,7 @@ return s_enum_type_ETextureCompressionQuality.get();
 }
 //Enum ETextureCompressionQuality end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureMaxSize = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ETextureMaxSize = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ETextureMaxSize begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ETextureMaxSize_Type()
 {

@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Editor::Z_Construct_DockWindowPlacement_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -169,7 +169,7 @@ return Ailu::Editor::DockWindowPlacement::GetPrivateStaticClass();
 ClassTypeRegister s_register_DockWindowPlacement(&Ailu::Editor::DockWindowPlacement::StaticType, "Ailu::Editor::DockWindowPlacement");
 const Ailu::Type* Ailu::Editor::Z_Construct_DockNodeData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -519,7 +519,7 @@ return Ailu::Editor::DockNodeData::GetPrivateStaticClass();
 ClassTypeRegister s_register_DockNodeData(&Ailu::Editor::DockNodeData::StaticType, "Ailu::Editor::DockNodeData");
 const Ailu::Type* Ailu::Editor::Z_Construct_DockNodeDataArray_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -678,7 +678,7 @@ return Ailu::Editor::DockNodeDataArray::StaticType();
 return Ailu::Editor::DockNodeDataArray::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_DockNodeDataArray(&Ailu::Editor::DockNodeDataArray::StaticType, "Ailu::Editor::DockNodeDataArray");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EDockArea = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EDockArea = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EDockArea begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Editor_EDockArea_Type()
 {

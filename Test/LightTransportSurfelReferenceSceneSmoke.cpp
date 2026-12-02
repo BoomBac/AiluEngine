@@ -591,7 +591,6 @@ int main(int argc, char **argv)
     }
     TimeMgr::Get().Finalize();
     TimeMgr::Shutdown();
-    ObjectRegister::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();
     return exit_code;

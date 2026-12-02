@@ -4,17 +4,22 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Render/Texture.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
+#include <type_traits>
 
 namespace
 {
     using namespace Ailu;
     using namespace Ailu::Render;
+    static_assert(!std::is_move_constructible_v<Mesh>);
+    static_assert(!std::is_move_assignable_v<Mesh>);
     u32 s_checks = 0u;
 
     void Require(bool condition, const char *message)
@@ -52,7 +57,8 @@ namespace
         HeapVector<Vector3f, EMemoryTag::kResource> vertices{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
         const auto *vertex_storage = vertices.data();
         mesh.SetVertices(std::move(vertices));
-        Require(mesh.GetVertices().data() == vertex_storage, "tagged vertices transfer backing storage");
+        Require(mesh.GetVertices().data() != vertex_storage && mesh.GetVertices().size() == 3u,
+                "unowned import vertices move into Mesh-owned backing storage");
         RequireResource(mesh.GetVertices().data());
         mesh.SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(3u, Vector3f::kUp));
         mesh.SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(3u, Vector4f{1, 0, 0, 1}));
@@ -61,7 +67,8 @@ namespace
         HeapVector<u32, EMemoryTag::kResource> indices{0u, 1u, 2u};
         const auto *index_storage = indices.data();
         mesh.AddSubmesh(std::move(indices));
-        Require(mesh.GetIndices().data() == index_storage, "tagged submesh indices transfer backing storage");
+        Require(mesh.GetIndices().data() != index_storage && mesh.GetIndices().size() == 3u,
+                "unowned import indices move into Mesh-owned nested storage");
         RequireResource(mesh.GetIndices().data());
         const std::array<AABB, 2> bounds{AABB(Vector3f::kZero, Vector3f::kOne), AABB(Vector3f::kZero, Vector3f::kOne)};
         mesh.SetBounds(bounds);
@@ -120,6 +127,18 @@ namespace
         RequireResource(texture.ImportedSubresources().data());
     }
 
+    void TestRenderTextureHandle()
+    {
+        static_assert(std::is_same_v<decltype(RTHandle::_id), ObjectId>);
+        constexpr ObjectId kHighHandle = ObjectId{1u} << 32u;
+        const RTHandle high_handle(kHighHandle);
+        Require(RTHandle::Valid(high_handle) && high_handle._id == kHighHandle,
+                "RenderTexture handle preserves high ObjectId bits");
+        Require(!RTHandle::Valid(RTHandle{}), "zero is the invalid RenderTexture handle");
+        RenderTexturePool pool;
+        Require(pool.Get(high_handle) == nullptr, "unknown high RenderTexture handle does not alias a pool entry");
+    }
+
     void TestAnimation()
     {
         AnimationClip clip;
@@ -171,6 +190,7 @@ int main()
         const auto baseline = ResourceBytes();
         TestMesh();
         TestTexture();
+        TestRenderTextureHandle();
         TestAnimation();
         Require(ResourceBytes() == baseline, "all scoped asset Resource allocations return to baseline");
         std::cout << "AssetHeapContainersSmoke PASS checks=" << s_checks << '\n';
@@ -182,7 +202,6 @@ int main()
     }
     TimeMgr::Get().Finalize();
     TimeMgr::Shutdown();
-    ObjectRegister::Shutdown();
     LogMgr::Get().Finalize();
     LogMgr::Shutdown();
     return result;

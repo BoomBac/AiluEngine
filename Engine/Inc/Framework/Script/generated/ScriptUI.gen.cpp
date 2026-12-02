@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_ScriptUIText_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -108,7 +108,7 @@ return Ailu::ScriptUIText::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptUIText(&Ailu::ScriptUIText::StaticType, "Ailu::ScriptUIText");
 const Ailu::Type* Ailu::Z_Construct_ScriptUIImage_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -195,7 +195,7 @@ return Ailu::ScriptUIImage::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptUIImage(&Ailu::ScriptUIImage::StaticType, "Ailu::ScriptUIImage");
 const Ailu::Type* Ailu::Z_Construct_ScriptUIProgressBar_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -295,7 +295,7 @@ return Ailu::ScriptUIProgressBar::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptUIProgressBar(&Ailu::ScriptUIProgressBar::StaticType, "Ailu::ScriptUIProgressBar");
 const Ailu::Type* Ailu::Z_Construct_ScriptUIButton_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -408,7 +408,7 @@ return Ailu::ScriptUIButton::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptUIButton(&Ailu::ScriptUIButton::StaticType, "Ailu::ScriptUIButton");
 const Ailu::Type* Ailu::Z_Construct_ScriptUIHud_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -599,7 +599,7 @@ return Ailu::ScriptUIHud::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptUIHud(&Ailu::ScriptUIHud::StaticType, "Ailu::ScriptUIHud");
 const Ailu::Type* Ailu::Z_Construct_ScriptUI_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

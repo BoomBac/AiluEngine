@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EResourceUsage = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EResourceUsage = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EResourceUsage begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EResourceUsage_Type()
 {
@@ -40,7 +40,7 @@ return s_enum_type_EResourceUsage.get();
 }
 //Enum EResourceUsage end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EResourceState = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EResourceState = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EResourceState begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EResourceState_Type()
 {

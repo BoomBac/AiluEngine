@@ -132,7 +132,6 @@ return fixture
     }
     catch (const std::exception &error) { std::cerr << "FAIL " << error.what() << '\n'; exit_code = 1; }
     TimeMgr::Shutdown();
-    ObjectRegister::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();
     return exit_code;

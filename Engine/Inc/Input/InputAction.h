@@ -68,6 +68,7 @@ namespace Ailu
         InputAction(InputAction &&other) noexcept;
         InputAction &operator=(const InputAction &other);
         InputAction &operator=(InputAction &&other) noexcept;
+        CpuPayloadUsage GetCpuPayloadUsage() const;
 
         // --- Lifecycle ---
         void Enable();

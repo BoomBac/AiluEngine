@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_Material_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -42,7 +42,7 @@ return Ailu::Render::Material::StaticType();
 return Ailu::Render::Material::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_Material(&Ailu::Render::Material::StaticType, "Ailu::Render::Material");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EMaterialID = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EMaterialID = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EMaterialID begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EMaterialID_Type()
 {
@@ -68,7 +68,7 @@ return s_enum_type_EMaterialID.get();
 }
 //Enum EMaterialID end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ESurfaceType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ESurfaceType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ESurfaceType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ESurfaceType_Type()
 {

@@ -7,6 +7,7 @@
 
 #include <bit>
 #include <chrono>
+#include <unordered_map>
 
 namespace
 {
@@ -699,8 +700,11 @@ namespace Ailu
         return *g_thread_arena;
     }
 
-    void *Allocator::Allocate(u64 size, const char *file, const char *function, u16 line, u64 align, EMemoryTag tag)
+    void *Allocator::Allocate(u64 size, const char *file, const char *function, u16 line, u64 align, EMemoryTag tag, ObjectId owner_id)
     {
+        if (size == 0u || !IsPowerOfTwo(align) || align > std::numeric_limits<u16>::max() ||
+            static_cast<size_t>(tag) >= _tag_stats.size() || size > std::numeric_limits<u64>::max() - sizeof(AllocHeader) - (align - 1u))
+            return nullptr;
         AL_ASSERT(size > 0u);
         AL_ASSERT(IsPowerOfTwo(align));
         AL_ASSERT(align <= std::numeric_limits<u16>::max());
@@ -731,10 +735,47 @@ namespace Ailu
 
         void *user_ptr = reinterpret_cast<void *>(user_address);
         AL_ASSERT(reinterpret_cast<uintptr_t>(user_ptr) % align == 0u);
+        const u64 allocator_charge_bytes = is_system_allocation ? allocation_size : s_bin_mapper.GetBinSizeByIndex(bin_index);
+#ifdef _DEBUG
+        try
+        {
+            AllocationInfo info;
+            info._size = size;
+            info._actual_size = allocation_size;
+            info._arena_id = header->_arena_id;
+            info._bin_index = bin_index;
+            info._thread_id = header->_thread_id;
+            info._alignment = static_cast<u32>(align);
+            info._file = file;
+            info._function = function;
+            info._line = line;
+            info._is_sys_alloc = is_system_allocation;
+            info._tag = tag;
+            info._owner_id = owner_id;
+            info._allocator_charge_bytes = allocator_charge_bytes;
+            _allocations.emplace(user_ptr, info);
+        }
+        catch (...)
+        {
+            if (is_system_allocation) AlignedFree(raw_ptr);
+            else
+            {
+                PageHeader *page = Page::GetPageHeaderFromPointer(raw_ptr);
+                page->_owner_bin->Deallocate(page, raw_ptr);
+            }
+            return nullptr;
+        }
+#endif
         const u64 new_total = _total_allocated.fetch_add(size) + size;
         u64 old_peak = _peak_allocated.load();
         while (new_total > old_peak && !_peak_allocated.compare_exchange_weak(old_peak, new_total)) {}
         ++_total_allocation_count;
+        auto &tag_stats = _tag_stats[static_cast<size_t>(tag)];
+        tag_stats._active_requested_bytes += size;
+        tag_stats._active_allocator_charge_bytes += allocator_charge_bytes;
+        ++tag_stats._active_allocation_count;
+        ++tag_stats._total_allocation_count;
+        tag_stats._peak_requested_bytes = std::max(tag_stats._peak_requested_bytes, tag_stats._active_requested_bytes);
         if (is_system_allocation)
         {
             ++_active_system_allocation_count;
@@ -747,10 +788,6 @@ namespace Ailu
             arena->_reserved_bytes += allocation_size;
             arena->_peak_requested_bytes = std::max(arena->_peak_requested_bytes, arena->_requested_bytes);
         }
-#ifdef _DEBUG
-        _allocations[user_ptr] = AllocationInfo{size, allocation_size, header->_arena_id, bin_index, header->_thread_id,
-                                                static_cast<u32>(align), file, function, line, is_system_allocation, tag};
-#endif
         MemoryDebugEvent event;
         event._sequence = _next_event_sequence++;
         event._time_sec = GetMemoryDebugTimeSec();
@@ -760,8 +797,10 @@ namespace Ailu
         event._bin_index = bin_index;
         event._address = reinterpret_cast<u64>(user_ptr);
         event._raw_address = reinterpret_cast<u64>(raw_ptr);
+        event._owner_id = owner_id;
         event._requested_size = size;
         event._actual_size = allocation_size;
+        event._allocator_charge_bytes = allocator_charge_bytes;
         event._alignment = static_cast<u32>(align);
         event._file = file;
         event._function = function;
@@ -775,10 +814,24 @@ namespace Ailu
     {
         if (ptr == nullptr) return;
 
-        std::lock_guard<std::mutex> lock(_mutex);
+        std::unique_lock<std::mutex> lock(_mutex);
+#ifdef _DEBUG
+        const auto allocation_it = _allocations.find(ptr);
+        if (allocation_it == _allocations.end())
+        {
+            lock.unlock();
+            LOG_ERROR("Ignoring invalid or double allocator free at {}", PtrToAddress(ptr));
+            return;
+        }
+#endif
         auto *header = reinterpret_cast<AllocHeader *>(reinterpret_cast<uintptr_t>(ptr) - sizeof(AllocHeader));
-        AL_ASSERT(header->_magic == AllocHeader::kMagicAllocated);
-        AL_ASSERT(header->_raw_ptr != nullptr);
+        if (header->_magic != AllocHeader::kMagicAllocated || header->_raw_ptr == nullptr ||
+            static_cast<size_t>(header->_tag) >= _tag_stats.size())
+        {
+            lock.unlock();
+            LOG_ERROR("Ignoring invalid allocator free at {}", PtrToAddress(ptr));
+            return;
+        }
 
         void *raw_ptr = header->_raw_ptr;
         const u64 requested_size = header->_requested_size;
@@ -789,21 +842,34 @@ namespace Ailu
         const u64 thread_id = GetCurrentThreadIdValue();
         const u32 alignment = header->_alignment;
         const EMemoryTag tag = header->_tag;
+        const u64 allocator_charge_bytes = is_system_allocation ? actual_size : s_bin_mapper.GetBinSizeByIndex(bin_index);
+        auto &tag_stats = _tag_stats[static_cast<size_t>(tag)];
+        if (tag_stats._active_allocation_count == 0u || tag_stats._active_requested_bytes < requested_size ||
+            tag_stats._active_allocator_charge_bytes < allocator_charge_bytes)
+        {
+            lock.unlock();
+            LOG_ERROR("Allocator per-tag accounting underflow for tag {}", MemoryTagToCString(tag));
+            return;
+        }
+        ObjectId owner_id = kInvalidObjectId;
         header->_magic = AllocHeader::kMagicFreed;
 
         const char *file = nullptr;
         const char *function = nullptr;
         u32 line = 0u;
 #ifdef _DEBUG
-        const auto it = _allocations.find(ptr);
-        AL_ASSERT(it != _allocations.end());
-        file = it->second._file;
-        function = it->second._function;
-        line = it->second._line;
-        _allocations.erase(it);
+        owner_id = allocation_it->second._owner_id;
+        file = allocation_it->second._file;
+        function = allocation_it->second._function;
+        line = allocation_it->second._line;
+        _allocations.erase(allocation_it);
 #endif
         _total_allocated.fetch_sub(requested_size);
         ++_total_free_count;
+        tag_stats._active_requested_bytes -= requested_size;
+        tag_stats._active_allocator_charge_bytes -= allocator_charge_bytes;
+        --tag_stats._active_allocation_count;
+        ++tag_stats._total_free_count;
         if (is_system_allocation)
         {
             --_active_system_allocation_count;
@@ -832,8 +898,10 @@ namespace Ailu
         event._bin_index = bin_index;
         event._address = reinterpret_cast<u64>(ptr);
         event._raw_address = reinterpret_cast<u64>(raw_ptr);
+        event._owner_id = owner_id;
         event._requested_size = requested_size;
         event._actual_size = actual_size;
+        event._allocator_charge_bytes = allocator_charge_bytes;
         event._alignment = alignment;
         event._file = file;
         event._function = function;
@@ -907,6 +975,7 @@ namespace Ailu
         stats._total_free_count = _total_free_count;
         stats._system_allocation_count = _active_system_allocation_count;
         stats._system_reserved_bytes = _active_system_reserved_bytes;
+        stats._per_tag = _tag_stats;
 
         u64 page_count = 0u;
         u64 cached_empty_page_count = 0u;
@@ -979,8 +1048,10 @@ namespace Ailu
         {
             AllocatorAllocationSnapshot snapshot;
             snapshot._address = reinterpret_cast<u64>(ptr);
+            snapshot._owner_id = info._owner_id;
             snapshot._requested_size = info._size;
             snapshot._actual_size = info._actual_size;
+            snapshot._allocator_charge_bytes = info._allocator_charge_bytes;
             snapshot._alignment = info._alignment;
             snapshot._thread_id = info._thread_id;
             snapshot._arena_id = info._arena_id;
@@ -991,6 +1062,96 @@ namespace Ailu
             snapshot._line = info._line;
             snapshots.push_back(snapshot);
         }
+#endif
+    }
+
+    bool Allocator::CaptureOwnerStats(ObjectId owner_id, Vector<AllocatorOwnerTagStats> &stats) const
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        stats.clear();
+#ifdef _DEBUG
+        if (owner_id == kInvalidObjectId) return true;
+        std::array<AllocatorOwnerTagStats, static_cast<size_t>(EMemoryTag::kCount)> by_tag{};
+        for (size_t i = 0u; i < by_tag.size(); ++i)
+        {
+            by_tag[i]._owner_id = owner_id;
+            by_tag[i]._tag = static_cast<EMemoryTag>(i);
+        }
+        for (const auto &[ptr, info] : _allocations)
+        {
+            (void)ptr;
+            if (info._owner_id != owner_id || static_cast<size_t>(info._tag) >= by_tag.size()) continue;
+            auto &entry = by_tag[static_cast<size_t>(info._tag)];
+            entry._requested_bytes += info._size;
+            entry._allocator_charge_bytes += info._allocator_charge_bytes;
+            ++entry._allocation_count;
+        }
+        for (const auto &entry : by_tag)
+            if (entry._allocation_count != 0u) stats.push_back(entry);
+        return true;
+#else
+        (void)owner_id;
+        return false;
+#endif
+    }
+
+    void Allocator::CaptureOwnerStats(AllocatorOwnerCaptureSnapshot &snapshot, u32 max_owner_count) const
+    {
+        std::lock_guard lock(_mutex);
+        snapshot = AllocatorOwnerCaptureSnapshot{};
+#ifdef _DEBUG
+        snapshot._available = true;
+        snapshot._source_allocation_count = static_cast<u64>(_allocations.size());
+        using TagStats = std::array<AllocatorOwnerTagStats, static_cast<size_t>(EMemoryTag::kCount)>;
+        const u32 owner_limit = std::min<u32>(max_owner_count, kMemoryInventoryMaxExportLimit);
+        std::unordered_map<ObjectId, TagStats> by_owner;
+        by_owner.reserve(std::min<size_t>(owner_limit, _allocations.size()));
+        for (const auto &[ptr, info] : _allocations)
+        {
+            (void)ptr;
+            if (info._owner_id == kInvalidObjectId)
+            {
+                snapshot._unowned_requested_bytes += info._size;
+                snapshot._unowned_allocator_charge_bytes += info._allocator_charge_bytes;
+                ++snapshot._unowned_allocation_count;
+                continue;
+            }
+            auto owner = by_owner.find(info._owner_id);
+            if (owner == by_owner.end())
+            {
+                if (by_owner.size() >= owner_limit)
+                {
+                    ++snapshot._truncated_allocation_count;
+                    continue;
+                }
+                owner = by_owner.try_emplace(info._owner_id).first;
+                for (size_t tag_index = 0u; tag_index < owner->second.size(); ++tag_index)
+                {
+                    owner->second[tag_index]._owner_id = info._owner_id;
+                    owner->second[tag_index]._tag = static_cast<EMemoryTag>(tag_index);
+                }
+            }
+            auto &tag = owner->second[static_cast<size_t>(info._tag)];
+            tag._requested_bytes += info._size;
+            tag._allocator_charge_bytes += info._allocator_charge_bytes;
+            ++tag._allocation_count;
+            ++snapshot._included_allocation_count;
+        }
+        snapshot._included_allocation_count += snapshot._unowned_allocation_count;
+        snapshot._rows.reserve(by_owner.size());
+        for (const auto &[owner_id, tags] : by_owner)
+        {
+            (void)owner_id;
+            for (const auto &tag : tags)
+                if (tag._allocation_count != 0u) snapshot._rows.push_back(tag);
+        }
+        std::sort(snapshot._rows.begin(), snapshot._rows.end(), [](const auto &left, const auto &right)
+        {
+            return left._owner_id == right._owner_id ? left._tag < right._tag : left._owner_id < right._owner_id;
+        });
+#else
+        (void)max_owner_count;
+        snapshot._unavailable_reason = "Per-owner allocation tracking is disabled in non-Debug builds";
 #endif
     }
 

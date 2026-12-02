@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::ECS::Z_Construct_CollisionProfile2D_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -85,7 +85,7 @@ return Ailu::ECS::CollisionProfile2D::GetPrivateStaticClass();
 ClassTypeRegister s_register_CollisionProfile2D(&Ailu::ECS::CollisionProfile2D::StaticType, "Ailu::ECS::CollisionProfile2D");
 const Ailu::Type* Ailu::ECS::Z_Construct_RigidBody2DComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -267,7 +267,7 @@ return Ailu::ECS::RigidBody2DComponent::GetPrivateStaticClass();
 ClassTypeRegister s_register_RigidBody2DComponent(&Ailu::ECS::RigidBody2DComponent::StaticType, "Ailu::ECS::RigidBody2DComponent");
 const Ailu::Type* Ailu::ECS::Z_Construct_ColliderShape2D_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -533,7 +533,7 @@ return Ailu::ECS::ColliderShape2D::GetPrivateStaticClass();
 ClassTypeRegister s_register_ColliderShape2D(&Ailu::ECS::ColliderShape2D::StaticType, "Ailu::ECS::ColliderShape2D");
 const Ailu::Type* Ailu::ECS::Z_Construct_Collider2DComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -629,7 +629,7 @@ return Ailu::ECS::Collider2DComponent::StaticType();
 return Ailu::ECS::Collider2DComponent::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_Collider2DComponent(&Ailu::ECS::Collider2DComponent::StaticType, "Ailu::ECS::Collider2DComponent");
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionResponse2D = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionResponse2D = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECollisionResponse2D begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ECollisionResponse2D_Type()
 {
@@ -655,7 +655,7 @@ return s_enum_type_ECollisionResponse2D.get();
 }
 //Enum ECollisionResponse2D end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionChannel2D = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionChannel2D = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECollisionChannel2D begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ECollisionChannel2D_Type()
 {
@@ -686,7 +686,7 @@ return s_enum_type_ECollisionChannel2D.get();
 }
 //Enum ECollisionChannel2D end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionPreset2D = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECollisionPreset2D = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECollisionPreset2D begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ECollisionPreset2D_Type()
 {
@@ -718,7 +718,7 @@ return s_enum_type_ECollisionPreset2D.get();
 }
 //Enum ECollisionPreset2D end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EBody2DType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EBody2DType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EBody2DType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EBody2DType_Type()
 {
@@ -744,7 +744,7 @@ return s_enum_type_EBody2DType.get();
 }
 //Enum EBody2DType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECollider2DShape = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECollider2DShape = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECollider2DShape begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ECollider2DShape_Type()
 {

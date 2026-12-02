@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __STATICDIFFUSEPROBEDATA_GEN_H__
 //Class StaticDiffuseProbeData begin...........................
-#define STATICDIFFUSEPROBEDATA_GEN_H_32_GENERATED_BODY \
+#define STATICDIFFUSEPROBEDATA_GEN_H_33_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_StaticDiffuseProbeData_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::StaticDif
 //Class StaticDiffuseProbeData end...........................
 
 //Struct ProbeGridDesc begin...........................
-#define STATICDIFFUSEPROBEDATA_GEN_H_16_GENERATED_BODY \
+#define STATICDIFFUSEPROBEDATA_GEN_H_17_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ProbeGridDesc_Type();\
                                 static const Type* GetPrivateStaticClass();\

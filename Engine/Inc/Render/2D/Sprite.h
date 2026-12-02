@@ -10,7 +10,7 @@ namespace Ailu
     namespace Render
     {
         ACLASS()
-        class AILU_API Sprite : public Object
+        class AILU_API Sprite : public Object, public ICpuPayloadProvider
         {
             GENERATED_BODY()
         public:
@@ -18,6 +18,7 @@ namespace Ailu
             Sprite(const String& name) : Object(name) {};
 
             Vector2f GetRenderSize() const;
+            CpuPayloadUsage GetCpuPayloadUsage() const override;
 
         public:
             AssetRef<Render::Texture2D> _texture;

@@ -243,7 +243,6 @@ namespace Ailu
         _fixed_delta_seconds = init_ctx._fixed_delta_seconds;
         if (init_ctx._graphics_mode == EApplicationGraphicsMode::kHiddenCompat)
             desc._window_flags |= EWindowFlags::kWindow_Hidden;
-        ObjectRegister::Initialize();
         Enum::InitTypeInfo();
         Allocator::Init();
         _raw_event_queue = MakeScope<Core::RawEventQueue>();
@@ -487,7 +486,6 @@ namespace Ailu
         TimeMgr::Get().Finalize();
         TimeMgr::Shutdown();
         ProjectManager::Shutdown();
-        ObjectRegister::Shutdown();
         Allocator::Shutdown();
         s_focus_window = nullptr;
         sp_instance = nullptr;

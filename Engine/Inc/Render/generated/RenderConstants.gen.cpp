@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EColorRange = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EColorRange = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EColorRange begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EColorRange_Type()
 {

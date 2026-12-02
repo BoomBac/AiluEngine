@@ -11,6 +11,8 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Area | Document | Primary code |
 | --- | --- | --- |
 | Runtime lifecycle | `runtime-lifecycle.md` | `Application`, `EngineRuntime` |
+| Object instance identity | [object-identity.md](object-identity.md) | ObjectId, Object, ObjectRegister |
+| Object instance identity | [object-identity.md](object-identity.md) | ObjectId, Object, ObjectRegister |
 | Native SDK consumption | `native-sdk.md` | external consumer, ResourceMgr runtime resources, LayerStack, diagnostics |
 | Product/build identity | `build-identity.md` | CMake component resources, `BuildIdentity`, project provenance |
 | Math library | `math-library.md` | `AiluMath`, `Engine/*/Framework/Math` |

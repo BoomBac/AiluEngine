@@ -106,6 +106,19 @@ Publish
 
 ## ResourceMgr
 
+### CPU payload diagnostics
+
+Runtime asset owners implement `ICpuPayloadProvider` (`Framework/Common/CpuPayload.h`) as an optional secondary capability, preserving their reflected base.
+All current registered handler types support it. ResourceMgr deduplicates held Objects, queries this capability once per owner and emits generic per-type/object
+used/capacity/availability values; no asset-specific sizing dispatch or category-specific CPU DTO fields remain. New asset types enter telemetry and native
+type/object views by implementing the capability. Queries follow the owner's existing thread/lock contract and do not load or serialize assets to estimate bytes.
+Referenced assets and GPU/pool backing are excluded; known subsets carry coverage notes and unsupported data remains unavailable. Shared Widget tree nodes are
+claimed once in a capture-local CpuPayloadContext. The non-Object default Font is captured through its existing ResourceMgr owner key.
+Object rows also expose their typed runtime `_object_id` directly from `Object::ID()`, without parsing the display identity string.
+The non-Object Font row keeps invalid ObjectId (0). This identity is process-local and is independent of persistent asset GUIDs.
+Mesh material strings and standard metadata containers remain Payload-only; their bytes are not evidence of allocator Owner coverage.
+See [memory allocation](memory-allocation.md) for exact domains and exclusions. Asset/document/artifact wire formats are unchanged.
+
 ### Transient runtime resources
 
 `RegisterRuntimeResource("runtime://<name>", shared_object, optional_guid)` is the owning-thread entry for generated objects.

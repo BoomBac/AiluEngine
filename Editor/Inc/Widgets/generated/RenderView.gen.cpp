@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Editor::Z_Construct_RenderView_Type()
 {
 Ailu::Editor::DockWindow::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -45,7 +45,7 @@ ClassTypeRegister s_register_RenderView(&Ailu::Editor::RenderView::StaticType, "
 const Ailu::Type* Ailu::Editor::Z_Construct_SceneView_Type()
 {
 Ailu::Editor::RenderView::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -81,7 +81,7 @@ ClassTypeRegister s_register_SceneView(&Ailu::Editor::SceneView::StaticType, "Ai
 const Ailu::Type* Ailu::Editor::Z_Construct_GameView_Type()
 {
 Ailu::Editor::RenderView::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

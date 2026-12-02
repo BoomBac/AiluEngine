@@ -2,18 +2,20 @@
 
 #include "Graph/GraphTypes.h"
 #include "Objects/Object.h"
+#include "Framework/Common/CpuPayload.h"
 #include "generated/GraphAsset.gen.h"
 
 namespace Ailu
 {
     ACLASS()
-    class AILU_API GraphAsset : public Object
+    class AILU_API GraphAsset : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
         GraphAsset();
         explicit GraphAsset(const String &name);
+        CpuPayloadUsage GetCpuPayloadUsage() const final;
 
         const Vector<GraphNodeData> &Nodes() const { return _nodes; }
         const Vector<GraphLinkData> &Links() const { return _links; }

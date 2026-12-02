@@ -7,6 +7,22 @@
 
 namespace Ailu
 {
+    CpuPayloadUsage AnimationClip::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned track/keyframe, sprite-frame and event arrays plus external root name; referenced assets excluded");
+        usage.AddVector(_tracks);
+        for (const auto &track : _tracks)
+        {
+            track.GetPositionTrack().AccumulateCpuPayload(usage);
+            track.GetRotationTrack().AccumulateCpuPayload(usage);
+            track.GetScaleTrack().AccumulateCpuPayload(usage);
+        }
+        usage.AddVector(_sprite_track.Frames());
+        usage.AddVector(_events);
+        usage.AddString(_root_motion._root_bone_name);
+        return usage;
+    }
+
     AnimationClip::AnimationClip() : Object("animation_clip"), _frame_count(0), _duration(0.f), _frame_rate(30u), _frame_duration(0.f), _start_time(0.f), _end_time(0.f), _is_looping(true)
     {
     }

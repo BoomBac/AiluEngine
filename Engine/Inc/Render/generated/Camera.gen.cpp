@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_PhysicalCameraSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -251,7 +251,7 @@ return Ailu::Render::PhysicalCameraSettings::StaticType();
 return Ailu::Render::PhysicalCameraSettings::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_PhysicalCameraSettings(&Ailu::Render::PhysicalCameraSettings::StaticType, "Ailu::Render::PhysicalCameraSettings");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAntiAliasing = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAntiAliasing = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAntiAliasing begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EAntiAliasing_Type()
 {
@@ -277,7 +277,7 @@ return s_enum_type_EAntiAliasing.get();
 }
 //Enum EAntiAliasing end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ECameraType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ECameraType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ECameraType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ECameraType_Type()
 {
@@ -302,7 +302,7 @@ return s_enum_type_ECameraType.get();
 }
 //Enum ECameraType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ELensProjectionMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELensProjectionMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ELensProjectionMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ELensProjectionMode_Type()
 {
@@ -327,7 +327,7 @@ return s_enum_type_ELensProjectionMode.get();
 }
 //Enum ELensProjectionMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EExposureMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EExposureMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EExposureMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EExposureMode_Type()
 {
@@ -356,7 +356,7 @@ return s_enum_type_EExposureMode.get();
 }
 //Enum EExposureMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUpsamplingFilter = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUpsamplingFilter = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUpsamplingFilter begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EUpsamplingFilter_Type()
 {

@@ -29,7 +29,7 @@ namespace Ailu
         //Asset(Asset&& other);
         //Asset& operator=(Asset&& other);
         virtual ~Asset();
-        bool operator<(const Asset &other) const { return _p_obj->ID() < _p_obj->ID(); }
+        bool operator<(const Asset &other) const { return _p_obj->ID() < other._p_obj->ID(); }
 
         void AssignGuid(const Guid &guid);
         const Guid &GetGuid() const { return _guid; };

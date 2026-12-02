@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_RenderPass_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -42,7 +42,7 @@ return Ailu::Render::RenderPass::StaticType();
 return Ailu::Render::RenderPass::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_RenderPass(&Ailu::Render::RenderPass::StaticType, "Ailu::Render::RenderPass");
-static std::unique_ptr<Ailu::Enum> s_enum_type_ERenderPassEvent = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ERenderPassEvent = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ERenderPassEvent begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ERenderPassEvent_Type()
 {

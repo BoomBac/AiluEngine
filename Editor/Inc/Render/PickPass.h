@@ -56,7 +56,7 @@ namespace Ailu
         private:
             PickPass _pick;
             u32 _pick_id = 0u;
-            u64 _pick_scene_id = 0u;
+            ObjectId _pick_scene_id = kInvalidObjectId;
             Ref<RenderTexture> _pick_buf = nullptr;
             Ref<RenderTexture> _pick_buf_depth = nullptr;
             AssetRef<ComputeShader> _read_pickbuf;

@@ -36,7 +36,7 @@ namespace Ailu::Tests
         context.WaitForGpu();
         reused = collision_pool.GetByIDHash(forced_hash, second_key);
         require(reused && *reused == second_id, "Complete physical equality did not select the matching collision candidate");
-        std::vector<std::pair<u32, RenderTexture *>> growth_entries;
+        std::vector<std::pair<ObjectId, RenderTexture *>> growth_entries;
         for (u32 index = 0; index < 24; ++index)
         {
             TextureDesc growth_desc(static_cast<u16>(index + 3), 2u, ERenderTargetFormat::kRGBAFloat);

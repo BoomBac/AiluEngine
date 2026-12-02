@@ -133,15 +133,18 @@ namespace Ailu::RHI::DX12
         return resource ? resource->GetGPUVirtualAddress() : 0;
     }
 
-    static BufferCreationResult CreateOwnedBuffer(D3DContext &context, const RHI::BufferDesc &desc, D3DResource &resource)
+    static BufferCreationResult CreateOwnedBuffer(D3DContext &context, const Render::GpuResource &owner,
+                                                  const RHI::BufferDesc &desc, D3DResource &resource)
     {
+        owner.FreezeAllocationOwner();
+        const GpuResourceIdentity identity{owner.ID(), owner.AllocationOwnerId()};
         ComPtr<ID3D12Resource> replacement;
         const bool eligible = desc._memory == RHI::EMemoryUsage::kGpuOnly &&
             !HasAnyFlags(desc._usage, RHI::EBufferUsage::kAccelerationStructure);
         auto *allocator_for_creation = context.GpuMemoryAllocatorForCreation();
         const bool allow_placed = eligible && allocator_for_creation != nullptr;
         const auto budget = allow_placed ? context.QueryDxgiVideoMemoryStats() : DxgiVideoMemoryStats{};
-        const auto result = CreateBufferResource(context.GetDevice(), desc, context.GpuMemoryAllocator(), allow_placed,
+        const auto result = CreateBufferResource(context.GetDevice(), desc, context.GpuMemoryAllocator(), identity, allow_placed,
                                                  allow_placed ? &budget : nullptr, replacement.GetAddressOf());
         if (!result)
         {
@@ -159,7 +162,7 @@ namespace Ailu::RHI::DX12
         auto &context = static_cast<D3DContext &>(GraphicsContext::Get());
         // Each recording owns its immutable version. Concurrent lists never replace the shared owner's base resource.
         D3DResource resource;
-        CreateOwnedBuffer(context, _resource_desc, resource);
+        CreateOwnedBuffer(context, *this, _resource_desc, resource);
         const D3D12_RANGE no_read{0, 0};
         void *mapped = nullptr;
         ThrowIfFailed(resource->Map(0, &no_read, &mapped));
@@ -328,7 +331,7 @@ namespace Ailu::RHI::DX12
         auto *context = static_cast<D3DContext *>(ctx);
         auto *command = static_cast<D3DCommandBuffer *>(rhi_cmd);
         D3DResource replacement;
-        const auto creation = CreateOwnedBuffer(*context, _resource_desc, replacement);
+        const auto creation = CreateOwnedBuffer(*context, *this, _resource_desc, replacement);
         auto *device = context->GetDevice();
         ClearBufferViews();
         _p_d3d_res = std::move(replacement); _counter_buffer.Reset(); _mem_size = creation._allocated_size;
@@ -349,7 +352,7 @@ namespace Ailu::RHI::DX12
             RHI::EBufferUsage::kCopyDestination | RHI::EBufferUsage::kIndirect, RHI::EMemoryUsage::kGpuOnly};
         if (_desc._target & EGPUBufferTarget::kCounter)
         {
-            CreateOwnedBuffer(*context, counter_desc, _counter_buffer);
+            CreateOwnedBuffer(*context, *this, counter_desc, _counter_buffer);
             NameAndLogResource(_counter_buffer.Get(), DebugResourceName("counter", _name));
             command->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
             if (_desc._target & EGPUBufferTarget::kIndirectArguments) command->RequireState(_counter_buffer, EResourceState::kIndirectArgument);
@@ -656,7 +659,7 @@ namespace Ailu::RHI::DX12
             {
                 if (_stream_data[i]._data == nullptr) continue;
                 const RHI::BufferDesc physical{_stream_data[i]._size, usage | RHI::EBufferUsage::kCopyDestination, RHI::EMemoryUsage::kGpuOnly};
-                CreateOwnedBuffer(*d3d_ctx, physical, _vertex_buffers[stream_index]);
+                CreateOwnedBuffer(*d3d_ctx, *this, physical, _vertex_buffers[stream_index]);
                 _vertex_buffer_heap_types[stream_index] = GetResourceHeapType(_vertex_buffers[stream_index].Get());
                 static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(_stream_data[i]._data, _stream_data[i]._size, _vertex_buffers[stream_index]);
             }
@@ -665,7 +668,7 @@ namespace Ailu::RHI::DX12
                 const u8 *initial_data = _stream_data[stream_index]._data;
                 const auto previous_resource = _vertex_buffers[stream_index];
                 const RHI::BufferDesc physical{_stream_data[i]._size, usage, RHI::EMemoryUsage::kCpuUpload};
-                CreateOwnedBuffer(*d3d_ctx, physical, _vertex_buffers[stream_index]);
+                CreateOwnedBuffer(*d3d_ctx, *this, physical, _vertex_buffers[stream_index]);
                 _vertex_buffer_heap_types[stream_index] = GetResourceHeapType(_vertex_buffers[stream_index].Get());
                 const D3D12_RANGE no_read{0, 0};
                 u8 *mapped = nullptr;
@@ -723,7 +726,7 @@ namespace Ailu::RHI::DX12
             (_bindless_srv_enabled ? RHI::EBufferUsage::kShaderResource : RHI::EBufferUsage::kNone);
         const RHI::BufferDesc physical{_mem_size, _is_dynamic ? usage : usage | RHI::EBufferUsage::kCopyDestination,
             _is_dynamic ? RHI::EMemoryUsage::kCpuUpload : RHI::EMemoryUsage::kGpuOnly};
-        CreateOwnedBuffer(*d3d_conetxt, physical, _index_buf);
+        CreateOwnedBuffer(*d3d_conetxt, *this, physical, _index_buf);
         _index_heap_type = GetResourceHeapType(_index_buf.Get());
         NameAndLogResource(_index_buf.Get(), DebugResourceName("ib", _name));
         if (_is_dynamic)

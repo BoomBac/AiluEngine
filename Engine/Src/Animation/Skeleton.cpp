@@ -3,6 +3,20 @@
 
 namespace Ailu
 {
+    CpuPayloadUsage Skeleton::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned Skeleton joint/child arrays, external names and bind-pose arrays; excludes object/allocator overhead");
+        usage.AddString(_name);
+        usage.AddVector(_joints);
+        for (const auto &joint : _joints)
+        {
+            usage.AddString(joint._name);
+            usage.AddVector(joint._children);
+        }
+        _bind_pose.AccumulateCpuPayload(usage);
+        return usage;
+    }
+
     // 构造函数
     Skeleton::Skeleton(const String &name) : _name(name) {};
     Skeleton::Skeleton() : Skeleton("Skeleton") {}

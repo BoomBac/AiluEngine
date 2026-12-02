@@ -292,12 +292,12 @@ namespace
         camera._layer_mask = 0x4u;
         camera.OutputSize(317u, 193u);
         camera.PrepareRenderFrame(27u);
-        const u32 object_id = camera.ID();
+        const ObjectId object_id = camera.ID();
         const u64 runtime_id = camera.RuntimeId();
         const auto view_projection = camera.GetViewProjJittered();
         {
             auto snapshot = camera.CreateRenderSnapshot();
-            Require(snapshot->ID() != object_id && snapshot->HashCode() != camera.HashCode(),
+            Require(snapshot->ID() != object_id,
                     "render snapshot must own an independent Object registration");
             Require(snapshot->RuntimeId() == runtime_id && Equal(snapshot->GetViewProjJittered(), view_projection) &&
                         snapshot->_layer_mask == camera._layer_mask && snapshot->OutputSize().x == camera.OutputSize().x &&
@@ -315,12 +315,12 @@ namespace
         }
         Require(ObjectRegister::Get().Find(object_id) == &camera && ObjectRegister::Get().Alive(&camera),
                 "snapshot destruction must not unregister its source Camera");
-        const u32 second_id = [&]()
+        const ObjectId second_id = [&]()
         {
             Camera copy(camera);
             Require(copy.ID() != object_id && copy.RuntimeId() != runtime_id,
                     "authoring copy must start independent Object and temporal identities");
-            const u32 copy_object_id = copy.ID();
+            const ObjectId copy_object_id = copy.ID();
             copy = camera;
             Require(copy.ID() == copy_object_id && ObjectRegister::Get().Find(copy_object_id) == &copy,
                     "authoring assignment must preserve destination Object registration");

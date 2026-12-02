@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_ScriptRaycastHit2D_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -108,7 +108,7 @@ return Ailu::ScriptRaycastHit2D::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptRaycastHit2D(&Ailu::ScriptRaycastHit2D::StaticType, "Ailu::ScriptRaycastHit2D");
 const Ailu::Type* Ailu::Z_Construct_ScriptPhysics2D_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

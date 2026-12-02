@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_Canvas_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -66,7 +66,7 @@ ClassTypeRegister s_register_Canvas(&Ailu::UI::Canvas::StaticType, "Ailu::UI::Ca
 const Ailu::Type* Ailu::UI::Z_Construct_LinearBox_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -123,7 +123,7 @@ ClassTypeRegister s_register_LinearBox(&Ailu::UI::LinearBox::StaticType, "Ailu::
 const Ailu::Type* Ailu::UI::Z_Construct_VerticalBox_Type()
 {
 Ailu::UI::LinearBox::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -159,7 +159,7 @@ ClassTypeRegister s_register_VerticalBox(&Ailu::UI::VerticalBox::StaticType, "Ai
 const Ailu::Type* Ailu::UI::Z_Construct_HorizontalBox_Type()
 {
 Ailu::UI::LinearBox::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -195,7 +195,7 @@ ClassTypeRegister s_register_HorizontalBox(&Ailu::UI::HorizontalBox::StaticType,
 const Ailu::Type* Ailu::UI::Z_Construct_ScrollView_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -231,7 +231,7 @@ ClassTypeRegister s_register_ScrollView(&Ailu::UI::ScrollView::StaticType, "Ailu
 const Ailu::Type* Ailu::UI::Z_Construct_ListView_Type()
 {
 Ailu::UI::ScrollView::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -288,7 +288,7 @@ ClassTypeRegister s_register_ListView(&Ailu::UI::ListView::StaticType, "Ailu::UI
 const Ailu::Type* Ailu::UI::Z_Construct_Dropdown_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -345,7 +345,7 @@ ClassTypeRegister s_register_Dropdown(&Ailu::UI::Dropdown::StaticType, "Ailu::UI
 const Ailu::Type* Ailu::UI::Z_Construct_CollapsibleView_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -423,7 +423,7 @@ ClassTypeRegister s_register_CollapsibleView(&Ailu::UI::CollapsibleView::StaticT
 const Ailu::Type* Ailu::UI::Z_Construct_SplitView_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

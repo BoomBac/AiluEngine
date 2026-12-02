@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_RayTraceGI_Type()
 {
 Ailu::Render::RenderFeature::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -315,7 +315,7 @@ return Ailu::Render::RayTraceGI::StaticType();
 return Ailu::Render::RayTraceGI::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_RayTraceGI(&Ailu::Render::RayTraceGI::StaticType, "Ailu::Render::RayTraceGI");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EPathTracerAccumulationMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EPathTracerAccumulationMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EPathTracerAccumulationMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EPathTracerAccumulationMode_Type()
 {

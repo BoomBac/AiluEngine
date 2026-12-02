@@ -1,5 +1,6 @@
 #include "UI/Tooltip.h"
 
+#include "Framework/Common/Input.h"
 #include "Framework/Common/Window.h"
 #include "Render/Texture.h"
 #include "UI/Basic.h"
@@ -7,76 +8,37 @@
 #include "UI/TextRenderer.h"
 #include "UI/Style/UITheme.h"
 #include "UI/UIFramework.h"
+#include "UI/UIRenderer.h"
 #include "UI/Widget.h"
 #include <algorithm>
+#include <cmath>
 #include <functional>
-#include <vector>
 
 namespace Ailu::UI
 {
     namespace
     {
-        class TooltipFrame final : public Border
+        class TooltipFrame final : public VerticalBox
         {
         public:
             std::function<bool()> _validate;
             void Update(f32 dt) override
             {
                 if (_validate && !_validate()) { SetVisibility(EVisibility::kHide); return; }
-                Border::Update(dt);
+                VerticalBox::Update(dt);
+            }
+
+        protected:
+            void RenderImpl(UIRenderer &renderer) override
+            {
+                auto *surface = ChildAt(0u);
+                surface->EnsureStyleResolved();
+                const auto *visual = surface->GetPresentedVisual();
+                renderer.DrawShadow(_arrange_rect, _matrix, visual ? visual->_corner_radius : Vector4f::kZero);
+                surface->Render(renderer);
             }
         };
 
-        std::vector<size_t> TextBoundaries(const String &text)
-        {
-            std::vector<size_t> boundaries;
-            for (size_t index = 0u; index < text.size(); ++index)
-                if ((static_cast<u8>(text[index]) & 0xc0u) != 0x80u) boundaries.push_back(index);
-            boundaries.push_back(text.size());
-            return boundaries;
-        }
-
-        size_t FittingPrefix(const String &text, f32 width, const std::function<f32(const String &)> &measure)
-        {
-            const auto boundaries = TextBoundaries(text);
-            size_t low = 0u, high = boundaries.size() - 1u;
-            while (low < high)
-            {
-                const size_t middle = low + (high - low + 1u) / 2u;
-                if (measure(text.substr(0u, boundaries[middle])) <= width) low = middle;
-                else high = middle - 1u;
-            }
-            return boundaries[low];
-        }
-
-        String WrapDetails(String text, f32 width, const std::function<f32(const String &)> &measure)
-        {
-            String result;
-            size_t start = 0u;
-            do
-            {
-                const auto end = text.find('\n', start);
-                String line = text.substr(start, end == String::npos ? String::npos : end - start);
-                while (!line.empty() && measure(line) > width)
-                {
-                    size_t count = FittingPrefix(line, width, measure);
-                    if (count == 0u)
-                    {
-                        const auto boundaries = TextBoundaries(line);
-                        count = boundaries.size() > 1u ? boundaries[1u] : line.size();
-                    }
-                    const size_t space = line.rfind(' ', count - 1u);
-                    if (space != String::npos && space > 0u) count = space + 1u;
-                    result += line.substr(0u, count) + "\n";
-                    line.erase(0u, count);
-                }
-                result += line;
-                if (end == String::npos) break;
-                result += '\n';
-                start = end + 1u;
-            } while (start <= text.size());
-            return result;
-        }
     }
 
     Tooltip::Tooltip(UIManager &manager) : _manager(manager) {}
@@ -144,22 +106,19 @@ namespace Ailu::UI
         if (_widget) Refresh();
     }
 
-    f32 Tooltip::MeasureWidth(const String &text) const
-    {
-        return TextRenderer::CalculateTextSize(text, 11.0f, TextRenderer::GetFont(EUIFontRole::kMonospace), Vector2f::kOne,
-            _host ? _host->ContentScale() : 1.0f).x;
-    }
-
     void Tooltip::Show()
     {
         if (!IsAnchorValid() || !Render::RenderTexture::WindowBackBuffer(_window)) return;
         auto frame = MakeRef<TooltipFrame>();
-        frame->SetStyleId("Popup");
         frame->SetHitTestVisible(false);
-        auto *text = frame->AddChild<Text>();
+        auto *surface = frame->AddChild<Border>();
+        surface->SetStyleId("Popup");
+        surface->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill);
+        auto *text = surface->AddChild<Text>();
         text->Name(_anchor->Name() + ".Details");
         text->SetFontRole(EUIFontRole::kMonospace);
         text->FontSize(11.0f);
+        text->SetAutoWrap(true);
         text->_vertical_align = EAlignment::kTop;
         text->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kFill).Margin(Padding(8.0f));
         frame->_validate = [this]()
@@ -184,7 +143,11 @@ namespace Ailu::UI
 
     void Tooltip::Refresh()
     {
-        if (!IsAnchorValid()) { ResetAnchor(); return; }
+        if (!IsAnchorValid())
+        {
+            ResetAnchor();
+            return;
+        }
         _widget->BindOutput(Render::RenderTexture::WindowBackBuffer(_window));
         // Hover help must remain readable over arbitrary preview colors, without sampling the window backdrop.
         UIBrush surface;
@@ -192,38 +155,44 @@ namespace Ailu::UI
         const auto *theme = _manager.GetTheme();
         surface._tint = theme ? theme->_colors._surface : UIColorTokens{}._surface;
         surface._tint.a = 1.0f;
-        auto *frame = _widget->Root()->As<Border>();
+        auto *frame = _widget->Root()->ChildAt(0u)->As<Border>();
         const auto &background = frame->GetStyleOverride()._background;
         if (background._type != surface._type || background._tint != surface._tint)
         {
             frame->GetStyleOverride().SetBackground(surface);
             frame->InvalidateStyle(EStyleInvalidation::kPaintOnly);
         }
-        const auto anchor = _anchor->GetArrangeRect();
         const Vector2f window_size{static_cast<f32>(_window->GetWidth()), static_cast<f32>(_window->GetHeight())};
         const auto &details = _anchor->GetTooltip();
         const auto font_revision = TextRenderer::FontRevision();
         const f32 scale = _host->ContentScale();
-        if (_shown_text == details && _shown_anchor == anchor && _shown_window == window_size &&
-            _shown_scale == scale && _shown_font_revision == font_revision) return;
-        _shown_text = details; _shown_anchor = anchor; _shown_window = window_size;
-        _shown_scale = scale; _shown_font_revision = font_revision;
-        const f32 text_width = std::max(16.0f, std::min(640.0f, window_size.x - 32.0f));
-        const auto wrapped = WrapDetails(details, text_width, [this](const String &value) { return MeasureWidth(value); });
-        const auto measured = TextRenderer::CalculateTextSize(wrapped, 11.0f, TextRenderer::GetFont(EUIFontRole::kMonospace), Vector2f::kOne, scale);
-        // Border paints its content rectangle. Keep only its resolved border inset there; text spacing belongs to the child slot.
-        _widget->Root()->EnsureStyleResolved();
-        const auto &border_padding = _widget->Root()->SlotPadding();
-        const Vector2f size{measured.x + 16.0f + border_padding._l + border_padding._r,
-            measured.y + 16.0f + border_padding._t + border_padding._b};
-        const auto anchor_position = _host->LocalToWindowPosition({anchor.x, anchor.y});
-        auto position = _host->LocalToWindowPosition({anchor.x, anchor.y + anchor.w + 4.0f});
-        if (position.y + size.y > window_size.y - 4.0f) position.y = anchor_position.y - size.y - 4.0f;
+        if (_shown_text != details || _shown_window != window_size || _shown_scale != scale || _shown_font_revision != font_revision)
+        {
+            _shown_text = details;
+            _shown_window = window_size;
+            _shown_scale = scale;
+            _shown_font_revision = font_revision;
+            const f32 text_width = std::max(16.0f, std::min(640.0f, window_size.x - 32.0f));
+            auto *text = frame->ChildAt(0u)->As<Text>();
+            text->SetWrapWidth(text_width);
+            text->SetText(details);
+            const auto measured = text->MeasureDesiredSize(text_width);
+            // Border paints its content rectangle. Keep only its resolved border inset there; text spacing belongs to the child slot.
+            frame->EnsureStyleResolved();
+            const auto &border_padding = frame->SlotPadding();
+            // Round outward so shrink-to-content cannot turn a fitting line into an extra wrapped line through float rounding.
+            _widget->SetSize({std::ceil(measured.x + 16.0f + border_padding._l + border_padding._r),
+                              std::ceil(measured.y + 16.0f + border_padding._t + border_padding._b)});
+        }
+        // Position and wrapping have independent caches: moving within one large source must still move an unchanged hint.
+        const auto mouse = Input::GetMousePosAccurate(_window);
+        const auto size = _widget->GetSize();
+        auto position = mouse + Vector2f{12.0f, 18.0f};
+        if (position.x + size.x > window_size.x - 4.0f) position.x = mouse.x - size.x - 12.0f;
+        if (position.y + size.y > window_size.y - 4.0f) position.y = mouse.y - size.y - 18.0f;
         position.x = std::clamp(position.x, 4.0f, std::max(4.0f, window_size.x - size.x - 4.0f));
         position.y = std::clamp(position.y, 4.0f, std::max(4.0f, window_size.y - size.y - 4.0f));
-        _widget->Root()->ChildAt(0u)->As<Text>()->SetText(wrapped);
         _widget->SetPosition(position);
-        _widget->SetSize(size);
     }
 
     void Tooltip::OnElementDestroying(UIElement *element)

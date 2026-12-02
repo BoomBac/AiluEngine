@@ -381,6 +381,7 @@ namespace Ailu::RHI::DX12
     public:
         D3DShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr);
         ~D3DShader();
+        CpuPayloadUsage GetCpuPayloadUsage() const final;
         bool PreProcessShader() final;
         AILU_API Ref<const D3DGraphicsShaderSnapshot> CaptureGraphicsSnapshot(
             u16 pass_index, ShaderVariantHash variant_hash) const;
@@ -445,6 +446,7 @@ namespace Ailu::RHI::DX12
     public:
         D3DComputeShader(const WString &sys_path, Vector<Render::CookedShaderVariant> *cooked = nullptr,
                          bool defer_compile = false);
+        CpuPayloadUsage GetCpuPayloadUsage() const final;
         /// @brief 设置根签名，管线状态，绑定资源纹理/缓冲区等
         /// @param cmd 
         /// @param kernel 0~xx

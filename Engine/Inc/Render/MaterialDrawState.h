@@ -73,7 +73,6 @@ namespace Ailu::Render
         u16 _pass_index = 0u;
         u32 _variant_hash = 0u;
         bool _is_ready = false;
-        u64 _pipeline_shader_hash = 0u;
         u8 _raster_state_hash = 0u;
         u8 _stencil_ref = 0u;
         PipelineBindingSnapshot _bindings;

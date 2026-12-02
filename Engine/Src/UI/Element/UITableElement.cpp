@@ -154,6 +154,21 @@ namespace Ailu
                 }
             };
 
+            OnMouseDoubleClick() += [this](UIEvent &e)
+            {
+                if (e._key_code != EKey::kLBUTTON || _data_source == nullptr)
+                    return;
+                const Vector2f local_mouse = TransformCoord(_inv_matrix, Vector3f{e._mouse_position, 0.0f}).xy;
+                if (!IsPointInside(local_mouse, _content_rect) ||
+                    (HasVerticalBar() && IsPointInside(local_mouse, CalculateVerticalBarRect())) ||
+                    (HasHorizontalBar() && IsPointInside(local_mouse, CalculateHorizontalBarRect())))
+                    return;
+                const i32 row = RowAtLocalY(local_mouse.y);
+                const i32 column = row == -1 ? -1 : ColumnAtLocalX(local_mouse.x);
+                if (row >= 0 && column >= 0 && _data_source->OnCellDoubleClicked(row, column))
+                    e._is_handled = true;
+            };
+
             OnMouseDown() += [this](UIEvent &e)
             {
                 if (e._key_code != EKey::kLBUTTON)

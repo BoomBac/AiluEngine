@@ -699,9 +699,9 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
                     }
                 }
                 passed &= !selected._resource_name.empty();
-                renderer.SetDebugTexturePreviewRequest(MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), ERenderPurpose::kCamera), selected._resource_name, selected._pass_record_index,
+                renderer.SetDebugTexturePreviewRequest(MakeRenderViewId(scene.ID(), camera.RuntimeId(), ERenderPurpose::kCamera), selected._resource_name, selected._pass_record_index,
                                                        selected._pass_name, 0u, selected._access_index, true);
-                renderer.SetDebugTextureThumbnailRequests(MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), ERenderPurpose::kCamera), {selected}, true);
+                renderer.SetDebugTextureThumbnailRequests(MakeRenderViewId(scene.ID(), camera.RuntimeId(), ERenderPurpose::kCamera), {selected}, true);
                 ssao->SetActive(false);
                 fog->SetActive(false);
                 break;
@@ -796,8 +796,8 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
                 {
                     render_view(after_probe, MakeCameraRenderRequest());
                     expect(after_probe, "second path tracing view ready", false, false, true);
-                    const u64 first_dispatches = raytrace->GetViewDispatchCount(MakeRenderViewId(scene.HashCode(), camera.RuntimeId(), ERenderPurpose::kCamera));
-                    const u64 second_dispatches = raytrace->GetViewDispatchCount(MakeRenderViewId(scene.HashCode(), after_probe.RuntimeId(), ERenderPurpose::kCamera));
+                    const u64 first_dispatches = raytrace->GetViewDispatchCount(MakeRenderViewId(scene.ID(), camera.RuntimeId(), ERenderPurpose::kCamera));
+                    const u64 second_dispatches = raytrace->GetViewDispatchCount(MakeRenderViewId(scene.ID(), after_probe.RuntimeId(), ERenderPurpose::kCamera));
                     std::cout << "M3 recorded primary dispatches first=" << first_dispatches << " second=" << second_dispatches << std::endl;
                     passed &= first_dispatches > 0u && second_dispatches > 0u;
                 }
@@ -862,7 +862,7 @@ static bool VerifyRenderFeaturePolicy(AcceptanceApplication &app, Renderer &rend
                         request._camera->PrepareRenderFrame(g_pGfxContext->GetFrameCount(), renderer.GetTextureMipBias());
                         request._array_slice = face_index;
                         request._is_cubemap = true;
-                        request._view_id = MakeRenderViewId(scene.HashCode(), source.RuntimeId(), settings._purpose, face_index + 1u);
+                        request._view_id = MakeRenderViewId(scene.ID(), source.RuntimeId(), settings._purpose, face_index + 1u);
                         renderer.RenderView(request, scene);
                     }
                 };

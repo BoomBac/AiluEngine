@@ -3,6 +3,7 @@
 #define __SHADER_H__
 #include "Buffer.h"
 #include "Framework/Math/ALMath.hpp"
+#include "Framework/Common/CpuPayload.h"
 #include <shared_mutex>
 #include <mutex>
 #include "Objects/Object.h"
@@ -14,6 +15,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include "generated/Shader.gen.h"
 
 
@@ -161,7 +163,6 @@ namespace Ailu::Render
     };
 
 
-    using ShaderHash = u64;
     using ShaderVariantHash = u32;
 
     enum class EShaderCompilePolicy : u8
@@ -218,7 +219,6 @@ namespace Ailu::Render
             ShaderReflectionResourceMap _bind_res_infos;
             Ref<const ShaderBindingLayout> _binding_layout;
             std::set<String> _active_keywords;
-            ShaderHash _shader_hash = 0;
         };
         //pass info
         u16 _index;
@@ -248,22 +248,10 @@ namespace Ailu::Render
     };
 
     ACLASS()
-    class AILU_API Shader : public GpuResource
+    class AILU_API Shader : public GpuResource, public ICpuPayloadProvider
     {
         GENERATED_BODY()
         friend class Material;
-        struct ShaderHashStruct
-        {
-            struct BitDesc
-            {
-                u8 _pos;
-                u8 _size;
-            };
-            inline static const BitDesc kShader = {0, 6};
-            inline static const BitDesc kPass = {6, 3};
-            inline static const BitDesc kVariant = {9, 32};
-        };
-        
     public:
         inline static Weak<Shader> s_p_defered_standart_lit;
         inline static const u16 kRenderQueueOpaque = 2000;
@@ -273,14 +261,6 @@ namespace Ailu::Render
 
     public:
         static Ref<Shader> Create(const WString &sys_path);
-        /// @brief 构造一个64位的shader哈希
-        /// @param shader_id 0~5 6位
-        /// @param pass_hash 6~8 3位
-        /// @param variant_hash 9~41 32位
-        /// @return 64位哈希，后23位暂时没用
-        static ShaderHash ConstructHash(const u32 &shader_id, const u16 &pass_hash, ShaderVariantHash variant_hash = 0u);
-        static void ExtractInfoFromHash(const ShaderHash &shader_hash, u32 &shader_id, u16 &pass_hash, ShaderVariantHash &variant_hash);
-
         static void SetGlobalTexture(const String &name, Texture *texture);
         static void SetGlobalTexture(const String &name, RTHandle handle);
         static void SetGlobalBuffer(const String &name, ConstantBuffer *buffer);
@@ -298,6 +278,10 @@ namespace Ailu::Render
         Shader() = default;
         Shader(const WString &sys_path, bool register_instance = true);
         virtual ~Shader();
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            return CpuPayloadUsage::Known("Published graphics bytecode; excludes reflection/STL/COM, recipe caches and externally retired versions");
+        }
         virtual void Bind(RHICommandBuffer *cmd, u16 pass_index, ShaderVariantHash variant_hash);
         //call this before compile
         virtual bool PreProcessShader();
@@ -394,7 +378,6 @@ namespace Ailu::Render
         void ParserShaderProperty(String &line, List<ShaderPropertyInfo> &props);
         //void ExtractValidShaderProperty(u16 pass_index,ShaderVariantHash variant_hash);
     private:
-        inline static std::atomic<u16> s_global_shader_unique_id = 0u;
         bool _is_registered_instance = false;
         inline static std::map<String, std::tuple<Matrix4x4f *, u32>> s_global_matrix_bind_info{};
         inline static std::set<Shader *> s_all_shaders{};
@@ -403,7 +386,7 @@ namespace Ailu::Render
     };
 
     ACLASS()
-    class AILU_API ComputeShader : public GpuResource
+    class AILU_API ComputeShader : public GpuResource, public ICpuPayloadProvider
     {
         GENERATED_BODY()
         using ComputeBindParams = ShaderResourceBindParams;
@@ -490,6 +473,12 @@ namespace Ailu::Render
         ComputeShader() = default;
         ComputeShader(const WString &sys_path);
         virtual ~ComputeShader() = default;
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("CPU constant arrays, unique bytecode and root-signature bytes; excludes reflection/STL/COM and recipe caches");
+            usage.AddBytes(sizeof(_cbuf_data) + sizeof(_cache_cbuf_data), sizeof(_cbuf_data) + sizeof(_cache_cbuf_data));
+            return usage;
+        }
         virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel);
         virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel, const ComputeDispatchSnapshot &snapshot)
         { Bind(cmd, kernel); }
@@ -631,7 +620,7 @@ namespace Ailu::Render
             Array<ComputeBindParams,32> _bind_params;
         };
         inline static std::set<String> s_global_active_keywords;
-        inline static HashMap<u32,bool> s_global_variant_update_map{};
+        inline static HashMap<ObjectId, bool> s_global_variant_update_map{};
         inline static HashMap<ShaderPropertyId, f32> s_global_floats{};
         inline static HashMap<ShaderPropertyId, i32> s_global_ints{};
         inline static ShaderGlobalResourceRegistry s_global_res_registry;

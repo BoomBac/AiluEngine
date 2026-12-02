@@ -529,7 +529,7 @@ namespace Ailu::Render
     {
         PROFILE_BLOCK_CPU("RenderPrepare.Scene")
         _environment_system.Update(s);
-        auto &entry = _scene_preparations[s.HashCode()];
+        auto &entry = _scene_preparations[s.ID()];
         if (entry._preparation == nullptr)
             entry._preparation = MakeScope<SceneRenderPreparation>();
         const u64 frame_index = _p_context->GetFrameCount();
@@ -539,7 +539,7 @@ namespace Ailu::Render
             entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
         if (_frame_scene_preparation_stats_enabled)
         {
-            auto &stats = _frame_scene_preparation_stats[s.HashCode()];
+            auto &stats = _frame_scene_preparation_stats[s.ID()];
             if (stats._frame_index != frame_index)
                 stats = FrameScenePreparationStats{frame_index, 0u, 0u, false};
             if (should_prepare)
@@ -555,7 +555,7 @@ namespace Ailu::Render
     {
         if (!_frame_scene_preparation_stats_enabled)
             return {};
-        const auto entry = _frame_scene_preparation_stats.find(scene.HashCode());
+        const auto entry = _frame_scene_preparation_stats.find(scene.ID());
         if (entry == _frame_scene_preparation_stats.end() || entry->second._frame_index != frame_index)
             return {};
         return entry->second;
@@ -568,7 +568,7 @@ namespace Ailu::Render
         const auto fill_view = [&](ViewRenderData &view)
         {
             view._camera_runtime_id = cam.RuntimeId();
-            view._scene_id = s.HashCode();
+            view._scene_id = s.ID();
             view._view_id = rendering_data._view._view_id;
             view._view_projection = cam.GetViewProjNoJitter();
             view._view_type = cam._is_scene_camera ? ERenderViewType::kCamera : ERenderViewType::kPreview;
@@ -582,7 +582,7 @@ namespace Ailu::Render
         for (u32 index = 0u; index < _view_data.size(); ++index)
         {
             auto &view = _view_data[index];
-            if (view._view_id != rendering_data._view._view_id || view._scene_id != s.HashCode())
+            if (view._view_id != rendering_data._view._view_id || view._scene_id != s.ID())
                 continue;
             if (view._frame_index != frame_index || view._view_projection != cam.GetViewProjNoJitter() ||
                 view._input._layer_mask != cam._layer_mask || view._input._is_custom_vp != cam.IsCustomVP())
@@ -606,12 +606,12 @@ namespace Ailu::Render
         {
             if (camera == nullptr)
                 continue;
-            const u64 view_id = MakeRenderViewId(s.HashCode(), camera->RuntimeId(), ERenderPurpose::kCamera);
+            const u64 view_id = MakeRenderViewId(s.ID(), camera->RuntimeId(), ERenderPurpose::kCamera);
             if (std::any_of(_view_data.begin(), _view_data.end(), [view_id](const auto &view) { return view._view_id == view_id; }))
                 continue;
             ViewRenderData view{};
             view._camera_runtime_id = camera->RuntimeId();
-            view._scene_id = s.HashCode();
+            view._scene_id = s.ID();
             view._view_id = view_id;
             view._view_projection = camera->GetViewProjNoJitter();
             view._view_type = camera->_is_scene_camera ? ERenderViewType::kCamera : ERenderViewType::kPreview;
@@ -631,7 +631,7 @@ namespace Ailu::Render
         PROFILE_BLOCK_CPU("RenderPrepare.Cull")
         for (u32 view_index = first_view_index; view_index < _view_data.size(); ++view_index)
         {
-            if (_view_data[view_index]._scene_id != s.HashCode())
+            if (_view_data[view_index]._scene_id != s.ID())
                 continue;
             JobSystem::Get().Dispatch(cull_group, [this, &preparation, view_index]()
             {
@@ -647,7 +647,7 @@ namespace Ailu::Render
         JobSystem::Get().Wait(cull_group);
         if (auto *animation_system = const_cast<Scene &>(s).GetRegister().GetSystem<ECS::AnimationSystem>(); animation_system != nullptr)
             for (auto &view : _view_data)
-                if (view._scene_id == s.HashCode())
+                if (view._scene_id == s.ID())
                     animation_system->PrepareVisibleSkinning(view._cull_result);
         preparation.RefreshScenePrimitiveVertexBuffers(_view_data);
     }
@@ -670,11 +670,10 @@ namespace Ailu::Render
                 no_jitter_clip.y / no_jitter_clip.w * 0.5f - jittered_clip.y / jittered_clip.w * 0.5f);
             LOG_INFO("Camera temporal debug frame={} hash={} aa={} matrix_jitter=({}, {}) uv_jitter=({}, {}) "
                      "projected_uv_delta=({}, {}) vp_offset=({}, {}) vp_no_jitter_offset=({}, {})",
-                     g_pGfxContext->GetFrameCount(), cam.HashCode(), static_cast<i32>(cam._anti_aliasing), jitter.x,
+                     g_pGfxContext->GetFrameCount(), cam.ID(), static_cast<i32>(cam._anti_aliasing), jitter.x,
                      jitter.y, jitter.z, jitter.w, uv_delta.x, uv_delta.y, jittered_vp[2][0], jittered_vp[2][1],
                      no_jitter_vp[2][0], no_jitter_vp[2][1]);
         }
-        //auto cam_hash = cam.HashCode();
         auto cam_cb_data = ConstantBuffer::As<CBufferPerCameraData>(_cur_fs->GetCameraCB(rendering_data._view._view_id));
         *cam_cb_data = {};
         f32 f = cam.Far(), n = cam.Near();
@@ -832,7 +831,7 @@ namespace Ailu::Render
     RenderTexture *Renderer::RenderView(const RenderViewRequest &view_request, const Scene &s, const ShadowSet *shared_shadows,
                                         bool render_shadow_maps, const CaptureGraphCompletion &completion)
     {
-        if (_cur_fs == nullptr || view_request._camera == nullptr || view_request._scene_identity != s.HashCode())
+        if (_cur_fs == nullptr || view_request._camera == nullptr || view_request._scene_identity != s.ID())
             return nullptr;
         const Camera &cam = *view_request._camera;
         const RenderRequest &request = view_request._settings;
@@ -861,9 +860,9 @@ namespace Ailu::Render
         rendering_data._view._request_sequence = view_request._sequence;
         rendering_data._view._scene_identity = view_request._scene_identity;
         rendering_data._view._array_slice = view_request._array_slice;
-        rendering_data._view._p_per_scene_cbuf = _cur_fs->GetViewSceneCB(s.HashCode(), rendering_data._view._view_id);
+        rendering_data._view._p_per_scene_cbuf = _cur_fs->GetViewSceneCB(s.ID(), rendering_data._view._view_id);
         rendering_data._view._raster_area_light_buffer = PrepareSceneRenderData(s).PrepareViewLights(
-            s.HashCode(), rendering_data._view._view_id, shadow_set, *_cur_fs, *rendering_data._view._p_per_scene_cbuf);
+            s.ID(), rendering_data._view._view_id, shadow_set, *_cur_fs, *rendering_data._view._p_per_scene_cbuf);
         rendering_data._view._shadow_set = shadow_set;
         rendering_data._view._render_shadow_maps = render_shadow_maps;
         {

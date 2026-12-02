@@ -41,6 +41,14 @@ namespace Ailu::RHI::DX12
         EGpuHeapClass _heap_class = EGpuHeapClass::kBuffer;
         D3D12_RESOURCE_STATES _initial_state = D3D12_RESOURCE_STATE_COMMON;
         const D3D12_CLEAR_VALUE *_optimized_clear = nullptr;
+        ObjectId _resource_object_id = kInvalidObjectId;
+        ObjectId _owner_object_id = kInvalidObjectId;
+    };
+
+    struct GpuResourceIdentity
+    {
+        ObjectId _resource_object_id = kInvalidObjectId;
+        ObjectId _owner_object_id = kInvalidObjectId;
     };
 
     struct GpuAllocationInfo
@@ -52,6 +60,8 @@ namespace Ailu::RHI::DX12
         u64 _size = 0u;
         u64 _alignment = 0u;
         u64 _heap_capacity = 0u;
+        ObjectId _resource_object_id = kInvalidObjectId;
+        ObjectId _owner_object_id = kInvalidObjectId;
         EGpuHeapClass _heap_class = EGpuHeapClass::kBuffer;
         bool _managed = false;
         EGpuAllocationKind _kind = EGpuAllocationKind::kCommitted;
@@ -143,6 +153,8 @@ namespace Ailu::RHI::DX12
         D3DGpuResourceResult CreateResource(const D3DGpuResourceRequest &request, const DxgiVideoMemoryStats *budget = nullptr);
         // Registers a caller-created committed native in the ledger with a destruction notifier; does not own the native.
         HRESULT TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason, u64 allocation_size = 0u, u64 alignment = 0u);
+        HRESULT TagCommittedResource(ID3D12Resource *resource, EGpuFallbackReason reason, GpuResourceIdentity identity,
+                                     u64 allocation_size = 0u, u64 alignment = 0u);
         // Uses private native identity and then one record lookup; returns false for foreign, untagged or retired resources.
         bool TryGetAllocationInfo(ID3D12Resource *resource, GpuAllocationInfo &out) const;
         // Uses are ordered by native-list submission order. Prepare/commit are serialized with queue submission.

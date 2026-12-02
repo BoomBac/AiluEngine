@@ -4,6 +4,7 @@
 #define __WIDGET_ASSET_H__
 
 #include "Assets/AssetDocument.h"
+#include "Framework/Common/CpuPayload.h"
 #include "UI/UIElement.h"
 #include "UI/Widget.h"
 #include "generated/WidgetAsset.gen.h"
@@ -13,13 +14,15 @@ namespace Ailu
     AILU_API Ref<UI::UIElement> CloneUIElementTree(const Ref<UI::UIElement> &source);
 
     ACLASS()
-    class AILU_API WidgetAsset : public Object
+    class AILU_API WidgetAsset : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
         WidgetAsset();
         explicit WidgetAsset(const String &name);
+        CpuPayloadUsage GetCpuPayloadUsage() const final;
+        CpuPayloadUsage GetCpuPayloadUsage(CpuPayloadContext &context) const final;
 
         const Vector2f &DesignSize() const { return _design_size; }
         void SetDesignSize(const Vector2f &design_size) { _design_size = design_size; }
@@ -36,11 +39,13 @@ namespace Ailu
     };
 
     ACLASS()
-    class AILU_API WidgetAssetDocument : public Object
+    class AILU_API WidgetAssetDocument : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const final;
+        CpuPayloadUsage GetCpuPayloadUsage(CpuPayloadContext &context) const final;
         APROPERTY()
         AssetDocumentHeader _header;
         APROPERTY()

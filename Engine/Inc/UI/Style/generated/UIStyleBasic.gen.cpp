@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_UIBrush_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -148,7 +148,7 @@ return Ailu::UI::UIBrush::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIBrush(&Ailu::UI::UIBrush::StaticType, "Ailu::UI::UIBrush");
 const Ailu::Type* Ailu::UI::Z_Construct_UIColorTokens_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -330,7 +330,7 @@ return Ailu::UI::UIColorTokens::GetPrivateStaticClass();
 ClassTypeRegister s_register_UIColorTokens(&Ailu::UI::UIColorTokens::StaticType, "Ailu::UI::UIColorTokens");
 const Ailu::Type* Ailu::UI::Z_Construct_UISpacingTokens_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -449,7 +449,7 @@ return Ailu::UI::UISpacingTokens::GetPrivateStaticClass();
 ClassTypeRegister s_register_UISpacingTokens(&Ailu::UI::UISpacingTokens::StaticType, "Ailu::UI::UISpacingTokens");
 const Ailu::Type* Ailu::UI::Z_Construct_UITypographyTokens_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -545,7 +545,7 @@ return Ailu::UI::UITypographyTokens::StaticType();
 return Ailu::UI::UITypographyTokens::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_UITypographyTokens(&Ailu::UI::UITypographyTokens::StaticType, "Ailu::UI::UITypographyTokens");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIBrushType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIBrushType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIBrushType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIBrushType_Type()
 {

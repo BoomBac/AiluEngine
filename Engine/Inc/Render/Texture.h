@@ -19,6 +19,7 @@
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
+#include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/Containers/Map.h"
 #include "GpuResource.h"
 #include "CoreType.h"
@@ -591,7 +592,7 @@ namespace Ailu
         using TextureHandle = size_t;
 
         ACLASS()
-        class AILU_API Texture : public GpuResource
+        class AILU_API Texture : public GpuResource, public ICpuPayloadProvider
         {
             GENERATED_BODY()
             public:
@@ -701,6 +702,7 @@ namespace Ailu
             [[nodiscard]] u16 CalculateSubResIndex(ECubemapFace face, u16 mipmap, u16 depth_slice) const;
             bool IsRenderTex() const { return _is_render_tex; }
             virtual bool IsValidMipmap(u16 mipmap) const { return mipmap < _pixel_data.size(); };
+            CpuPayloadUsage GetCpuPayloadUsage() const override;
             u16 Width() const { return _width; }
             u16 Height() const { return _height; }
             i32 GetBindlessSRVIndex() const { return _bindless_srv_index; }
@@ -714,6 +716,8 @@ namespace Ailu
             HeapVector<bool, EMemoryTag::kResource> _is_data_filled;
             bool _is_render_tex = false;
             HeapVector<u8 *, EMemoryTag::kResource> _pixel_data;
+            // Actual retained allocations, independent of mutable mip/format authoring metadata.
+            HeapVector<u64, EMemoryTag::kResource> _pixel_allocation_sizes;
             u16 _width, _height;
             i32 _bindless_srv_index = -1, _bindless_uav_index = -1;
         };
@@ -747,6 +751,7 @@ namespace Ailu
             void SetPixelData(u8 *data, u16 mipmap, u64 offset = 0u);
             void SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data, HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources);
             const HeapVector<u8, EMemoryTag::kResource> &ImportedPixelData() const { return _imported_pixel_data; }
+            CpuPayloadUsage GetCpuPayloadUsage() const override;
             const HeapVector<TextureSubresourceData, EMemoryTag::kResource> &ImportedSubresources() const { return _imported_subresources; }
             void EncodeToPng(const Path &path);
             Vector4f TexelSize() const { return _texel_size; }
@@ -823,10 +828,10 @@ namespace Ailu
         class RenderTexture;
         struct RTHandle
         {
-            static bool Valid(const RTHandle &handle) { return handle._id != (u32) -1; }
-            u32 _id;
-            RTHandle() : _id((u32) -1) {}
-            RTHandle(u32 id) : _id(id) {}
+            static bool Valid(const RTHandle &handle) { return handle._id != kInvalidObjectId; }
+            ObjectId _id;
+            RTHandle() : _id(kInvalidObjectId) {}
+            RTHandle(ObjectId id) : _id(id) {}
         };
         using RTHash = Math::ALHash::Hash<64>;
 
@@ -988,7 +993,7 @@ namespace Ailu
             {
                 bool _is_available;
                 bool _is_temp;
-                u32 _id;
+                ObjectId _id;
                 u64 _last_access_frame_count;
                 Ref<RenderTexture> _rt;
                 RHI::TextureDesc _desc;
@@ -1000,8 +1005,8 @@ namespace Ailu
             RenderTexturePool() = default;
             ~RenderTexturePool();
             using RTPool = std::unordered_multimap<RTHash, RTInfo, RTHash::HashFunc>;
-            u32 Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt);
-            std::optional<u32> GetByIDHash(RTHash hash, const RHI::TextureDesc &desc);
+            ObjectId Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt);
+            std::optional<ObjectId> GetByIDHash(RTHash hash, const RHI::TextureDesc &desc);
             void ReleaseRT(RTHandle handle);
             /// @brief 释放所有未归还的RT，在当帧结束前调用
             void RelesaeUnusedRT();
@@ -1009,7 +1014,7 @@ namespace Ailu
             void TryCleanUp();
             //存储一个render texture的指针，只做访问使用，不维护其生命周期
             void Register(RenderTexture *rt);
-            void UnRegister(u32 rt_id);
+            void UnRegister(ObjectId rt_id);
             RenderTexture *Get(RTHandle handle)
             {
                 std::lock_guard lock(_mutex);
@@ -1033,8 +1038,8 @@ namespace Ailu
             bool IsComplete(RTInfo &info);
             // Hash selects a bucket; each candidate must match the complete physical description and completion fence.
             RTPool _pool;
-            Map<u32, RTInfo *> _lut_pool;
-            Map<u32, RenderTexture *> _persistent_rts;
+            Map<ObjectId, RTInfo *> _lut_pool;
+            Map<ObjectId, RenderTexture *> _persistent_rts;
             mutable std::recursive_mutex _mutex;
         };
         extern AILU_API RenderTexturePool *g_pRenderTexturePool;

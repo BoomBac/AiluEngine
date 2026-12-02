@@ -47,12 +47,13 @@ namespace Ailu
     };
 
     ACLASS()
-    class AILU_API AnimationClip : public Object
+    class AILU_API AnimationClip : public Object, public ICpuPayloadProvider
 	{
         GENERATED_BODY()
 	public:
         AnimationClip();
         ~AnimationClip() override = default;
+        CpuPayloadUsage GetCpuPayloadUsage() const override;
         void CopyFrom(const AnimationClip &source);
         //特定轨道索引的关节标识
         u16 GetIdAtIndex(u32 index) const;

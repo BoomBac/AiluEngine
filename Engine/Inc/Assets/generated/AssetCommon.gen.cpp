@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_AssetDependency_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -83,7 +83,7 @@ return Ailu::AssetDependency::StaticType();
 return Ailu::AssetDependency::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_AssetDependency(&Ailu::AssetDependency::StaticType, "Ailu::AssetDependency");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAssetDomain = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAssetDomain = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAssetDomain begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAssetDomain_Type()
 {
@@ -110,7 +110,7 @@ return s_enum_type_EAssetDomain.get();
 }
 //Enum EAssetDomain end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAssetDependencyType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAssetDependencyType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAssetDependencyType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAssetDependencyType_Type()
 {

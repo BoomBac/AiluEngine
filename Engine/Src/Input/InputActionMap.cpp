@@ -7,6 +7,18 @@
 
 namespace Ailu
 {
+    CpuPayloadUsage InputActionMap::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned action-map arrays, external names and lookup values; allocator/node/bucket overhead excluded");
+        usage.AddString(_name);
+        usage.AddVector(_actions);
+        usage.AddEntries(_action_name_to_index);
+        usage.AddEntries(_action_id_to_index);
+        for (const auto &[name, index] : _action_name_to_index) usage.AddString(name);
+        for (const auto &action : _actions) usage.AddUsage(action.GetCpuPayloadUsage());
+        return usage;
+    }
+
     InputActionMap::InputActionMap(const InputActionMap &other)
         : _name(other._name), _id(other._id), _actions(other._actions), _enabled(other._enabled)
     {

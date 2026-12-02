@@ -90,7 +90,7 @@ namespace Ailu
                 {
                     hasher.Add(property_id);
                     hasher.AddPointer(texture);
-                    const u64 texture_hash = texture != nullptr ? texture->HashCode() : 0u;
+                    const u64 texture_hash = texture != nullptr ? texture->ID() : 0u;
                     hasher.Add(texture_hash);
                     hasher.Add(texture != nullptr ? texture->SamplerRevision() : 0u);
                 }

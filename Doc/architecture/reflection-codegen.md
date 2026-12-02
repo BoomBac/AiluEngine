@@ -119,7 +119,11 @@ Reflection 不是单纯 Editor UI 功能。
 
 `Object` 是核心 reflected runtime base type之一。
 
-`ObjectRegister` 还维护 runtime object register/reference 信息。
+`ObjectRegister` 维护非拥有的 runtime instance 索引，不维护引用图。`ObjectId` 为不可变 u64；`_id`/旧 `_hash` 不参与反射或序列化。
+`_name` 保持原有业务字段语义。详见 [object-identity.md](object-identity.md)。
+
+Generated Type/Enum unique_ptr owners call `ObjectRegister::Get()` in their initializer before owner destructor registration.
+This ensures their late destruction unregisters from a still-live registry, independent of engine Allocator shutdown.
 
 不要将 reflection type identity、runtime Object ID、asset GUID、entity GUID 混为同一种 identity。
 

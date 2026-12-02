@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_ERenderLayer = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ERenderLayer = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ERenderLayer begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_RHI_Ailu_Ailu_Render_ERenderLayer_Type()
 {

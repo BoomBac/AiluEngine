@@ -21,6 +21,11 @@ namespace Ailu::RHI::DX12
     AILU_API TextureCreationResult CreateTextureResource(ID3D12Device *device, const TextureDesc &desc,
                                                          D3D12_RESOURCE_STATES initial_state,
                                                          const D3D12_CLEAR_VALUE *optimized_clear,
+                                                         D3DGpuMemoryAllocator &allocation_owner, GpuResourceIdentity identity, bool allow_placed,
+                                                         const DxgiVideoMemoryStats *budget, ID3D12Resource **resource);
+    AILU_API TextureCreationResult CreateTextureResource(ID3D12Device *device, const TextureDesc &desc,
+                                                         D3D12_RESOURCE_STATES initial_state,
+                                                         const D3D12_CLEAR_VALUE *optimized_clear,
                                                          D3DGpuMemoryAllocator &allocation_owner, bool allow_placed,
                                                          const DxgiVideoMemoryStats *budget, ID3D12Resource **resource);
 

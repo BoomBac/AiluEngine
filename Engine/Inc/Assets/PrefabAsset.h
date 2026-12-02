@@ -3,6 +3,7 @@
 #define __PREFAB_ASSET_H__
 
 #include "Assets/AssetDocument.h"
+#include "Framework/Common/CpuPayload.h"
 #include "generated/PrefabAsset.gen.h"
 
 namespace Ailu
@@ -27,11 +28,12 @@ namespace Ailu
     };
 
     ACLASS()
-    class AILU_API PrefabAssetDocument : public Object
+    class AILU_API PrefabAssetDocument : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const final;
         APROPERTY()
         AssetDocumentHeader _header;
         APROPERTY()

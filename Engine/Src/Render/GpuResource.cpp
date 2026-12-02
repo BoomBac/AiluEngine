@@ -247,6 +247,8 @@ namespace Ailu::Render
             if (res == nullptr)
                 return;
 
+            entry._object_id = res->ID();
+            entry._allocation_owner_id = res->AllocationOwnerId();
             entry._name = res->Name();
             entry._native_version = res->UploadRevision();
             entry._create_frame = res->CreateFrame();
@@ -605,6 +607,30 @@ namespace Ailu::Render
         _create_frame = g_pGfxContext != nullptr ? g_pGfxContext->GetFrameCount() : 0u;
         _last_used_frame.store(_create_frame, std::memory_order_relaxed);
     }
+
+    ObjectId GpuResource::AllocationOwnerId() const noexcept
+    {
+        std::lock_guard lock(_allocation_owner_mutex);
+        return _allocation_owner_override != kInvalidObjectId ? _allocation_owner_override : ID();
+    }
+
+    bool GpuResource::SetAllocationOwnerId(ObjectId owner_id) noexcept
+    {
+        if (owner_id == kInvalidObjectId)
+            return false;
+        std::lock_guard lock(_allocation_owner_mutex);
+        if (_allocation_owner_frozen)
+            return false;
+        _allocation_owner_override = owner_id;
+        return true;
+    }
+
+    void GpuResource::FreezeAllocationOwner() const noexcept
+    {
+        std::lock_guard lock(_allocation_owner_mutex);
+        _allocation_owner_frozen = true;
+    }
+
     GpuResource::~GpuResource()
     {
         s_total_mem_size -= _mem_size;
@@ -640,6 +666,7 @@ namespace Ailu::Render
     }
     void GpuResource::Upload(GraphicsContext* ctx,RHICommandBuffer* rhi_cmd,UploadParams* params)
     {
+        FreezeAllocationOwner();
         UploadImpl(ctx,rhi_cmd,params);
         _upload_revision.fetch_add(1u, std::memory_order_release);
     }

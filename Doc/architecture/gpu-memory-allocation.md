@@ -45,6 +45,18 @@ Every managed native receives an immutable private tag with process-monotonic al
 Managed records never AddRef the native. The destruction callback owns only a preallocated event and shared inbox; it does not allocate, invoke GPU APIs,
 release a heap, access Context/native pointers or wait. Raw COM, old versions, counters and descriptor/command ownership can outlive logical wrappers.
 
+Managed requests, immutable native tags, allocation records and detailed snapshots also carry opaque `resource_object_id` and `owner_object_id`.
+The allocator never resolves these IDs or retains Object pointers. `GpuResource` defaults allocation ownership to its own ObjectId; exclusively held
+Mesh vertex/index wrappers override it with the Mesh ID before creation. Set/query/freeze share one cold-path mutex because uploads can execute on a worker.
+Upload and native-creation helpers freeze ownership; later streams, counters and native versions retain that identity. Shared resources keep their own identity.
+Repeated committed tagging is idempotent only with the same immutable identity and native requirements; it cannot reassign an existing native allocation.
+
+Logical inventory exposes wrapper ObjectId and AllocationOwnerId; its primary NativeResource remains just a primary-resource inspection view.
+`MemoryDebugService::AggregateGpuAllocations` uses the complete detailed ledger, including every stream/version and retiring allocation, deduplicating
+AllocationId. Conflicting duplicate identities are excluded and reported Partial. Owner 0 remains an explicit unowned subtotal. Live/retiring and
+placed/committed subtotals use allocation requirements, never Heap Capacity. External/staging/swapchain and shared ConstantBuffer/Upload Page backing
+are outside per-object managed attribution; neither logical bytes nor residency estimates fill those gaps.
+
 Submission gathers only touched exact natives when an atomic pending-activation count is nonzero. Each inactive placed resource receives a null-to-native alias
 barrier in its first actual list's prelude, before state transitions. Activation/state bits commit only after successful Signal. Draw/Dispatch does not query the allocator.
 Pre-execute failure/cancellation permits retry; post-execute failed Signal and UINT64_MAX freeze reuse. No per-resource WaitIdle is added.
@@ -60,10 +72,20 @@ explicit full Trim releases all empty blocks. AvailableForReservation is reporte
 
 ## Diagnostics and accounting
 
-`memory.stats` exposes aggregate `gpu_memory`, DXGI and the existing physical heap pool rows. The existing Allocator Debug overview consumes these rows.
+`memory.stats` exposes aggregate `gpu_memory`, DXGI and the existing physical heap pool rows. The native Memory Insights workspace consumes these rows.
 `memory.snapshot` and inventory export request detailed heap/free-range/allocation tables; ordinary per-frame rendering does not build them.
 Logical inventory may miss counters, vertex streams and retained native versions. The allocator ledger records every managed native independently; unknown owner
 association stays unknown. Direct/unmanaged legacy resources remain in inventory domains and are not guessed into the ledger.
+
+Object attribution is a detailed inventory operation, not part of fast `CaptureEngineStats`. It joins the independently sampled logical inventory and
+managed physical ledger by ObjectId, grouping logical resources by AllocationOwnerId and physical records by owner after AllocationId deduplication.
+Each domain carries its own optional values and Available/Partial/Unavailable coverage with notes and omitted-record counts; a missing row is not zero.
+Owner 0 is summarized separately as unowned. Physical object bytes are live plus retiring native allocation requirements, with retiring a subset;
+heap capacity is not added. Detailed joined rows are bounded to 8192, and source truncation means the observed object count is not the full population.
+The join does not retain ObjectRegister pointers. Saved telemetry snapshots keep bounded resource/object summaries and discard raw allocation/heap vectors
+after aggregation; direct detailed inventory/export remains the route for native ranges. Process-local session IDs allow same-process comparison only.
+Managed ledger coverage still excludes direct/native staging, swapchain, vendor resources and shared pool backing; object physical attribution does not
+infer ownership for those exclusions.
 
 One inbox/state lock pair captures all physical byte/range fields consistently:
 

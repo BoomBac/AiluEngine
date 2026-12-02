@@ -209,7 +209,7 @@ namespace Ailu::Render
                                 data._gi_data_index = gi_data_it->second;
                             if (material != nullptr)
                             {
-                                const auto material_it = _material_data_lut.find(material->HashCode());
+                                const auto material_it = _material_data_lut.find(material->ID());
                                 data._material_id = material_it != _material_data_lut.end() ? material_it->second : 0u;
                             }
                             data._submesh_id = submesh_index;
@@ -278,10 +278,10 @@ namespace Ailu::Render
             primitive._geometry_id = DrawSubmissionRegistry::Get().InternGeometry(geometry_key);
         }
         AL_ASSERT(_primitive_data.size() <= RenderConstants::kMaxScenePrimitiveCount);
-        auto *primitive_buffer = frame_resource.GetScenePrimitiveBuffer(s.HashCode());
-        auto *primitive_gi_buffer = frame_resource.GetScenePrimitiveGIDataBuffer(s.HashCode());
-        auto *static_probe_group_buffer = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.HashCode());
-        auto *static_probe_data_buffer = frame_resource.GetStaticDiffuseProbeDataBuffer(s.HashCode());
+        auto *primitive_buffer = frame_resource.GetScenePrimitiveBuffer(s.ID());
+        auto *primitive_gi_buffer = frame_resource.GetScenePrimitiveGIDataBuffer(s.ID());
+        auto *static_probe_group_buffer = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.ID());
+        auto *static_probe_data_buffer = frame_resource.GetStaticDiffuseProbeDataBuffer(s.ID());
         primitive_buffer->SetData(_primitive_data);
         if (!_primitive_gi_data.empty())
             primitive_gi_buffer->SetData(_primitive_gi_data);
@@ -290,7 +290,7 @@ namespace Ailu::Render
         if (!_static_diffuse_probe_data.empty())
             static_probe_data_buffer->SetData(_static_diffuse_probe_data);
         _scene_render_data._scene_primitive_buffer = primitive_buffer;
-        _scene_render_data._material_buffer = frame_resource.GetMaterialBuffer(s.HashCode());
+        _scene_render_data._material_buffer = frame_resource.GetMaterialBuffer(s.ID());
         _scene_render_data._primitive_data = &_primitive_data;
         _scene_render_data._scene_primitives = &_scene_primitives;
         Shader::SetGlobalBuffer("g_primitive_data", primitive_buffer);
@@ -310,11 +310,11 @@ namespace Ailu::Render
         const auto &s = *_scene_render_data._scene;
         Shader::SetGlobalBuffer("g_primitive_data", _scene_render_data._scene_primitive_buffer);
         ComputeShader::SetGlobalBuffer("g_primitive_data", _scene_render_data._scene_primitive_buffer);
-        auto *primitive_gi = frame_resource.GetScenePrimitiveGIDataBuffer(s.HashCode());
+        auto *primitive_gi = frame_resource.GetScenePrimitiveGIDataBuffer(s.ID());
         Shader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi);
         ComputeShader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi);
-        auto *probe_groups = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.HashCode());
-        auto *probe_data = frame_resource.GetStaticDiffuseProbeDataBuffer(s.HashCode());
+        auto *probe_groups = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.ID());
+        auto *probe_data = frame_resource.GetStaticDiffuseProbeDataBuffer(s.ID());
         Shader::SetGlobalBuffer("g_static_diffuse_probe_groups", probe_groups);
         Shader::SetGlobalBuffer("g_static_diffuse_probe_data", probe_data);
         ComputeShader::SetGlobalBuffer("g_static_diffuse_probe_groups", probe_groups);
@@ -355,7 +355,7 @@ namespace Ailu::Render
         }
         for (auto &view : views)
         {
-            if (_scene_render_data._scene == nullptr || view._scene_id != _scene_render_data._scene->HashCode())
+            if (_scene_render_data._scene == nullptr || view._scene_id != _scene_render_data._scene->ID())
                 continue;
             for (auto &[queue, objects] : view._cull_result)
             {
@@ -378,13 +378,13 @@ namespace Ailu::Render
         ComputeShader::SetGlobalBuffer("g_scene", scene_data_buffer);
         ComputeShader::SetGlobalBuffer("g_tlas_buffer", s.GetTLASBuffer());
         ComputeShader::SetGlobalBuffer("g_blas_buffer", s.GetBLASBuffer());
-        ComputeShader::SetGlobalBuffer("g_material_buffer", frame_resource.GetMaterialBuffer(s.HashCode()));
+        ComputeShader::SetGlobalBuffer("g_material_buffer", frame_resource.GetMaterialBuffer(s.ID()));
         ComputeShader::SetGlobalInt("_scene_bindless_idx", scene_data_buffer ? scene_data_buffer->GetBindlessSRVIndex() : RenderConstants::kInvalidBindlessHandle);
         ComputeShader::SetGlobalInt("_tlas_count", s.GetTLASNodeCount());
         ComputeShader::SetGlobalInt("_blas_count", s.GetBLASNodeCount());
         ComputeShader::SetGlobalInt("_inst_count", static_cast<u32>(_primitive_data.size()));
         ComputeShader::SetGlobalInt("_tri_count", s.TriangleCount());
-        _scene_render_data._base_scene_cbuf = frame_resource.GetSceneCB(s.HashCode());
+        _scene_render_data._base_scene_cbuf = frame_resource.GetSceneCB(s.ID());
         auto scene_data = ConstantBuffer::As<CBufferPerSceneData>(_scene_render_data._base_scene_cbuf);
         std::memset(static_cast<void *>(scene_data), 0, sizeof(*scene_data));
         scene_data->g_IndirectLightingIntensity = s._light_data._indirect_lighting_intensity;
@@ -406,7 +406,7 @@ namespace Ailu::Render
         _raster_area_lights.clear();
         uint16_t updated_light_num = 0u;
         u32 direction_light_index = 0u, point_light_index = 0u, spot_light_index = 0u, area_light_index = 0u;
-        auto per_scene_cbuf_data = ConstantBuffer::As<CBufferPerSceneData>(frame_resource.GetSceneCB(s.HashCode()));
+        auto per_scene_cbuf_data = ConstantBuffer::As<CBufferPerSceneData>(frame_resource.GetSceneCB(s.ID()));
         const u32 directional_light_capacity = static_cast<u32>(std::size(per_scene_cbuf_data->_DirectionalLights));
         const u32 point_light_capacity = static_cast<u32>(std::size(per_scene_cbuf_data->_PointLights));
         const u32 spot_light_capacity = static_cast<u32>(std::size(per_scene_cbuf_data->_SpotLights));
@@ -644,7 +644,7 @@ namespace Ailu::Render
                 {
                     if (material == nullptr)
                         continue;
-                    const u64 material_key = material->HashCode();
+                    const ObjectId material_key = material->ID();
                     auto [prepared, first_use] = prepared_materials.try_emplace(material_key, material.get());
                     if (!first_use && prepared->second == material.get())
                         continue;
@@ -661,7 +661,7 @@ namespace Ailu::Render
         };
         collect_materials(s.GetRegister().View<ECS::StaticMeshComponent>());
         collect_materials(s.GetRegister().View<ECS::CSkeletonMesh>());
-        frame_resource.GetMaterialBuffer(s.HashCode())->SetData(
+        frame_resource.GetMaterialBuffer(s.ID())->SetData(
             (u8*)_material_data_cache.data(),
             (u32)(_material_data_cache.size() * sizeof(MaterialData)));
     }

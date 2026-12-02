@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_AnimationClip_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -44,7 +44,7 @@ return Ailu::AnimationClip::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationClip(&Ailu::AnimationClip::StaticType, "Ailu::AnimationClip");
 const Ailu::Type* Ailu::Z_Construct_RootMotionSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -161,7 +161,7 @@ return Ailu::RootMotionSettings::StaticType();
 return Ailu::RootMotionSettings::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_RootMotionSettings(&Ailu::RootMotionSettings::StaticType, "Ailu::RootMotionSettings");
-static std::unique_ptr<Ailu::Enum> s_enum_type_ERootMotionTranslationMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ERootMotionTranslationMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ERootMotionTranslationMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ERootMotionTranslationMode_Type()
 {
@@ -187,7 +187,7 @@ return s_enum_type_ERootMotionTranslationMode.get();
 }
 //Enum ERootMotionTranslationMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ERootMotionRotationMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ERootMotionRotationMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ERootMotionRotationMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ERootMotionRotationMode_Type()
 {

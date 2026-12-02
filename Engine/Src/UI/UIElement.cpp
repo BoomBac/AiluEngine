@@ -59,7 +59,7 @@ namespace Ailu
 
         UIElement::UIElement() : SerializeObject()
         {
-            _name = std::format("ui_element_{}", _id);
+            _name = std::format("ui_element_{}", ID());
             RegenerateGuid();
             _depth = 0.0f;
             _on_child_add += [this](UIElement* e) {
@@ -1285,6 +1285,11 @@ namespace Ailu
         {
             EnsureStyleResolved();
         return EnsureSlotObject()->_size;
+        }
+        Vector2f UIElement::MeasureDesiredSize(f32 available_width)
+        {
+            (void) available_width;
+            return MeasureDesiredSize();
         }
         Ref<UISlot> &UIElement::EnsureSlotObject() const
         {

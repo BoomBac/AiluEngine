@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_Widget_Type()
 {
 Ailu::SerializeObject::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -170,7 +170,7 @@ return Ailu::UI::Widget::GetPrivateStaticClass();
 ClassTypeRegister s_register_Widget(&Ailu::UI::Widget::StaticType, "Ailu::UI::Widget");
 const Ailu::Type* Ailu::UI::Z_Construct_SlotItemData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

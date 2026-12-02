@@ -9,6 +9,19 @@
 
 namespace Ailu::Render
 {
+    CpuPayloadUsage Font::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Glyph/kerning values, page slots and external strings; excludes shared raster-face/cache and Texture payloads");
+        usage.AddString(_name);
+        usage.AddString(_file_path);
+        usage.AddEntries(_char_list);
+        usage.AddEntries(_kerning_list);
+        for (const auto &[first, pairs] : _kerning_list) usage.AddEntries(pairs);
+        usage.AddVector(_pages);
+        for (const auto &page : _pages) usage.AddString(page._file);
+        return usage;
+    }
+
     namespace
     {
         f32 GetSpaceAdvance(const Font *font, const Vector2f &font_scale, f32 font_size, const Vector2f &scale, f32 multiplier = 1.0f)

@@ -1,5 +1,6 @@
 #pragma once
 #include "Framework/Core/Containers/AllocatorContainers.h"
+#include "Framework/Common/CpuPayload.h"
 #ifndef __MESH_H__
 #define __MESH_H__
 #include "Animation/SkeletonAsset.h"
@@ -30,7 +31,7 @@ namespace Ailu
         struct TriangleData;
 
         ACLASS()
-        class AILU_API Mesh : public Object
+        class AILU_API Mesh : public Object, public ICpuPayloadProvider
         {
             GENERATED_BODY()
             friend class FbxParser;
@@ -63,8 +64,11 @@ namespace Ailu
 
             struct Submesh
             {
-                HeapVector<u32, EMemoryTag::kResource> _indices;
+                OwnedHeapVector<u32, EMemoryTag::kResource> _indices;
                 AABB _bounds{};
+
+                Submesh() = default;
+                explicit Submesh(ObjectId owner_id) : _indices(OwnedHeapAllocator<u32, EMemoryTag::kResource>(owner_id)) {}
             };
 
         public:
@@ -89,6 +93,7 @@ namespace Ailu
             Mesh();
             explicit Mesh(String name);
             ~Mesh();
+            CpuPayloadUsage GetCpuPayloadUsage() const override;
             static Ref<Mesh> CreateFromData(String name, HeapVector<Vector3f, EMemoryTag::kResource> &&vertices,
                                             HeapVector<Vector3f, EMemoryTag::kResource> &&normals,
                                             HeapVector<Vector4f, EMemoryTag::kResource> &&tangents,
@@ -102,12 +107,12 @@ namespace Ailu
 
             Mesh(const Mesh &) = delete;
             Mesh &operator=(const Mesh &) = delete;
-            Mesh(Mesh &&) noexcept;
-            Mesh &operator=(Mesh &&) noexcept;
+            Mesh(Mesh &&) = delete;
+            Mesh &operator=(Mesh &&) = delete;
 
         public:
             void SetVertices(std::span<const Vector3f> vertices);
-            void SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>&& vertices);
+            void SetVertices(HeapVector<Vector3f, EMemoryTag::kResource> &&vertices);
             void SetNormals(std::span<const Vector3f> normals);
             void SetNormals(HeapVector<Vector3f, EMemoryTag::kResource> &&normals);
             void SetTangents(std::span<const Vector4f> tangents);
@@ -137,7 +142,7 @@ namespace Ailu
             [[nodiscard]] i32 GetIndicesCount(u16 submesh_index = 0) const noexcept;
 
             [[nodiscard]] u16 SubmeshCount() const noexcept { return static_cast<u16>(_submeshes.size()); }
-            [[nodiscard]] const HeapVector<AABB, EMemoryTag::kResource> &BoundBox() const noexcept { return _bounds; }
+            [[nodiscard]] const OwnedHeapVector<AABB, EMemoryTag::kResource> &BoundBox() const noexcept { return _bounds; }
             [[nodiscard]] const AABB &GetBoundBox(u16 index = 0) const noexcept { return _bounds.at(index); }
 
             [[nodiscard]] const Ref<VertexBuffer> &GetVertexBuffer() const noexcept { return _vertex_buffer; }
@@ -182,25 +187,25 @@ namespace Ailu
             //-----------------------------------------
             // CPU Data
             //-----------------------------------------
-            HeapVector<Vector3f, EMemoryTag::kResource> _vertices;
-            HeapVector<Vector3f, EMemoryTag::kResource> _normals;
-            HeapVector<Vector4f, EMemoryTag::kResource> _tangents;
-            HeapVector<Color, EMemoryTag::kResource> _colors;
-            Array<HeapVector<Vector2f, EMemoryTag::kResource>, kMaxUVChannels> _uvs;// up to 4 UV sets
+            OwnedHeapVector<Vector3f, EMemoryTag::kResource> _vertices;
+            OwnedHeapVector<Vector3f, EMemoryTag::kResource> _normals;
+            OwnedHeapVector<Vector4f, EMemoryTag::kResource> _tangents;
+            OwnedHeapVector<Color, EMemoryTag::kResource> _colors;
+            Array<OwnedHeapVector<Vector2f, EMemoryTag::kResource>, kMaxUVChannels> _uvs;// up to 4 UV sets
 
-            HeapVector<Submesh, EMemoryTag::kResource> _submeshes;
-            HeapVector<AABB, EMemoryTag::kResource> _bounds;// 0 = full mesh, [1..] = per-submesh
-            HeapVector<AABB, EMemoryTag::kResource> _triangle_bounds;// per-triangle bounds
-            HeapVector<TriangleData, EMemoryTag::kResource> _triangle_data;
-            HeapVector<BVHNode, EMemoryTag::kResource> _bvh_nodes;
-            HeapVector<Vector2UInt, EMemoryTag::kResource> _submesh_bvh_node_ranges;
+            OwnedHeapVector<Submesh, EMemoryTag::kResource> _submeshes;
+            OwnedHeapVector<AABB, EMemoryTag::kResource> _bounds;// 0 = full mesh, [1..] = per-submesh
+            OwnedHeapVector<AABB, EMemoryTag::kResource> _triangle_bounds;// per-triangle bounds
+            OwnedHeapVector<TriangleData, EMemoryTag::kResource> _triangle_data;
+            OwnedHeapVector<BVHNode, EMemoryTag::kResource> _bvh_nodes;
+            OwnedHeapVector<Vector2UInt, EMemoryTag::kResource> _submesh_bvh_node_ranges;
             Vector<ImportedMaterialInfo> _imported_taterials;
 
             //-----------------------------------------
             // GPU Data
             //-----------------------------------------
             Ref<VertexBuffer> _vertex_buffer;
-            HeapVector<Ref<IndexBuffer>, EMemoryTag::kResource> _index_buffers;
+            OwnedHeapVector<Ref<IndexBuffer>, EMemoryTag::kResource> _index_buffers;
             i32 _normal_stream = -1;
             i32 _tangent_stream = -1;
 
@@ -223,6 +228,7 @@ namespace Ailu
             SkeletonMesh();
             explicit SkeletonMesh(const String &name);
             ~SkeletonMesh();
+            CpuPayloadUsage GetCpuPayloadUsage() const override;
             void Apply() final;
             void Clear() final;
             void SetBoneWeights(std::span<const Vector4f> bone_weights);
@@ -253,9 +259,9 @@ namespace Ailu
 
         private:
             AssetRef<SkeletonAsset> _skeleton_asset;
-            HeapVector<Vector4f, EMemoryTag::kResource> _bone_weights;
-            HeapVector<Vector4D<u32>, EMemoryTag::kResource> _bone_indices;
-            HeapVector<Vector3f, EMemoryTag::kResource> _previous_vertices;
+            OwnedHeapVector<Vector4f, EMemoryTag::kResource> _bone_weights;
+            OwnedHeapVector<Vector4D<u32>, EMemoryTag::kResource> _bone_indices;
+            OwnedHeapVector<Vector3f, EMemoryTag::kResource> _previous_vertices;
             Matrix4x4f _mesh_bind_global = Matrix4x4f::Identity();
             Matrix4x4f _mesh_current_global_inv = Matrix4x4f::Identity();
         };

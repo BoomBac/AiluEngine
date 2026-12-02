@@ -10,6 +10,7 @@
 #include "Framework/Common/Input.h"
 
 #include "Platform/Clipboard.h"
+#include <cmath>
 
 namespace Ailu
 {
@@ -420,11 +421,28 @@ namespace Ailu
             if (_text == text)
                 return;
             _text = text;
+            _is_selecting = false;
+            _select_start = _select_end = 0u;
             MarkTextLayoutDirty();
             UpdateTextLayout();
             InvalidatePaint();
             if (trigger_event)
                 _on_text_change_delegate.Invoke(_text);
+        }
+        void Text::SetAutoWrap(bool enabled)
+        {
+            if (_auto_wrap == enabled) return;
+            _auto_wrap = enabled;
+            MarkTextLayoutDirty();
+            InvalidateLayout();
+        }
+        void Text::SetWrapWidth(f32 width)
+        {
+            width = std::isfinite(width) && width > 0.0f ? width : 0.0f;
+            if (NearbyEqual(_wrap_width, width)) return;
+            _wrap_width = width;
+            MarkTextLayoutDirty();
+            InvalidateLayout();
         }
         void Text::SetSelectable(bool selectable)
         {
@@ -459,10 +477,10 @@ namespace Ailu
             switch (_horizontal_align)
             {
                 case EAlignment::kCenter:
-                    aligned_pos.x = _content_rect.x + (_content_rect.z - _text_size.x) * 0.5f;
+                    aligned_pos.x = _content_rect.x + (_content_rect.z - _text_layout_cache._size.x) * 0.5f;
                     break;
                 case EAlignment::kRight:
-                    aligned_pos.x = _content_rect.x + _content_rect.z - _text_size.x;
+                    aligned_pos.x = _content_rect.x + _content_rect.z - _text_layout_cache._size.x;
                     break;
                 case EAlignment::kLeft:
                 case EAlignment::kFill:
@@ -485,28 +503,42 @@ namespace Ailu
             }
             return aligned_pos;
         }
+        u32 Text::LayoutToSourceOffset(u32 offset) const
+        {
+            return _layout_source_offsets.empty() ? std::min(offset, static_cast<u32>(_text.size())) :
+                _layout_source_offsets[std::min<size_t>(offset, _layout_source_offsets.size() - 1u)];
+        }
+        u32 Text::SourceToLayoutOffset(u32 offset, u32 line_start, u32 line_end) const
+        {
+            if (_layout_source_offsets.empty()) return std::clamp(offset, line_start, line_end);
+            const auto first = _layout_source_offsets.begin() + line_start;
+            const auto last = _layout_source_offsets.begin() + line_end + 1u;
+            const auto found = std::lower_bound(first, last, offset);
+            return found == last ? line_end : static_cast<u32>(std::distance(_layout_source_offsets.begin(), found));
+        }
         u32 Text::IndexFromMouse(Vector2f mouse_position) const
         {
             if (_text.empty())
                 return 0u;
             mouse_position = TransformCoord(_inv_matrix, Vector3f{mouse_position, 0.0f}).xy;
             const Vector2f aligned_pos = GetAlignedTextPosition();
-            const i32 line_count = static_cast<i32>(std::count(_text.begin(), _text.end(), '\n')) + 1;
+            const auto &layout_text = GetLayoutText();
+            const i32 line_count = static_cast<i32>(std::count(layout_text.begin(), layout_text.end(), '\n')) + 1;
             const f32 line_height = std::max(_text_layout_cache._size.y / static_cast<f32>(line_count), 1.0f);
             const f32 text_top = aligned_pos.y + _text_visual_bounds.y;
             const i32 line = std::clamp(static_cast<i32>(std::floor((mouse_position.y - text_top) / line_height)), 0, line_count - 1);
             u32 line_start = 0u;
             for (i32 index = 0; index < line; ++index)
             {
-                const size_t newline = _text.find('\n', line_start);
-                line_start = newline == String::npos ? static_cast<u32>(_text.size()) : static_cast<u32>(newline + 1u);
+                const size_t newline = layout_text.find('\n', line_start);
+                line_start = newline == String::npos ? static_cast<u32>(layout_text.size()) : static_cast<u32>(newline + 1u);
             }
-            const size_t line_end_pos = _text.find('\n', line_start);
-            const u32 line_end = line_end_pos == String::npos ? static_cast<u32>(_text.size()) : static_cast<u32>(line_end_pos);
-            const String line_text = _text.substr(line_start, line_end - line_start);
+            const size_t line_end_pos = layout_text.find('\n', line_start);
+            const u32 line_end = line_end_pos == String::npos ? static_cast<u32>(layout_text.size()) : static_cast<u32>(line_end_pos);
+            const String line_text = layout_text.substr(line_start, line_end - line_start);
             const f32 local_x = mouse_position.x - aligned_pos.x;
             if (local_x <= 0.0f)
-                return line_start;
+                return LayoutToSourceOffset(line_start);
             const auto caret_x = [&](u32 byte_index) {
                 return _text_layout_cache._raster_size ?
                     _text_layout_cache._caret_positions[line_start + byte_index].x :
@@ -516,18 +548,20 @@ namespace Ailu
             };
             const f32 line_width = caret_x(static_cast<u32>(line_text.size()));
             if (local_x >= line_width)
-                return line_end;
-            u32 low = 0u;
-            u32 high = static_cast<u32>(line_text.size());
-            while (low < high)
+                return LayoutToSourceOffset(line_end);
+            Vector<u32> boundaries{0u};
+            for (u32 offset = 1u; offset < line_text.size(); ++offset)
+                if ((static_cast<u8>(line_text[offset]) & 0xc0u) != 0x80u) boundaries.push_back(offset);
+            if (boundaries.back() != line_text.size()) boundaries.push_back(static_cast<u32>(line_text.size()));
+            const auto right = std::lower_bound(boundaries.begin(), boundaries.end(), local_x,
+                [&](u32 offset, f32 x) { return caret_x(offset) < x; });
+            u32 index = right == boundaries.end() ? boundaries.back() : *right;
+            if (right != boundaries.begin() && right != boundaries.end())
             {
-                const u32 middle = low + (high - low) / 2u;
-                if (caret_x(middle) < local_x)
-                    low = middle + 1u;
-                else
-                    high = middle;
+                const u32 left = *(right - 1);
+                if (local_x - caret_x(left) <= caret_x(index) - local_x) index = left;
             }
-            return line_start + low;
+            return LayoutToSourceOffset(line_start + index);
         }
         void Text::DrawTextSelection(UIRenderer &r, Vector2f aligned_position)
         {
@@ -535,21 +569,24 @@ namespace Ailu
                 return;
             const u32 begin = std::min(_select_start, _select_end);
             const u32 end = std::max(_select_start, _select_end);
-            const i32 line_count = static_cast<i32>(std::count(_text.begin(), _text.end(), '\n')) + 1;
+            const auto &layout_text = GetLayoutText();
+            const i32 line_count = static_cast<i32>(std::count(layout_text.begin(), layout_text.end(), '\n')) + 1;
             const f32 line_height = std::max(_text_layout_cache._size.y / static_cast<f32>(line_count), 1.0f);
             const Vector2f text_top = {aligned_position.x, aligned_position.y + _text_visual_bounds.y};
             UIBrush selection;
             selection._tint = Color(0.18f, 0.52f, 0.86f, 0.45f);
             u32 line_start = 0u;
-            while (line_start <= _text.size())
+            while (line_start <= layout_text.size())
             {
-                const size_t line_end_pos = _text.find('\n', line_start);
-                const u32 line_end = line_end_pos == String::npos ? static_cast<u32>(_text.size()) : static_cast<u32>(line_end_pos);
-                const u32 selected_start = std::max(begin, line_start);
-                const u32 selected_end = std::min(end, line_end);
-                if (selected_end > selected_start)
+                const size_t line_end_pos = layout_text.find('\n', line_start);
+                const u32 line_end = line_end_pos == String::npos ? static_cast<u32>(layout_text.size()) : static_cast<u32>(line_end_pos);
+                const u32 source_start = std::max(begin, LayoutToSourceOffset(line_start));
+                const u32 source_end = std::min(end, LayoutToSourceOffset(line_end));
+                if (source_end > source_start)
                 {
-                    const String line_text = _text.substr(line_start, line_end - line_start);
+                    const u32 selected_start = SourceToLayoutOffset(source_start, line_start, line_end);
+                    const u32 selected_end = SourceToLayoutOffset(source_end, line_start, line_end);
+                    const String line_text = layout_text.substr(line_start, line_end - line_start);
                     const auto caret_x = [&](u32 byte_index) {
                         return _text_layout_cache._raster_size ? _text_layout_cache._caret_positions[byte_index].x :
                             TextRenderer::CalculateTextSize(line_text.substr(0u, byte_index - line_start), _font_size,
@@ -558,7 +595,7 @@ namespace Ailu
                     };
                     const f32 start_x = aligned_position.x + caret_x(selected_start);
                     const f32 end_x = aligned_position.x + caret_x(selected_end);
-                    const f32 line_index = static_cast<f32>(std::count(_text.begin(), _text.begin() + line_start, '\n'));
+                    const f32 line_index = static_cast<f32>(std::count(layout_text.begin(), layout_text.begin() + line_start, '\n'));
                     r.DrawQuad({start_x, text_top.y + line_index * line_height, end_x - start_x, line_height}, _matrix, selection);
                 }
                 if (line_end_pos == String::npos)
@@ -580,12 +617,35 @@ namespace Ailu
                 return;
             const u64 font_revision = TextRenderer::FontRevision();
             const f32 pixel_ratio = GetOwningWidget() != nullptr ? GetOwningWidget()->ContentScale() : 1.0f;
+            f32 wrap_width = -1.0f;
+            if (_auto_wrap)
+            {
+                wrap_width = _wrap_width > 0.0f ? _wrap_width : -1.0f;
+                if (_available_wrap_width >= 0.0f)
+                    wrap_width = wrap_width > 0.0f ? std::min(wrap_width, _available_wrap_width) : _available_wrap_width;
+            }
             if (!_is_text_layout_dirty && _text_layout_font == font && _text_layout_font_revision == font_revision &&
-                NearbyEqual(_text_layout_font_size, _font_size) && NearbyEqual(_text_layout_pixel_ratio, pixel_ratio))
+                NearbyEqual(_text_layout_font_size, _font_size) && NearbyEqual(_text_layout_pixel_ratio, pixel_ratio) &&
+                NearbyEqual(_text_layout_wrap_width, wrap_width))
                 return;
             const bool ratio_changed = !NearbyEqual(_text_layout_pixel_ratio, pixel_ratio);
-            _text_layout_cache = TextRenderer::BuildLayout(_text, Vector2f::kZero, _font_size, font,
+            if (wrap_width > 0.0f)
+            {
+                auto wrapped = TextRenderer::WrapTextToWidthResult(_text, wrap_width, [&](const String &value)
+                {
+                    return TextRenderer::CalculateTextSize(value, _font_size, font, Vector2f::kOne, pixel_ratio).x;
+                });
+                _layout_text = std::move(wrapped._text);
+                _layout_source_offsets = std::move(wrapped._source_offsets);
+            }
+            else
+            {
+                _layout_text.clear();
+                _layout_source_offsets.clear();
+            }
+            _text_layout_cache = TextRenderer::BuildLayout(GetLayoutText(), Vector2f::kZero, _font_size, font,
                                                            Vector2f::kOne, pixel_ratio);
+            _text_layout_wrap_width = wrap_width;
             _text_layout_font = font;
             _text_layout_font_revision = font_revision;
             _text_layout_font_size = _font_size;
@@ -614,6 +674,12 @@ namespace Ailu
                 _dirty_reasons |= EUIInvalidationReason::kTextLayout | EUIInvalidationReason::kPaint;
                 _debug_dirty_reasons |= EUIInvalidationReason::kTextLayout | EUIInvalidationReason::kPaint;
             }
+        }
+        void Text::PostArrange()
+        {
+            if (!_auto_wrap || NearbyEqual(_available_wrap_width, _content_rect.z)) return;
+            _available_wrap_width = _content_rect.z;
+            UpdateTextLayout(false);
         }
         void Text::ResolveStyle(const UIStyleContext &context)
         {
@@ -646,53 +712,8 @@ namespace Ailu
         }
         void Text::RenderImpl(UIRenderer &r)
         {
-            // slot 分配的矩形区域
-            Vector2f slot_pos = _content_rect.xy;
-            Vector2f slot_size = _content_rect.zw;// 假设 xy = pos, zw = size
-            // 初始对齐位置 = slot 左上角
-            Vector2f aligned_pos = slot_pos;
-            // 水平对齐
-            switch (_horizontal_align)
-            {
-                case EAlignment::kLeft:
-                    aligned_pos.x = slot_pos.x;
-                    break;
-                case EAlignment::kCenter:
-                    aligned_pos.x = slot_pos.x + (slot_size.x - _text_size.x) * 0.5f;
-                    break;
-                case EAlignment::kRight:
-                    aligned_pos.x = slot_pos.x + slot_size.x - _text_size.x;
-                    break;
-                case EAlignment::kFill:
-                    // 暂时当成居中（不缩放字体）
-                    aligned_pos.x = slot_pos.x + (slot_size.x - _text_size.x) * 0.5f;
-                    break;
-                default:
-                    break;
-            }
-
-            // 垂直对齐
-            switch (_vertical_align)
-            {
-                case EAlignment::kTop:
-                    aligned_pos.y = slot_pos.y - _text_visual_bounds.y;
-                    break;
-                case EAlignment::kCenter:
-                    aligned_pos.y = slot_pos.y + (slot_size.y - _text_visual_bounds.w) * 0.5f - _text_visual_bounds.y;
-                    break;
-                case EAlignment::kBottom:
-                    aligned_pos.y = slot_pos.y + slot_size.y - _text_visual_bounds.w - _text_visual_bounds.y;
-                    break;
-                case EAlignment::kFill:
-                    // 暂时当成居中
-                    aligned_pos.y = slot_pos.y + (slot_size.y - _text_visual_bounds.w) * 0.5f - _text_visual_bounds.y;
-                    break;
-                default:
-                    break;
-            }
-
-            // 绘制文字
             UpdateTextLayout(false);
+            const Vector2f aligned_pos = GetAlignedTextPosition();
             DrawTextSelection(r, aligned_pos);
             r.DrawTextLayout(_text_layout_cache, aligned_pos, _matrix, _font_size, _color, Vector2f::kOne,
                              TextRenderer::GetFont(_font_role));
@@ -701,6 +722,9 @@ namespace Ailu
         void Text::PostDeserialize()
         {
             UIElement::PostDeserialize();
+            _is_selecting = false;
+            _select_start = _select_end = 0u;
+            _wrap_width = std::isfinite(_wrap_width) && _wrap_width > 0.0f ? _wrap_width : 0.0f;
             if (!_style_override.HasOverride(EUIControlVisualOverride::kFontSize))
                 _style_override.SetFontSize(_font_size);
             // Reflection writes _text directly, so a layout built by the default constructor
@@ -712,12 +736,20 @@ namespace Ailu
         {
             UIElement::OnPropertyChanged(prop);
             const String &name = prop.Name();
-            if (name == "_text" || name == "_font_size")
+            if (name == "_text" || name == "_font_size" || name == "_auto_wrap" || name == "_wrap_width")
             {
+                if (name == "_text")
+                {
+                    _is_selecting = false;
+                    _select_start = _select_end = 0u;
+                }
+                if (name == "_wrap_width")
+                    _wrap_width = std::isfinite(_wrap_width) && _wrap_width > 0.0f ? _wrap_width : 0.0f;
                 if (name == "_font_size")
                     _style_override.SetFontSize(_font_size);
                 MarkTextLayoutDirty();
                 UpdateTextLayout();
+                InvalidateLayout();
                 InvalidatePaint();
             }
             else if (name == "_horizontal_align" || name == "_vertical_align")
@@ -728,6 +760,15 @@ namespace Ailu
 
         Vector2f Text::MeasureDesiredSize()
         {
+            const f32 width = _available_wrap_width >= 0.0f ? _available_wrap_width + _padding._l + _padding._r : -1.0f;
+            return MeasureDesiredSize(width);
+        }
+        Vector2f Text::MeasureDesiredSize(f32 available_width)
+        {
+            EnsureStyleResolved();
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed) available_width = GetSlot()->_size.x;
+            _available_wrap_width = std::isfinite(available_width) && available_width >= 0.0f
+                ? std::max(0.0f, available_width - _padding._l - _padding._r) : -1.0f;
             UpdateTextLayout();
             Vector2f desired_size = _text_layout_cache._size;
             desired_size.x += _padding._l + _padding._r;
@@ -1203,11 +1244,20 @@ namespace Ailu
 
         Vector2f Border::MeasureDesiredSize()
         {
+            return MeasureDesiredSize(-1.0f);
+        }
+        Vector2f Border::MeasureDesiredSize(f32 available_width)
+        {
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed) available_width = GetSlot()->_size.x;
             Vector2f desired_size = GetSlot()->_size;
             if (!_children.empty() && !_children[0]->IsLayoutCollapsed())
             {
-                Vector2f child_desired_size = _children[0]->MeasureDesiredSize();
                 const auto &slot = _children[0]->GetSlotAs<LinearSlot>();
+                f32 child_width = -1.0f;
+                if (slot._size_policy_h == ESizePolicy::kFixed) child_width = std::max(0.0f, slot._size.x);
+                else if (slot._size_policy_h == ESizePolicy::kFill && available_width >= 0.0f)
+                    child_width = std::max(0.0f, available_width - _padding._l - _padding._r - slot._margin._l - slot._margin._r);
+                Vector2f child_desired_size = _children[0]->MeasureDesiredSize(child_width);
                 if (slot._size_policy_h == ESizePolicy::kFixed)
                     child_desired_size.x = std::max(0.0f, slot._size.x);
                 if (slot._size_policy_v == ESizePolicy::kFixed)
@@ -1232,9 +1282,11 @@ namespace Ailu
             if (!_children.empty() && !_children[0]->IsLayoutCollapsed())
             {
                 const auto &slot = _children[0]->GetSlotAs<LinearSlot>();
-                Vector2f desired_size = _children[0]->MeasureDesiredSize();
                 const f32 available_width = std::max(0.0f, _content_rect.z - slot._margin._l - slot._margin._r);
                 const f32 available_height = std::max(0.0f, _content_rect.w - slot._margin._t - slot._margin._b);
+                const f32 child_width = slot._size_policy_h == ESizePolicy::kFixed ? std::max(0.0f, slot._size.x) :
+                    (slot._size_policy_h == ESizePolicy::kFill ? available_width : -1.0f);
+                Vector2f desired_size = _children[0]->MeasureDesiredSize(child_width);
                 if (slot._size_policy_h == ESizePolicy::kFill)
                     desired_size.x = available_width;
                 else if (slot._size_policy_h == ESizePolicy::kFixed)

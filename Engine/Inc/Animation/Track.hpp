@@ -7,6 +7,7 @@
 #define AILU_TRACK_HPP
 #include "Curve.hpp"
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/Containers/Vector.h"
 namespace Ailu
 {
@@ -55,6 +56,7 @@ namespace Ailu
         Track();
         void Resize(u32 new_size) {_frames.resize(new_size);};
         [[nodiscard]] u32 Size() const {return (u32)_frames.size();};
+        void AccumulateCpuPayload(CpuPayloadUsage &usage) const { usage.AddVector(_frames); }
         [[nodiscard]] EInterpolationType InterpolationType() const {return _interpolation_type;};
         void SetInterpolation(EInterpolationType interp) { _interpolation_type = interp;};
         f32 GetStartTime();

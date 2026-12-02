@@ -7,6 +7,7 @@
 #include "Framework/Core/String.h"
 #include "DrawerBlock.h"
 #include "Render/Font.h"
+#include <functional>
 
 #undef DrawText
 namespace Ailu
@@ -21,6 +22,12 @@ namespace Ailu
         enum class EUIFontRole : u32;
         using Render::Font;
         using Render::RenderTexture;
+        struct TextWrapResult
+        {
+            String _text;
+            Vector<u32> _source_offsets;
+            bool _truncated = false;
+        };
         class AILU_API TextRenderer
         {
         public:
@@ -32,6 +39,10 @@ namespace Ailu
                                               Vector2f scale = Vector2f::kOne, f32 pixel_ratio = -1.0f);
             static Vector4f CalculateTextVisualBounds(const String &text, f32 font_size = 14u, Font *font = nullptr,
                                                       Vector2f scale = Vector2f::kOne, f32 pixel_ratio = -1.0f);
+            // max_lines=0 is unlimited; truncated results map only the consumed source prefix.
+            static TextWrapResult WrapTextToWidthResult(const String &text, f32 width,
+                                                        const std::function<f32(const String &)> &measure, u32 max_lines = 0u);
+            static String WrapTextToWidth(const String &text, f32 width, const std::function<f32(const String &)> &measure);
             // Scoped host scale for direct-draw calls that have no owning widget argument.
             static void SetCurrentPixelRatio(f32 ratio) { s_current_pixel_ratio = ratio > 0.0f ? ratio : 1.0f; }
             static f32 CurrentPixelRatio() { return s_current_pixel_ratio; }

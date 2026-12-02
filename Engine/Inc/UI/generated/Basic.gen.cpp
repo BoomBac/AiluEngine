@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_Button_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -66,7 +66,7 @@ ClassTypeRegister s_register_Button(&Ailu::UI::Button::StaticType, "Ailu::UI::Bu
 const Ailu::Type* Ailu::UI::Z_Construct_Text_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -228,7 +228,7 @@ ClassTypeRegister s_register_Text(&Ailu::UI::Text::StaticType, "Ailu::UI::Text")
 const Ailu::Type* Ailu::UI::Z_Construct_Slider_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -306,7 +306,7 @@ ClassTypeRegister s_register_Slider(&Ailu::UI::Slider::StaticType, "Ailu::UI::Sl
 const Ailu::Type* Ailu::UI::Z_Construct_CheckBox_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -363,7 +363,7 @@ ClassTypeRegister s_register_CheckBox(&Ailu::UI::CheckBox::StaticType, "Ailu::UI
 const Ailu::Type* Ailu::UI::Z_Construct_Border_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -504,7 +504,7 @@ ClassTypeRegister s_register_Border(&Ailu::UI::Border::StaticType, "Ailu::UI::Bo
 const Ailu::Type* Ailu::UI::Z_Construct_InputBlock_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -561,7 +561,7 @@ ClassTypeRegister s_register_InputBlock(&Ailu::UI::InputBlock::StaticType, "Ailu
 const Ailu::Type* Ailu::UI::Z_Construct_Image_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -639,7 +639,7 @@ ClassTypeRegister s_register_Image(&Ailu::UI::Image::StaticType, "Ailu::UI::Imag
 const Ailu::Type* Ailu::UI::Z_Construct_ProgressBar_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -777,7 +777,7 @@ return Ailu::UI::ProgressBar::StaticType();
 return Ailu::UI::ProgressBar::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_ProgressBar(&Ailu::UI::ProgressBar::StaticType, "Ailu::UI::ProgressBar");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EProgressDirection = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EProgressDirection = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EProgressDirection begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EProgressDirection_Type()
 {

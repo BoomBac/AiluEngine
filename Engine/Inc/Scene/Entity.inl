@@ -166,6 +166,14 @@ namespace Ailu
         }
 
         template<typename T>
+        const ComponentManager<T> *Register::GetComponentMgr() const
+        {
+            const ComponentTypeId type_id = T::StaticComponentTypeId();
+            if (type_id >= static_cast<ComponentTypeId>(_mgrs.size()) || !_mgrs[type_id]) return nullptr;
+            return static_cast<const ComponentManager<T> *>(_mgrs[type_id].get());
+        }
+
+        template<typename T>
         Entity Register::GetEntity(u64 index) const
         {
             ComponentTypeId type_id = T::StaticComponentTypeId();

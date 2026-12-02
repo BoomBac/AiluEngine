@@ -28,7 +28,6 @@ namespace Ailu::UI
         void RetireHiddenWidget();
         void Show();
         void Refresh();
-        f32 MeasureWidth(const String &text) const;
 
         UIManager &_manager;
         UIElement *_anchor = nullptr;
@@ -36,7 +35,6 @@ namespace Ailu::UI
         Window *_window = nullptr;
         Ref<Widget> _widget;
         String _shown_text;
-        Vector4f _shown_anchor{};
         Vector2f _shown_window{};
         f32 _shown_scale = 0.0f;
         u64 _shown_font_revision = ~u64(0u);

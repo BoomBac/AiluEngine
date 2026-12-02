@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __PREFABASSET_GEN_H__
 //Class PrefabAssetDocument begin...........................
-#define PREFABASSET_GEN_H_32_GENERATED_BODY \
+#define PREFABASSET_GEN_H_33_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PrefabAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::PrefabAssetDocume
 //Class PrefabAssetDocument end...........................
 
 //Struct PrefabEntityDocument begin...........................
-#define PREFABASSET_GEN_H_13_GENERATED_BODY \
+#define PREFABASSET_GEN_H_14_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PrefabEntityDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

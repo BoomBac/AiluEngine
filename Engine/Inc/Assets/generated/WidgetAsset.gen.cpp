@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_WidgetAsset_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -87,7 +87,7 @@ ClassTypeRegister s_register_WidgetAsset(&Ailu::WidgetAsset::StaticType, "Ailu::
 const Ailu::Type* Ailu::Z_Construct_WidgetAssetDocument_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

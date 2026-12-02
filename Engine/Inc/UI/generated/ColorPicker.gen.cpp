@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_ColorPicker_Type()
 {
 Ailu::UI::UIElement::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

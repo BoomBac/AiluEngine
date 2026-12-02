@@ -89,7 +89,7 @@ namespace
             if (std::chrono::steady_clock::now() >= deadline) return false;
             std::this_thread::yield();
         }
-        std::ofstream(output / "source.json") << "{\"source\":\"SceneView RenderPipeline.GetTarget(0)\",\"texture_id\":" << target->ID()
+        std::ofstream(output / "source.json") << "{\"source\":\"SceneView RenderPipeline.GetTarget(0)\",\"texture_id\":\"" << target->ID() << "\""
             << ",\"width\":" << target->Width() << ",\"height\":" << target->Height() << ",\"capture_outside_samples\":true}\n";
         return true;
     }

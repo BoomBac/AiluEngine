@@ -111,7 +111,7 @@ namespace Ailu::Render
         MaterialDrawState _material_draw_state;
         BufferHandle _vb;
         BufferHandle _ib;
-        u32 _material_id = 0u;
+        ObjectId _material_id = kInvalidObjectId;
         u16 _pass_index;
         u32 _variant_override_hash = UINT32_MAX;
         BufferHandle _per_obj_cb;

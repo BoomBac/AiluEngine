@@ -103,7 +103,7 @@ namespace Ailu::Render
     };
 
     ACLASS()
-    class AILU_API Material : public Object
+    class AILU_API Material : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
         friend class ResourceMgr;
@@ -155,11 +155,13 @@ namespace Ailu::Render
         Material(const Material &other);
         Material &operator=(const Material &other);
         Material &operator=(Material &&other) noexcept;
-        Material(Material &&other) noexcept;
+        Material(Material &&other);
 
         ~Material();
         // 创建不关联资产的运行时材质实例。
         Ref<Material> CreateInstance() const;
+        // Owning-thread persistent parameters; referenced assets and shared frame/upload backing are separate domains.
+        CpuPayloadUsage GetCpuPayloadUsage() const override;
         // 创建一个使用标准 Lit shader 的 Material，等价于旧的 StandardMaterial("name")
         static Ref<Material> CreateStandard(String name);
         bool IsStandardLit() const;
@@ -303,7 +305,7 @@ namespace Ailu::Render
         };
         struct ShadowVariantCacheEntry
         {
-            u64 _shader_id = 0u;
+            ObjectId _shader_id = 0u;
             u32 _draw_state_version = 0u;
             ShaderVariantHash _active_variant_hash = 0u;
             ShaderVariantHash _variant_hash = 0u;

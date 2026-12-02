@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::UI::Z_Construct_UIElement_Type()
 {
 Ailu::SerializeObject::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -252,7 +252,7 @@ return Ailu::UI::UIElement::StaticType();
 return Ailu::UI::UIElement::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_UIElement(&Ailu::UI::UIElement::StaticType, "Ailu::UI::UIElement");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EVisibility = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EVisibility = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EVisibility begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EVisibility_Type()
 {
@@ -278,7 +278,7 @@ return s_enum_type_EVisibility.get();
 }
 //Enum EVisibility end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EStyleInvalidation = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EStyleInvalidation = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EStyleInvalidation begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EStyleInvalidation_Type()
 {
@@ -303,7 +303,7 @@ return s_enum_type_EStyleInvalidation.get();
 }
 //Enum EStyleInvalidation end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIElementState = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIElementState = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIElementState begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIElementState_Type()
 {
@@ -333,7 +333,7 @@ return s_enum_type_EUIElementState.get();
 }
 //Enum EUIElementState end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EUIVisualState = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EUIVisualState = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EUIVisualState begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_UI_EUIVisualState_Type()
 {

@@ -19,6 +19,7 @@
 #include "Scene/Scene.h"
 #include <iostream>
 #include <stdexcept>
+#include <cmath>
 #include <Windows.h>
 
 using namespace Ailu;
@@ -34,6 +35,7 @@ class LayoutSmokeScrollView final : public UI::ScrollView
 public:
     void SetTargetOffset(Vector2f offset) { _target_offset = offset; }
     Vector4f ViewportRect() const { return GetScrollViewportRect(); }
+    bool HasVerticalScrollbar() const { return HasVerticalBar(); }
 };
 
 class SmokeApplication final : public Application
@@ -285,6 +287,124 @@ namespace
         const Vector4f empty_viewport = clipped_scroll.ViewportRect();
         Require(empty_viewport.z == 0.0f && empty_viewport.w == 0.0f,
                 "an empty rotated viewport must produce an empty clip");
+    }
+
+    void CheckTextAutoWrap()
+    {
+        Require(UI::UIManager::Get() != nullptr && UI::UIManager::Get()->GetFont(UI::EUIFontRole::kBody) != nullptr,
+                "Text wrapping checks require the body font loaded by Application initialization");
+
+        const String source_text =
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu\n"
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu\n"
+            "UTF8: \xE4\xB8\xAD\xE6\x96\x87 alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+        UI::Text plain_text(source_text);
+        Require(!plain_text.IsAutoWrapEnabled(), "Text must keep its legacy no-wrap default");
+        const Vector2f plain_narrow = plain_text.MeasureDesiredSize(96.0f);
+        const Vector2f plain_wide = plain_text.MeasureDesiredSize(640.0f);
+        Require(std::abs(plain_narrow.y - plain_wide.y) < 0.1f,
+                "default Text must keep the same line height under different available widths");
+        Require(plain_text.GetText() == source_text, "measuring Text must preserve explicit LF and UTF-8 source text");
+
+        auto configure_wrapped = [&](UI::Text *text)
+        {
+            text->SetText(source_text);
+            text->SetAutoWrap(true);
+            text->SetWrapWidth(0.0f);
+        };
+
+        UI::Text measured_text(source_text);
+        measured_text.SetAutoWrap(true);
+        measured_text.SetWrapWidth(0.0f);
+        const Vector2f measured_narrow = measured_text.MeasureDesiredSize(96.0f);
+        const Vector2f measured_wide = measured_text.MeasureDesiredSize(640.0f);
+        Require(measured_narrow.y > measured_wide.y,
+                "auto-wrapped Text must gain lines at narrow width and lose lines when widened");
+        Require(measured_text.GetText() == source_text, "auto wrapping must not rewrite explicit LF or UTF-8 source text");
+
+        UI::Text capped_text(source_text);
+        capped_text.SetAutoWrap(true);
+        capped_text.SetWrapWidth(173.0f);
+        Require(std::abs(capped_text.WrapWidth() - 173.0f) < 0.001f, "Text must retain its explicit wrap width cap");
+        const Vector2f capped_size = capped_text.MeasureDesiredSize(640.0f);
+        capped_text.SetWrapWidth(0.0f);
+        const Vector2f uncapped_size = capped_text.MeasureDesiredSize(640.0f);
+        Require(capped_size.y > uncapped_size.y,
+                "this explicit wrap width cap must produce more lines than the wider available parent width");
+
+        auto require_final_width_measure = [&](UI::Text *text, const char *message)
+        {
+            const Vector4f rect = text->GetArrangeRect();
+            const Vector2f measured = text->MeasureDesiredSize(rect.z);
+            Require(rect.z > 0.0f && std::abs(rect.w - measured.y) < 0.1f, message);
+        };
+
+        UI::VerticalBox vertical;
+        auto *vertical_text = vertical.AddChild<UI::Text>(source_text);
+        configure_wrapped(vertical_text);
+        vertical_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        vertical.Arrange(0.0f, 0.0f, 96.0f, 500.0f);
+        vertical.Update(0.0f);
+        const Vector4f vertical_narrow_rect = vertical_text->GetArrangeRect();
+        require_final_width_measure(vertical_text, "VBox Text height must match its final width in the same layout pass");
+        vertical.Arrange(0.0f, 0.0f, 640.0f, 500.0f);
+        vertical.Update(0.0f);
+        const Vector4f vertical_wide_rect = vertical_text->GetArrangeRect();
+        require_final_width_measure(vertical_text, "resized VBox Text height must use its final arranged width");
+        Require(vertical_narrow_rect.w > vertical_wide_rect.w && vertical_wide_rect.z > vertical_narrow_rect.z,
+                "VBox Fill/Auto Text must reflow after its parent width changes");
+
+        UI::HorizontalBox horizontal;
+        auto *horizontal_text = horizontal.AddChild<UI::Text>(source_text);
+        configure_wrapped(horizontal_text);
+        horizontal_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        horizontal.AddChild<UI::Border>()->GetSlotAs<UI::LinearSlot>()
+            .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFixed).Size({24.0f, 24.0f});
+        horizontal.Arrange(0.0f, 0.0f, 120.0f, 300.0f);
+        horizontal.Update(0.0f);
+        const Vector4f horizontal_narrow_rect = horizontal_text->GetArrangeRect();
+        require_final_width_measure(horizontal_text, "HBox Fill/Auto Text height must use its final allocated width");
+        horizontal.Arrange(0.0f, 0.0f, 640.0f, 300.0f);
+        horizontal.Update(0.0f);
+        const Vector4f horizontal_wide_rect = horizontal_text->GetArrangeRect();
+        require_final_width_measure(horizontal_text, "resized HBox Text height must use its final allocated width");
+        Require(horizontal_narrow_rect.w > horizontal_wide_rect.w && horizontal_wide_rect.z > horizontal_narrow_rect.z,
+                "HBox Fill/Auto Text must reflow using the final width allocated in the same pass");
+
+        LayoutSmokeScrollView scroll;
+        auto *scroll_text = scroll.AddChild<UI::Text>(source_text);
+        configure_wrapped(scroll_text);
+        scroll_text->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        const f32 scroll_height = scroll_text->MeasureDesiredSize(640.0f).y + 1.0f;
+        scroll.Arrange(0.0f, 0.0f, 96.0f, scroll_height);
+        scroll.Update(0.0f);
+        Require(scroll.HasVerticalScrollbar(), "narrow wrapped Text must activate the ScrollView vertical bar");
+        scroll.Arrange(0.0f, 0.0f, 640.0f, scroll_height);
+        scroll.Update(0.0f);
+        Require(!scroll.HasVerticalScrollbar(), "widening wrapped Text must clear a no-longer-needed vertical bar");
+        Require(scroll_text->GetText() == source_text, "ScrollView wrapping must leave the original Text unchanged");
+
+        const String text_name = "text";
+        UI::Text persisted(source_text);
+        persisted.SetAutoWrap(true);
+        persisted.SetWrapWidth(173.0f);
+        JsonArchive writer;
+        SerializerWrapper<UI::Text>::Serialize(&persisted, writer, &text_name);
+        JsonArchive reader;
+        Require(reader.LoadFromString(writer.SaveToString()), "Text auto-wrap JSON must parse");
+        UI::Text restored;
+        SerializerWrapper<UI::Text>::Deserialize(&restored, reader, &text_name);
+        Require(restored.IsAutoWrapEnabled() && std::abs(restored.WrapWidth() - 173.0f) < 0.001f,
+                "Text auto-wrap and wrap width must survive serialization");
+        Require(restored.GetText() == source_text, "Text serialization must preserve explicit LF and UTF-8 content");
+
+        JsonArchive legacy_reader;
+        Require(legacy_reader.LoadFromString(R"({"text":{"_text":"legacy"}})"),
+                "legacy Text JSON without wrap fields must parse");
+        UI::Text legacy;
+        SerializerWrapper<UI::Text>::Deserialize(&legacy, legacy_reader, &text_name);
+        Require(!legacy.IsAutoWrapEnabled() && legacy.WrapWidth() == 0.0f,
+                "legacy Text JSON without wrap fields must retain defaults");
     }
 
     void CheckHiddenHitTesting()
@@ -687,6 +807,7 @@ int wmain(int argc, wchar_t **argv)
     {
         CheckHiddenLayout();
         CheckLayoutMeasurements();
+        CheckTextAutoWrap();
         CheckHiddenHitTesting();
         CheckContainerRoundTrips();
         CheckSlider();

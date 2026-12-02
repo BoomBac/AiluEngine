@@ -32,6 +32,7 @@
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
 #include "Render/StaticDiffuseProbeData.h"
+#include "Render/RayTracing/RayTracingShader.h"
 #include "pch.h"
 
 #include "Objects/JsonArchive.h"
@@ -1095,7 +1096,7 @@ namespace Ailu
                         std::lock_guard<std::mutex> lock(_asset_db_mutex);
                         _pending_reload_requests.clear();
                         std::unordered_set<Guid, GuidHasher> removed_project_guids;
-                        std::unordered_set<u32> removed_object_ids;
+                        std::unordered_set<ObjectId> removed_object_ids;
                         for (auto it = _asset_db.begin(); it != _asset_db.end();)
                         {
                                 Asset *asset = it->second.get();
@@ -2956,7 +2957,7 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
         return runtime == _runtime_resource_ids.end() ? nullptr : _runtime_resources.at(runtime->second)._object;
     }
 
-    Ref<Object> ResourceMgr::FindRuntimeResource(u32 object_id) const
+    Ref<Object> ResourceMgr::FindRuntimeResource(ObjectId object_id) const
     {
         std::shared_lock runtime_lock(_runtime_resources_mutex);
         auto runtime = _runtime_resource_objects.find(object_id);
@@ -3547,114 +3548,86 @@ void ResourceMgr::IndexSubAssets(const Asset *owner, const Path &system_path)
 		}
 	}
 
-	void ResourceMgr::CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats)
-	{
-		out_stats = CpuAssetPayloadStats{};
-		out_stats._available = true;
-		out_stats._coverage_note = "Known CPU asset containers under ResourceMgr only (Mesh vectors/BVH, Texture pixel staging, RuntimeCookedPayloads); does not cover general C++/STL allocations or force disk reads.";
-		Vector<Ref<Object>> snapshot_objects;
-		{
-			std::lock_guard<std::mutex> lock(_asset_db_mutex);
-			out_stats._asset_count = static_cast<u64>(_asset_db.size());
-			out_stats._sub_asset_count = static_cast<u64>(_sub_assets.size());
-			out_stats._runtime_cooked_payload_count = static_cast<u64>(_runtime_cooked_payloads.size());
-			snapshot_objects.reserve(_global_resources.size() + _sub_assets.size());
-			for (const auto &[path, obj] : _global_resources)
-			{
-				if (obj != nullptr)
-					snapshot_objects.push_back(obj);
-			}
-			for (const auto &[guid, obj] : _sub_assets)
-			{
-				if (obj != nullptr)
-					snapshot_objects.push_back(obj);
-			}
-		}
-
-		// Deduplicate shared Ref<Object> pointers across _global_resources and _sub_assets without keeping locks or holding persistent refs.
-		std::sort(snapshot_objects.begin(), snapshot_objects.end(), [](const Ref<Object> &a, const Ref<Object> &b) { return a.get() < b.get(); });
-		snapshot_objects.erase(std::unique(snapshot_objects.begin(), snapshot_objects.end(),
-										   [](const Ref<Object> &a, const Ref<Object> &b) { return a.get() == b.get(); }),
-							   snapshot_objects.end());
-
-		for (const auto &obj : snapshot_objects)
-		{
-			if (const auto *mesh = dynamic_cast<const Render::Mesh *>(obj.get()))
-			{
-				++out_stats._mesh_count;
-				u64 used_bytes = 0u;
-				u64 cap_bytes = 0u;
-				auto add_vec = [&](const auto &vec, u64 elem_size)
-				{
-					used_bytes += static_cast<u64>(vec.size()) * elem_size;
-					cap_bytes += static_cast<u64>(vec.capacity()) * elem_size;
-				};
-				const auto verts = mesh->GetVertices();
-				const auto norms = mesh->GetNormals();
-				const auto tangs = mesh->GetTangents();
-				const auto cols = mesh->GetColors();
-				used_bytes += static_cast<u64>(verts.size()) * sizeof(Vector3f);
-				cap_bytes += static_cast<u64>(verts.size()) * sizeof(Vector3f);
-				used_bytes += static_cast<u64>(norms.size()) * sizeof(Vector3f);
-				cap_bytes += static_cast<u64>(norms.size()) * sizeof(Vector3f);
-				used_bytes += static_cast<u64>(tangs.size()) * sizeof(Vector4f);
-				cap_bytes += static_cast<u64>(tangs.size()) * sizeof(Vector4f);
-				used_bytes += static_cast<u64>(cols.size()) * sizeof(Color);
-				cap_bytes += static_cast<u64>(cols.size()) * sizeof(Color);
-				for (u8 uv_ch = 0u; uv_ch < Render::Mesh::kMaxUVChannels; ++uv_ch)
-				{
-					const auto uvs = mesh->GetUVs(uv_ch);
-					used_bytes += static_cast<u64>(uvs.size()) * sizeof(Vector2f);
-					cap_bytes += static_cast<u64>(uvs.size()) * sizeof(Vector2f);
-				}
-				for (u16 sub = 0u; sub < mesh->SubmeshCount(); ++sub)
-				{
-					const auto indices = mesh->GetIndices(sub);
-					used_bytes += static_cast<u64>(indices.size()) * sizeof(u32);
-					cap_bytes += static_cast<u64>(indices.size()) * sizeof(u32);
-				}
-				const auto bounds = mesh->BoundBox();
-				add_vec(bounds, sizeof(AABB));
-				const auto tri_bounds = mesh->GetTriangleBounds();
-				used_bytes += static_cast<u64>(tri_bounds.size()) * sizeof(AABB);
-				cap_bytes += static_cast<u64>(tri_bounds.size()) * sizeof(AABB);
-				const auto bvh = mesh->GetBVHNodes();
-				used_bytes += static_cast<u64>(bvh.size()) * sizeof(BVHNode);
-				cap_bytes += static_cast<u64>(bvh.size()) * sizeof(BVHNode);
-				out_stats._mesh_cpu_bytes += used_bytes;
-				out_stats._mesh_cpu_capacity_bytes += cap_bytes;
-			}
-			else if (const auto *tex = dynamic_cast<const Render::Texture *>(obj.get()))
-			{
-				++out_stats._texture_count;
-				const auto phys = tex->GetPhysicalTextureDesc();
-				if (phys._extent._width > 0u && phys._extent._height > 0u)
-				{
-					u64 tex_bytes = 0u;
-					for (u16 mip = 0u; mip < tex->MipmapLevel(); ++mip)
-					{
-						if (!tex->IsValidMipmap(mip))
-							continue;
-						const u32 mw = std::max<u32>(1u, phys._extent._width >> mip);
-						const u32 mh = std::max<u32>(1u, phys._extent._height >> mip);
-						const u32 md = phys._dimension == RHI::ETextureDimension::k3D ? std::max<u32>(1u, phys._extent._depth >> mip) : 1u;
-						RHI::FormatFootprint fp{};
-						if (RHI::CalculateFormatFootprint(phys._format, mw, mh, md, fp) == RHI::EFormatStatus::kSuccess)
-							tex_bytes += fp._total_bytes * std::max<u32>(1u, phys._array_layers);
-					}
-					out_stats._texture_cpu_bytes += tex_bytes;
-				}
-			}
-			else if (dynamic_cast<const Render::Shader *>(obj.get()) != nullptr || dynamic_cast<const Render::ComputeShader *>(obj.get()) != nullptr)
-			{
-				++out_stats._shader_count;
-			}
-			else if (dynamic_cast<const Render::Material *>(obj.get()) != nullptr)
-			{
-				++out_stats._material_count;
-			}
-		}
-		out_stats._total_tracked_cpu_bytes = out_stats._mesh_cpu_bytes + out_stats._texture_cpu_bytes;
-		out_stats._total_tracked_cpu_capacity_bytes = out_stats._mesh_cpu_capacity_bytes + out_stats._texture_cpu_bytes;
-	}
+    void ResourceMgr::CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &out_stats, u32 max_objects)
+    {
+        out_stats = CpuAssetPayloadStats{};
+        out_stats._available = true;
+        out_stats._coverage_note = "Measured CPU-owned payload via ICpuPayloadProvider; per-object coverage describes each subset. "
+            "Excludes object/allocator/node overhead, referenced assets, GPU/shared pool backing and driver memory. "
+            "Only ResourceMgr-held runtime objects and its default Font are captured; RuntimeCookedPayloads are counted, not sized. "
+            "No disk reads, serialization, compilation or GPU waits are performed.";
+        Vector<Ref<Object>> snapshot_objects;
+        Ref<Font> snapshot_font;
+        {
+            std::lock_guard<std::mutex> lock(_asset_db_mutex);
+            out_stats._asset_count = static_cast<u64>(_asset_db.size());
+            out_stats._sub_asset_count = static_cast<u64>(_sub_assets.size());
+            out_stats._runtime_cooked_payload_count = static_cast<u64>(_runtime_cooked_payloads.size());
+            snapshot_font = _default_font;
+            snapshot_objects.reserve(_global_resources.size() + _sub_assets.size());
+            for (const auto &[path, obj] : _global_resources)
+                if (obj != nullptr) snapshot_objects.push_back(obj);
+            for (const auto &[guid, obj] : _sub_assets)
+                if (obj != nullptr) snapshot_objects.push_back(obj);
+        }
+        // Keep owners alive, then release the database lock before querying their existing synchronization paths.
+        std::sort(snapshot_objects.begin(), snapshot_objects.end(), [](const auto &a, const auto &b) { return std::less<Object *>{}(a.get(), b.get()); });
+        snapshot_objects.erase(std::unique(snapshot_objects.begin(), snapshot_objects.end(),
+            [](const auto &a, const auto &b) { return a.get() == b.get(); }), snapshot_objects.end());
+        out_stats._object_count = static_cast<u64>(snapshot_objects.size()) + (snapshot_font ? 1u : 0u);
+        out_stats._objects_included = max_objects != 0u;
+        const u32 object_limit = std::min(max_objects, kMemoryInventoryMaxExportLimit);
+        out_stats._objects_truncated = out_stats._objects_included && out_stats._object_count > object_limit;
+        if (out_stats._objects_included) out_stats._objects.reserve(std::min<u64>(out_stats._object_count, object_limit));
+        HashMap<String, size_t> type_indices;
+        auto total = CpuPayloadUsage::Known("Measured provider payload");
+        CpuPayloadContext payload_context;
+        const auto add_row = [&](ObjectId object_id, const String &identity, const String &name, const String &type, const CpuPayloadUsage &usage)
+        {
+            auto [index, inserted] = type_indices.try_emplace(type, out_stats._types.size());
+            if (inserted) { out_stats._types.emplace_back(); out_stats._types.back()._type = type; }
+            auto &type_stats = out_stats._types[index->second];
+            ++type_stats._object_count;
+            if (usage._available)
+            {
+                ++type_stats._measured_count;
+                ++out_stats._measured_object_count;
+                type_stats._used_bytes += usage._used_bytes;
+                type_stats._capacity_bytes += usage._capacity_bytes;
+                total.AddUsage(usage);
+            }
+            else
+            {
+                ++type_stats._unavailable_count;
+                ++out_stats._unavailable_object_count;
+            }
+            if (out_stats._objects_included && out_stats._objects.size() < object_limit)
+            {
+                CpuAssetPayloadObject row;
+                row._object_id = object_id;
+                row._identity = identity;
+                row._name = name;
+                row._type = type;
+                row._coverage_note = usage._coverage_note;
+                if (usage._available) { row._payload_bytes = usage._used_bytes; row._capacity_bytes = usage._capacity_bytes; }
+                else row._unavailable_reason = usage._coverage_note;
+                out_stats._objects.push_back(std::move(row));
+            }
+        };
+        for (const auto &obj : snapshot_objects)
+        {
+            const auto *provider = dynamic_cast<const ICpuPayloadProvider *>(obj.get());
+            const auto usage = provider != nullptr ? provider->GetCpuPayloadUsage(payload_context)
+                : CpuPayloadUsage::Unavailable("Runtime type does not implement ICpuPayloadProvider");
+            const auto *type = obj->GetType();
+            add_row(obj->ID(), std::format("object:{}", obj->ID()), obj->Name(), type != nullptr ? type->FullName() : "Unavailable", usage);
+        }
+        if (snapshot_font)
+            // Font is a provider, not an Object; keep its explicit key without inventing an ObjectId.
+            add_row(kInvalidObjectId, "resource_mgr:default_font", "Default font", "Ailu::Render::Font", snapshot_font->GetCpuPayloadUsage());
+        out_stats._total_tracked_cpu_bytes = total._used_bytes;
+        out_stats._total_tracked_cpu_capacity_bytes = total._capacity_bytes;
+        if (!total._available) { out_stats._available = false; out_stats._unavailable_reason = total._coverage_note; }
+        std::sort(out_stats._types.begin(), out_stats._types.end(), [](const auto &a, const auto &b) { return a._type < b._type; });
+    }
 }// namespace Ailu

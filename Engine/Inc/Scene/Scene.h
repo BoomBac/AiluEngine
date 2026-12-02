@@ -9,6 +9,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Common/NonCopyable.h"
+#include "Framework/Common/CpuPayload.h"
 #include "Objects/Serialize.h"
 #include "Scene/PrefabTypes.h"
 #include "Scene/SceneLifetimeReference.h"
@@ -35,7 +36,7 @@ namespace Ailu
             ::Ailu::ScriptSystem *_scripts = nullptr;
         };
         ACLASS()
-        class AILU_API Scene final : public Object
+        class AILU_API Scene final : public Object, public ICpuPayloadProvider
         {
             GENERATED_BODY()
             friend class SceneMgr;
@@ -43,6 +44,7 @@ namespace Ailu
             Scene() = default;
             explicit Scene(const String &name, bool create_render_resources = true);
             ~Scene();
+            CpuPayloadUsage GetCpuPayloadUsage() const final;
             std::weak_ptr<SceneLifetimeReference> LifetimeReference() const;
             void Shutdown(SceneShutdownContext &context);
             ECS::Entity AddObject(String name = "");

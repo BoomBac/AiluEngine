@@ -2376,7 +2376,9 @@ namespace Ailu
             UI::UIManager::Get()->RegisterWidget(dock->TitleWidgetRef());
             UI::UIManager::Get()->RegisterWidget(dock->ContentWidgetRef());
 
-            auto leaf_node = MakeRef<DockNode>();
+            // Native menu activation can temporarily clear focus; new docks still need a valid host window.
+            Window *host_window = Application::FocusedWindow();
+            auto leaf_node = MakeRef<DockNode>(host_window != nullptr ? host_window : Application::Get().GetWindowPtr());
             leaf_node->_window = dock;
             auto placement_it = _window_placement_map.find(dock->GetDockPersistenceId());
             if (placement_it != _window_placement_map.end())
@@ -3105,7 +3107,7 @@ namespace Ailu
                 return;
 
             Window *main_window = &Application::Get().GetWindow();
-            constexpr f32 kShadowSpread = 16.0f;
+            constexpr f32 kShadowSpread = UI::UIRenderer::kWindowShadowSpread;
             constexpr f32 kShadowOffset = 0.0f;
 
             for (auto &[window, nodes] : _float_nodes)
@@ -3124,7 +3126,7 @@ namespace Ailu
                     const Vector2f shadow_size = node->_size + Vector2f{kShadowSpread * 2.0f, kShadowSpread * 2.0f};
                     renderer->DrawWindowShadow(window,
                                                {shadow_pos - Vector2f{kShadowSpread, kShadowSpread}, shadow_size},
-                                               Color(0.0f, 0.0f, 0.0f, 0.26f),
+                                               Color(0.0f, 0.0f, 0.0f, UI::UIRenderer::kWindowShadowOpacity),
                                                Vector4f(g_editor_style._window_corner_radius));
                 }
             }

@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Editor::Z_Construct_EditorConfig_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -547,7 +547,7 @@ return Ailu::Editor::EditorConfig::GetPrivateStaticClass();
 ClassTypeRegister s_register_EditorConfig(&Ailu::Editor::EditorConfig::StaticType, "Ailu::Editor::EditorConfig");
 const Ailu::Type* Ailu::Editor::Z_Construct_TestObj_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

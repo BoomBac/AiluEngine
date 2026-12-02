@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAudioLoadMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAudioLoadMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAudioLoadMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAudioLoadMode_Type()
 {
@@ -31,7 +31,7 @@ return s_enum_type_EAudioLoadMode.get();
 }
 //Enum EAudioLoadMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAudioChannelMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAudioChannelMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAudioChannelMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAudioChannelMode_Type()
 {

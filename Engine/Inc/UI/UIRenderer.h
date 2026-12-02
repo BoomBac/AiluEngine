@@ -97,6 +97,8 @@ namespace Ailu
         class AILU_API UIRenderer
         {
         public:
+            static constexpr f32 kWindowShadowSpread = 16.0f;
+            static constexpr f32 kWindowShadowOpacity = 0.26f;
             class AILU_API OpacityScope
             {
             public:
@@ -130,6 +132,8 @@ namespace Ailu
             void DrawWindowQuad(Window *window, Vector4f rect, const UIBrush &brush, f32 depth = 0.0f);
             void DrawWindowQuad(Window *window, Vector4f rect, const UIBrush &brush, Vector4f corner_radius, f32 depth = 0.0f);
             void DrawWindowShadow(Window *window, Vector4f rect, Color color, Vector4f corner_radius);
+            // Paint the shared floating-window shadow around a body rectangle in the current widget's draw order.
+            void DrawShadow(Vector4f rect, Matrix4x4f matrix, Vector4f corner_radius);
             // Affects subsequent window overlay draws. Restore identity before drawing other overlays.
             void SetWindowDrawTransform(const Matrix4x4f &transform);
             // Replay current prepared geometry into a clipped, uniformly scaled preview. Call during the overlay callback.

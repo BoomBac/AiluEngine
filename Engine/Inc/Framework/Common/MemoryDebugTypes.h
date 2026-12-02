@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Framework/Common/MemoryTag.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -112,8 +113,10 @@ namespace Ailu
     struct AllocatorAllocationSnapshot
     {
         u64 _address = 0u;
+        ObjectId _owner_id = kInvalidObjectId;
         u64 _requested_size = 0u;
         u64 _actual_size = 0u;
+        u64 _allocator_charge_bytes = 0u;
         u32 _alignment = 0u;
         u64 _thread_id = 0u;
         u32 _arena_id = 0u;
@@ -122,6 +125,28 @@ namespace Ailu
         const char *_function = nullptr;
         const char *_tag = nullptr;
         u32 _line = 0u;
+    };
+
+    struct AllocatorOwnerTagStats
+    {
+        ObjectId _owner_id = kInvalidObjectId;
+        EMemoryTag _tag = EMemoryTag::kDefault;
+        u64 _requested_bytes = 0u;
+        u64 _allocator_charge_bytes = 0u;
+        u64 _allocation_count = 0u;
+    };
+
+    struct AllocatorOwnerCaptureSnapshot
+    {
+        bool _available = false;
+        u64 _source_allocation_count = 0u;
+        u64 _included_allocation_count = 0u;
+        u64 _truncated_allocation_count = 0u;
+        u64 _unowned_requested_bytes = 0u;
+        u64 _unowned_allocator_charge_bytes = 0u;
+        u64 _unowned_allocation_count = 0u;
+        String _unavailable_reason;
+        Vector<AllocatorOwnerTagStats> _rows;
     };
 
     struct MemoryDebugEvent
@@ -134,8 +159,10 @@ namespace Ailu
         u32 _bin_index = 0u;
         u64 _address = 0u;
         u64 _raw_address = 0u;
+        ObjectId _owner_id = kInvalidObjectId;
         u64 _requested_size = 0u;
         u64 _actual_size = 0u;
+        u64 _allocator_charge_bytes = 0u;
         u32 _alignment = 0u;
         const char *_file = nullptr;
         const char *_function = nullptr;

@@ -4,6 +4,15 @@
 
 namespace Ailu::Render
 {
+    CpuPayloadUsage Sprite::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Inline sprite authoring values and external name bytes; excludes referenced Texture2D");
+        const u64 bytes = sizeof(_uv_rect) + sizeof(_pivot) + sizeof(_size) + sizeof(_border);
+        usage.AddBytes(bytes, bytes);
+        usage.AddString(_name);
+        return usage;
+    }
+
     Vector2f Sprite::GetRenderSize() const
     {
         f32 aspect = 1.0f;

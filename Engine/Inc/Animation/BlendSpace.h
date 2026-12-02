@@ -8,6 +8,7 @@
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Guid.h"
 #include "Objects/Object.h"
+#include "Framework/Common/CpuPayload.h"
 #include "generated/BlendSpace.gen.h"
 
 namespace Ailu
@@ -24,13 +25,19 @@ namespace Ailu
     };
 
     ACLASS()
-    class AILU_API BlendSpaceAsset : public Object
+    class AILU_API BlendSpaceAsset : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
         BlendSpaceAsset();
         explicit BlendSpaceAsset(const String &name);
+        CpuPayloadUsage GetCpuPayloadUsage() const override
+        {
+            auto usage = CpuPayloadUsage::Known("Owned BlendSpace sample array; referenced AnimationClip assets excluded");
+            usage.AddVector(_samples);
+            return usage;
+        }
 
         const Vector<BlendSpaceSample> &Samples() const { return _samples; }
         Vector<BlendSpaceSample> &Samples() { return _samples; }

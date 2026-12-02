@@ -13,6 +13,7 @@
 #include "Framework/Common/MemoryTelemetryTypes.h"
 
 #include <atomic>
+#include <array>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -131,7 +132,8 @@ namespace Ailu
         static constexpr u32 kMaxSmallAllocationSize = 4095u;
 
         Arena &ThreadArena();
-        void *Allocate(u64 size, const char *file, const char *function, u16 line, u64 align, EMemoryTag tag);
+        void *Allocate(u64 size, const char *file, const char *function, u16 line, u64 align, EMemoryTag tag,
+                       ObjectId owner_id = kInvalidObjectId);
         void Deallocate(void *ptr);
         void PrintLeaks();
         void PrintAllocatedInfo();
@@ -140,6 +142,8 @@ namespace Ailu
         void CaptureArenaSnapshots(Vector<AllocatorArenaSnapshot> &snapshots) const;
         bool CapturePageSnapshot(u64 page_address, AllocatorPageSnapshot &snapshot) const;
         void CaptureActiveAllocations(Vector<AllocatorAllocationSnapshot> &snapshots) const;
+        bool CaptureOwnerStats(ObjectId owner_id, Vector<AllocatorOwnerTagStats> &stats) const;
+        void CaptureOwnerStats(AllocatorOwnerCaptureSnapshot &snapshot, u32 max_owner_count) const;
         void CaptureTelemetryStats(AllocatorTelemetryStats &stats) const;
         void CaptureRecentEvents(Vector<MemoryDebugEvent> &events, u32 max_count) const;
         void ClearMemoryDebugEvents();
@@ -183,6 +187,8 @@ namespace Ailu
             u16 _line = 0u;
             bool _is_sys_alloc = false;
             EMemoryTag _tag = EMemoryTag::kDefault;
+            ObjectId _owner_id = kInvalidObjectId;
+            u64 _allocator_charge_bytes = 0u;
         };
 
         void RecordMemoryEvent(const MemoryDebugEvent &event);
@@ -193,6 +199,7 @@ namespace Ailu
         std::atomic<u64> _peak_allocated = 0u;
         u64 _total_allocation_count = 0u;
         u64 _total_free_count = 0u;
+        std::array<AllocatorTagTelemetryStats, static_cast<size_t>(EMemoryTag::kCount)> _tag_stats{};
         u64 _active_system_allocation_count = 0u;
         u64 _active_system_reserved_bytes = 0u;
         mutable u64 _peak_reserved_bytes = 0u;

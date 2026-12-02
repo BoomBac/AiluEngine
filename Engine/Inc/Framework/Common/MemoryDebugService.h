@@ -7,6 +7,24 @@
 
 namespace Ailu
 {
+    struct GpuOwnerAllocationStats
+    {
+        ObjectId _owner_id = kInvalidObjectId;
+        u64 _live_bytes = 0u, _retiring_bytes = 0u, _placed_bytes = 0u, _committed_bytes = 0u;
+        u64 _allocation_count = 0u, _retiring_allocation_count = 0u;
+    };
+
+    struct GpuOwnerAllocationSnapshot
+    {
+        bool _available = false, _partial = false;
+        u64 _duplicate_allocation_count = 0u, _conflicting_allocation_count = 0u;
+        u64 _unowned_bytes = 0u, _unowned_allocation_count = 0u;
+        u64 _unowned_retiring_bytes = 0u;
+        u64 _source_allocation_count = 0u, _included_allocation_count = 0u, _truncated_allocation_count = 0u;
+        String _coverage_note;
+        Vector<GpuOwnerAllocationStats> _owners;
+    };
+
     class AILU_API MemoryDebugService
     {
     public:
@@ -18,6 +36,9 @@ namespace Ailu
         void SetTrackLeaks(bool track_leaks) { _track_leaks = track_leaks; }
         void SetDetailedCaptureEnabled(bool enabled) { _detailed_capture_enabled = enabled; }
         void NotifyDebugPanelVisible(u64 current_frame);
+        // Main-thread explicit refresh; does not change shared sampling/pause settings or save a snapshot.
+        void RefreshAllocatorSnapshot();
+        bool CaptureAllocatorPage(u64 page_address, AllocatorPageSnapshot &out) const;
         bool IsPaused() const { return _paused; }
         bool IsTrackLeaksEnabled() const { return _track_leaks; }
         bool IsDetailedCaptureEnabled() const { return _detailed_capture_enabled; }
@@ -36,9 +57,23 @@ namespace Ailu
         Vector<MemoryLifecycleMarker> RecentMarkers(u32 max_count = kMemoryDebugLifecycleMarkerCapacity) const;
         void ClearLifecycleMarkers();
 
-        EngineMemoryStatsSnapshot CaptureEngineStats(bool include_gpu = true) const;
+        EngineMemoryStatsSnapshot CaptureEngineStats(bool include_gpu = true, u32 cpu_asset_limit = 0u) const;
+        // Detailed ledger only. Logical inventory's primary NativeResource never represents all streams or versions.
+        static GpuOwnerAllocationSnapshot AggregateGpuAllocations(const GpuMemorySnapshot &snapshot,
+                                                                   u32 max_owners = kMemoryInventoryMaxExportLimit);
         EngineMemoryInventorySnapshot CaptureEngineInventory(u32 max_entries = kMemoryInventoryDefaultLimit, u32 offset = 0u,
-                                                             bool include_retiring = true) const;
+                                                             bool include_retiring = true, u32 cpu_asset_limit = 0u,
+                                                             bool include_objects = true,
+                                                             u32 object_limit = kMemoryInventoryMaxExportLimit) const;
+        EngineMemoryInventorySnapshot CaptureObjectMemoryInventory(u32 max_objects = kMemoryInventoryMaxExportLimit) const;
+        static u64 ProcessMemorySessionId() noexcept;
+        static bool CanCompareObjectMemorySessions(u64 left_session_id, u64 right_session_id) noexcept
+        { return left_session_id != 0u && left_session_id == right_session_id; }
+        static ObjectMemoryCoverageSummary BuildObjectMemoryRows(
+            const CpuAssetPayloadStats &payload, const AllocatorOwnerCaptureSnapshot &cpu_owner_capture,
+            const Vector<GpuResourceInventoryEntry> &gpu_resources, const GpuResourceInventorySummary &gpu_summary,
+            const GpuOwnerAllocationSnapshot &gpu_physical, u32 max_objects, u64 session_id,
+            Vector<ObjectMemorySnapshot> &out_objects);
         EngineTelemetrySnapshotRecord CreateTelemetrySnapshot(bool include_gpu = true,
                                                               f64 ttl_sec = kMemoryTelemetrySnapshotDefaultTtlSec) const;
         bool QueryTelemetrySnapshot(StringView snapshot_id, EngineTelemetrySnapshotRecord &out,

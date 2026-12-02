@@ -28,6 +28,8 @@ namespace Ailu::RHI::DX12
 
     void D3DDeviceTexture::UploadImpl(Render::GraphicsContext *ctx, Render::RHICommandBuffer *cmd, Render::UploadParams *params)
     {
+        FreezeAllocationOwner();
+        const GpuResourceIdentity identity{ID(), AllocationOwnerId()};
         auto *context = static_cast<D3DContext *>(ctx);
         auto *device = context->GetDevice();
         ComPtr<ID3D12Resource> replacement;
@@ -38,7 +40,7 @@ namespace Ailu::RHI::DX12
         const bool allow_placed = eligible && allocator_for_creation != nullptr;
         const auto budget = allow_placed ? context->QueryDxgiVideoMemoryStats() : DxgiVideoMemoryStats{};
         const auto result = CreateTextureResource(device, _physical_desc, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                  context->GpuMemoryAllocator(), allow_placed,
+                                                  context->GpuMemoryAllocator(), identity, allow_placed,
                                                   allow_placed ? &budget : nullptr, replacement.GetAddressOf());
         if (!result)
         {

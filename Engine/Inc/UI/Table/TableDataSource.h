@@ -50,6 +50,13 @@ namespace Ailu
                 return false;
             }
 
+            virtual bool OnCellDoubleClicked(i32 row, i32 column)
+            {
+                (void)row;
+                (void)column;
+                return false;
+            }
+
             virtual void Sort(i32 column, bool ascending) {}
         };
     }// namespace UI

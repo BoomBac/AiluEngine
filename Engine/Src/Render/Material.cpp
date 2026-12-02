@@ -14,6 +14,21 @@
 
 namespace Ailu::Render
 {
+    CpuPayloadUsage Material::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Persistent pass blocks and cached values; excludes binding/STL metadata, references and frame/upload pools");
+        for (const auto &block : _property_blocks)
+        {
+            if (block._data == nullptr) continue;
+            usage.AddBytes(block._size, block._size);
+        }
+        for (const auto &[property_id, value] : _property_values)
+        {
+            usage.AddVector(value._data);
+        }
+        return usage;
+    }
+
     Material::Material(Shader *shader, String name) : _p_shader(shader)
     {
         //AL_ASSERT(s_total_material_num < RenderConstants::kMaxMaterialDataCount);
@@ -159,7 +174,7 @@ namespace Ailu::Render
         _resource_binding_version = other._resource_binding_version;
         _draw_state_version = other._draw_state_version;
     }
-    Material::Material(Material &&other) noexcept
+    Material::Material(Material &&other)
     {
         _name = std::move(other._name);
         _shader_ref = std::move(other._shader_ref);
@@ -498,7 +513,6 @@ namespace Ailu::Render
         draw_state._pass_index = pass_index;
         draw_state._variant_hash = variant_hash;
         draw_state._is_ready = is_ready;
-        draw_state._pipeline_shader_hash = pass_variant._shader_hash;
         RasterizerState raster_state = _p_active_shader->PipelineRasterizerState(pass_index);
         raster_state._cull_mode = _cull_mode;
         raster_state.Hash(RasterizerState::_s_hash_obj.GenHash(raster_state));
@@ -870,7 +884,7 @@ namespace Ailu::Render
             return 0u;
 
         const ShaderVariantHash active_variant_hash = _pass_variants[pass_index]._variant_hash;
-        const u64 shader_id = shader->ID();
+        const ObjectId shader_id = shader->ID();
         if (!_shadow_variant_cache.empty()
             && (_shadow_variant_cache.front()._draw_state_version != _draw_state_version
                 || _shadow_variant_cache.front()._shader_id != shader_id))

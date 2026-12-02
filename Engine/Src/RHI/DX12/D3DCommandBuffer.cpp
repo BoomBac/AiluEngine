@@ -126,7 +126,7 @@ namespace Ailu::RHI::DX12
         ThrowIfFailed(_p_cmd->Close());
         _is_cmd_closed = true;
         _is_submitted = false;
-        _upload_buf = MakeScope<UploadBuffer>(std::format("CmdUploadBuffer_{}", _id));
+        _upload_buf = MakeScope<UploadBuffer>(std::format("CmdUploadBuffer_{}", ID()));
         _cur_cbv_heap_id = -1;
         _fence_value = 0u;
         _barrier_cache.reserve(64u);

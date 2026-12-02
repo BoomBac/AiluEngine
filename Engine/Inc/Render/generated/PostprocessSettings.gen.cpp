@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Render::Z_Construct_BloomSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -106,7 +106,7 @@ return Ailu::Render::BloomSettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_BloomSettings(&Ailu::Render::BloomSettings::StaticType, "Ailu::Render::BloomSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_ToneMappingSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -204,7 +204,7 @@ return Ailu::Render::ToneMappingSettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_ToneMappingSettings(&Ailu::Render::ToneMappingSettings::StaticType, "Ailu::Render::ToneMappingSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_AutoExposureSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -428,7 +428,7 @@ return Ailu::Render::AutoExposureSettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_AutoExposureSettings(&Ailu::Render::AutoExposureSettings::StaticType, "Ailu::Render::AutoExposureSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_DepthOfFieldSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -526,7 +526,7 @@ return Ailu::Render::DepthOfFieldSettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_DepthOfFieldSettings(&Ailu::Render::DepthOfFieldSettings::StaticType, "Ailu::Render::DepthOfFieldSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_LensFlareElementSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -855,7 +855,7 @@ return Ailu::Render::LensFlareElementSettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_LensFlareElementSettings(&Ailu::Render::LensFlareElementSettings::StaticType, "Ailu::Render::LensFlareElementSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_LensFlareSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -995,7 +995,7 @@ return Ailu::Render::LensFlareSettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_LensFlareSettings(&Ailu::Render::LensFlareSettings::StaticType, "Ailu::Render::LensFlareSettings");
 const Ailu::Type* Ailu::Render::Z_Construct_PostprocessSettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1133,7 +1133,7 @@ return Ailu::Render::PostprocessSettings::StaticType();
 return Ailu::Render::PostprocessSettings::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_PostprocessSettings(&Ailu::Render::PostprocessSettings::StaticType, "Ailu::Render::PostprocessSettings");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EToneMappingMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EToneMappingMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EToneMappingMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EToneMappingMode_Type()
 {
@@ -1160,7 +1160,7 @@ return s_enum_type_EToneMappingMode.get();
 }
 //Enum EToneMappingMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EDisplayOutput = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EDisplayOutput = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EDisplayOutput begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EDisplayOutput_Type()
 {
@@ -1186,7 +1186,7 @@ return s_enum_type_EDisplayOutput.get();
 }
 //Enum EDisplayOutput end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EExposureMeteringMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EExposureMeteringMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EExposureMeteringMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EExposureMeteringMode_Type()
 {
@@ -1211,7 +1211,7 @@ return s_enum_type_EExposureMeteringMode.get();
 }
 //Enum EExposureMeteringMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ELensFlareElementType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELensFlareElementType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ELensFlareElementType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ELensFlareElementType_Type()
 {
@@ -1236,7 +1236,7 @@ return s_enum_type_ELensFlareElementType.get();
 }
 //Enum ELensFlareElementType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ELensFlareGhostProfileType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELensFlareGhostProfileType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ELensFlareGhostProfileType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ELensFlareGhostProfileType_Type()
 {

@@ -23,6 +23,9 @@ namespace Ailu::RHI::DX12
 
     // Keeps creation-policy selection inside the DX12 factory; allocator and budget are borrowed from the owning context.
     AILU_API BufferCreationResult CreateBufferResource(ID3D12Device *device, const BufferDesc &desc,
+                                                       D3DGpuMemoryAllocator &allocation_owner, GpuResourceIdentity identity, bool allow_placed,
+                                                       const DxgiVideoMemoryStats *budget, ID3D12Resource **resource);
+    AILU_API BufferCreationResult CreateBufferResource(ID3D12Device *device, const BufferDesc &desc,
                                                        D3DGpuMemoryAllocator &allocation_owner, bool allow_placed,
                                                        const DxgiVideoMemoryStats *budget, ID3D12Resource **resource);
 

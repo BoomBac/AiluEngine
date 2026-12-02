@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __GRAPHASSET_GEN_H__
 //Class GraphAsset begin...........................
-#define GRAPHASSET_GEN_H_12_GENERATED_BODY \
+#define GRAPHASSET_GEN_H_13_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_GraphAsset_Type();\
                                 static const Type* GetPrivateStaticClass();\

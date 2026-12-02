@@ -75,6 +75,12 @@ namespace Ailu
             bool HasTextSelection() const { return _select_start != _select_end; }
             void CopySelectedTextToClipboard() const;
             Vector2f MeasureDesiredSize() override;
+            Vector2f MeasureDesiredSize(f32 available_width) override;
+            // Soft wrapping preserves the original text; disabled by default for existing assets.
+            void SetAutoWrap(bool enabled);
+            bool IsAutoWrapEnabled() const { return _auto_wrap; }
+            void SetWrapWidth(f32 width); // Optional content-width cap; zero follows the supplied layout width.
+            f32 WrapWidth() const { return _wrap_width; }
             f32 FontSize() const { return _font_size; }
             void SetFontRole(EUIFontRole role);
             EUIFontRole FontRole() const { return _font_role; }
@@ -90,6 +96,10 @@ namespace Ailu
             UIControlVisualOverride *GetPropertyVisualOverride() override { return &_style_override; }
             void UpdateTextLayout(bool record_dirty_reason = true);
             void MarkTextLayoutDirty(bool record_dirty_reason = true);
+            void PostArrange() override;
+            const String &GetLayoutText() const { return _layout_source_offsets.empty() ? _text : _layout_text; }
+            u32 LayoutToSourceOffset(u32 offset) const;
+            u32 SourceToLayoutOffset(u32 offset, u32 line_start, u32 line_end) const;
             Vector2f GetAlignedTextPosition() const;
             u32 IndexFromMouse(Vector2f mouse_position) const;
             void DrawTextSelection(UIRenderer &r, Vector2f aligned_position);
@@ -107,6 +117,14 @@ namespace Ailu
             f32 _font_size = 14.0f;
             APROPERTY()
             String _text;
+            APROPERTY()
+            bool _auto_wrap = false;
+            APROPERTY()
+            f32 _wrap_width = 0.0f;
+            String _layout_text;
+            Vector<u32> _layout_source_offsets;
+            f32 _available_wrap_width = -1.0f;
+            f32 _text_layout_wrap_width = -1.0f;
             Vector2f _text_size;
             Vector4f _text_visual_bounds;
             Render::TextLayoutResult _text_layout_cache;
@@ -211,6 +229,7 @@ namespace Ailu
         public:
             Border();
             Vector2f MeasureDesiredSize() override;
+            Vector2f MeasureDesiredSize(f32 available_width) override;
             void Thickness(f32 thickness);
             void Thickness(Vector4f ltrb);
             Vector4f Thickness() const { return _thickness; }

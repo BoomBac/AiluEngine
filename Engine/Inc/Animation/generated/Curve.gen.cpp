@@ -6,7 +6,7 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
-static std::unique_ptr<Ailu::Enum> s_enum_type_EInterpolationType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EInterpolationType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EInterpolationType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EInterpolationType_Type()
 {

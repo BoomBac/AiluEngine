@@ -498,6 +498,16 @@ namespace Ailu::RHI::DX12
     {
     }
 
+    CpuPayloadUsage D3DRayTracingShader::GetCpuPayloadUsage() const
+    {
+        auto usage = RayTracingShader::GetCpuPayloadUsage();
+        if (!usage._available) return usage;
+        usage._coverage_note = "Unique retained DXR bytecode, CPU constant arrays/source path; excludes reflection/COM/PSO internals and GPU shader tables";
+        const u64 bytes = _retained_bytecode_bytes.load(std::memory_order_acquire);
+        usage.AddBytes(bytes, bytes);
+        return usage;
+    }
+
     void D3DRayTracingShader::DispatchRays(RHICommandBuffer *cmd, u32 w, u32 h, u32 depth,
                                            const Render::DispatchBindingSnapshot &snapshot)
     {
@@ -683,6 +693,14 @@ namespace Ailu::RHI::DX12
         _binding_layout = Render::BuildShaderBindingLayout(_bind_res_infos, _binding_layout_version++);
         auto &variant = _dxr_variants[variant_hash];
         variant._byte_code = _byte_code;
+        {
+            std::set<const ID3DBlob *> retained_blobs;
+            u64 retained_bytes = 0u;
+            for (const auto &[hash, retained_variant] : _dxr_variants)
+                if (retained_variant._byte_code != nullptr && retained_blobs.insert(retained_variant._byte_code.Get()).second)
+                    retained_bytes += retained_variant._byte_code->GetBufferSize();
+            _retained_bytecode_bytes.store(retained_bytes, std::memory_order_release);
+        }
         variant._global_root_signature = _global_root_signature;
         ComPtr<ID3D12Device5> device = _dev;
         const auto byte_code = _byte_code;

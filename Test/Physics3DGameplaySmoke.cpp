@@ -748,7 +748,6 @@ int main(int argc, char **argv)
     }
     TimeMgr::s_time_scale = 1;
     TimeMgr::Shutdown();
-    ObjectRegister::Shutdown();
     Allocator::Shutdown();
     LogMgr::Shutdown();
     return result;

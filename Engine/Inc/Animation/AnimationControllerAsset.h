@@ -7,6 +7,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
 #include "Objects/Object.h"
+#include "Framework/Common/CpuPayload.h"
 #include "generated/AnimationControllerAsset.gen.h"
 
 namespace Ailu
@@ -143,13 +144,14 @@ namespace Ailu
     };
 
     ACLASS()
-    class AILU_API AnimationControllerAsset : public Object
+    class AILU_API AnimationControllerAsset : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
         AnimationControllerAsset();
         explicit AnimationControllerAsset(const String &name);
+        CpuPayloadUsage GetCpuPayloadUsage() const override;
 
         const Vector<AnimationParameterDesc> &Parameters() const { return _parameters; }
         Vector<AnimationParameterDesc> &Parameters() { return _parameters; }

@@ -548,7 +548,7 @@ int wmain(int argc, wchar_t **argv)
         ray_trace->_denoiser = capture_guides ? EPathTracingDenoiser::kOidnGpu : EPathTracingDenoiser::kNone;
         ray_trace->_denoiser_use_guides = capture_guides;
         ray_trace->_denoiser_quality = EPathTracingDenoiserQuality::kBalanced;
-        const u64 view_id = MakeRenderViewId(scene->HashCode(), camera->RuntimeId(), ERenderPurpose::kCamera);
+        const u64 view_id = MakeRenderViewId(scene->ID(), camera->RuntimeId(), ERenderPurpose::kCamera);
 
         state._app = &app;
         state._ray_trace = ray_trace;

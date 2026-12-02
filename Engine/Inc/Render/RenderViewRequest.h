@@ -12,7 +12,7 @@ namespace Ailu::Render
         Ref<Camera> _camera;
         Ref<RenderTexture> _output;
         RenderRequest _settings{};
-        u64 _scene_identity = 0u;
+        ObjectId _scene_identity = kInvalidObjectId;
         u64 _source_camera_id = 0u;
         u64 _view_id = 0u;
         u64 _sequence = 0u;
@@ -27,7 +27,7 @@ namespace Ailu::Render
         Ref<Camera> _camera;
         Ref<RenderTexture> _output;
         RenderRequest _settings{};
-        u64 _scene_identity = 0u;
+        ObjectId _scene_identity = kInvalidObjectId;
         u64 _sequence = 0u;
         std::function<bool()> _is_current;
         CaptureGraphCompletion _record_completion;

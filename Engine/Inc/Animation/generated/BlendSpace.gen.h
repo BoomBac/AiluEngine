@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __BLENDSPACE_GEN_H__
 //Class BlendSpaceAsset begin...........................
-#define BLENDSPACE_GEN_H_29_GENERATED_BODY \
+#define BLENDSPACE_GEN_H_30_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_BlendSpaceAsset_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::BlendSpaceAsset>(
 //Class BlendSpaceAsset end...........................
 
 //Struct BlendSpaceSample begin...........................
-#define BLENDSPACE_GEN_H_18_GENERATED_BODY \
+#define BLENDSPACE_GEN_H_19_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_BlendSpaceSample_Type();\
                                 static const Type* GetPrivateStaticClass();\

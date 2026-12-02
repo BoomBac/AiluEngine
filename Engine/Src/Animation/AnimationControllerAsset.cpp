@@ -2,6 +2,23 @@
 
 namespace Ailu
 {
+    CpuPayloadUsage AnimationControllerAsset::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Owned parameter/state/transition arrays, nested conditions/indices and external names; motion assets excluded");
+        usage.AddVector(_parameters);
+        usage.AddVector(_states);
+        usage.AddVector(_transitions);
+        usage.AddVector(_any_state_transitions);
+        for (const auto &parameter : _parameters) usage.AddString(parameter._name);
+        for (const auto &state : _states)
+        {
+            usage.AddString(state._name);
+            usage.AddVector(state._transitions);
+        }
+        for (const auto &transition : _transitions) usage.AddVector(transition._conditions);
+        return usage;
+    }
+
     AnimationControllerAsset::AnimationControllerAsset() : Object("AnimationControllerAsset")
     {
     }

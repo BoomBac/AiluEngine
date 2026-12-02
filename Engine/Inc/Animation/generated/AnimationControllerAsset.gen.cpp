@@ -9,7 +9,7 @@ using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_AnimationControllerAsset_Type()
 {
 Ailu::Object::StaticType();
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -149,7 +149,7 @@ return Ailu::AnimationControllerAsset::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationControllerAsset(&Ailu::AnimationControllerAsset::StaticType, "Ailu::AnimationControllerAsset");
 const Ailu::Type* Ailu::Z_Construct_AnimationParameterDesc_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -247,7 +247,7 @@ return Ailu::AnimationParameterDesc::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationParameterDesc(&Ailu::AnimationParameterDesc::StaticType, "Ailu::AnimationParameterDesc");
 const Ailu::Type* Ailu::Z_Construct_AnimationMotion_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -366,7 +366,7 @@ return Ailu::AnimationMotion::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationMotion(&Ailu::AnimationMotion::StaticType, "Ailu::AnimationMotion");
 const Ailu::Type* Ailu::Z_Construct_AnimationState_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -506,7 +506,7 @@ return Ailu::AnimationState::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationState(&Ailu::AnimationState::StaticType, "Ailu::AnimationState");
 const Ailu::Type* Ailu::Z_Construct_AnimationCondition_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -646,7 +646,7 @@ return Ailu::AnimationCondition::GetPrivateStaticClass();
 ClassTypeRegister s_register_AnimationCondition(&Ailu::AnimationCondition::StaticType, "Ailu::AnimationCondition");
 const Ailu::Type* Ailu::Z_Construct_AnimationTransition_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -805,7 +805,7 @@ return Ailu::AnimationTransition::StaticType();
 return Ailu::AnimationTransition::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_AnimationTransition(&Ailu::AnimationTransition::StaticType, "Ailu::AnimationTransition");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAnimationParameterType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAnimationParameterType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAnimationParameterType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAnimationParameterType_Type()
 {
@@ -832,7 +832,7 @@ return s_enum_type_EAnimationParameterType.get();
 }
 //Enum EAnimationParameterType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAnimationMotionType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAnimationMotionType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAnimationMotionType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAnimationMotionType_Type()
 {
@@ -857,7 +857,7 @@ return s_enum_type_EAnimationMotionType.get();
 }
 //Enum EAnimationMotionType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAnimationConditionOp = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAnimationConditionOp = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAnimationConditionOp begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_EAnimationConditionOp_Type()
 {

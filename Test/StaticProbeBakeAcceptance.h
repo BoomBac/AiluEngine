@@ -81,7 +81,7 @@ namespace
             return entity;
         };
         const ECS::Entity source_group = make_group(scene), destination_group = make_group(*destination);
-        bool passed = source != nullptr && source_group == destination_group && scene.HashCode() != destination->HashCode() &&
+        bool passed = source != nullptr && source_group == destination_group && scene.ID() != destination->ID() &&
                       !scene.GetEntityGuid(source_group).IsEmpty() && scene.GetEntityGuid(source_group) != destination->GetEntityGuid(destination_group);
         u32 stage = 0u, frame = 0u, capture_count = 0u;
         constexpr u64 kSeededRevision = 1000u;

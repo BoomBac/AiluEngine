@@ -10,6 +10,65 @@
 
 namespace Ailu::Render
 {
+    namespace
+    {
+        template<typename T, EMemoryTag Tag, typename SourceAllocator>
+        void MoveRangeToOwned(OwnedHeapVector<T, Tag> &destination, std::vector<T, SourceAllocator> &source)
+        {
+            // Reserve once and move elements explicitly: the math namespace's generic operator- conflicts with MSVC move_iterator distance.
+            destination.reserve(source.size());
+            destination.clear();
+            for (auto &value : source) destination.emplace_back(std::move(value));
+        }
+    }
+
+    CpuPayloadUsage Mesh::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known(
+            "Owned geometry and derived arrays plus imported material strings/metadata and reference slots. "
+            "Material standard strings/vectors are Payload-only and not Owner allocator tracked; excludes "
+            "Object/control-block, allocator/node overhead, references and GPU backing. Payload is independent from allocator accounting.");
+        usage.AddString(_name);
+        usage.AddVector(_vertices);
+        usage.AddVector(_normals);
+        usage.AddVector(_tangents);
+        usage.AddVector(_colors);
+        for (const auto &uv : _uvs) usage.AddVector(uv);
+        usage.AddVector(_submeshes);
+        for (const auto &submesh : _submeshes) usage.AddVector(submesh._indices);
+        usage.AddVector(_bounds);
+        usage.AddVector(_triangle_bounds);
+        usage.AddVector(_triangle_data);
+        usage.AddVector(_bvh_nodes);
+        usage.AddVector(_submesh_bvh_node_ranges);
+        usage.AddVector(_imported_taterials);
+        for (const auto &material : _imported_taterials)
+        {
+            usage.AddString(material._name);
+            usage.AddString(material._local_id);
+            usage.AddString(material._binding_key);
+            usage.AddVector(material._legacy_slots);
+            for (const auto &texture : material._textures) usage.AddString(texture);
+        }
+        usage.AddVector(_index_buffers);
+        return usage;
+    }
+
+    CpuPayloadUsage SkeletonMesh::GetCpuPayloadUsage() const
+    {
+        auto usage = Mesh::GetCpuPayloadUsage();
+        if (!usage._available) return usage;
+        usage._coverage_note =
+            "Mesh payload plus owned bone weights/indices and retained previous vertices. "
+            "Imported material standard strings/vectors are Payload-only and not Owner allocator tracked; excludes "
+            "Object/control-block, allocator/node overhead, references, referenced SkeletonAsset and GPU backing. "
+            "Payload is independent from allocator accounting.";
+        usage.AddVector(_bone_weights);
+        usage.AddVector(_bone_indices);
+        usage.AddVector(_previous_vertices);
+        return usage;
+    }
+
     String GetImportedMaterialLocalId(const Mesh::ImportedMaterialInfo &material)
     {
         if (!material._local_id.empty())
@@ -25,14 +84,27 @@ namespace Ailu::Render
     }
 
 #pragma region Mesh
-	Mesh::Mesh(Mesh &&) noexcept = default;
-	Mesh &Mesh::operator=(Mesh &&) noexcept = default;
 	std::span<const TriangleData> Mesh::GetTriangleData() const noexcept
 	{
 		return _triangle_data;
 	}
 
 	Mesh::Mesh()
+		: _vertices(OwnedHeapAllocator<Vector3f, EMemoryTag::kResource>(ID())),
+		  _normals(OwnedHeapAllocator<Vector3f, EMemoryTag::kResource>(ID())),
+		  _tangents(OwnedHeapAllocator<Vector4f, EMemoryTag::kResource>(ID())),
+		  _colors(OwnedHeapAllocator<Color, EMemoryTag::kResource>(ID())),
+		  _uvs{OwnedHeapVector<Vector2f, EMemoryTag::kResource>(OwnedHeapAllocator<Vector2f, EMemoryTag::kResource>(ID())),
+		       OwnedHeapVector<Vector2f, EMemoryTag::kResource>(OwnedHeapAllocator<Vector2f, EMemoryTag::kResource>(ID())),
+		       OwnedHeapVector<Vector2f, EMemoryTag::kResource>(OwnedHeapAllocator<Vector2f, EMemoryTag::kResource>(ID())),
+		       OwnedHeapVector<Vector2f, EMemoryTag::kResource>(OwnedHeapAllocator<Vector2f, EMemoryTag::kResource>(ID()))},
+		  _submeshes(OwnedHeapAllocator<Submesh, EMemoryTag::kResource>(ID())),
+		  _bounds(OwnedHeapAllocator<AABB, EMemoryTag::kResource>(ID())),
+		  _triangle_bounds(OwnedHeapAllocator<AABB, EMemoryTag::kResource>(ID())),
+		  _triangle_data(OwnedHeapAllocator<TriangleData, EMemoryTag::kResource>(ID())),
+		  _bvh_nodes(OwnedHeapAllocator<BVHNode, EMemoryTag::kResource>(ID())),
+		  _submesh_bvh_node_ranges(OwnedHeapAllocator<Vector2UInt, EMemoryTag::kResource>(ID())),
+		  _index_buffers(OwnedHeapAllocator<Ref<IndexBuffer>, EMemoryTag::kResource>(ID()))
 	{
 		_vertex_count = 0u;
 	}
@@ -107,7 +179,7 @@ namespace Ailu::Render
 	void Mesh::SetVertices(HeapVector<Vector3f, EMemoryTag::kResource> &&vertices)
 	{
 		_vertex_count = static_cast<u32>(vertices.size());
-		_vertices = std::move(vertices);
+		MoveRangeToOwned(_vertices, vertices);
 	}
 	void Mesh::SetNormals(std::span<const Vector3f> normals)
 	{
@@ -115,7 +187,7 @@ namespace Ailu::Render
 	}
 	void Mesh::SetNormals(HeapVector<Vector3f, EMemoryTag::kResource> &&normals)
 	{
-		_normals = std::move(normals);
+		MoveRangeToOwned(_normals, normals);
 	}
 	void Mesh::SetTangents(std::span<const Vector4f> tangents)
 	{
@@ -123,7 +195,7 @@ namespace Ailu::Render
 	}
 	void Mesh::SetTangents(HeapVector<Vector4f, EMemoryTag::kResource> &&tangents)
 	{
-		_tangents = std::move(tangents);
+		MoveRangeToOwned(_tangents, tangents);
 	}
 	void Mesh::SetColors(std::span<const Color> colors)
 	{
@@ -131,7 +203,7 @@ namespace Ailu::Render
 	}
 	void Mesh::SetColors(HeapVector<Color, EMemoryTag::kResource> &&colors)
 	{
-		_colors = std::move(colors);
+		MoveRangeToOwned(_colors, colors);
 	}
 	void Mesh::SetBounds(std::span<const AABB> bounds)
 	{
@@ -140,22 +212,25 @@ namespace Ailu::Render
 	void Mesh::SetDerivedData(HeapVector<AABB, EMemoryTag::kResource> &&triangle_bounds, HeapVector<TriangleData, EMemoryTag::kResource> &&triangle_data,
 		HeapVector<BVHNode, EMemoryTag::kResource> &&bvh_nodes, HeapVector<Vector2UInt, EMemoryTag::kResource> &&bvh_node_ranges, u32 triangle_count)
 	{
-		_triangle_bounds = std::move(triangle_bounds);
-		_triangle_data = std::move(triangle_data);
-		_bvh_nodes = std::move(bvh_nodes);
-		_submesh_bvh_node_ranges = std::move(bvh_node_ranges);
+		MoveRangeToOwned(_triangle_bounds, triangle_bounds);
+		MoveRangeToOwned(_triangle_data, triangle_data);
+		MoveRangeToOwned(_bvh_nodes, bvh_nodes);
+		MoveRangeToOwned(_submesh_bvh_node_ranges, bvh_node_ranges);
 		_triangle_count = triangle_count;
 		_derived_data_ready = true;
 	}
 	void Mesh::AddSubmesh(std::span<const u32> indices)
 	{
-		HeapVector<u32, EMemoryTag::kResource> index_data;
+		OwnedHeapVector<u32, EMemoryTag::kResource> index_data{OwnedHeapAllocator<u32, EMemoryTag::kResource>(ID())};
 		index_data.assign(indices.begin(), indices.end());
-		_submeshes.emplace_back(std::move(index_data));
+		_submeshes.emplace_back(ID());
+		_submeshes.back()._indices = std::move(index_data);
 	}
 	void Mesh::AddSubmesh(HeapVector<u32, EMemoryTag::kResource> &&indices)
 	{
-		_submeshes.emplace_back(std::move(indices));
+		Submesh submesh(ID());
+		MoveRangeToOwned(submesh._indices, indices);
+		_submeshes.emplace_back(std::move(submesh));
 	}
 	std::span<const u32> Mesh::GetIndices(u16 submesh_index) const noexcept
 	{
@@ -314,7 +389,7 @@ namespace Ailu::Render
 					reordered_indices[new_base + 1u] = submesh._indices[old_base + 1u];
 					reordered_indices[new_base + 2u] = submesh._indices[old_base + 2u];
 				}
-				submesh._indices = std::move(reordered_indices);
+				MoveRangeToOwned(submesh._indices, reordered_indices);
 
 				_submesh_bvh_node_ranges[submesh_index] = Vector2UInt{ static_cast<u32>(_bvh_nodes.size()), static_cast<u32>(result._nodes.size()) };
 				_bvh_nodes.insert(_bvh_nodes.end(), result._nodes.begin(), result._nodes.end());
@@ -349,7 +424,7 @@ namespace Ailu::Render
 			LOG_WARNING("Mesh::SetUVs: mesh({}) only support one uv channel", _name);
 			return;
 		}
-		_uvs[channel] = std::move(uv);
+		MoveRangeToOwned(_uvs[channel], uv);
 	}
 	void Mesh::BuildDerivedData()
 	{
@@ -395,6 +470,8 @@ namespace Ailu::Render
 		if (!desc_list.empty())
 		{
 			_vertex_buffer = VertexBuffer::Create(desc_list, _name);
+			if (!_vertex_buffer->SetAllocationOwnerId(ID()))
+				LOG_ERROR("Mesh {} could not assign its VertexBuffer allocation owner before creation", ID());
 			if (_vertices.size()) 
 				_vertex_buffer->SetStream(reinterpret_cast<u8 *>(_vertices.data()), _vertex_count * ShaderDateTypeSize(EShaderDateType::kFloat3), vert_index, false);
 			if (_normals.size()) 
@@ -413,6 +490,8 @@ namespace Ailu::Render
 			if (submesh._indices.size())
 			{
 				_index_buffers[i] = IndexBuffer::Create(submesh._indices.data(), (u32)submesh._indices.size());
+				if (!_index_buffers[i]->SetAllocationOwnerId(ID()))
+					LOG_ERROR("Mesh {} could not assign its IndexBuffer allocation owner before creation", ID());
 				String ib_name = std::format("{}_{}", _name, i);
 				_index_buffers[i]->Name(ib_name);
 				GraphicsContext::Get().CreateResource(_index_buffers[i].get());
@@ -423,7 +502,11 @@ namespace Ailu::Render
 
 #pragma region SkeletonMesh
 	//----------------------------------------------------------------------SkinedMesh---------------------------------------------------------------------------
-	SkeletonMesh::SkeletonMesh() : Mesh()
+	SkeletonMesh::SkeletonMesh()
+		: Mesh(),
+		  _bone_weights(OwnedHeapAllocator<Vector4f, EMemoryTag::kResource>(ID())),
+		  _bone_indices(OwnedHeapAllocator<Vector4D<u32>, EMemoryTag::kResource>(ID())),
+		  _previous_vertices(OwnedHeapAllocator<Vector3f, EMemoryTag::kResource>(ID()))
 	{
 
 	}
@@ -453,7 +536,7 @@ namespace Ailu::Render
 
 	void SkeletonMesh::SetBoneWeights(HeapVector<Vector4f, EMemoryTag::kResource> &&bone_weights)
 	{
-		_bone_weights = std::move(bone_weights);
+		MoveRangeToOwned(_bone_weights, bone_weights);
 	}
 
 	void SkeletonMesh::SetBoneIndices(std::span<const Vector4D<u32>> bone_indices)
@@ -463,7 +546,7 @@ namespace Ailu::Render
 
 	void SkeletonMesh::SetBoneIndices(HeapVector<Vector4D<u32>, EMemoryTag::kResource> &&bone_indices)
 	{
-		_bone_indices = std::move(bone_indices);
+		MoveRangeToOwned(_bone_indices, bone_indices);
 	}
 
 	bool SkeletonMesh::RemapBoneIndices(std::span<const u16> bone_remap)
@@ -573,6 +656,8 @@ namespace Ailu::Render
 			prev_vert_index = count++;
 		}
 		_vertex_buffer = VertexBuffer::Create(desc_list, _name);
+		if (!_vertex_buffer->SetAllocationOwnerId(ID()))
+			LOG_ERROR("SkeletonMesh {} could not assign its VertexBuffer allocation owner before creation", ID());
 		if (_vertices.size()) 
 		{
 			_vertex_buffer->SetStream(reinterpret_cast<u8 *>(_vertices.data()), _vertex_count * ShaderDateTypeSize(EShaderDateType::kFloat3), vert_index, true);
@@ -598,6 +683,8 @@ namespace Ailu::Render
 			{
 				_triangle_count += (u32) submesh._indices.size();
 			_index_buffers[i] = IndexBuffer::Create(submesh._indices.data(), (u32)submesh._indices.size());
+				if (!_index_buffers[i]->SetAllocationOwnerId(ID()))
+					LOG_ERROR("SkeletonMesh {} could not assign its IndexBuffer allocation owner before creation", ID());
 				_index_buffers[i]->Name(std::format("{}_{}", _name, i));
 				GraphicsContext::Get().CreateResource(_index_buffers[i].get());
 			}

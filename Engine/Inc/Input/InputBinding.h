@@ -36,6 +36,18 @@ namespace Ailu
         InputBinding(InputBinding &&other) noexcept = default;
         InputBinding &operator=(const InputBinding &other);
         InputBinding &operator=(InputBinding &&other) noexcept = default;
+        // Dynamic storage only; the binding body belongs to its enclosing vector/composite.
+        void AccumulateCpuPayload(CpuPayloadUsage &usage) const
+        {
+            usage.AddString(_name);
+            usage.AddString(_control_path);
+            usage.AddString(_groups);
+            usage.AddString(_composite_part_name);
+            usage.AddVector(_processors);
+            usage.AddVector(_interactions);
+            for (const auto &processor : _processors) if (processor) usage.AddUsage(processor->GetCpuPayloadUsage());
+            for (const auto &interaction : _interactions) if (interaction) usage.AddUsage(interaction->GetCpuPayloadUsage());
+        }
 
         String _name;                        // Display / debug name
         String _control_path;                // Original path string, e.g. "<Keyboard>/space"

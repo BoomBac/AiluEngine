@@ -87,7 +87,7 @@ namespace Ailu::Render
 
     struct DrawPipelineStateKey
     {
-        u64 _shader_id = 0u;
+        ObjectId _shader_id = kInvalidObjectId;
         u64 _variant_hash = 0u;
         u16 _pass_index = 0u;
         u8 _blend_hash = 0u;
@@ -99,7 +99,7 @@ namespace Ailu::Render
 
     struct MaterialStateKey
     {
-        u64 _material_id = 0u;
+        ObjectId _material_id = kInvalidObjectId;
         u32 _draw_state_version = 0u;
         u64 _variant_hash = 0u;
         u16 _pass_index = 0u;
@@ -110,8 +110,8 @@ namespace Ailu::Render
     {
         BufferHandle _vertex_buffer{};
         BufferHandle _index_buffer{};
-        u32 _vertex_buffer_id = 0u;
-        u32 _index_buffer_id = 0u;
+        ObjectId _vertex_buffer_id = kInvalidObjectId;
+        ObjectId _index_buffer_id = kInvalidObjectId;
         u32 _index_start = 0u;
         u32 _index_count = 0u;
         u16 _submesh_index = 0u;

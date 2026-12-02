@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::Z_Construct_ScriptComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -251,7 +251,7 @@ return Ailu::ScriptComponent::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptComponent(&Ailu::ScriptComponent::StaticType, "Ailu::ScriptComponent");
 const Ailu::Type* Ailu::Z_Construct_ScriptTransform_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -494,7 +494,7 @@ return Ailu::ScriptTransform::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptTransform(&Ailu::ScriptTransform::StaticType, "Ailu::ScriptTransform");
 const Ailu::Type* Ailu::Z_Construct_ScriptEntity_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;

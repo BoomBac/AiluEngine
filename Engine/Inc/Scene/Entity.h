@@ -11,6 +11,7 @@
 #include "Framework/Core/Containers/List.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Common/Assert.h"
+#include "Framework/Common/CpuPayload.h"
 #include <array>
 #include <bitset>
 #include <ranges>
@@ -72,6 +73,7 @@ namespace Ailu
             virtual bool RemoveComponent(Entity entity) = 0;
             // Type-erased component instance access; nullptr when the entity lacks the component.
             virtual void *GetComponentPtr(Entity entity) = 0;
+            virtual CpuPayloadUsage GetCpuPayloadUsage() const = 0;
         };
 
         const static u16 kSignatureNum = 128u;
@@ -186,6 +188,8 @@ public:                                                                   \
 
             template<typename T>
             ComponentManager<T> *GetComponentMgr();
+            template<typename T>
+            const ComponentManager<T> *GetComponentMgr() const;
 
             template<typename T>
             Entity GetEntity(u64 index) const;
@@ -206,6 +210,7 @@ public:                                                                   \
             void RegisterOnComponentRemove(CompRemoveCallback callback);
 
             u32 EntityNum() const;
+            CpuPayloadUsage GetCpuPayloadUsage() const;
             u64 HierarchyRevision() const;
             void TouchHierarchy();
             bool IsEntityEnabled(Entity entity) const;

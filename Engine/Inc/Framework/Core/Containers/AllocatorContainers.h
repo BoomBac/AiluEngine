@@ -12,6 +12,8 @@ namespace Ailu
 {
     template<typename T, EMemoryTag Tag = EMemoryTag::kDefault>
     using HeapVector = std::vector<T, HeapAllocator<T, Tag>>;
+    template<typename T, EMemoryTag Tag = EMemoryTag::kDefault>
+    using OwnedHeapVector = std::vector<T, OwnedHeapAllocator<T, Tag>>;
     template<typename K, typename V, EMemoryTag Tag = EMemoryTag::kDefault, typename Compare = std::less<K>>
     using HeapMap = std::map<K, V, Compare, HeapAllocator<std::pair<const K, V>, Tag>>;
     template<typename K, typename V, EMemoryTag Tag = EMemoryTag::kDefault, typename Hash = std::hash<K>, typename Equal = std::equal_to<K>>

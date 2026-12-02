@@ -7,6 +7,28 @@ namespace Ailu
 {
     namespace ECS
     {
+        CpuPayloadUsage Register::GetCpuPayloadUsage() const
+        {
+            auto usage = CpuPayloadUsage::Known("Entity/component arrays, schedule and callback/lookup values; "
+                                                 "excludes systems, queue spare capacity and node overhead");
+            usage.AddVector(_mgrs);
+            usage.AddVector(_systems);
+            usage.AddVector(_sys_signatures);
+            usage.AddVector(_on_comp_add_callback);
+            usage.AddVector(_on_comp_remove_callback);
+            usage.AddVector(_entity_signatures);
+            usage.AddVector(_entity_generations);
+            usage.AddVector(_pending_destroy_queue);
+            usage.AddEntries(_disabled_components);
+            usage.AddBytes(_free_indices.size() * sizeof(u32), _free_indices.size() * sizeof(u32));
+            for (const auto &callbacks : _on_comp_add_callback) usage.AddEntries(callbacks);
+            for (const auto &callbacks : _on_comp_remove_callback) usage.AddEntries(callbacks);
+            for (const auto &schedule : _system_schedule) usage.AddVector(schedule);
+            for (const auto &manager : _mgrs)
+                if (manager != nullptr) usage.AddUsage(manager->GetCpuPayloadUsage());
+            return usage;
+        }
+
         SystemTypeId AllocateSystemTypeId()
         {
             static std::atomic<SystemTypeId> sNextId = 0;

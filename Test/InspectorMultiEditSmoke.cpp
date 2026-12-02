@@ -1,3 +1,4 @@
+#include "Framework/Common/Application.h"
 #include "Inspector/TransformPropertyCommand.h"
 #include "Scene/EntitySerializer.h"
 #include "Assets/AssetDocument.h"
@@ -11,15 +12,14 @@
 #include "Scene/PrefabSystem.h"
 #include "Assets/PrefabAsset.h"
 #include "Physics/2D/Physics2DComponents.h"
-#include "Project/ProjectManager.h"
 #include "Render/Material.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ResourceMgr.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
 #include "Render/LightTransport/CpuTransportSceneAccess.h"
 #include "Scene/TransformSystem.h"
 #include <iostream>
+#include <filesystem>
 #include <limits>
 
 using namespace Ailu;
@@ -58,7 +58,6 @@ struct CommandManagerScope
 
 static bool CheckPropertyPanel()
 {
-    ResourceMgr resource_manager;
     auto scene = MakeRef<SceneManagement::Scene>("InspectorPanelSmoke", false);
     const auto first = scene->AddObject("First");
     const auto second = scene->AddObject("Second");
@@ -111,7 +110,6 @@ static bool CheckPropertyPanel()
 
 static bool CheckMultiEdit()
 {
-    ResourceMgr resource_manager;
     auto scene = MakeRef<SceneManagement::Scene>("InspectorMultiEditSmoke", false);
     const auto first = scene->AddObject("First");
     const auto second = scene->AddObject("Second");
@@ -243,7 +241,6 @@ static void RegisterCoverageComponents()
 
 static bool CheckComponentCoverage()
 {
-    ResourceMgr resource_manager;
     RegisterCoverageComponents();
     u32 checked_fields = 0;
     for (const auto &info : ComponentEditorRegistry::Get().Components())
@@ -322,7 +319,6 @@ static bool CheckComponentCoverage()
 
 static bool CheckDynamicAndCoupledFields()
 {
-    ResourceMgr resource_manager;
     auto scene = MakeRef<InspectorScene>("DynamicFields", false);
     const auto first = scene->AddObject("First");
     const auto second = scene->AddObject("Second");
@@ -473,7 +469,6 @@ static bool CheckDynamicAndCoupledFields()
 
 static bool CheckPhysicsConfiguration()
 {
-    ResourceMgr resource_manager;
     auto source = MakeRef<InspectorScene>("PhysicsPrefabSource", false);
     const auto original = source->AddObject("PhysicsRoot");
     source->GetRegister().AddComponent<ECS::CRigidBody>(original);
@@ -601,7 +596,6 @@ static bool CheckPhysicsConfiguration()
 
 static bool CheckGenericPanel()
 {
-    ResourceMgr resource_manager;
     auto scene = MakeRef<InspectorScene>("GenericPanel", false);
     const auto first = scene->AddObject("First");
     const auto second = scene->AddObject("Second");
@@ -666,7 +660,6 @@ static bool CheckGenericPanel()
 
 static bool CheckCameraInspectorUndo()
 {
-    ResourceMgr resource_manager;
     auto scene = MakeRef<InspectorScene>("CameraInspectorUndo", false);
     const auto first = scene->AddObject("First Camera");
     const auto second = scene->AddObject("Second Camera");
@@ -810,7 +803,6 @@ static bool CheckCameraInspectorUndo()
 
 static bool CheckLightRadiusInspector()
 {
-    ResourceMgr resource_manager;
     auto scene = MakeRef<SceneManagement::Scene>("LightRadiusInspectorSmoke", false);
     const auto first = scene->AddObject("FirstLight");
     scene->GetRegister().AddComponent<ECS::LightComponent>(first);
@@ -893,10 +885,38 @@ static bool CheckLightRadiusInspector()
 int main(int argc, char **argv)
 {
     std::cout << std::unitbuf;
+    if (argc != 4)
+    {
+        std::cerr << "Usage: InspectorMultiEditSmoke <project.ailuproject> <engine_res_root> <cache_directory>\n";
+        return 2;
+    }
+
+    const std::filesystem::path project_path(argv[1]);
+    const std::filesystem::path engine_res_root(argv[2]);
+    const std::filesystem::path cache_root(argv[3]);
+    std::filesystem::create_directories(cache_root);
+    Application::SetAppCachePath(cache_root.wstring());
+
     LogMgr::Init();
-    Allocator::Init();
-    ProjectManager::Init();
-    Enum::InitTypeInfo();
+    ApplicationInitContext init;
+    init._project_file_path = project_path.wstring();
+    init._runtime_engine_root = engine_res_root.wstring();
+    init._graphics_mode = EApplicationGraphicsMode::kOffscreen;
+    init._enable_audio = false;
+    init._batch = true;
+    init._render_width = 64u;
+    init._render_height = 64u;
+    ApplicationDesc desc;
+    desc._window_width = desc._gameview_width = 64u;
+    desc._window_height = desc._gameview_height = 64u;
+    Application app;
+    if (app.Initialize(desc, init) != 0)
+    {
+        app.Finalize();
+        LogMgr::Shutdown();
+        return 1;
+    }
+
     bool passed = true;
     const auto run = [&](const char *name, auto check)
     {
@@ -904,10 +924,7 @@ int main(int argc, char **argv)
         std::cout << (result ? "PASS group=" : "FAIL group=") << name << '\n';
         passed &= result;
     };
-    const bool light_only = argc > 1 && StringView(argv[1]) == "--light-radius";
-    if (light_only)
-        run("light_radius_inspector", CheckLightRadiusInspector);
-    else
+    try
     {
         run("transform", CheckMultiEdit);
         run("transform_panel", CheckPropertyPanel);
@@ -917,13 +934,15 @@ int main(int argc, char **argv)
         run("camera_inspector_undo", CheckCameraInspectorUndo);
         run("physics", CheckPhysicsConfiguration);
         run("light_radius_inspector", CheckLightRadiusInspector);
+        std::cout << (passed ? "PASS" : "FAIL")
+            << ": Inspector mixed-value UI, multi-edit, undo/redo, serialization and lifetime\n";
     }
-    std::cout << (passed ? "PASS" : "FAIL")
-        << (light_only ? ": Light radius Inspector controls, multi-edit Undo/Redo and CPU transport profile\n"
-                       : ": Inspector mixed-value UI, multi-edit, undo/redo, serialization and lifetime\n");
-    ProjectManager::Shutdown();
-    ObjectRegister::Shutdown();
-    Allocator::Shutdown();
+    catch (const std::exception &error)
+    {
+        std::cerr << "InspectorMultiEditSmoke FAIL: " << error.what() << '\n';
+        passed = false;
+    }
+    app.Finalize();
     LogMgr::Shutdown();
     return passed ? 0 : 1;
 }

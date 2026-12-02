@@ -23,13 +23,14 @@
 namespace Ailu
 {
     ACLASS()
-    class AILU_API InputActionAsset : public Object
+    class AILU_API InputActionAsset : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
         InputActionAsset();
         explicit InputActionAsset(const String &name);
+        CpuPayloadUsage GetCpuPayloadUsage() const override;
 
         // --- Action Maps ---
         [[nodiscard]] InputActionMap *FindActionMap(StringView name);

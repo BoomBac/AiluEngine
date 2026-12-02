@@ -75,7 +75,7 @@ namespace Ailu::Editor
         bool Tick(String &error, String &details)
         {
             using namespace std::chrono_literals;
-            if (!_pick || _source_entity != _destination_entity || _source->HashCode() == _destination->HashCode())
+            if (!_pick || _source_entity != _destination_entity || _source->ID() == _destination->ID())
             {
                 error = "fixture requires ready resources, distinct scenes and identical entity handles";
                 return true;
@@ -99,7 +99,7 @@ namespace Ailu::Editor
                     [promise](ECS::Entity entity, u32 submesh)
                     {
                         auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-                        promise->set_value({entity, submesh, scene ? scene->HashCode() : 0u, Application::IsMainThread()});
+                        promise->set_value({entity, submesh, scene ? scene->ID() : 0u, Application::IsMainThread()});
                     });
                 if (_stage == 1u)
                 {
@@ -124,15 +124,15 @@ namespace Ailu::Editor
                     _wait_until_frame = frame + 10u;
                     return false;
                 }
-                if (result._entity != _source_entity || result._scene_id != _source->HashCode())
+                if (result._entity != _source_entity || result._scene_id != _source->ID())
                     error = "source positive control picked the wrong scene/entity";
             }
             else if (_stage == 1u)
             {
-                if (!_pending_before_switch || result._scene_id != _destination->HashCode() || result._entity != ECS::kInvalidEntity)
+                if (!_pending_before_switch || result._scene_id != _destination->ID() || result._entity != ECS::kInvalidEntity)
                     error = "pending source readback was not rejected after switching to the destination scene";
             }
-            else if (result._entity != _destination_entity || result._scene_id != _destination->HashCode())
+            else if (result._entity != _destination_entity || result._scene_id != _destination->ID())
                 error = "destination positive control failed after the scene switch";
             if (!error.empty())
                 return true;

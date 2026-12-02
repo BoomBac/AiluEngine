@@ -332,6 +332,33 @@ namespace Ailu::Render
     {
         _res_type = EGpuResType::kTexture;
     }
+    CpuPayloadUsage Texture::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("Retained CPU pixel allocations and mip bookkeeping; excludes GPU texture allocation/views and upload pools");
+        usage.AddString(_name);
+        usage.AddVector(_pixel_data);
+        usage.AddVector(_pixel_allocation_sizes);
+        usage.AddBytes((_is_data_filled.size() + 7u) / 8u, (_is_data_filled.capacity() + 7u) / 8u);
+        for (size_t index = 0u; index < _pixel_data.size(); ++index)
+        {
+            if (_pixel_data[index] == nullptr) continue;
+            if (index >= _pixel_allocation_sizes.size())
+                return CpuPayloadUsage::Unavailable("CPU pixel allocation has no retained allocation-size record");
+            usage.AddBytes(_pixel_allocation_sizes[index], _pixel_allocation_sizes[index]);
+        }
+        return usage;
+    }
+
+    CpuPayloadUsage Texture2D::GetCpuPayloadUsage() const
+    {
+        auto usage = Texture::GetCpuPayloadUsage();
+        if (!usage._available) return usage;
+        usage._coverage_note = "Texture CPU allocations/bookkeeping plus independently retained imported pixel and subresource vectors; excludes GPU/views";
+        usage.AddVector(_imported_pixel_data);
+        usage.AddVector(_imported_subresources);
+        return usage;
+    }
+
     void Texture::Release()
     {
         _pixel_size = 0u;
@@ -349,6 +376,7 @@ namespace Ailu::Render
             AL_FREE(_pixel_data[i]);
         }
         _pixel_data.clear();
+        _pixel_allocation_sizes.clear();
     }
     Texture::~Texture()
     {
@@ -447,6 +475,7 @@ namespace Ailu::Render
         _is_srgb = !initializer._is_linear && !initializer._is_random_access;
         _pixel_size = GetPixelByteSize(_pixel_format);
         _pixel_data.resize(_mipmap_count);
+        _pixel_allocation_sizes.resize(_mipmap_count);
         _is_data_filled.resize(_mipmap_count);
         _is_random_access = initializer._is_random_access;
         _texel_size = Vector4f(1.0f / _width, 1.0f / _height, (f32) _width, (f32) _height);
@@ -455,6 +484,7 @@ namespace Ailu::Render
             auto [w, h] = CalculateMipSize(_width, _height, i);
             u64 cur_mipmap_byte_size = std::max<u64>(w * h * _pixel_size,4u);
             _pixel_data[i] = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
+            _pixel_allocation_sizes[i] = cur_mipmap_byte_size;
             memset(_pixel_data[i], 0, cur_mipmap_byte_size);
             _mem_size += cur_mipmap_byte_size;
         }
@@ -629,6 +659,7 @@ namespace Ailu::Render
         const auto mip_count = static_cast<u16>(subresources.size());
         for (size_t mip = mip_count; mip < _pixel_data.size(); ++mip) AL_FREE(_pixel_data[mip]);
         _pixel_data.resize(mip_count, nullptr);
+        _pixel_allocation_sizes.resize(mip_count, 0u);
         _mipmap_count = mip_count;
         _mem_size = imported_size;
         _imported_pixel_data = std::move(pixel_data);
@@ -681,6 +712,7 @@ namespace Ailu::Render
         _is_srgb = linear;
         _pixel_size = GetPixelByteSize(_pixel_format);
         _pixel_data.resize(_mipmap_count * 6);
+        _pixel_allocation_sizes.resize(_mipmap_count * 6);
         _is_data_filled.assign(_mipmap_count * 6u, false);
         _is_random_access = random_access;
         _dimension = ETextureDimension::kCube;
@@ -696,6 +728,7 @@ namespace Ailu::Render
                 const u64 cur_mipmap_byte_size = std::max<u64>(footprint._total_bytes, 4u);
                 _pixel_data[face * _mipmap_count + mipmap] =
                     AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
+                _pixel_allocation_sizes[face * _mipmap_count + mipmap] = cur_mipmap_byte_size;
                 memset(_pixel_data[face * _mipmap_count + mipmap], 0, cur_mipmap_byte_size);
                 _mem_size += cur_mipmap_byte_size;
             }
@@ -810,6 +843,7 @@ namespace Ailu::Render
         _is_srgb = !initializer._is_linear && !initializer._is_random_access;
         _pixel_size = GetPixelByteSize(_pixel_format);
         _pixel_data.resize(_mipmap_count);
+        _pixel_allocation_sizes.resize(_mipmap_count);
         _is_data_filled.resize(_mipmap_count);
         _is_random_access = initializer._is_random_access;
         _is_render_tex = false;
@@ -818,6 +852,7 @@ namespace Ailu::Render
             auto [w, h, d] = Texture::CalculateMipSize(_width, _height, _depth, i);
             u64 cur_mipmap_byte_size = std::max<u64>(static_cast<u64>(w) * h * d * _pixel_size, 4u);
             _pixel_data[i] = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, cur_mipmap_byte_size);
+            _pixel_allocation_sizes[i] = cur_mipmap_byte_size;
             memset(_pixel_data[i], 0, cur_mipmap_byte_size);
             _mem_size += cur_mipmap_byte_size;
         }
@@ -1200,10 +1235,10 @@ namespace Ailu::Render
     }
 
     //----------------------------------------------------------RenderTexturePool---------------------------------------------------------------------
-    u32 RenderTexturePool::Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt)
+    ObjectId RenderTexturePool::Add(RTHash hash, const RHI::TextureDesc &desc, Ref<RenderTexture> rt)
     {
         std::lock_guard lock(_mutex);
-        auto id = rt->ID();
+        const ObjectId id = rt->ID();
         RTInfo info{};
         info._is_available = false;
         info._last_access_frame_count = Application::Application::Get().GetFrameCount();
@@ -1218,7 +1253,7 @@ namespace Ailu::Render
             LOG_DEBUG("Expand rt pool to {} with texture {} at frame {}", _pool.size(), _lut_pool[id]->_rt->Name(), Application::Application::Get().GetFrameCount());
         return id;
     }
-    std::optional<u32> RenderTexturePool::GetByIDHash(RTHash hash, const RHI::TextureDesc &desc)
+    std::optional<ObjectId> RenderTexturePool::GetByIDHash(RTHash hash, const RHI::TextureDesc &desc)
     {
         std::lock_guard lock(_mutex);
         auto range = _pool.equal_range(hash);
@@ -1312,7 +1347,7 @@ namespace Ailu::Render
         std::lock_guard lock(_mutex);
         _persistent_rts[rt->ID()] = rt;
     }
-    void RenderTexturePool::UnRegister(u32 rt_id)
+    void RenderTexturePool::UnRegister(ObjectId rt_id)
     {
         std::lock_guard lock(_mutex);
         _persistent_rts.erase(rt_id);

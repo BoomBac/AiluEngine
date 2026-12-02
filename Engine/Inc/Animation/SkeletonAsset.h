@@ -9,11 +9,12 @@
 namespace Ailu
 {
     ACLASS()
-    class AILU_API SkeletonAsset : public Object
+    class AILU_API SkeletonAsset : public Object, public ICpuPayloadProvider
     {
         GENERATED_BODY()
 
     public:
+        CpuPayloadUsage GetCpuPayloadUsage() const override { return _skeleton.GetCpuPayloadUsage(); }
         [[nodiscard]] const Skeleton &GetSkeleton() const { return _skeleton; }
         Skeleton &GetSkeletonMutable() { return _skeleton; }
         [[nodiscard]] u64 LayoutHash() const { return _layout_hash; }

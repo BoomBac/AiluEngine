@@ -30,6 +30,20 @@ namespace Ailu
                 return is_horizontal ? slot->_size_policy_h : slot->_size_policy_v;
             }
 
+            f32 CanvasChildAvailableWidth(const CanvasSlot &slot, f32 inner_width)
+            {
+                if (inner_width < 0.0f)
+                    return -1.0f;
+                if (!slot._use_anchor_layout)
+                    return std::max(0.0f, inner_width - slot._position.x);
+                const f32 anchor_x = std::clamp(slot._position.x + slot._anchor.x * inner_width, 0.0f, inner_width);
+                if (slot._alignment_h == EAlignment::kCenter)
+                    return std::max(0.0f, 2.0f * std::min(anchor_x, inner_width - anchor_x));
+                if (slot._alignment_h == EAlignment::kRight)
+                    return anchor_x;
+                return inner_width - anchor_x;
+            }
+
             EAlignment GetCrossAlignment(const UIElement *element, bool vertical_layout)
             {
                 const LinearSlot *slot = GetLinearSlot(element);
@@ -68,14 +82,24 @@ namespace Ailu
 
         Vector2f Canvas::MeasureDesiredSize()
         {
+            return MeasureDesiredSize(-1.0f);
+        }
+        Vector2f Canvas::MeasureDesiredSize(f32 available_width)
+        {
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                available_width = GetSlot()->_size.x;
             f32 w = 0.0f, h = 0.0f;
+            const f32 inner_width = available_width >= 0.0f
+                                        ? std::max(0.0f, available_width - _padding._l - _padding._r)
+                                        : -1.0f;
             for (auto &c: _children)
             {
                 if (c->IsLayoutCollapsed())
                     continue;
                 auto &slot = c->GetSlotAs<CanvasSlot>();
                 auto p = slot._position;
-                auto s = slot._size_to_content ? c->MeasureDesiredSize() : slot._size;
+                const f32 child_width = slot._size_to_content ? CanvasChildAvailableWidth(slot, inner_width) : -1.0f;
+                auto s = slot._size_to_content ? c->MeasureDesiredSize(child_width) : slot._size;
                 w = std::max(w, p.x + s.x);
                 h = std::max(h, p.y + s.y);
             }
@@ -110,7 +134,8 @@ namespace Ailu
                     continue;
                 auto &slot = c->GetSlotAs<CanvasSlot>();
                 Vector2f pos = slot._position;
-                Vector2f s = slot._size_to_content ? c->MeasureDesiredSize() : slot._size;
+                const f32 child_width = slot._size_to_content ? CanvasChildAvailableWidth(slot, _content_rect.z) : -1.0f;
+                Vector2f s = slot._size_to_content ? c->MeasureDesiredSize(child_width) : slot._size;
                 if (slot._use_anchor_layout)
                 {
                     const f32 align_x = slot._alignment_h == EAlignment::kCenter ? 0.5f :
@@ -153,7 +178,7 @@ namespace Ailu
 #pragma region LinearBox
         LinearBox::LinearBox(EOrientation orientation) : _orientation(orientation)
         {
-            _name = std::format("{}_{}", orientation == EOrientation::kHorizontal ? "HorizontalBox" : "VerticalBox", _id);
+            _name = std::format("{}_{}", orientation == EOrientation::kHorizontal ? "HorizontalBox" : "VerticalBox", ID());
         }
         Ref<UISlot> LinearBox::CreateSlotForChild()
         {
@@ -163,6 +188,8 @@ namespace Ailu
         {
             if (GetSizePolicy(this, true) == ESizePolicy::kFixed && GetSizePolicy(this, false) == ESizePolicy::kFixed)
                 return GetSlot()->_size;
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                available_width = GetSlot()->_size.x;
             f32 total_len = 0.0f;
             f32 max_cross = 0.0f;
             Vector2f desired_size = Vector2f::kZero;
@@ -219,6 +246,92 @@ namespace Ailu
                 desired_size.y = GetSlot()->_size.y;
             return desired_size;
         }
+        Vector2f LinearBox::MeasureDesiredSize(f32 available_width)
+        {
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed && GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                return GetSlot()->_size;
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                available_width = GetSlot()->_size.x;
+            if (!(available_width >= 0.0f))
+                return MeasureDesiredSize();
+
+            const f32 inner_width = std::max(0.0f, available_width - _padding._l - _padding._r);
+            Vector2f desired_size = Vector2f::kZero;
+            f32 total_len = 0.0f, max_cross = 0.0f;
+            if (_orientation == EOrientation::kVertical)
+            {
+                for (auto &child: _children)
+                {
+                    if (child->IsLayoutCollapsed()) continue;
+                    const auto &slot = child->GetSlotAs<LinearSlot>();
+                    const auto &margin = slot._margin;
+                    f32 child_width = -1.0f;
+                    if (slot._size_policy_h == ESizePolicy::kFixed)
+                        child_width = std::max(0.0f, slot._size.x);
+                    else if (slot._size_policy_h == ESizePolicy::kFill)
+                        child_width = std::max(0.0f, inner_width - margin._l - margin._r);
+                    Vector2f child_size = child->MeasureDesiredSize(child_width);
+                    if (slot._size_policy_h == ESizePolicy::kFixed) child_size.x = std::max(0.0f, slot._size.x);
+                    if (slot._size_policy_v == ESizePolicy::kFixed) child_size.y = std::max(0.0f, slot._size.y);
+                    total_len += margin._t + child_size.y + margin._b;
+                    const f32 cross = slot._size_policy_h == ESizePolicy::kFill ? 0.0f : child_size.x;
+                    max_cross = std::max(max_cross, cross + margin._l + margin._r);
+                }
+                desired_size = {max_cross + _padding._l + _padding._r, total_len + _padding._t + _padding._b};
+            }
+            else
+            {
+                Vector<Vector2f> sizes(_children.size(), Vector2f::kZero);
+                Vector<f32> widths(_children.size(), 0.0f);
+                f32 occupied_width = 0.0f, fill_margin_width = 0.0f, fill_rate_total = 0.0f;
+                for (size_t i = 0; i < _children.size(); ++i)
+                {
+                    auto *child = _children[i].get();
+                    if (child->IsLayoutCollapsed()) continue;
+                    const auto &slot = child->GetSlotAs<LinearSlot>();
+                    const auto &margin = slot._margin;
+                    const f32 width = slot._size_policy_h == ESizePolicy::kFixed ? std::max(0.0f, slot._size.x) : -1.0f;
+                    sizes[i] = child->MeasureDesiredSize(width);
+                    if (slot._size_policy_h == ESizePolicy::kFixed) sizes[i].x = std::max(0.0f, slot._size.x);
+                    if (slot._size_policy_v == ESizePolicy::kFixed) sizes[i].y = std::max(0.0f, slot._size.y);
+                    if (slot._size_policy_h == ESizePolicy::kFill)
+                    {
+                        fill_margin_width += margin._l + margin._r;
+                        fill_rate_total += std::max(0.0f, slot._fill_rate);
+                    }
+                    else
+                    {
+                        occupied_width += margin._l + sizes[i].x + margin._r;
+                    }
+                }
+                const f32 remaining_width = std::max(0.0f, inner_width - occupied_width - fill_margin_width);
+                for (size_t i = 0; i < _children.size(); ++i)
+                {
+                    auto *child = _children[i].get();
+                    if (child->IsLayoutCollapsed()) continue;
+                    const auto &slot = child->GetSlotAs<LinearSlot>();
+                    const auto &margin = slot._margin;
+                    widths[i] = slot._size_policy_h == ESizePolicy::kFill
+                                    ? (fill_rate_total > 0.0f ? remaining_width * std::max(0.0f, slot._fill_rate) / fill_rate_total : 0.0f)
+                                    : sizes[i].x;
+                    const f32 width = slot._size_policy_h == ESizePolicy::kAuto ? -1.0f : widths[i];
+                    sizes[i] = child->MeasureDesiredSize(width);
+                    if (slot._size_policy_h == ESizePolicy::kFixed) sizes[i].x = std::max(0.0f, slot._size.x);
+                    if (slot._size_policy_v == ESizePolicy::kFixed) sizes[i].y = std::max(0.0f, slot._size.y);
+                    total_len += margin._l + widths[i] + margin._r;
+                    const f32 cross = slot._size_policy_v == ESizePolicy::kFill ? 0.0f : sizes[i].y;
+                    max_cross = std::max(max_cross, cross + margin._t + margin._b);
+                }
+                desired_size = {total_len + _padding._l + _padding._r, max_cross + _padding._t + _padding._b};
+            }
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                desired_size.x = GetSlot()->_size.x;
+            else if (GetSizePolicy(this, true) == ESizePolicy::kFill)
+                desired_size.x = available_width;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed)
+                desired_size.y = GetSlot()->_size.y;
+            return desired_size;
+        }
         void LinearBox::RenderImpl(UIRenderer &r)
         {
             r.DrawVisual(_arrange_rect, _matrix, _resolved_visual, this);
@@ -250,15 +363,23 @@ namespace Ailu
             f32 occupied_main_size = 0.0f;
             f32 fill_margin_size = 0.0f;
             f32 fill_rate_total = 0.0f;
+            Vector<Vector2f> desired_sizes(_children.size(), Vector2f::kZero);
 
             // 统计主轴上非 Fill 元素占用的空间，以及 Fill 元素的权重和 margin。
-            for (auto &child: _children)
+            for (size_t i = 0; i < _children.size(); ++i)
             {
+                auto &child = _children[i];
                 if (child->IsLayoutCollapsed())
                     continue;
                 const auto &slot = child->GetSlotAs<LinearSlot>();
                 const Padding margin = slot._margin;
-                const Vector2f desired_size = child->MeasureDesiredSize();
+                f32 measure_width = -1.0f;
+                if (slot._size_policy_h == ESizePolicy::kFixed)
+                    measure_width = std::max(0.0f, slot._size.x);
+                else if (_orientation == EOrientation::kVertical && slot._size_policy_h == ESizePolicy::kFill)
+                    measure_width = std::max(0.0f, inner_w - margin._l - margin._r);
+                desired_sizes[i] = child->MeasureDesiredSize(measure_width);
+                const Vector2f desired_size = desired_sizes[i];
                 const Vector2f slot_size = slot._size;
 
                 if (_orientation == EOrientation::kVertical)
@@ -319,13 +440,14 @@ namespace Ailu
 
             f32 offset = 0.0f;
 
-            for (auto &child: _children)
+            for (size_t i = 0; i < _children.size(); ++i)
             {
+                auto &child = _children[i];
                 if (child->IsLayoutCollapsed())
                     continue;
                 const auto &slot = child->GetSlotAs<LinearSlot>();
                 const Padding margin = slot._margin;
-                const Vector2f desired_size = child->MeasureDesiredSize();
+                Vector2f desired_size = desired_sizes[i];
                 const Vector2f slot_size = slot._size;
 
                 f32 child_w = 0.0f;
@@ -377,6 +499,10 @@ namespace Ailu
                                     inner_w - margin._l - margin._r);
                             break;
                     }
+
+                    desired_size = child->MeasureDesiredSize(child_w);
+                    if (slot._size_policy_v == ESizePolicy::kAuto)
+                        child_h = std::max(0.0f, desired_size.y);
 
                     const f32 available_cross_size = std::max(
                             0.0f,
@@ -439,6 +565,10 @@ namespace Ailu
                             break;
                         }
                     }
+
+                    desired_size = child->MeasureDesiredSize(child_w);
+                    if (slot._size_policy_v == ESizePolicy::kAuto)
+                        child_h = std::max(0.0f, desired_size.y);
 
                     // 交叉轴：高度
                     switch (slot._size_policy_v)
@@ -739,16 +869,30 @@ namespace Ailu
         }
         void ScrollView::MeasureAndArrange(f32 dt)
         {
-            _content_size = Vector2f::kZero;
-            for (auto &c: _children)
+            _has_vertical_bar = false;
+            _has_horizontal_bar = false;
+            for (u32 pass = 0u; pass < 4u; ++pass)
             {
-                if (c->IsLayoutCollapsed())
-                    continue;
-                const auto &s = c->MeasureDesiredSize();
-                _content_size = Max(_content_size, s);
+                const bool old_vertical_bar = _has_vertical_bar;
+                const bool old_horizontal_bar = _has_horizontal_bar;
+                const Vector2f viewport_size = GetScrollViewportSize();
+                _content_size = Vector2f::kZero;
+                for (auto &child: _children)
+                {
+                    if (child->IsLayoutCollapsed()) continue;
+                    const auto &slot = child->GetSlotAs<LinearSlot>();
+                    const f32 child_width = slot._size_policy_h == ESizePolicy::kFixed
+                                                ? std::max(0.0f, slot._size.x)
+                                                : slot._size_policy_h == ESizePolicy::kFill ? viewport_size.x : -1.0f;
+                    Vector2f child_size = child->MeasureDesiredSize(child_width);
+                    if (slot._size_policy_h == ESizePolicy::kFixed) child_size.x = std::max(0.0f, slot._size.x);
+                    if (slot._size_policy_v == ESizePolicy::kFixed) child_size.y = std::max(0.0f, slot._size.y);
+                    _content_size = Max(_content_size, child_size);
+                }
+                UpdateScrollBarVisibility();
+                if (old_vertical_bar == _has_vertical_bar && old_horizontal_bar == _has_horizontal_bar)
+                    break;
             }
-
-            UpdateScrollBarVisibility();
             const Vector2f viewport_size = GetScrollViewportSize();
             _max_offset = Min(Vector2f::kZero, viewport_size - _content_size);
             _target_offset = Max(_max_offset, Min(Vector2f::kZero, _target_offset));
@@ -760,8 +904,14 @@ namespace Ailu
                     continue;
                 if (!NearbyEqual(old_offset, _current_offset))
                     c->InvalidateTransform();
-                const auto &s = c->MeasureDesiredSize();
-                const f32 content_width = _has_horizontal_bar ? (std::max)(viewport_size.x, s.x) : viewport_size.x;
+                const auto &slot = c->GetSlotAs<LinearSlot>();
+                const f32 measure_width = slot._size_policy_h == ESizePolicy::kFixed
+                                              ? std::max(0.0f, slot._size.x)
+                                              : slot._size_policy_h == ESizePolicy::kFill ? viewport_size.x : -1.0f;
+                const Vector2f s = c->MeasureDesiredSize(measure_width);
+                const f32 content_width = slot._size_policy_h == ESizePolicy::kFixed
+                                               ? std::max(0.0f, slot._size.x)
+                                               : _has_horizontal_bar ? (std::max)(viewport_size.x, s.x) : viewport_size.x;
                 const f32 content_height = _has_vertical_bar ? (std::max)(viewport_size.y, s.y) : s.y;
                 c->Arrange(_padding._l, _padding._t, content_width, content_height);
                 c->MeasureAndArrange(dt);
@@ -1084,6 +1234,18 @@ namespace Ailu
             Vector2f size = ScrollView::MeasureDesiredSize();
             if (_is_size_to_content && _content_box != nullptr)
                 size.y = _content_box->MeasureDesiredSize().y;
+            return size;
+        }
+        Vector2f ListView::MeasureDesiredSize(f32 available_width)
+        {
+            Vector2f size = ScrollView::MeasureDesiredSize();
+            if (_is_size_to_content && _content_box != nullptr)
+            {
+                f32 content_width = available_width;
+                if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                    content_width = GetSlot()->_size.x;
+                size.y = _content_box->MeasureDesiredSize(content_width).y;
+            }
             return size;
         }
 
@@ -1562,6 +1724,25 @@ namespace Ailu
             sz.y += header_height;
             return sz;
         }
+        Vector2f CollapsibleView::MeasureDesiredSize(f32 available_width)
+        {
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                available_width = GetSlot()->_size.x;
+            if (!(available_width >= 0.0f))
+                return MeasureDesiredSize();
+            EnsureStyleResolved();
+            const f32 header_height = _header->IsLayoutCollapsed() ? 0.0f :
+                                      (std::max)(0.0f, _resolved_style._header_height);
+            Vector2f sz;
+            if (!_is_collapsed && !_content->IsLayoutCollapsed() && !_content->GetChildren().empty())
+                sz = _content->MeasureDesiredSize(available_width);
+            if (!_header->IsLayoutCollapsed())
+                sz.x = std::max(sz.x, _header->MeasureDesiredSize(available_width).x);
+            sz.y += header_height;
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed) sz.x = GetSlot()->_size.x;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed) sz.y = GetSlot()->_size.y;
+            return sz;
+        }
         void CollapsibleView::SetTitle(const String &title)
         {
             _title_text = title;
@@ -1602,7 +1783,7 @@ namespace Ailu
                 _header->Arrange(0.0f, 0.0f, _content_rect.z, header_height);
             if (!_is_collapsed && !_content->IsLayoutCollapsed())
             {
-                Vector2f sz = _content->GetChildren().empty() ? Vector2f::kZero : _content->MeasureDesiredSize();
+                Vector2f sz = _content->GetChildren().empty() ? Vector2f::kZero : _content->MeasureDesiredSize(_content_rect.z);
                 _content->Arrange(0.0f, header_height, _content_rect.z, sz.y);
             }
         }
@@ -1704,6 +1885,17 @@ namespace Ailu
             if (_children.size() != 2 || _children[0]->IsLayoutCollapsed() || _children[1]->IsLayoutCollapsed())
                 return;
             Vector4f bar_rect = CalculateSplitBarRect(false);
+            constexpr f32 kDividerVisualScale = 0.70f;
+            if (_is_horizontal)
+            {
+                bar_rect.x += bar_rect.z * (1.0f - kDividerVisualScale) * 0.5f;
+                bar_rect.z *= kDividerVisualScale;
+            }
+            else
+            {
+                bar_rect.y += bar_rect.w * (1.0f - kDividerVisualScale) * 0.5f;
+                bar_rect.w *= kDividerVisualScale;
+            }
             UIBrush bar_brush;
             bar_brush._type = EUIBrushType::kColor;
             bar_brush._tint = _is_hover_bar ? _resolved_split_view_style._divider_hovered_color :
@@ -1739,6 +1931,43 @@ namespace Ailu
                 bar_rect.w = kSplitBarThickness;
             }
             return bar_rect;
+        }
+        Vector2f SplitView::MeasureDesiredSize(f32 available_width)
+        {
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed)
+                available_width = GetSlot()->_size.x;
+            if (!(available_width >= 0.0f) || _children.size() != 2)
+                return UIElement::MeasureDesiredSize();
+            if (_children[0]->IsLayoutCollapsed() && _children[1]->IsLayoutCollapsed())
+                return Vector2f::kZero;
+
+            const f32 inner_width = std::max(0.0f, available_width - _padding._l - _padding._r);
+            Vector2f desired = Vector2f::kZero;
+            if (_children[0]->IsLayoutCollapsed() || _children[1]->IsLayoutCollapsed())
+            {
+                UIElement *child = _children[0]->IsLayoutCollapsed() ? _children[1].get() : _children[0].get();
+                desired = child->MeasureDesiredSize(inner_width);
+            }
+            else if (_is_horizontal)
+            {
+                const f32 first_width = std::max(0.0f, inner_width * _ratio - kSplitBarThickness * 0.5f);
+                const f32 second_width = std::max(0.0f, inner_width - inner_width * _ratio - kSplitBarThickness * 0.5f);
+                const Vector2f first = _children[0]->MeasureDesiredSize(first_width);
+                const Vector2f second = _children[1]->MeasureDesiredSize(second_width);
+                desired = {first_width + kSplitBarThickness + second_width, std::max(first.y, second.y)};
+            }
+            else
+            {
+                const Vector2f first = _children[0]->MeasureDesiredSize(inner_width);
+                const Vector2f second = _children[1]->MeasureDesiredSize(inner_width);
+                desired = {std::max(first.x, second.x), first.y + kSplitBarThickness + second.y};
+            }
+            desired.x += _padding._l + _padding._r;
+            desired.y += _padding._t + _padding._b;
+            if (GetSizePolicy(this, true) == ESizePolicy::kFixed) desired.x = GetSlot()->_size.x;
+            else if (GetSizePolicy(this, true) == ESizePolicy::kFill) desired.x = available_width;
+            if (GetSizePolicy(this, false) == ESizePolicy::kFixed) desired.y = GetSlot()->_size.y;
+            return desired;
         }
         void SplitView::MeasureAndArrange(f32 dt)
         {

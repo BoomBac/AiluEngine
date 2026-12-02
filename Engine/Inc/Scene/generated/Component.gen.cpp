@@ -8,7 +8,7 @@
 using namespace Ailu;
 const Ailu::Type* Ailu::ECS::Z_Construct_ScriptPropertyData_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -253,7 +253,7 @@ return Ailu::ECS::ScriptPropertyData::GetPrivateStaticClass();
 ClassTypeRegister s_register_ScriptPropertyData(&Ailu::ECS::ScriptPropertyData::StaticType, "Ailu::ECS::ScriptPropertyData");
 const Ailu::Type* Ailu::ECS::Z_Construct_ProceduralSkySettings_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -330,7 +330,7 @@ return Ailu::ECS::ProceduralSkySettings::GetPrivateStaticClass();
 ClassTypeRegister s_register_ProceduralSkySettings(&Ailu::ECS::ProceduralSkySettings::StaticType, "Ailu::ECS::ProceduralSkySettings");
 const Ailu::Type* Ailu::ECS::Z_Construct_EnvironmentComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -533,7 +533,7 @@ return Ailu::ECS::EnvironmentComponent::GetPrivateStaticClass();
 ClassTypeRegister s_register_EnvironmentComponent(&Ailu::ECS::EnvironmentComponent::StaticType, "Ailu::ECS::EnvironmentComponent");
 const Ailu::Type* Ailu::ECS::Z_Construct_LocalFogVolumeComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -673,7 +673,7 @@ return Ailu::ECS::LocalFogVolumeComponent::GetPrivateStaticClass();
 ClassTypeRegister s_register_LocalFogVolumeComponent(&Ailu::ECS::LocalFogVolumeComponent::StaticType, "Ailu::ECS::LocalFogVolumeComponent");
 const Ailu::Type* Ailu::ECS::Z_Construct_PostprocessVolumeComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -813,7 +813,7 @@ return Ailu::ECS::PostprocessVolumeComponent::GetPrivateStaticClass();
 ClassTypeRegister s_register_PostprocessVolumeComponent(&Ailu::ECS::PostprocessVolumeComponent::StaticType, "Ailu::ECS::PostprocessVolumeComponent");
 const Ailu::Type* Ailu::ECS::Z_Construct_CLightProbeGroup_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -932,7 +932,7 @@ return Ailu::ECS::CLightProbeGroup::GetPrivateStaticClass();
 ClassTypeRegister s_register_CLightProbeGroup(&Ailu::ECS::CLightProbeGroup::StaticType, "Ailu::ECS::CLightProbeGroup");
 const Ailu::Type* Ailu::ECS::Z_Construct_DDGIVolumeComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1261,7 +1261,7 @@ return Ailu::ECS::DDGIVolumeComponent::GetPrivateStaticClass();
 ClassTypeRegister s_register_DDGIVolumeComponent(&Ailu::ECS::DDGIVolumeComponent::StaticType, "Ailu::ECS::DDGIVolumeComponent");
 const Ailu::Type* Ailu::ECS::Z_Construct_SurfelGIComponent_Type()
 {
-static std::unique_ptr<Ailu::Type> cur_type = nullptr;
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
 if(cur_type == nullptr)
 {
 TypeInitializer initializer;
@@ -1798,7 +1798,7 @@ return Ailu::ECS::SurfelGIComponent::StaticType();
 return Ailu::ECS::SurfelGIComponent::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_SurfelGIComponent(&Ailu::ECS::SurfelGIComponent::StaticType, "Ailu::ECS::SurfelGIComponent");
-static std::unique_ptr<Ailu::Enum> s_enum_type_EMotionVectorType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EMotionVectorType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EMotionVectorType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EMotionVectorType_Type()
 {
@@ -1824,7 +1824,7 @@ return s_enum_type_EMotionVectorType.get();
 }
 //Enum EMotionVectorType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EScriptPropertyType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EScriptPropertyType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EScriptPropertyType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EScriptPropertyType_Type()
 {
@@ -1857,7 +1857,7 @@ return s_enum_type_EScriptPropertyType.get();
 }
 //Enum EScriptPropertyType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ELightIntensityUnit = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELightIntensityUnit = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ELightIntensityUnit begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ELightIntensityUnit_Type()
 {
@@ -1886,7 +1886,7 @@ return s_enum_type_ELightIntensityUnit.get();
 }
 //Enum ELightIntensityUnit end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EAreaLightShape = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EAreaLightShape = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EAreaLightShape begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EAreaLightShape_Type()
 {
@@ -1911,7 +1911,7 @@ return s_enum_type_EAreaLightShape.get();
 }
 //Enum EAreaLightShape end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ELightType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELightType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ELightType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ELightType_Type()
 {
@@ -1938,7 +1938,7 @@ return s_enum_type_ELightType.get();
 }
 //Enum ELightType end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EEnvironmentSource = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EEnvironmentSource = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EEnvironmentSource begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EEnvironmentSource_Type()
 {
@@ -1963,7 +1963,7 @@ return s_enum_type_EEnvironmentSource.get();
 }
 //Enum EEnvironmentSource end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_ELocalFogVolumeShape = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_ELocalFogVolumeShape = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum ELocalFogVolumeShape begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_ELocalFogVolumeShape_Type()
 {
@@ -1988,7 +1988,7 @@ return s_enum_type_ELocalFogVolumeShape.get();
 }
 //Enum ELocalFogVolumeShape end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EDDGIProbeDebugMode = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EDDGIProbeDebugMode = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EDDGIProbeDebugMode begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EDDGIProbeDebugMode_Type()
 {
@@ -2019,7 +2019,7 @@ return s_enum_type_EDDGIProbeDebugMode.get();
 }
 //Enum EDDGIProbeDebugMode end...........................
 
-static std::unique_ptr<Ailu::Enum> s_enum_type_EColliderType = nullptr;
+static std::unique_ptr<Ailu::Enum> s_enum_type_EColliderType = (Ailu::ObjectRegister::Get(), nullptr);
 //Enum EColliderType begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_ECS_EColliderType_Type()
 {

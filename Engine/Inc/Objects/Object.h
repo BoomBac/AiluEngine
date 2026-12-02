@@ -1,14 +1,13 @@
 #pragma warning(disable : 4251)
 #pragma once
-#ifndef __OBJECT_H__
-#define __OBJECT_H__
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
 #include <mutex>
-#include <set>
+#include <unordered_map>
+#include <unordered_set>
 #include "generated/Object.gen.h"
 
 namespace Ailu
@@ -21,65 +20,46 @@ namespace Ailu
         GENERATED_BODY();
         friend class ResourceMgr;
         friend class PropertyInfo;
+
     public:
         Object();
         explicit Object(const String &name);
+        Object(const Object &other);
+        Object(Object &&other);
+        Object &operator=(const Object &other);
+        Object &operator=(Object &&other);
         virtual ~Object();
         [[nodiscard]] Ref<Object> SharedFromThis() { return weak_from_this().lock(); }
         virtual void Name(const String &value) { _name = value; }
         [[nodiscard]] const String &Name() const { return _name; }
-        bool operator==(const Object &other) const { return _id == other._id; };
-        bool operator<(const Object &other) const { return _id < other._id; };
-        void ID(const u32 &value) { _id = value; }
-        [[nodiscard]] const u32 &ID() const { return _id; }
-        [[nodiscard]] const u64 HashCode() const { return _hash; };
-
-    protected:
-        virtual void OnPropertyChanged(const PropertyInfo& prop);
-    protected:
-        APROPERTY()
-        String _name;
-        APROPERTY()
-        u32 _id;
-        APROPERTY()
-        u64 _hash;
+        [[nodiscard]] ObjectId ID() const noexcept { return _id; }
+        bool operator==(const Object &other) const noexcept { return _id == other._id; }
+        bool operator<(const Object &other) const noexcept { return _id < other._id; }
 
     private:
-        //0~64 reserve for shader, shader id hash only hash 6bit
-        inline static u32 s_global_object_id = 65u;
-    };
-    struct ObjectPtrCompare
-    {
-        bool operator()(Object* lhs, Object* rhs) const {
-            return *lhs < *rhs;
-        }
+        const ObjectId _id;
+
+    protected:
+        virtual void OnPropertyChanged(const PropertyInfo &prop);
+        APROPERTY()
+        String _name;
     };
 
+    // Non-owning process index. Find/Alive observe only the lookup instant; callers retain ownership and publication synchronization.
     class AILU_API ObjectRegister
     {
     public:
-        static void Initialize();
-        static void Shutdown();
-        static ObjectRegister& Get();
-    public:
-        using ObjectSet = std::set<Object*,ObjectPtrCompare>;
-        ObjectRegister() = default;
-        void Register(Object* object);
-        void Unregister(Object* object);
-        bool Alive(Object* obj) const;
-        Object* Find(const u32 &id);
-        void AddReference(Object* parent, Object* child);
-        void RemoveReference(Object* parent, Object* child);
-        const ObjectSet& GetReferences(Object* object) const;
-        const ObjectSet& GetReferencesBy(Object* object) const;
+        static ObjectRegister &Get();
+        void Register(Object *object);
+        void Unregister(Object *object) noexcept;
+        bool Alive(const Object *object) const;
+        Object *Find(ObjectId id) const;
+
     private:
-        std::mutex _mutex;
-        std::set<Object*> _global_register;
-        HashMap<u32,Object*> _id_to_obj_lut;
-        HashMap<u32,ObjectSet> _global_references;
-        HashMap<u32,ObjectSet> _global_references_by;
+        ObjectRegister() = default;
+        mutable std::mutex _mutex;
+        // Standard storage must remain independent of the engine allocator and its shutdown.
+        std::unordered_set<const Object *> _objects;
+        std::unordered_map<ObjectId, Object *> _id_to_object;
     };
 }// namespace Ailu
-
-
-#endif// !OBJECT_H__

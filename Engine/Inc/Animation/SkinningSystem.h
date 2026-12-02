@@ -76,7 +76,7 @@ namespace Ailu::ECS
     private:
         struct SkinCacheKey
         {
-            u32 _mesh_id = 0u;
+            ObjectId _mesh_id = kInvalidObjectId;
             u32 _entity_id = 0u;
 
             friend bool operator==(const SkinCacheKey &lhs, const SkinCacheKey &rhs) noexcept
@@ -89,7 +89,7 @@ namespace Ailu::ECS
         {
             size_t operator()(const SkinCacheKey &key) const noexcept
             {
-                return (static_cast<size_t>(key._mesh_id) << 32u) ^ key._entity_id;
+                return std::hash<ObjectId>{}(key._mesh_id) ^ (static_cast<size_t>(key._entity_id) << 1u);
             }
         };
 

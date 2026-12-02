@@ -10,6 +10,14 @@
 
 namespace Ailu::Render
 {
+    CpuPayloadUsage RayTracingShader::GetCpuPayloadUsage() const
+    {
+        auto usage = CpuPayloadUsage::Known("CPU constant arrays/source path; excludes reflection/keywords, referenced resources and GPU shader tables");
+        usage.AddBytes(sizeof(_cbuf_data) + sizeof(_cache_cbuf_data), sizeof(_cbuf_data) + sizeof(_cache_cbuf_data));
+        usage.AddString(_src_file_path);
+        return usage;
+    }
+
     namespace
     {
         bool IsInternalConstantBuffer(const ShaderPropertyBinding &binding)
